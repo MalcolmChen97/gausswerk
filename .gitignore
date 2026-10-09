@@ -1,0 +1,7 @@
+/target
+dist/
+*.ply
+*.splat
+*.ksplat
+*.spz
+!/assets/samples/**

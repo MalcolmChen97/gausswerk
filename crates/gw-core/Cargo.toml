@@ -1,0 +1,9 @@
+[package]
+name = "gw-core"
+description = "Gausswerk core data model: splat clouds, selection, commands and undo (GPU-free)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+

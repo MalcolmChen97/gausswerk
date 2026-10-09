@@ -1,0 +1,9 @@
+[package]
+name = "gw-plugin-api"
+description = "Gausswerk plugin traits and registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gw-core.workspace = true

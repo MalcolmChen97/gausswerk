@@ -1,0 +1,22 @@
+[package]
+name = "gausswerk"
+description = "Gausswerk: a toolbox for viewing and editing Gaussian splats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gw-core.workspace = true
+gw-io.workspace = true
+gw-render.workspace = true
+gw-plugin-api.workspace = true
+gw-tools.workspace = true
+eframe = { version = "0.36.2", features = ["persistence"] }
+log = "0.4.34"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+env_logger = "0.11.11"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4.79"
+web-sys = { version = "0.3.106", features = ["Window", "Document", "HtmlCanvasElement"] }
