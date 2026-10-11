@@ -17,6 +17,7 @@ gw-tools = { path = "crates/gw-tools" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }
+half = "2.7.1"
 # Must match the wgpu version eframe uses.
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 

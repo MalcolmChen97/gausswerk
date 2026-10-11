@@ -1523,6 +1523,8 @@ dependencies = [
  "bytemuck",
  "glam",
  "gw-core",
+ "half",
+ "pollster 0.4.0",
  "wgpu",
 ]
 

@@ -4,7 +4,7 @@
 //! and [`SplatRenderer::paint`] from inside its own paint callback.
 
 pub mod camera;
-mod sort;
+mod radix_sort;
 pub mod splat;
 
 pub use camera::OrbitCamera;

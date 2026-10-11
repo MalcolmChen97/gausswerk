@@ -12,6 +12,8 @@ pub struct GausswerkApp {
     loader: Loader,
     cloud: Option<SplatCloud>,
     camera: OrbitCamera,
+    /// Highest spherical-harmonic degree to render (0 = no view-dependent color).
+    max_sh_degree: u32,
     status: String,
 }
 
@@ -58,6 +60,7 @@ impl GausswerkApp {
             loader,
             cloud: None,
             camera: OrbitCamera::default(),
+            max_sh_degree: 3,
             status,
         }
     }
@@ -85,8 +88,12 @@ impl GausswerkApp {
         };
         match res.renderer.upload(&rs.device, &cloud) {
             Ok(splats) => {
+                self.status = format!(
+                    "{name}: {} splats, SH degree {}",
+                    cloud.len(),
+                    splats.sh_degree()
+                );
                 res.splats = Some(splats);
-                self.status = format!("{name}: {} splats", cloud.len());
                 self.camera.frame_points(&cloud.positions);
                 self.cloud = Some(cloud);
             }
@@ -117,6 +124,10 @@ impl eframe::App for GausswerkApp {
                         ui.close();
                     }
                     ui.checkbox(&mut self.camera.up_is_neg_y, "Up is −Y (COLMAP)");
+                    ui.add(
+                        egui::Slider::new(&mut self.max_sh_degree, 0..=3)
+                            .text("SH degree (view-dependent color)"),
+                    );
                 });
             });
         });
@@ -148,7 +159,7 @@ impl eframe::App for GausswerkApp {
                     {
                         self.camera.frame_points(&cloud.positions);
                     }
-                    viewport::show(ui, &mut self.camera);
+                    viewport::show(ui, &mut self.camera, self.max_sh_degree);
                 } else {
                     ui.centered_and_justified(|ui| ui.label(&self.status));
                 }

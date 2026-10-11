@@ -1,6 +1,7 @@
 //! Writes a synthetic 3DGS PLY for testing the viewer without a trained scene:
 //! a sphere of flat splats colored by their normal, plus red/green/blue bars
-//! along +X/+Y/+Z.
+//! along +X/+Y/+Z. The sphere has degree-3 SH data (only the linear terms set)
+//! that makes it redder when the camera looks along +X.
 //!
 //! `cargo run -p gw-io --example synth_ply -- out.ply`
 
@@ -15,6 +16,8 @@ struct Splat {
     rot: [f32; 4],
     rgb: [f32; 3],
     alpha: f32,
+    /// Degree-1..3 SH coefficients in PLY order (channel-major: 15 red, 15 green, 15 blue).
+    sh_rest: [f32; 45],
 }
 
 /// Quaternion rotating +Z onto unit vector `n`.
@@ -30,7 +33,9 @@ fn rotate_z_to(n: [f32; 3]) -> [f32; 4] {
 }
 
 fn main() -> std::io::Result<()> {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "synth.ply".into());
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "synth.ply".into());
     let mut splats = Vec::new();
 
     // Fibonacci sphere: evenly spread points.
@@ -47,6 +52,8 @@ fn main() -> std::io::Result<()> {
             rot: rotate_z_to(normal),
             rgb: normal.map(|v| v * 0.5 + 0.5),
             alpha: 0.9,
+            // Red channel, coefficient 3 (the -x term): red rises when looking along +X.
+            sh_rest: std::array::from_fn(|i| if i == 2 { -1.0 } else { 0.0 }),
         });
     }
 
@@ -65,6 +72,7 @@ fn main() -> std::io::Result<()> {
                 rot: [1.0, 0.0, 0.0, 0.0],
                 rgb,
                 alpha: 1.0,
+                sh_rest: [0.0; 45],
             });
         }
     }
@@ -81,6 +89,9 @@ fn main() -> std::io::Result<()> {
     ] {
         writeln!(out, "property float {name}")?;
     }
+    for i in 0..45 {
+        writeln!(out, "property float f_rest_{i}")?;
+    }
     writeln!(out, "end_header")?;
     for s in &splats {
         let dc = s.rgb.map(|c| (c - 0.5) / SH_C0);
@@ -92,7 +103,8 @@ fn main() -> std::io::Result<()> {
             .chain(&dc)
             .chain([&opacity])
             .chain(&log_scale)
-            .chain(&s.rot);
+            .chain(&s.rot)
+            .chain(&s.sh_rest);
         for v in values {
             out.write_all(&v.to_le_bytes())?;
         }

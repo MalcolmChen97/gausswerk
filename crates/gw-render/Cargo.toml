@@ -9,4 +9,10 @@ license.workspace = true
 gw-core.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+half.workspace = true
 wgpu.workspace = true
+
+[dev-dependencies]
+# Tests create their own device, so they need real backends enabled.
+wgpu = "30.0.1"
+pollster = "0.4.0"

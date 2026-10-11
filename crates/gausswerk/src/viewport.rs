@@ -22,13 +22,13 @@ impl CallbackTrait for SplatCallback {
         _device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen: &ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(res) = resources.get_mut::<ViewportResources>()
             && let Some(splats) = &mut res.splats
         {
-            res.renderer.prepare(queue, splats, &self.frame);
+            res.renderer.prepare(queue, encoder, splats, &self.frame);
         }
         Vec::new()
     }
@@ -48,7 +48,8 @@ impl CallbackTrait for SplatCallback {
 }
 
 /// Draws the viewport into the remaining space of `ui` and applies camera input.
-pub fn show(ui: &mut egui::Ui, camera: &mut OrbitCamera) {
+/// `max_sh_degree` limits view-dependent color (0 = base color only).
+pub fn show(ui: &mut egui::Ui, camera: &mut OrbitCamera, max_sh_degree: u32) {
     let (rect, response) =
         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
 
@@ -78,6 +79,7 @@ pub fn show(ui: &mut egui::Ui, camera: &mut OrbitCamera) {
         proj: camera.projection_matrix(rect.width() / height),
         viewport_px,
         fov_y: camera.fov_y,
+        max_sh_degree,
     };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(
         rect,

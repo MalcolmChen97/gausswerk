@@ -4,21 +4,28 @@
 struct Uniforms {
     view: mat4x4<f32>,
     proj: mat4x4<f32>,
+    // World-space camera position (xyz).
+    eye: vec4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
     // Focal lengths in pixels.
     focal: vec2<f32>,
     // x: 1 if the render target is sRGB (the shader must output linear color).
+    // y: SH degree to evaluate (0-3).
+    // z: u32 words per splat in `sh`.
     flags: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-// xyz: position bits (f32), w: RGBA8 color with sigmoid opacity in alpha.
-@group(0) @binding(1) var<storage, read> centers: array<vec4<u32>>;
+// xyz: position, w: opacity after the sigmoid.
+@group(0) @binding(1) var<storage, read> centers: array<vec4<f32>>;
 // Upper triangle of the 3D covariance per splat: xx, xy, xz, yy, yz, zz.
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 // Splat indices sorted back to front.
 @group(0) @binding(3) var<storage, read> order: array<u32>;
+// Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
+// word. Coefficient 0 holds the base color 0.5 + C0 * dc.
+@group(0) @binding(4) var<storage, read> sh: array<u32>;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -29,19 +36,66 @@ struct VsOut {
 
 const CULLED = vec4<f32>(0.0, 0.0, 2.0, 1.0);
 
+fn sh_half(base: u32, h: u32) -> f32 {
+    let pair = unpack2x16float(sh[base + h / 2u]);
+    return select(pair.x, pair.y, (h & 1u) == 1u);
+}
+
+fn sh_coeff(base: u32, k: u32) -> vec3<f32> {
+    return vec3<f32>(sh_half(base, 3u * k), sh_half(base, 3u * k + 1u), sh_half(base, 3u * k + 2u));
+}
+
+// View-dependent color from spherical harmonics, as in the reference 3DGS code.
+// `dir` is the unit vector from the camera to the splat, in world space.
+fn eval_sh(idx: u32, dir: vec3<f32>) -> vec3<f32> {
+    let base = idx * u.flags.z;
+    let degree = u.flags.y;
+    var color = sh_coeff(base, 0u);
+    if degree == 0u {
+        return color;
+    }
+    let x = dir.x;
+    let y = dir.y;
+    let z = dir.z;
+    let c1 = 0.4886025119029199;
+    color += c1 * (-y * sh_coeff(base, 1u) + z * sh_coeff(base, 2u) - x * sh_coeff(base, 3u));
+    if degree == 1u {
+        return color;
+    }
+    let xx = x * x;
+    let yy = y * y;
+    let zz = z * z;
+    color += 1.0925484305920792 * x * y * sh_coeff(base, 4u)
+        - 1.0925484305920792 * y * z * sh_coeff(base, 5u)
+        + 0.31539156525252005 * (2.0 * zz - xx - yy) * sh_coeff(base, 6u)
+        - 1.0925484305920792 * x * z * sh_coeff(base, 7u)
+        + 0.5462742152960396 * (xx - yy) * sh_coeff(base, 8u);
+    if degree == 2u {
+        return color;
+    }
+    color += -0.5900435899266435 * y * (3.0 * xx - yy) * sh_coeff(base, 9u)
+        + 2.890611442640554 * x * y * z * sh_coeff(base, 10u)
+        - 0.4570457994644658 * y * (4.0 * zz - xx - yy) * sh_coeff(base, 11u)
+        + 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_coeff(base, 12u)
+        - 0.4570457994644658 * x * (4.0 * zz - xx - yy) * sh_coeff(base, 13u)
+        + 1.445305721320277 * z * (xx - yy) * sh_coeff(base, 14u)
+        - 0.5900435899266435 * x * (xx - 3.0 * yy) * sh_coeff(base, 15u);
+    return color;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
     var out: VsOut;
     out.position = CULLED;
 
     let idx = order[ii];
-    let packed = centers[idx];
-    let color = unpack4x8unorm(packed.w);
-    if color.a < 1.0 / 255.0 {
+    let center = centers[idx];
+    let opacity = center.w;
+    if opacity < 1.0 / 255.0 {
         return out;
     }
 
-    let cam = u.view * vec4<f32>(bitcast<vec3<f32>>(packed.xyz), 1.0);
+    let cam = u.view * vec4<f32>(center.xyz, 1.0);
     let depth = -cam.z;
     if depth < 0.01 {
         return out;
@@ -98,12 +152,12 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 
     out.position = vec4<f32>(ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
     out.local = corner;
-    var rgb = color.rgb;
+    var rgb = clamp(eval_sh(idx, normalize(center.xyz - u.eye.xyz)), vec3<f32>(0.0), vec3<f32>(1.0));
     if u.flags.x != 0u {
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    out.color = vec4<f32>(rgb, color.a);
+    out.color = vec4<f32>(rgb, opacity);
     return out;
 }
 
