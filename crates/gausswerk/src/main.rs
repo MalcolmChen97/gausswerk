@@ -1,6 +1,30 @@
 mod app;
+mod loader;
+mod viewport;
+
+use std::sync::Arc;
 
 use app::GausswerkApp;
+use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+
+/// eframe's wgpu setup, but asking for the adapter's full buffer size limits:
+/// the defaults (128 MiB per storage binding) cap scenes at ~5M splats.
+fn wgpu_options() -> WgpuConfiguration {
+    let mut config = WgpuConfiguration::default();
+    if let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        // Wrap eframe's default descriptor function and adjust its result.
+        let default_descriptor = Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut desc = default_descriptor(adapter);
+            let available = adapter.limits();
+            desc.required_limits.max_buffer_size = available.max_buffer_size;
+            desc.required_limits.max_storage_buffer_binding_size =
+                available.max_storage_buffer_binding_size;
+            desc
+        });
+    }
+    config
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -9,7 +33,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Gausswerk")
-            .with_inner_size([1280.0, 800.0]),
+            .with_inner_size([1280.0, 800.0])
+            .with_drag_and_drop(true),
+        wgpu_options: wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(
@@ -33,10 +59,14 @@ fn main() {
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("#gausswerk_canvas is not a canvas");
 
+        let options = eframe::WebOptions {
+            wgpu_options: wgpu_options(),
+            ..Default::default()
+        };
         let result = eframe::WebRunner::new()
             .start(
                 canvas,
-                eframe::WebOptions::default(),
+                options,
                 Box::new(|cc| Ok(Box::new(GausswerkApp::new(cc)))),
             )
             .await;

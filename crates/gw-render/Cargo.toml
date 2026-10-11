@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 gw-core.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+wgpu.workspace = true

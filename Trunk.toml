@@ -1,0 +1,5 @@
+# Lets `trunk serve` / `trunk build` run from the repo root. The root Cargo.toml is a
+# virtual workspace manifest with no package, so trunk needs to be pointed at the app.
+[build]
+target = "crates/gausswerk/index.html"
+dist = "crates/gausswerk/dist"

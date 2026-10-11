@@ -78,9 +78,16 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Status / next milestone
 
-The scaffold builds natively and for wasm. The app shows a menu bar, a tools panel listing
-registered plugins, and an empty viewport.
+3DGS PLY files load (File → Open, drag and drop, or `cargo run -- file.ply`) and render
+natively with an orbit camera (left drag orbits, right/middle/shift drag pans, scroll zooms,
+F frames the scene). The pipeline: `gw_io::read_splat_ply` → `SplatCloud` →
+`gw_render::SplatRenderer::upload` (positions + RGBA8 color, precomputed 3D covariance) →
+an egui-wgpu paint callback (`gausswerk/src/viewport.rs`). Colors use only the SH DC term.
+Depth sorting is a CPU counting sort (`gw-render/src/sort.rs`) that reruns when the view
+direction changes. `cargo run -p gw-io --example synth_ply -- out.ply` writes a test scene.
 
-**Next:** load a 3DGS PLY file and render it with an orbit camera, natively and in the
-browser. That means a PLY parser in `gw-io`, a splat pipeline + GPU sort in `gw-render`, and
-an egui viewport using a wgpu paint callback.
+glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
+
+**Next:** test in the browser (WebGPU only; the app reports when storage buffers are missing,
+as on WebGL), GPU radix sort, view-dependent color from SH degrees 1–3, chunked buffers for
+scenes beyond the per-binding limit.

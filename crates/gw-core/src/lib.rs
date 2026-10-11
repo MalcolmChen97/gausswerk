@@ -14,12 +14,26 @@ pub struct SplatCloud {
     pub opacities: Vec<f32>,
     /// Degree-0 spherical-harmonic color coefficients.
     pub sh_dc: Vec<[f32; 3]>,
-    /// Higher-order SH coefficients, `sh_rest_count` floats per splat.
+    /// Higher-order SH coefficients, `sh_rest_count` floats per splat, in PLY
+    /// order (channel-major: all red coefficients, then green, then blue).
     pub sh_rest: Vec<f32>,
     pub sh_rest_count: usize,
 }
 
 impl SplatCloud {
+    /// An empty cloud with room for `len` splats with `sh_rest_count` extra SH floats each.
+    pub fn with_capacity(len: usize, sh_rest_count: usize) -> Self {
+        Self {
+            positions: Vec::with_capacity(len),
+            scales: Vec::with_capacity(len),
+            rotations: Vec::with_capacity(len),
+            opacities: Vec::with_capacity(len),
+            sh_dc: Vec::with_capacity(len),
+            sh_rest: Vec::with_capacity(len * sh_rest_count),
+            sh_rest_count,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.positions.len()
     }
