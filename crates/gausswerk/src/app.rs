@@ -5,8 +5,8 @@ use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat4, Quat, Vec3};
 use gw_core::{
-    Command, DeleteSelected, Document, History, SelectionChange, SelectionMode, SplatCloud,
-    transform_command,
+    ClearFlag, Command, Document, FlagSelected, History, SelectionChange, SelectionMode,
+    SplatCloud, StateCounts, transform_command,
 };
 use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
 use gw_render::{GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, UpAxis};
@@ -62,8 +62,7 @@ pub struct GausswerkApp {
     /// Last viewport rectangle, in points.
     viewport_rect: egui::Rect,
     /// Cached so the UI doesn't count millions of splats every frame.
-    selected_count: usize,
-    deleted_count: usize,
+    counts: StateCounts,
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
     file_name: String,
@@ -140,8 +139,7 @@ impl GausswerkApp {
             target_cache: None,
             viewport_slot: None,
             viewport_rect: egui::Rect::NOTHING,
-            selected_count: 0,
-            deleted_count: 0,
+            counts: StateCounts::default(),
             counted_revision: None,
             file_name: String::new(),
             clipboard: None,
@@ -209,15 +207,16 @@ impl GausswerkApp {
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem);
         self.camera.frame_points(&cloud.positions, Mat4::IDENTITY);
+        // Free the old scene's GPU buffers before the new one is uploaded.
+        edit::drop_gpu_copy(self.render_state.as_ref());
         self.document = Some(Document::new(cloud, layer_name));
         self.history.clear();
         self.pending_selection = None;
         self.target_cache = None;
-        self.selected_count = 0;
-        self.deleted_count = 0;
+        self.counts = StateCounts::default();
         self.counted_revision = None;
         self.file_name = name;
-        // `sync_gpu` uploads it (the new document is marked as resized).
+        // There's no GPU copy now, so `sync_gpu` uploads all of it.
         self.sync_gpu();
     }
 
@@ -272,7 +271,27 @@ impl GausswerkApp {
     }
 
     fn delete_selected(&mut self) {
-        self.run(|doc| Some(Box::new(DeleteSelected::new(doc)?)));
+        self.run(|doc| Some(Box::new(FlagSelected::delete(doc)?)));
+    }
+
+    fn hide_selected(&mut self) {
+        self.run(|doc| Some(Box::new(FlagSelected::hide(doc)?)));
+    }
+
+    fn hide_unselected(&mut self) {
+        self.run(|doc| Some(Box::new(FlagSelected::hide_unselected(doc)?)));
+    }
+
+    fn unhide_all(&mut self) {
+        self.run(|doc| Some(Box::new(ClearFlag::unhide_all(doc)?)));
+    }
+
+    fn lock_selected(&mut self) {
+        self.run(|doc| Some(Box::new(FlagSelected::lock(doc)?)));
+    }
+
+    fn unlock_all(&mut self) {
+        self.run(|doc| Some(Box::new(ClearFlag::unlock_all(doc)?)));
     }
 
     fn frame_scene(&mut self) {
@@ -354,36 +373,27 @@ impl GausswerkApp {
             return;
         };
         let dirty = std::mem::take(&mut doc.dirty);
-        if dirty.state || dirty.resized || self.counted_revision != Some(doc.revision) {
-            self.selected_count = doc.selected_count();
-            self.deleted_count = doc.splats.len() - doc.live_count();
+        // Every edit bumps the revision; some (like undoing a paste) change
+        // the splat count without marking anything dirty.
+        let edited = self.counted_revision != Some(doc.revision);
+        if !edited && dirty.state.is_empty() && dirty.splats.is_empty() {
+            return;
+        }
+        if edited {
+            self.counts = doc.state_counts();
             self.counted_revision = Some(doc.revision);
         }
-        let Some(doc) = &self.document else {
-            return;
-        };
-        if dirty.resized {
-            // A different number of splats: new GPU buffers.
-            match edit::upload(self.render_state.as_ref(), doc) {
-                Ok(sh_degree) => {
-                    self.status = format!(
-                        "{} splats in {} layer(s), SH degree {sh_degree}",
-                        doc.splats.len(),
-                        doc.layers.iter().filter(|l| !l.removed).count()
-                    );
-                }
-                Err(e) => self.status = e,
+        match edit::sync(self.render_state.as_ref(), doc, &dirty) {
+            Ok(Some(sh_degree)) => {
+                self.status = format!(
+                    "{} splats in {} layer(s), SH degree {sh_degree}",
+                    doc.splats.len(),
+                    doc.layers.iter().filter(|l| !l.removed).count()
+                );
             }
-            return;
+            Ok(None) => {}
+            Err(e) => self.status = e,
         }
-        self.with_gpu_splats(|splats, rs| {
-            if dirty.splats {
-                splats.rewrite(&rs.queue, &doc.splats);
-            }
-            if dirty.state {
-                splats.write_state(&rs.queue, &doc.state, &doc.layer_of);
-            }
-        });
     }
 
     /// Applies what tools and panels asked for this frame, then queues the
@@ -453,7 +463,7 @@ impl GausswerkApp {
         let mut layers = edit::layer_params(doc, layer_preview);
         let mut selection_transform = None;
         if let Some(delta) = preview {
-            if self.selected_count > 0 {
+            if self.counts.selected > 0 {
                 selection_transform = Some(delta);
             } else if let Some(active) = layers.get_mut(doc.active_layer) {
                 // Nothing selected: the whole active layer moves.
@@ -528,9 +538,29 @@ impl GausswerkApp {
             self.set_tool(None);
         }
 
-        // Plain-letter shortcuts, but not while flying (WASD/QE are movement keys).
-        if ctx.input(|i| i.pointer.secondary_down() || !i.modifiers.is_none()) {
+        // Letter shortcuts, but not while flying (WASD/QE are movement keys,
+        // Shift and Ctrl change speed).
+        if ctx.input(|i| i.pointer.secondary_down()) {
             return;
+        }
+        // As in Blender. `consume_shortcut` ignores extra Shift (but not Alt),
+        // so the Shift variant goes before the plain key.
+        if pressed(S::new(M::ALT, Key::H)) {
+            self.unhide_all();
+        } else if pressed(S::new(M::SHIFT, Key::H)) {
+            self.hide_unselected();
+        }
+        if pressed(S::new(M::ALT, Key::L)) {
+            self.unlock_all();
+        }
+        if ctx.input(|i| !i.modifiers.is_none()) {
+            return;
+        }
+        if pressed(S::new(M::NONE, Key::H)) {
+            self.hide_selected();
+        }
+        if pressed(S::new(M::NONE, Key::L)) {
+            self.lock_selected();
         }
         let shortcuts: Vec<_> = self
             .registry
@@ -610,7 +640,7 @@ impl GausswerkApp {
                     self.redo();
                 }
                 ui.separator();
-                let has_selection = can_edit && self.selected_count > 0;
+                let has_selection = can_edit && self.counts.selected > 0;
                 if item(ui, "Cut", "Ctrl+X", has_selection) {
                     self.cut(ui.ctx());
                 }
@@ -639,13 +669,35 @@ impl GausswerkApp {
                     self.invert_selection();
                 }
                 ui.separator();
+                if item(ui, "Delete Selected", "Del", has_selection) {
+                    self.delete_selected();
+                }
+                ui.separator();
+                if item(ui, "Hide Selected", "H", has_selection) {
+                    self.hide_selected();
+                }
+                if item(ui, "Hide Unselected", "Shift+H", can_edit) {
+                    self.hide_unselected();
+                }
                 if item(
                     ui,
-                    "Delete Selected",
-                    "Del",
-                    can_edit && self.selected_count > 0,
+                    "Unhide All",
+                    "Alt+H",
+                    can_edit && self.counts.hidden > 0,
                 ) {
-                    self.delete_selected();
+                    self.unhide_all();
+                }
+                ui.separator();
+                if item(ui, "Lock Selected", "L", has_selection) {
+                    self.lock_selected();
+                }
+                if item(
+                    ui,
+                    "Unlock All",
+                    "Alt+L",
+                    can_edit && self.counts.locked > 0,
+                ) {
+                    self.unlock_all();
                 }
             });
             ui.menu_button("View", |ui| {
@@ -755,7 +807,7 @@ impl eframe::App for GausswerkApp {
                 } else if self.document.is_some() {
                     ui.label(format!(
                         "{}: {} — {} selected",
-                        self.file_name, self.status, self.selected_count
+                        self.file_name, self.status, self.counts.selected
                     ));
                 } else {
                     ui.label(&self.status);

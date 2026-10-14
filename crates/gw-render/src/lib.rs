@@ -3,6 +3,10 @@
 //! The renderer knows nothing about egui: the app calls [`SplatRenderer::prepare`]
 //! and [`SplatRenderer::paint`] from inside its own paint callback.
 
+// Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
+// everything), which this lint mistakes for a typo of `(0..n).collect()`.
+#![allow(clippy::single_range_in_vec_init)]
+
 pub mod camera;
 mod placement;
 mod radix_sort;

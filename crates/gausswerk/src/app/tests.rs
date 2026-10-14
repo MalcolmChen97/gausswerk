@@ -145,7 +145,7 @@ fn key(harness: &mut Harness<'_, GausswerkApp>, key: Key, modifiers: Modifiers) 
 }
 
 fn selected(harness: &Harness<'_, GausswerkApp>) -> usize {
-    harness.state().selected_count
+    harness.state().counts.selected
 }
 
 #[test]
@@ -350,6 +350,41 @@ fn large_scene_selection_timing() {
     let t = std::time::Instant::now();
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     eprintln!("undo move: {:?}", t.elapsed());
+
+    // Appending splats and undoing that, with buffers that grow with headroom.
+    let mut time = |name: &str, k: Key, modifiers: Modifiers| {
+        let t = std::time::Instant::now();
+        key(&mut harness, k, modifiers);
+        eprintln!("{name}: {:?}", t.elapsed());
+    };
+    time("duplicate", Key::D, Modifiers::COMMAND);
+    time("undo duplicate", Key::Z, Modifiers::COMMAND);
+    time("redo duplicate", Key::Y, Modifiers::COMMAND);
+    time("hide", Key::H, Modifiers::NONE);
+    time("unhide all", Key::H, Modifiers::ALT);
+    drop(time);
+
+    // Small edits on a big scene.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let c = view.center();
+    drag(
+        &mut harness,
+        c - egui::vec2(10.0, 10.0),
+        c + egui::vec2(10.0, 10.0),
+    );
+    eprintln!("small selection: {} selected", selected(&harness));
+    let mut time = |name: &str, k: Key, modifiers: Modifiers| {
+        let t = std::time::Instant::now();
+        key(&mut harness, k, modifiers);
+        eprintln!("{name}: {:?}", t.elapsed());
+    };
+    time("duplicate small", Key::D, Modifiers::COMMAND);
+    time("undo duplicate small", Key::Z, Modifiers::COMMAND);
+    time("redo duplicate small", Key::Y, Modifiers::COMMAND);
+    time("hide small", Key::H, Modifiers::NONE);
+    // For comparison: a frame with nothing to do (no splat is selected now).
+    time("no-op (hide nothing)", Key::H, Modifiers::NONE);
 }
 
 /// Where a world-space point appears on screen.
@@ -691,4 +726,88 @@ fn import_adds_a_layer() {
     assert_eq!(d.active_layer, 1);
     // Listed in the Layers panel with its splat count.
     assert!(harness.query_by_label("extra  (100)").is_some());
+}
+
+/// Viewport pixels that show something other than the background.
+fn lit_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let image = harness.render().expect("render");
+    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    image
+        .enumerate_pixels()
+        .filter(|&(x, y, p)| {
+            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5)) && p.0[..3].iter().any(|&c| c > 40)
+        })
+        .count()
+}
+
+/// Splat count and capacity of the GPU copy.
+fn gpu_size(harness: &Harness<'_, GausswerkApp>) -> (usize, usize) {
+    harness
+        .state()
+        .with_gpu_splats(|splats, _| (splats.len(), splats.capacity()))
+        .expect("GPU splats")
+}
+
+#[test]
+fn hide_lock_and_incremental_gpu_updates() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let shown = lit_pixels(&mut harness);
+    assert!(shown > 1000, "{shown}");
+    assert_eq!(gpu_size(&harness), (10_000, 10_000));
+
+    // Hide everything, then unhide it: the GPU state follows.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::H, Modifiers::NONE);
+    assert_eq!(harness.state().counts.hidden, 10_000);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(lit_pixels(&mut harness), 0);
+    key(&mut harness, Key::H, Modifiers::ALT);
+    assert_eq!(harness.state().counts.hidden, 0);
+    assert_eq!(lit_pixels(&mut harness), shown);
+
+    // Lock the left half: Select All then skips it.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    assert!(half > 1000 && half < 9000, "{half}");
+    key(&mut harness, Key::L, Modifiers::NONE);
+    assert_eq!(harness.state().counts.locked, half);
+    // Locked splats are still drawn (the active tool may draw a few pixels).
+    assert!(lit_pixels(&mut harness).abs_diff(shown) < shown / 100);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000 - half);
+
+    // Locked splats can't be hidden either; unlocked, Hide Unselected hides
+    // the left half again.
+    key(&mut harness, Key::H, Modifiers::SHIFT);
+    assert_eq!(harness.state().counts.hidden, 0);
+    key(&mut harness, Key::L, Modifiers::ALT);
+    assert_eq!(harness.state().counts.locked, 0);
+    key(&mut harness, Key::H, Modifiers::SHIFT);
+    assert_eq!(harness.state().counts.hidden, half);
+    let right_only = lit_pixels(&mut harness);
+    assert!(right_only < shown * 3 / 4, "{right_only} of {shown}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(harness.state().counts.hidden, 0);
+
+    // Duplicating grows the GPU buffers with headroom; undo and redo keep them.
+    key(&mut harness, Key::D, Modifiers::COMMAND);
+    let n = 10_000 + (10_000 - half);
+    let (len, capacity) = gpu_size(&harness);
+    assert_eq!(len, n);
+    assert!(capacity > n, "no headroom: {capacity}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(gpu_size(&harness), (10_000, capacity));
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    assert_eq!(gpu_size(&harness), (n, capacity));
+    assert_eq!(doc(&harness).splats.len(), n);
 }

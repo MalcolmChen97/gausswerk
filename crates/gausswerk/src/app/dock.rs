@@ -264,10 +264,16 @@ impl GausswerkApp {
                 ui.label(format!("{}", doc.splats.len()));
                 ui.end_row();
                 ui.label("Deleted");
-                ui.label(format!("{}", self.deleted_count));
+                ui.label(format!("{}", self.counts.deleted));
                 ui.end_row();
                 ui.label("Selected");
-                ui.label(format!("{}", self.selected_count));
+                ui.label(format!("{}", self.counts.selected));
+                ui.end_row();
+                ui.label("Hidden");
+                ui.label(format!("{}", self.counts.hidden));
+                ui.end_row();
+                ui.label("Locked");
+                ui.label(format!("{}", self.counts.locked));
                 ui.end_row();
                 ui.label("SH coefficients");
                 ui.label(format!("{} per splat", 3 + doc.splats.sh_rest_count));

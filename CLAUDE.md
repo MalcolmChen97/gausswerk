@@ -96,11 +96,22 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
   matrix, opacity, visibility) is bound in the render, selection and depth-key shaders.
   `project.wgsl` (projection, placement, layer table) is prepended to all three.
+- GPU sync is incremental: commands mark changed splats in `Document::dirty`
+  (`DirtyChunks`: one bit per 1024 splats, merged into ≤ 64 ranges), and the app writes only
+  those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the
+  count when splats are removed (undo of paste), grows by 25 % with a GPU-side copy when they
+  don't fit, and uploads everything only if the SH layout changes. The radix sort takes a
+  length below its capacity (`SortBuffers::set_len`). Layer settings need no dirty marks (the
+  layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B, Set/Add/Subtract/
   Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
   layers. Copy puts a marker text on the system clipboard because egui only sends `Paste` events
   for clipboard text; paste uses the internal clipboard only while that marker is there.
+  Delete (Del), Hide (H, Shift+H = unselected, Alt+H = unhide all) and Lock (L, Alt+L = unlock
+  all) are state flags (`FlagSelected`, `ClearFlag`). Hidden splats aren't drawn; hidden and
+  locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
+  ("visible layers"), like hidden layers.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/layer previews, active layer). Panels in `gw-tools`:
   Transform and Layers.
@@ -113,9 +124,12 @@ Testing:
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
   etc. picks a backend.
 - `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
-  simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import).
+  simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
+  hide/lock with rendered-pixel checks, GPU capacity across undo/redo).
   `GAUSSWERK_TEST_SHOTS=<dir>` saves frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p
-  gausswerk -- --ignored --nocapture` times selection and transforms on a real scene.
+  gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
+  real scene. On the 19.8M-splat house scene a small edit costs ~100–150 ms on top of a ~120 ms
+  test frame, mostly CPU passes over all splats (counts, selection center, command building).
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
@@ -124,6 +138,6 @@ Testing:
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
 **Next:** SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
-import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Incremental GPU
-updates instead of full re-uploads (state writes are 4 B/splat). Chunked buffers beyond the
-per-binding limit. Hide/lock splats, lasso/sphere selection, gizmo snapping and orientation.
+import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
+passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
+the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation.

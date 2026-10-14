@@ -1,3 +1,7 @@
+// Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
+// everything), which this lint mistakes for a typo of `(0..n).collect()`.
+#![allow(clippy::single_range_in_vec_init)]
+
 mod app;
 mod loader;
 mod theme;

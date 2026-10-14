@@ -29,17 +29,38 @@ pub struct RadixSorter {
     scatter: wgpu::ComputePipeline,
 }
 
-/// Buffers and bind groups for sorting `len` key/value pairs.
+/// Buffers and bind groups for sorting up to `capacity` key/value pairs.
 ///
-/// Fill [`SortBuffers::keys`] and [`SortBuffers::values`], call
-/// [`RadixSorter::encode`], and both buffers end up sorted by key.
+/// Fill the first [`SortBuffers::len`] entries of [`SortBuffers::keys`] and
+/// [`SortBuffers::values`], call [`RadixSorter::encode`], and they end up
+/// sorted by key.
 pub struct SortBuffers {
     pub keys: wgpu::Buffer,
     pub values: wgpu::Buffer,
     len: u32,
+    capacity: u32,
+    /// Blocks covering `capacity`. Blocks past `len` just count nothing, so
+    /// the histogram layout doesn't change with `len`.
     num_blocks: u32,
+    /// Each pass's params, whose `n` is rewritten by [`SortBuffers::set_len`].
+    pass_params: Vec<wgpu::Buffer>,
     passes: Vec<PassBindGroups>,
     scan_levels: Vec<ScanLevel>,
+}
+
+impl SortBuffers {
+    /// Changes how many pairs are sorted, up to the capacity allocated.
+    pub fn set_len(&mut self, queue: &wgpu::Queue, len: u32) {
+        assert!(len <= self.capacity, "sort length beyond capacity");
+        if len == self.len {
+            return;
+        }
+        self.len = len;
+        // `n` is the first field of `Params`.
+        for params in &self.pass_params {
+            queue.write_buffer(params, 0, bytemuck::bytes_of(&len));
+        }
+    }
 }
 
 struct PassBindGroups {
@@ -78,12 +99,13 @@ impl RadixSorter {
         }
     }
 
-    /// Allocates buffers for sorting `len` pairs. `keys` and `values` get
+    /// Allocates buffers for sorting up to `capacity` pairs (initially all of
+    /// them; see [`SortBuffers::set_len`]). `keys` and `values` get
     /// `extra_usage` on top of what the sort needs (e.g. `COPY_DST`).
     pub fn create_buffers(
         &self,
         device: &wgpu::Device,
-        len: u32,
+        capacity: u32,
         extra_usage: wgpu::BufferUsages,
     ) -> SortBuffers {
         let storage = |label, words: u32, usage| {
@@ -96,18 +118,18 @@ impl RadixSorter {
             })
         };
         let io_usage = extra_usage | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
-        let keys = storage("sort keys", len, io_usage);
-        let values = storage("sort values", len, io_usage);
-        let keys_tmp = storage("sort keys tmp", len, wgpu::BufferUsages::empty());
-        let values_tmp = storage("sort values tmp", len, wgpu::BufferUsages::empty());
+        let keys = storage("sort keys", capacity, io_usage);
+        let values = storage("sort values", capacity, io_usage);
+        let keys_tmp = storage("sort keys tmp", capacity, wgpu::BufferUsages::empty());
+        let values_tmp = storage("sort values tmp", capacity, wgpu::BufferUsages::empty());
 
-        let num_blocks = len.div_ceil(BLOCK);
+        let num_blocks = capacity.div_ceil(BLOCK);
         let hist_len = num_blocks * 256;
         let hist = storage("sort histogram", hist_len, wgpu::BufferUsages::empty());
 
         let params = |shift, scan_len| {
             let p = Params {
-                n: len,
+                n: capacity,
                 shift,
                 num_blocks,
                 len: scan_len,
@@ -115,11 +137,11 @@ impl RadixSorter {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sort params"),
                 contents: bytemuck::bytes_of(&p),
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         };
 
-        let passes = (0..PASSES)
+        let (passes, pass_params): (Vec<_>, Vec<_>) = (0..PASSES)
             .map(|pass| {
                 let params = params(pass * 8, 0);
                 // Ping-pong: even passes read the primary buffers, odd ones the temps.
@@ -129,7 +151,7 @@ impl RadixSorter {
                 } else {
                     (&keys_tmp, &values_tmp, &keys, &values)
                 };
-                PassBindGroups {
+                let bind_groups = PassBindGroups {
                     count: bind_group(device, &self.count, &[(0, &params), (1, src_k), (2, &hist)]),
                     scatter: bind_group(
                         device,
@@ -143,9 +165,10 @@ impl RadixSorter {
                             (5, dst_v),
                         ],
                     ),
-                }
+                };
+                (bind_groups, params)
             })
-            .collect();
+            .unzip();
 
         // Each scan level reduces its length by SCAN_BLOCK until one block remains.
         let mut level_buffers = vec![(hist_len, hist.clone())];
@@ -185,8 +208,10 @@ impl RadixSorter {
         SortBuffers {
             keys,
             values,
-            len,
+            len: capacity,
+            capacity,
             num_blocks,
+            pass_params,
             passes,
             scan_levels,
         }
@@ -332,6 +357,35 @@ pub(crate) mod tests {
             let gpu_keys = read_u32s(&device, &queue, &buffers.keys, len);
             let gpu_values = read_u32s(&device, &queue, &buffers.values, len);
             let got: Vec<(u32, u32)> = gpu_keys.into_iter().zip(gpu_values).collect();
+            assert!(got == expected, "GPU sort mismatch for len {len}");
+        }
+    }
+
+    #[test]
+    fn sorts_only_the_first_len_pairs() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let sorter = RadixSorter::new(&device);
+        let capacity = 10_000;
+        let mut buffers = sorter.create_buffers(&device, capacity, wgpu::BufferUsages::empty());
+        // Shrink, then grow back a little: the params must follow both ways.
+        for len in [3000usize, 7000] {
+            buffers.set_len(&queue, len as u32);
+            // Small keys past `len` would sort first if they were included.
+            let mut keys = random_keys(capacity as usize, u32::MAX, 7 + len as u32);
+            keys[len..].fill(0);
+            let values: Vec<u32> = (0..capacity).collect();
+            queue.write_buffer(&buffers.keys, 0, bytemuck::cast_slice(&keys));
+            queue.write_buffer(&buffers.values, 0, bytemuck::cast_slice(&values));
+            let mut encoder = device.create_command_encoder(&Default::default());
+            sorter.encode(&mut encoder, &buffers);
+            queue.submit([encoder.finish()]);
+
+            let mut expected: Vec<u32> = (0..len as u32).collect();
+            expected.sort_by_key(|&i| keys[i as usize]);
+            let got = read_u32s(&device, &queue, &buffers.values, len);
             assert!(got == expected, "GPU sort mismatch for len {len}");
         }
     }

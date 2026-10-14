@@ -1,8 +1,13 @@
 //! Core data model for Gausswerk. Deliberately free of any GPU or UI dependency.
 
+// Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
+// everything), which this lint mistakes for a typo of `(0..n).collect()`.
+#![allow(clippy::single_range_in_vec_init)]
+
 pub mod bounds;
 mod cloud;
 mod command;
+mod dirty;
 mod document;
 pub mod layer;
 pub mod selection;
@@ -12,8 +17,9 @@ pub mod transform;
 
 pub use cloud::SplatCloud;
 pub use command::{Command, History};
-pub use document::{Dirty, Document};
+pub use dirty::{Dirty, DirtyChunks};
+pub use document::{Document, StateCounts};
 pub use layer::{AddLayer, Batch, ColorAdjust, Layer, MergeLayer, RemoveLayer, SetLayer};
-pub use selection::{DeleteSelected, SelectionChange, SelectionMode, SelectionShape};
+pub use selection::{ClearFlag, FlagSelected, SelectionChange, SelectionMode, SelectionShape};
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};

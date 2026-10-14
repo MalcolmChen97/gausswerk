@@ -241,9 +241,11 @@ impl Command for AddLayer {
         doc.state.resize(doc.splats.len(), state);
         doc.layer_of.resize(doc.splats.len(), layer as u16);
         doc.active_layer = layer;
-        doc.dirty.resized = true;
-        doc.dirty.splats = true;
-        doc.dirty.state = true;
+        // Only the appended splats are new. (If the SH layout grew, a renderer
+        // notices that on its own and uploads everything.)
+        let added = self.start..doc.splats.len();
+        doc.dirty.splats.mark_range(added.clone());
+        doc.dirty.state.mark_range(added);
     }
 
     fn revert(&mut self, doc: &mut Document) {
@@ -261,9 +263,8 @@ impl Command for AddLayer {
         doc.layer_of.truncate(self.start);
         doc.layers.pop();
         doc.active_layer = self.old_active;
-        doc.dirty.resized = true;
-        doc.dirty.splats = true;
-        doc.dirty.state = true;
+        // Nothing to mark: the remaining splats are unchanged, and renderers
+        // notice the smaller count themselves.
     }
 }
 
@@ -281,14 +282,12 @@ impl Command for SetLayer {
     }
 
     fn apply(&mut self, doc: &mut Document) {
+        // Nothing to mark dirty: renderers get layer settings every frame.
         doc.layers[self.index] = self.new.clone();
-        // Visibility changes which splats are drawn and selectable.
-        doc.dirty.state = true;
     }
 
     fn revert(&mut self, doc: &mut Document) {
         doc.layers[self.index] = self.old.clone();
-        doc.dirty.state = true;
     }
 }
 
@@ -318,13 +317,11 @@ impl Command for RemoveLayer {
         if doc.active_layer == self.index {
             doc.active_layer = doc.fallback_layer(self.index);
         }
-        doc.dirty.state = true;
     }
 
     fn revert(&mut self, doc: &mut Document) {
         doc.layers[self.index].removed = false;
         doc.active_layer = self.old_active;
-        doc.dirty.state = true;
     }
 }
 
@@ -378,8 +375,8 @@ impl Command for MergeLayer {
         }
         doc.layers[self.src].removed = true;
         doc.active_layer = self.dst;
-        doc.dirty.splats = true;
-        doc.dirty.state = true;
+        doc.dirty.splats.mark_indices(&self.indices);
+        doc.dirty.state.mark_indices(&self.indices);
     }
 
     fn revert(&mut self, doc: &mut Document) {
@@ -395,8 +392,8 @@ impl Command for MergeLayer {
         );
         doc.layers[self.src].removed = false;
         doc.active_layer = self.old_active;
-        doc.dirty.splats = true;
-        doc.dirty.state = true;
+        doc.dirty.splats.mark_indices(&self.indices);
+        doc.dirty.state.mark_indices(&self.indices);
     }
 }
 

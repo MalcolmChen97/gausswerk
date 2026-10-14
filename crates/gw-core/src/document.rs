@@ -1,16 +1,18 @@
 use glam::{Mat4, Vec3};
 
-use crate::{Layer, SplatCloud, SplatState};
+use crate::{Dirty, Layer, SplatCloud, SplatState};
 
-/// What a renderer needs to re-upload after edits.
+/// Splat counts by state (see [`Document::state_counts`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Dirty {
-    /// Per-splat state flags and layer ids.
-    pub state: bool,
-    /// Splat data (positions, shapes, colors).
-    pub splats: bool,
-    /// The number of splats changed: GPU buffers must be recreated.
-    pub resized: bool,
+pub struct StateCounts {
+    /// As [`Document::selected_count`].
+    pub selected: usize,
+    /// Deleted, or in a deleted layer.
+    pub deleted: usize,
+    /// Hidden and not deleted.
+    pub hidden: usize,
+    /// Locked and not deleted.
+    pub locked: usize,
 }
 
 /// Everything that is edited and undone together: the splats, their editor
@@ -49,11 +51,7 @@ impl Document {
             layer_of: vec![0; n],
             layers: vec![Layer::new(layer_name)],
             active_layer: 0,
-            dirty: Dirty {
-                state: true,
-                splats: true,
-                resized: true,
-            },
+            dirty: Dirty::all(),
             revision: 0,
         }
     }
@@ -97,6 +95,23 @@ impl Document {
         (0..self.state.len())
             .filter(|&i| !self.state[i].is_deleted() && !self.layer(i).removed)
             .count()
+    }
+
+    /// Splat counts by state, in one pass.
+    pub fn state_counts(&self) -> StateCounts {
+        let mut counts = StateCounts::default();
+        for (i, s) in self.state.iter().enumerate() {
+            let layer = self.layer(i);
+            if s.is_deleted() || layer.removed {
+                counts.deleted += 1;
+                continue;
+            }
+            counts.hidden += usize::from(s.0 & SplatState::HIDDEN != 0);
+            counts.locked += usize::from(s.0 & SplatState::LOCKED != 0);
+            counts.selected +=
+                usize::from(s.is_selected() && s.is_selectable() && layer.is_shown());
+        }
+        counts
     }
 
     /// Indices of the splats in `layer` (deleted ones excluded).

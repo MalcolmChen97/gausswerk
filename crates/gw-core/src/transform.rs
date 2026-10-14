@@ -61,15 +61,15 @@ impl Command for TransformSplats {
     fn apply(&mut self, doc: &mut Document) {
         for (indices, local) in &self.groups {
             transform_splats(&mut doc.splats, indices, *local);
+            doc.dirty.splats.mark_indices(indices);
         }
-        doc.dirty.splats = true;
     }
 
     fn revert(&mut self, doc: &mut Document) {
         for (indices, local) in &self.groups {
             transform_splats(&mut doc.splats, indices, local.inverse());
+            doc.dirty.splats.mark_indices(indices);
         }
-        doc.dirty.splats = true;
     }
 }
 
@@ -313,7 +313,7 @@ mod tests {
         history.execute(&mut doc, cmd);
         assert_eq!(doc.splats.positions[1], [1.0, 2.0, 2.0]);
         assert_eq!(doc.splats.positions[0], [0.0, 1.0, 2.0]);
-        assert!(doc.dirty.splats);
+        assert!(!doc.dirty.splats.is_empty());
 
         history.undo(&mut doc);
         assert_eq!(doc.splats.positions[1], [1.0, 1.0, 2.0]);

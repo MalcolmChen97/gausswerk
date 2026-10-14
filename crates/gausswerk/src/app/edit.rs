@@ -4,7 +4,7 @@
 use eframe::{egui, egui_wgpu};
 use gw_core::layer::{extract_world, flatten};
 use gw_core::{
-    AddLayer, Batch, Command, DeleteSelected, Document, Layer, SelectionChange, SplatCloud,
+    AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
 };
 use gw_render::LayerParams;
 
@@ -20,25 +20,59 @@ pub fn is_clipboard_marker(text: &str) -> bool {
     text.starts_with(CLIPBOARD_MARKER)
 }
 
-/// (Re)creates the GPU copy of the document. Returns the uploaded SH degree.
-pub fn upload(
+/// Frees the GPU copy of the document, so the next [`sync`] uploads afresh.
+pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
+    if let Some(rs) = render_state
+        && let Some(res) = rs
+            .renderer
+            .write()
+            .callback_resources
+            .get_mut::<ViewportResources>()
+    {
+        res.splats = None;
+    }
+}
+
+/// Mirrors the `dirty` parts of `doc` to the GPU, or all of it if there is no
+/// GPU copy yet. Returns the uploaded SH degree if the number of splats on
+/// the GPU changed (or everything was uploaded), `None` if not.
+pub fn sync(
     render_state: Option<&egui_wgpu::RenderState>,
     doc: &Document,
-) -> Result<u32, String> {
+    dirty: &Dirty,
+) -> Result<Option<u32>, String> {
     let rs = render_state.ok_or("no GPU")?;
     let mut renderer = rs.renderer.write();
     let res = renderer
         .callback_resources
         .get_mut::<ViewportResources>()
         .ok_or("renderer missing")?;
-    let mut splats = res
+    let n = doc.splats.len();
+    // `res.renderer` and `res.splats` are different fields, so borrowing one
+    // mutably and the other at the same time is fine.
+    let Some(splats) = &mut res.splats else {
+        let mut splats = res
+            .renderer
+            .upload(&rs.device, &rs.queue, &doc.splats)
+            .map_err(|e| e.to_string())?;
+        splats.write_state(&rs.queue, &doc.state, &doc.layer_of, &[0..n]);
+        let degree = splats.sh_degree();
+        res.splats = Some(splats);
+        return Ok(Some(degree));
+    };
+    let old_len = splats.len();
+    let uploaded = res
         .renderer
-        .upload(&rs.device, &rs.queue, &doc.splats)
+        .resize(&rs.device, &rs.queue, splats, &doc.splats)
         .map_err(|e| e.to_string())?;
-    splats.write_state(&rs.queue, &doc.state, &doc.layer_of);
-    let degree = splats.sh_degree();
-    res.splats = Some(splats);
-    Ok(degree)
+    let state_ranges = if uploaded {
+        vec![0..n]
+    } else {
+        splats.write_splats(&rs.queue, &doc.splats, &dirty.splats.ranges(n));
+        dirty.state.ranges(n)
+    };
+    splats.write_state(&rs.queue, &doc.state, &doc.layer_of, &state_ranges);
+    Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
 }
 
 /// How each layer is drawn, with `preview` (a layer being edited) applied.
@@ -122,7 +156,7 @@ impl GausswerkApp {
         }
         self.copy(ctx);
         if let Some(doc) = &self.document
-            && let Some(delete) = DeleteSelected::new(doc)
+            && let Some(delete) = FlagSelected::delete(doc)
         {
             let mut delete: Box<dyn Command> = Box::new(delete);
             // Name it "Cut" in the history.
