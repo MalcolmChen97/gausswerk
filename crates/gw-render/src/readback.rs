@@ -50,6 +50,38 @@ impl Readback {
         self.state = State::Copied;
     }
 
+    /// Records copying one 4-byte texel of `texture` at `[x, y]` (mip 0) to
+    /// the start of the staging buffer.
+    pub fn copy_texel(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        [x, y]: [u32; 2],
+    ) {
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: None,
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.state = State::Copied;
+    }
+
     /// Starts mapping the staging buffer if last frame copied into it. Must run
     /// after that frame's commands were submitted, hence one frame later.
     pub fn start(&mut self) {

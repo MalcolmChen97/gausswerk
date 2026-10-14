@@ -293,6 +293,53 @@ fn right_drag_flies_with_wasd() {
     );
 }
 
+/// Renders a real mesh file, lit by the default sky and a sun, into
+/// `GAUSSWERK_TEST_SHOTS`: `GAUSSWERK_TEST_MESH=model.glb
+/// GAUSSWERK_TEST_SHOTS=dir cargo test -p gausswerk -- --ignored real_mesh`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_MESH"]
+fn real_mesh_renders() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_MESH") else {
+        eprintln!("GAUSSWERK_TEST_MESH not set");
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let resolve = |rel: &str| std::fs::read(dir.join(rel)).ok();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let t = std::time::Instant::now();
+    let data = std::fs::read(&path).unwrap();
+    let gw_io::Content::Mesh(scene) = gw_io::read_file(&name, &data, &resolve).unwrap() else {
+        panic!("not a mesh");
+    };
+    eprintln!("loaded in {:?}: {:?}", t.elapsed(), scene.stats());
+    let Some(mut harness) = harness() else {
+        return;
+    };
+    let app = harness.state_mut();
+    app.camera.up = UpAxis::PosY;
+    let layer = app.mesh_layer(&name, scene);
+    app.set_document(name.clone(), Document::with_layer(layer));
+    app.camera.yaw = 0.6;
+    app.camera.pitch = 0.3;
+    app.lighting.show_environment = true;
+    app.lighting.sun = true;
+    // Optionally an environment map too, with the sun matched to it.
+    if let Ok(hdri) = std::env::var("GAUSSWERK_TEST_HDRI") {
+        let image = gw_io::read_environment(&hdri, &std::fs::read(&hdri).unwrap()).unwrap();
+        app.lighting.match_sun_to(&image);
+        eprintln!(
+            "sun at azimuth {:.0}°, elevation {:.0}°",
+            app.lighting.sun_azimuth, app.lighting.sun_elevation
+        );
+        app.set_environment(Some(image));
+    }
+    harness.step();
+    harness.step();
+    shot(&mut harness, "real_mesh");
+    assert!(lit_pixels(&mut harness) > 1000);
+}
+
 /// Selection timing on a real scene:
 /// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture`
 #[test]
@@ -1487,4 +1534,287 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
             "{tool:?}: right drag didn't look around"
         );
     }
+}
+
+/// A red, unlit rectangle at depth `z` spanning `x0..x1` × `y0..y1`, facing
+/// both ways.
+fn red_quad(x0: f32, x1: f32, y0: f32, y1: f32, z: f32) -> gw_core::mesh::MeshScene {
+    use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
+    let material = Material {
+        name: "red".into(),
+        base_color: [1.0, 0.0, 0.0, 1.0],
+        unlit: true,
+        double_sided: true,
+        ..Default::default()
+    };
+    let p = Primitive::new(
+        vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]],
+        None,
+        vec![0, 1, 2, 0, 2, 3],
+        std::sync::Arc::new(material),
+    );
+    MeshScene::single(Mesh::new("quad", vec![p]))
+}
+
+/// The rendered color at a point of the window.
+fn pixel_at(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2) -> [u8; 4] {
+    let image = harness.render().expect("render");
+    let p = pos * harness.ctx.pixels_per_point();
+    image.get_pixel(p.x as u32, p.y as u32).0
+}
+
+fn is_red(p: [u8; 4]) -> bool {
+    p[0] > 180 && p[1] < 60 && p[2] < 60
+}
+
+#[test]
+fn mesh_layers_hide_splats_merge_and_take_focus() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A red square between the camera and the left half of the grid.
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!((d.layers.len(), d.active_layer), (2, 1));
+    assert!(d.layers[1].is_mesh());
+    assert!(harness.query_by_label("⏶ quad  (2 triangles)").is_some());
+    let status = &harness.state().status;
+    assert!(status.contains("2 triangles in 2 layers"), "{status}");
+
+    // Behind the square, the grid is hidden; beside it, it shows.
+    let behind = screen_pos(&harness, glam::Vec3::new(-0.5, 0.3, 0.0));
+    let beside = screen_pos(&harness, glam::Vec3::new(0.5, 0.3, 0.0));
+    let (hidden, shown) = (
+        pixel_at(&mut harness, behind),
+        pixel_at(&mut harness, beside),
+    );
+    shot(&mut harness, "mesh_over_splats");
+    assert!(is_red(hidden), "{hidden:?}");
+    assert!(!is_red(shown) && shown[0] > 40, "{shown:?}");
+
+    // Double-clicking the square focuses on it, not on the grid behind.
+    double_click(&mut harness, behind, Modifiers::NONE);
+    let target = harness.state().camera.target;
+    assert!((target.z - z).abs() < 0.02 * z.abs(), "{target} vs z = {z}");
+    // The camera turned (from where it stood), so the spot moved on screen.
+    let behind = screen_pos(&harness, glam::Vec3::new(-0.5, 0.3, 0.0));
+    assert!(is_red(pixel_at(&mut harness, behind)));
+
+    // Hiding its only node (as the Outliner does) reveals the grid.
+    let old = doc(&harness).layers[1].clone();
+    let mut new = old.clone();
+    if let gw_core::LayerContent::Mesh(scene) = &mut new.content {
+        scene.nodes[0].visible = false;
+    }
+    harness.state_mut().execute(Box::new(gw_core::SetLayer {
+        name: "Hide Node".into(),
+        index: 1,
+        old,
+        new,
+    }));
+    harness.step();
+    assert!(!is_red(pixel_at(&mut harness, behind)));
+    harness.state_mut().undo_document();
+    harness.step();
+    assert!(is_red(pixel_at(&mut harness, behind)));
+
+    // Mesh layers merge with mesh layers only, and the merge is undoable.
+    let second = harness
+        .state()
+        .mesh_layer("b.obj", red_quad(0.0, 1.0, 0.0, 1.0, z));
+    harness
+        .state_mut()
+        .import_mesh_layer("b.obj".into(), second);
+    harness.step();
+    let d = doc(&harness);
+    assert!(gw_core::MergeLayer::new(d, 2, 0).is_none());
+    let merge = gw_core::MergeLayer::new(d, 2, 1).unwrap();
+    harness.state_mut().execute(Box::new(merge));
+    harness.step();
+    let nodes =
+        |h: &Harness<'_, GausswerkApp>| doc(h).layers[1].mesh_scene().map(|s| s.nodes.len());
+    assert_eq!(nodes(&harness), Some(2));
+    assert!(doc(&harness).layers[2].removed);
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(nodes(&harness), Some(1));
+}
+
+#[test]
+fn opening_a_mesh_file_replaces_the_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let gw_io::Content::Mesh(scene) =
+        gw_io::read_file("tri.obj", obj.as_bytes(), &gw_io::mesh::no_files).unwrap()
+    else {
+        panic!("not a mesh");
+    };
+    let layer = harness.state().mesh_layer("tri.obj", scene);
+    harness
+        .state_mut()
+        .set_document("tri.obj".into(), Document::with_layer(layer));
+    harness.step();
+    let app = harness.state();
+    let d = app.document.as_ref().unwrap();
+    assert_eq!((d.splats.len(), d.layers.len()), (0, 1));
+    assert!(app.status.contains("1 triangles"), "{}", app.status);
+    // The Layers panel counts the new document's layer, not the old one's.
+    assert!(harness.query_by_label("⏶ tri  (1 triangles)").is_some());
+    let app = harness.state();
+    let d = app.document.as_ref().unwrap();
+    // Framed: the triangle's center is the camera's target, wherever the
+    // scene's up axis turned it.
+    let (lo, hi) = d.mesh_bounds(None).unwrap();
+    assert!((app.camera.target - (lo + hi) * 0.5).length() < 1e-4);
+    // It's drawn (lit by the default sky).
+    assert!(lit_pixels(&mut harness) > 100);
+    shot(&mut harness, "mesh_only");
+
+    // Box selection finds no splats, but finishes (editing isn't blocked).
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        view.left_top() + egui::vec2(20.0, 20.0),
+        view.center(),
+    );
+    assert!(harness.state().can_edit());
+    assert_eq!(selected(&harness), 0);
+}
+
+#[test]
+fn environment_background_fills_the_view() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let ppp = harness.ctx.pixels_per_point();
+    let view = harness.state().viewport_rect;
+    let area = (view.width() * view.height() * ppp * ppp) as usize;
+    let before = lit_pixels(&mut harness);
+    harness.state_mut().lighting.show_environment = true;
+    harness.step();
+    // The default sky is bright everywhere, also between the splats.
+    let after = lit_pixels(&mut harness);
+    assert!(
+        after > before && after > area * 9 / 10,
+        "{before} → {after} of {area}"
+    );
+    shot(&mut harness, "environment_background");
+}
+
+/// A UV sphere of radius `r` around `center`, with smooth normals.
+fn sphere(center: glam::Vec3, r: f32, material: gw_core::mesh::Material) -> gw_core::mesh::Mesh {
+    use gw_core::mesh::{Mesh, Primitive};
+    let (rings, segments) = (24u32, 48u32);
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    for i in 0..=rings {
+        let theta = std::f32::consts::PI * i as f32 / rings as f32;
+        for j in 0..=segments {
+            let phi = std::f32::consts::TAU * j as f32 / segments as f32;
+            let n = glam::Vec3::new(
+                theta.sin() * phi.cos(),
+                theta.cos(),
+                theta.sin() * phi.sin(),
+            );
+            positions.push((center + n * r).to_array());
+            normals.push(n.to_array());
+        }
+    }
+    let mut indices = Vec::new();
+    let row = segments + 1;
+    for i in 0..rings {
+        for j in 0..segments {
+            let (a, b) = (i * row + j, (i + 1) * row + j);
+            indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+        }
+    }
+    let p = Primitive::new(
+        positions,
+        Some(normals),
+        indices,
+        std::sync::Arc::new(material),
+    );
+    Mesh::new("sphere", vec![p])
+}
+
+#[test]
+fn spheres_are_lit_by_sun_and_sky() {
+    use gw_core::mesh::{Material, MeshNode, MeshScene};
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Five spheres from rough plastic to polished metal, and a floor.
+    let mut scene = MeshScene::default();
+    for k in 0..5 {
+        let t = k as f32 / 4.0;
+        let material = Material {
+            base_color: [0.9, 0.5, 0.2, 1.0],
+            metallic: t,
+            roughness: 1.0 - 0.9 * t,
+            ..Default::default()
+        };
+        let mut node = MeshNode::new(format!("sphere {k}"), None, Mat4::IDENTITY);
+        let center = glam::Vec3::new(-1.0 + 0.5 * k as f32, 0.0, 0.0);
+        node.mesh = Some(std::sync::Arc::new(sphere(center, 0.2, material)));
+        scene.nodes.push(node);
+    }
+    let gray = Material {
+        base_color: [0.5, 0.5, 0.5, 1.0],
+        roughness: 0.9,
+        ..Default::default()
+    };
+    let floor = gw_core::mesh::Primitive::new(
+        vec![
+            [-3.0, -0.2, -3.0],
+            [-3.0, -0.2, 3.0],
+            [3.0, -0.2, 3.0],
+            [3.0, -0.2, -3.0],
+        ],
+        None,
+        vec![0, 1, 2, 0, 2, 3],
+        std::sync::Arc::new(gray),
+    );
+    let mut floor_node = MeshNode::new("floor", None, Mat4::IDENTITY);
+    floor_node.mesh = Some(std::sync::Arc::new(gw_core::mesh::Mesh::new(
+        "floor",
+        vec![floor],
+    )));
+    scene.nodes.push(floor_node);
+    let app = harness.state_mut();
+    app.camera.up = UpAxis::PosY;
+    let layer = app.mesh_layer("spheres.glb", scene);
+    app.set_document("spheres.glb".into(), Document::with_layer(layer));
+    // Frame the spheres, from a little above.
+    app.camera.target = glam::Vec3::ZERO;
+    app.camera.distance = 3.0;
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.35;
+    app.lighting.show_environment = true;
+    app.lighting.sun = true;
+    app.lighting.sun_azimuth = 90.0;
+    app.lighting.sun_elevation = 40.0;
+    harness.step();
+    harness.step();
+    shot(&mut harness, "pbr_spheres");
+    // The rough sphere's side facing the sun (+X) is brighter than the far side.
+    let lum = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    let lit = screen_pos(&harness, glam::Vec3::new(-0.85, 0.05, 0.0));
+    let dark = screen_pos(&harness, glam::Vec3::new(-1.15, 0.05, 0.0));
+    let (lit, dark) = (pixel_at(&mut harness, lit), pixel_at(&mut harness, dark));
+    assert!(lum(lit) > lum(dark) + 60, "{lit:?} vs {dark:?}");
 }

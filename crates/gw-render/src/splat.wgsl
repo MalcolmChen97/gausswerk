@@ -9,7 +9,8 @@ struct Uniforms {
     eye: vec4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    _pad: vec2<f32>,
+    // x: 1 to hide splats behind meshes (`mesh_depth`).
+    occlusion: vec2<f32>,
     // x: 1 if the render target is sRGB (the shader must output linear color).
     // y: SH degree to evaluate (0-3).
     // z: u32 words per splat in `sh`.
@@ -39,12 +40,18 @@ struct Uniforms {
 // Bitset of splats hit by the selection in progress.
 @group(0) @binding(6) var<storage, read> hits: array<u32>;
 @group(0) @binding(7) var<storage, read> layers: array<LayerGpu>;
+// View depth of the meshes drawn under the splats, per viewport pixel.
+@group(1) @binding(0) var mesh_depth: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     // Quad coordinate in units where the Gaussian is exp(-dot(local, local)).
     @location(0) local: vec2<f32>,
     @location(1) color: vec4<f32>,
+    // Position in the viewport (0–1, y down).
+    @location(2) screen: vec2<f32>,
+    // View depth of the splat's center, or -1 to skip the mesh depth test.
+    @location(3) @interpolate(flat) depth: f32,
 };
 
 const CULLED = vec4<f32>(0.0, 0.0, 2.0, 1.0);
@@ -163,6 +170,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 
     out.position = vec4<f32>(f.ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
     out.local = corner;
+    out.screen = vec2<f32>(out.position.x * 0.5 + 0.5, 0.5 - out.position.y * 0.5);
+    out.depth = -1.0;
+    if u.occlusion.x != 0.0 {
+        out.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
+    }
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
@@ -192,6 +204,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let alpha = min(exp(-r2) * in.color.a, 0.99);
     if alpha < 1.0 / 255.0 {
         discard;
+    }
+    if in.depth >= 0.0 {
+        let size = textureDimensions(mesh_depth);
+        let texel = min(vec2<u32>(in.screen * vec2<f32>(size)), size - 1u);
+        if in.depth > textureLoad(mesh_depth, texel, 0).r {
+            discard;
+        }
     }
     return vec4<f32>(in.color.rgb * alpha, alpha);
 }

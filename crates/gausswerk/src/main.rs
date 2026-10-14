@@ -6,6 +6,7 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 mod app;
+mod lighting;
 mod loader;
 mod theme;
 mod viewport;

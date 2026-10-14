@@ -42,6 +42,9 @@ pub struct FrameParams {
     /// Find the depth of what's seen at this pixel (viewport pixels, origin
     /// top-left); read it back with [`GpuSplats::poll_pick`].
     pub pick: Option<[f32; 2]>,
+    /// Hide splats behind meshes, using the depth given to
+    /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
+    pub mesh_occlusion: bool,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -53,7 +56,7 @@ struct Uniforms {
     proj: [[f32; 4]; 4],
     eye: [f32; 4],
     viewport: [f32; 2],
-    _pad: [f32; 2],
+    occlusion: [f32; 2],
     flags: [u32; 4],
     selection: [u32; 4],
     place: Placement,
@@ -76,6 +79,10 @@ struct KeyParams {
 pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    /// Group 1: the meshes' view depth, which hides splats behind them.
+    occluder_layout: wgpu::BindGroupLayout,
+    /// Bound when there are no meshes.
+    no_occluder: wgpu::BindGroup,
     uniforms: wgpu::Buffer,
     srgb_target: bool,
     key_pipeline: wgpu::ComputePipeline,
@@ -273,8 +280,8 @@ fn pack_range(
 fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        // A zero-length buffer can't be bound.
-        size: bytes.max(4).next_multiple_of(4),
+        // An empty buffer can't be bound, and shaders read at least one vec4.
+        size: bytes.max(16).next_multiple_of(4),
         // COPY_SRC: growing copies the contents into bigger buffers.
         usage: wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_DST
@@ -351,9 +358,47 @@ impl SplatRenderer {
             ],
         });
 
+        let occluder_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("splat occluder layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let no_occluder_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no occluder"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let no_occluder = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("no occluder"),
+            layout: &occluder_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&no_occluder_view),
+            }],
+        });
+
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("splat pipeline layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&occluder_layout)],
             immediate_size: 0,
         });
 
@@ -413,6 +458,8 @@ impl SplatRenderer {
         Self {
             pipeline,
             bind_group_layout,
+            occluder_layout,
+            no_occluder,
             uniforms,
             srgb_target: target_format.is_srgb(),
             key_pipeline,
@@ -628,7 +675,7 @@ impl SplatRenderer {
             proj: frame.proj.to_cols_array_2d(),
             eye: eye.to_array(),
             viewport: frame.viewport_px,
-            _pad: [0.0; 2],
+            occlusion: [frame.mesh_occlusion as u32 as f32, 0.0],
             flags: [
                 self.srgb_target as u32,
                 frame.max_sh_degree.min(splats.sh_degree),
@@ -658,31 +705,37 @@ impl SplatRenderer {
             lattice: &lattice,
         };
         let groups = dispatch_size(splats.count.div_ceil(256));
-        if let Some(cursor) = frame.pick
-            && splats.count > 0
-        {
-            splats.pick.encode(
-                queue,
-                encoder,
-                &self.pick,
-                &select_frame,
-                cursor,
-                splats.count,
-                groups,
-            );
+        if let Some(cursor) = frame.pick {
+            if splats.count > 0 {
+                splats.pick.encode(
+                    queue,
+                    encoder,
+                    &self.pick,
+                    &select_frame,
+                    cursor,
+                    splats.count,
+                    groups,
+                );
+            } else {
+                splats.pick.answer_nothing();
+            }
         }
-        if let Some(request) = &frame.selection
-            && splats.count > 0
-        {
-            splats.selection.encode(
-                queue,
-                encoder,
-                &self.select,
-                &select_frame,
-                request,
-                splats.count,
-                groups,
-            );
+        if let Some(request) = &frame.selection {
+            if splats.count > 0 {
+                splats.selection.encode(
+                    queue,
+                    encoder,
+                    &self.select,
+                    &select_frame,
+                    request,
+                    splats.count,
+                    groups,
+                );
+            } else if request.finish {
+                // Nothing to select (e.g. only meshes), but the app waits
+                // for an answer.
+                splats.selection.answer_empty();
+            }
         }
 
         // The camera looks down -Z, so world-space forward is minus the third
@@ -720,14 +773,28 @@ impl SplatRenderer {
     }
 
     /// Records the draw into `pass`. The viewport must already be set to the
-    /// area the splats should cover.
-    pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>, splats: &GpuSplats) {
+    /// area the splats should cover. `occluder` holds the view depth of
+    /// meshes drawn under the splats (with [`FrameParams::mesh_occlusion`]).
+    pub fn paint(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        splats: &GpuSplats,
+        occluder: Option<&wgpu::BindGroup>,
+    ) {
         if splats.count == 0 {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &splats.bind_group, &[]);
+        pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
         pass.draw(0..4, 0..splats.count);
+    }
+
+    /// The layout of the bind group given to [`SplatRenderer::paint`] as
+    /// `occluder`: binding 0 is an `R32Float` texture of view depths at the
+    /// viewport's pixels.
+    pub fn occluder_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.occluder_layout
     }
 }
 
@@ -955,6 +1022,7 @@ mod tests {
             selection_transform: None,
             selection_lattice: None,
             pick: None,
+            mesh_occlusion: false,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1012,6 +1080,7 @@ mod tests {
                 selection_transform: None,
                 selection_lattice: None,
                 pick: Some(pixel),
+                mesh_occlusion: false,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
@@ -1296,6 +1365,7 @@ mod tests {
             selection_transform,
             selection_lattice,
             pick: None,
+            mesh_occlusion: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(queue, &mut encoder, splats, &frame);
@@ -1313,7 +1383,7 @@ mod tests {
                 })],
                 ..Default::default()
             });
-            renderer.paint(&mut pass, splats);
+            renderer.paint(&mut pass, splats, None);
         }
         // Rows of a texture copy must be 256-byte aligned: 64 px * 4 bytes = 256.
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1511,6 +1581,7 @@ mod tests {
             selection_transform: None,
             selection_lattice: None,
             pick: None,
+            mesh_occlusion: false,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());

@@ -69,6 +69,8 @@ pub(crate) struct SelectionBuffers {
     params: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     readback: Readback,
+    /// A selection finished with no splats to test: report no hits.
+    empty: bool,
 }
 
 /// Inputs for [`SelectionBuffers::encode`] that come from the frame.
@@ -124,17 +126,26 @@ impl SelectionBuffers {
             params,
             bind_group,
             readback: Readback::new(device, "selection readback", size),
+            empty: false,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.readback.busy()
+        self.empty || self.readback.busy()
     }
 
     /// Starts mapping the staging buffer if last frame copied into it. Must run
     /// after that frame's commands were submitted, hence one frame later.
     pub fn start_readback(&mut self) {
         self.readback.start();
+    }
+
+    /// Makes the next poll report a finished selection without hits (there
+    /// are no splats to test).
+    pub fn answer_empty(&mut self) {
+        if !self.readback.busy() {
+            self.empty = true;
+        }
     }
 
     /// Records one selection dispatch (and the readback copy if `finish`).
@@ -194,6 +205,9 @@ impl SelectionBuffers {
 
     /// Returns the hit bitset once a finished stroke has been read back.
     pub fn poll(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
+        if std::mem::take(&mut self.empty) {
+            return Some(Vec::new());
+        }
         let bytes = self.readback.poll(device)?;
         // Copied: a byte vector isn't necessarily aligned for `u32`.
         Some(bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))

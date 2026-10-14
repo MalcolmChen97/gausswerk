@@ -1,7 +1,8 @@
 //! The Layers panel: visibility, the active layer, renaming, merging,
 //! deleting and per-layer color adjustment.
 
-use gw_core::{ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer};
+use gw_core::mesh::Id;
+use gw_core::{AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel};
 
@@ -11,15 +12,16 @@ pub struct LayersPanel {
     color_edit: Option<(usize, ColorAdjust)>,
     /// Name being typed for the active layer.
     name_edit: Option<(usize, String)>,
-    /// Live splat count per layer, for the document revision it was counted at.
-    counts: Option<(u64, Vec<usize>)>,
+    /// Live splat (or triangle) count per layer, for the document state
+    /// (id and revision) it was counted at.
+    counts: Option<((Id, u64), Vec<usize>)>,
 }
 
 impl LayersPanel {
     fn counts(&mut self, ctx: &EditorContext<'_>) -> Vec<usize> {
         let doc = ctx.document;
-        if let Some((revision, counts)) = &self.counts
-            && *revision == doc.revision
+        if let Some((key, counts)) = &self.counts
+            && *key == (doc.id, doc.revision)
             && counts.len() == doc.layers.len()
         {
             return counts.clone();
@@ -30,7 +32,13 @@ impl LayersPanel {
                 counts[layer as usize] += 1;
             }
         }
-        self.counts = Some((doc.revision, counts.clone()));
+        // Mesh layers count triangles.
+        for (count, layer) in counts.iter_mut().zip(&doc.layers) {
+            if let Some(scene) = layer.mesh_scene() {
+                *count = scene.stats().triangles;
+            }
+        }
+        self.counts = Some(((doc.id, doc.revision), counts.clone()));
         counts
     }
 
@@ -73,7 +81,11 @@ impl LayersPanel {
                         },
                     );
                 }
-                let label = format!("{}  ({})", layer.name, counts[index]);
+                let label = if layer.is_mesh() {
+                    format!("⏶ {}  ({} triangles)", layer.name, counts[index])
+                } else {
+                    format!("{}  ({})", layer.name, counts[index])
+                };
                 let text = if layer.visible {
                     egui::RichText::new(label)
                 } else {
@@ -89,13 +101,18 @@ impl LayersPanel {
     fn actions(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
         let active = doc.active_layer;
-        // The live layer created before the active one.
-        let below = (0..active).rev().find(|&l| !doc.layers[l].removed);
+        let is_mesh = doc.layers[active].is_mesh();
+        // The live layer of the same kind created before the active one:
+        // splats merge with splats, meshes with meshes.
+        let below = (0..active)
+            .rev()
+            .find(|&l| !doc.layers[l].removed && doc.layers[l].same_kind(&doc.layers[active]));
         let live_layers = doc.layers.iter().filter(|l| !l.removed).count();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Select")
+                .add_enabled(!is_mesh, egui::Button::new("Select"))
                 .on_hover_text("Select every splat in the active layer")
+                .on_disabled_hover_text("Mesh layers have no splats to select.")
                 .clicked()
                 && let Some(change) = SelectionChange::from_fn("Select Layer", doc, |i, _| {
                     doc.layer_of[i] as usize == active
@@ -103,12 +120,23 @@ impl LayersPanel {
             {
                 ctx.execute(change);
             }
+            if is_mesh
+                && ui
+                    .button("Duplicate")
+                    .on_hover_text("Copy the active mesh layer into a new layer")
+                    .clicked()
+            {
+                let mut copy = doc.layers[active].clone();
+                copy.name = format!("{} copy", copy.name);
+                ctx.execute(AddLayer::mesh("Duplicate Layer", copy));
+            }
             if ui
                 .add_enabled(below.is_some(), egui::Button::new("Merge down"))
                 .on_hover_text(
-                    "Move the active layer's splats into the layer below it, keeping \
-                     their look (transform and color are baked in).",
+                    "Move the active layer's content into the nearest layer of the same \
+                     kind below it, keeping its look (transform and color are baked in).",
                 )
+                .on_disabled_hover_text("No layer of the same kind (splats or mesh) below.")
                 .clicked()
                 && let Some(below) = below
                 && let Some(merge) = MergeLayer::new(doc, active, below)

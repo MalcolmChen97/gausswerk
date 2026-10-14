@@ -13,7 +13,8 @@ introducing them.
 - Rust, Cargo workspace, edition 2024, resolver 3.
 - **wgpu** for all rendering (WGSL shaders). Native: Vulkan/DX12/Metal. Web: WebGPU.
 - **egui / eframe 0.36** for UI. Planned: `egui_dock` for panels, `transform-gizmo-egui` for gizmos.
-- Planned crates: `glam` + `bytemuck` (math/GPU data), `gltf` + `tobj` (mesh import), `rfd` (file dialogs, works on web).
+- Crates: `glam` + `bytemuck` (math/GPU data), `gltf` + `tobj` (mesh import), `image` (png/jpeg
+  textures, hdr/exr environment maps), `rfd` (file dialogs, works on web).
 - Web build via **trunk** (`crates/gausswerk/index.html`, canvas id `gausswerk_canvas`).
 - Bevy and Tauri were considered and rejected: Bevy because of API churn and its complex
   custom-render APIs; Tauri because it would mean two UI stacks.
@@ -80,14 +81,51 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Status / next milestone
 
-Splat files open (File → Open / Import… as a layer / drag and drop / `cargo run -- file`) and
-save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io::read_any` →
-`SplatCloud` → `Document` → `gw_render::SplatRenderer::upload` → an egui-wgpu paint callback.
+Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). The pipeline:
+`gw_io::read_file` → `SplatCloud` or `MeshScene` → `Document` → `gw_render::SplatRenderer` /
+`SceneRenderer` → an egui-wgpu paint callback (`viewport.rs`: scene passes, then splats).
 
 - Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
   (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
   SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).
-  `examples/inspect.rs` prints file statistics; `examples/convert.rs` converts by extension.
+  Meshes (`gw_io::mesh`, read only): glTF/GLB (`gltf` crate; external/data-URI buffers;
+  `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
+  *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/
+  `map_Pr`/`norm` used, `map_Bump` only if it looks like a normal map), PLY meshes (same
+  parser as splats: `is_splat_ply` decides; normals, colors, per-vertex or per-corner UVs,
+  `comment TextureFile`). Referenced files come through a `Resolver` callback: natively next
+  to the file, on the web from the files picked/dropped together. OBJ/PLY materials are
+  double-sided. Environment maps: `read_environment` (hdr/exr linear, png/jpg linearized).
+  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension.
+- Meshes (`gw_core::mesh`): `MeshScene` = flat node list (parents first; `local` Mat4,
+  visibility, tint/opacity) holding `Arc<Mesh>` → `Primitive`s (positions, normals computed
+  if missing, 2 UV sets, linear vertex colors, tangents) → `Arc<Material>` (glTF
+  metallic-roughness, linear colors) → `Arc<Texture>` (RGBA8). Everything has a unique `Id`, so
+  cloning a scene into a command is cheap and the GPU caches by id. A mesh layer is a `Layer`
+  with `content: LayerContent::Mesh(scene)` and no splats (`Document::with_layer` for
+  mesh-only documents, `AddLayer::mesh`); imported meshes get a layer rotation that stands
+  their Y-up upright in the scene's up axis. `MergeLayer` refuses mixed kinds; mesh merges
+  append the nodes with the transform/colour difference in the moved roots (no vertex baking).
+  Transform tools with no selection move mesh layers like splat layers. Mesh layers aren't saved.
+- Scene rendering (`gw_render::scene::SceneRenderer`): offscreen Rgba16Float 4× MSAA,
+  reversed depth; background (environment or transparent for the solid colour), opaque
+  meshes, then blended ones far to near (pipelines per blend/double-sided/mirrored, made
+  lazily). PBR: split-sum IBL (equirect map prefiltered for GGX in `prefilter.wgsl`, 7 roughness
+  mips; SH9 irradiance on the CPU; Karis's analytic env BRDF), optional sun with a 2048² shadow
+  map fitted to the meshes' bounds, derivative tangent frames when a mesh has no tangents.
+  The MSAA depth resolves to linear view depth; `splat.wgsl` discards splats behind it (flat
+  `depth` varying; `FrameParams::mesh_occlusion`, group 1 `occluder`). The composite pass
+  (`post.wgsl`: exposure, PBR Neutral/ACES tone mapping, sRGB) is painted under the splats.
+  Nothing runs with no meshes and a solid background. Mesh GPU data (`scene/cache.rs`) syncs
+  on document edits (`edit::sync_meshes`), textures get GPU mipmaps (`scene/mipmap.rs`).
+  Focus picks read the mesh depth too and take the nearer of splats and meshes.
+- Lighting (`gausswerk/src/lighting.rs`, Lighting tab, persisted): environment map (File →
+  Environment map…, or dropped .hdr/.exr; default procedural sky), intensity, rotation, show
+  as background (+ blur), sun azimuth/elevation (relative to the map; "Match environment" aims
+  it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
+  Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
+  tree with per-node visibility (a `SetLayer` with the changed scene).
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -157,7 +195,7 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform, Layers, Primitives and Fill Holes.
+  Transform, Layers, Outliner, Primitives and Fill Holes.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
@@ -192,6 +230,10 @@ Testing:
   gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
   real scene. On the 19.8M-splat house scene a small edit costs ~100–150 ms on top of a ~120 ms
   test frame, mostly CPU passes over all splats (counts, selection center, command building).
+  `GAUSSWERK_TEST_MESH=<file> [GAUSSWERK_TEST_HDRI=<file>] GAUSSWERK_TEST_SHOTS=<dir> cargo
+  test -p gausswerk -- --ignored real_mesh` renders a real mesh (Khronos DamagedHelmet works).
+- The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
+  the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
@@ -205,5 +247,9 @@ import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fe
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
 view-aligned cages, soft falloff into unselected
-neighbours, multithreaded apply. Later: baking lit glTF meshes into splats, see
+neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
+transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,
+Draco/meshopt), mesh export, picking/selecting nodes in the viewport and per-node transforms in
+the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
+casting shadows, persisting the HDRI path. Later: baking lit glTF meshes into splats, see
 `docs/design/mesh-to-splat.md`.

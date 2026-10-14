@@ -5,6 +5,7 @@ mod fill_panel;
 mod gizmo;
 mod lattice_tool;
 mod layers_panel;
+mod outliner_panel;
 mod primitives_panel;
 mod selection_tools;
 mod transform_tools;
@@ -15,6 +16,7 @@ pub use axes_editor::AxesEditor;
 pub use fill_panel::FillPanel;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
+pub use outliner_panel::OutlinerPanel;
 pub use primitives_panel::PrimitivesPanel;
 pub use selection_tools::{BoxSelect, BrushSelect};
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
@@ -28,6 +30,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_tool(LatticeTool::default());
     registry.register_panel(TransformPanel::default());
     registry.register_panel(LayersPanel::default());
+    registry.register_panel(OutlinerPanel);
     registry.register_panel(PrimitivesPanel::default());
     registry.register_panel(FillPanel::default());
 }

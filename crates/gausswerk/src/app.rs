@@ -1,19 +1,24 @@
 mod dock;
 mod edit;
 
+use std::sync::Arc;
+
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
+use gw_core::environment::HdrImage;
 use gw_core::{
     ClearFlag, Command, Document, FlagSelected, History, SelectionChange, SelectionMode,
     SelectionStats, SplatCloud, StateCounts, transform::rotation_part, transform_command,
 };
 use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
 use gw_render::{
-    GpuSplats, OrbitCamera, Projection, SelectionRequest, SplatRenderer, StandardView, UpAxis,
+    GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
+    StandardView, UpAxis,
 };
 
-use crate::loader::{JobResult, LoadMode, Loader};
+use crate::lighting::LightingSettings;
+use crate::loader::{Content, JobResult, LoadMode, Loader};
 use crate::theme::Theme;
 use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
 use dock::Tab;
@@ -34,6 +39,8 @@ struct Persisted {
     orthographic: bool,
     #[serde(default = "default_fov_degrees")]
     fov_degrees: f32,
+    #[serde(default)]
+    lighting: LightingSettings,
 }
 
 fn default_fov_degrees() -> f32 {
@@ -49,6 +56,9 @@ pub struct GausswerkApp {
     history: History,
     camera: OrbitCamera,
     view_settings: ViewSettings,
+    lighting: LightingSettings,
+    /// The loaded environment map; `None` = the default sky.
+    environment: Option<Arc<HdrImage>>,
     selection_settings: SelectionSettings,
     transform_settings: TransformSettings,
     /// What the active tool previewed last frame (shown live in panels), and
@@ -98,6 +108,10 @@ pub struct GausswerkApp {
     /// Numbers names of pasted layers.
     paste_count: usize,
     status: String,
+    /// What the scene holds, as last shown in `status`, and the SH degree
+    /// of the splats on the GPU.
+    summary: String,
+    sh_degree: u32,
 }
 
 /// A pick for focusing, with the camera it was made from.
@@ -106,6 +120,10 @@ struct FocusPick {
     proj: Mat4,
     /// The cursor in normalized device coordinates.
     ndc: glam::Vec2,
+    /// The view depth of what the splats and the meshes show there, once
+    /// each has been read back (`Some(None)`: nothing).
+    splat_depth: Option<Option<f32>>,
+    mesh_depth: Option<Option<f32>>,
 }
 
 /// The camera turning to look at a picked point (or, in an orthographic view,
@@ -131,7 +149,8 @@ struct PendingSelection {
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut status = String::from(
-            "Open a splat file (.ply, .spz, .splat) with File → Open… or drag and drop.",
+            "Open a splat file (.ply, .spz, .splat) or a mesh (.obj, .ply, .gltf, .glb) \
+             with File → Open… or drag and drop.",
         );
 
         let render_state = cc.wgpu_render_state.clone().filter(|rs| {
@@ -147,12 +166,14 @@ impl GausswerkApp {
         });
         if let Some(rs) = &render_state {
             let renderer = SplatRenderer::new(&rs.device, rs.target_format);
+            let scene = SceneRenderer::new(&rs.device, &rs.queue, rs.target_format);
             rs.renderer
                 .write()
                 .callback_resources
                 .insert(ViewportResources {
                     renderer,
                     splats: None,
+                    scene,
                 });
         }
 
@@ -176,6 +197,8 @@ impl GausswerkApp {
             history: History::default(),
             camera: OrbitCamera::default(),
             view_settings: ViewSettings::default(),
+            lighting: LightingSettings::default(),
+            environment: None,
             selection_settings: SelectionSettings::default(),
             transform_settings: TransformSettings::default(),
             tool_preview: None,
@@ -203,6 +226,8 @@ impl GausswerkApp {
             clipboard: None,
             paste_count: 0,
             status,
+            summary: String::new(),
+            sh_degree: 0,
         };
         if let Some(saved) = cc
             .storage
@@ -220,6 +245,7 @@ impl GausswerkApp {
                 .fov_degrees
                 .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
                 .to_radians();
+            app.lighting = saved.lighting;
         }
         app.theme.apply(&cc.egui_ctx);
         app
@@ -244,15 +270,30 @@ impl GausswerkApp {
         while let Some(result) = self.loader.poll() {
             match result {
                 JobResult::Loaded(Ok(loaded)) => {
-                    // The file says it was trained with anti-aliasing; without
-                    // that, there's no way to tell, so keep the user's choice.
-                    if loaded.antialiased {
-                        self.view_settings.mip_filter = true;
-                    }
-                    if loaded.mode == LoadMode::Import && self.document.is_some() {
-                        self.import_layer(loaded.name, loaded.cloud);
-                    } else {
-                        self.set_cloud(loaded.name, loaded.cloud);
+                    let import = loaded.mode == LoadMode::Import && self.document.is_some();
+                    match loaded.content {
+                        Content::Splats { cloud, antialiased } => {
+                            // The file says it was trained with anti-aliasing;
+                            // without that, there's no way to tell, so keep
+                            // the user's choice.
+                            if antialiased {
+                                self.view_settings.mip_filter = true;
+                            }
+                            if import {
+                                self.import_layer(loaded.name, cloud);
+                            } else {
+                                self.set_cloud(loaded.name, cloud);
+                            }
+                        }
+                        Content::Mesh(scene) => {
+                            let layer = self.mesh_layer(&loaded.name, scene);
+                            if import {
+                                self.import_mesh_layer(loaded.name, layer);
+                            } else {
+                                self.set_document(loaded.name, Document::with_layer(layer));
+                            }
+                        }
+                        Content::Environment(image) => self.set_environment(Some(image)),
                     }
                 }
                 JobResult::Saved(Ok(path)) => self.status = format!("Saved {path}"),
@@ -268,13 +309,36 @@ impl GausswerkApp {
 
     /// Replaces the scene with `cloud`.
     fn set_cloud(&mut self, name: String, cloud: SplatCloud) {
-        let layer_name = name
-            .rsplit_once('.')
-            .map_or(name.as_str(), |(stem, _)| stem);
-        self.camera.frame_points(&cloud.positions, Mat4::IDENTITY);
+        let layer_name = edit::file_stem(&name).to_owned();
+        self.set_document(name, Document::new(cloud, layer_name));
+    }
+
+    /// Uses `image` as the environment map (`None`: the default sky).
+    fn set_environment(&mut self, image: Option<HdrImage>) {
+        self.environment = image.map(Arc::new);
+        if let Some(rs) = &self.render_state
+            && let Some(res) = rs
+                .renderer
+                .write()
+                .callback_resources
+                .get_mut::<ViewportResources>()
+        {
+            res.scene
+                .set_environment(&rs.device, &rs.queue, self.environment.as_deref());
+        }
+        if let Some(env) = &self.environment {
+            self.status = format!("Environment: {}", env.name);
+        }
+    }
+
+    /// Replaces the scene with `doc`, framing it in view.
+    fn set_document(&mut self, name: String, doc: Document) {
+        if let Some((center, radius)) = edit::scene_sphere(&doc, None) {
+            self.camera.frame_sphere(center, radius);
+        }
         // Free the old scene's GPU buffers before the new one is uploaded.
         edit::drop_gpu_copy(self.render_state.as_ref());
-        self.document = Some(Document::new(cloud, layer_name));
+        self.document = Some(doc);
         self.history.clear();
         self.pending_selection = None;
         self.target_cache = None;
@@ -421,9 +485,10 @@ impl GausswerkApp {
     }
 
     fn frame_scene(&mut self) {
-        if let Some(doc) = &self.document {
-            self.camera
-                .frame_points(&edit::sample_world_positions(doc, None), Mat4::IDENTITY);
+        if let Some(doc) = &self.document
+            && let Some((center, radius)) = edit::scene_sphere(doc, None)
+        {
+            self.camera.frame_sphere(center, radius);
         }
     }
 
@@ -485,9 +550,7 @@ impl GausswerkApp {
             None => {
                 self.target_stats = None;
                 let layer = doc.active_layer;
-                let world = edit::sample_world_positions(doc, Some(layer));
-                let pivot =
-                    gw_core::bounds::robust_bounds(&world).map_or(Vec3::ZERO, |(center, _)| center);
+                let pivot = edit::scene_sphere(doc, Some(layer)).map_or(Vec3::ZERO, |(c, _)| c);
                 TransformTarget {
                     pivot,
                     orientation: doc.layers[layer].transform.rotation,
@@ -518,22 +581,44 @@ impl GausswerkApp {
                 .camera
                 .projection_matrix(rect.width() / rect.height().max(1.0)),
             ndc,
+            splat_depth: None,
+            mesh_depth: None,
         });
     }
 
-    /// Starts turning the camera once a focus pick has been read back.
+    /// Starts turning the camera once a focus pick has been read back, from
+    /// the splats and the meshes both.
     fn receive_focus(&mut self) {
-        if self.pending_focus.is_none() {
+        let Some(pick) = &mut self.pending_focus else {
             return;
+        };
+        if let Some(rs) = &self.render_state
+            && let Some(res) = rs
+                .renderer
+                .write()
+                .callback_resources
+                .get_mut::<ViewportResources>()
+        {
+            if pick.splat_depth.is_none() {
+                pick.splat_depth = match &mut res.splats {
+                    Some(splats) => splats.poll_pick(&rs.device),
+                    None => Some(None),
+                };
+            }
+            if pick.mesh_depth.is_none() {
+                pick.mesh_depth = res.scene.poll_pick(&rs.device);
+            }
         }
-        let Some(depth) = self
-            .with_gpu_splats(|splats, rs| splats.poll_pick(&rs.device))
-            .flatten()
-        else {
+        let (Some(splat_depth), Some(mesh_depth)) = (pick.splat_depth, pick.mesh_depth) else {
             return;
         };
         let Some(pick) = self.pending_focus.take() else {
             return;
+        };
+        // Whichever is nearer.
+        let depth = match (splat_depth, mesh_depth) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
         let Some(depth) = depth else {
             self.status = "Nothing solid under the cursor to focus on".into();
@@ -616,14 +701,24 @@ impl GausswerkApp {
         if edited {
             self.counts = doc.state_counts();
             self.counted_revision = Some(doc.revision);
+            // Mesh layers changed maybe: upload new meshes, free unused ones.
+            edit::sync_meshes(self.render_state.as_ref(), doc);
         }
         match edit::sync(self.render_state.as_ref(), doc, &dirty) {
             Ok(Some(sh_degree)) => {
-                self.status = format!(
-                    "{} splats in {} layer(s), SH degree {sh_degree}",
-                    doc.splats.len(),
-                    doc.layers.iter().filter(|l| !l.removed).count()
-                );
+                self.sh_degree = sh_degree;
+                self.summary = edit::scene_summary(doc, sh_degree);
+                self.status = self.summary.clone();
+            }
+            // The splats on the GPU didn't change, but layers may have (a
+            // mesh imported, layers merged): show that, but don't overwrite
+            // other messages otherwise.
+            Ok(None) if edited => {
+                let summary = edit::scene_summary(doc, self.sh_degree);
+                if summary != self.summary {
+                    self.status = summary.clone();
+                    self.summary = summary;
+                }
             }
             Ok(None) => {}
             Err(e) => self.status = e,
@@ -705,6 +800,11 @@ impl GausswerkApp {
         let Some(doc) = &self.document else {
             return;
         };
+        // A layer being previewed with a different node tree (like hiding
+        // a node in the outliner) shows that tree.
+        let preview_scene = layer_preview
+            .as_ref()
+            .and_then(|(i, l)| Some((*i, l.mesh_scene()?.clone())));
         let mut layers = edit::layer_params(doc, layer_preview);
         let mut selection_transform = None;
         if let Some(delta) = preview {
@@ -715,6 +815,16 @@ impl GausswerkApp {
                 active.model = delta * active.model;
             }
         }
+        let mut mesh_draws = Vec::new();
+        for (i, layer) in doc.layers.iter().enumerate() {
+            let scene = match &preview_scene {
+                Some((index, scene)) if *index == i => Some(scene),
+                _ => layer.mesh_scene(),
+            };
+            if let Some(scene) = scene {
+                gw_render::scene::collect_draws(scene, &layers[i], &mut mesh_draws);
+            }
+        }
         let extras = FrameExtras {
             selection: request,
             selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
@@ -722,8 +832,10 @@ impl GausswerkApp {
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
             pick: self.focus_request.take(),
+            mesh_draws,
+            lighting: self.lighting.to_render(self.camera.up),
         };
-        let shape = viewport::splat_shape(ctx, rect, &self.camera, &self.view_settings, extras);
+        let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
     }
 
@@ -864,9 +976,18 @@ impl GausswerkApp {
                     ui.close();
                     self.loader.open_dialog(ctx, LoadMode::Import);
                 }
+                if ui
+                    .button("Environment map…")
+                    .on_hover_text("Light meshes with an HDRI (.hdr, .exr)")
+                    .clicked()
+                {
+                    ui.close();
+                    self.loader.open_dialog(ctx, LoadMode::Environment);
+                }
                 ui.separator();
                 ui.add_enabled_ui(has_doc, |ui| {
-                    ui.label(egui::RichText::new("Save visible layers as").weak());
+                    ui.label(egui::RichText::new("Save visible splat layers as").weak())
+                        .on_hover_text("Mesh layers aren't saved (yet).");
                     for format in gw_io::Format::ALL {
                         let label = format!("{}…", format.description());
                         if ui.button(label).clicked() {
@@ -973,7 +1094,7 @@ impl GausswerkApp {
                 self.view_settings_ui(ui);
             });
             ui.menu_button("Window", |ui| {
-                let mut tabs = vec![Tab::Tools, Tab::Scene, Tab::History];
+                let mut tabs = vec![Tab::Tools, Tab::Scene, Tab::Lighting, Tab::History];
                 tabs.extend(panel_titles(&mut self.registry).into_iter().map(Tab::Panel));
                 for tab in tabs {
                     let path = self.dock.find_tab(&tab);
@@ -1170,6 +1291,7 @@ impl eframe::App for GausswerkApp {
             fly_speed: self.camera.fly_speed,
             orthographic: self.camera.projection == Projection::Orthographic,
             fov_degrees: self.camera.fov_y.to_degrees(),
+            lighting: self.lighting.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

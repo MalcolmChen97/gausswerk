@@ -55,6 +55,8 @@ pub(crate) struct PickBuffers {
     params: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     readback: Readback,
+    /// A pick was asked for with no splats to look at: answer "nothing seen".
+    nothing: bool,
 }
 
 impl PickBuffers {
@@ -99,15 +101,24 @@ impl PickBuffers {
             params,
             bind_group,
             readback: Readback::new(device, "pick readback", size),
+            nothing: false,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.readback.busy()
+        self.nothing || self.readback.busy()
     }
 
     pub fn start_readback(&mut self) {
         self.readback.start();
+    }
+
+    /// Makes the next poll report that nothing is seen (there are no splats
+    /// to pick from).
+    pub fn answer_nothing(&mut self) {
+        if !self.readback.busy() {
+            self.nothing = true;
+        }
     }
 
     /// Records the pass for the pixel `cursor` (viewport pixels, y down) and
@@ -157,6 +168,9 @@ impl PickBuffers {
     /// Once a pick has been read back: the view depth of what's seen at the
     /// pixel, or `Some(None)` if nothing solid is there.
     pub fn poll(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
+        if std::mem::take(&mut self.nothing) {
+            return Some(None);
+        }
         let bytes = self.readback.poll(device)?;
         let words: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes);
         let n = words[0].min(MAX_PICKS) as usize;

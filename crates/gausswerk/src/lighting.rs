@@ -1,0 +1,287 @@
+//! Lighting and background settings (environment map, sun, exposure) and
+//! their panel. They light meshes only: splats carry their own baked light.
+
+use std::sync::Arc;
+
+use eframe::egui;
+use glam::{Mat3, Vec3};
+use gw_core::environment::HdrImage;
+use gw_render::{Background, Lighting, Sun, ToneMapping, UpAxis};
+
+/// User-facing lighting settings, saved between sessions (except the
+/// environment map itself).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LightingSettings {
+    pub environment_intensity: f32,
+    /// Turn of the environment map around the up axis, in degrees.
+    pub environment_rotation: f32,
+    /// Show the environment map behind everything (else a solid color).
+    pub show_environment: bool,
+    /// Blur of the shown environment (0–1).
+    pub background_blur: f32,
+    pub sun: bool,
+    /// Direction of the sun relative to the environment map, in degrees:
+    /// azimuth 0 = the map's center, elevation 90 = straight up.
+    pub sun_azimuth: f32,
+    pub sun_elevation: f32,
+    pub sun_intensity: f32,
+    /// Linear RGB.
+    pub sun_color: [f32; 3],
+    pub shadows: bool,
+    /// Exposure in stops (EV).
+    pub exposure: f32,
+    /// Index into [`ToneMapping::ALL`].
+    pub tone_mapping: usize,
+}
+
+impl Default for LightingSettings {
+    fn default() -> Self {
+        Self {
+            environment_intensity: 1.0,
+            environment_rotation: 0.0,
+            show_environment: false,
+            background_blur: 0.0,
+            sun: false,
+            sun_azimuth: 45.0,
+            sun_elevation: 50.0,
+            sun_intensity: 3.0,
+            sun_color: [1.0, 0.96, 0.9],
+            shadows: true,
+            exposure: 0.0,
+            tone_mapping: 0,
+        }
+    }
+}
+
+/// Color of the viewport behind everything when no environment is shown.
+pub const BACKGROUND_GRAY: u8 = 20;
+
+impl LightingSettings {
+    /// World direction → environment direction: the scene's up axis turned
+    /// to +Y, then the map's turn.
+    fn environment_rotation(&self, up: UpAxis) -> Mat3 {
+        Mat3::from_rotation_y(-self.environment_rotation.to_radians())
+            * Mat3::from_quat(up.to_y_up())
+    }
+
+    /// The settings as the renderer takes them, for a scene whose up axis is `up`.
+    pub fn to_render(&self, up: UpAxis) -> Lighting {
+        let rotation = self.environment_rotation(up);
+        let (azimuth, elevation) = (
+            self.sun_azimuth.to_radians(),
+            self.sun_elevation.to_radians(),
+        );
+        let in_env = Vec3::new(
+            elevation.cos() * azimuth.sin(),
+            elevation.sin(),
+            -elevation.cos() * azimuth.cos(),
+        );
+        Lighting {
+            environment_intensity: self.environment_intensity,
+            environment_rotation: rotation,
+            background: if self.show_environment {
+                Background::Environment {
+                    blur: self.background_blur,
+                }
+            } else {
+                Background::Solid
+            },
+            background_color: [f32::from(BACKGROUND_GRAY) / 255.0; 3],
+            sun: self.sun.then(|| Sun {
+                // The rotation is orthonormal: its transpose is its inverse.
+                direction: rotation.transpose() * in_env,
+                color: Vec3::from(self.sun_color),
+                intensity: self.sun_intensity,
+                shadows: self.shadows,
+            }),
+            exposure: self.exposure,
+            tone_mapping: ToneMapping::ALL
+                .get(self.tone_mapping)
+                .copied()
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Points the sun at the brightest part of `env` (usually its sun).
+    pub fn match_sun_to(&mut self, env: &HdrImage) {
+        let (azimuth, elevation) = brightest_direction(env);
+        self.sun_azimuth = azimuth;
+        self.sun_elevation = elevation;
+        self.sun = true;
+    }
+}
+
+/// Azimuth and elevation (degrees) of the brightest spot of an
+/// equirectangular map, averaged over small blocks so single hot pixels
+/// don't win.
+fn brightest_direction(env: &HdrImage) -> (f32, f32) {
+    let block = (env.width / 128).max(1);
+    let (w, h) = (env.width / block, env.height / block);
+    let mut best = (0.0f32, 0, 0);
+    for by in 0..h {
+        for bx in 0..w {
+            let mut sum = 0.0;
+            for y in by * block..(by + 1) * block {
+                for x in bx * block..(bx + 1) * block {
+                    let [r, g, b] = env.pixels[(y * env.width + x) as usize];
+                    sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                }
+            }
+            if sum > best.0 {
+                best = (sum, bx, by);
+            }
+        }
+    }
+    let u = (best.1 as f32 + 0.5) / w.max(1) as f32;
+    let v = (best.2 as f32 + 0.5) / h.max(1) as f32;
+    ((u - 0.5) * 360.0, 90.0 - v * 180.0)
+}
+
+/// What the panel asks the app to do.
+#[derive(Default)]
+pub struct LightingActions {
+    pub load_environment: bool,
+    pub default_environment: bool,
+}
+
+/// The Lighting panel. `environment` is the loaded map, if any.
+pub fn lighting_ui(
+    ui: &mut egui::Ui,
+    settings: &mut LightingSettings,
+    environment: Option<&Arc<HdrImage>>,
+) -> LightingActions {
+    let mut actions = LightingActions::default();
+    ui.label(
+        egui::RichText::new("Lights meshes; splats keep their own baked lighting.")
+            .small()
+            .weak(),
+    );
+    ui.separator();
+    ui.label(egui::RichText::new("Environment").strong());
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Load HDRI…")
+            .on_hover_text("An equirectangular .hdr or .exr panorama (also .png/.jpg)")
+            .clicked()
+        {
+            actions.load_environment = true;
+        }
+        if ui
+            .add_enabled(environment.is_some(), egui::Button::new("Default sky"))
+            .clicked()
+        {
+            actions.default_environment = true;
+        }
+    });
+    let name = environment.map_or("Default sky", |e| e.name.as_str());
+    ui.label(egui::RichText::new(name).weak());
+    egui::Grid::new("environment")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Intensity");
+            ui.add(egui::Slider::new(
+                &mut settings.environment_intensity,
+                0.0..=4.0,
+            ));
+            ui.end_row();
+            ui.label("Rotation");
+            ui.add(
+                egui::Slider::new(&mut settings.environment_rotation, -180.0..=180.0).suffix("°"),
+            );
+            ui.end_row();
+        });
+    ui.checkbox(&mut settings.show_environment, "Show as background");
+    ui.add_enabled(
+        settings.show_environment,
+        egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
+    );
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut settings.sun, egui::RichText::new("Sun").strong());
+        if let Some(env) = environment
+            && ui
+                .small_button("Match environment")
+                .on_hover_text("Point the sun at the brightest spot of the environment map")
+                .clicked()
+        {
+            settings.match_sun_to(env);
+        }
+    });
+    ui.add_enabled_ui(settings.sun, |ui| {
+        egui::Grid::new("sun").num_columns(2).show(ui, |ui| {
+            ui.label("Azimuth");
+            ui.add(egui::Slider::new(&mut settings.sun_azimuth, -180.0..=180.0).suffix("°"));
+            ui.end_row();
+            ui.label("Elevation");
+            ui.add(egui::Slider::new(&mut settings.sun_elevation, -90.0..=90.0).suffix("°"));
+            ui.end_row();
+            ui.label("Intensity");
+            ui.add(egui::Slider::new(&mut settings.sun_intensity, 0.0..=20.0).logarithmic(true));
+            ui.end_row();
+            ui.label("Color");
+            ui.color_edit_button_rgb(&mut settings.sun_color);
+            ui.end_row();
+        });
+        ui.checkbox(&mut settings.shadows, "Hard shadows")
+            .on_hover_text("Meshes cast shadows in the sunlight.");
+    });
+
+    ui.separator();
+    ui.label(egui::RichText::new("Output").strong());
+    egui::Grid::new("output").num_columns(2).show(ui, |ui| {
+        ui.label("Exposure");
+        ui.add(egui::Slider::new(&mut settings.exposure, -6.0..=6.0).suffix(" EV"));
+        ui.end_row();
+        ui.label("Tone mapping");
+        let current = ToneMapping::ALL
+            .get(settings.tone_mapping)
+            .copied()
+            .unwrap_or_default();
+        egui::ComboBox::from_id_salt("tone mapping")
+            .selected_text(current.label())
+            .show_ui(ui, |ui| {
+                for (i, t) in ToneMapping::ALL.iter().enumerate() {
+                    ui.selectable_value(&mut settings.tone_mapping, i, t.label());
+                }
+            });
+        ui.end_row();
+    });
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sun_follows_up_axis_and_environment() {
+        let mut settings = LightingSettings {
+            sun: true,
+            sun_elevation: 90.0,
+            ..Default::default()
+        };
+        // Straight up in the scene, whichever axis that is.
+        for up in UpAxis::ALL {
+            let sun = settings.to_render(up).sun.unwrap();
+            let scene_up = up.to_y_up().inverse() * Vec3::Y;
+            assert!(sun.direction.abs_diff_eq(scene_up, 1e-5), "{up:?}");
+        }
+        // The brightest spot of a map becomes the sun's direction.
+        let mut pixels = vec![[0.1; 3]; 64 * 32];
+        // Row 8 of 32 is 45° up; column 48 of 64 is 90° to the right.
+        pixels[8 * 64 + 48] = [100.0; 3];
+        settings.match_sun_to(&HdrImage::new("sun", 64, 32, pixels));
+        assert!(
+            (settings.sun_azimuth - 92.8).abs() < 1.0,
+            "{}",
+            settings.sun_azimuth
+        );
+        assert!(
+            (settings.sun_elevation - 42.2).abs() < 1.0,
+            "{}",
+            settings.sun_elevation
+        );
+    }
+}

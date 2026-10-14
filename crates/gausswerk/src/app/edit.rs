@@ -2,7 +2,9 @@
 //! renderer.
 
 use eframe::{egui, egui_wgpu};
+use glam::Vec3;
 use gw_core::layer::{extract_world, flatten};
+use gw_core::mesh::MeshScene;
 use gw_core::{
     AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
 };
@@ -95,6 +97,57 @@ pub fn layer_params(doc: &Document, preview: Option<(usize, Layer)>) -> Vec<Laye
         .collect()
 }
 
+/// A file name without its extension.
+pub fn file_stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// A sphere (center, radius) around the bulk of the splats and the visible
+/// meshes, of one layer or of all shown layers: for framing and pivots.
+pub fn scene_sphere(doc: &Document, layer: Option<usize>) -> Option<(Vec3, f32)> {
+    let splats = gw_core::bounds::robust_bounds(&sample_world_positions(doc, layer));
+    let meshes = doc.mesh_bounds(layer);
+    match (splats, meshes) {
+        (Some(sphere), None) => Some(sphere),
+        (None, Some((lo, hi))) => Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(1e-3))),
+        (Some((center, radius)), Some((lo, hi))) => {
+            let (lo, hi) = (lo.min(center - radius), hi.max(center + radius));
+            Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length()))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Uploads the meshes of every layer (removed ones too, so undoing a
+/// removal is instant) and frees those no layer uses.
+pub fn sync_meshes(render_state: Option<&egui_wgpu::RenderState>, doc: &Document) {
+    let Some(rs) = render_state else {
+        return;
+    };
+    let mut renderer = rs.renderer.write();
+    if let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() {
+        let scenes = doc.layers.iter().filter_map(|l| l.mesh_scene());
+        res.scene.sync_meshes(&rs.device, &rs.queue, scenes);
+    }
+}
+
+/// "N splats, M triangles in K layer(s)" for the status line.
+pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
+    let live = doc.layers.iter().filter(|l| !l.removed);
+    let triangles: usize = live
+        .clone()
+        .filter_map(|l| l.mesh_scene())
+        .map(|s| s.stats().triangles)
+        .sum();
+    let layers = live.count();
+    let splats = doc.splats.len();
+    match (splats, triangles) {
+        (_, 0) => format!("{splats} splats in {layers} layer(s), SH degree {sh_degree}"),
+        (0, _) => format!("{triangles} triangles in {layers} layer(s)"),
+        _ => format!("{splats} splats and {triangles} triangles in {layers} layers"),
+    }
+}
+
 /// Up to ~100k splat positions in world space (of one layer, or all visible
 /// layers), for framing and pivots: a sample is plenty for robust bounds.
 pub fn sample_world_positions(doc: &Document, layer: Option<usize>) -> Vec<[f32; 3]> {
@@ -124,16 +177,29 @@ impl GausswerkApp {
         if !self.can_edit() {
             return;
         }
-        let layer_name = name
-            .rsplit_once('.')
-            .map_or(name.as_str(), |(stem, _)| stem);
         let command = AddLayer::new(
             format!("Import {name}"),
             cloud,
-            Layer::new(layer_name),
+            Layer::new(file_stem(&name)),
             false,
         );
         self.execute(Box::new(command));
+    }
+
+    /// A mesh layer for a file's scene, stood upright in the scene: mesh
+    /// formats are Y-up, the scene's up axis may differ.
+    pub(super) fn mesh_layer(&self, name: &str, scene: MeshScene) -> Layer {
+        let mut layer = Layer::mesh(file_stem(name), scene);
+        layer.transform.rotation = self.camera.up.to_y_up().inverse();
+        layer
+    }
+
+    /// Adds a mesh layer to the scene.
+    pub(super) fn import_mesh_layer(&mut self, name: String, layer: Layer) {
+        if !self.can_edit() {
+            return;
+        }
+        self.execute(Box::new(AddLayer::mesh(format!("Import {name}"), layer)));
     }
 
     pub(super) fn copy(&mut self, ctx: &egui::Context) {

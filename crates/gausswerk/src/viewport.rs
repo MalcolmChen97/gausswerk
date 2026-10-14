@@ -1,10 +1,12 @@
-//! The 3D viewport: camera input and the egui paint callback that draws splats.
+//! The 3D viewport: camera input and the egui paint callback that draws the
+//! meshes, background and splats.
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
 use gw_render::{
-    FrameParams, GpuSplats, LayerParams, OrbitCamera, SelectionRequest, SplatRenderer, wgpu,
+    FrameParams, GpuSplats, LayerParams, Lighting, MeshDraw, OrbitCamera, SceneFrame,
+    SceneRenderer, SelectionRequest, SplatRenderer, wgpu,
 };
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
@@ -12,6 +14,8 @@ use gw_render::{
 pub struct ViewportResources {
     pub renderer: SplatRenderer,
     pub splats: Option<GpuSplats>,
+    /// Meshes, environment lighting and the background.
+    pub scene: SceneRenderer,
 }
 
 /// User-facing render options, set from the View menu.
@@ -37,23 +41,38 @@ impl Default for ViewSettings {
 }
 
 /// One frame's draw request. egui runs `prepare`/`paint` later, during rendering.
-struct SplatCallback {
+struct ViewportCallback {
     frame: FrameParams,
+    scene: SceneFrame,
 }
 
-impl CallbackTrait for SplatCallback {
+impl CallbackTrait for ViewportCallback {
     fn prepare(
         &self,
-        _device: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen: &ScreenDescriptor,
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(res) = resources.get_mut::<ViewportResources>()
-            && let Some(splats) = &mut res.splats
-        {
-            res.renderer.prepare(queue, encoder, splats, &self.frame);
+        if let Some(res) = resources.get_mut::<ViewportResources>() {
+            // Destructuring borrows each field on its own, so the scene can
+            // be mutated while the splat renderer is read.
+            let ViewportResources {
+                renderer,
+                splats,
+                scene,
+            } = res;
+            scene.prepare(
+                device,
+                queue,
+                encoder,
+                &self.scene,
+                renderer.occluder_layout(),
+            );
+            if let Some(splats) = splats {
+                renderer.prepare(queue, encoder, splats, &self.frame);
+            }
         }
         Vec::new()
     }
@@ -64,10 +83,11 @@ impl CallbackTrait for SplatCallback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        if let Some(res) = resources.get::<ViewportResources>()
-            && let Some(splats) = &res.splats
-        {
-            res.renderer.paint(pass, splats);
+        if let Some(res) = resources.get::<ViewportResources>() {
+            res.scene.paint(pass);
+            if let Some(splats) = &res.splats {
+                res.renderer.paint(pass, splats, res.scene.occluder());
+            }
         }
     }
 }
@@ -141,7 +161,7 @@ pub fn navigate(
     }
 }
 
-/// Everything the splat renderer needs for one frame besides the camera.
+/// Everything the renderers need for one frame besides the camera.
 #[derive(Default)]
 pub struct FrameExtras {
     pub selection: Option<SelectionRequest>,
@@ -151,10 +171,12 @@ pub struct FrameExtras {
     pub selection_lattice: Option<gw_core::lattice::Lattice>,
     /// Pixel to find the depth at; see [`FrameParams::pick`].
     pub pick: Option<[f32; 2]>,
+    pub mesh_draws: Vec<MeshDraw>,
+    pub lighting: Lighting,
 }
 
-/// The paint callback that renders the splats into `rect`.
-pub fn splat_shape(
+/// The paint callback that renders the meshes, background and splats into `rect`.
+pub fn viewport_shape(
     ctx: &egui::Context,
     rect: egui::Rect,
     camera: &OrbitCamera,
@@ -162,10 +184,21 @@ pub fn splat_shape(
     extras: FrameExtras,
 ) -> egui::Shape {
     let ppp = ctx.pixels_per_point();
+    let view = camera.view_matrix();
+    let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
+    let viewport_px = [rect.width() * ppp, rect.height() * ppp];
+    let scene = SceneFrame {
+        view,
+        proj,
+        viewport_px,
+        draws: extras.mesh_draws,
+        lighting: extras.lighting,
+        pick: extras.pick,
+    };
     let frame = FrameParams {
-        view: camera.view_matrix(),
-        proj: camera.projection_matrix(rect.width() / rect.height().max(1.0)),
-        viewport_px: [rect.width() * ppp, rect.height() * ppp],
+        view,
+        proj,
+        viewport_px,
         max_sh_degree: settings.max_sh_degree,
         mip_filter: settings.mip_filter,
         selection: extras.selection,
@@ -175,6 +208,7 @@ pub fn splat_shape(
         selection_transform: extras.selection_transform,
         selection_lattice: extras.selection_lattice,
         pick: extras.pick,
+        mesh_occlusion: scene.is_active(),
     };
-    egui_wgpu::Callback::new_paint_callback(rect, SplatCallback { frame }).into()
+    egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback { frame, scene }).into()
 }

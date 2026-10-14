@@ -280,8 +280,14 @@ impl OrbitCamera {
             return;
         };
         let (scale, _, _) = model.to_scale_rotation_translation();
-        self.target = model.transform_point3(center);
         let radius = radius * scale.abs().max_element();
+        self.frame_sphere(model.transform_point3(center), radius);
+    }
+
+    /// Orbits around `center`, far enough away that a sphere of `radius`
+    /// fills the view.
+    pub fn frame_sphere(&mut self, center: Vec3, radius: f32) {
+        self.target = center;
         self.distance = (radius / (self.fov_y * 0.5).tan()).max(1e-2);
     }
 }

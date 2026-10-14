@@ -14,6 +14,8 @@ pub enum Tab {
     Tools,
     Scene,
     History,
+    /// Environment, sun and exposure.
+    Lighting,
     /// A plugin panel, by title.
     Panel(String),
 }
@@ -25,6 +27,7 @@ impl Tab {
             Self::Tools => "Tools",
             Self::Scene => "Scene",
             Self::History => "History",
+            Self::Lighting => "Lighting",
             Self::Panel(title) => title,
         }
     }
@@ -43,6 +46,7 @@ pub fn default_layout(panels: &[String]) -> DockState<Tab> {
         .map(Tab::Panel)
         .partition(|t| t.title() == "Layers");
     let mut right_tabs = others;
+    right_tabs.push(Tab::Lighting);
     right_tabs.push(Tab::Scene);
     let [_center, right] = surface.split_right(center, 0.7, right_tabs);
     let [_top, below] = surface.split_below(right, 0.42, vec![Tab::History]);
@@ -53,13 +57,18 @@ pub fn default_layout(panels: &[String]) -> DockState<Tab> {
     dock
 }
 
-/// A saved layout, plus any plugin panels it doesn't know about yet.
+/// A saved layout, plus any panels it doesn't know about yet (added since
+/// it was saved).
 pub fn with_panels(mut dock: DockState<Tab>, panels: &[String]) -> DockState<Tab> {
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
     }
-    for title in panels {
-        let tab = Tab::Panel(title.clone());
+    let new_tabs = panels
+        .iter()
+        .cloned()
+        .map(Tab::Panel)
+        .chain([Tab::Lighting]);
+    for tab in new_tabs {
         if dock.find_tab(&tab).is_none() {
             dock.push_to_first_leaf(tab);
         }
@@ -84,6 +93,7 @@ impl TabViewer for GausswerkApp {
             Tab::Tools => self.tools_tab(ui),
             Tab::Scene => self.scene_tab(ui),
             Tab::History => self.history_tab(ui),
+            Tab::Lighting => self.lighting_tab(ui),
             Tab::Panel(title) => self.plugin_panel_tab(ui, title),
         }
     }
@@ -322,10 +332,42 @@ impl GausswerkApp {
                 ui.label("SH coefficients");
                 ui.label(format!("{} per splat", 3 + doc.splats.sh_rest_count));
                 ui.end_row();
+                let meshes = doc
+                    .layers
+                    .iter()
+                    .filter(|l| !l.removed)
+                    .filter_map(|l| l.mesh_scene())
+                    .map(|s| s.stats())
+                    .fold((0, 0, 0), |(m, t, v), s| {
+                        (m + s.meshes, t + s.triangles, v + s.vertices)
+                    });
+                if meshes.0 > 0 {
+                    ui.label("Meshes");
+                    ui.label(format!("{}", meshes.0));
+                    ui.end_row();
+                    ui.label("Triangles");
+                    ui.label(format!("{}", meshes.1));
+                    ui.end_row();
+                    ui.label("Vertices");
+                    ui.label(format!("{}", meshes.2));
+                    ui.end_row();
+                }
             });
             ui.separator();
         }
         self.view_settings_ui(ui);
+    }
+
+    fn lighting_tab(&mut self, ui: &mut egui::Ui) {
+        let actions =
+            crate::lighting::lighting_ui(ui, &mut self.lighting, self.environment.as_ref());
+        if actions.load_environment {
+            self.loader
+                .open_dialog(ui.ctx(), crate::loader::LoadMode::Environment);
+        }
+        if actions.default_environment {
+            self.set_environment(None);
+        }
     }
 
     fn history_tab(&mut self, ui: &mut egui::Ui) {
