@@ -886,6 +886,7 @@ mod tests {
         splats: &mut GpuSplats,
         shape: gw_core::SelectionShape,
         whole_gaussian: bool,
+        mip_filter: bool,
     ) -> Vec<usize> {
         // Camera at the origin looking down -Z; 90° FOV on a 100 px viewport
         // puts the point (x, y, -10) at pixel (50 + 5x, 50 - 5y).
@@ -900,7 +901,7 @@ mod tests {
             viewport_px: [100.0, 100.0],
             fov_y: std::f32::consts::FRAC_PI_2,
             max_sh_degree: 0,
-            mip_filter: false,
+            mip_filter,
             selection: Some(SelectionRequest {
                 shape,
                 whole_gaussian,
@@ -957,7 +958,8 @@ mod tests {
             min: [40.0, 40.0],
             max: [55.0, 60.0],
         };
-        let mut run = |shape, whole| select(&device, &queue, &renderer, &mut splats, shape, whole);
+        let mut run =
+            |shape, whole| select(&device, &queue, &renderer, &mut splats, shape, whole, false);
         assert_eq!(run(rect, false), [0]);
         // The big splat reaches into the rect; the tiny one at the same spot doesn't.
         assert_eq!(run(rect, true), [0, 2]);
@@ -975,6 +977,42 @@ mod tests {
         };
         assert_eq!(run(near, false), Vec::<usize>::new());
         assert_eq!(run(near, true), [2]);
+    }
+
+    /// With the Mip-Splatting filter, a far-away (sub-pixel) splat is drawn so
+    /// faintly it's invisible, but it must still be selected when its center
+    /// is inside the shape: zoomed in, it becomes visible again.
+    #[test]
+    fn whole_gaussian_selects_faint_splats_by_center() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([0.0, 0.0, -10.0]);
+        // ~0.03 px wide; the filter scales its 12 % opacity down to ~0.1 %.
+        cloud.scales.push([-6.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(-2.0);
+        cloud.sh_dc.push([0.0; 3]);
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
+        let rect = gw_core::SelectionShape::Rect {
+            min: [40.0, 40.0],
+            max: [60.0, 60.0],
+        };
+        let line = gw_core::SelectionShape::Capsule {
+            a: [50.0, 30.0],
+            b: [50.0, 70.0],
+            radius: 2.0,
+        };
+        for shape in [rect, line] {
+            for (whole, mip) in [(false, true), (true, false), (true, true)] {
+                let hits = select(&device, &queue, &renderer, &mut splats, shape, whole, mip);
+                assert_eq!(hits, [0], "whole {whole}, mip {mip}, {shape:?}");
+            }
+        }
     }
 
     /// Draws one big splat at the center of a 64 px target and returns the

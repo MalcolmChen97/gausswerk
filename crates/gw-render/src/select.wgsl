@@ -110,32 +110,31 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     // To viewport pixels with y down; flipping y negates the off-diagonal term.
     let c = vec2<f32>((f.ndc.x + 1.0) * 0.5, (1.0 - f.ndc.y) * 0.5) * params.viewport;
 
+    // A center inside the shape always counts, in both modes: "whole Gaussian"
+    // only adds splats that reach into it. (Splats too faint to see from here,
+    // like distant ones under the Mip-Splatting filter, still get selected and
+    // don't reappear when zoomed in.)
     var hit = false;
-    if params.whole == 0u {
-        if params.kind == 0u {
-            hit = all(c >= params.p0) && all(c <= params.p1);
-        } else {
-            hit = segment_dist(c, params.p0, params.p1) <= params.radius;
-        }
+    if params.kind == 0u {
+        hit = all(c >= params.p0) && all(c <= params.p1);
     } else {
-        // The visible extent: where alpha * exp(-m²/2) drops below 1/255, capped at
-        // the rendered quad (m² = 8). Faint splats are touched only near their core.
-        let m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
-        if m2 <= 0.0 {
-            return;
-        }
+        hit = segment_dist(c, params.p0, params.p1) <= params.radius;
+    }
+    // The visible extent: where alpha * exp(-m²/2) drops below 1/255, capped at
+    // the rendered quad (m² = 8). Faint splats are touched only near their core.
+    let m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
+    if !hit && params.whole != 0u && m2 > 0.0 {
         let axes = ellipse_axes(vec3<f32>(f.cov.x, -f.cov.y, f.cov.z));
         let s1 = sqrt(m2 * axes.lambda1);
         let s2 = sqrt(m2 * axes.lambda2);
         let e1 = axes.major_dir;
         if params.kind == 0u {
-            // Touches the rect if the center is inside or the ellipse reaches an edge.
+            // Touches the rect if the ellipse reaches one of its edges.
             let p0 = params.p0;
             let p1 = params.p1;
             let p01 = vec2<f32>(p1.x, p0.y);
             let p10 = vec2<f32>(p0.x, p1.y);
-            hit = (all(c >= p0) && all(c <= p1))
-                || segment_ellipse_dist2(p0, p01, c, e1, s1, s2) <= 1.0
+            hit = segment_ellipse_dist2(p0, p01, c, e1, s1, s2) <= 1.0
                 || segment_ellipse_dist2(p01, p1, c, e1, s1, s2) <= 1.0
                 || segment_ellipse_dist2(p1, p10, c, e1, s1, s2) <= 1.0
                 || segment_ellipse_dist2(p10, p0, c, e1, s1, s2) <= 1.0;
