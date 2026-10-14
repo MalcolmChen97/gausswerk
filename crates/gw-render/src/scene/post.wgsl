@@ -1,6 +1,7 @@
 // After the mesh pass: resolving the multisampled depth to linear view depth
 // (which the splat shader tests against), and compositing the tone-mapped
 // meshes and background into the viewport, under the splats.
+// `tonemap.wgsl` is prepended to this file.
 
 struct Post {
     // Clip to view space of the (reversed-depth) mesh projection.
@@ -51,41 +52,6 @@ fn fs_resolve_depth(in: Fullscreen) -> @location(0) vec4<f32> {
     return vec4<f32>(-view.z / view.w);
 }
 
-// Khronos PBR Neutral: keeps base colors faithful, compresses highlights.
-fn tone_neutral(c_in: vec3<f32>) -> vec3<f32> {
-    let start = 0.8 - 0.04;
-    let desaturation = 0.15;
-    let x = min(c_in.r, min(c_in.g, c_in.b));
-    let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
-    var c = c_in - offset;
-    let peak = max(c.r, max(c.g, c.b));
-    if peak < start {
-        return c;
-    }
-    let d = 1.0 - start;
-    let new_peak = 1.0 - d * d / (peak + d - start);
-    c *= new_peak / peak;
-    let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
-    return mix(c, vec3<f32>(new_peak), g);
-}
-
-// ACES filmic curve (Narkowicz's fit).
-fn tone_aces(x: vec3<f32>) -> vec3<f32> {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(hi, lo, c <= vec3<f32>(0.0031308));
-}
-
-fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let lo = c / 12.92;
-    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(hi, lo, c <= vec3<f32>(0.04045));
-}
-
 @fragment
 fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     let size = textureDimensions(color);
@@ -93,14 +59,8 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     let c = textureLoad(color, texel, 0);
     // Colors are premultiplied by coverage; the solid background fills the rest.
     let coverage = clamp(c.a, 0.0, 1.0);
-    var hdr = c.rgb / max(c.a, 1e-4) * post.params.x;
-    var mapped: vec3<f32>;
-    switch u32(post.params.y) {
-        case 0u: { mapped = tone_neutral(hdr); }
-        case 1u: { mapped = tone_aces(hdr); }
-        default: { mapped = clamp(hdr, vec3<f32>(0.0), vec3<f32>(1.0)); }
-    }
-    var out = mix(post.background.rgb, linear_to_srgb(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0))), coverage);
+    let hdr = c.rgb / max(c.a, 1e-4);
+    var out = mix(post.background.rgb, display_color(hdr, post.params.x, u32(post.params.y)), coverage);
     if post.params.z != 0.0 {
         out = srgb_to_linear(out);
     }

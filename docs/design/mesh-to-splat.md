@@ -1,7 +1,7 @@
 # Design note: baking lit meshes into splats
 
-Status: in progress. Mesh import, mesh layers and PBR display (the prerequisite) are done;
-the bake itself is being built (see [Plan](#plan)).
+Status: a first version works end to end (Mesh to Splats panel). Mesh import, mesh layers,
+PBR display, placement, the GPU bake and validation tests are done; see [Plan](#plan).
 
 ## Goal
 
@@ -36,15 +36,20 @@ Bake per splat:
 
 ### Fitting
 
-- Fit in the splat's **local tangent frame** with a fixed direction set (64–128 Fibonacci points).
-  The least-squares fit then becomes one precomputed 16×K pseudo-inverse matrix, i.e. one small
-  matrix multiply per splat in a compute shader. Then rotate the SH to world space; SH rotation
-  already exists for the lattice tool.
-- **Weight the front hemisphere.** A splat is a two-sided disc, but the back of a closed mesh is
-  never seen. Plain projection over the whole sphere spends bandwidth on hidden directions and
-  rings. A weighted, slightly regularized least-squares fit spends the coefficients on visible
-  directions. Thin single-sided geometry (leaves, cards) mirrors the front side or gets two
-  splats.
+- **Quadrature, not a pseudo-inverse.** The directions are a product rule in the splat's disc
+  frame: 12 Gauss-Legendre nodes in cos θ times 24 uniform steps in φ, exact for polynomials
+  up to degree 23 on the sphere. Rotating such a rule keeps it exact (rotation maps
+  polynomials of a degree to polynomials of that degree), so the SH basis stays orthonormal
+  under it in *any* frame. Projecting the samples onto the basis evaluated at the *world*
+  directions is therefore the exact least-squares fit for band-limited colors. No
+  pseudo-inverse and no per-splat SH rotation are needed. (Tested: the rule's Gram matrix
+  under an arbitrary rotation is the identity to 1e-5.)
+- **Mirror the back hemisphere.** A splat is a two-sided disc, but the back of a closed mesh is
+  never seen. Only the 144 front directions are shaded; each back direction gets the value of
+  its mirror image (z → -z in the disc frame). That halves the shading, and the fitted
+  function has no jump at the horizon to ring on. This replaces the weighted, regularized fit
+  first planned. Thin double-sided geometry (leaves, cards) gets the front's look on its back
+  too; shading the back with the flipped normal is a later refinement.
 - **Fit display-referred values.** Shading gives linear HDR radiance; trained splats hold
   display-referred colors. Apply exposure, white balance and tonemapping, then sRGB-encode
   *each sample* before fitting. Since the fit is per sample, a nonlinear tonemap costs nothing.
@@ -55,10 +60,13 @@ Bake per splat:
 
 ### Limits
 
-- **Bandwidth:** SH degree 3 resolves roughly 60° features. Rough materials (GGX roughness
-  ≳ 0.4) come out well, which covers most building materials: wood, stone, concrete, render,
-  tiles. For lower roughness, prefilter as if the material were rougher (blurred but
-  energy-correct), never let the fit ring. Trained splats share this limit.
+- **Bandwidth:** SH degree 3 resolves roughly 60° features. Measured against the mesh render
+  (a textured wall, sky plus a sun highlight, metallic 0.3): 29 / 35 / 38 / 40 dB PSNR at GGX
+  roughness 0.5 / 0.6 / 0.7 / 0.8, and ~42 dB for purely diffuse shading. So roughness ≳ 0.6
+  comes out well, which covers most building materials: wood, stone, concrete, render,
+  tiles. Smoother materials are lit as if they had at least `min_roughness` (default 0.5):
+  the highlight is blurred but keeps its energy, rather than ringing. Trained splats share
+  this limit.
 - **Lighting is baked.** The result can't be relit. The mesh layer and bake settings are kept so
   it can be re-baked.
 - **`.splat` has no SH:** exports in that format keep only the DC (diffuse) color. PLY and SPZ
@@ -156,30 +164,43 @@ Done:
 
 - Mesh import (glTF/GLB, OBJ, PLY meshes) and placement as a mesh layer.
 - PBR display with IBL, sun and a mesh shadow map; exposure and tone mapping.
+- **Shared shading code**: `material.wgsl` (material bindings, sampling helpers), `pbr.wgsl`
+  (`Surface`, with the view-independent sun visibility found once per point, and
+  `light(s, v)`) and `tonemap.wgsl` (`display_color`), used by the mesh pass, the composite
+  pass and the bake.
+- **Placement** (`gw_core::bake::place`): splats on the visible mesh nodes at the layer's
+  transform. Each triangle is sampled on a square lattice of the target spacing in its plane.
+  The lattice depends only on the plane: its axes come from the normal and its offset from a
+  hash of the rounded plane. So coplanar triangles (split quads, floors) share it and their
+  seams don't show, while different planes don't line up. (A fixed offset would give every
+  face of a mesh centered on the origin the same count; a sphere came out 30 % too sparse.)
+  A point on a shared edge goes to one triangle (top-left rule). A triangle smaller than a
+  lattice cell still gets a point with the probability its area implies, so dense meshes are
+  covered evenly. The disc follows the face normal; each sample keeps the interpolated normal,
+  tangent (vertex tangents, else from the triangle's UVs), UVs, vertex color and UV
+  footprints across one spacing (for `textureSampleGrad`, which compute shaders can use).
+- **Bake pass** (`SceneRenderer::bake`, `bake.wgsl`): per splat, sample the material over its
+  footprint, shade the 144 front directions, map them through `display_color`, project onto
+  SH 3 (see [Fitting](#fitting)). Batches of 64k samples; the sun's shadow map is rendered
+  from all shown meshes first.
+- **Convert to splats** (Mesh to Splats panel → `ToolAction::BakeMesh` → app): a splat budget,
+  minimum roughness and splat style; one undoable `Batch` that hides the mesh layer and adds
+  the splats as a new layer. Mesh layers aren't saved yet, so re-baking works within a session
+  only.
+- **Validation** (`gw-render` `scene::tests::baked_*`): mesh and baked splats rendered from the
+  same camera; PSNR for diffuse shading, for a moving highlight (SH 3 vs DC only), and sun
+  shadows cast by another mesh onto the bake.
 
-Next, in order:
+Next:
 
-1. **Shared shading code**: split `shade()` in `mesh.wgsl` into material sampling and the
-   lighting of a `Surface` for a view direction, so a compute shader can call the lighting.
-2. **Placement** (`gw_core::bake::place`): splats on the visible mesh nodes at the layer's
-   transform. Each triangle is sampled on a square lattice of the target spacing in its plane.
-   The lattice depends only on the plane, so coplanar triangles (split quads, floors) share it
-   and their seams don't show. A triangle smaller than a lattice cell gets a point with the
-   probability its area implies, so coverage stays even on dense meshes. The disc follows the
-   face normal; each sample keeps the interpolated normal, tangent (vertex tangents, else from
-   the triangle's UVs), UVs, vertex color and UV gradients across one spacing (for
-   `textureSampleGrad`, which compute shaders can use). Spacing is set directly or derived
-   from a splat budget.
-3. **Bake pass**: per splat, sample the material, shade K Fibonacci directions in the tangent
-   frame, apply exposure / tone mapping / sRGB, fit SH 3 with one precomputed weighted and
-   regularized pseudo-inverse, rotate to world.
-4. **Convert to splats**: an `AddLayer` with the result; the mesh layer is hidden. Mesh layers
-   aren't saved yet, so re-baking works within a session only.
-5. **Validation**: render the mesh and the baked splats from the same cameras and compare PSNR
-   (a GPU test on a real model, e.g. DamagedHelmet).
-6. Sun shadow map including the scene splats.
-7. Environment captured from the splat scene.
-8. Scene calibration (ground plane, scale) and "inside mesh" selection for carving. Both are
+1. Try real models (DamagedHelmet, an architectural glb): look, time, splat counts. Compare
+   PSNR from several cameras, as above.
+2. Bake without freezing the UI (it waits for the GPU now): poll the readback per frame.
+3. Spacing from the scene's own splat size around the object (see [Density](#density)).
+4. Two-sided shading for double-sided thin geometry.
+5. Sun shadow map including the scene splats.
+6. Environment captured from the splat scene.
+7. Scene calibration (ground plane, scale) and "inside mesh" selection for carving. Both are
    small and useful without the rest.
 
 ### Later, if needed

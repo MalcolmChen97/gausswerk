@@ -3,6 +3,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
+use gw_core::primitive::SplatStyle;
 use gw_core::{Command, Document, Layer, SelectionMode, SelectionShape};
 
 /// Re-exported so plugins build against exactly the egui version the app uses.
@@ -228,6 +229,22 @@ pub enum ToolAction {
         index: usize,
         layer: Layer,
     },
+    /// Bake mesh layer `layer` into splats (a GPU job the app runs) and add
+    /// them as a new layer, hiding the mesh layer; one undoable edit.
+    BakeMesh(BakeRequest),
+}
+
+/// What [`ToolAction::BakeMesh`] bakes, and how.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BakeRequest {
+    /// Index of a mesh layer.
+    pub layer: usize,
+    /// Distance between splats (`gw_core::bake::place`).
+    pub spacing: f32,
+    /// Materials are lit at least this rough: degree-3 SH can't hold
+    /// sharper highlights.
+    pub min_roughness: f32,
+    pub style: SplatStyle,
 }
 
 /// The editor as seen by tools and panels for one frame.
@@ -321,6 +338,11 @@ impl<'a> EditorContext<'a> {
     /// Draws layer `index` with `layer`'s settings this frame only.
     pub fn preview_layer(&mut self, index: usize, layer: Layer) {
         self.actions.push(ToolAction::PreviewLayer { index, layer });
+    }
+
+    /// Bakes a mesh layer into splats ([`ToolAction::BakeMesh`]).
+    pub fn bake_mesh(&mut self, request: BakeRequest) {
+        self.actions.push(ToolAction::BakeMesh(request));
     }
 }
 

@@ -126,14 +126,23 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
   Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
-- Mesh-to-splat bake (in progress, plan in `docs/design/mesh-to-splat.md`): mesh shading is
-  split into `material.wgsl` (bindings, UV helpers) + `pbr.wgsl` (`Surface`, `light(s, v)`),
-  prepended via `scene::lighting_source()` so a compute bake can reuse it. Placement
-  (`gw_core::bake::place`): a square lattice per plane (axes from the normal, offset hashed
-  from the rounded plane, so coplanar triangles share it and different planes don't
-  correlate), top-left edge rule, discs on the face normal; samples carry interpolated
-  normal/tangent/UVs/vertex colour and UV footprints per spacing for `textureSampleGrad`.
-  Not wired to the UI yet; next is the bake compute pass.
+- Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in
+  `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest)`, the
+  app (`edit::bake_mesh`) places, bakes (`SceneRenderer::bake`, waits for the GPU) and runs
+  a `Batch` (hide the mesh layer + `AddLayer` of world-space SH-3 splats). Mesh shading is
+  split into `material.wgsl` (bindings, UV helpers), `pbr.wgsl` (`Surface` incl. precomputed
+  `sun_visibility`, `light(s, v)`) and `tonemap.wgsl` (`display_color`, shared with
+  `post.wgsl`); `scene::lighting_source()` prepends them; frame/material bindings are visible
+  to compute (`SHADING`). Placement (`gw_core::bake::place`): a square lattice per plane (axes
+  from the normal, offset hashed from the rounded plane, so coplanar triangles share it and
+  different planes don't correlate), top-left edge rule, discs on the face normal; samples
+  carry interpolated normal/tangent/UVs/vertex colour and UV footprints per spacing for
+  `textureSampleGrad`. `bake.wgsl`: 144 front directions of a Gauss-Legendre × uniform-φ
+  rule (exact to degree 23, so rotation-invariant: projecting at world directions is the
+  exact LS fit, no SH rotation), back hemisphere mirrored (no horizon ringing), samples go
+  through `display_color` before the fit; batches of 64k samples. Quality vs the mesh render
+  (`scene::tests::baked_*`): ~42 dB diffuse; with a sun highlight 29/35/38/40 dB at roughness
+  0.5/0.6/0.7/0.8, hence `min_roughness` 0.5 by default.
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -259,6 +268,8 @@ neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
 transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,
 Draco/meshopt), mesh export, picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
-casting shadows, persisting the HDRI path. Mesh-to-splat: the bake compute pass (shade K
-directions per sample, tone map, SH-3 fit), "Convert to splats", a PSNR test against the mesh
-render (see `docs/design/mesh-to-splat.md`).
+casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
+try it on real models (DamagedHelmet, an architectural glb) and time it; run the bake without
+blocking the UI (it waits for the GPU now); spacing from the scene's splat size; two-sided
+shading for double-sided thin geometry (now mirrored); scene splats in the sun's shadow map;
+environment captured from the splat scene.

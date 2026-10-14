@@ -1818,3 +1818,59 @@ fn spheres_are_lit_by_sun_and_sky() {
     let (lit, dark) = (pixel_at(&mut harness, lit), pixel_at(&mut harness, dark));
     assert!(lum(lit) > lum(dark) + 60, "{lit:?} vs {dark:?}");
 }
+
+#[test]
+fn mesh_layers_bake_into_splats() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
+    harness
+        .state_mut()
+        .set_document("quad.glb".into(), Document::with_layer(layer));
+    harness.step();
+    let (lo, hi) = doc(&harness).mesh_bounds(None).unwrap();
+    let center = screen_pos(&harness, (lo + hi) * 0.5);
+    assert!(is_red(pixel_at(&mut harness, center)));
+
+    // The panel's request, as its button sends it.
+    let request = gw_plugin_api::BakeRequest {
+        layer: 0,
+        spacing: 0.02,
+        min_roughness: 0.5,
+        style: gw_core::primitive::SplatStyle::default(),
+    };
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::BakeMesh(request));
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    assert!(!d.layers[0].visible, "the mesh layer is hidden");
+    assert!(!d.layers[1].is_mesh() && d.layers[1].visible);
+    assert_eq!(d.active_layer, 1);
+    // 2.4 × 2.4 at 0.02 apart.
+    let n = d.splats.len();
+    assert!((n as f32 / 14_400.0 - 1.0).abs() < 0.02, "{n}");
+    assert_eq!(d.splats.sh_rest_count, 45);
+    let status = harness.state().status.clone();
+    assert!(
+        status.starts_with("Baked") && status.contains(&format!("{n} splats")),
+        "{status}"
+    );
+    // The splats look like the mesh did.
+    shot(&mut harness, "baked_quad");
+    assert!(is_red(pixel_at(&mut harness, center)));
+
+    // One undo brings the mesh back.
+    harness.state_mut().undo_document();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!((d.layers.len(), d.splats.len()), (1, 0));
+    assert!(d.layers[0].visible);
+}

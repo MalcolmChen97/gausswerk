@@ -107,7 +107,7 @@ impl MeshCache {
         };
         let mut entries = vec![wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: super::SHADING,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
@@ -118,7 +118,7 @@ impl MeshCache {
         for k in 0..5 {
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 1 + 2 * k,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: super::SHADING,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -128,7 +128,7 @@ impl MeshCache {
             });
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 2 + 2 * k,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: super::SHADING,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             });

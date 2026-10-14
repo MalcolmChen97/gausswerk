@@ -18,7 +18,9 @@ pub mod splat;
 
 pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
 pub use placement::LayerParams;
-pub use scene::{Background, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun, ToneMapping};
+pub use scene::{
+    Background, BakeSettings, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun, ToneMapping,
+};
 pub use selection::SelectionRequest;
 pub use splat::{FrameParams, GpuSplats, SplatRenderer, UploadError};
 

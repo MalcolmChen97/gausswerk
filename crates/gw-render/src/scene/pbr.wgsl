@@ -6,8 +6,9 @@
 // Everything lighting needs to know about a surface point.
 struct Surface {
     world: vec3<f32>,
-    // Unit normal of the geometry (for shadow-map offsets).
-    geometric_normal: vec3<f32>,
+    // Fraction of sunlight reaching the point (`sun_visibility`); it
+    // doesn't depend on the view, so it's found once per point.
+    sun_visibility: f32,
     // Unit normal for shading (normal-mapped).
     normal: vec3<f32>,
     // Linear RGB, with the layer's color adjustment applied.
@@ -93,8 +94,7 @@ fn light(s: Surface, v: vec3<f32>) -> vec3<f32> {
             let f = f_schlick(f0, v_dot_h);
             let specular = f * d_ggx(n_dot_h, a) * v_smith(n_dot_v, n_dot_l, a);
             let diffuse = (1.0 - f) * diffuse_color / PI;
-            let shadow = sun_visibility(s.world, s.geometric_normal);
-            color += (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow;
+            color += (diffuse + specular) * frame.sun_color.rgb * n_dot_l * s.sun_visibility;
         }
     }
     return color + s.emissive;

@@ -110,7 +110,7 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     let mr = material_metallic_roughness(mr_tex);
     var s: Surface;
     s.world = in.world;
-    s.geometric_normal = geometric_n;
+    s.sun_visibility = sun_visibility(in.world, geometric_n);
     s.normal = n;
     s.base_color = base.rgb;
     s.metallic = mr.x;

@@ -733,6 +733,8 @@ impl GausswerkApp {
         let mut preview = None;
         let mut layer_preview = None;
         let mut lattice_preview = None;
+        // Shown after the GPU sync, which puts the scene summary there.
+        let mut notice = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Execute(command) => {
@@ -786,9 +788,27 @@ impl GausswerkApp {
                 ToolAction::PreviewLayer { index, layer } => layer_preview = Some((index, layer)),
                 ToolAction::PreviewLattice(lattice) => lattice_preview = Some(lattice),
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
+                ToolAction::BakeMesh(request) => {
+                    if self.can_edit()
+                        && let Some(doc) = &self.document
+                    {
+                        let lighting = self.lighting.to_render(self.camera.up);
+                        match edit::bake_mesh(self.render_state.as_ref(), doc, &request, &lighting)
+                        {
+                            Ok((command, message)) => {
+                                self.execute(command);
+                                notice = Some(message);
+                            }
+                            Err(e) => notice = Some(e),
+                        }
+                    }
+                }
             }
         }
         self.sync_gpu();
+        if let Some(notice) = notice {
+            self.status = notice;
+        }
         if self.pending_selection.is_some() || self.pending_focus.is_some() {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();

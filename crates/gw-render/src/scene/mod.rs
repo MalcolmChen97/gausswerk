@@ -12,6 +12,7 @@
 //!
 //! With no meshes and a solid background, nothing of this runs.
 
+mod bake;
 mod cache;
 mod environment;
 mod mipmap;
@@ -24,6 +25,7 @@ use gw_core::mesh::{Id, MeshScene};
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
+pub use bake::BakeSettings;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
@@ -224,6 +226,10 @@ const LINEAR_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SAMPLES: u32 = 4;
 const SHADOW_SIZE: u32 = 2048;
 
+/// Stages that shade mesh surfaces and so see the frame and material
+/// bindings: the mesh pass's fragments and the bake's compute pass.
+const SHADING: wgpu::ShaderStages = wgpu::ShaderStages::FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
+
 /// Turns a projection with depth 0 at the near plane into one with depth 1
 /// there and 0 at the far plane. Floats are densest near 0, so reversed
 /// depth spreads precision evenly over distance.
@@ -296,6 +302,8 @@ pub struct SceneRenderer {
     pick_empty: bool,
     /// Whether the last [`SceneRenderer::prepare`] drew anything.
     active: bool,
+    /// The mesh-to-splat bake, made on first use.
+    baker: Option<bake::Baker>,
 }
 
 impl SceneRenderer {
@@ -319,11 +327,14 @@ impl SceneRenderer {
             &format!("{frame_source}{}", include_str!("background.wgsl")),
         );
         let shadow_module = shader("shadow.wgsl", include_str!("shadow.wgsl"));
-        let post_module = shader("post.wgsl", include_str!("post.wgsl"));
+        let post_module = shader(
+            "post.wgsl",
+            &[include_str!("tonemap.wgsl"), include_str!("post.wgsl")].concat(),
+        );
 
-        let fragment_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+        let shading_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: SHADING,
             ty: wgpu::BindingType::Texture {
                 sample_type,
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -345,23 +356,19 @@ impl SceneRenderer {
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene frame"),
             entries: &[
-                uniform(
-                    0,
-                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    false,
-                ),
-                fragment_texture(1, float),
-                fragment_texture(2, float),
+                uniform(0, wgpu::ShaderStages::VERTEX | SHADING, false),
+                shading_texture(1, float),
+                shading_texture(2, float),
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: SHADING,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                fragment_texture(4, wgpu::TextureSampleType::Depth),
+                shading_texture(4, wgpu::TextureSampleType::Depth),
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: SHADING,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
@@ -586,6 +593,7 @@ impl SceneRenderer {
             pick: Readback::new(device, "mesh pick readback", 256),
             pick_empty: false,
             active: false,
+            baker: None,
         }
     }
 
@@ -657,166 +665,27 @@ impl SceneRenderer {
             self.targets = Some(self.create_targets(device, size, occluder_layout));
         }
 
-        // Per-draw uniforms, and which pipeline each draw needs.
-        struct Item {
-            key: PipelineKey,
-            primitive: Id,
-            offset: u32,
-            /// Distance of the bounds' center from the eye, for sorting.
-            distance: f32,
-        }
         let eye = frame.view.inverse().w_axis.truncate();
-        let mut items = Vec::with_capacity(frame.draws.len());
-        let mut uniforms: Vec<u8> =
-            Vec::with_capacity(frame.draws.len() * self.draw_stride as usize);
-        let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for draw in &frame.draws {
-            let Some(p) = self.cache.primitives.get(&draw.primitive) else {
-                continue;
-            };
-            let Some(material) = self.cache.materials.get(&p.material) else {
-                continue;
-            };
-            let center = draw.model.transform_point3((p.min + p.max) * 0.5);
-            for corner in 0..8 {
-                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-                let c = Vec3::new(
-                    pick(1, p.min.x, p.max.x),
-                    pick(2, p.min.y, p.max.y),
-                    pick(4, p.min.z, p.max.z),
-                );
-                let c = draw.model.transform_point3(c);
-                lo = lo.min(c);
-                hi = hi.max(c);
-            }
-            let model3 = Mat3::from_mat4(draw.model);
-            let uniform = DrawUniform {
-                model: draw.model.to_cols_array_2d(),
-                normal: mat3_padded(model3.inverse().transpose()),
-                color: mat3_padded(draw.color),
-                params: [draw.opacity, 0.0, 0.0, 0.0],
-            };
-            let offset = uniforms.len() as u32;
-            uniforms.extend_from_slice(bytemuck::bytes_of(&uniform));
-            uniforms.resize(offset as usize + self.draw_stride as usize, 0);
-            items.push(Item {
-                key: PipelineKey {
-                    blend: material.blend || draw.opacity < 0.999,
-                    double_sided: material.double_sided,
-                    mirrored: model3.determinant() < 0.0,
-                },
-                primitive: draw.primitive,
-                offset,
-                distance: (center - eye).length(),
-            });
-        }
-        if uniforms.len() as u64 > self.draw_buffer.size() {
-            let count = (uniforms.len() as u64 / self.draw_stride).next_power_of_two();
-            (self.draw_buffer, self.draw_bind_group) =
-                draw_buffer(device, &self.draw_layout, self.draw_stride, count);
-        }
-        if !uniforms.is_empty() {
-            queue.write_buffer(&self.draw_buffer, 0, &uniforms);
-        }
-        // Opaque first, grouped by pipeline; then blended ones far to near.
-        items.sort_by(|a, b| {
-            a.key.blend.cmp(&b.key.blend).then_with(|| {
-                if a.key.blend {
-                    b.distance.total_cmp(&a.distance)
-                } else {
-                    (a.key.double_sided, a.key.mirrored).cmp(&(b.key.double_sided, b.key.mirrored))
-                }
-            })
-        });
-        for item in &items {
+        let draws = self.write_draws(device, queue, &frame.draws, eye);
+        for item in &draws.items {
             if !self.mesh_pipelines.contains_key(&item.key) {
                 let pipeline = self.create_mesh_pipeline(device, item.key);
                 self.mesh_pipelines.insert(item.key, pipeline);
             }
         }
-
-        // The sun's shadow map covers the meshes' bounding sphere.
+        let items = draws.items.as_slice();
         let lighting = &frame.lighting;
-        let shadows = lighting.sun.filter(|s| s.shadows && lo.x <= hi.x);
-        let mut shadow_matrix = Mat4::IDENTITY;
-        let mut shadow_texel = 0.0;
-        if let Some(sun) = shadows {
-            let center = (lo + hi) * 0.5;
-            let radius = ((hi - lo).length() * 0.5).max(1e-3);
-            let dir = sun.direction.normalize();
-            let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-            let view = glam::camera::rh::view::look_to_mat4(center + dir * radius * 2.0, -dir, up);
-            let proj = glam::camera::rh::proj::directx::orthographic(
-                -radius,
-                radius,
-                -radius,
-                radius,
-                0.0,
-                radius * 4.0,
-            );
-            shadow_matrix = proj * view;
-            shadow_texel = 2.0 * radius / SHADOW_SIZE as f32;
-            queue.write_buffer(
-                &self.shadow_buffer,
-                0,
-                bytemuck::bytes_of(&shadow_matrix.to_cols_array_2d()),
-            );
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow map"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.shadow_pipeline);
-            pass.set_bind_group(0, &self.shadow_bind_group, &[]);
-            for item in items.iter().filter(|i| !i.key.blend) {
-                let p = &self.cache.primitives[&item.primitive];
-                pass.set_bind_group(1, &self.draw_bind_group, &[item.offset]);
-                pass.set_vertex_buffer(0, p.vertices.slice(..));
-                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.index_count, 0, 0..1);
-            }
-        }
+        let shadow = self.render_shadow_map(queue, encoder, &draws, lighting.sun);
 
         let proj = reverse_depth(frame.proj);
         let view_proj = proj * frame.view;
-        let orthographic = frame.proj.w_axis.w == 1.0;
-        let forward = -frame.view.row(2).truncate();
-        let sun = lighting
-            .sun
-            .map(|s| (s.direction.normalize(), s.color * s.intensity));
-        let uniform = FrameUniform {
-            view_proj: view_proj.to_cols_array_2d(),
-            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
-            shadow_matrix: shadow_matrix.to_cols_array_2d(),
-            env_rotation: mat3_padded(lighting.environment_rotation),
-            eye: eye.extend(orthographic as u32 as f32).to_array(),
-            forward: forward.extend(0.0).to_array(),
-            sun_dir: sun.map_or([0.0; 4], |(d, _)| d.extend(1.0).to_array()),
-            sun_color: sun.map_or([0.0; 4], |(_, c)| {
-                c.extend(shadows.is_some() as u32 as f32).to_array()
-            }),
-            env: [
-                lighting.environment_intensity,
-                environment::SPECULAR_LEVELS as f32,
-                match lighting.background {
-                    Background::Environment { blur } => blur.clamp(0.0, 1.0),
-                    Background::Solid => 0.0,
-                },
-                matches!(lighting.background, Background::Environment { .. }) as u32 as f32,
-            ],
-            shadow: [shadow_texel, SHADOW_SIZE as f32, 0.0, 0.0],
-            sh: self.environment.sh,
+        let camera = FrameCamera {
+            view_proj,
+            eye,
+            forward: -frame.view.row(2).truncate(),
+            orthographic: frame.proj.w_axis.w == 1.0,
         };
+        let uniform = self.frame_uniform(lighting, &shadow, &camera);
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
         let post = PostUniform {
             inv_proj: proj.inverse().to_cols_array_2d(),
@@ -828,11 +697,7 @@ impl SceneRenderer {
             ],
             params: [
                 lighting.exposure.exp2(),
-                match lighting.tone_mapping {
-                    ToneMapping::Neutral => 0.0,
-                    ToneMapping::Aces => 1.0,
-                    ToneMapping::None => 2.0,
-                },
+                lighting.tone_mapping.shader_mode() as f32,
                 self.srgb_target as u32 as f32,
                 0.0,
             ],
@@ -870,7 +735,7 @@ impl SceneRenderer {
             pass.set_pipeline(&self.background_pipeline);
             pass.draw(0..3, 0..1);
             let mut current = None;
-            for item in &items {
+            for item in items {
                 if current != Some(item.key) {
                     pass.set_pipeline(&self.mesh_pipelines[&item.key]);
                     current = Some(item.key);
@@ -1089,6 +954,233 @@ impl SceneRenderer {
             occluder,
         }
     }
+
+    /// Writes the per-draw uniforms of `draws` (those whose meshes are
+    /// uploaded) and orders them for drawing: opaque ones grouped by
+    /// pipeline, then blended ones far to near from `eye`.
+    fn write_draws(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        draws: &[MeshDraw],
+        eye: Vec3,
+    ) -> Draws {
+        let mut items = Vec::with_capacity(draws.len());
+        let mut uniforms: Vec<u8> = Vec::with_capacity(draws.len() * self.draw_stride as usize);
+        let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for draw in draws {
+            let Some(p) = self.cache.primitives.get(&draw.primitive) else {
+                continue;
+            };
+            let Some(material) = self.cache.materials.get(&p.material) else {
+                continue;
+            };
+            let center = draw.model.transform_point3((p.min + p.max) * 0.5);
+            for corner in 0..8 {
+                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
+                let c = Vec3::new(
+                    pick(1, p.min.x, p.max.x),
+                    pick(2, p.min.y, p.max.y),
+                    pick(4, p.min.z, p.max.z),
+                );
+                let c = draw.model.transform_point3(c);
+                lo = lo.min(c);
+                hi = hi.max(c);
+            }
+            let model3 = Mat3::from_mat4(draw.model);
+            let uniform = DrawUniform {
+                model: draw.model.to_cols_array_2d(),
+                normal: mat3_padded(model3.inverse().transpose()),
+                color: mat3_padded(draw.color),
+                params: [draw.opacity, 0.0, 0.0, 0.0],
+            };
+            let offset = uniforms.len() as u32;
+            uniforms.extend_from_slice(bytemuck::bytes_of(&uniform));
+            uniforms.resize(offset as usize + self.draw_stride as usize, 0);
+            items.push(Item {
+                key: PipelineKey {
+                    blend: material.blend || draw.opacity < 0.999,
+                    double_sided: material.double_sided,
+                    mirrored: model3.determinant() < 0.0,
+                },
+                primitive: draw.primitive,
+                offset,
+                distance: (center - eye).length(),
+            });
+        }
+        if uniforms.len() as u64 > self.draw_buffer.size() {
+            let count = (uniforms.len() as u64 / self.draw_stride).next_power_of_two();
+            (self.draw_buffer, self.draw_bind_group) =
+                draw_buffer(device, &self.draw_layout, self.draw_stride, count);
+        }
+        if !uniforms.is_empty() {
+            queue.write_buffer(&self.draw_buffer, 0, &uniforms);
+        }
+        items.sort_by(|a, b| {
+            a.key.blend.cmp(&b.key.blend).then_with(|| {
+                if a.key.blend {
+                    b.distance.total_cmp(&a.distance)
+                } else {
+                    (a.key.double_sided, a.key.mirrored).cmp(&(b.key.double_sided, b.key.mirrored))
+                }
+            })
+        });
+        Draws { items, lo, hi }
+    }
+
+    /// Records the sun's shadow map of the opaque `draws`, if the sun casts
+    /// shadows. The map covers the draws' bounding sphere.
+    fn render_shadow_map(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        draws: &Draws,
+        sun: Option<Sun>,
+    ) -> ShadowMap {
+        let (lo, hi) = (draws.lo, draws.hi);
+        let Some(sun) = sun.filter(|s| s.shadows && lo.x <= hi.x) else {
+            return ShadowMap::NONE;
+        };
+        let center = (lo + hi) * 0.5;
+        let radius = ((hi - lo).length() * 0.5).max(1e-3);
+        let dir = sun.direction.normalize();
+        let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        let view = glam::camera::rh::view::look_to_mat4(center + dir * radius * 2.0, -dir, up);
+        let proj = glam::camera::rh::proj::directx::orthographic(
+            -radius,
+            radius,
+            -radius,
+            radius,
+            0.0,
+            radius * 4.0,
+        );
+        let matrix = proj * view;
+        queue.write_buffer(
+            &self.shadow_buffer,
+            0,
+            bytemuck::bytes_of(&matrix.to_cols_array_2d()),
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow map"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.shadow_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+        for item in draws.items.iter().filter(|i| !i.key.blend) {
+            let p = &self.cache.primitives[&item.primitive];
+            pass.set_bind_group(1, &self.draw_bind_group, &[item.offset]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.index_count, 0, 0..1);
+        }
+        ShadowMap {
+            matrix,
+            texel: 2.0 * radius / SHADOW_SIZE as f32,
+            enabled: true,
+        }
+    }
+
+    fn frame_uniform(
+        &self,
+        lighting: &Lighting,
+        shadow: &ShadowMap,
+        camera: &FrameCamera,
+    ) -> FrameUniform {
+        let sun = lighting
+            .sun
+            .map(|s| (s.direction.normalize(), s.color * s.intensity));
+        FrameUniform {
+            view_proj: camera.view_proj.to_cols_array_2d(),
+            inv_view_proj: camera.view_proj.inverse().to_cols_array_2d(),
+            shadow_matrix: shadow.matrix.to_cols_array_2d(),
+            env_rotation: mat3_padded(lighting.environment_rotation),
+            eye: camera
+                .eye
+                .extend(camera.orthographic as u32 as f32)
+                .to_array(),
+            forward: camera.forward.extend(0.0).to_array(),
+            sun_dir: sun.map_or([0.0; 4], |(d, _)| d.extend(1.0).to_array()),
+            sun_color: sun.map_or([0.0; 4], |(_, c)| {
+                c.extend(shadow.enabled as u32 as f32).to_array()
+            }),
+            env: [
+                lighting.environment_intensity,
+                environment::SPECULAR_LEVELS as f32,
+                match lighting.background {
+                    Background::Environment { blur } => blur.clamp(0.0, 1.0),
+                    Background::Solid => 0.0,
+                },
+                matches!(lighting.background, Background::Environment { .. }) as u32 as f32,
+            ],
+            shadow: [shadow.texel, SHADOW_SIZE as f32, 0.0, 0.0],
+            sh: self.environment.sh,
+        }
+    }
+}
+
+/// A mesh draw whose uniforms are written: [`SceneRenderer::write_draws`].
+struct Item {
+    key: PipelineKey,
+    primitive: Id,
+    /// Of its uniforms in the draw buffer.
+    offset: u32,
+    /// Distance of the bounds' center from the eye, for sorting.
+    distance: f32,
+}
+
+/// Draws ready to record, and their world bounds.
+struct Draws {
+    items: Vec<Item>,
+    lo: Vec3,
+    hi: Vec3,
+}
+
+/// Where the sun's shadow map is, for the frame uniform.
+struct ShadowMap {
+    /// World to shadow-map space.
+    matrix: Mat4,
+    /// Texel size in world units.
+    texel: f32,
+    enabled: bool,
+}
+
+impl ShadowMap {
+    const NONE: Self = Self {
+        matrix: Mat4::IDENTITY,
+        texel: 0.0,
+        enabled: false,
+    };
+}
+
+/// The camera, as the frame uniform needs it.
+struct FrameCamera {
+    /// With reversed depth.
+    view_proj: Mat4,
+    eye: Vec3,
+    forward: Vec3,
+    orthographic: bool,
+}
+
+impl ToneMapping {
+    /// The `mode` of `display_color` in `tonemap.wgsl`.
+    fn shader_mode(self) -> u32 {
+        match self {
+            Self::Neutral => 0,
+            Self::Aces => 1,
+            Self::None => 2,
+        }
+    }
 }
 
 fn draw_buffer(
@@ -1195,6 +1287,17 @@ mod tests {
         lighting: Lighting,
         fov: f32,
     ) -> Option<Vec<[u8; 4]>> {
+        render_sh(scenes, splats, lighting, fov, 0)
+    }
+
+    /// [`render`] with splat SH up to `sh_degree`.
+    fn render_sh(
+        scenes: &[&MeshScene],
+        splats: Option<&SplatCloud>,
+        lighting: Lighting,
+        fov: f32,
+        sh_degree: u32,
+    ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
         let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
         scene.sync_meshes(&device, &queue, scenes.iter().copied());
@@ -1244,7 +1347,7 @@ mod tests {
             view: Mat4::IDENTITY,
             proj,
             viewport_px: [SIZE as f32; 2],
-            max_sh_degree: 0,
+            max_sh_degree: sh_degree,
             mip_filter: false,
             selection: None,
             selection_preview: None,
@@ -1452,5 +1555,159 @@ mod tests {
         assert!(top_left[0] > 200 && top_left[2] < 40, "{top_left:?}");
         assert!(top_right[2] > 200 && top_right[0] < 40, "{top_right:?}");
         assert_eq!(pixel(&pixels, 16, 48)[..3], top_right[..3]);
+    }
+
+    /// Peak signal-to-noise ratio of RGB over the pixels at least `margin`
+    /// from the edge, in dB.
+    fn psnr(a: &[[u8; 4]], b: &[[u8; 4]], margin: u32) -> f64 {
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for y in margin..SIZE - margin {
+            for x in margin..SIZE - margin {
+                let (p, q) = (pixel(a, x, y), pixel(b, x, y));
+                for c in 0..3 {
+                    sum += (f64::from(p[c]) - f64::from(q[c])).powi(2);
+                    n += 1;
+                }
+            }
+        }
+        10.0 * (255.0f64.powi(2) / (sum / n as f64).max(1e-9)).log10()
+    }
+
+    /// Bakes `scene` with the default settings; it and `others` cast shadows.
+    fn bake(
+        scene: &MeshScene,
+        others: &[&MeshScene],
+        lighting: &Lighting,
+        spacing: f32,
+    ) -> Option<SplatCloud> {
+        let (device, queue) = device()?;
+        let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
+        let all: Vec<&MeshScene> = std::iter::once(scene)
+            .chain(others.iter().copied())
+            .collect();
+        renderer.sync_meshes(&device, &queue, all.iter().copied());
+        let mut draws = Vec::new();
+        let layer = LayerParams::default();
+        for s in &all {
+            collect_draws(s, &layer, &mut draws);
+        }
+        let placement = gw_core::bake::place(scene, layer.model, spacing);
+        Some(renderer.bake(
+            &device,
+            &queue,
+            &placement,
+            &layer,
+            &draws,
+            lighting,
+            &BakeSettings::default(),
+        ))
+    }
+
+    /// PSNR of baked splats against the mesh they were baked from, rendered
+    /// from the same camera, with SH up to degree 3 and DC only. The mesh is
+    /// a wall filling the view with a smooth colored texture.
+    fn bake_psnr(metallic: f32, roughness: f32, lighting: Lighting) -> Option<(f64, f64)> {
+        use gw_core::mesh::{Texture, TextureRef};
+        let mut rng = 0x1234_5678u32;
+        let mut pixels = Vec::new();
+        for _ in 0..16 {
+            for _ in 0..3 {
+                rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                pixels.push((rng >> 24) as u8);
+            }
+            pixels.push(255);
+        }
+        let material = Material {
+            base_color_texture: Some(TextureRef::new(Arc::new(Texture::new(
+                "noise", 4, 4, pixels,
+            )))),
+            metallic,
+            roughness,
+            ..Default::default()
+        };
+        let mut wall = quad(-6.0, 6.0, -6.0, 6.0, -5.0, material);
+        {
+            let mesh = Arc::get_mut(wall.nodes[0].mesh.as_mut().unwrap()).unwrap();
+            mesh.primitives[0].uvs[0] = Some(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
+        }
+        let mesh = render(&[&wall], None, lighting.clone(), 1.0)?;
+        // About 3 splats per pixel across.
+        let cloud = bake(&wall, &[], &lighting, 0.03)?;
+        assert!(cloud.len() > 150_000, "{}", cloud.len());
+        let splats = render_sh(&[], Some(&cloud), lighting.clone(), 1.0, 3)?;
+        let dc_only = render_sh(&[], Some(&cloud), lighting, 1.0, 0)?;
+        Some((psnr(&mesh, &splats, 2), psnr(&mesh, &dc_only, 2)))
+    }
+
+    #[test]
+    fn baked_diffuse_splats_match_the_mesh() {
+        // Sky light only on a fully rough dielectric: what's left is
+        // placement, coverage, texture filtering and color encoding.
+        let Some((full, dc)) = bake_psnr(0.0, 1.0, Lighting::default()) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        eprintln!("PSNR: SH 3 {full:.1} dB, DC only {dc:.1} dB");
+        assert!(full > 38.0, "{full}");
+    }
+
+    #[test]
+    fn baked_splats_keep_view_dependent_highlights() {
+        // A sun highlight on a fairly rough metal-ish surface. SH 3 holds
+        // roughness 0.6 well (~35 dB); 0.5 drops to ~29 dB, 0.8 gives ~40.
+        let lighting = Lighting {
+            sun: Some(Sun {
+                direction: Vec3::new(0.4, 0.5, 1.0).normalize(),
+                color: Vec3::ONE,
+                intensity: 2.0,
+                shadows: false,
+            }),
+            ..Default::default()
+        };
+        let Some((full, dc)) = bake_psnr(0.3, 0.6, lighting) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        eprintln!("PSNR: SH 3 {full:.1} dB, DC only {dc:.1} dB");
+        assert!(full > 33.0, "{full}");
+        // The highlight moves with the view, and the fit follows it.
+        assert!(full > dc + 4.0, "{full} vs {dc}");
+    }
+
+    #[test]
+    fn baked_splats_are_shadowed_by_other_meshes() {
+        // As in `the_sun_casts_shadows`, but only the wall is baked: the
+        // square in front of it only casts its shadow.
+        let white = || Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-20.0, 20.0, -20.0, 20.0, -6.0, white());
+        let blocker = quad(-1.0, 1.0, -1.0, 1.0, -3.0, white());
+        let lighting = Lighting {
+            environment_intensity: 0.1,
+            sun: Some(Sun {
+                direction: Vec3::new(1.0, 0.0, 1.0).normalize(),
+                color: Vec3::ONE,
+                intensity: 3.0,
+                shadows: true,
+            }),
+            ..Default::default()
+        };
+        let Some(cloud) = bake(&wall, &[&blocker], &lighting, 0.1) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let pixels = render_sh(&[], Some(&cloud), lighting.clone(), 1.5, 3).unwrap();
+        let (shadow, lit) = (luma(pixel(&pixels, 15, 32)), luma(pixel(&pixels, 49, 32)));
+        assert!(shadow < lit * 0.5, "shadow {shadow}, lit {lit}");
+        // Without the blocker, the same spot is lit.
+        let open = bake(&wall, &[], &lighting, 0.1).unwrap();
+        let pixels = render_sh(&[], Some(&open), lighting, 1.5, 3).unwrap();
+        let unshadowed = luma(pixel(&pixels, 15, 32));
+        assert!(
+            (unshadowed - lit).abs() < lit * 0.15,
+            "{unshadowed} vs {lit}"
+        );
     }
 }

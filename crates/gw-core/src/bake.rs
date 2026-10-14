@@ -17,8 +17,9 @@ use std::sync::Arc;
 
 use glam::{DVec2, Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
+use crate::SplatCloud;
 use crate::mesh::{Material, MeshScene, Primitive};
-use crate::primitive::Surfel;
+use crate::primitive::{SplatStyle, Surfel, logit};
 
 /// One splat on a mesh surface, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -351,6 +352,48 @@ pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
     placement
 }
 
+/// SH coefficients per color channel in a bake (degree 3).
+pub const SH_COEFFICIENTS: usize = 16;
+
+/// Floats per sample in a bake's result: [`SH_COEFFICIENTS`] RGB triples
+/// (coefficient-major, coefficient 0 = DC), then an opacity factor (0..1).
+pub const BAKED_FLOATS: usize = SH_COEFFICIENTS * 3 + 1;
+
+/// Turns `placement` and its baked colors (`BAKED_FLOATS` per sample) into
+/// splats with degree-3 SH. Samples whose opacity comes out below 1/255
+/// (alpha-masked cutouts) are left out.
+pub fn to_cloud(placement: &Placement, baked: &[f32], style: &SplatStyle) -> SplatCloud {
+    assert_eq!(baked.len(), placement.samples.len() * BAKED_FLOATS);
+    let rest = (SH_COEFFICIENTS - 1) * 3;
+    let mut cloud = SplatCloud::with_capacity(placement.samples.len(), rest);
+    let sigma = placement.spacing * style.size;
+    let thin = (sigma * style.thickness).max(1e-7);
+    let scales = [sigma.ln(), sigma.ln(), thin.ln()];
+    for (s, b) in placement
+        .samples
+        .iter()
+        .zip(baked.as_chunks::<BAKED_FLOATS>().0)
+    {
+        let opacity = style.opacity * b[BAKED_FLOATS - 1];
+        if opacity.is_nan() || opacity < 1.0 / 255.0 {
+            continue;
+        }
+        cloud.positions.push(s.position.into());
+        cloud.scales.push(scales);
+        let q = s.rotation.normalize();
+        cloud.rotations.push([q.w, q.x, q.y, q.z]);
+        cloud.opacities.push(logit(opacity));
+        cloud.sh_dc.push([b[0], b[1], b[2]]);
+        // PLY order: channel-major.
+        for c in 0..3 {
+            cloud
+                .sh_rest
+                .extend((1..SH_COEFFICIENTS).map(|k| b[3 * k + c]));
+        }
+    }
+    cloud
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,6 +562,39 @@ mod tests {
             assert_eq!(s.tangent.w, 1.0);
             assert!(s.color.distance(Vec4::ONE) < 1e-5);
         }
+    }
+
+    #[test]
+    fn baked_colors_become_splats() {
+        let placement = place(&scene(grid(1.0, 1)), Mat4::IDENTITY, 0.5);
+        assert_eq!(placement.samples.len(), 4);
+        let mut baked = vec![0.0; 4 * BAKED_FLOATS];
+        for (i, b) in baked
+            .as_chunks_mut::<BAKED_FLOATS>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            for (k, v) in b[..BAKED_FLOATS - 1].iter_mut().enumerate() {
+                *v = (i * 100 + k) as f32;
+            }
+            // The second sample is cut out.
+            b[BAKED_FLOATS - 1] = if i == 1 { 0.0 } else { 1.0 };
+        }
+        let style = SplatStyle::default();
+        let cloud = to_cloud(&placement, &baked, &style);
+        assert_eq!(cloud.len(), 3);
+        assert_eq!(cloud.sh_rest_count, 45);
+        assert_eq!(cloud.positions[1], placement.samples[2].position.to_array());
+        // DC from coefficient 0; rest channel-major: R1..R15, G1..G15, B1..B15.
+        assert_eq!(cloud.sh_dc[1], [200.0, 201.0, 202.0]);
+        let rest = &cloud.sh_rest[45..90];
+        assert_eq!(rest[0], 203.0);
+        assert_eq!(rest[1], 206.0);
+        assert_eq!(rest[15], 204.0);
+        assert_eq!(rest[30], 205.0);
+        assert!((cloud.scales[0][0].exp() - 0.5 * style.size).abs() < 1e-6);
+        assert!((crate::primitive::sigmoid(cloud.opacities[0]) - style.opacity).abs() < 1e-4);
     }
 
     #[test]

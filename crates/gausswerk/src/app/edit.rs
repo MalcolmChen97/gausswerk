@@ -6,9 +6,11 @@ use glam::Vec3;
 use gw_core::layer::{extract_world, flatten};
 use gw_core::mesh::MeshScene;
 use gw_core::{
-    AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
+    AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SetLayer,
+    SplatCloud,
 };
-use gw_render::LayerParams;
+use gw_plugin_api::BakeRequest;
+use gw_render::{BakeSettings, LayerParams, Lighting};
 
 use super::GausswerkApp;
 use crate::viewport::ViewportResources;
@@ -288,4 +290,81 @@ impl GausswerkApp {
         self.loader
             .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter);
     }
+}
+
+/// Bakes mesh layer `request.layer` into splats lit by `lighting` (see
+/// `gw_core::bake` and `SceneRenderer::bake`), with every shown mesh casting
+/// shadows. Returns the edit (a new splat layer, the mesh layer hidden) and
+/// a status message. Waits for the GPU.
+pub fn bake_mesh(
+    render_state: Option<&egui_wgpu::RenderState>,
+    doc: &Document,
+    request: &BakeRequest,
+    lighting: &Lighting,
+) -> Result<(Box<dyn Command>, String), String> {
+    let rs = render_state.ok_or("Baking needs the GPU renderer.")?;
+    let layer = doc
+        .layers
+        .get(request.layer)
+        .filter(|l| !l.removed)
+        .ok_or("That layer is gone.")?;
+    let scene = layer.mesh_scene().ok_or("Only mesh layers can be baked.")?;
+    let mut params = layer_params(doc, None);
+    // The baked layer casts shadows on itself even while it's hidden.
+    params[request.layer].visible = true;
+    let placement = gw_core::bake::place(scene, params[request.layer].model, request.spacing);
+    if placement.samples.is_empty() {
+        return Err("Nothing to bake: the layer shows no surfaces.".into());
+    }
+    let mut casters = Vec::new();
+    for (l, p) in doc.layers.iter().zip(&params) {
+        if let Some(s) = l.mesh_scene() {
+            gw_render::scene::collect_draws(s, p, &mut casters);
+        }
+    }
+    let settings = BakeSettings {
+        min_roughness: request.min_roughness,
+        style: request.style,
+    };
+    let cloud = {
+        let mut renderer = rs.renderer.write();
+        let res = renderer
+            .callback_resources
+            .get_mut::<ViewportResources>()
+            .ok_or("The viewport isn't set up yet.")?;
+        res.scene.bake(
+            &rs.device,
+            &rs.queue,
+            &placement,
+            &params[request.layer],
+            &casters,
+            lighting,
+            &settings,
+        )
+    };
+    if cloud.is_empty() {
+        return Err("The bake made no splats (are the materials cut out?).".into());
+    }
+    let message = format!("Baked “{}” into {} splats.", layer.name, cloud.len());
+    let mut hidden = layer.clone();
+    hidden.visible = false;
+    let name = format!("{} splats", layer.name);
+    let command = Batch {
+        name: "Convert to Splats".into(),
+        commands: vec![
+            Box::new(SetLayer {
+                name: "Hide Mesh".into(),
+                index: request.layer,
+                old: layer.clone(),
+                new: hidden,
+            }),
+            Box::new(AddLayer::new(
+                "Add Baked Splats",
+                cloud,
+                Layer::new(name),
+                false,
+            )),
+        ],
+    };
+    Ok((Box::new(command), message))
 }
