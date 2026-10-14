@@ -126,6 +126,12 @@ impl Document {
     /// Center of the selected splats' bounding box in world space, or `None`
     /// if nothing is selected.
     pub fn selection_center(&self) -> Option<Vec3> {
+        self.selection_bounds().map(|(min, max)| (min + max) * 0.5)
+    }
+
+    /// World-space bounding box (min, max) of the selected splats' centers,
+    /// or `None` if nothing is selected.
+    pub fn selection_bounds(&self) -> Option<(Vec3, Vec3)> {
         let matrices: Vec<Mat4> = (0..self.layers.len())
             .map(|l| self.layer_matrix(l))
             .collect();
@@ -138,7 +144,7 @@ impl Document {
                 max = max.max(p);
             }
         }
-        (min.x <= max.x).then(|| (min + max) * 0.5)
+        (min.x <= max.x).then_some((min, max))
     }
 
     /// A layer to make active instead of `layer` (e.g. when it is removed):

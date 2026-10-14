@@ -232,7 +232,21 @@ impl GausswerkApp {
         self.document.is_some() && self.pending_selection.is_none()
     }
 
+    /// Undoes the active tool's last step if it has a pending edit (like a
+    /// lattice being bent), else the last document edit.
     fn undo(&mut self) {
+        if !self.active_tool_mut().is_some_and(|t| t.undo()) {
+            self.undo_document();
+        }
+    }
+
+    fn redo(&mut self) {
+        if !self.active_tool_mut().is_some_and(|t| t.redo()) {
+            self.redo_document();
+        }
+    }
+
+    fn undo_document(&mut self) {
         if self.can_edit()
             && let Some(doc) = &mut self.document
         {
@@ -240,12 +254,17 @@ impl GausswerkApp {
         }
     }
 
-    fn redo(&mut self) {
+    fn redo_document(&mut self) {
         if self.can_edit()
             && let Some(doc) = &mut self.document
         {
             self.history.redo(doc);
         }
+    }
+
+    fn active_tool_mut(&mut self) -> Option<&mut dyn gw_plugin_api::Tool> {
+        let i = self.active_tool?;
+        Some(self.registry.tools_mut()[i].as_mut())
     }
 
     /// Runs a command built from the document, if it produced one.
@@ -305,8 +324,15 @@ impl GausswerkApp {
         if tool == self.active_tool {
             return;
         }
-        if let Some(i) = self.active_tool {
-            self.registry.tools_mut()[i].deactivate();
+        if let Some(old) = self.active_tool_mut() {
+            // Apply what the tool had pending rather than lose it; it can be undone.
+            let pending = old.take_pending();
+            old.deactivate();
+            if let Some(command) = pending
+                && self.can_edit()
+            {
+                self.execute(command);
+            }
         }
         self.active_tool = tool;
     }
@@ -403,6 +429,7 @@ impl GausswerkApp {
         let mut request = None;
         let mut preview = None;
         let mut layer_preview = None;
+        let mut lattice_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Execute(command) => {
@@ -446,6 +473,7 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::PreviewLayer { index, layer } => layer_preview = Some((index, layer)),
+                ToolAction::PreviewLattice(lattice) => lattice_preview = Some(lattice),
             }
         }
         self.sync_gpu();
@@ -475,6 +503,7 @@ impl GausswerkApp {
             selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
             layers,
             selection_transform,
+            selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
         };
         let shape = viewport::splat_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
@@ -534,7 +563,9 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::Delete)) {
             self.delete_selected();
         }
-        if pressed(S::new(M::NONE, Key::Escape)) {
+        if pressed(S::new(M::NONE, Key::Escape))
+            && !self.active_tool_mut().is_some_and(|t| t.cancel())
+        {
             self.set_tool(None);
         }
 

@@ -308,8 +308,8 @@ impl GausswerkApp {
             }
         });
         match target {
-            Some(steps) if steps < 0 => (0..-steps).for_each(|_| self.undo()),
-            Some(steps) => (0..steps).for_each(|_| self.redo()),
+            Some(steps) if steps < 0 => (0..-steps).for_each(|_| self.undo_document()),
+            Some(steps) => (0..steps).for_each(|_| self.redo_document()),
             None => {}
         }
     }

@@ -67,6 +67,27 @@ impl SplatCloud {
         out
     }
 
+    /// Writes `subset` (as made by [`SplatCloud::subset`] with the same
+    /// `indices`) back into the splats at `indices`.
+    pub fn set_subset(&mut self, indices: &[u32], subset: &SplatCloud) {
+        let n = self.sh_rest_count;
+        assert_eq!(subset.sh_rest_count, n, "SH layout changed");
+        for (k, &i) in indices.iter().enumerate() {
+            let i = i as usize;
+            self.positions[i] = subset.positions[k];
+            self.scales[i] = subset.scales[k];
+            self.rotations[i] = subset.rotations[k];
+            self.opacities[i] = subset.opacities[k];
+            self.sh_dc[i] = subset.sh_dc[k];
+            self.sh_rest[i * n..(i + 1) * n].copy_from_slice(&subset.sh_rest[k * n..(k + 1) * n]);
+        }
+        if let (Some(f), Some(sub)) = (&mut self.filter_3d, &subset.filter_3d) {
+            for (k, &i) in indices.iter().enumerate() {
+                f[i as usize] = sub[k];
+            }
+        }
+    }
+
     /// Appends `other`, converting its SH coefficients to this cloud's count
     /// (extra ones are dropped, missing ones are zero).
     pub fn append(&mut self, other: &SplatCloud) {

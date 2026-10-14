@@ -812,3 +812,130 @@ fn hide_lock_and_incremental_gpu_updates() {
     assert_eq!(gpu_size(&harness), (n, capacity));
     assert_eq!(doc(&harness).splats.len(), n);
 }
+
+/// The lattice the Lattice tool fits around the selection by default.
+fn default_lattice(harness: &Harness<'_, GausswerkApp>) -> gw_core::lattice::Lattice {
+    let (min, max) = doc(harness).selection_bounds().expect("a selection");
+    gw_core::lattice::Lattice::around(min, max, [3, 3, 3], gw_core::lattice::Interpolation::Smooth)
+}
+
+/// Box-picks the row of lattice points at the top of the screen, then drags
+/// one of them up. Returns that row's y index in the lattice.
+fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let lattice = default_lattice(harness);
+    let pts: Vec<Pos2> = (0..lattice.points.len())
+        .map(|i| screen_pos(harness, lattice.rest_point(i)))
+        .collect();
+    // The camera's up axis may be -Y, so look at the screen to find the top.
+    let row = if pts[lattice.index(0, 0, 1)].y < pts[lattice.index(0, 2, 1)].y {
+        0
+    } else {
+        2
+    };
+    let top: Vec<Pos2> = (0..pts.len())
+        .filter(|&i| lattice.coords(i)[1] == row)
+        .map(|i| pts[i])
+        .collect();
+    let left = top.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+    let right = top.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+    let highest = top.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+    let lowest = top.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+    let middle_row = pts[lattice.index(0, 1, 1)].y;
+    assert!(middle_row - lowest > 40.0, "rows too close on screen");
+    drag(
+        harness,
+        pos2(left - 20.0, highest - 20.0),
+        pos2(right + 20.0, (lowest + middle_row) * 0.5),
+    );
+    // The left end of the row, far from the gizmo at the row's center.
+    let grab = pts[lattice.index(0, row, 1)];
+    drag(harness, grab, grab + egui::vec2(0.0, -60.0));
+    row
+}
+
+fn positions(harness: &Harness<'_, GausswerkApp>) -> Vec<[f32; 3]> {
+    doc(harness).splats.positions.clone()
+}
+
+#[test]
+fn lattice_bends_the_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let original = grid_cloud().positions;
+    // Back off, so the whole lattice and the bend stay in view.
+    harness.state_mut().camera.distance *= 1.8;
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::T, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lattice")
+    );
+    let edits = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let before = edits(&harness);
+
+    let row = bend_top_row(&mut harness);
+    shot(&mut harness, "lattice_bent");
+    assert_eq!(positions(&harness), original, "only previewed so far");
+
+    // Undo steps back inside the tool: applying then does nothing.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    assert_eq!(edits(&harness), before);
+    assert_eq!(positions(&harness), original);
+
+    // Redo brings the bend back, and Enter applies it.
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    shot(&mut harness, "lattice_applied");
+    assert_eq!(edits(&harness), before + 1);
+    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    let bent = positions(&harness);
+    // How far grid row `j` (at y = -1 + 2j/99) moved; only y may change.
+    let shift = |j: usize| {
+        let i = j * 100 + 50;
+        let (a, b) = (bent[i], original[i]);
+        assert!(
+            (a[0] - b[0]).abs() < 1e-4 && (a[2] - b[2]).abs() < 1e-4,
+            "{a:?}"
+        );
+        (a[1] - b[1]).abs()
+    };
+    let (near, far) = if row == 0 { (0, 99) } else { (99, 0) };
+    let (near, middle, far) = (shift(near), shift(50), shift(far));
+    assert!(near > 0.1, "dragged side moved {near}");
+    // Barely: the lattice is padded, so the far side is just inside it.
+    assert!(far < near * 0.01, "far side moved {far}");
+    // Smooth bending: the middle moves too, but much less.
+    assert!(
+        middle > 0.01 && middle < near * 0.5,
+        "{near} {middle} {far}"
+    );
+
+    // Undo (now of the document edit) restores the splats exactly.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(positions(&harness), original);
+
+    // Escape drops a bend but keeps the tool, and can itself be undone.
+    harness.step();
+    bend_top_row(&mut harness);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lattice")
+    );
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    assert_eq!(positions(&harness), original);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // Switching tools applies a pending bend rather than losing it.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    let reapplied = positions(&harness);
+    for (a, b) in reapplied.iter().zip(&bent) {
+        assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
+    }
+}

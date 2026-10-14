@@ -110,14 +110,124 @@ struct LayerGpu {
     params: vec4<f32>,
 };
 
-// A transform being previewed on the selected splats (while a gizmo is dragged).
+// A transform or lattice being previewed on the selected splats (while a
+// gizmo or a lattice point is dragged).
 struct Placement {
     // World-space delta applied after the layer's model matrix.
     preview: mat4x4<f32>,
     preview_inv: mat4x4<f32>,
-    // x: 1 while a transform preview is active.
+    // x: 1 while a transform preview is active, y: 1 while a lattice one is.
     flags: vec4<u32>,
+    // The lattice's box: world-space minimum corner and 1 / size.
+    lattice_origin: vec4<f32>,
+    lattice_inv_size: vec4<f32>,
+    // Control points per axis (xyz); w: 1 = smooth, 0 = linear.
+    lattice_dims: vec4<u32>,
 };
+
+// The lattice deformation of `gw_core::lattice`; see there for the math.
+// Each shader that includes this file defines `lattice_point(i)`, which
+// returns control point `i` (x fastest, then y, then z).
+
+// One axis's weights and their derivatives, nonzero for first..first + count.
+struct AxisWeights {
+    w: array<f32, 6>,
+    d: array<f32, 6>,
+    first: i32,
+    count: i32,
+};
+
+// Raises Bernstein polynomials in `b` to degree `degree` (one de Casteljau step).
+fn bernstein_raise(b: ptr<function, array<f32, 6>>, u: f32, degree: i32) {
+    for (var j = degree; j > 0; j--) {
+        (*b)[j] = (1.0 - u) * (*b)[j] + u * (*b)[j - 1];
+    }
+    (*b)[0] *= 1.0 - u;
+}
+
+fn lattice_axis(u: f32, n: i32, bezier: bool) -> AxisWeights {
+    var a: AxisWeights;
+    if !bezier {
+        let cells = f32(n - 1);
+        let s = u * cells;
+        let c = clamp(i32(floor(s)), 0, n - 2);
+        let t = s - f32(c);
+        a.first = c;
+        a.count = 2;
+        a.w[c] = 1.0 - t;
+        a.w[c + 1] = t;
+        a.d[c] = -cells;
+        a.d[c + 1] = cells;
+        return a;
+    }
+    var b: array<f32, 6>;
+    b[0] = 1.0;
+    for (var degree = 1; degree < n - 1; degree++) {
+        bernstein_raise(&b, u, degree);
+    }
+    let degree = f32(n - 1);
+    for (var i = 0; i < n; i++) {
+        var below = 0.0;
+        if i > 0 {
+            below = b[i - 1];
+        }
+        a.d[i] = degree * (below - b[i]);
+    }
+    bernstein_raise(&b, u, n - 1);
+    a.w = b;
+    a.first = 0;
+    a.count = n;
+    return a;
+}
+
+struct Deformed {
+    center: vec3<f32>,
+    // How the deformation stretches and turns the neighbourhood of `center`.
+    jacobian: mat3x3<f32>,
+};
+
+fn lattice_deform(p: Placement, x: vec3<f32>) -> Deformed {
+    let u = (x - p.lattice_origin.xyz) * p.lattice_inv_size.xyz;
+    let n = vec3<i32>(p.lattice_dims.xyz);
+    let bezier = p.lattice_dims.w != 0u;
+    let ax = lattice_axis(u.x, n.x, bezier);
+    let ay = lattice_axis(u.y, n.y, bezier);
+    let az = lattice_axis(u.z, n.z, bezier);
+    var pos = vec3<f32>(0.0);
+    var dx = vec3<f32>(0.0);
+    var dy = vec3<f32>(0.0);
+    var dz = vec3<f32>(0.0);
+    for (var z = az.first; z < az.first + az.count; z++) {
+        for (var y = ay.first; y < ay.first + ay.count; y++) {
+            let w_yz = ay.w[y] * az.w[z];
+            let dy_yz = ay.d[y] * az.w[z];
+            let dz_yz = ay.w[y] * az.d[z];
+            for (var x = ax.first; x < ax.first + ax.count; x++) {
+                let point = lattice_point(u32(x + n.x * (y + n.y * z)));
+                pos += ax.w[x] * w_yz * point;
+                dx += ax.d[x] * w_yz * point;
+                dy += ax.w[x] * dy_yz * point;
+                dz += ax.w[x] * dz_yz * point;
+            }
+        }
+    }
+    let s = p.lattice_inv_size.xyz;
+    var out: Deformed;
+    out.center = pos;
+    out.jacobian = mat3x3<f32>(dx * s.x, dy * s.y, dz * s.z);
+    return out;
+}
+
+// WGSL has no built-in matrix inverse. The inverse's rows are cross products
+// of the columns, divided by the determinant.
+fn inverse3(m: mat3x3<f32>) -> mat3x3<f32> {
+    let r0 = cross(m[1], m[2]);
+    let r1 = cross(m[2], m[0]);
+    let r2 = cross(m[0], m[1]);
+    let det = dot(m[0], r0);
+    let safe = select(det, 1e-20, abs(det) < 1e-20);
+    return transpose(mat3x3<f32>(r0, r1, r2)) * (1.0 / safe);
+}
 
 struct Placed {
     center: vec3<f32>,
@@ -147,10 +257,29 @@ fn place_splat(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>,
         m = p.preview * m;
         inv = layer.model_inv * p.preview_inv;
     }
-    let a = upper3(m);
+    var a = upper3(m);
     var out: Placed;
     out.center = (m * vec4<f32>(center, 1.0)).xyz;
-    out.cov = a * cov * transpose(a);
     out.to_local = upper3(inv);
+    if p.flags.y != 0u && selected {
+        let d = lattice_deform(p, out.center);
+        out.center = d.center;
+        a = d.jacobian * a;
+        out.to_local = inverse3(a);
+    }
+    out.cov = a * cov * transpose(a);
     return out;
+}
+
+// Where a splat's center ends up in the world; `place_splat` without the shape.
+fn place_center(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>) -> vec3<f32> {
+    var m = layer.model;
+    if p.flags.x != 0u && selected {
+        m = p.preview * m;
+    }
+    let world = (m * vec4<f32>(center, 1.0)).xyz;
+    if p.flags.y != 0u && selected {
+        return lattice_deform(p, world).center;
+    }
+    return world;
 }

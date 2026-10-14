@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use gw_core::SelectionShape;
 
-use crate::placement::Placement;
+use crate::placement::{LatticePoints, Placement};
 
 /// One frame's selection work, part of [`crate::FrameParams`].
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +40,7 @@ struct SelectParams {
     groups_x: u32,
     _pad: [u32; 2],
     place: Placement,
+    lattice: LatticePoints,
 }
 
 pub(crate) struct SelectPipeline {
@@ -96,6 +97,7 @@ pub(crate) struct SelectFrame<'a> {
     pub focal: f32,
     pub mip: bool,
     pub place: Placement,
+    pub lattice: &'a LatticePoints,
 }
 
 impl SelectionBuffers {
@@ -210,6 +212,7 @@ impl SelectionBuffers {
             groups_x: groups.0,
             _pad: [0; 2],
             place: frame.place,
+            lattice: *frame.lattice,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         if request.begin {

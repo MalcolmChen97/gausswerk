@@ -21,6 +21,8 @@ struct Uniforms {
     // y: 1 = tint locked splats.
     selection: vec4<u32>,
     place: Placement,
+    // Control points of the lattice in `place`.
+    lattice: array<vec4<f32>, 256>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -54,6 +56,10 @@ const LOCKED: u32 = 4u;
 const DELETED: u32 = 8u;
 const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
 const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
+
+fn lattice_point(i: u32) -> vec3<f32> {
+    return u.lattice[i].xyz;
+}
 
 fn splat_state(i: u32) -> u32 {
     return state_flags(state[i]);

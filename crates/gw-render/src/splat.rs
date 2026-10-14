@@ -1,9 +1,10 @@
 use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
+use gw_core::lattice::Lattice;
 use gw_core::{SelectionMode, SplatCloud, SplatState};
 
-use crate::placement::{LayerGpu, LayerParams, Placement};
+use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::selection::{SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest};
 
@@ -36,6 +37,9 @@ pub struct FrameParams {
     /// A world-space transform to preview on the selected splats (while a
     /// transform gizmo is dragged), before it is baked into the data.
     pub selection_transform: Option<Mat4>,
+    /// A lattice deformation (in world space) to preview on the selected
+    /// splats, before it is baked into the data.
+    pub selection_lattice: Option<Lattice>,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -51,6 +55,7 @@ struct Uniforms {
     flags: [u32; 4],
     selection: [u32; 4],
     place: Placement,
+    lattice: LatticePoints,
 }
 
 /// Mirrors `KeyParams` in `depth_keys.wgsl`.
@@ -62,6 +67,7 @@ struct KeyParams {
     groups_x: u32,
     _pad: [u32; 2],
     place: Placement,
+    lattice: LatticePoints,
 }
 
 /// GPU pipeline state shared by every splat cloud.
@@ -98,7 +104,7 @@ pub struct GpuSplats {
     key_params: wgpu::Buffer,
     key_bind_group: wgpu::BindGroup,
     /// View direction and placement of the last sort; `None` forces a re-sort.
-    sorted_for: Option<(Vec3, Placement, Vec<LayerGpu>)>,
+    sorted_for: Option<(Vec3, Placement, LatticePoints, Vec<LayerGpu>)>,
     /// Per-layer settings, rewritten every frame.
     layers: wgpu::Buffer,
 }
@@ -600,7 +606,8 @@ impl SplatRenderer {
     ) {
         let focal = frame.viewport_px[1] * 0.5 / (frame.fov_y * 0.5).tan();
         let eye = frame.view.inverse().w_axis;
-        let place = Placement::new(frame.selection_transform);
+        let (place, lattice) =
+            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
         let layers: Vec<LayerGpu> = frame
             .layers
             .iter()
@@ -630,6 +637,7 @@ impl SplatRenderer {
                 0,
             ],
             place,
+            lattice,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
@@ -644,6 +652,7 @@ impl SplatRenderer {
                 focal,
                 mip: frame.mip_filter,
                 place,
+                lattice: &lattice,
             };
             let groups = dispatch_size(splats.count.div_ceil(256));
             splats.selection.encode(
@@ -661,7 +670,7 @@ impl SplatRenderer {
         // row of the view rotation. Only the direction matters for the order:
         // moving the camera shifts every depth by the same amount.
         let forward = -frame.view.row(2).truncate();
-        let key = (forward, place, layers);
+        let key = (forward, place, lattice, layers);
         if splats.count == 0 || splats.sorted_for.as_ref() == Some(&key) {
             return;
         }
@@ -674,6 +683,7 @@ impl SplatRenderer {
             groups_x,
             _pad: [0; 2],
             place,
+            lattice,
         };
         queue.write_buffer(&splats.key_params, 0, bytemuck::bytes_of(&params));
         {
@@ -912,6 +922,7 @@ mod tests {
             tint_locked: true,
             layers: vec![LayerParams::default()],
             selection_transform: None,
+            selection_lattice: None,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1080,6 +1091,27 @@ mod tests {
         layer: LayerParams,
         selection_transform: Option<Mat4>,
     ) -> [u8; 4] {
+        render_center_with(
+            device,
+            queue,
+            renderer,
+            splats,
+            layer,
+            selection_transform,
+            None,
+        )
+    }
+
+    /// [`render_center`], with a lattice previewed on the selected splats.
+    fn render_center_with(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SplatRenderer,
+        splats: &mut GpuSplats,
+        layer: LayerParams,
+        selection_transform: Option<Mat4>,
+        selection_lattice: Option<Lattice>,
+    ) -> [u8; 4] {
         let format = TEST_FORMAT;
         let size = 64;
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -1109,6 +1141,7 @@ mod tests {
             tint_locked: true,
             layers: vec![layer],
             selection_transform,
+            selection_lattice,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(queue, &mut encoder, splats, &frame);
@@ -1240,6 +1273,52 @@ mod tests {
         assert!(pixel[2] > pixel[0] + 50, "{pixel:?}");
     }
 
+    #[test]
+    fn lattice_preview_bends_only_selected_splats() {
+        use gw_core::lattice::Interpolation;
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // The layer moves the splat out of view; a lattice around it, shifted
+        // back, brings it into view again, but only if it's selected.
+        let away = Vec3::new(50.0, 0.0, 0.0);
+        let layer = LayerParams {
+            model: Mat4::from_translation(away),
+            ..Default::default()
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        for interpolation in Interpolation::ALL {
+            let center = away + Vec3::new(0.0, 0.0, -10.0);
+            let mut lattice = Lattice::around(center, center, [3, 2, 4], interpolation);
+            for p in &mut lattice.points {
+                *p -= away;
+            }
+            for selected in [true, false] {
+                let mut state = SplatState::default();
+                state.set(SplatState::SELECTED, selected);
+                splats.write_state(&queue, &[state], &[0], &[0..1]);
+                let pixel = render_center_with(
+                    &device,
+                    &queue,
+                    &renderer,
+                    &mut splats,
+                    layer,
+                    None,
+                    Some(lattice.clone()),
+                );
+                if selected {
+                    assert!(pixel[0] > 100, "{interpolation:?}: {pixel:?}");
+                } else {
+                    assert_eq!(pixel[..3], [0, 0, 0], "{interpolation:?}");
+                }
+            }
+        }
+    }
+
     /// Uploads splats along a line and checks the GPU order is back to front.
     #[test]
     fn gpu_sort_orders_back_to_front() {
@@ -1274,6 +1353,7 @@ mod tests {
             tint_locked: true,
             layers: vec![LayerParams::default()],
             selection_transform: None,
+            selection_lattice: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());

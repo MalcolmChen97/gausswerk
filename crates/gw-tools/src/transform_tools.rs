@@ -103,7 +103,7 @@ fn project(ctx: &ToolContext<'_>, p: Vec3) -> egui::Pos2 {
 }
 
 /// glam (column-major, f32) to the gizmo's row-major f64 matrices.
-fn row_matrix(m: Mat4) -> mint::RowMatrix4<f64> {
+pub(crate) fn row_matrix(m: Mat4) -> mint::RowMatrix4<f64> {
     let row = |i| {
         let r = m.row(i).as_dvec4();
         mint::Vector4 {
@@ -121,7 +121,7 @@ fn row_matrix(m: Mat4) -> mint::RowMatrix4<f64> {
     }
 }
 
-fn gizmo_transform(translation: Vec3, rotation: Quat) -> Transform {
+pub(crate) fn gizmo_transform(translation: Vec3, rotation: Quat) -> Transform {
     let t = translation.as_dvec3();
     let r = rotation.as_dquat();
     Transform {
@@ -146,7 +146,7 @@ fn gizmo_transform(translation: Vec3, rotation: Quat) -> Transform {
     }
 }
 
-fn matrix(t: &Transform) -> Mat4 {
+pub(crate) fn matrix(t: &Transform) -> Mat4 {
     let s = Vec3::new(t.scale.x as f32, t.scale.y as f32, t.scale.z as f32);
     let r = Quat::from_xyzw(
         t.rotation.v.x as f32,

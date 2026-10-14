@@ -148,6 +148,7 @@ pub struct FrameExtras {
     pub selection_preview: Option<SelectionMode>,
     pub layers: Vec<LayerParams>,
     pub selection_transform: Option<glam::Mat4>,
+    pub selection_lattice: Option<gw_core::lattice::Lattice>,
 }
 
 /// The paint callback that renders the splats into `rect`.
@@ -171,6 +172,7 @@ pub fn splat_shape(
         tint_locked: settings.tint_locked,
         layers: extras.layers,
         selection_transform: extras.selection_transform,
+        selection_lattice: extras.selection_lattice,
     };
     egui_wgpu::Callback::new_paint_callback(rect, SplatCallback { frame }).into()
 }

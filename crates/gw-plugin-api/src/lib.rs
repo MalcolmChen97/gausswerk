@@ -2,6 +2,7 @@
 //! registers itself here instead of being wired into the app directly.
 
 use glam::{Mat4, Quat, Vec3};
+use gw_core::lattice::Lattice;
 use gw_core::{Command, Document, Layer, SelectionMode, SelectionShape};
 
 /// Re-exported so plugins build against exactly the egui version the app uses.
@@ -38,6 +39,30 @@ pub trait Tool {
 
     /// Called when another tool is chosen; drop any half-finished interaction.
     fn deactivate(&mut self) {}
+
+    /// Called before [`Tool::deactivate`]: a pending edit to apply rather than
+    /// lose, such as a lattice that was bent but not applied yet.
+    fn take_pending(&mut self) -> Option<Box<dyn Command>> {
+        None
+    }
+
+    /// Escape was pressed. Return `true` if the tool dropped a pending edit;
+    /// otherwise the app leaves the tool.
+    fn cancel(&mut self) -> bool {
+        false
+    }
+
+    /// Undo was asked for. A tool with a pending edit of several steps can
+    /// undo its last step and return `true`; otherwise the app undoes the
+    /// last document edit.
+    fn undo(&mut self) -> bool {
+        false
+    }
+
+    /// Like [`Tool::undo`], for redo.
+    fn redo(&mut self) -> bool {
+        false
+    }
 }
 
 /// A dockable panel, such as numeric transform input.
@@ -127,6 +152,9 @@ pub enum ToolAction {
     /// Show this world-space transform applied to the target, without
     /// changing the document yet.
     PreviewTransform(Mat4),
+    /// Show the selected splats bent by this lattice, without changing the
+    /// document yet. Apply it with a [`gw_core::lattice::DeformSplats`] command.
+    PreviewLattice(Lattice),
     /// Apply a world-space transform to the target as one undoable edit.
     CommitTransform {
         delta: Mat4,
@@ -196,6 +224,13 @@ impl<'a> EditorContext<'a> {
         self.actions
             .retain(|a| !matches!(a, ToolAction::PreviewTransform(_)));
         self.actions.push(ToolAction::PreviewTransform(delta));
+    }
+
+    /// Previews the selected splats bent by `lattice` for this frame.
+    pub fn preview_lattice(&mut self, lattice: Lattice) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::PreviewLattice(_)));
+        self.actions.push(ToolAction::PreviewLattice(lattice));
     }
 
     /// Applies a world-space transform to the target (the selection, or the

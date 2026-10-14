@@ -113,8 +113,18 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
   locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
   ("visible layers"), like hidden layers.
+- Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a world-aligned cage
+  of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
+  (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
+  (`J Σ Jᵀ`), SH rotated by the Jacobian's polar rotation (cached, rounded to ~0.5°). Points:
+  click / Shift / Ctrl, box-pick on empty space, view-plane drag, or a gizmo on the picked
+  points. Preview runs in the shaders (`Placement` lattice header + a 256-point uniform array
+  read via each shader's `lattice_point`); Enter or switching tools applies a `DeformSplats`
+  command (stores the old subset for exact undo), Esc resets, Ctrl+Z/Y step inside the
+  pending edit (`Tool::undo/redo/cancel/take_pending`). Apply costs ~0.7 s per 1M SH-3 splats.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
-  (commands, selection steps, transform/layer previews, active layer). Panels in `gw-tools`:
+  (commands, selection steps, transform/lattice/layer previews, active layer). Tools with a
+  pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform and Layers.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
@@ -143,4 +153,6 @@ glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{vie
 **Next:** SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
-the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation.
+the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
+oriented cages (aligned to the view or the selection), soft falloff into unselected
+neighbours, multithreaded apply.

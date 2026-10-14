@@ -26,6 +26,7 @@ struct SelectParams {
     groups_x: u32,
     _pad: vec2<u32>,
     place: Placement,
+    lattice: array<vec4<f32>, 256>,
 };
 
 @group(0) @binding(0) var<uniform> params: SelectParams;
@@ -34,6 +35,10 @@ struct SelectParams {
 @group(0) @binding(3) var<storage, read> state: array<u32>;
 @group(0) @binding(4) var<storage, read_write> hits: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
+
+fn lattice_point(i: u32) -> vec3<f32> {
+    return params.lattice[i].xyz;
+}
 
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;

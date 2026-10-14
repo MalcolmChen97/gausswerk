@@ -122,8 +122,6 @@ pub fn transform_splats(cloud: &mut SplatCloud, indices: &[u32], m: Mat4) {
     if det.abs() < 1e-12 {
         return;
     }
-    // Volume scale, for the Mip-Splatting filter size.
-    let size_scale = det.abs().cbrt();
     let translation_only = a.abs_diff_eq(Mat3::IDENTITY, 1e-7);
     let similarity = similarity_parts(a);
     let rotation = similarity.map_or_else(|| polar_rotation(a), |(r, _)| r);
@@ -133,36 +131,54 @@ pub fn transform_splats(cloud: &mut SplatCloud, indices: &[u32], m: Mat4) {
     for &i in indices {
         let i = i as usize;
         cloud.positions[i] = m.transform_point3(cloud.positions[i].into()).into();
-        if translation_only {
-            continue;
-        }
-        let [w, x, y, z] = cloud.rotations[i];
-        let q = Quat::from_xyzw(x, y, z, w).normalize();
-        let (new_q, new_log_scale) = if let Some((r, s)) = similarity {
-            // Rotation and uniform scale: no need to re-decompose.
-            (r * q, Vec3::from(cloud.scales[i]) + Vec3::splat(s.ln()))
-        } else {
-            let s = Vec3::from(cloud.scales[i]).exp();
-            let rs = Mat3::from_quat(q) * Mat3::from_diagonal(s);
-            let ars = a * rs;
-            let (rot, scales) = decompose_covariance(ars * ars.transpose());
-            (rot, scales.max(Vec3::splat(1e-12)).ln())
-        };
-        let new_q = new_q.normalize();
-        cloud.rotations[i] = [new_q.w, new_q.x, new_q.y, new_q.z];
-        cloud.scales[i] = new_log_scale.into();
-        if let Some(sh) = &sh_rotation {
-            let n = cloud.sh_rest_count;
-            sh.apply(&mut cloud.sh_rest[i * n..(i + 1) * n]);
-        }
-        if let Some(filter) = &mut cloud.filter_3d {
-            filter[i] *= size_scale;
+        if !translation_only {
+            reshape_splat(cloud, i, a, similarity, sh_rotation.as_ref());
         }
     }
 }
 
+/// Applies the linear map `a` to splat `i`'s shape (but not its position):
+/// rotation and scales from the covariance `A Σ Aᵀ`, SH colors rotated by
+/// `sh` and the Mip-Splatting filter scaled with the volume. `similarity` is
+/// [`similarity_parts`] of `a`, passed in so callers can compute it once.
+pub(crate) fn reshape_splat(
+    cloud: &mut SplatCloud,
+    i: usize,
+    a: Mat3,
+    similarity: Option<(Quat, f32)>,
+    sh: Option<&ShRotation>,
+) {
+    let det = a.determinant();
+    if det.abs() < 1e-12 {
+        return;
+    }
+    let [w, x, y, z] = cloud.rotations[i];
+    let q = Quat::from_xyzw(x, y, z, w).normalize();
+    let (new_q, new_log_scale) = if let Some((r, s)) = similarity {
+        // Rotation and uniform scale: no need to re-decompose.
+        (r * q, Vec3::from(cloud.scales[i]) + Vec3::splat(s.ln()))
+    } else {
+        let s = Vec3::from(cloud.scales[i]).exp();
+        let rs = Mat3::from_quat(q) * Mat3::from_diagonal(s);
+        let ars = a * rs;
+        let (rot, scales) = decompose_covariance(ars * ars.transpose());
+        (rot, scales.max(Vec3::splat(1e-12)).ln())
+    };
+    let new_q = new_q.normalize();
+    cloud.rotations[i] = [new_q.w, new_q.x, new_q.y, new_q.z];
+    cloud.scales[i] = new_log_scale.into();
+    if let Some(sh) = sh {
+        let n = cloud.sh_rest_count;
+        sh.apply(&mut cloud.sh_rest[i * n..(i + 1) * n]);
+    }
+    if let Some(filter) = &mut cloud.filter_3d {
+        // Volume scale, for the Mip-Splatting filter size.
+        filter[i] *= det.abs().cbrt();
+    }
+}
+
 /// If `a` is a rotation times a positive uniform scale, returns both.
-fn similarity_parts(a: Mat3) -> Option<(Quat, f32)> {
+pub(crate) fn similarity_parts(a: Mat3) -> Option<(Quat, f32)> {
     let ata = a.transpose() * a;
     let s2 = ata.x_axis.x;
     let is_similarity =
@@ -175,7 +191,7 @@ fn similarity_parts(a: Mat3) -> Option<(Quat, f32)> {
 
 /// The rotation part `R` of the polar decomposition `A = R S` (for `det A > 0`),
 /// by Newton iteration `X ← (X + X⁻ᵀ) / 2`.
-fn polar_rotation(a: Mat3) -> Quat {
+pub(crate) fn polar_rotation(a: Mat3) -> Quat {
     let mut x = a;
     for _ in 0..30 {
         let next = (x + x.inverse().transpose()) * 0.5;

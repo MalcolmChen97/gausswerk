@@ -1,4 +1,5 @@
 use glam::{Mat3, Mat4};
+use gw_core::lattice::{Interpolation, Lattice};
 
 /// How one layer is drawn this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,25 +47,60 @@ impl From<&LayerParams> for LayerGpu {
     }
 }
 
-/// Mirrors `Placement` in `project.wgsl`: a transform previewed on the
-/// selected splats.
+/// Room for the most control points a lattice can have (6³ = 216).
+pub(crate) const MAX_LATTICE_POINTS: usize = 256;
+
+/// Mirrors `Placement` in `project.wgsl`: a transform or lattice previewed
+/// on the selected splats.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Placement {
     preview: [[f32; 4]; 4],
     preview_inv: [[f32; 4]; 4],
     flags: [u32; 4],
+    lattice_origin: [f32; 4],
+    lattice_inv_size: [f32; 4],
+    lattice_dims: [u32; 4],
 }
+
+/// A lattice's control points, kept out of [`Placement`] because shaders
+/// pass that by value. Each shader reads them through its own
+/// `lattice_point` function.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LatticePoints([[f32; 4]; MAX_LATTICE_POINTS]);
 
 impl Placement {
     /// `selection_transform` is a world-space transform previewed on the
-    /// selected splats, on top of their layers' transforms.
-    pub fn new(selection_transform: Option<Mat4>) -> Self {
+    /// selected splats, on top of their layers' transforms; `lattice` bends
+    /// them (also in world space) after that.
+    pub fn new(
+        selection_transform: Option<Mat4>,
+        lattice: Option<&Lattice>,
+    ) -> (Self, LatticePoints) {
         let preview = selection_transform.unwrap_or(Mat4::IDENTITY);
-        Self {
+        let mut place = Self {
             preview: preview.to_cols_array_2d(),
             preview_inv: preview.inverse().to_cols_array_2d(),
             flags: [selection_transform.is_some() as u32, 0, 0, 0],
+            lattice_origin: [0.0; 4],
+            lattice_inv_size: [0.0; 4],
+            lattice_dims: [0; 4],
+        };
+        let mut points = LatticePoints([[0.0; 4]; MAX_LATTICE_POINTS]);
+        if let Some(l) = lattice
+            && l.points.len() <= MAX_LATTICE_POINTS
+        {
+            let [nx, ny, nz] = l.resolution().map(|n| n as u32);
+            place.flags[1] = 1;
+            place.lattice_origin = l.origin.extend(0.0).to_array();
+            place.lattice_inv_size = l.size.recip().extend(0.0).to_array();
+            let smooth = l.interpolation == Interpolation::Smooth;
+            place.lattice_dims = [nx, ny, nz, smooth as u32];
+            for (dst, p) in points.0.iter_mut().zip(&l.points) {
+                *dst = p.extend(0.0).to_array();
+            }
         }
+        (place, points)
     }
 }
