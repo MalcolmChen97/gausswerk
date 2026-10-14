@@ -279,7 +279,15 @@ pub(crate) mod tests {
     /// Set `GW_TEST_FALLBACK_ADAPTER=1` to test on the software fallback adapter
     /// (WARP on Windows), which catches GPU code that only works by luck, and
     /// `WGPU_BACKEND` (e.g. `dx12`, `vulkan`) to pick a backend.
+    ///
+    /// Tests run in parallel, and creating Vulkan instances and devices from
+    /// several threads at once sometimes deadlocks (seen with NVIDIA's driver),
+    /// so one test at a time creates them. Using them concurrently is fine.
     pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        static CREATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // A panic while holding the lock poisons it; it only orders setup, so
+        // carry on with the guard anyway.
+        let _guard = CREATE.lock().unwrap_or_else(|e| e.into_inner());
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let options = wgpu::RequestAdapterOptions {

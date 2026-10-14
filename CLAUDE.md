@@ -175,7 +175,9 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
 Testing:
 - GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend.
+  etc. picks a backend. Device creation is serialized by a mutex (gw-render's test `device()`,
+  `GPU_SETUP` in the app tests): creating Vulkan instances/devices from parallel test threads
+  intermittently deadlocks on NVIDIA. New GPU test helpers must take that lock.
 - `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo).

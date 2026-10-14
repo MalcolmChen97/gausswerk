@@ -65,7 +65,15 @@ fn harness() -> Option<Harness<'static, GausswerkApp>> {
     harness_with(grid_cloud())
 }
 
+/// Tests run in parallel, and creating Vulkan instances and devices from
+/// several threads at once sometimes deadlocks (seen with NVIDIA's driver), so
+/// one test at a time creates them. Using them concurrently is fine.
+static GPU_SETUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
+    // A test that panicked while holding the lock poisons it; the lock only
+    // orders setup, so carry on with the guard anyway.
+    let setup = GPU_SETUP.lock().unwrap_or_else(|e| e.into_inner());
     // Probe for an adapter first: building the harness would panic without one.
     let instance = wgpu::Instance::default();
     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
@@ -74,6 +82,7 @@ fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
         .with_size([900.0, 600.0])
         .wgpu_setup(hardware_first_setup())
         .build_eframe(|cc| GausswerkApp::new(cc));
+    drop(setup);
     harness.set_render_every_step(true);
     harness.state_mut().set_cloud("test".into(), cloud);
     // Look at the grid face-on.
