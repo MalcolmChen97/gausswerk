@@ -1199,6 +1199,55 @@ fn double_click_focuses_on_the_point_under_the_cursor() {
 }
 
 #[test]
+fn orthographic_views_and_standard_views() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // The grid faces the camera in the target's plane, so switching keeps it
+    // the same size on screen.
+    let perspective = lit_pixels(&mut harness);
+    key(&mut harness, Key::Num5, Modifiers::NONE);
+    assert_eq!(harness.state().camera.projection, Projection::Orthographic);
+    let ortho = lit_pixels(&mut harness);
+    shot(&mut harness, "ortho");
+    assert!(
+        (ortho as f32 / perspective as f32 - 1.0).abs() < 0.1,
+        "{ortho} vs {perspective} lit pixels"
+    );
+
+    // Move the eye past the grid: an orthographic view still shows it.
+    let camera = &mut harness.state_mut().camera;
+    let forward = (camera.target - camera.eye()).normalize();
+    camera.target += forward * (camera.distance + 1.0);
+    harness.step();
+    let behind = lit_pixels(&mut harness);
+    assert!(behind as f32 > ortho as f32 * 0.9, "{behind} vs {ortho}");
+    let camera = &mut harness.state_mut().camera;
+    camera.target -= forward * (camera.distance + 1.0);
+    harness.step();
+
+    // Focusing slides over to the point instead of turning.
+    let (yaw, pitch) = (harness.state().camera.yaw, harness.state().camera.pitch);
+    let spot = glam::Vec3::new(0.5, 0.3, 0.0);
+    let at = screen_pos(&harness, spot);
+    double_click(&mut harness, at, Modifiers::NONE);
+    let camera = &harness.state().camera;
+    assert!((camera.target - spot).length() < 0.03, "{}", camera.target);
+    assert_eq!((camera.yaw, camera.pitch), (yaw, pitch));
+
+    // Blender's number keys: 7 = top, Ctrl+1 = back; 5 switches back.
+    key(&mut harness, Key::Num7, Modifiers::NONE);
+    let camera = &harness.state().camera;
+    assert_eq!(camera.pitch, std::f32::consts::FRAC_PI_2);
+    key(&mut harness, Key::Num1, Modifiers::COMMAND);
+    let camera = &harness.state().camera;
+    assert_eq!((camera.yaw, camera.pitch), (std::f32::consts::PI, 0.0));
+    key(&mut harness, Key::Num5, Modifiers::NONE);
+    assert_eq!(harness.state().camera.projection, Projection::Perspective);
+}
+
+#[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

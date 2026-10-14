@@ -15,7 +15,7 @@ mod readback;
 mod selection;
 pub mod splat;
 
-pub use camera::{OrbitCamera, UpAxis};
+pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
 pub use placement::LayerParams;
 pub use selection::SelectionRequest;
 pub use splat::{FrameParams, GpuSplats, SplatRenderer, UploadError};

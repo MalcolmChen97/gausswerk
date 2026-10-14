@@ -6,8 +6,6 @@ struct SelectParams {
     proj: mat4x4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    // Focal lengths in pixels.
-    focal: vec2<f32>,
     // Rect: p0 = min corner, p1 = max corner. Capsule: segment p0-p1.
     // Viewport pixels, origin top-left, y down.
     p0: vec2<f32>,
@@ -24,7 +22,6 @@ struct SelectParams {
     count: u32,
     // Workgroups per row of the 2D dispatch.
     groups_x: u32,
-    _pad: vec2<u32>,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -104,7 +101,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     let f = project_splat(
         params.view,
         params.proj,
-        params.focal,
+        params.viewport,
         vec4<f32>(placed.center, center.w),
         placed.cov,
         params.mip != 0u,

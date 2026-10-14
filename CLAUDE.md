@@ -166,6 +166,13 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   the eye (`OrbitCamera::look_at_from_eye`, eased over 0.25 s); it becomes the orbit/zoom
   target. GPU readbacks share `readback::Readback`. Note: egui reports a double-click
   shortly after another click as a triple click, so both are accepted.
+- Camera (`gw_render::OrbitCamera`): perspective or orthographic (`Projection`, key 5), FOV
+  slider (perspective only), standard views (`StandardView`, Blender keys 1/3/7, Ctrl = opposite,
+  relative to the up axis). The view matrix is built from yaw/pitch, so Top/Bottom are exact.
+  Ortho height at the target = the perspective view's (`distance × tan(fov/2)`), so switching
+  keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
+  (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
+  ortho focus pans instead of turning.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup

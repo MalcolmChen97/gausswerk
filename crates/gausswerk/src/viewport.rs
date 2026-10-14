@@ -166,7 +166,6 @@ pub fn splat_shape(
         view: camera.view_matrix(),
         proj: camera.projection_matrix(rect.width() / rect.height().max(1.0)),
         viewport_px: [rect.width() * ppp, rect.height() * ppp],
-        fov_y: camera.fov_y,
         max_sh_degree: settings.max_sh_degree,
         mip_filter: settings.mip_filter,
         selection: extras.selection,

@@ -12,11 +12,28 @@ struct Footprint {
     alpha: f32,
 };
 
-// `center.w` is the opacity after the sigmoid; `focal` is in pixels.
+// True for an orthographic projection: its bottom row is (0, 0, 0, 1), where a
+// perspective one has (0, 0, -1, 0).
+fn is_orthographic(proj: mat4x4<f32>) -> bool {
+    return proj[2][3] == 0.0;
+}
+
+// Unit direction from the camera to world point `p`: the view direction
+// everywhere in an orthographic view.
+fn view_dir(view: mat4x4<f32>, proj: mat4x4<f32>, eye: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
+    if is_orthographic(proj) {
+        // The camera looks down its -Z; its Z axis in world space is the
+        // view matrix's third row.
+        return -vec3<f32>(view[0][2], view[1][2], view[2][2]);
+    }
+    return normalize(p - eye);
+}
+
+// `center.w` is the opacity after the sigmoid; `viewport` is in pixels.
 fn project_splat(
     view: mat4x4<f32>,
     proj: mat4x4<f32>,
-    focal: vec2<f32>,
+    viewport: vec2<f32>,
     center: vec4<f32>,
     cov3d: mat3x3<f32>,
     mip: bool,
@@ -29,8 +46,8 @@ fn project_splat(
     }
 
     let cam = view * vec4<f32>(center.xyz, 1.0);
-    let depth = -cam.z;
-    if depth < 0.01 {
+    // Orthographic views draw everything along the view axis, also behind the eye.
+    if -cam.z < 0.01 && !is_orthographic(proj) {
         return f;
     }
     let clip = proj * cam;
@@ -39,14 +56,15 @@ fn project_splat(
         return f;
     }
 
-    // Jacobian of the perspective projection at the splat center (EWA splatting),
-    // mapping camera space to pixels. Columns are d(pixel)/d(cam.x, cam.y, cam.z).
-    let d2 = depth * depth;
-    let jac = mat3x3<f32>(
-        vec3<f32>(focal.x / depth, 0.0, 0.0),
-        vec3<f32>(0.0, focal.y / depth, 0.0),
-        vec3<f32>(focal.x * cam.x / d2, focal.y * cam.y / d2, 0.0),
-    );
+    // Jacobian of the projection at the splat center (EWA splatting), mapping
+    // camera space to pixels. Differentiating ndc = clip.xy / clip.w gives the
+    // rows (proj row i - ndc_i * proj row 3) / clip.w, for perspective and
+    // orthographic projections alike. Pixels are half the viewport per NDC unit.
+    let row3 = vec3<f32>(proj[0][3], proj[1][3], proj[2][3]);
+    let half = 0.5 * viewport / clip.w;
+    let dx = (vec3<f32>(proj[0][0], proj[1][0], proj[2][0]) - ndc.x * row3) * half.x;
+    let dy = (vec3<f32>(proj[0][1], proj[1][1], proj[2][1]) - ndc.y * row3) * half.y;
+    let jac = transpose(mat3x3<f32>(dx, dy, vec3<f32>(0.0)));
     let view_rot = mat3x3<f32>(view[0].xyz, view[1].xyz, view[2].xyz);
     let t = jac * view_rot;
     let cov2d = t * cov3d * transpose(t);

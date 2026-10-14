@@ -9,8 +9,7 @@ struct Uniforms {
     eye: vec4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    // Focal lengths in pixels.
-    focal: vec2<f32>,
+    _pad: vec2<f32>,
     // x: 1 if the render target is sRGB (the shader must output linear color).
     // y: SH degree to evaluate (0-3).
     // z: u32 words per splat in `sh`.
@@ -149,7 +148,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
     let placed = place_splat(u.place, layer, (flags & SELECTED) != 0u, center.xyz, cov3d);
-    let f = project_splat(u.view, u.proj, u.focal, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
+    let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
     if !f.visible {
         return out;
     }
@@ -166,7 +165,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.local = corner;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
-    let dir = normalize(placed.to_local * (placed.center - u.eye.xyz));
+    let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
     if shows_selected(idx, flags) {

@@ -19,8 +19,6 @@ pub struct FrameParams {
     pub proj: Mat4,
     /// Viewport size in physical pixels.
     pub viewport_px: [f32; 2],
-    /// Vertical field of view, in radians.
-    pub fov_y: f32,
     /// Highest spherical-harmonic degree to evaluate (0 = base color only).
     pub max_sh_degree: u32,
     /// Apply the Mip-Splatting 2D filter. Use for scenes trained with Mip-Splatting
@@ -55,7 +53,7 @@ struct Uniforms {
     proj: [[f32; 4]; 4],
     eye: [f32; 4],
     viewport: [f32; 2],
-    focal: [f32; 2],
+    _pad: [f32; 2],
     flags: [u32; 4],
     selection: [u32; 4],
     place: Placement,
@@ -613,7 +611,6 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
     ) {
-        let focal = frame.viewport_px[1] * 0.5 / (frame.fov_y * 0.5).tan();
         let eye = frame.view.inverse().w_axis;
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
@@ -631,7 +628,7 @@ impl SplatRenderer {
             proj: frame.proj.to_cols_array_2d(),
             eye: eye.to_array(),
             viewport: frame.viewport_px,
-            focal: [focal, focal],
+            _pad: [0.0; 2],
             flags: [
                 self.srgb_target as u32,
                 frame.max_sh_degree.min(splats.sh_degree),
@@ -656,7 +653,6 @@ impl SplatRenderer {
             view: &frame.view,
             proj: &frame.proj,
             viewport_px: frame.viewport_px,
-            focal,
             mip: frame.mip_filter,
             place,
             lattice: &lattice,
@@ -923,28 +919,28 @@ mod tests {
         assert_eq!(sh_words(3), 24);
     }
 
+    /// Camera at the origin looking down -Z; 90° FOV on a 100 px viewport
+    /// puts the point (x, y, -10) at pixel (50 + 5x, 50 - 5y).
+    fn test_perspective() -> Mat4 {
+        glam::camera::rh::proj::directx::perspective(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0)
+    }
+
     /// Runs one finished selection on the GPU and returns the hit indices.
+    #[allow(clippy::too_many_arguments)]
     fn select(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         renderer: &SplatRenderer,
         splats: &mut GpuSplats,
+        proj: Mat4,
         shape: gw_core::SelectionShape,
         whole_gaussian: bool,
         mip_filter: bool,
     ) -> Vec<usize> {
-        // Camera at the origin looking down -Z; 90° FOV on a 100 px viewport
-        // puts the point (x, y, -10) at pixel (50 + 5x, 50 - 5y).
         let mut frame = FrameParams {
             view: Mat4::IDENTITY,
-            proj: glam::camera::rh::proj::directx::perspective(
-                std::f32::consts::FRAC_PI_2,
-                1.0,
-                0.1,
-                100.0,
-            ),
+            proj,
             viewport_px: [100.0, 100.0],
-            fov_y: std::f32::consts::FRAC_PI_2,
             max_sh_degree: 0,
             mip_filter,
             selection: Some(SelectionRequest {
@@ -1007,7 +1003,6 @@ mod tests {
                 view: Mat4::IDENTITY,
                 proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
                 viewport_px: [100.0, 100.0],
-                fov_y: 1.0,
                 max_sh_degree: 0,
                 mip_filter: false,
                 selection: None,
@@ -1065,8 +1060,19 @@ mod tests {
             min: [40.0, 40.0],
             max: [55.0, 60.0],
         };
-        let mut run =
-            |shape, whole| select(&device, &queue, &renderer, &mut splats, shape, whole, false);
+        let proj = test_perspective();
+        let mut run = |shape, whole| {
+            select(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                proj,
+                shape,
+                whole,
+                false,
+            )
+        };
         assert_eq!(run(rect, false), [0]);
         // The big splat reaches into the rect; the tiny one at the same spot doesn't.
         assert_eq!(run(rect, true), [0, 2]);
@@ -1084,6 +1090,49 @@ mod tests {
         };
         assert_eq!(run(near, false), Vec::<usize>::new());
         assert_eq!(run(near, true), [2]);
+    }
+
+    #[test]
+    fn orthographic_selection_ignores_depth() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // 20 units across 100 px: (x, y, any z) lands at pixel (50 + 5x, 50 - 5y),
+        // as at depth 10 in `test_perspective`. 0: tiny splat behind the eye,
+        // at (50, 50). 1: big splat far away at (65, 50), still 5 px sigma.
+        let mut cloud = SplatCloud::with_capacity(2, 0);
+        for (pos, log_scale) in [([0.0, 0.0, 5.0], -5.0), ([3.0, 0.0, -40.0], 0.0)] {
+            cloud.positions.push(pos);
+            cloud.scales.push([log_scale; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(5.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(&queue, &[SplatState::default(); 2], &[0; 2], &[0..2]);
+        let proj =
+            glam::camera::rh::proj::directx::orthographic(-10.0, 10.0, -10.0, 10.0, -100.0, 100.0);
+        let mut run = |shape, whole| {
+            select(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                proj,
+                shape,
+                whole,
+                false,
+            )
+        };
+        let rect = gw_core::SelectionShape::Rect {
+            min: [40.0, 40.0],
+            max: [55.0, 60.0],
+        };
+        assert_eq!(run(rect, false), [0]);
+        // Only reaches into the rect if it keeps its size at depth 40.
+        assert_eq!(run(rect, true), [0, 1]);
     }
 
     /// With the Mip-Splatting filter, a far-away (sub-pixel) splat is drawn so
@@ -1116,7 +1165,16 @@ mod tests {
         };
         for shape in [rect, line] {
             for (whole, mip) in [(false, true), (true, false), (true, true)] {
-                let hits = select(&device, &queue, &renderer, &mut splats, shape, whole, mip);
+                let hits = select(
+                    &device,
+                    &queue,
+                    &renderer,
+                    &mut splats,
+                    test_perspective(),
+                    shape,
+                    whole,
+                    mip,
+                );
                 assert_eq!(hits, [0], "whole {whole}, mip {mip}, {shape:?}");
             }
         }
@@ -1229,7 +1287,6 @@ mod tests {
             view: Mat4::IDENTITY,
             proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
             viewport_px: [size as f32; 2],
-            fov_y: 1.0,
             max_sh_degree: 0,
             mip_filter: false,
             selection: None,
@@ -1446,7 +1503,6 @@ mod tests {
             view,
             proj: Mat4::IDENTITY,
             viewport_px: [100.0, 100.0],
-            fov_y: 1.0,
             max_sh_degree: 0,
             selection: None,
             selection_preview: None,

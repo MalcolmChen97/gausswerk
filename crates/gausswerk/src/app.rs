@@ -9,7 +9,9 @@ use gw_core::{
     SelectionStats, SplatCloud, StateCounts, transform::rotation_part, transform_command,
 };
 use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
-use gw_render::{GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, UpAxis};
+use gw_render::{
+    GpuSplats, OrbitCamera, Projection, SelectionRequest, SplatRenderer, StandardView, UpAxis,
+};
 
 use crate::loader::{JobResult, LoadMode, Loader};
 use crate::theme::Theme;
@@ -27,6 +29,15 @@ struct Persisted {
     view: ViewSettings,
     up_axis: usize,
     fly_speed: f32,
+    // Added later: `default` lets state saved before them still load.
+    #[serde(default)]
+    orthographic: bool,
+    #[serde(default = "default_fov_degrees")]
+    fov_degrees: f32,
+}
+
+fn default_fov_degrees() -> f32 {
+    OrbitCamera::DEFAULT_FOV_DEGREES
 }
 
 pub struct GausswerkApp {
@@ -97,12 +108,17 @@ struct FocusPick {
     ndc: glam::Vec2,
 }
 
-/// The camera turning to look at a picked point.
+/// The camera turning to look at a picked point (or, in an orthographic view,
+/// moving across to it).
 struct FocusAnim {
     from: Vec3,
     to: Vec3,
     start: f64,
 }
+
+/// Range of the field-of-view setting, in degrees (vertical).
+const MIN_FOV_DEGREES: f32 = 10.0;
+const MAX_FOV_DEGREES: f32 = 120.0;
 
 /// How long the camera takes to turn to a focused point, in seconds.
 const FOCUS_SECONDS: f64 = 0.25;
@@ -197,6 +213,13 @@ impl GausswerkApp {
             app.view_settings = saved.view;
             app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
             app.camera.fly_speed = saved.fly_speed;
+            if saved.orthographic {
+                app.camera.projection = Projection::Orthographic;
+            }
+            app.camera.fov_y = saved
+                .fov_degrees
+                .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
+                .to_radians();
         }
         app.theme.apply(&cc.egui_ctx);
         app
@@ -516,14 +539,17 @@ impl GausswerkApp {
             self.status = "Nothing solid under the cursor to focus on".into();
             return;
         };
-        // Along the ray through the cursor, to the picked view depth.
+        // Along the ray through the cursor, to the picked view depth. In an
+        // orthographic view the ray doesn't start at the eye, so measure from
+        // where it leaves the near plane.
         let inv = (pick.proj * pick.view).inverse();
         let near = inv.project_point3(pick.ndc.extend(0.0));
         let far = inv.project_point3(pick.ndc.extend(1.0));
         let dir = (far - near).normalize();
         let eye = pick.view.inverse().w_axis.truncate();
         let forward = -pick.view.row(2).truncate();
-        let point = eye + dir * (depth / dir.dot(forward).max(1e-6));
+        let near_depth = (near - eye).dot(forward);
+        let point = near + dir * ((depth - near_depth) / dir.dot(forward).max(1e-6));
         self.focus_anim = Some(FocusAnim {
             from: self.camera.target,
             to: point,
@@ -543,7 +569,12 @@ impl GausswerkApp {
         let t = ((now - anim.start) / FOCUS_SECONDS).clamp(0.0, 1.0) as f32;
         // Ease in and out.
         let s = t * t * (3.0 - 2.0 * t);
-        self.camera.look_at_from_eye(anim.from.lerp(anim.to, s));
+        let target = anim.from.lerp(anim.to, s);
+        match self.camera.projection {
+            Projection::Perspective => self.camera.look_at_from_eye(target),
+            // Turning would tilt a standard view; slide over to the point instead.
+            Projection::Orthographic => self.camera.target = target,
+        }
         if t >= 1.0 {
             self.focus_anim = None;
         } else {
@@ -773,6 +804,13 @@ impl GausswerkApp {
         if pressed(S::new(M::ALT, Key::L)) {
             self.unlock_all();
         }
+        // `consume_shortcut` checks Ctrl exactly, so plain 1 doesn't fire on Ctrl+1.
+        for (view, key, ctrl) in STANDARD_VIEW_KEYS {
+            let modifiers = if ctrl { M::COMMAND } else { M::NONE };
+            if pressed(S::new(modifiers, key)) {
+                self.camera.set_standard_view(view);
+            }
+        }
         if ctx.input(|i| !i.modifiers.is_none()) {
             return;
         }
@@ -800,6 +838,9 @@ impl GausswerkApp {
         }
         if pressed(S::new(M::NONE, Key::M)) {
             self.view_settings.mip_filter ^= true;
+        }
+        if pressed(S::new(M::NONE, Key::Num5)) {
+            self.camera.toggle_projection();
         }
     }
 
@@ -967,6 +1008,40 @@ impl GausswerkApp {
 
     /// Render and camera options, shared by the View menu and the Scene panel.
     fn view_settings_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (projection, label) in [
+                (Projection::Perspective, "Perspective"),
+                (Projection::Orthographic, "Orthographic"),
+            ] {
+                ui.selectable_value(&mut self.camera.projection, projection, label)
+                    .on_hover_text("Toggle with 5");
+            }
+        });
+        let mut fov = self.camera.fov_y.to_degrees();
+        let slider = egui::Slider::new(&mut fov, MIN_FOV_DEGREES..=MAX_FOV_DEGREES)
+            .suffix("°")
+            .text("Field of view");
+        let perspective = self.camera.projection == Projection::Perspective;
+        if ui
+            .add_enabled(perspective, slider)
+            .on_hover_text("Vertical field of view.")
+            .on_disabled_hover_text("Only for perspective views. Zoom with the wheel.")
+            .changed()
+        {
+            self.camera.fov_y = fov.to_radians();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (view, key, ctrl) in STANDARD_VIEW_KEYS {
+                if ui
+                    .button(view.label())
+                    .on_hover_text(shortcut_text(key, ctrl))
+                    .clicked()
+                {
+                    self.camera.set_standard_view(view);
+                }
+            }
+        });
+        ui.separator();
         egui::ComboBox::from_label("Up axis")
             .selected_text(self.camera.up.label())
             .show_ui(ui, |ui| {
@@ -992,6 +1067,22 @@ impl GausswerkApp {
                 .text("Fly speed"),
         );
     }
+}
+
+/// Standard views on the number keys (top row or numpad), as in Blender:
+/// 1 front, 3 right, 7 top, and with Ctrl the opposite side.
+const STANDARD_VIEW_KEYS: [(StandardView, egui::Key, bool); 6] = [
+    (StandardView::Front, egui::Key::Num1, false),
+    (StandardView::Back, egui::Key::Num1, true),
+    (StandardView::Right, egui::Key::Num3, false),
+    (StandardView::Left, egui::Key::Num3, true),
+    (StandardView::Top, egui::Key::Num7, false),
+    (StandardView::Bottom, egui::Key::Num7, true),
+];
+
+fn shortcut_text(key: egui::Key, ctrl: bool) -> String {
+    let ctrl = if ctrl { "Ctrl+" } else { "" };
+    format!("{ctrl}{}", key.name())
 }
 
 fn panel_titles(registry: &mut gw_plugin_api::Registry) -> Vec<String> {
@@ -1077,6 +1168,8 @@ impl eframe::App for GausswerkApp {
                 .position(|a| *a == self.camera.up)
                 .unwrap_or(1),
             fly_speed: self.camera.fly_speed,
+            orthographic: self.camera.projection == Projection::Orthographic,
+            fov_degrees: self.camera.fov_y.to_degrees(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

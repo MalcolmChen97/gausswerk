@@ -1,4 +1,4 @@
-use glam::camera::rh::{proj, view::look_at_mat4};
+use glam::camera::rh::proj;
 use glam::{Mat4, Quat, Vec3};
 use gw_core::bounds::robust_bounds;
 
@@ -15,12 +15,72 @@ pub struct OrbitCamera {
     /// Elevation above the horizon, in radians.
     pub pitch: f32,
     pub distance: f32,
-    /// Vertical field of view, in radians.
+    /// Vertical field of view, in radians. Orthographic views show what a
+    /// perspective view shows at the target's depth, so it sets their scale too.
     pub fov_y: f32,
+    pub projection: Projection,
     /// Which world axis points up on screen.
     pub up: UpAxis,
     /// Fly-mode speed in orbit distances per second.
     pub fly_speed: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Projection {
+    #[default]
+    Perspective,
+    /// Parallel projection: sizes don't change with depth. The view reaches
+    /// [`OrbitCamera::distance`] `× tan(fov_y / 2)` above and below the
+    /// target, so switching keeps the target the same size on screen.
+    Orthographic,
+}
+
+/// A view along one of the scene's axes, relative to [`OrbitCamera::up`].
+/// Front looks along −Z of the Y-up frame (along +Y in a +Z-up scene, as in
+/// Blender).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandardView {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl StandardView {
+    pub const ALL: [StandardView; 6] = [
+        Self::Front,
+        Self::Back,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Front => "Front",
+            Self::Back => "Back",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+        }
+    }
+
+    /// Yaw and pitch of a camera looking from this side.
+    fn angles(self) -> (f32, f32) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::Front => (0.0, 0.0),
+            Self::Back => (PI, 0.0),
+            Self::Left => (-FRAC_PI_2, 0.0),
+            Self::Right => (FRAC_PI_2, 0.0),
+            Self::Top => (0.0, FRAC_PI_2),
+            Self::Bottom => (0.0, -FRAC_PI_2),
+        }
+    }
 }
 
 /// The world axis that points up. 3DGS scenes from COLMAP are usually −Y up;
@@ -66,7 +126,8 @@ impl Default for OrbitCamera {
             yaw: 0.0,
             pitch: 0.3,
             distance: 5.0,
-            fov_y: 50f32.to_radians(),
+            fov_y: Self::DEFAULT_FOV_DEGREES.to_radians(),
+            projection: Projection::Perspective,
             up: UpAxis::NegY,
             fly_speed: 1.0,
         }
@@ -74,7 +135,10 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
-    const MAX_PITCH: f32 = 1.55;
+    /// Straight up or down. The view matrix is built from the angles, so it
+    /// stays well defined there (unlike a look-at with a fixed up vector).
+    const MAX_PITCH: f32 = std::f32::consts::FRAC_PI_2;
+    pub const DEFAULT_FOV_DEGREES: f32 = 50.0;
 
     /// Rotation from world space into the canonical Y-up frame.
     fn world_to_canonical(&self) -> Quat {
@@ -92,17 +156,60 @@ impl OrbitCamera {
         self.target + self.world_to_canonical().inverse() * self.offset_canonical()
     }
 
+    /// The camera's orientation in the canonical frame: pitch about X, then
+    /// yaw about Y. It turns the camera's -Z (its view direction) to point
+    /// from the eye at the target.
+    fn rotation_canonical(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch)
+    }
+
     /// World-to-camera transform (right-handed; the camera looks down -Z).
     pub fn view_matrix(&self) -> Mat4 {
         let to_canonical = Mat4::from_quat(self.world_to_canonical());
-        let target = self.world_to_canonical() * self.target;
-        look_at_mat4(target + self.offset_canonical(), target, Vec3::Y) * to_canonical
+        let eye = self.world_to_canonical() * self.target + self.offset_canonical();
+        let camera_to_canonical = Mat4::from_rotation_translation(self.rotation_canonical(), eye);
+        camera_to_canonical.inverse() * to_canonical
     }
 
     pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
-        let near = (self.distance * 0.001).max(1e-4);
         let far = self.distance * 1000.0 + 1000.0;
-        proj::directx::perspective(self.fov_y, aspect, near, far)
+        match self.projection {
+            Projection::Perspective => {
+                let near = (self.distance * 0.001).max(1e-4);
+                proj::directx::perspective(self.fov_y, aspect, near, far)
+            }
+            Projection::Orthographic => {
+                let half_height = self.half_height_at_target();
+                let half_width = half_height * aspect;
+                // The shaders don't cull by depth in orthographic views (they
+                // draw what's behind the eye too), so the range is symmetric.
+                proj::directx::orthographic(
+                    -half_width,
+                    half_width,
+                    -half_height,
+                    half_height,
+                    -far,
+                    far,
+                )
+            }
+        }
+    }
+
+    /// Half the height of the view at the target's depth, in world units.
+    fn half_height_at_target(&self) -> f32 {
+        self.distance * (self.fov_y * 0.5).tan()
+    }
+
+    pub fn toggle_projection(&mut self) {
+        self.projection = match self.projection {
+            Projection::Perspective => Projection::Orthographic,
+            Projection::Orthographic => Projection::Perspective,
+        };
+    }
+
+    /// Looks at the target from one side, keeping the target and distance.
+    pub fn set_standard_view(&mut self, view: StandardView) {
+        (self.yaw, self.pitch) = view.angles();
     }
 
     /// Rotates by a drag of `dx`, `dy` radians.
@@ -118,7 +225,7 @@ impl OrbitCamera {
         // Rows of the view matrix's rotation are the camera axes in world space.
         let right = view.row(0).truncate();
         let up = view.row(1).truncate();
-        let scale = 2.0 * self.distance * (self.fov_y * 0.5).tan();
+        let scale = 2.0 * self.half_height_at_target();
         self.target += (-right * dx + up * dy) * scale;
     }
 
@@ -202,6 +309,51 @@ mod tests {
             );
             assert!(view.transform_point3(cam.eye()).length() < 1e-4);
         }
+    }
+
+    #[test]
+    fn standard_views_look_along_the_axes() {
+        // In a +Z-up scene: Front looks along +Y, Right along -X, Top down -Z
+        // with +Y up on screen, as in Blender.
+        let mut cam = OrbitCamera {
+            up: UpAxis::PosZ,
+            ..Default::default()
+        };
+        let forward = |cam: &OrbitCamera| -cam.view_matrix().row(2).truncate();
+        let screen_up = |cam: &OrbitCamera| cam.view_matrix().row(1).truncate();
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
+        cam.set_standard_view(StandardView::Front);
+        assert!(close(forward(&cam), Vec3::Y), "{}", forward(&cam));
+        assert!(close(screen_up(&cam), Vec3::Z));
+        cam.set_standard_view(StandardView::Right);
+        assert!(close(forward(&cam), -Vec3::X), "{}", forward(&cam));
+        cam.set_standard_view(StandardView::Top);
+        assert!(close(forward(&cam), -Vec3::Z), "{}", forward(&cam));
+        assert!(close(screen_up(&cam), Vec3::Y), "{}", screen_up(&cam));
+        // Straight down, the target is still straight ahead.
+        let t = cam.view_matrix().transform_point3(cam.target);
+        assert!(t.truncate().length() < 1e-4 && t.z < 0.0, "{t}");
+    }
+
+    #[test]
+    fn orthographic_keeps_the_target_plane_scale() {
+        let mut cam = OrbitCamera::default();
+        // A point on the target's plane, offset along the screen's up.
+        let up = cam.view_matrix().row(1).truncate();
+        let p = cam.target + up * 0.8;
+        let ndc_y = |cam: &OrbitCamera| {
+            (cam.projection_matrix(1.5) * cam.view_matrix())
+                .project_point3(p)
+                .y
+        };
+        let perspective = ndc_y(&cam);
+        cam.toggle_projection();
+        assert_eq!(cam.projection, Projection::Orthographic);
+        assert!((ndc_y(&cam) - perspective).abs() < 1e-4);
+        // Points behind the eye still land at finite NDC depth.
+        let behind = cam.eye() + (cam.eye() - cam.target) * 3.0;
+        let ndc = (cam.projection_matrix(1.5) * cam.view_matrix()).project_point3(behind);
+        assert!(ndc.is_finite() && (0.0..=1.0).contains(&ndc.z), "{ndc}");
     }
 
     #[test]

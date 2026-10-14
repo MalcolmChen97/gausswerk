@@ -8,13 +8,12 @@ struct PickParams {
     proj: mat4x4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    // Focal lengths in pixels.
-    focal: vec2<f32>,
     // The pixel, in viewport pixels (origin top-left, y down).
     cursor: vec2<f32>,
     count: u32,
     // Workgroups per row of the 2D dispatch.
     groups_x: u32,
+    _pad: vec2<u32>,
     // x: room in `picks` for this many entries, y: 1 = Mip-Splatting 2D filter.
     flags: vec4<u32>,
     place: Placement,
@@ -61,7 +60,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     let f = project_splat(
         params.view,
         params.proj,
-        params.focal,
+        params.viewport,
         vec4<f32>(placed.center, center.w),
         placed.cov,
         params.flags.y != 0u,

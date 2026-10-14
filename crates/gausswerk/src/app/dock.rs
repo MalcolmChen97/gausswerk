@@ -290,7 +290,8 @@ impl GausswerkApp {
                 "Right drag: fly (WASD, Q/E, Shift/Ctrl, wheel = speed)\n\
                  Middle drag: pan · Wheel: zoom · F: frame\n\
                  Left drag: orbit (Alt + left with a tool)\n\
-                 Double-click: focus on the point (Alt + double-click with a tool)",
+                 Double-click: focus on the point (Alt + double-click with a tool)\n\
+                 1 / 3 / 7: front / right / top (Ctrl: opposite) · 5: orthographic",
             )
             .small()
             .weak(),
