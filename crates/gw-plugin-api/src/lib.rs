@@ -189,6 +189,18 @@ pub struct TransformTarget {
     pub selected: usize,
 }
 
+/// Where the camera looks, e.g. for placing new things in view.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraFocus {
+    /// The point the camera orbits around, in world space (double-clicking
+    /// moves it to the point under the cursor).
+    pub target: Vec3,
+    /// Distance from the eye to `target`: a measure of the scale in view.
+    pub distance: f32,
+    /// A rotation whose +Y is the scene's up direction.
+    pub up_frame: Quat,
+}
+
 /// What a tool or panel asks the app to do.
 pub enum ToolAction {
     Execute(Box<dyn Command>),
@@ -227,6 +239,7 @@ pub struct EditorContext<'a> {
     /// Tools shouldn't start a new selection until it clears.
     pub selection_busy: bool,
     pub target: TransformTarget,
+    pub camera: CameraFocus,
     /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
     /// panels can show it live. `None` when no tool is mid-edit.
     pub tool_preview: Option<Mat4>,
@@ -235,12 +248,14 @@ pub struct EditorContext<'a> {
 
 impl<'a> EditorContext<'a> {
     /// Called by the app.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         document: &'a Document,
         selection: &'a mut SelectionSettings,
         transform: &'a mut TransformSettings,
         selection_busy: bool,
         target: TransformTarget,
+        camera: CameraFocus,
         tool_preview: Option<Mat4>,
         actions: &'a mut Vec<ToolAction>,
     ) -> Self {
@@ -250,6 +265,7 @@ impl<'a> EditorContext<'a> {
             transform,
             selection_busy,
             target,
+            camera,
             tool_preview,
             actions,
         }

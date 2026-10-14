@@ -133,10 +133,19 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   read via each shader's `lattice_point`); Enter or switching tools applies a `DeformSplats`
   command (stores the old subset for exact undo), Esc resets, Ctrl+Z/Y step inside the
   pending edit (`Tool::undo/redo/cancel/take_pending`). Apply costs ~0.7 s per 1M SH-3 splats.
+- Primitives (Primitives panel, `gw_tools::PrimitivesPanel`; generator in `gw_core::primitive`):
+  Plane / Disc / Box / Sphere / Cylinder made of flat splats, for patching holes. `Shape::surfels`
+  samples the surface (grid, Vogel spiral, Fibonacci sphere; jitter breaks the pattern),
+  `surfels_to_cloud` makes splats (in-surface σ = 0.7 × spacing closes the surface, SH DC only).
+  Colors: solid, the selection's average, or "Texture" = random opacity-weighted selected splats
+  (`SelectionSample`). With a selection it's placed in its principal frame (planes at the
+  median height, sized to its 2–98 % percentile bounds (`SelectionSample::bounds_in`), spacing from its median splat size), else at the camera
+  target (`EditorContext::camera`). It becomes a new layer whose transform holds the
+  placement, and the selection is cleared so W/E/R move the layer in its own axes.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform and Layers.
+  Transform, Layers and Primitives.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
@@ -169,9 +178,11 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
+**Next:** Patch fill (2.5D: fit a plane to the selection, find low-coverage cells, interpolate
+heights, fill with donor-coloured splats via `gw_core::primitive`). SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
 view-aligned cages, soft falloff into unselected
-neighbours, multithreaded apply.
+neighbours, multithreaded apply. Later: baking lit glTF meshes into splats, see
+`docs/design/mesh-to-splat.md`.

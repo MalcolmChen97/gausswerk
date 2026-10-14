@@ -3,7 +3,7 @@
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
 use gw_core::SelectionMode;
-use gw_plugin_api::{EditorContext, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{CameraFocus, EditorContext, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
 use crate::viewport;
@@ -169,6 +169,7 @@ impl GausswerkApp {
             && self
                 .with_gpu_splats(|splats, _| splats.selection_pending())
                 .unwrap_or(false);
+        let camera = self.camera_focus();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
         };
@@ -197,6 +198,7 @@ impl GausswerkApp {
             &mut self.transform_settings,
             selection_busy,
             target,
+            camera,
             self.tool_preview,
             &mut actions,
         );
@@ -213,6 +215,15 @@ impl GausswerkApp {
             _ => None,
         });
         self.frame_actions.extend(actions);
+    }
+
+    fn camera_focus(&self) -> CameraFocus {
+        CameraFocus {
+            target: self.camera.target,
+            distance: self.camera.distance,
+            // `to_y_up` turns the scene's up axis to +Y; its inverse turns +Y to it.
+            up_frame: self.camera.up.to_y_up().inverse(),
+        }
     }
 
     fn tools_tab(&mut self, ui: &mut egui::Ui) {
@@ -347,6 +358,7 @@ impl GausswerkApp {
     }
 
     fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
+        let camera = self.camera_focus();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
@@ -366,6 +378,7 @@ impl GausswerkApp {
             &mut self.transform_settings,
             self.pending_selection.is_some(),
             target,
+            camera,
             self.tool_preview,
             &mut self.frame_actions,
         );

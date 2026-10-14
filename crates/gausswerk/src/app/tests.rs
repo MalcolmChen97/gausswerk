@@ -1188,3 +1188,92 @@ fn double_click_focuses_on_the_point_under_the_cursor() {
     assert!((harness.state().camera.target - other).length() < 0.03);
     assert!(harness.state().status.contains("Nothing solid"));
 }
+
+#[test]
+fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Select the left half of the grid: a flat patch in the z = 0 plane.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    let (min, max) = doc(&harness).selection_bounds().unwrap();
+
+    // Show the Primitives tab (it shares its dock slot with other panels).
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Primitives".into()))
+        .expect("Primitives tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    harness.get_by_label("Create Plane").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    assert_eq!(d.layers[1].name, "Plane");
+    assert_eq!(d.active_layer, 1);
+    // Deselected, so the transform tools move the new layer.
+    assert_eq!(selected(&harness), 0);
+    let added = d.splats.len() - 10_000;
+    assert!(added > 100, "{added}");
+    // It lies in the selection: in the z = 0 plane, facing along Z, and
+    // covering the selected patch.
+    let layer = &d.layers[1];
+    let normal = layer.transform.rotation * glam::Vec3::Y;
+    assert!(normal.z.abs() > 0.999, "{normal}");
+    let world =
+        gw_core::layer::extract_world(d, &(10_000..d.splats.len() as u32).collect::<Vec<_>>());
+    let (mut lo, mut hi) = (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY);
+    for p in &world.positions {
+        lo = lo.min((*p).into());
+        hi = hi.max((*p).into());
+    }
+    assert!(lo.z.abs() < 1e-3 && hi.z.abs() < 1e-3, "{lo} {hi}");
+    let tolerance = (max - min).max_element() * 0.05;
+    assert!(
+        lo.x > min.x - tolerance && hi.x < max.x + tolerance,
+        "{lo} {hi} vs {min} {max}"
+    );
+    assert!(
+        hi.x - lo.x > (max.x - min.x) * 0.9,
+        "{lo} {hi} vs {min} {max}"
+    );
+    // Its texture comes from the gray grid.
+    let color = gw_core::primitive::sh_dc_to_rgb(world.sh_dc[0]);
+    assert!(
+        (color - glam::Vec3::splat(0.5)).abs().max_element() < 0.05,
+        "{color}"
+    );
+    assert_eq!(gpu_size(&harness).0, d.splats.len());
+    shot(&mut harness, "40_plane");
+
+    // With nothing selected, a box goes to the camera's target.
+    harness.get_by_label("Box").click();
+    harness.step();
+    harness.get_by_label("Create Box").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 3);
+    let target = harness.state().camera.target;
+    assert!(d.layers[2].transform.translation.abs_diff_eq(target, 1e-5));
+    shot(&mut harness, "41_box");
+
+    // One undo step each.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let d = doc(&harness);
+    assert_eq!(d.splats.len(), 10_000);
+    assert_eq!(d.layers.len(), 1);
+    // The selection the plane was fitted to is back.
+    assert_eq!(selected(&harness), half);
+}

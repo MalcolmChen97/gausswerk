@@ -11,6 +11,7 @@ mod dirty;
 mod document;
 pub mod lattice;
 pub mod layer;
+pub mod primitive;
 pub mod selection;
 pub mod sh;
 mod state;
