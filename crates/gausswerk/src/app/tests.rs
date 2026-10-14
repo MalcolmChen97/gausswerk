@@ -387,7 +387,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     );
     shot(&mut harness, "6_moved_cloud");
     let doc = harness.state().document.as_ref().unwrap();
-    let moved = doc.transform.translation;
+    let moved = doc.layers[0].transform.translation;
     assert!(
         moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
         "expected a move along +X: {moved}"
@@ -400,7 +400,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let doc = harness.state().document.as_ref().unwrap();
-    assert_eq!(doc.transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc.layers[0].transform, gw_core::Trs::IDENTITY);
 
     // Select the left half, then move only that.
     harness.get_by_label("Box Select (Q)").click();
@@ -424,7 +424,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     shot(&mut harness, "7_moved_selection");
     let doc = harness.state().document.as_ref().unwrap();
     assert_eq!(
-        doc.transform,
+        doc.layers[0].transform,
         gw_core::Trs::IDENTITY,
         "only the selection moves"
     );
@@ -465,7 +465,9 @@ fn gizmo_scales_whole_cloud() {
         center + egui::vec2(160.0, 0.0),
     );
     shot(&mut harness, "8_scaled_cloud");
-    let scale = harness.state().document.as_ref().unwrap().transform.scale;
+    let scale = harness.state().document.as_ref().unwrap().layers[0]
+        .transform
+        .scale;
     assert!(
         (scale.x - scale.y).abs() < 1e-4 && (scale.x - 1.0).abs() > 0.05,
         "scale {scale}"
@@ -516,7 +518,9 @@ fn release(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
 }
 
 fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
-    harness.state().document.as_ref().unwrap().transform.scale
+    harness.state().document.as_ref().unwrap().layers[0]
+        .transform
+        .scale
 }
 
 #[test]
@@ -542,11 +546,7 @@ fn transform_panel_follows_the_gizmo() {
     release(&mut harness, b);
     assert!(harness.query_by_label("Gizmo in use…").is_none());
     // The committed transform is what was previewed.
-    let committed = harness
-        .state()
-        .document
-        .as_ref()
-        .unwrap()
+    let committed = harness.state().document.as_ref().unwrap().layers[0]
         .transform
         .matrix();
     assert!(
@@ -581,4 +581,114 @@ fn scale_dot_is_uniform_and_axes_are_not() {
         s.x != 1.0 && s.y == 1.0 && s.z == 1.0,
         "single-axis scale {s}"
     );
+}
+
+/// `'a` ties the returned document to the borrow of `harness` (the harness
+/// has its own lifetime too, so Rust can't pick one on its own).
+fn doc<'a>(harness: &'a Harness<'_, GausswerkApp>) -> &'a Document {
+    harness.state().document.as_ref().unwrap()
+}
+
+#[test]
+fn duplicate_paste_and_layer_operations() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Select the left half and duplicate it into a new layer.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    key(&mut harness, Key::D, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats.len(), 10_000 + half);
+    assert_eq!(doc(&harness).layers.len(), 2);
+    assert_eq!(doc(&harness).active_layer, 1);
+    // The copies are selected, the originals not.
+    assert_eq!(selected(&harness), half);
+    assert!(
+        doc(&harness)
+            .selected_indices()
+            .iter()
+            .all(|&i| i >= 10_000)
+    );
+    shot(&mut harness, "10_duplicated");
+
+    // Moving them leaves the originals alone.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-150.0, 0.0),
+    );
+    let original = grid_cloud();
+    let d = doc(&harness);
+    assert!((0..10_000).all(|i| d.splats.positions[i] == original.positions[i]));
+    assert!(d.splats.positions[10_000][0] > original.positions[0][0] + 0.1);
+    shot(&mut harness, "11_moved_duplicate");
+
+    // Copy + paste (egui turns Ctrl+C / Ctrl+V into these events).
+    harness.event(Event::Copy);
+    harness.step();
+    let marker = harness.state().status.clone();
+    assert!(marker.starts_with("Copied"), "{marker}");
+    harness.event(Event::Paste("Gausswerk splats (copied)".into()));
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).layers.len(), 3);
+    assert_eq!(doc(&harness).splats.len(), 10_000 + 2 * half);
+    // Text that isn't ours doesn't paste splats.
+    harness.event(Event::Paste("some other text".into()));
+    harness.step();
+    assert_eq!(doc(&harness).layers.len(), 3);
+
+    // Delete the pasted layer from the Layers panel, then merge the
+    // duplicate down into the base layer.
+    harness.get_by_label("Delete").click();
+    harness.step();
+    harness.step();
+    assert!(doc(&harness).layers[2].removed);
+    assert_eq!(doc(&harness).active_layer, 1);
+    harness.get_by_label("Merge down").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers[1].removed);
+    assert!(d.layer_of.iter().take(10_000 + half).all(|&l| l == 0));
+    assert_eq!(gw_core::layer::flatten(d).len(), 10_000 + half);
+    shot(&mut harness, "12_merged");
+
+    // Undo everything back to the original scene.
+    for _ in 0..10 {
+        key(&mut harness, Key::Z, Modifiers::COMMAND);
+    }
+    let d = doc(&harness);
+    assert_eq!(d.splats.len(), 10_000);
+    assert_eq!(d.layers.len(), 1);
+}
+
+#[test]
+fn import_adds_a_layer() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut extra = grid_cloud();
+    extra.truncate(100);
+    harness.state_mut().import_layer("extra.spz".into(), extra);
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.splats.len(), 10_100);
+    assert_eq!(d.layers[1].name, "extra");
+    assert_eq!(d.active_layer, 1);
+    // Listed in the Layers panel with its splat count.
+    assert!(harness.query_by_label("extra  (100)").is_some());
 }

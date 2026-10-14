@@ -1,6 +1,6 @@
 // Writes one radix-sort key per splat so that ascending keys are back to front,
 // and the identity permutation as the values to sort.
-// `project.wgsl` is prepended to this file (for `Placement`).
+// `project.wgsl` is prepended to this file (for layers and `Placement`).
 
 struct KeyParams {
     // World-space view direction (xyz).
@@ -17,6 +17,7 @@ struct KeyParams {
 @group(0) @binding(2) var<storage, read_write> keys: array<u32>;
 @group(0) @binding(3) var<storage, read_write> values: array<u32>;
 @group(0) @binding(4) var<storage, read> state: array<u32>;
+@group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
@@ -24,11 +25,12 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     if i >= params.count {
         return;
     }
+    let word = state[i];
+    let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+    var m = layer.model;
     // Selected splats may be placed differently while a transform is previewed.
-    let selected = ((state[i / 4u] >> ((i % 4u) * 8u)) & 1u) != 0u;
-    var m = params.place.model;
-    if params.place.flags.x != 0u && selected {
-        m = params.place.preview;
+    if params.place.flags.x != 0u && (state_flags(word) & 1u) != 0u {
+        m = params.place.preview * m;
     }
     let world = (m * vec4<f32>(centers[i].xyz, 1.0)).xyz;
     let depth = dot(world, params.forward.xyz);

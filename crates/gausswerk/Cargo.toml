@@ -25,7 +25,16 @@ env_logger = "0.11.11"
 wasm-bindgen-futures = "0.4.79"
 # See .cargo/config.toml.
 getrandom = { version = "0.3", features = ["wasm_js"] }
-web-sys = { version = "0.3.106", features = ["Window", "Document", "HtmlCanvasElement"] }
+web-sys = { version = "0.3.106", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlAnchorElement",
+    "Blob",
+    "Url",
+] }
+js-sys = "0.3"
 
 [dev-dependencies]
 egui_kittest = { version = "0.36.2", features = ["eframe", "wgpu", "snapshot"] }

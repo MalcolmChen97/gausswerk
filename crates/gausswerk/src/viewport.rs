@@ -3,7 +3,9 @@
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
-use gw_render::{FrameParams, GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, wgpu};
+use gw_render::{
+    FrameParams, GpuSplats, LayerParams, OrbitCamera, SelectionRequest, SplatRenderer, wgpu,
+};
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.
@@ -141,7 +143,7 @@ pub fn navigate(
 pub struct FrameExtras {
     pub selection: Option<SelectionRequest>,
     pub selection_preview: Option<SelectionMode>,
-    pub model: glam::Mat4,
+    pub layers: Vec<LayerParams>,
     pub selection_transform: Option<glam::Mat4>,
 }
 
@@ -163,7 +165,7 @@ pub fn splat_shape(
         mip_filter: settings.mip_filter,
         selection: extras.selection,
         selection_preview: extras.selection_preview,
-        model: extras.model,
+        layers: extras.layers,
         selection_transform: extras.selection_transform,
     };
     egui_wgpu::Callback::new_paint_callback(rect, SplatCallback { frame }).into()

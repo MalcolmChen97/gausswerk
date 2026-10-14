@@ -99,13 +99,20 @@ fn ellipse_axes(cov: vec3<f32>) -> EllipseAxes {
     return e;
 }
 
-// Where splats sit in the world. Splat data is in the cloud's local space.
-struct Placement {
+// Per-layer settings, one entry per layer in the `layers` storage buffer.
+struct LayerGpu {
     // Local to world.
     model: mat4x4<f32>,
-    // Inverse of the model matrix (its 3x3 part maps directions back to local).
     model_inv: mat4x4<f32>,
-    // Local to world for selected splats while a transform is being previewed.
+    // Color adjustment (hue, saturation, brightness) applied to linear RGB.
+    color: mat3x3<f32>,
+    // x: opacity multiplier, y: 1 if visible.
+    params: vec4<f32>,
+};
+
+// A transform being previewed on the selected splats (while a gizmo is dragged).
+struct Placement {
+    // World-space delta applied after the layer's model matrix.
     preview: mat4x4<f32>,
     preview_inv: mat4x4<f32>,
     // x: 1 while a transform preview is active.
@@ -123,13 +130,22 @@ fn upper3(m: mat4x4<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz);
 }
 
-// Moves a splat (center and covariance) from local into world space.
-fn place_splat(p: Placement, selected: bool, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
-    var m = p.model;
-    var inv = p.model_inv;
+// Per-splat state word: flags in the low byte, layer index above.
+fn state_flags(word: u32) -> u32 {
+    return word & 0xffu;
+}
+
+fn state_layer(word: u32) -> u32 {
+    return word >> 8u;
+}
+
+// Moves a splat (center and covariance) from its layer's space into the world.
+fn place_splat(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
+    var m = layer.model;
+    var inv = layer.model_inv;
     if p.flags.x != 0u && selected {
-        m = p.preview;
-        inv = p.preview_inv;
+        m = p.preview * m;
+        inv = layer.model_inv * p.preview_inv;
     }
     let a = upper3(m);
     var out: Placed;

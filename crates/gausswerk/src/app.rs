@@ -1,4 +1,5 @@
 mod dock;
+mod edit;
 
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
@@ -10,7 +11,7 @@ use gw_core::{
 use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
 use gw_render::{GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, UpAxis};
 
-use crate::loader::Loader;
+use crate::loader::{JobResult, LoadMode, Loader};
 use crate::theme::Theme;
 use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
 use dock::Tab;
@@ -62,7 +63,14 @@ pub struct GausswerkApp {
     viewport_rect: egui::Rect,
     /// Cached so the UI doesn't count millions of splats every frame.
     selected_count: usize,
+    deleted_count: usize,
+    /// The document revision the counts above were taken at.
+    counted_revision: Option<u64>,
     file_name: String,
+    /// Copied splats, in world space.
+    clipboard: Option<SplatCloud>,
+    /// Numbers names of pasted layers.
+    paste_count: usize,
     status: String,
 }
 
@@ -73,7 +81,9 @@ struct PendingSelection {
 
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut status = String::from("Open a 3DGS .ply file (File → Open… or drag and drop).");
+        let mut status = String::from(
+            "Open a splat file (.ply, .spz, .splat) with File → Open… or drag and drop.",
+        );
 
         let render_state = cc.wgpu_render_state.clone().filter(|rs| {
             let info = rs.adapter.get_info();
@@ -105,7 +115,7 @@ impl GausswerkApp {
         let mut loader = Loader::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args_os().nth(1) {
-            loader.load_path(&cc.egui_ctx, path.into());
+            loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
         }
 
         let panel_titles = panel_titles(&mut registry);
@@ -131,7 +141,11 @@ impl GausswerkApp {
             viewport_slot: None,
             viewport_rect: egui::Rect::NOTHING,
             selected_count: 0,
+            deleted_count: 0,
+            counted_revision: None,
             file_name: String::new(),
+            clipboard: None,
+            paste_count: 0,
             status,
         };
         if let Some(saved) = cc
@@ -163,12 +177,25 @@ impl GausswerkApp {
         Some(f(splats, rs))
     }
 
-    fn receive_loaded_files(&mut self) {
+    fn receive_jobs(&mut self) {
         while let Some(result) = self.loader.poll() {
             match result {
-                Ok(loaded) => self.set_cloud(loaded.name, loaded.cloud),
-                Err(msg) if msg.is_empty() => {} // dialog cancelled
-                Err(msg) => {
+                JobResult::Loaded(Ok(loaded)) => {
+                    // The file says it was trained with anti-aliasing; without
+                    // that, there's no way to tell, so keep the user's choice.
+                    if loaded.antialiased {
+                        self.view_settings.mip_filter = true;
+                    }
+                    if loaded.mode == LoadMode::Import && self.document.is_some() {
+                        self.import_layer(loaded.name, loaded.cloud);
+                    } else {
+                        self.set_cloud(loaded.name, loaded.cloud);
+                    }
+                }
+                JobResult::Saved(Ok(path)) => self.status = format!("Saved {path}"),
+                // An empty message means the dialog was cancelled.
+                JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) if msg.is_empty() => {}
+                JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) => {
                     log::error!("{msg}");
                     self.status = msg;
                 }
@@ -176,37 +203,22 @@ impl GausswerkApp {
         }
     }
 
+    /// Replaces the scene with `cloud`.
     fn set_cloud(&mut self, name: String, cloud: SplatCloud) {
-        let Some(rs) = &self.render_state else {
-            return;
-        };
-        let mut renderer = rs.renderer.write();
-        let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() else {
-            return;
-        };
-        match res.renderer.upload(&rs.device, &rs.queue, &cloud) {
-            Ok(splats) => {
-                self.status = format!("{} splats, SH degree {}", cloud.len(), splats.sh_degree());
-                // A stored 3D filter means the scene was trained with Mip-Splatting.
-                // Without one there's no way to tell, so keep the user's choice.
-                if cloud.filter_3d.is_some() {
-                    self.view_settings.mip_filter = true;
-                    self.status += " (Mip-Splatting 3D filter applied)";
-                }
-                res.splats = Some(splats);
-                self.camera.frame_points(&cloud.positions, Mat4::IDENTITY);
-                let mut doc = Document::new(cloud);
-                // Already uploaded.
-                doc.dirty.splats = false;
-                self.document = Some(doc);
-                self.history.clear();
-                self.pending_selection = None;
-                self.target_cache = None;
-                self.selected_count = 0;
-                self.file_name = name;
-            }
-            Err(e) => self.status = format!("{name}: {e}"),
-        }
+        let layer_name = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        self.camera.frame_points(&cloud.positions, Mat4::IDENTITY);
+        self.document = Some(Document::new(cloud, layer_name));
+        self.history.clear();
+        self.pending_selection = None;
+        self.target_cache = None;
+        self.selected_count = 0;
+        self.deleted_count = 0;
+        self.counted_revision = None;
+        self.file_name = name;
+        // `sync_gpu` uploads it (the new document is marked as resized).
+        self.sync_gpu();
     }
 
     fn execute(&mut self, command: Box<dyn Command>) {
@@ -266,7 +278,7 @@ impl GausswerkApp {
     fn frame_scene(&mut self) {
         if let Some(doc) = &self.document {
             self.camera
-                .frame_points(&doc.splats.positions, doc.transform.matrix());
+                .frame_points(&edit::sample_world_positions(doc, None), Mat4::IDENTITY);
         }
     }
 
@@ -285,8 +297,8 @@ impl GausswerkApp {
         Some(self.registry.tools_mut()[i].name().to_owned())
     }
 
-    /// The selection's center (or the cloud's), recomputed only when the
-    /// document changed: both scan every splat.
+    /// The selection's center (or the active layer's), recomputed only when
+    /// the document changed: both scan every splat.
     fn transform_target(&mut self) -> Option<TransformTarget> {
         let doc = self.document.as_ref()?;
         if let Some((revision, target)) = self.target_cache
@@ -302,11 +314,13 @@ impl GausswerkApp {
                 selected,
             },
             None => {
-                let local = gw_core::bounds::robust_bounds(&doc.splats.positions)
-                    .map_or(Vec3::ZERO, |(center, _)| center);
+                let layer = doc.active_layer;
+                let world = edit::sample_world_positions(doc, Some(layer));
+                let pivot =
+                    gw_core::bounds::robust_bounds(&world).map_or(Vec3::ZERO, |(center, _)| center);
                 TransformTarget {
-                    pivot: doc.transform.matrix().transform_point3(local),
-                    orientation: doc.transform.rotation,
+                    pivot,
+                    orientation: doc.layers[layer].transform.rotation,
                     selected: 0,
                 }
             }
@@ -340,19 +354,36 @@ impl GausswerkApp {
             return;
         };
         let dirty = std::mem::take(&mut doc.dirty);
-        if dirty.state {
+        if dirty.state || dirty.resized || self.counted_revision != Some(doc.revision) {
             self.selected_count = doc.selected_count();
+            self.deleted_count = doc.splats.len() - doc.live_count();
+            self.counted_revision = Some(doc.revision);
         }
-        if let Some(doc) = &self.document {
-            self.with_gpu_splats(|splats, rs| {
-                if dirty.splats {
-                    splats.rewrite(&rs.queue, &doc.splats);
+        let Some(doc) = &self.document else {
+            return;
+        };
+        if dirty.resized {
+            // A different number of splats: new GPU buffers.
+            match edit::upload(self.render_state.as_ref(), doc) {
+                Ok(sh_degree) => {
+                    self.status = format!(
+                        "{} splats in {} layer(s), SH degree {sh_degree}",
+                        doc.splats.len(),
+                        doc.layers.iter().filter(|l| !l.removed).count()
+                    );
                 }
-                if dirty.state {
-                    splats.write_state(&rs.queue, &doc.state);
-                }
-            });
+                Err(e) => self.status = e,
+            }
+            return;
         }
+        self.with_gpu_splats(|splats, rs| {
+            if dirty.splats {
+                splats.rewrite(&rs.queue, &doc.splats);
+            }
+            if dirty.state {
+                splats.write_state(&rs.queue, &doc.state, &doc.layer_of);
+            }
+        });
     }
 
     /// Applies what tools and panels asked for this frame, then queues the
@@ -361,6 +392,7 @@ impl GausswerkApp {
         let tool_name = self.active_tool_name();
         let mut request = None;
         let mut preview = None;
+        let mut layer_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Execute(command) => {
@@ -394,6 +426,16 @@ impl GausswerkApp {
                         self.execute(command);
                     }
                 }
+                ToolAction::SetActiveLayer(layer) => {
+                    if let Some(doc) = &mut self.document
+                        && doc.layers.get(layer).is_some_and(|l| !l.removed)
+                    {
+                        doc.active_layer = layer;
+                        // The transform target follows the active layer.
+                        self.target_cache = None;
+                    }
+                }
+                ToolAction::PreviewLayer { index, layer } => layer_preview = Some((index, layer)),
             }
         }
         self.sync_gpu();
@@ -408,19 +450,22 @@ impl GausswerkApp {
         let Some(doc) = &self.document else {
             return;
         };
-        let mut extras = FrameExtras {
-            selection: request,
-            selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
-            model: doc.transform.matrix(),
-            selection_transform: None,
-        };
+        let mut layers = edit::layer_params(doc, layer_preview);
+        let mut selection_transform = None;
         if let Some(delta) = preview {
             if self.selected_count > 0 {
-                extras.selection_transform = Some(delta);
-            } else {
-                extras.model = delta * extras.model;
+                selection_transform = Some(delta);
+            } else if let Some(active) = layers.get_mut(doc.active_layer) {
+                // Nothing selected: the whole active layer moves.
+                active.model = delta * active.model;
             }
         }
+        let extras = FrameExtras {
+            selection: request,
+            selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
+            layers,
+            selection_transform,
+        };
         let shape = viewport::splat_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
     }
@@ -430,6 +475,33 @@ impl GausswerkApp {
             return;
         }
         use egui::{Key, KeyboardShortcut as S, Modifiers as M};
+
+        // Copy, cut and paste arrive as events, not key presses (egui maps the
+        // platform's shortcuts to them).
+        let (copy, cut, paste) = ctx.input(|i| {
+            let mut found = (false, false, None);
+            for event in &i.events {
+                match event {
+                    egui::Event::Copy => found.0 = true,
+                    egui::Event::Cut => found.1 = true,
+                    egui::Event::Paste(text) => found.2 = Some(text.clone()),
+                    _ => {}
+                }
+            }
+            found
+        });
+        if copy {
+            self.copy(ctx);
+        }
+        if cut {
+            self.cut(ctx);
+        }
+        if let Some(text) = paste
+            && edit::is_clipboard_marker(&text)
+        {
+            self.paste("Paste");
+        }
+
         let shift_cmd = M::COMMAND | M::SHIFT;
         // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
         let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
@@ -442,6 +514,9 @@ impl GausswerkApp {
             self.select_none();
         } else if pressed(S::new(M::COMMAND, Key::A)) {
             self.select_all();
+        }
+        if pressed(S::new(M::COMMAND, Key::D)) {
+            self.duplicate();
         }
         if pressed(S::new(M::COMMAND, Key::I)) {
             self.invert_selection();
@@ -481,10 +556,34 @@ impl GausswerkApp {
     fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                if ui.button("Open…").clicked() {
+                if ui
+                    .button("Open…")
+                    .on_hover_text("Replace the scene")
+                    .clicked()
+                {
                     ui.close();
-                    self.loader.open_dialog(ctx);
+                    self.loader.open_dialog(ctx, LoadMode::Open);
                 }
+                let has_doc = self.document.is_some();
+                if ui
+                    .add_enabled(has_doc, egui::Button::new("Import…"))
+                    .on_hover_text("Add a file to the scene as a new layer")
+                    .clicked()
+                {
+                    ui.close();
+                    self.loader.open_dialog(ctx, LoadMode::Import);
+                }
+                ui.separator();
+                ui.add_enabled_ui(has_doc, |ui| {
+                    ui.label(egui::RichText::new("Save visible layers as").weak());
+                    for format in gw_io::Format::ALL {
+                        let label = format!("{}…", format.description());
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.save_as(ctx, format);
+                        }
+                    }
+                });
             });
             ui.menu_button("Edit", |ui| {
                 let can_edit = self.can_edit();
@@ -509,6 +608,25 @@ impl GausswerkApp {
                     can_edit && redo.is_some(),
                 ) {
                     self.redo();
+                }
+                ui.separator();
+                let has_selection = can_edit && self.selected_count > 0;
+                if item(ui, "Cut", "Ctrl+X", has_selection) {
+                    self.cut(ui.ctx());
+                }
+                if item(ui, "Copy", "Ctrl+C", has_selection) {
+                    self.copy(ui.ctx());
+                }
+                if item(
+                    ui,
+                    "Paste as New Layer",
+                    "Ctrl+V",
+                    can_edit && self.clipboard.is_some(),
+                ) {
+                    self.paste("Paste");
+                }
+                if item(ui, "Duplicate to New Layer", "Ctrl+D", has_selection) {
+                    self.duplicate();
                 }
                 ui.separator();
                 if item(ui, "Select All", "Ctrl+A", can_edit) {
@@ -613,8 +731,14 @@ fn panel_titles(registry: &mut gw_plugin_api::Registry) -> Vec<String> {
 impl eframe::App for GausswerkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.loader.handle_dropped_files(&ctx);
-        self.receive_loaded_files();
+        // Dropping files onto an open scene adds them as layers.
+        let drop_mode = if self.document.is_some() {
+            LoadMode::Import
+        } else {
+            LoadMode::Open
+        };
+        self.loader.handle_dropped_files(&ctx, drop_mode);
+        self.receive_jobs();
         self.receive_selection();
         self.handle_shortcuts(&ctx);
         self.sync_gpu();

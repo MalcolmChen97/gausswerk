@@ -1,25 +1,37 @@
-use crate::{SplatCloud, SplatState, Trs};
+use glam::{Mat4, Vec3};
+
+use crate::{Layer, SplatCloud, SplatState};
 
 /// What a renderer needs to re-upload after edits.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Dirty {
-    /// Per-splat state flags (selection, hidden, deleted, ...).
+    /// Per-splat state flags and layer ids.
     pub state: bool,
     /// Splat data (positions, shapes, colors).
     pub splats: bool,
+    /// The number of splats changed: GPU buffers must be recreated.
+    pub resized: bool,
 }
 
 /// Everything that is edited and undone together: the splats, their editor
-/// state and their placement in the world.
+/// state and the layers they belong to.
+///
+/// All splats live in one cloud, so rendering needs a single depth sort (layers
+/// overlap in space and must blend correctly). Each splat records its layer;
+/// a layer only holds per-layer settings like its transform and visibility.
 pub struct Document {
-    /// Splat data in the cloud's own (local) space.
+    /// Splat data, each splat in its layer's local space.
     pub splats: SplatCloud,
     /// One entry per splat in `splats`.
     pub state: Vec<SplatState>,
-    /// Where the whole cloud sits in the world. Transforming the whole cloud only
-    /// changes this, so it is instant and exactly undoable; it is baked into the
-    /// data on export.
-    pub transform: Trs,
+    /// Index into `layers` for each splat.
+    pub layer_of: Vec<u16>,
+    /// Layers in creation order. Removed layers stay in the list (flagged), so
+    /// layer indices never change and removal is cheap to undo.
+    pub layers: Vec<Layer>,
+    /// The layer that whole-layer operations (like transforming with nothing
+    /// selected) act on.
+    pub active_layer: usize,
     /// Set by commands; cleared by whoever mirrors the document (the renderer).
     pub dirty: Dirty,
     /// Incremented by [`crate::History`] on every change, so derived data (like
@@ -28,47 +40,98 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new(splats: SplatCloud) -> Self {
-        let state = vec![SplatState::default(); splats.len()];
+    /// A document with one layer holding `splats`.
+    pub fn new(splats: SplatCloud, layer_name: impl Into<String>) -> Self {
+        let n = splats.len();
         Self {
             splats,
-            state,
-            transform: Trs::IDENTITY,
+            state: vec![SplatState::default(); n],
+            layer_of: vec![0; n],
+            layers: vec![Layer::new(layer_name)],
+            active_layer: 0,
             dirty: Dirty {
                 state: true,
                 splats: true,
+                resized: true,
             },
             revision: 0,
         }
     }
 
-    pub fn selected_count(&self) -> usize {
-        self.state.iter().filter(|s| s.is_selected()).count()
+    pub fn layer(&self, splat: usize) -> &Layer {
+        &self.layers[self.layer_of[splat] as usize]
     }
 
-    /// Number of splats not deleted.
-    pub fn live_count(&self) -> usize {
-        self.state.iter().filter(|s| !s.is_deleted()).count()
+    /// Local-to-world transform of layer `layer`.
+    pub fn layer_matrix(&self, layer: usize) -> Mat4 {
+        self.layers[layer].transform.matrix()
+    }
+
+    /// Whether selection tools may change splat `i`'s selection: not hidden,
+    /// locked or deleted, and in a visible layer.
+    pub fn is_selectable(&self, i: usize) -> bool {
+        self.state[i].is_selectable() && self.layer(i).is_shown()
+    }
+
+    /// Whether splat `i` is selected (and still selectable: splats in hidden
+    /// layers don't count).
+    pub fn is_selected(&self, i: usize) -> bool {
+        self.state[i].is_selected() && self.is_selectable(i)
+    }
+
+    pub fn selected_count(&self) -> usize {
+        (0..self.state.len())
+            .filter(|&i| self.is_selected(i))
+            .count()
     }
 
     /// Indices of the selected splats.
     pub fn selected_indices(&self) -> Vec<u32> {
         (0..self.state.len() as u32)
-            .filter(|&i| self.state[i as usize].is_selected())
+            .filter(|&i| self.is_selected(i as usize))
+            .collect()
+    }
+
+    /// Number of splats that are not deleted and in a layer that exists.
+    pub fn live_count(&self) -> usize {
+        (0..self.state.len())
+            .filter(|&i| !self.state[i].is_deleted() && !self.layer(i).removed)
+            .count()
+    }
+
+    /// Indices of the splats in `layer` (deleted ones excluded).
+    pub fn layer_indices(&self, layer: usize) -> Vec<u32> {
+        (0..self.state.len() as u32)
+            .filter(|&i| {
+                self.layer_of[i as usize] as usize == layer && !self.state[i as usize].is_deleted()
+            })
             .collect()
     }
 
     /// Center of the selected splats' bounding box in world space, or `None`
     /// if nothing is selected.
-    pub fn selection_center(&self) -> Option<glam::Vec3> {
-        let (mut min, mut max) = (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY);
-        for (state, p) in self.state.iter().zip(&self.splats.positions) {
-            if state.is_selected() {
-                let p = glam::Vec3::from(*p);
+    pub fn selection_center(&self) -> Option<Vec3> {
+        let matrices: Vec<Mat4> = (0..self.layers.len())
+            .map(|l| self.layer_matrix(l))
+            .collect();
+        let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for i in 0..self.state.len() {
+            if self.is_selected(i) {
+                let m = &matrices[self.layer_of[i] as usize];
+                let p = m.transform_point3(self.splats.positions[i].into());
                 min = min.min(p);
                 max = max.max(p);
             }
         }
-        (min.x <= max.x).then(|| self.transform.matrix().transform_point3((min + max) * 0.5))
+        (min.x <= max.x).then(|| (min + max) * 0.5)
+    }
+
+    /// A layer to make active instead of `layer` (e.g. when it is removed):
+    /// the nearest one that still exists.
+    pub fn fallback_layer(&self, layer: usize) -> usize {
+        (0..self.layers.len())
+            .filter(|&l| l != layer && !self.layers[l].removed)
+            .min_by_key(|&l| l.abs_diff(layer))
+            .unwrap_or(layer)
     }
 }

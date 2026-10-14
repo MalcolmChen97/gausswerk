@@ -183,7 +183,7 @@ impl Tool for TransformTool {
     fn options_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(
-                "Drag the gizmo. Acts on the selection, or on the whole cloud if nothing \
+                "Drag the gizmo. Acts on the selection, or on the active layer if nothing \
                  is selected. Use the Transform panel for exact values.",
             )
             .small()
@@ -334,7 +334,7 @@ fn vec3_row(
 
 /// Numeric transform input, linked to the gizmo tools.
 ///
-/// With nothing selected it edits the cloud's transform directly. With a
+/// With nothing selected it edits the active layer's transform directly. With a
 /// selection it builds a relative transform (around the selection's center)
 /// that is previewed live and applied with a button. While a gizmo is being
 /// dragged, the fields show its transform live.
@@ -418,7 +418,7 @@ fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
 
 impl TransformPanel {
     fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let current = ctx.document.transform;
+        let current = ctx.document.layers[ctx.document.active_layer].transform;
         if let (Some(delta), None) = (ctx.tool_preview, self.cloud_edit) {
             let live = Trs::from_matrix(delta * current.matrix());
             gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform.uniform_scale);
@@ -493,7 +493,8 @@ impl Panel for TransformPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let target = ctx.target;
         if target.selected == 0 {
-            ui.label(egui::RichText::new("Whole cloud").strong());
+            let layer = &ctx.document.layers[ctx.document.active_layer].name;
+            ui.label(egui::RichText::new(format!("Layer: {layer}")).strong());
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);
         } else {

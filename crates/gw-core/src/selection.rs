@@ -80,7 +80,7 @@ impl SelectionChange {
         let mut mask = vec![0u32; n.div_ceil(32)];
         let mut count = 0usize;
         for (i, state) in doc.state.iter().enumerate() {
-            if !state.is_selectable() {
+            if !doc.is_selectable(i) {
                 continue;
             }
             let selected = state.is_selected();
@@ -181,7 +181,7 @@ impl DeleteSelected {
             .state
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.is_selected() && !s.is_deleted())
+            .filter(|&(i, s)| doc.is_selected(i) && !s.is_deleted())
             .map(|(i, _)| i as u32)
             .collect();
         (!indices.is_empty()).then_some(Self { indices })
@@ -232,7 +232,7 @@ mod tests {
     fn doc(n: usize) -> Document {
         let mut cloud = SplatCloud::with_capacity(n, 0);
         cloud.positions.resize(n, [0.0; 3]);
-        Document::new(cloud)
+        Document::new(cloud, "test")
     }
 
     fn selected(doc: &Document) -> Vec<usize> {

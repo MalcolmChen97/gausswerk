@@ -36,10 +36,20 @@ pub fn default_layout(panels: &[String]) -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Viewport]);
     let surface = dock.main_surface_mut();
     let [center, _left] = surface.split_left(NodeIndex::root(), 0.17, vec![Tab::Tools]);
-    let mut right_tabs: Vec<Tab> = panels.iter().cloned().map(Tab::Panel).collect();
+    // The Layers panel gets its own slot; other panels share the top one.
+    let (layers, others): (Vec<Tab>, Vec<Tab>) = panels
+        .iter()
+        .cloned()
+        .map(Tab::Panel)
+        .partition(|t| t.title() == "Layers");
+    let mut right_tabs = others;
     right_tabs.push(Tab::Scene);
     let [_center, right] = surface.split_right(center, 0.7, right_tabs);
-    surface.split_below(right, 0.6, vec![Tab::History]);
+    let [_top, below] = surface.split_below(right, 0.42, vec![Tab::History]);
+    if !layers.is_empty() {
+        // Layers between the top panels and the history.
+        surface.split_above(below, 0.6, layers);
+    }
     dock
 }
 
@@ -254,7 +264,7 @@ impl GausswerkApp {
                 ui.label(format!("{}", doc.splats.len()));
                 ui.end_row();
                 ui.label("Deleted");
-                ui.label(format!("{}", doc.splats.len() - doc.live_count()));
+                ui.label(format!("{}", self.deleted_count));
                 ui.end_row();
                 ui.label("Selected");
                 ui.label(format!("{}", self.selected_count));

@@ -402,6 +402,61 @@ fn skip_element<'a>(
     body.get(offset..).ok_or(PlyError::UnexpectedEof)
 }
 
+/// Writes a standard binary 3DGS PLY file (the layout the reference trainer
+/// writes, readable by every splat tool). Keeps `filter_3D` if present.
+pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    let mut header = format!(
+        "ply\nformat binary_little_endian 1.0\ncomment Written by Gausswerk\nelement vertex {}\n",
+        cloud.len()
+    );
+    let mut names: Vec<String> = [
+        "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
+    ]
+    .map(String::from)
+    .to_vec();
+    names.extend((0..cloud.sh_rest_count).map(|k| format!("f_rest_{k}")));
+    names.extend(
+        [
+            "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+        ]
+        .map(String::from),
+    );
+    if cloud.filter_3d.is_some() {
+        names.push("filter_3D".into());
+    }
+    for name in &names {
+        header += &format!("property float {name}\n");
+    }
+    header += "end_header\n";
+    out.write_all(header.as_bytes())?;
+
+    let n = cloud.sh_rest_count;
+    let mut row: Vec<f32> = Vec::with_capacity(names.len());
+    // Buffer a block of rows at a time: one write per splat would be slow.
+    let mut block: Vec<u8> = Vec::with_capacity(names.len() * 4 * 4096);
+    for i in 0..cloud.len() {
+        row.clear();
+        row.extend(cloud.positions[i]);
+        row.extend([0.0; 3]);
+        row.extend(cloud.sh_dc[i]);
+        row.extend_from_slice(&cloud.sh_rest[i * n..(i + 1) * n]);
+        row.push(cloud.opacities[i]);
+        row.extend(cloud.scales[i]);
+        row.extend(cloud.rotations[i]);
+        if let Some(filter) = &cloud.filter_3d {
+            row.push(filter[i]);
+        }
+        for v in &row {
+            block.extend(v.to_le_bytes());
+        }
+        if block.len() >= names.len() * 4 * 4096 {
+            out.write_all(&block)?;
+            block.clear();
+        }
+    }
+    out.write_all(&block)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

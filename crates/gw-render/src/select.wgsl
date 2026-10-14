@@ -33,6 +33,7 @@ struct SelectParams {
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 @group(0) @binding(3) var<storage, read> state: array<u32>;
 @group(0) @binding(4) var<storage, read_write> hits: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
 
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;
@@ -80,8 +81,10 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     if i >= params.count {
         return;
     }
-    let flags = (state[i / 4u] >> ((i % 4u) * 8u)) & 0xffu;
-    if (flags & UNSELECTABLE) != 0u {
+    let word = state[i];
+    let flags = state_flags(word);
+    let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+    if (flags & UNSELECTABLE) != 0u || layer.params.y == 0.0 {
         return;
     }
 
@@ -92,7 +95,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
     let center = centers[i];
-    let placed = place_splat(params.place, (flags & 1u) != 0u, center.xyz, cov3d);
+    let placed = place_splat(params.place, layer, (flags & 1u) != 0u, center.xyz, cov3d);
     let f = project_splat(
         params.view,
         params.proj,

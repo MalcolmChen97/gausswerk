@@ -1,14 +1,14 @@
 //! Moving, rotating and scaling splats.
 //!
-//! Transforming the whole cloud only changes [`Document::transform`]. Transforming
-//! a selection bakes the change into the selected splats: positions move,
-//! each Gaussian's covariance `A Σ Aᵀ` is split back into a rotation and scales,
-//! and SH colors are rotated to match.
+//! Transforming a whole layer only changes its [`crate::Layer::transform`].
+//! Transforming a selection bakes the change into the selected splats:
+//! positions move, each Gaussian's covariance `A Σ Aᵀ` is split back into a
+//! rotation and scales, and SH colors are rotated to match.
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::sh::ShRotation;
-use crate::{Command, Document, SplatCloud};
+use crate::{Command, Document, SetLayer, SplatCloud};
 
 /// Translation, rotation and scale, applied as scale → rotate → translate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,33 +46,11 @@ impl Default for Trs {
     }
 }
 
-/// Sets the whole cloud's [`Document::transform`].
-pub struct SetCloudTransform {
-    pub name: String,
-    pub old: Trs,
-    pub new: Trs,
-}
-
-impl Command for SetCloudTransform {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        doc.transform = self.new;
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        doc.transform = self.old;
-    }
-}
-
-/// Applies an affine transform to some splats, in the cloud's local space.
-/// Reverting applies the inverse, so undo is exact up to float rounding.
+/// Applies affine transforms to some splats, each group in its layer's local
+/// space. Reverting applies the inverses, so undo is exact up to float rounding.
 pub struct TransformSplats {
     name: String,
-    indices: Vec<u32>,
-    local: Mat4,
+    groups: Vec<(Vec<u32>, Mat4)>,
 }
 
 impl Command for TransformSplats {
@@ -81,18 +59,22 @@ impl Command for TransformSplats {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        transform_splats(&mut doc.splats, &self.indices, self.local);
+        for (indices, local) in &self.groups {
+            transform_splats(&mut doc.splats, indices, *local);
+        }
         doc.dirty.splats = true;
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        transform_splats(&mut doc.splats, &self.indices, self.local.inverse());
+        for (indices, local) in &self.groups {
+            transform_splats(&mut doc.splats, indices, local.inverse());
+        }
         doc.dirty.splats = true;
     }
 }
 
 /// The command that applies `world_delta` (a world-space transform) to the
-/// selection, or to the whole cloud if nothing is selected.
+/// selection, or to the active layer if nothing is selected.
 pub fn transform_command(
     doc: &Document,
     world_delta: Mat4,
@@ -104,19 +86,33 @@ pub fn transform_command(
     }
     let indices = doc.selected_indices();
     if indices.is_empty() {
-        let old = doc.transform;
-        let new = Trs::from_matrix(world_delta * old.matrix());
-        return Some(Box::new(SetCloudTransform { name, old, new }));
+        let index = doc.active_layer;
+        let old = doc.layers[index].clone();
+        let mut new = old.clone();
+        new.transform = Trs::from_matrix(world_delta * old.transform.matrix());
+        return Some(Box::new(SetLayer {
+            name,
+            index,
+            old,
+            new,
+        }));
     }
-    // The splat data is in local space: conjugate the world delta by the
-    // cloud's transform M, since world = M · local.
-    let m = doc.transform.matrix();
-    let local = m.inverse() * world_delta * m;
-    Some(Box::new(TransformSplats {
-        name,
-        indices,
-        local,
-    }))
+    // Splat data is in each layer's local space: conjugate the world delta by
+    // the layer's transform M, since world = M · local.
+    let mut by_layer: Vec<Vec<u32>> = vec![Vec::new(); doc.layers.len()];
+    for i in indices {
+        by_layer[doc.layer_of[i as usize] as usize].push(i);
+    }
+    let groups = by_layer
+        .into_iter()
+        .enumerate()
+        .filter(|(_, indices)| !indices.is_empty())
+        .map(|(layer, indices)| {
+            let m = doc.layer_matrix(layer);
+            (indices, m.inverse() * world_delta * m)
+        })
+        .collect();
+    Some(Box::new(TransformSplats { name, groups }))
 }
 
 /// Applies `m` to the splats at `indices`.
@@ -298,15 +294,15 @@ mod tests {
     }
 
     #[test]
-    fn whole_cloud_vs_selection() {
-        let mut doc = Document::new(cloud());
+    fn layer_vs_selection() {
+        let mut doc = Document::new(cloud(), "base");
         let mut history = History::default();
         let delta = Mat4::from_translation(Vec3::X);
 
-        // Nothing selected: only the cloud transform changes.
+        // Nothing selected: only the active layer's transform changes.
         let cmd = transform_command(&doc, delta, "Move").unwrap();
         history.execute(&mut doc, cmd);
-        assert_eq!(doc.transform.translation, Vec3::X);
+        assert_eq!(doc.layers[0].transform.translation, Vec3::X);
         assert_eq!(doc.splats.positions[0], [0.0, 1.0, 2.0]);
 
         // Select splat 1, then move it: data changes, in local space.

@@ -1,10 +1,12 @@
 //! Built-in Gausswerk tools.
 
+mod layers_panel;
 mod selection_tools;
 mod transform_tools;
 
 use gw_plugin_api::Registry;
 
+pub use layers_panel::LayersPanel;
 pub use selection_tools::{BoxSelect, BrushSelect};
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool};
 
@@ -15,4 +17,5 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_tool(TransformTool::new(TransformKind::Rotate));
     registry.register_tool(TransformTool::new(TransformKind::Scale));
     registry.register_panel(TransformPanel::default());
+    registry.register_panel(LayersPanel::default());
 }

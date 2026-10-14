@@ -32,10 +32,11 @@ struct Uniforms {
 // Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
 // word. Coefficient 0 holds the base color 0.5 + C0 * dc.
 @group(0) @binding(4) var<storage, read> sh: array<u32>;
-// Per-splat state flags (gw_core::SplatState), four bytes per word.
+// Per-splat state: flags (gw_core::SplatState) in the low byte, layer index above.
 @group(0) @binding(5) var<storage, read> state: array<u32>;
 // Bitset of splats hit by the selection in progress.
 @group(0) @binding(6) var<storage, read> hits: array<u32>;
+@group(0) @binding(7) var<storage, read> layers: array<LayerGpu>;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -53,7 +54,7 @@ const DELETED: u32 = 8u;
 const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
 
 fn splat_state(i: u32) -> u32 {
-    return (state[i / 4u] >> ((i % 4u) * 8u)) & 0xffu;
+    return state_flags(state[i]);
 }
 
 // Whether splat `i` is drawn as selected, including the selection in progress.
@@ -125,8 +126,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.position = CULLED;
 
     let idx = order[ii];
-    let flags = splat_state(idx);
-    if (flags & (HIDDEN | DELETED)) != 0u {
+    let word = state[idx];
+    let flags = state_flags(word);
+    let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+    if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
         return out;
     }
 
@@ -137,7 +140,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    let placed = place_splat(u.place, (flags & SELECTED) != 0u, center.xyz, cov3d);
+    let placed = place_splat(u.place, layer, (flags & SELECTED) != 0u, center.xyz, cov3d);
     let f = project_splat(u.view, u.proj, u.focal, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
     if !f.visible {
         return out;
@@ -156,7 +159,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let dir = normalize(placed.to_local * (placed.center - u.eye.xyz));
-    var rgb = clamp(eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    // The layer's color adjustment is linear, so it applies before clamping.
+    var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
     if shows_selected(idx, flags) {
         rgb = mix(rgb, SELECTION_TINT, 0.6);
     }
@@ -164,7 +168,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    out.color = vec4<f32>(rgb, f.alpha);
+    out.color = vec4<f32>(rgb, f.alpha * layer.params.x);
     return out;
 }
 

@@ -27,6 +27,8 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 opt-level = 2
 # `"*"` only covers non-workspace crates. Parsing and sorting millions of splats
 # is unbearably slow unoptimized, so optimize these workspace crates too.
+[profile.dev.package.gw-core]
+opt-level = 2
 [profile.dev.package.gw-io]
 opt-level = 2
 [profile.dev.package.gw-render]

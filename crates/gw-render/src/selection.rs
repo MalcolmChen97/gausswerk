@@ -105,6 +105,7 @@ impl SelectionBuffers {
         centers: &wgpu::Buffer,
         covs: &wgpu::Buffer,
         state: &wgpu::Buffer,
+        layers: &wgpu::Buffer,
         count: u32,
     ) -> Self {
         let size = u64::from(count.div_ceil(32).max(1)) * 4;
@@ -128,7 +129,7 @@ impl SelectionBuffers {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let entries = [&params, centers, covs, state, &hits]
+        let entries = [&params, centers, covs, state, &hits, layers]
             .into_iter()
             .enumerate()
             .map(|(binding, buffer)| wgpu::BindGroupEntry {

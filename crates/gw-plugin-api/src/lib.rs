@@ -2,7 +2,7 @@
 //! registers itself here instead of being wired into the app directly.
 
 use glam::{Mat4, Quat, Vec3};
-use gw_core::{Command, Document, SelectionMode, SelectionShape};
+use gw_core::{Command, Document, Layer, SelectionMode, SelectionShape};
 
 /// Re-exported so plugins build against exactly the egui version the app uses.
 pub use egui;
@@ -132,6 +132,14 @@ pub enum ToolAction {
         delta: Mat4,
         name: String,
     },
+    /// Make a layer the active one (not an edit, so not undoable).
+    SetActiveLayer(usize),
+    /// Draw layer `index` with these settings this frame, without changing
+    /// the document (e.g. while a color slider is dragged).
+    PreviewLayer {
+        index: usize,
+        layer: Layer,
+    },
 }
 
 /// The editor as seen by tools and panels for one frame.
@@ -197,6 +205,16 @@ impl<'a> EditorContext<'a> {
             delta,
             name: name.into(),
         });
+    }
+
+    /// Makes `layer` the active layer.
+    pub fn set_active_layer(&mut self, layer: usize) {
+        self.actions.push(ToolAction::SetActiveLayer(layer));
+    }
+
+    /// Draws layer `index` with `layer`'s settings this frame only.
+    pub fn preview_layer(&mut self, index: usize, layer: Layer) {
+        self.actions.push(ToolAction::PreviewLayer { index, layer });
     }
 }
 
