@@ -1,14 +1,25 @@
-//! Prints summary statistics of splat files, e.g. to compare two exports of
-//! the same scene: `cargo run --release -p gw-io --example inspect -- a.ply b.spz`
+//! Prints summary statistics of splat and mesh files, e.g. to compare two
+//! exports of the same scene: `cargo run --release -p gw-io --example inspect -- a.ply b.spz`
 
 use gw_core::bounds::robust_bounds;
+use gw_core::mesh::MeshScene;
 
 fn main() {
     for path in std::env::args().skip(1) {
         let t = std::time::Instant::now();
         let data = std::fs::read(&path).expect("read file");
-        let imported = match gw_io::read_any(&path, &data) {
-            Ok(i) => i,
+        let dir = std::path::Path::new(&path)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let resolve = |rel: &str| std::fs::read(dir.join(rel)).ok();
+        let imported = match gw_io::read_file(&path, &data, &resolve) {
+            Ok(gw_io::Content::Splats(i)) => i,
+            Ok(gw_io::Content::Mesh(scene)) => {
+                println!("{path}  ({:.2?})", t.elapsed());
+                print_mesh(&scene);
+                continue;
+            }
             Err(e) => {
                 println!("{path}: {e}");
                 continue;
@@ -52,5 +63,38 @@ fn main() {
             2.0 * (w.abs().min(1.0) as f64).acos()
         });
         println!("  mean angle   {up:.3} rad");
+    }
+}
+
+fn print_mesh(scene: &MeshScene) {
+    let stats = scene.stats();
+    println!("  nodes        {}", scene.nodes.len());
+    println!("  meshes       {}", stats.meshes);
+    println!("  triangles    {}", stats.triangles);
+    println!("  vertices     {}", stats.vertices);
+    if let Some((min, max)) = scene.bounds(glam::Mat4::IDENTITY) {
+        println!("  bounds       {min:.3} .. {max:.3}");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for mesh in scene.nodes.iter().filter_map(|n| n.mesh.as_ref()) {
+        for p in &mesh.primitives {
+            let m = &p.material;
+            if !seen.insert(m.id) {
+                continue;
+            }
+            let textures: Vec<String> = m
+                .textures()
+                .map(|(t, _)| format!("{}×{}", t.texture.width, t.texture.height))
+                .collect();
+            println!(
+                "  material     {:?}: base {:?}, metallic {}, roughness {}, {:?}, textures [{}]",
+                m.name,
+                m.base_color,
+                m.metallic,
+                m.roughness,
+                m.alpha_mode,
+                textures.join(", ")
+            );
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! Importers and exporters for splat formats (PLY, .splat, .spz, ...) and meshes (glTF, OBJ).
 
+pub mod mesh;
 pub mod ply;
 pub mod splat;
 pub mod spz;
@@ -7,6 +8,9 @@ pub mod spz;
 use std::fmt;
 
 use gw_core::SplatCloud;
+use gw_core::mesh::MeshScene;
+
+pub use mesh::{Resolver, is_environment, read_environment};
 
 pub use ply::{PlyError, read_splat_ply, write_splat_ply};
 
@@ -123,6 +127,48 @@ pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
             antialiased: false,
         },
     })
+}
+
+/// What a file holds.
+pub enum Content {
+    Splats(Imported),
+    Mesh(MeshScene),
+}
+
+/// Mesh file extensions (PLY files can hold splats or a mesh).
+pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
+
+/// Every extension [`read_file`] reads.
+pub const ALL_EXTENSIONS: [&str; 6] = ["ply", "spz", "splat", "obj", "gltf", "glb"];
+
+fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map_or_else(String::new, |(_, ext)| ext.to_ascii_lowercase())
+}
+
+/// Reads a splat or mesh file, by content where possible and by file name
+/// otherwise. `resolve` fetches files it refers to (materials, textures,
+/// glTF buffers); see [`Resolver`].
+pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, IoError> {
+    let ext = extension(name);
+    if mesh::gltf::is_glb(data) || ext == "gltf" || ext == "glb" {
+        return Ok(Content::Mesh(mesh::gltf::read_gltf(data, resolve)?));
+    }
+    if ext == "obj" {
+        return Ok(Content::Mesh(mesh::obj::read_obj(data, resolve)?));
+    }
+    if data.starts_with(b"ply") && !ply::is_splat_ply(data) && ply::is_mesh_ply(data) {
+        return Ok(Content::Mesh(ply::read_mesh_ply(data, resolve)?));
+    }
+    read_any(name, data)
+        .map(Content::Splats)
+        .map_err(|e| match e {
+            IoError::Unsupported(_) => IoError::Unsupported(format!(
+                "unknown file type (supported: {})",
+                ALL_EXTENSIONS.map(|e| format!(".{e}")).join(", ")
+            )),
+            e => e,
+        })
 }
 
 /// Writes `cloud` in `format`. `antialiased` is recorded where the format
