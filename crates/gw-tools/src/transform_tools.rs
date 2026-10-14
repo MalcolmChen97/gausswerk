@@ -266,6 +266,9 @@ impl Tool for TransformTool {
     }
 }
 
+/// The smallest scale the Transform panel's fields go down to.
+const MIN_FIELD_SCALE: f32 = 1e-4;
+
 /// Translation, rotation (Euler XYZ, degrees) and scale as edited in the UI.
 #[derive(Clone, Copy, PartialEq)]
 struct TrsFields {
@@ -402,11 +405,33 @@ fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool) -> 
             .unwrap_or(1.0);
         fields.scale = before_scale * r;
     }
+    if fields.scale != before_scale {
+        fields.scale = keep_off_zero(fields.scale, before_scale);
+    }
     ui.checkbox(uniform, "Uniform scale").on_hover_text(
         "Editing one scale field changes all three. (On the scale gizmo, use the \
              center dot or the outer ring to scale uniformly.)",
     );
     (changed, active)
+}
+
+/// `scale` after an edit from `before`, with each factor kept at least
+/// [`MIN_FIELD_SCALE`] from zero and on its old side of it: a flattened
+/// transform can't be undone, and inverting it to edit it further gives
+/// infinities. (A NaN has no sign that matches, so it ends up clamped too.)
+fn keep_off_zero(scale: Vec3, before: Vec3) -> Vec3 {
+    let keep = |s: f32, before: f32| {
+        if s.abs() < MIN_FIELD_SCALE || s.signum() != before.signum() {
+            MIN_FIELD_SCALE.copysign(before)
+        } else {
+            s
+        }
+    };
+    Vec3::new(
+        keep(scale.x, before.x),
+        keep(scale.y, before.y),
+        keep(scale.z, before.z),
+    )
 }
 
 /// The Global / Local switch, plus editing the selection's local axes.
@@ -560,6 +585,19 @@ impl Panel for TransformPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_fields_stop_short_of_zero() {
+        let before = Vec3::new(0.5, -2.0, 1.0);
+        let after = keep_off_zero(Vec3::new(0.0, 0.3, f32::NAN), before);
+        assert_eq!(
+            after,
+            Vec3::new(MIN_FIELD_SCALE, -MIN_FIELD_SCALE, MIN_FIELD_SCALE)
+        );
+        // Ordinary edits, mirrored ones included, pass unchanged.
+        let edit = Vec3::new(0.25, -3.0, 1e-3);
+        assert_eq!(keep_off_zero(edit, before), edit);
+    }
 
     #[test]
     fn relative_fields_round_trip() {

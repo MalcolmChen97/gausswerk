@@ -10,6 +10,21 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use crate::sh::ShRotation;
 use crate::{Command, Document, SetLayer, SplatCloud};
 
+/// The smallest scale factor a transform may have. Flattening something
+/// (scale 0) can't be undone by an inverse, and gives infinities later.
+pub const MIN_SCALE: f32 = 1e-6;
+
+/// Whether `m` is finite and doesn't flatten space: each axis is scaled by
+/// at least [`MIN_SCALE`], and they don't (nearly) collapse into a plane.
+pub fn is_invertible(m: Mat4) -> bool {
+    let a = Mat3::from_mat4(m);
+    let lengths = Vec3::new(a.x_axis.length(), a.y_axis.length(), a.z_axis.length());
+    m.is_finite()
+        && lengths.min_element() >= MIN_SCALE
+        // The volume relative to an unsheared box with the same axes.
+        && a.determinant().abs() >= lengths.element_product() * 1e-6
+}
+
 /// Translation, rotation and scale, applied as scale → rotate → translate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trs {
@@ -37,6 +52,15 @@ impl Trs {
             rotation: rotation.normalize(),
             scale,
         }
+    }
+
+    /// Finite, with no scale near zero: a transform that can be inverted (and
+    /// so undone, and edited further).
+    pub fn is_valid(&self) -> bool {
+        self.translation.is_finite()
+            && self.rotation.is_finite()
+            && self.scale.is_finite()
+            && self.scale.abs().min_element() >= MIN_SCALE
     }
 }
 
@@ -81,7 +105,7 @@ pub fn transform_command(
     name: impl Into<String>,
 ) -> Option<Box<dyn Command>> {
     let name = name.into();
-    if world_delta.abs_diff_eq(Mat4::IDENTITY, 1e-7) {
+    if world_delta.abs_diff_eq(Mat4::IDENTITY, 1e-7) || !is_invertible(world_delta) {
         return None;
     }
     let indices = doc.selected_indices();
@@ -90,6 +114,9 @@ pub fn transform_command(
         let old = doc.layers[index].clone();
         let mut new = old.clone();
         new.transform = Trs::from_matrix(world_delta * old.transform.matrix());
+        if !new.transform.is_valid() {
+            return None;
+        }
         return Some(Box::new(SetLayer {
             name,
             index,
@@ -339,5 +366,38 @@ mod tests {
 
         history.undo(&mut doc);
         assert_eq!(doc.splats.positions[1], [1.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn flattening_transforms_are_refused() {
+        let mut doc = Document::new(cloud(), "base");
+        let flat = Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0));
+        let nan = Mat4::from_translation(Vec3::splat(f32::NAN));
+        // Columns that collapse into a plane, though none is zero.
+        let sheared = Mat4::from_mat3(Mat3::from_cols(Vec3::X, Vec3::Y, Vec3::new(1.0, 1.0, 0.0)));
+        for m in [flat, nan, sheared, Mat4::from_scale(Vec3::splat(1e-7))] {
+            assert!(!is_invertible(m), "{m}");
+            // On the layer, and on a selection.
+            assert!(transform_command(&doc, m, "Scale").is_none(), "{m}");
+        }
+        assert!(is_invertible(Mat4::from_scale(Vec3::new(-1.0, 1e-3, 5.0))));
+
+        // Scaling a layer down step by step stops before its scale gets
+        // too small to undo, rather than going to zero.
+        let mut history = History::default();
+        let shrink = Mat4::from_scale(Vec3::splat(0.01));
+        while let Some(cmd) = transform_command(&doc, shrink, "Scale") {
+            history.execute(&mut doc, cmd);
+        }
+        let scale = doc.layers[0].transform.scale;
+        assert!(
+            doc.layers[0].transform.is_valid() && scale.x >= MIN_SCALE,
+            "{scale}"
+        );
+        assert!(scale.x < 1e-3, "{scale}");
+
+        let select = SelectionChange::from_fn("t", &doc, |i, _| i == 1).unwrap();
+        history.execute(&mut doc, Box::new(select));
+        assert!(transform_command(&doc, flat, "Scale").is_none());
     }
 }

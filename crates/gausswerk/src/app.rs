@@ -758,7 +758,11 @@ impl GausswerkApp {
                         });
                     }
                 }
-                ToolAction::PreviewTransform(delta) => preview = Some(delta),
+                // A flattened (or NaN) preview would draw garbage: show none.
+                ToolAction::PreviewTransform(delta) if gw_core::transform::is_invertible(delta) => {
+                    preview = Some(delta)
+                }
+                ToolAction::PreviewTransform(_) => {}
                 ToolAction::CommitTransform { delta, name } => {
                     preview = None;
                     if self.can_edit()

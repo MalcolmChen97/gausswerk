@@ -1874,3 +1874,48 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!((d.layers.len(), d.splats.len()), (1, 0));
     assert!(d.layers[0].visible);
 }
+
+#[test]
+fn scale_fields_cannot_flatten_a_layer() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // The Transform panel's Scale X field: right of the "Scale" label,
+    // under the "X" column heading.
+    let row = harness.get_by_label("Scale").rect().center().y;
+    let column = harness
+        .get_all_by_label("X")
+        .map(|n| n.rect().center())
+        .find(|p| (p.y - row).abs() < 120.0 && p.y < row)
+        .expect("the X column heading")
+        .x;
+    let field = pos2(column, row);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let before = steps(&harness);
+
+    // Dragging far left would take the scale through zero; it stops short.
+    drag(&mut harness, field, field + egui::vec2(-600.0, 0.0));
+    let s = cloud_scale(&harness);
+    assert!(s.is_finite() && s.min_element() > 0.0, "{s}");
+    assert!(s.max_element() <= 1e-3, "dragged down: {s}");
+    assert!(doc(&harness).layers[0].transform.is_valid());
+    assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
+    // Nothing keeps committing afterwards, and dragging on stays put.
+    for _ in 0..10 {
+        harness.step();
+    }
+    assert_eq!(steps(&harness), before + 1);
+    drag(&mut harness, field, field + egui::vec2(-300.0, 0.0));
+    assert!(cloud_scale(&harness).is_finite());
+    assert!(steps(&harness) <= before + 2);
+
+    // And it can be scaled back up, and undone.
+    drag(&mut harness, field, field + egui::vec2(300.0, 0.0));
+    assert!(cloud_scale(&harness).x > 0.5, "{}", cloud_scale(&harness));
+    while steps(&harness) > before {
+        harness.state_mut().undo_document();
+    }
+    harness.step();
+    assert_eq!(cloud_scale(&harness), glam::Vec3::ONE);
+}
