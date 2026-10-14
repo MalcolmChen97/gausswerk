@@ -109,7 +109,8 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   layers. Copy puts a marker text on the system clipboard because egui only sends `Paste` events
   for clipboard text; paste uses the internal clipboard only while that marker is there.
   Delete (Del), Hide (H, Shift+H = unselected, Alt+H = unhide all) and Lock (L, Alt+L = unlock
-  all) are state flags (`FlagSelected`, `ClearFlag`). Hidden splats aren't drawn; hidden and
+  all) are state flags (`FlagSelected`, `ClearFlag`). Hidden splats aren't drawn; locked ones are
+  drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
   locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
   ("visible layers"), like hidden layers.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s

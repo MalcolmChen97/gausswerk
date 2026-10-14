@@ -15,13 +15,15 @@ pub struct ViewportResources {
 }
 
 /// User-facing render options, set from the View menu.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ViewSettings {
     /// Highest spherical-harmonic degree to render (0 = no view-dependent color).
     pub max_sh_degree: u32,
     /// Mip-Splatting 2D filter; see [`FrameParams::mip_filter`].
     pub mip_filter: bool,
+    /// Gray out and tint locked splats so they stand out.
+    pub tint_locked: bool,
 }
 
 impl Default for ViewSettings {
@@ -29,6 +31,7 @@ impl Default for ViewSettings {
         Self {
             max_sh_degree: 3,
             mip_filter: false,
+            tint_locked: true,
         }
     }
 }
@@ -165,6 +168,7 @@ pub fn splat_shape(
         mip_filter: settings.mip_filter,
         selection: extras.selection,
         selection_preview: extras.selection_preview,
+        tint_locked: settings.tint_locked,
         layers: extras.layers,
         selection_transform: extras.selection_transform,
     };

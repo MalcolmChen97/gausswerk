@@ -764,6 +764,8 @@ impl GausswerkApp {
             "For scenes trained with Mip-Splatting or gsplat's antialiased mode. \
                  Standard 3DGS scenes look thin and faint with it on.",
         );
+        ui.checkbox(&mut self.view_settings.tint_locked, "Tint locked splats")
+            .on_hover_text("Show locked splats grayed out and tinted blue.");
         ui.add(
             egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
                 .logarithmic(true)
@@ -841,10 +843,7 @@ impl eframe::App for GausswerkApp {
         let persisted = Persisted {
             dock: self.dock.clone(),
             theme: self.theme,
-            view: ViewSettings {
-                max_sh_degree: self.view_settings.max_sh_degree,
-                mip_filter: self.view_settings.mip_filter,
-            },
+            view: self.view_settings.clone(),
             up_axis: UpAxis::ALL
                 .iter()
                 .position(|a| *a == self.camera.up)

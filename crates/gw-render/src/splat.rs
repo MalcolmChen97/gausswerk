@@ -29,6 +29,8 @@ pub struct FrameParams {
     /// While a selection is in progress, show its result live by combining the
     /// current hit set with the selection in this mode.
     pub selection_preview: Option<SelectionMode>,
+    /// Draw locked splats grayed out and tinted blue.
+    pub tint_locked: bool,
     /// How each layer is drawn, indexed by the layer ids in the splat state.
     pub layers: Vec<LayerParams>,
     /// A world-space transform to preview on the selected splats (while a
@@ -621,7 +623,12 @@ impl SplatRenderer {
                 frame.mip_filter as u32,
             ],
             // 0 = no preview, else 1 + the mode (`as u32` gives the variant index).
-            selection: [frame.selection_preview.map_or(0, |m| m as u32 + 1), 0, 0, 0],
+            selection: [
+                frame.selection_preview.map_or(0, |m| m as u32 + 1),
+                frame.tint_locked as u32,
+                0,
+                0,
+            ],
             place,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
@@ -901,6 +908,7 @@ mod tests {
                 finish: true,
             }),
             selection_preview: None,
+            tint_locked: true,
             layers: vec![LayerParams::default()],
             selection_transform: None,
         };
@@ -1060,6 +1068,7 @@ mod tests {
             mip_filter: false,
             selection: None,
             selection_preview: None,
+            tint_locked: true,
             layers: vec![layer],
             selection_transform,
         };
@@ -1175,6 +1184,24 @@ mod tests {
         assert!(selected[0] > selected[2] + 50, "{selected:?}");
     }
 
+    #[test]
+    fn tints_locked_splats_blue() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut locked = SplatState::default();
+        locked.set(SplatState::LOCKED, true);
+        splats.write_state(&queue, &[locked], &[0], &[0..1]);
+        let layer = LayerParams::default();
+        let pixel = render_center(&device, &queue, &renderer, &mut splats, layer, None);
+        assert!(pixel[2] > pixel[0] + 50, "{pixel:?}");
+    }
+
     /// Uploads splats along a line and checks the GPU order is back to front.
     #[test]
     fn gpu_sort_orders_back_to_front() {
@@ -1206,6 +1233,7 @@ mod tests {
             max_sh_degree: 0,
             selection: None,
             selection_preview: None,
+            tint_locked: true,
             layers: vec![LayerParams::default()],
             selection_transform: None,
             mip_filter: false,

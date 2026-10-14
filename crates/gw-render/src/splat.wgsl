@@ -18,6 +18,7 @@ struct Uniforms {
     flags: vec4<u32>,
     // x: selection preview mode: 0 = none, else 1 + SelectionMode (Set, Add,
     //    Subtract, Intersect), combining `hits` with the current selection.
+    // y: 1 = tint locked splats.
     selection: vec4<u32>,
     place: Placement,
 };
@@ -52,6 +53,7 @@ const HIDDEN: u32 = 2u;
 const LOCKED: u32 = 4u;
 const DELETED: u32 = 8u;
 const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
+const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
 
 fn splat_state(i: u32) -> u32 {
     return state_flags(state[i]);
@@ -163,6 +165,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
     if shows_selected(idx, flags) {
         rgb = mix(rgb, SELECTION_TINT, 0.6);
+    } else if u.selection.y != 0u && (flags & LOCKED) != 0u {
+        // Gray (keeping the brightness, so detail stays visible), tinted blue.
+        let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        rgb = mix(vec3<f32>(luma), LOCKED_TINT, 0.45);
     }
     if u.flags.x != 0u {
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
