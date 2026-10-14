@@ -132,6 +132,24 @@ impl OrbitCamera {
         self.target = eye - offset;
     }
 
+    /// Turns to look at `point` from where the camera is, and makes it the
+    /// point orbited around (and zoomed towards).
+    pub fn look_at_from_eye(&mut self, point: Vec3) {
+        let eye = self.eye();
+        // From the new target to the eye, in the canonical Y-up frame.
+        let offset = self.world_to_canonical() * (eye - point);
+        let distance = offset.length();
+        if distance < 1e-6 {
+            return;
+        }
+        self.yaw = offset.x.atan2(offset.z);
+        self.pitch = (offset.y / distance)
+            .asin()
+            .clamp(-Self::MAX_PITCH, Self::MAX_PITCH);
+        self.distance = distance;
+        self.target = point;
+    }
+
     /// Moves eye and target together by `dir` (x = right, y = up, z = forward,
     /// in camera space) for `dt` seconds at [`OrbitCamera::fly_speed`].
     pub fn fly(&mut self, dir: Vec3, dt: f32) {
@@ -183,6 +201,24 @@ mod tests {
                 "{t}"
             );
             assert!(view.transform_point3(cam.eye()).length() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn look_at_from_eye_keeps_the_eye() {
+        for up in UpAxis::ALL {
+            let mut cam = OrbitCamera {
+                up,
+                ..Default::default()
+            };
+            let eye = cam.eye();
+            let point = Vec3::new(1.5, -0.7, 2.0);
+            cam.look_at_from_eye(point);
+            assert!((cam.eye() - eye).length() < 1e-4, "{up:?}");
+            assert_eq!(cam.target, point);
+            // The point is straight ahead.
+            let p = cam.view_matrix().transform_point3(point);
+            assert!(p.truncate().length() < 1e-4 && p.z < 0.0, "{up:?}: {p}");
         }
     }
 

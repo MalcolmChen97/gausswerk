@@ -4,6 +4,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
 use gw_core::{SelectionMode, SplatCloud, SplatState};
 
+use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::selection::{SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest};
@@ -40,6 +41,9 @@ pub struct FrameParams {
     /// A lattice deformation (in world space) to preview on the selected
     /// splats, before it is baked into the data.
     pub selection_lattice: Option<Lattice>,
+    /// Find the depth of what's seen at this pixel (viewport pixels, origin
+    /// top-left); read it back with [`GpuSplats::poll_pick`].
+    pub pick: Option<[f32; 2]>,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -79,6 +83,7 @@ pub struct SplatRenderer {
     key_pipeline: wgpu::ComputePipeline,
     sorter: RadixSorter,
     select: SelectPipeline,
+    pick: PickPipeline,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -100,6 +105,7 @@ pub struct GpuSplats {
     /// Mirror of `gw_core::Document::state`, four splats per word.
     state: wgpu::Buffer,
     selection: SelectionBuffers,
+    pick: PickBuffers,
     sort: SortBuffers,
     key_params: wgpu::Buffer,
     key_bind_group: wgpu::BindGroup,
@@ -414,6 +420,7 @@ impl SplatRenderer {
             key_pipeline,
             sorter: RadixSorter::new(device),
             select: SelectPipeline::new(device),
+            pick: PickPipeline::new(device),
         }
     }
 
@@ -538,6 +545,7 @@ impl SplatRenderer {
             &layers,
             capacity,
         );
+        let pick = PickBuffers::new(device, &self.pick, &centers, &covs, &state, &layers);
 
         let bind_group = make_bind_group(
             device,
@@ -592,6 +600,7 @@ impl SplatRenderer {
             state,
             layers,
             selection,
+            pick,
         }
     }
 
@@ -642,19 +651,33 @@ impl SplatRenderer {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
         splats.selection.start_readback();
+        splats.pick.start_readback();
+        let select_frame = SelectFrame {
+            view: &frame.view,
+            proj: &frame.proj,
+            viewport_px: frame.viewport_px,
+            focal,
+            mip: frame.mip_filter,
+            place,
+            lattice: &lattice,
+        };
+        let groups = dispatch_size(splats.count.div_ceil(256));
+        if let Some(cursor) = frame.pick
+            && splats.count > 0
+        {
+            splats.pick.encode(
+                queue,
+                encoder,
+                &self.pick,
+                &select_frame,
+                cursor,
+                splats.count,
+                groups,
+            );
+        }
         if let Some(request) = &frame.selection
             && splats.count > 0
         {
-            let select_frame = SelectFrame {
-                view: &frame.view,
-                proj: &frame.proj,
-                viewport_px: frame.viewport_px,
-                focal,
-                mip: frame.mip_filter,
-                place,
-                lattice: &lattice,
-            };
-            let groups = dispatch_size(splats.count.div_ceil(256));
             splats.selection.encode(
                 queue,
                 encoder,
@@ -808,6 +831,18 @@ impl GpuSplats {
     pub fn poll_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
         self.selection.poll(device)
     }
+
+    /// Once a pick ([`FrameParams::pick`]) has been read back: the view-space
+    /// depth of what's seen at that pixel, or `Some(None)` if nothing solid is
+    /// there. Call every frame.
+    pub fn poll_pick(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
+        self.pick.poll(device)
+    }
+
+    /// Whether a pick is still being read back.
+    pub fn pick_pending(&self) -> bool {
+        self.pick.busy()
+    }
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -923,6 +958,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            pick: None,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -940,6 +976,66 @@ mod tests {
         (0..splats.len())
             .filter(|&i| hits[i / 32] & (1 << (i % 32)) != 0)
             .collect()
+    }
+
+    #[test]
+    fn pick_finds_the_depth_of_what_is_seen() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // On the view axis: a faint splat at depth 3, a solid one at depth 8,
+        // another solid one behind it at 12. Off to the side: a solid one at 2.
+        let mut cloud = SplatCloud::with_capacity(4, 0);
+        for (pos, opacity) in [
+            ([0.0, 0.0, -3.0], -3.0),
+            ([0.0, 0.0, -8.0], 5.0),
+            ([0.0, 0.0, -12.0], 5.0),
+            ([2.0, 0.0, -2.0], 5.0),
+        ] {
+            cloud.positions.push(pos);
+            cloud.scales.push([-1.5; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(opacity);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(&queue, &[SplatState::default(); 4], &[0; 4], &[0..4]);
+        let pick = |splats: &mut GpuSplats, pixel: [f32; 2]| {
+            let mut frame = FrameParams {
+                view: Mat4::IDENTITY,
+                proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
+                viewport_px: [100.0, 100.0],
+                fov_y: 1.0,
+                max_sh_degree: 0,
+                mip_filter: false,
+                selection: None,
+                selection_preview: None,
+                tint_locked: true,
+                layers: vec![LayerParams::default()],
+                selection_transform: None,
+                selection_lattice: None,
+                pick: Some(pixel),
+            };
+            // Frame 1 picks and copies; frame 2 starts the readback.
+            for _ in 0..2 {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                renderer.prepare(&queue, &mut encoder, splats, &frame);
+                queue.submit([encoder.finish()]);
+                frame.pick = None;
+            }
+            loop {
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                if let Some(depth) = splats.poll_pick(&device) {
+                    break depth;
+                }
+            }
+        };
+        let depth = pick(&mut splats, [50.0, 50.0]).expect("something solid");
+        assert!((depth - 8.0).abs() < 1e-3, "{depth}");
+        // A corner of the view with nothing in it.
+        assert_eq!(pick(&mut splats, [2.0, 2.0]), None);
     }
 
     #[test]
@@ -1142,6 +1238,7 @@ mod tests {
             layers: vec![layer],
             selection_transform,
             selection_lattice,
+            pick: None,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(queue, &mut encoder, splats, &frame);
@@ -1357,6 +1454,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            pick: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());

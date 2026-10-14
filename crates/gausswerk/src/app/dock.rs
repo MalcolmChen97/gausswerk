@@ -144,6 +144,26 @@ impl GausswerkApp {
 
         let tool_active = self.active_tool.is_some() || self.editing_axes;
         viewport::navigate(ui, &response, &mut self.camera, tool_active);
+        // Double-click focuses on what's under the cursor. With a tool active,
+        // plain clicks are the tool's, so Alt is needed, as for orbiting.
+        let (double, alt, pos) = ui.input(|i| {
+            (
+                // egui reports a double-click shortly after another click as a
+                // triple click.
+                i.pointer
+                    .button_double_clicked(egui::PointerButton::Primary)
+                    || i.pointer
+                        .button_triple_clicked(egui::PointerButton::Primary),
+                i.modifiers.alt,
+                i.pointer.interact_pos(),
+            )
+        });
+        if double
+            && (alt || !tool_active)
+            && let Some(pos) = pos
+        {
+            self.request_focus(pos, ui.ctx().pixels_per_point());
+        }
 
         let selection_busy = self.pending_selection.is_some()
             && self
@@ -258,7 +278,8 @@ impl GausswerkApp {
             egui::RichText::new(
                 "Right drag: fly (WASD, Q/E, Shift/Ctrl, wheel = speed)\n\
                  Middle drag: pan · Wheel: zoom · F: frame\n\
-                 Left drag: orbit (Alt + left with a tool)",
+                 Left drag: orbit (Alt + left with a tool)\n\
+                 Double-click: focus on the point (Alt + double-click with a tool)",
             )
             .small()
             .weak(),

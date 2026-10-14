@@ -50,6 +50,11 @@ pub struct GausswerkApp {
     active_tool: Option<usize>,
     /// The selection stroke being gathered on the GPU or read back from it.
     pending_selection: Option<PendingSelection>,
+    /// Focusing on the point under the cursor: the pick to request this frame
+    /// (viewport pixels), the one being read back, and the camera turning.
+    focus_request: Option<[f32; 2]>,
+    pending_focus: Option<FocusPick>,
+    focus_anim: Option<FocusAnim>,
     /// Actions from tools and panels, applied once all tabs have been drawn.
     frame_actions: Vec<ToolAction>,
     /// What transform tools act on this frame.
@@ -83,6 +88,24 @@ pub struct GausswerkApp {
     paste_count: usize,
     status: String,
 }
+
+/// A pick for focusing, with the camera it was made from.
+struct FocusPick {
+    view: Mat4,
+    proj: Mat4,
+    /// The cursor in normalized device coordinates.
+    ndc: glam::Vec2,
+}
+
+/// The camera turning to look at a picked point.
+struct FocusAnim {
+    from: Vec3,
+    to: Vec3,
+    start: f64,
+}
+
+/// How long the camera takes to turn to a focused point, in seconds.
+const FOCUS_SECONDS: f64 = 0.25;
 
 struct PendingSelection {
     mode: SelectionMode,
@@ -145,6 +168,9 @@ impl GausswerkApp {
             dock: dock::default_layout(&panel_titles),
             active_tool: None,
             pending_selection: None,
+            focus_request: None,
+            pending_focus: None,
+            focus_anim: None,
             frame_actions: Vec::new(),
             frame_target: None,
             target_cache: None,
@@ -450,6 +476,81 @@ impl GausswerkApp {
         Some(target)
     }
 
+    /// Asks the GPU what's seen at `pos` (a point in the viewport), to turn
+    /// the camera to it once the answer is back.
+    pub(super) fn request_focus(&mut self, pos: egui::Pos2, pixels_per_point: f32) {
+        let rect = self.viewport_rect;
+        if self.pending_focus.is_some() || !rect.contains(pos) {
+            return;
+        }
+        let px = (pos - rect.min) * pixels_per_point;
+        self.focus_request = Some([px.x, px.y]);
+        let ndc = glam::Vec2::new(
+            (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+            1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+        );
+        self.pending_focus = Some(FocusPick {
+            view: self.camera.view_matrix(),
+            proj: self
+                .camera
+                .projection_matrix(rect.width() / rect.height().max(1.0)),
+            ndc,
+        });
+    }
+
+    /// Starts turning the camera once a focus pick has been read back.
+    fn receive_focus(&mut self) {
+        if self.pending_focus.is_none() {
+            return;
+        }
+        let Some(depth) = self
+            .with_gpu_splats(|splats, rs| splats.poll_pick(&rs.device))
+            .flatten()
+        else {
+            return;
+        };
+        let Some(pick) = self.pending_focus.take() else {
+            return;
+        };
+        let Some(depth) = depth else {
+            self.status = "Nothing solid under the cursor to focus on".into();
+            return;
+        };
+        // Along the ray through the cursor, to the picked view depth.
+        let inv = (pick.proj * pick.view).inverse();
+        let near = inv.project_point3(pick.ndc.extend(0.0));
+        let far = inv.project_point3(pick.ndc.extend(1.0));
+        let dir = (far - near).normalize();
+        let eye = pick.view.inverse().w_axis.truncate();
+        let forward = -pick.view.row(2).truncate();
+        let point = eye + dir * (depth / dir.dot(forward).max(1e-6));
+        self.focus_anim = Some(FocusAnim {
+            from: self.camera.target,
+            to: point,
+            start: f64::NAN,
+        });
+    }
+
+    /// Turns the camera a step towards the focused point.
+    fn animate_focus(&mut self, ctx: &egui::Context) {
+        let Some(anim) = &mut self.focus_anim else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        if anim.start.is_nan() {
+            anim.start = now;
+        }
+        let t = ((now - anim.start) / FOCUS_SECONDS).clamp(0.0, 1.0) as f32;
+        // Ease in and out.
+        let s = t * t * (3.0 - 2.0 * t);
+        self.camera.look_at_from_eye(anim.from.lerp(anim.to, s));
+        if t >= 1.0 {
+            self.focus_anim = None;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
     /// Applies a finished selection once the GPU has read its hits back.
     fn receive_selection(&mut self) {
         let Some(hits) = self
@@ -562,7 +663,7 @@ impl GausswerkApp {
             }
         }
         self.sync_gpu();
-        if self.pending_selection.is_some() {
+        if self.pending_selection.is_some() || self.pending_focus.is_some() {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
         }
@@ -589,6 +690,7 @@ impl GausswerkApp {
             layers,
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
+            pick: self.focus_request.take(),
         };
         let shape = viewport::splat_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
@@ -912,6 +1014,8 @@ impl eframe::App for GausswerkApp {
         self.loader.handle_dropped_files(&ctx, drop_mode);
         self.receive_jobs();
         self.receive_selection();
+        self.receive_focus();
+        self.animate_focus(&ctx);
         self.handle_shortcuts(&ctx);
         self.update_axes_editing(&ctx);
         self.sync_gpu();

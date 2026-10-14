@@ -137,6 +137,14 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   (commands, selection steps, transform/lattice/layer previews, active layer). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform and Layers.
+- Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
+  active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
+  pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
+  to back and takes the depth where the blend reaches half opacity (or half its total at
+  sparse spots; nothing below 25 %). The app turns the camera to that point without moving
+  the eye (`OrbitCamera::look_at_from_eye`, eased over 0.25 s); it becomes the orbit/zoom
+  target. GPU readbacks share `readback::Readback`. Note: egui reports a double-click
+  shortly after another click as a triple click, so both are accepted.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup

@@ -2,12 +2,10 @@
 //! bitset, which is read back once per stroke so the app can turn it into an
 //! undoable command.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use gw_core::SelectionShape;
 
 use crate::placement::{LatticePoints, Placement};
+use crate::readback::Readback;
 
 /// One frame's selection work, part of [`crate::FrameParams`].
 #[derive(Debug, Clone, Copy)]
@@ -66,24 +64,10 @@ impl SelectPipeline {
     }
 }
 
-/// Where the hit-set readback is.
-enum Readback {
-    Idle,
-    /// The copy into `staging` was recorded; map it once that frame is submitted.
-    Copied,
-    /// Mapping requested; the shared byte becomes `MAP_OK` or `MAP_FAILED`.
-    Mapping(Arc<AtomicU8>),
-}
-
-const MAP_PENDING: u8 = 0;
-const MAP_OK: u8 = 1;
-const MAP_FAILED: u8 = 2;
-
 /// Per-cloud selection buffers.
 pub(crate) struct SelectionBuffers {
     /// Bitset of hit splats; also read by the render shader for the live preview.
     pub hits: wgpu::Buffer,
-    staging: wgpu::Buffer,
     params: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     readback: Readback,
@@ -119,12 +103,6 @@ impl SelectionBuffers {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("selection readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("selection params"),
             size: size_of::<SelectParams>() as u64,
@@ -146,33 +124,20 @@ impl SelectionBuffers {
         });
         Self {
             hits,
-            staging,
             params,
             bind_group,
-            readback: Readback::Idle,
+            readback: Readback::new(device, "selection readback", size),
         }
     }
 
     pub fn busy(&self) -> bool {
-        !matches!(self.readback, Readback::Idle)
+        self.readback.busy()
     }
 
     /// Starts mapping the staging buffer if last frame copied into it. Must run
     /// after that frame's commands were submitted, hence one frame later.
     pub fn start_readback(&mut self) {
-        if !matches!(self.readback, Readback::Copied) {
-            return;
-        }
-        let status = Arc::new(AtomicU8::new(MAP_PENDING));
-        // The callback may run on another thread (natively), so it gets its
-        // own reference-counted handle to the status.
-        let callback_status = Arc::clone(&status);
-        self.staging
-            .map_async(wgpu::MapMode::Read, .., move |result| {
-                let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
-                callback_status.store(value, Ordering::Release);
-            });
-        self.readback = Readback::Mapping(status);
+        self.readback.start();
     }
 
     /// Records one selection dispatch (and the readback copy if `finish`).
@@ -228,35 +193,14 @@ impl SelectionBuffers {
             pass.dispatch_workgroups(groups.0, groups.1, 1);
         }
         if request.finish {
-            encoder.copy_buffer_to_buffer(&self.hits, 0, &self.staging, 0, self.hits.size());
-            self.readback = Readback::Copied;
+            self.readback.copy(encoder, &self.hits);
         }
     }
 
     /// Returns the hit bitset once a finished stroke has been read back.
     pub fn poll(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
-        let Readback::Mapping(status) = &self.readback else {
-            return None;
-        };
-        // Natively, mapping callbacks only run when the device is polled. On the
-        // web this does nothing and the browser runs them.
-        let _ = device.poll(wgpu::PollType::Poll);
-        match status.load(Ordering::Acquire) {
-            MAP_PENDING => None,
-            MAP_OK => {
-                let hits = {
-                    let view = self.staging.get_mapped_range(..).ok()?;
-                    bytemuck::cast_slice::<u8, u32>(&view).to_vec()
-                };
-                self.staging.unmap();
-                self.readback = Readback::Idle;
-                Some(hits)
-            }
-            _ => {
-                log::error!("selection readback failed");
-                self.readback = Readback::Idle;
-                None
-            }
-        }
+        let bytes = self.readback.poll(device)?;
+        // Copied: a byte vector isn't necessarily aligned for `u32`.
+        Some(bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))
     }
 }

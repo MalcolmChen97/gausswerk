@@ -1112,3 +1112,79 @@ fn local_axes_can_be_turned_by_hand() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     assert!(!harness.state().transform_settings.edit_axes);
 }
+
+/// Double-clicks at `pos` with `modifiers` held, then waits for the focus
+/// pick and the camera's turn to finish.
+fn double_click(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: Modifiers) {
+    // The harness runs one event per frame and advances 0.25 s per frame, so
+    // the clicks are further apart than egui's usual double-click window.
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    set_modifiers(harness, modifiers);
+    harness.event(Event::PointerMoved(pos));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            });
+        }
+        harness.step();
+    }
+    set_modifiers(harness, Modifiers::NONE);
+    for _ in 0..200 {
+        let app = harness.state();
+        if app.pending_focus.is_none() && app.focus_anim.is_none() && app.focus_request.is_none() {
+            return;
+        }
+        harness.step();
+    }
+    panic!("focus never finished");
+}
+
+#[test]
+fn double_click_focuses_on_the_point_under_the_cursor() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let eye = harness.state().camera.eye();
+    // A point on the grid (the z = 0 plane), off the view's center.
+    let spot = glam::Vec3::new(0.5, 0.3, 0.0);
+    let at = screen_pos(&harness, spot);
+    double_click(&mut harness, at, Modifiers::NONE);
+    let camera = &harness.state().camera;
+    assert!(
+        (camera.target - spot).length() < 0.03,
+        "target {} vs {spot}",
+        camera.target
+    );
+    assert!(
+        (camera.eye() - eye).length() < 1e-3,
+        "the eye must stay put"
+    );
+    // The point is now in the middle of the view.
+    let view = harness.state().viewport_rect;
+    assert!(screen_pos(&harness, spot).distance(view.center()) < 2.0);
+
+    // With a tool active, a plain double-click belongs to the tool...
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    let other = glam::Vec3::new(-0.6, -0.4, 0.0);
+    let at = screen_pos(&harness, other);
+    double_click(&mut harness, at, Modifiers::NONE);
+    settle(&mut harness);
+    assert!((harness.state().camera.target - spot).length() < 0.03);
+    // ...and Alt + double-click focuses.
+    double_click(&mut harness, at, Modifiers::ALT);
+    assert!((harness.state().camera.target - other).length() < 0.03);
+
+    // Nothing there: the camera stays.
+    let corner = view.left_top() + egui::vec2(3.0, 3.0);
+    double_click(&mut harness, corner, Modifiers::ALT);
+    assert!((harness.state().camera.target - other).length() < 0.03);
+    assert!(harness.state().status.contains("Nothing solid"));
+}

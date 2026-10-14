@@ -8,8 +8,10 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 pub mod camera;
+mod pick;
 mod placement;
 mod radix_sort;
+mod readback;
 mod selection;
 pub mod splat;
 
