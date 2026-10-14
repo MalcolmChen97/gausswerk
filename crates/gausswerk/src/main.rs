@@ -1,27 +1,33 @@
 mod app;
 mod loader;
+mod theme;
 mod viewport;
 
 use std::sync::Arc;
 
 use app::GausswerkApp;
-use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 
-/// eframe's wgpu setup, but asking for the adapter's full buffer size limits:
-/// the defaults (128 MiB per storage binding) cap scenes at ~5M splats.
+/// Asks for the adapter's full buffer size limits: the defaults (128 MiB per
+/// storage binding) cap scenes at ~5M splats.
+fn request_full_buffer_limits(setup: &mut WgpuSetupCreateNew) {
+    // Wrap the existing descriptor function and adjust its result.
+    let default_descriptor = Arc::clone(&setup.device_descriptor);
+    setup.device_descriptor = Arc::new(move |adapter| {
+        let mut desc = default_descriptor(adapter);
+        let available = adapter.limits();
+        desc.required_limits.max_buffer_size = available.max_buffer_size;
+        desc.required_limits.max_storage_buffer_binding_size =
+            available.max_storage_buffer_binding_size;
+        desc
+    });
+}
+
+/// eframe's wgpu setup with [`request_full_buffer_limits`].
 fn wgpu_options() -> WgpuConfiguration {
     let mut config = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
-        // Wrap eframe's default descriptor function and adjust its result.
-        let default_descriptor = Arc::clone(&setup.device_descriptor);
-        setup.device_descriptor = Arc::new(move |adapter| {
-            let mut desc = default_descriptor(adapter);
-            let available = adapter.limits();
-            desc.required_limits.max_buffer_size = available.max_buffer_size;
-            desc.required_limits.max_storage_buffer_binding_size =
-                available.max_storage_buffer_binding_size;
-            desc
-        });
+        request_full_buffer_limits(setup);
     }
     config
 }

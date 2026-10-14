@@ -1,5 +1,19 @@
 //! Core data model for Gausswerk. Deliberately free of any GPU or UI dependency.
 
+pub mod bounds;
+mod command;
+mod document;
+pub mod selection;
+pub mod sh;
+mod state;
+pub mod transform;
+
+pub use command::{Command, History};
+pub use document::{Dirty, Document};
+pub use selection::{DeleteSelected, SelectionChange, SelectionMode, SelectionShape};
+pub use state::SplatState;
+pub use transform::{SetCloudTransform, TransformSplats, Trs, transform_command};
+
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
 /// All per-splat vectors have the same length, [`SplatCloud::len`].
@@ -18,6 +32,9 @@ pub struct SplatCloud {
     /// order (channel-major: all red coefficients, then green, then blue).
     pub sh_rest: Vec<f32>,
     pub sh_rest_count: usize,
+    /// Mip-Splatting 3D smoothing filter: per-splat standard deviation to add to
+    /// each scale at render time. `None` unless the file stored it (`filter_3D`).
+    pub filter_3d: Option<Vec<f32>>,
 }
 
 impl SplatCloud {
@@ -31,6 +48,7 @@ impl SplatCloud {
             sh_dc: Vec::with_capacity(len),
             sh_rest: Vec::with_capacity(len * sh_rest_count),
             sh_rest_count,
+            filter_3d: None,
         }
     }
 

@@ -1,14 +1,237 @@
 //! The extension surface of Gausswerk. Every feature, built-in or third-party,
 //! registers itself here instead of being wired into the app directly.
 
+use glam::{Mat4, Quat, Vec3};
+use gw_core::{Command, Document, SelectionMode, SelectionShape};
+
+/// Re-exported so plugins build against exactly the egui version the app uses.
+pub use egui;
+
 pub trait Plugin {
     /// Human-readable name shown in the UI.
     fn name(&self) -> &str;
 }
 
+/// An interactive viewport tool, such as box selection or the move gizmo.
+///
+/// While a tool is active it owns the left mouse button in the viewport; the
+/// camera stays on the other buttons (right = fly, middle = pan, Alt + left = orbit).
+pub trait Tool {
+    /// Name shown in the UI and used as the undo label of its edits.
+    fn name(&self) -> &str;
+
+    /// Key that activates the tool.
+    fn shortcut(&self) -> Option<egui::Key> {
+        None
+    }
+
+    /// Whether the shared selection options (mode, "whole Gaussian") apply.
+    fn uses_selection_settings(&self) -> bool {
+        false
+    }
+
+    /// Tool-specific options, shown in the tools panel while the tool is active.
+    fn options_ui(&mut self, _ui: &mut egui::Ui) {}
+
+    /// Called every frame while the tool is active and a document is loaded.
+    fn update(&mut self, ctx: &mut ToolContext<'_>);
+
+    /// Called when another tool is chosen; drop any half-finished interaction.
+    fn deactivate(&mut self) {}
+}
+
+/// A dockable panel, such as numeric transform input.
+pub trait Panel {
+    /// Tab title.
+    fn title(&self) -> &str;
+
+    /// Draws the panel. Only called while a document is loaded.
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
+}
+
+/// Options shared by all selection tools.
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionSettings {
+    pub mode: SelectionMode,
+    /// Select every splat whose visible footprint the shape touches, rather than
+    /// only splats whose center is inside it.
+    pub whole_gaussian: bool,
+}
+
+impl Default for SelectionSettings {
+    fn default() -> Self {
+        Self {
+            mode: SelectionMode::Set,
+            whole_gaussian: true,
+        }
+    }
+}
+
+impl SelectionSettings {
+    /// The mode to use given held modifier keys: Shift adds, Ctrl subtracts,
+    /// both intersect, none uses [`SelectionSettings::mode`].
+    pub fn mode_with(&self, modifiers: egui::Modifiers) -> SelectionMode {
+        match (modifiers.shift, modifiers.command) {
+            (true, true) => SelectionMode::Intersect,
+            (true, false) => SelectionMode::Add,
+            (false, true) => SelectionMode::Subtract,
+            (false, false) => self.mode,
+        }
+    }
+}
+
+/// One step of a GPU selection, evaluated by the renderer. A stroke is a
+/// sequence of steps; the first has `begin`, the last has `finish`, and the
+/// app turns the accumulated hits into one undoable command.
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionStep {
+    pub shape: SelectionShape,
+    pub mode: SelectionMode,
+    pub whole_gaussian: bool,
+    /// Discard earlier hits of this stroke first.
+    pub begin: bool,
+    pub finish: bool,
+}
+
+/// What transform tools and panels act on.
+#[derive(Clone, Copy, Debug)]
+pub struct TransformTarget {
+    /// Pivot in world space: the selection's center, or the cloud's.
+    pub pivot: Vec3,
+    /// Orientation of the target's local axes: the cloud's rotation when
+    /// transforming the whole cloud, identity for a selection.
+    pub orientation: Quat,
+    /// Number of selected splats; 0 means the whole cloud is transformed.
+    pub selected: usize,
+}
+
+/// What a tool or panel asks the app to do.
+pub enum ToolAction {
+    Execute(Box<dyn Command>),
+    Select(SelectionStep),
+    /// Show this world-space transform applied to the target, without
+    /// changing the document yet.
+    PreviewTransform(Mat4),
+    /// Apply a world-space transform to the target as one undoable edit.
+    CommitTransform {
+        delta: Mat4,
+        name: String,
+    },
+}
+
+/// The editor as seen by tools and panels for one frame.
+pub struct EditorContext<'a> {
+    pub document: &'a Document,
+    pub selection: &'a mut SelectionSettings,
+    /// True while a finished selection is still being read back from the GPU.
+    /// Tools shouldn't start a new selection until it clears.
+    pub selection_busy: bool,
+    pub target: TransformTarget,
+    actions: &'a mut Vec<ToolAction>,
+}
+
+impl<'a> EditorContext<'a> {
+    /// Called by the app.
+    pub fn new(
+        document: &'a Document,
+        selection: &'a mut SelectionSettings,
+        selection_busy: bool,
+        target: TransformTarget,
+        actions: &'a mut Vec<ToolAction>,
+    ) -> Self {
+        Self {
+            document,
+            selection,
+            selection_busy,
+            target,
+            actions,
+        }
+    }
+
+    /// Runs an edit through the undo history.
+    pub fn execute(&mut self, command: impl Command + 'static) {
+        self.actions.push(ToolAction::Execute(Box::new(command)));
+    }
+
+    /// Queues a GPU selection step. At most one is evaluated per frame; later
+    /// calls in the same frame replace earlier ones.
+    pub fn select(&mut self, step: SelectionStep) {
+        self.actions.retain(|a| !matches!(a, ToolAction::Select(_)));
+        self.actions.push(ToolAction::Select(step));
+    }
+
+    /// Previews a world-space transform of the target for this frame.
+    pub fn preview_transform(&mut self, delta: Mat4) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::PreviewTransform(_)));
+        self.actions.push(ToolAction::PreviewTransform(delta));
+    }
+
+    /// Applies a world-space transform to the target (the selection, or the
+    /// whole cloud if nothing is selected).
+    pub fn commit_transform(&mut self, delta: Mat4, name: impl Into<String>) {
+        self.actions.push(ToolAction::CommitTransform {
+            delta,
+            name: name.into(),
+        });
+    }
+}
+
+/// Camera matrices for the viewport, e.g. for gizmos.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewInfo {
+    pub view: Mat4,
+    pub proj: Mat4,
+}
+
+/// A tool's view of the app for one frame: the editor plus the viewport.
+///
+/// It dereferences to [`EditorContext`] (via the `Deref` trait), so
+/// `ctx.document` or `ctx.select(..)` work directly on a `ToolContext`.
+pub struct ToolContext<'a> {
+    pub ui: &'a egui::Ui,
+    /// The viewport's response: hover, clicks and drags.
+    pub response: &'a egui::Response,
+    /// Painter clipped to the viewport, for overlays like a selection rectangle.
+    pub painter: &'a egui::Painter,
+    pub view: ViewInfo,
+    pub editor: EditorContext<'a>,
+}
+
+impl<'a> std::ops::Deref for ToolContext<'a> {
+    type Target = EditorContext<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.editor
+    }
+}
+
+impl std::ops::DerefMut for ToolContext<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.editor
+    }
+}
+
+impl ToolContext<'_> {
+    /// Converts a screen position to viewport pixels (origin top-left, y down),
+    /// the space [`SelectionShape`] uses.
+    pub fn to_viewport_px(&self, pos: egui::Pos2) -> [f32; 2] {
+        let ppp = self.ui.ctx().pixels_per_point();
+        let p = (pos - self.response.rect.min) * ppp;
+        [p.x, p.y]
+    }
+
+    /// Converts a length in points to viewport pixels.
+    pub fn points_to_px(&self, points: f32) -> f32 {
+        points * self.ui.ctx().pixels_per_point()
+    }
+}
+
 #[derive(Default)]
 pub struct Registry {
     plugins: Vec<Box<dyn Plugin>>,
+    tools: Vec<Box<dyn Tool>>,
+    panels: Vec<Box<dyn Panel>>,
 }
 
 impl Registry {
@@ -16,7 +239,25 @@ impl Registry {
         self.plugins.push(Box::new(plugin));
     }
 
+    pub fn register_tool(&mut self, tool: impl Tool + 'static) {
+        self.tools.push(Box::new(tool));
+    }
+
+    pub fn register_panel(&mut self, panel: impl Panel + 'static) {
+        self.panels.push(Box::new(panel));
+    }
+
     pub fn plugins(&self) -> impl Iterator<Item = &dyn Plugin> {
         self.plugins.iter().map(|p| p.as_ref())
+    }
+
+    /// The registered tools; the app keeps track of which one is active by index.
+    pub fn tools_mut(&mut self) -> &mut [Box<dyn Tool>] {
+        &mut self.tools
+    }
+
+    /// The registered panels, shown as dock tabs by index.
+    pub fn panels_mut(&mut self) -> &mut [Box<dyn Panel>] {
+        &mut self.panels
     }
 }

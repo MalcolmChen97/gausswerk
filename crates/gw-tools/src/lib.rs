@@ -1,15 +1,18 @@
 //! Built-in Gausswerk tools.
 
-use gw_plugin_api::{Plugin, Registry};
+mod selection_tools;
+mod transform_tools;
+
+use gw_plugin_api::Registry;
+
+pub use selection_tools::{BoxSelect, BrushSelect};
+pub use transform_tools::{TransformKind, TransformPanel, TransformTool};
 
 pub fn register_all(registry: &mut Registry) {
-    registry.register(Placeholder);
-}
-
-struct Placeholder;
-
-impl Plugin for Placeholder {
-    fn name(&self) -> &str {
-        "(no tools yet)"
-    }
+    registry.register_tool(BoxSelect::default());
+    registry.register_tool(BrushSelect::default());
+    registry.register_tool(TransformTool::new(TransformKind::Move));
+    registry.register_tool(TransformTool::new(TransformKind::Rotate));
+    registry.register_tool(TransformTool::new(TransformKind::Scale));
+    registry.register_panel(TransformPanel::default());
 }

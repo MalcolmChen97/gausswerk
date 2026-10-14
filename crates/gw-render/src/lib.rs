@@ -4,10 +4,13 @@
 //! and [`SplatRenderer::paint`] from inside its own paint callback.
 
 pub mod camera;
+mod placement;
 mod radix_sort;
+mod selection;
 pub mod splat;
 
-pub use camera::OrbitCamera;
+pub use camera::{OrbitCamera, UpAxis};
+pub use selection::SelectionRequest;
 pub use splat::{FrameParams, GpuSplats, SplatRenderer, UploadError};
 
 /// Re-exported so dependents use exactly the wgpu version this crate was built against.

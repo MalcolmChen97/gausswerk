@@ -251,11 +251,19 @@ pub(crate) mod tests {
     use super::*;
 
     /// A headless device, or `None` on machines without a usable GPU.
+    /// Set `GW_TEST_FALLBACK_ADAPTER=1` to test on the software fallback adapter
+    /// (WARP on Windows), which catches GPU code that only works by luck, and
+    /// `WGPU_BACKEND` (e.g. `dx12`, `vulkan`) to pick a backend.
     pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = wgpu::Instance::default();
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let options = wgpu::RequestAdapterOptions {
+            force_fallback_adapter: std::env::var_os("GW_TEST_FALLBACK_ADAPTER").is_some(),
+            ..Default::default()
+        };
+        let adapter = pollster::block_on(instance.request_adapter(&options)).ok()?;
+        let info = adapter.get_info();
+        eprintln!("test adapter: {} ({:?})", info.name, info.backend);
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
     }
 

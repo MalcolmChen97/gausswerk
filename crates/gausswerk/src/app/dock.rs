@@ -1,0 +1,314 @@
+//! The dockable tab layout and what each tab shows.
+
+use eframe::egui;
+use egui_dock::{DockState, NodeIndex, TabViewer};
+use gw_core::SelectionMode;
+use gw_plugin_api::{EditorContext, ToolContext, ViewInfo};
+
+use super::GausswerkApp;
+use crate::viewport;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Tab {
+    Viewport,
+    Tools,
+    Scene,
+    History,
+    /// A plugin panel, by title.
+    Panel(String),
+}
+
+impl Tab {
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Viewport => "Viewport",
+            Self::Tools => "Tools",
+            Self::Scene => "Scene",
+            Self::History => "History",
+            Self::Panel(title) => title,
+        }
+    }
+}
+
+/// Tools on the left, the viewport in the middle, plugin panels and the scene
+/// info on the right with the history below them.
+pub fn default_layout(panels: &[String]) -> DockState<Tab> {
+    let mut dock = DockState::new(vec![Tab::Viewport]);
+    let surface = dock.main_surface_mut();
+    let [center, _left] = surface.split_left(NodeIndex::root(), 0.17, vec![Tab::Tools]);
+    let mut right_tabs: Vec<Tab> = panels.iter().cloned().map(Tab::Panel).collect();
+    right_tabs.push(Tab::Scene);
+    let [_center, right] = surface.split_right(center, 0.7, right_tabs);
+    surface.split_below(right, 0.6, vec![Tab::History]);
+    dock
+}
+
+/// A saved layout, plus any plugin panels it doesn't know about yet.
+pub fn with_panels(mut dock: DockState<Tab>, panels: &[String]) -> DockState<Tab> {
+    if dock.find_tab(&Tab::Viewport).is_none() {
+        return default_layout(panels);
+    }
+    for title in panels {
+        let tab = Tab::Panel(title.clone());
+        if dock.find_tab(&tab).is_none() {
+            dock.push_to_first_leaf(tab);
+        }
+    }
+    dock
+}
+
+impl TabViewer for GausswerkApp {
+    type Tab = Tab;
+
+    fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn id(&mut self, tab: &mut Tab) -> egui::Id {
+        egui::Id::new(("tab", tab.title()))
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        match tab {
+            Tab::Viewport => self.viewport_tab(ui),
+            Tab::Tools => self.tools_tab(ui),
+            Tab::Scene => self.scene_tab(ui),
+            Tab::History => self.history_tab(ui),
+            Tab::Panel(title) => self.plugin_panel_tab(ui, title),
+        }
+    }
+
+    fn is_closeable(&self, tab: &Tab) -> bool {
+        *tab != Tab::Viewport
+    }
+
+    /// The viewport paints its own background.
+    fn clear_background(&self, tab: &Tab) -> bool {
+        *tab != Tab::Viewport
+    }
+
+    /// The viewport fills its tab edge to edge.
+    fn tab_style_override(
+        &self,
+        tab: &Tab,
+        global: &egui_dock::TabStyle,
+    ) -> Option<egui_dock::TabStyle> {
+        (*tab == Tab::Viewport).then(|| {
+            let mut style = global.clone();
+            style.tab_body.inner_margin = egui::Margin::ZERO;
+            style.tab_body.stroke = egui::Stroke::NONE;
+            style
+        })
+    }
+
+    fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
+        if *tab == Tab::Viewport {
+            [false, false]
+        } else {
+            [false, true]
+        }
+    }
+}
+
+impl GausswerkApp {
+    fn viewport_tab(&mut self, ui: &mut egui::Ui) {
+        let response = viewport::allocate(ui);
+        let rect = response.rect;
+        self.viewport_rect = rect;
+        ui.painter()
+            .rect_filled(rect, 0.0, egui::Color32::from_gray(20));
+        if self.render_state.is_none() || self.document.is_none() {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &self.status,
+                egui::FontId::proportional(14.0),
+                ui.visuals().weak_text_color(),
+            );
+            return;
+        }
+        // Reserve the splats' place under any tool overlays; the shape is
+        // filled in once every tab has had its say this frame.
+        let slot = ui.painter().add(egui::Shape::Noop);
+        self.viewport_slot = Some((ui.painter().clone(), slot, rect));
+
+        viewport::navigate(ui, &response, &mut self.camera, self.active_tool.is_some());
+
+        let selection_busy = self.pending_selection.is_some()
+            && self
+                .with_gpu_splats(|splats, _| splats.selection_pending())
+                .unwrap_or(false);
+        let (Some(i), Some(doc), Some(target)) =
+            (self.active_tool, &self.document, self.frame_target)
+        else {
+            return;
+        };
+        let painter = ui.painter_at(rect);
+        let view = ViewInfo {
+            view: self.camera.view_matrix(),
+            proj: self
+                .camera
+                .projection_matrix(rect.width() / rect.height().max(1.0)),
+        };
+        // Disjoint field borrows: the tool comes from `registry` while the
+        // context borrows `document`, `selection_settings` and `frame_actions`.
+        let tool = &mut self.registry.tools_mut()[i];
+        let editor = EditorContext::new(
+            doc,
+            &mut self.selection_settings,
+            selection_busy,
+            target,
+            &mut self.frame_actions,
+        );
+        let mut ctx = ToolContext {
+            ui,
+            response: &response,
+            painter: &painter,
+            view,
+            editor,
+        };
+        tool.update(&mut ctx);
+    }
+
+    fn tools_tab(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        if ui
+            .selectable_label(self.active_tool.is_none(), "Navigate (Esc)")
+            .clicked()
+        {
+            chosen = Some(None);
+        }
+        for (i, tool) in self.registry.tools_mut().iter().enumerate() {
+            let label = match tool.shortcut() {
+                Some(key) => format!("{} ({})", tool.name(), key.name()),
+                None => tool.name().to_owned(),
+            };
+            if ui
+                .selectable_label(self.active_tool == Some(i), label)
+                .clicked()
+            {
+                chosen = Some(Some(i));
+            }
+        }
+        if let Some(tool) = chosen {
+            self.set_tool(tool);
+        }
+
+        if let Some(i) = self.active_tool {
+            ui.separator();
+            if self.registry.tools_mut()[i].uses_selection_settings() {
+                ui.label("Selection mode");
+                ui.horizontal_wrapped(|ui| {
+                    for mode in SelectionMode::ALL {
+                        ui.selectable_value(&mut self.selection_settings.mode, mode, mode.label());
+                    }
+                });
+                ui.label(
+                    egui::RichText::new("Hold Shift to add, Ctrl to subtract, both to intersect.")
+                        .small()
+                        .weak(),
+                );
+                ui.checkbox(
+                    &mut self.selection_settings.whole_gaussian,
+                    "Whole Gaussian",
+                )
+                .on_hover_text(
+                    "Select every splat the shape touches, not only those whose center \
+                         is inside.",
+                );
+                ui.separator();
+            }
+            self.registry.tools_mut()[i].options_ui(ui);
+        }
+
+        ui.separator();
+        ui.label(egui::RichText::new("Camera").strong());
+        ui.label(
+            egui::RichText::new(
+                "Right drag: fly (WASD, Q/E, Shift/Ctrl, wheel = speed)\n\
+                 Middle drag: pan · Wheel: zoom · F: frame\n\
+                 Left drag: orbit (Alt + left with a tool)",
+            )
+            .small()
+            .weak(),
+        );
+    }
+
+    fn scene_tab(&mut self, ui: &mut egui::Ui) {
+        if let Some(doc) = &self.document {
+            egui::Grid::new("scene info").num_columns(2).show(ui, |ui| {
+                ui.label("File");
+                ui.label(&self.file_name);
+                ui.end_row();
+                ui.label("Splats");
+                ui.label(format!("{}", doc.splats.len()));
+                ui.end_row();
+                ui.label("Deleted");
+                ui.label(format!("{}", doc.splats.len() - doc.live_count()));
+                ui.end_row();
+                ui.label("Selected");
+                ui.label(format!("{}", self.selected_count));
+                ui.end_row();
+                ui.label("SH coefficients");
+                ui.label(format!("{} per splat", 3 + doc.splats.sh_rest_count));
+                ui.end_row();
+            });
+            ui.separator();
+        }
+        self.view_settings_ui(ui);
+    }
+
+    fn history_tab(&mut self, ui: &mut egui::Ui) {
+        let done: Vec<String> = self.history.done_names().map(str::to_owned).collect();
+        let undone: Vec<String> = self.history.undone_names().map(str::to_owned).collect();
+        let enabled = self.can_edit();
+        // Clicking an entry undoes or redoes up to and including it.
+        let mut target: Option<isize> = None;
+        ui.add_enabled_ui(enabled, |ui| {
+            if ui.selectable_label(done.is_empty(), "Original").clicked() {
+                target = Some(-(done.len() as isize));
+            }
+            for (i, name) in done.iter().enumerate() {
+                let current = i + 1 == done.len();
+                if ui.selectable_label(current, name).clicked() {
+                    target = Some(i as isize + 1 - done.len() as isize);
+                }
+            }
+            for (i, name) in undone.iter().enumerate() {
+                let text = egui::RichText::new(name).weak();
+                if ui.selectable_label(false, text).clicked() {
+                    target = Some(i as isize + 1);
+                }
+            }
+        });
+        match target {
+            Some(steps) if steps < 0 => (0..-steps).for_each(|_| self.undo()),
+            Some(steps) => (0..steps).for_each(|_| self.redo()),
+            None => {}
+        }
+    }
+
+    fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
+        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+            ui.label(egui::RichText::new("Open a file to edit.").weak());
+            return;
+        };
+        let Some(panel) = self
+            .registry
+            .panels_mut()
+            .iter_mut()
+            .find(|p| p.title() == title)
+        else {
+            ui.label(egui::RichText::new("This panel's plugin is not loaded.").weak());
+            return;
+        };
+        let mut ctx = EditorContext::new(
+            doc,
+            &mut self.selection_settings,
+            self.pending_selection.is_some(),
+            target,
+            &mut self.frame_actions,
+        );
+        panel.ui(ui, &mut ctx);
+    }
+}

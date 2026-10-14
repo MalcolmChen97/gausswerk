@@ -2,13 +2,33 @@
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
-use gw_render::{FrameParams, GpuSplats, OrbitCamera, SplatRenderer, wgpu};
+use gw_core::SelectionMode;
+use gw_render::{FrameParams, GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, wgpu};
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.
 pub struct ViewportResources {
     pub renderer: SplatRenderer,
     pub splats: Option<GpuSplats>,
+}
+
+/// User-facing render options, set from the View menu.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    /// Highest spherical-harmonic degree to render (0 = no view-dependent color).
+    pub max_sh_degree: u32,
+    /// Mip-Splatting 2D filter; see [`FrameParams::mip_filter`].
+    pub mip_filter: bool,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        Self {
+            max_sh_degree: 3,
+            mip_filter: false,
+        }
+    }
 }
 
 /// One frame's draw request. egui runs `prepare`/`paint` later, during rendering.
@@ -47,42 +67,104 @@ impl CallbackTrait for SplatCallback {
     }
 }
 
-/// Draws the viewport into the remaining space of `ui` and applies camera input.
-/// `max_sh_degree` limits view-dependent color (0 = base color only).
-pub fn show(ui: &mut egui::Ui, camera: &mut OrbitCamera, max_sh_degree: u32) {
-    let (rect, response) =
-        ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+/// Reserves the rest of `ui` for the viewport.
+pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
+    ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag())
+}
 
-    // Left drag orbits; right/middle drag or shift + left drag pans.
+/// Camera controls. Right button held: fly (mouse look, WASD to move, Q/E down/up,
+/// Shift faster, Ctrl slower, scroll changes speed). Middle drag pans and the
+/// wheel zooms. Left drag orbits and Shift + left drag pans, unless a tool is
+/// active: then the left button belongs to the tool and Alt + left drag orbits.
+pub fn navigate(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    camera: &mut OrbitCamera,
+    tool_active: bool,
+) {
+    let height = response.rect.height().max(1.0);
+    let (secondary_down, pointer_delta, modifiers, scroll, dt) = ui.input(|i| {
+        (
+            i.pointer.secondary_down(),
+            i.pointer.delta(),
+            i.modifiers,
+            i.smooth_scroll_delta.y,
+            i.stable_dt.min(0.1),
+        )
+    });
+
+    if secondary_down && response.is_pointer_button_down_on() {
+        camera.look(pointer_delta.x * 0.004, pointer_delta.y * 0.004);
+        let key = |k| ui.input(|i| i.key_down(k)) as i32 as f32;
+        use egui::Key;
+        let dir = glam::Vec3::new(
+            key(Key::D) - key(Key::A),
+            key(Key::E) - key(Key::Q),
+            key(Key::W) - key(Key::S),
+        );
+        if dir != glam::Vec3::ZERO {
+            let boost = if modifiers.shift {
+                4.0
+            } else if modifiers.command {
+                0.25
+            } else {
+                1.0
+            };
+            camera.fly(dir.normalize() * boost, dt);
+        }
+        if scroll != 0.0 {
+            camera.fly_speed = (camera.fly_speed * (scroll * 0.002).exp()).clamp(0.01, 100.0);
+        }
+        // Keep frames coming while keys are held, even without mouse movement.
+        ui.ctx().request_repaint();
+        return;
+    }
+
     let delta = response.drag_delta();
-    let height = rect.height().max(1.0);
-    let pan = response.dragged_by(egui::PointerButton::Secondary)
-        || response.dragged_by(egui::PointerButton::Middle)
-        || (response.dragged_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.shift));
+    let primary = response.dragged_by(egui::PointerButton::Primary);
+    let pan = response.dragged_by(egui::PointerButton::Middle)
+        || (primary && !tool_active && modifiers.shift);
+    let orbit = primary && !pan && (!tool_active || modifiers.alt);
     if pan {
         camera.pan(delta.x / height, delta.y / height);
-    } else if response.dragged_by(egui::PointerButton::Primary) {
+    } else if orbit {
         let speed = std::f32::consts::PI / height;
         camera.orbit(delta.x * speed, delta.y * speed);
     }
-    if response.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll != 0.0 {
-            camera.zoom((-scroll * 0.002).exp());
-        }
+    if response.hovered() && scroll != 0.0 {
+        camera.zoom((-scroll * 0.002).exp());
     }
+}
 
-    let ppp = ui.ctx().pixels_per_point();
-    let viewport_px = [rect.width() * ppp, rect.height() * ppp];
+/// Everything the splat renderer needs for one frame besides the camera.
+#[derive(Default)]
+pub struct FrameExtras {
+    pub selection: Option<SelectionRequest>,
+    pub selection_preview: Option<SelectionMode>,
+    pub model: glam::Mat4,
+    pub selection_transform: Option<glam::Mat4>,
+}
+
+/// The paint callback that renders the splats into `rect`.
+pub fn splat_shape(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    camera: &OrbitCamera,
+    settings: &ViewSettings,
+    extras: FrameExtras,
+) -> egui::Shape {
+    let ppp = ctx.pixels_per_point();
     let frame = FrameParams {
         view: camera.view_matrix(),
-        proj: camera.projection_matrix(rect.width() / height),
-        viewport_px,
+        proj: camera.projection_matrix(rect.width() / rect.height().max(1.0)),
+        viewport_px: [rect.width() * ppp, rect.height() * ppp],
         fov_y: camera.fov_y,
-        max_sh_degree,
+        max_sh_degree: settings.max_sh_degree,
+        mip_filter: settings.mip_filter,
+        selection: extras.selection,
+        selection_preview: extras.selection_preview,
+        model: extras.model,
+        selection_transform: extras.selection_transform,
     };
-    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-        rect,
-        SplatCallback { frame },
-    ));
+    egui_wgpu::Callback::new_paint_callback(rect, SplatCallback { frame }).into()
 }

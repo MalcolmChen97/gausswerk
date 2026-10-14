@@ -79,21 +79,54 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 ## Status / next milestone
 
 3DGS PLY files load (File → Open, drag and drop, or `cargo run -- file.ply`) and render
-natively with an orbit camera (left drag orbits, right/middle/shift drag pans, scroll zooms,
-F frames the scene). The pipeline: `gw_io::read_splat_ply` → `SplatCloud` →
-`gw_render::SplatRenderer::upload` (centers + opacity, precomputed 3D covariance, SH as packed
-f16) → an egui-wgpu paint callback (`gausswerk/src/viewport.rs`).
+natively and on the web. The pipeline: `gw_io::read_splat_ply` → `SplatCloud` → `Document`
+(adds per-splat `SplatState` flags and the cloud's `transform: Trs`) →
+`gw_render::SplatRenderer::upload` (centers + opacity, 3D covariance, SH as packed f16; packed in
+parallel) → an egui-wgpu paint callback.
 
-- Depth sort: `depth_keys.wgsl` writes keys, then `radix_sort.rs` (portable GPU LSD radix sort,
-  no subgroups) sorts them. It reruns only when the view direction changes.
-- View-dependent color: SH degrees up to 3 are evaluated in the vertex shader. View → SH degree
-  limits it. If the SH buffer exceeds the device's binding limit, upload drops higher degrees.
+- Rendering: GPU radix depth sort (`depth_keys.wgsl` + `radix_sort.rs`, portable, no subgroups),
+  SH up to degree 3, optional Mip-Splatting 2D filter (`filter_3D` in the PLY is applied at
+  upload). `project.wgsl` (projection + `Placement`: model matrix and a preview matrix for
+  selected splats) is prepended to `splat.wgsl`, `select.wgsl` and `depth_keys.wgsl`.
+- Camera: left drag orbits, middle pans, wheel zooms, F frames; right button held = fly mode
+  (WASD, Q/E). Up axis is a setting (`UpAxis`: ±Y, ±Z).
+- Editing: `gw_core::{Command, History}`; `History` bumps `Document::revision` (cache key for
+  derived data like the selection center). Selection: `SelectionChange` (XOR deltas),
+  `DeleteSelected`. Transforms (`gw_core::transform`): with nothing selected,
+  `SetCloudTransform` only changes `Document::transform` (instant, exact undo); with a
+  selection, `TransformSplats` bakes an affine into the data (covariance re-decomposed by
+  Jacobi eigen, SH rotated via `sh::ShRotation`, inverse applied on undo).
+  `transform_command(doc, world_delta, name)` picks the right one.
+- Plugin API: `Tool` (viewport, gets `ToolContext` = `EditorContext` + viewport, via Deref) and
+  `Panel` (dock tab, gets `EditorContext`). Tools/panels emit `ToolAction`s: commands,
+  GPU selection steps, `PreviewTransform` / `CommitTransform` (world-space deltas).
+- Built-in tools (`gw-tools`): Box Select (Q), Brush Select (B), Move/Rotate/Scale (W/E/R,
+  `transform-gizmo-egui`), and the Transform panel (numeric input: edits the cloud transform
+  directly, or a relative transform of the selection previewed live + Apply).
+- UI: `egui_dock` tabs (Viewport, Tools, Scene, History, plugin panels) in `app/dock.rs`;
+  Window menu toggles tabs, resets the layout and picks a theme (`theme.rs`: Graphite, Dark,
+  Midnight, Ember, Light). Layout, theme, view settings, up axis and fly speed persist via
+  eframe storage. Per frame, tabs only collect actions; `finish_frame` applies them and fills
+  the viewport's reserved shape slot, so overlays draw on top and previews have no lag.
+- Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"` (needed since transform-gizmo
+  pulls in ahash's runtime RNG).
+
+Testing:
 - GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
-  when no adapter exists.
+  when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
+  etc. picks a backend.
+- `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
+  simulated input; selection, fly, gizmo move/scale, themes). `GAUSSWERK_TEST_SHOTS=<dir>`
+  saves rendered frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p gausswerk --
+  --ignored --nocapture` times selection and transforms on a real scene.
+- Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
+  windows, and posted messages don't work anyway (winit sees the real cursor leave).
 - `cargo run -p gw-io --example synth_ply -- out.ply` writes a test scene with SH data.
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** test in the browser (WebGPU only; the app reports when storage buffers are missing,
-as on WebGL), chunked buffers for scenes beyond the per-binding limit, sorting performance on
-large scenes (fewer key bits, sorting only visible splats).
+**Next:** export (PLY) that bakes the cloud transform and drops deleted splats. DX12 pipeline
+creation takes ~5 s with wgpu's default FXC compiler (Vulkan is instant); switch DX12 to DXC.
+Incremental GPU updates after selection transforms (now a full re-upload, ~0.5 s at 20M).
+Chunked buffers beyond the per-binding limit. Hide/lock, sphere/lasso selection, snapping and
+local/global orientation toggle for the gizmo, browser test.

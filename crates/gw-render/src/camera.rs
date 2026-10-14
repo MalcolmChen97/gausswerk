@@ -1,10 +1,11 @@
 use glam::camera::rh::{proj, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3};
+use gw_core::bounds::robust_bounds;
 
 /// A camera that orbits around a target point.
 ///
-/// Orbiting happens in a canonical Y-up frame; `up_is_neg_y` rotates the scene
-/// into that frame first. Most 3DGS scenes come from COLMAP, whose world is Y-down.
+/// Orbiting happens in a canonical Y-up frame; [`OrbitCamera::up`] says which
+/// world axis points up and rotates the scene into that frame.
 #[derive(Debug, Clone)]
 pub struct OrbitCamera {
     /// Point orbited around, in world space.
@@ -16,7 +17,46 @@ pub struct OrbitCamera {
     pub distance: f32,
     /// Vertical field of view, in radians.
     pub fov_y: f32,
-    pub up_is_neg_y: bool,
+    /// Which world axis points up on screen.
+    pub up: UpAxis,
+    /// Fly-mode speed in orbit distances per second.
+    pub fly_speed: f32,
+}
+
+/// The world axis that points up. 3DGS scenes from COLMAP are usually −Y up;
+/// many other tools (and photogrammetry exports) use +Z.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpAxis {
+    PosY,
+    #[default]
+    NegY,
+    PosZ,
+    NegZ,
+}
+
+impl UpAxis {
+    pub const ALL: [UpAxis; 4] = [Self::PosY, Self::NegY, Self::PosZ, Self::NegZ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PosY => "+Y",
+            Self::NegY => "−Y (COLMAP)",
+            Self::PosZ => "+Z",
+            Self::NegZ => "−Z",
+        }
+    }
+
+    /// Rotation taking this axis to +Y.
+    pub fn to_y_up(self) -> Quat {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::PosY => Quat::IDENTITY,
+            Self::NegY => Quat::from_rotation_x(PI),
+            // Rotating -90° about X takes +Z to +Y.
+            Self::PosZ => Quat::from_rotation_x(-FRAC_PI_2),
+            Self::NegZ => Quat::from_rotation_x(FRAC_PI_2),
+        }
+    }
 }
 
 impl Default for OrbitCamera {
@@ -27,7 +67,8 @@ impl Default for OrbitCamera {
             pitch: 0.3,
             distance: 5.0,
             fov_y: 50f32.to_radians(),
-            up_is_neg_y: true,
+            up: UpAxis::NegY,
+            fly_speed: 1.0,
         }
     }
 }
@@ -37,11 +78,7 @@ impl OrbitCamera {
 
     /// Rotation from world space into the canonical Y-up frame.
     fn world_to_canonical(&self) -> Quat {
-        if self.up_is_neg_y {
-            Quat::from_rotation_x(std::f32::consts::PI)
-        } else {
-            Quat::IDENTITY
-        }
+        self.up.to_y_up()
     }
 
     /// Camera position relative to the target, in the canonical frame.
@@ -85,48 +122,43 @@ impl OrbitCamera {
         self.target += (-right * dx + up * dy) * scale;
     }
 
+    /// Turns the view by `dx`, `dy` radians while keeping the eye in place
+    /// (first-person look). The target moves, so orbiting afterwards circles
+    /// the point now in front of the camera.
+    pub fn look(&mut self, dx: f32, dy: f32) {
+        let eye = self.eye();
+        self.orbit(dx, dy);
+        let offset = self.eye() - self.target;
+        self.target = eye - offset;
+    }
+
+    /// Moves eye and target together by `dir` (x = right, y = up, z = forward,
+    /// in camera space) for `dt` seconds at [`OrbitCamera::fly_speed`].
+    pub fn fly(&mut self, dir: Vec3, dt: f32) {
+        let view = self.view_matrix();
+        let right = view.row(0).truncate();
+        let up = view.row(1).truncate();
+        let forward = -view.row(2).truncate();
+        let step = self.distance * self.fly_speed * dt;
+        self.target += (right * dir.x + up * dir.y + forward * dir.z) * step;
+    }
+
     /// Multiplies the distance by `factor` (< 1 zooms in).
     pub fn zoom(&mut self, factor: f32) {
         self.distance = (self.distance * factor).clamp(1e-3, 1e6);
     }
 
-    /// Aims at `points` so that the bulk of them fills the view, ignoring outliers.
-    pub fn frame_points(&mut self, points: &[[f32; 3]]) {
+    /// Aims at `points` (in local space, placed in the world by `model`) so that
+    /// the bulk of them fills the view, ignoring outliers.
+    pub fn frame_points(&mut self, points: &[[f32; 3]], model: Mat4) {
         let Some((center, radius)) = robust_bounds(points) else {
             return;
         };
-        self.target = center;
+        let (scale, _, _) = model.to_scale_rotation_translation();
+        self.target = model.transform_point3(center);
+        let radius = radius * scale.abs().max_element();
         self.distance = (radius / (self.fov_y * 0.5).tan()).max(1e-2);
     }
-}
-
-/// Center and radius of the 2nd–98th percentile box of `points` on each axis.
-/// Splat scenes often have far-away floaters that would make a plain AABB useless.
-fn robust_bounds(points: &[[f32; 3]]) -> Option<(Vec3, f32)> {
-    if points.is_empty() {
-        return None;
-    }
-    // A strided sample is plenty for percentiles and keeps this fast.
-    let step = (points.len() / 100_000).max(1);
-    let mut lo = [0.0; 3];
-    let mut hi = [0.0; 3];
-    for axis in 0..3 {
-        let mut values: Vec<f32> = points
-            .iter()
-            .step_by(step)
-            .map(|p| p[axis])
-            .filter(|v| v.is_finite())
-            .collect();
-        if values.is_empty() {
-            return None;
-        }
-        let n = values.len();
-        let (lo_i, hi_i) = (n * 2 / 100, (n * 98 / 100).min(n - 1));
-        lo[axis] = *values.select_nth_unstable_by(lo_i, f32::total_cmp).1;
-        hi[axis] = *values.select_nth_unstable_by(hi_i, f32::total_cmp).1;
-    }
-    let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
-    Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(1e-3)))
 }
 
 #[cfg(test)]
@@ -135,13 +167,13 @@ mod tests {
 
     #[test]
     fn view_matrix_maps_target_in_front_of_eye() {
-        for up_is_neg_y in [false, true] {
+        for up in UpAxis::ALL {
             let cam = OrbitCamera {
                 target: Vec3::new(1.0, 2.0, 3.0),
                 yaw: 0.7,
                 pitch: -0.4,
                 distance: 4.0,
-                up_is_neg_y,
+                up,
                 ..Default::default()
             };
             let view = cam.view_matrix();
@@ -152,5 +184,21 @@ mod tests {
             );
             assert!(view.transform_point3(cam.eye()).length() < 1e-4);
         }
+    }
+
+    #[test]
+    fn look_keeps_the_eye_and_fly_moves_forward() {
+        let mut cam = OrbitCamera::default();
+        let eye = cam.eye();
+        cam.look(0.3, -0.2);
+        assert!((cam.eye() - eye).length() < 1e-4);
+        let before = cam.eye();
+        let forward = (cam.target - before).normalize();
+        cam.fly(Vec3::Z, 0.5);
+        let moved = cam.eye() - before;
+        assert!(
+            (moved - forward * cam.distance * 0.5).length() < 1e-3,
+            "{moved}"
+        );
     }
 }

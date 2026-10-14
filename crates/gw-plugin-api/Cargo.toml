@@ -7,3 +7,5 @@ license.workspace = true
 
 [dependencies]
 gw-core.workspace = true
+glam.workspace = true
+egui = { version = "0.36.2", default-features = false }

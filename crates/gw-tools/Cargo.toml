@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 gw-core.workspace = true
 gw-plugin-api.workspace = true
+glam.workspace = true
+mint = "0.5"
+transform-gizmo-egui = "0.11.0"

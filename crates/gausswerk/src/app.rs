@@ -1,20 +1,69 @@
+mod dock;
+
 use eframe::{egui, egui_wgpu};
-use gw_core::SplatCloud;
-use gw_render::{OrbitCamera, SplatRenderer};
+use egui_dock::DockState;
+use glam::{Mat4, Quat, Vec3};
+use gw_core::{
+    Command, DeleteSelected, Document, History, SelectionChange, SelectionMode, SplatCloud,
+    transform_command,
+};
+use gw_plugin_api::{SelectionSettings, ToolAction, TransformTarget};
+use gw_render::{GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, UpAxis};
 
 use crate::loader::Loader;
-use crate::viewport::{self, ViewportResources};
+use crate::theme::Theme;
+use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
+use dock::Tab;
+
+/// Key for the UI state saved between sessions.
+const STORAGE_KEY: &str = "gausswerk_ui_v1";
+
+/// UI state saved between sessions.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Persisted {
+    dock: DockState<Tab>,
+    theme: Theme,
+    view: ViewSettings,
+    up_axis: usize,
+    fly_speed: f32,
+}
 
 pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
     loader: Loader,
-    cloud: Option<SplatCloud>,
+    document: Option<Document>,
+    history: History,
     camera: OrbitCamera,
-    /// Highest spherical-harmonic degree to render (0 = no view-dependent color).
-    max_sh_degree: u32,
+    view_settings: ViewSettings,
+    selection_settings: SelectionSettings,
+    theme: Theme,
+    dock: DockState<Tab>,
+    /// Index into `registry.tools_mut()`; `None` = plain navigation.
+    active_tool: Option<usize>,
+    /// The selection stroke being gathered on the GPU or read back from it.
+    pending_selection: Option<PendingSelection>,
+    /// Actions from tools and panels, applied once all tabs have been drawn.
+    frame_actions: Vec<ToolAction>,
+    /// What transform tools act on this frame.
+    frame_target: Option<TransformTarget>,
+    /// `frame_target`, valid for the document revision it was computed at.
+    target_cache: Option<(u64, TransformTarget)>,
+    /// Where the splats get drawn this frame: the viewport's painter, a shape
+    /// slot reserved under the tool overlays, and the viewport rectangle.
+    viewport_slot: Option<(egui::Painter, egui::layers::ShapeIdx, egui::Rect)>,
+    /// Last viewport rectangle, in points.
+    viewport_rect: egui::Rect,
+    /// Cached so the UI doesn't count millions of splats every frame.
+    selected_count: usize,
+    file_name: String,
     status: String,
+}
+
+struct PendingSelection {
+    mode: SelectionMode,
+    label: String,
 }
 
 impl GausswerkApp {
@@ -54,15 +103,56 @@ impl GausswerkApp {
             loader.load_path(&cc.egui_ctx, path.into());
         }
 
-        Self {
+        let panel_titles = panel_titles(&mut registry);
+        let mut app = Self {
             registry,
             render_state,
             loader,
-            cloud: None,
+            document: None,
+            history: History::default(),
             camera: OrbitCamera::default(),
-            max_sh_degree: 3,
+            view_settings: ViewSettings::default(),
+            selection_settings: SelectionSettings::default(),
+            theme: Theme::default(),
+            dock: dock::default_layout(&panel_titles),
+            active_tool: None,
+            pending_selection: None,
+            frame_actions: Vec::new(),
+            frame_target: None,
+            target_cache: None,
+            viewport_slot: None,
+            viewport_rect: egui::Rect::NOTHING,
+            selected_count: 0,
+            file_name: String::new(),
             status,
+        };
+        if let Some(saved) = cc
+            .storage
+            .and_then(|s| eframe::get_value::<Persisted>(s, STORAGE_KEY))
+        {
+            app.dock = dock::with_panels(saved.dock, &panel_titles);
+            app.theme = saved.theme;
+            app.view_settings = saved.view;
+            app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
+            app.camera.fly_speed = saved.fly_speed;
         }
+        app.theme.apply(&cc.egui_ctx);
+        app
+    }
+
+    /// Runs `f` on the uploaded splats, if any.
+    fn with_gpu_splats<R>(
+        &self,
+        f: impl FnOnce(&mut GpuSplats, &egui_wgpu::RenderState) -> R,
+    ) -> Option<R> {
+        let rs = self.render_state.as_ref()?;
+        let mut renderer = rs.renderer.write();
+        let splats = renderer
+            .callback_resources
+            .get_mut::<ViewportResources>()?
+            .splats
+            .as_mut()?;
+        Some(f(splats, rs))
     }
 
     fn receive_loaded_files(&mut self) {
@@ -86,20 +176,430 @@ impl GausswerkApp {
         let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() else {
             return;
         };
-        match res.renderer.upload(&rs.device, &cloud) {
+        match res.renderer.upload(&rs.device, &rs.queue, &cloud) {
             Ok(splats) => {
-                self.status = format!(
-                    "{name}: {} splats, SH degree {}",
-                    cloud.len(),
-                    splats.sh_degree()
-                );
+                self.status = format!("{} splats, SH degree {}", cloud.len(), splats.sh_degree());
+                // A stored 3D filter means the scene was trained with Mip-Splatting.
+                // Without one there's no way to tell, so keep the user's choice.
+                if cloud.filter_3d.is_some() {
+                    self.view_settings.mip_filter = true;
+                    self.status += " (Mip-Splatting 3D filter applied)";
+                }
                 res.splats = Some(splats);
-                self.camera.frame_points(&cloud.positions);
-                self.cloud = Some(cloud);
+                self.camera.frame_points(&cloud.positions, Mat4::IDENTITY);
+                let mut doc = Document::new(cloud);
+                // Already uploaded.
+                doc.dirty.splats = false;
+                self.document = Some(doc);
+                self.history.clear();
+                self.pending_selection = None;
+                self.target_cache = None;
+                self.selected_count = 0;
+                self.file_name = name;
             }
             Err(e) => self.status = format!("{name}: {e}"),
         }
     }
+
+    fn execute(&mut self, command: Box<dyn Command>) {
+        if let Some(doc) = &mut self.document {
+            self.history.execute(doc, command);
+        }
+    }
+
+    /// Edits wait for an in-flight selection, which was computed against the
+    /// current state.
+    fn can_edit(&self) -> bool {
+        self.document.is_some() && self.pending_selection.is_none()
+    }
+
+    fn undo(&mut self) {
+        if self.can_edit()
+            && let Some(doc) = &mut self.document
+        {
+            self.history.undo(doc);
+        }
+    }
+
+    fn redo(&mut self) {
+        if self.can_edit()
+            && let Some(doc) = &mut self.document
+        {
+            self.history.redo(doc);
+        }
+    }
+
+    /// Runs a command built from the document, if it produced one.
+    fn run(&mut self, build: impl FnOnce(&Document) -> Option<Box<dyn Command>>) {
+        if !self.can_edit() {
+            return;
+        }
+        if let Some(command) = self.document.as_ref().and_then(build) {
+            self.execute(command);
+        }
+    }
+
+    fn select_all(&mut self) {
+        self.run(|doc| Some(Box::new(SelectionChange::select_all(doc)?)));
+    }
+
+    fn select_none(&mut self) {
+        self.run(|doc| Some(Box::new(SelectionChange::select_none(doc)?)));
+    }
+
+    fn invert_selection(&mut self) {
+        self.run(|doc| Some(Box::new(SelectionChange::invert(doc)?)));
+    }
+
+    fn delete_selected(&mut self) {
+        self.run(|doc| Some(Box::new(DeleteSelected::new(doc)?)));
+    }
+
+    fn frame_scene(&mut self) {
+        if let Some(doc) = &self.document {
+            self.camera
+                .frame_points(&doc.splats.positions, doc.transform.matrix());
+        }
+    }
+
+    fn set_tool(&mut self, tool: Option<usize>) {
+        if tool == self.active_tool {
+            return;
+        }
+        if let Some(i) = self.active_tool {
+            self.registry.tools_mut()[i].deactivate();
+        }
+        self.active_tool = tool;
+    }
+
+    fn active_tool_name(&mut self) -> Option<String> {
+        let i = self.active_tool?;
+        Some(self.registry.tools_mut()[i].name().to_owned())
+    }
+
+    /// The selection's center (or the cloud's), recomputed only when the
+    /// document changed: both scan every splat.
+    fn transform_target(&mut self) -> Option<TransformTarget> {
+        let doc = self.document.as_ref()?;
+        if let Some((revision, target)) = self.target_cache
+            && revision == doc.revision
+        {
+            return Some(target);
+        }
+        let selected = doc.selected_count();
+        let target = match doc.selection_center() {
+            Some(pivot) => TransformTarget {
+                pivot,
+                orientation: Quat::IDENTITY,
+                selected,
+            },
+            None => {
+                let local = gw_core::bounds::robust_bounds(&doc.splats.positions)
+                    .map_or(Vec3::ZERO, |(center, _)| center);
+                TransformTarget {
+                    pivot: doc.transform.matrix().transform_point3(local),
+                    orientation: doc.transform.rotation,
+                    selected: 0,
+                }
+            }
+        };
+        self.target_cache = Some((doc.revision, target));
+        Some(target)
+    }
+
+    /// Applies a finished selection once the GPU has read its hits back.
+    fn receive_selection(&mut self) {
+        let Some(hits) = self
+            .with_gpu_splats(|splats, rs| splats.poll_selection(&rs.device))
+            .flatten()
+        else {
+            return;
+        };
+        let Some(pending) = self.pending_selection.take() else {
+            return;
+        };
+        if let Some(doc) = &self.document
+            && let Some(change) =
+                SelectionChange::from_hits(pending.label, doc, &hits, pending.mode)
+        {
+            self.execute(Box::new(change));
+        }
+    }
+
+    /// Mirrors edited document data to the GPU.
+    fn sync_gpu(&mut self) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        let dirty = std::mem::take(&mut doc.dirty);
+        if dirty.state {
+            self.selected_count = doc.selected_count();
+        }
+        if let Some(doc) = &self.document {
+            self.with_gpu_splats(|splats, rs| {
+                if dirty.splats {
+                    splats.rewrite(&rs.queue, &doc.splats);
+                }
+                if dirty.state {
+                    splats.write_state(&rs.queue, &doc.state);
+                }
+            });
+        }
+    }
+
+    /// Applies what tools and panels asked for this frame, then queues the
+    /// splat rendering into the viewport's reserved slot.
+    fn finish_frame(&mut self, ctx: &egui::Context) {
+        let tool_name = self.active_tool_name();
+        let mut request = None;
+        let mut preview = None;
+        for action in std::mem::take(&mut self.frame_actions) {
+            match action {
+                ToolAction::Execute(command) => {
+                    if self.can_edit() {
+                        self.execute(command);
+                    }
+                }
+                ToolAction::Select(step) => {
+                    if step.begin && self.pending_selection.is_none() {
+                        self.pending_selection = Some(PendingSelection {
+                            mode: step.mode,
+                            label: tool_name.clone().unwrap_or_else(|| "Select".into()),
+                        });
+                    }
+                    if self.pending_selection.is_some() {
+                        request = Some(SelectionRequest {
+                            shape: step.shape,
+                            whole_gaussian: step.whole_gaussian,
+                            begin: step.begin,
+                            finish: step.finish,
+                        });
+                    }
+                }
+                ToolAction::PreviewTransform(delta) => preview = Some(delta),
+                ToolAction::CommitTransform { delta, name } => {
+                    preview = None;
+                    if self.can_edit()
+                        && let Some(doc) = &self.document
+                        && let Some(command) = transform_command(doc, delta, name)
+                    {
+                        self.execute(command);
+                    }
+                }
+            }
+        }
+        self.sync_gpu();
+        if self.pending_selection.is_some() {
+            // Keep polling the GPU readback even if the mouse is still.
+            ctx.request_repaint();
+        }
+
+        let Some((painter, slot, rect)) = self.viewport_slot.take() else {
+            return;
+        };
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let mut extras = FrameExtras {
+            selection: request,
+            selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
+            model: doc.transform.matrix(),
+            selection_transform: None,
+        };
+        if let Some(delta) = preview {
+            if self.selected_count > 0 {
+                extras.selection_transform = Some(delta);
+            } else {
+                extras.model = delta * extras.model;
+            }
+        }
+        let shape = viewport::splat_shape(ctx, rect, &self.camera, &self.view_settings, extras);
+        painter.set(slot, shape);
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        use egui::{Key, KeyboardShortcut as S, Modifiers as M};
+        let shift_cmd = M::COMMAND | M::SHIFT;
+        // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
+        let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
+        if pressed(S::new(shift_cmd, Key::Z)) || pressed(S::new(M::COMMAND, Key::Y)) {
+            self.redo();
+        } else if pressed(S::new(M::COMMAND, Key::Z)) {
+            self.undo();
+        }
+        if pressed(S::new(shift_cmd, Key::A)) {
+            self.select_none();
+        } else if pressed(S::new(M::COMMAND, Key::A)) {
+            self.select_all();
+        }
+        if pressed(S::new(M::COMMAND, Key::I)) {
+            self.invert_selection();
+        }
+        if pressed(S::new(M::NONE, Key::Delete)) {
+            self.delete_selected();
+        }
+        if pressed(S::new(M::NONE, Key::Escape)) {
+            self.set_tool(None);
+        }
+
+        // Plain-letter shortcuts, but not while flying (WASD/QE are movement keys).
+        if ctx.input(|i| i.pointer.secondary_down() || !i.modifiers.is_none()) {
+            return;
+        }
+        let shortcuts: Vec<_> = self
+            .registry
+            .tools_mut()
+            .iter()
+            .map(|t| t.shortcut())
+            .collect();
+        for (i, key) in shortcuts.into_iter().enumerate() {
+            if let Some(key) = key
+                && pressed(S::new(M::NONE, key))
+            {
+                self.set_tool(Some(i));
+            }
+        }
+        if pressed(S::new(M::NONE, Key::F)) {
+            self.frame_scene();
+        }
+        if pressed(S::new(M::NONE, Key::M)) {
+            self.view_settings.mip_filter ^= true;
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("Open…").clicked() {
+                    ui.close();
+                    self.loader.open_dialog(ctx);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                let can_edit = self.can_edit();
+                let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
+                let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
+                let item = |ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool| {
+                    ui.add_enabled(enabled, egui::Button::new(text).shortcut_text(shortcut))
+                        .clicked()
+                };
+                if item(
+                    ui,
+                    undo.as_deref().unwrap_or("Undo"),
+                    "Ctrl+Z",
+                    can_edit && undo.is_some(),
+                ) {
+                    self.undo();
+                }
+                if item(
+                    ui,
+                    redo.as_deref().unwrap_or("Redo"),
+                    "Ctrl+Y",
+                    can_edit && redo.is_some(),
+                ) {
+                    self.redo();
+                }
+                ui.separator();
+                if item(ui, "Select All", "Ctrl+A", can_edit) {
+                    self.select_all();
+                }
+                if item(ui, "Select None", "Ctrl+Shift+A", can_edit) {
+                    self.select_none();
+                }
+                if item(ui, "Invert Selection", "Ctrl+I", can_edit) {
+                    self.invert_selection();
+                }
+                ui.separator();
+                if item(
+                    ui,
+                    "Delete Selected",
+                    "Del",
+                    can_edit && self.selected_count > 0,
+                ) {
+                    self.delete_selected();
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if ui
+                    .add(egui::Button::new("Frame scene").shortcut_text("F"))
+                    .clicked()
+                {
+                    self.frame_scene();
+                    ui.close();
+                }
+                ui.separator();
+                self.view_settings_ui(ui);
+            });
+            ui.menu_button("Window", |ui| {
+                let mut tabs = vec![Tab::Tools, Tab::Scene, Tab::History];
+                tabs.extend(panel_titles(&mut self.registry).into_iter().map(Tab::Panel));
+                for tab in tabs {
+                    let path = self.dock.find_tab(&tab);
+                    let mut open = path.is_some();
+                    if ui.checkbox(&mut open, tab.title()).changed() {
+                        match path {
+                            Some(path) => {
+                                self.dock.remove_tab(path);
+                            }
+                            None => self.dock.push_to_focused_leaf(tab),
+                        }
+                    }
+                }
+                ui.separator();
+                if ui.button("Reset layout").clicked() {
+                    self.dock = dock::default_layout(&panel_titles(&mut self.registry));
+                    ui.close();
+                }
+                ui.separator();
+                ui.menu_button("Theme", |ui| {
+                    for theme in Theme::ALL {
+                        if ui.radio(self.theme == theme, theme.label()).clicked() {
+                            self.theme = theme;
+                            theme.apply(ui.ctx());
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    /// Render and camera options, shared by the View menu and the Scene panel.
+    fn view_settings_ui(&mut self, ui: &mut egui::Ui) {
+        egui::ComboBox::from_label("Up axis")
+            .selected_text(self.camera.up.label())
+            .show_ui(ui, |ui| {
+                for axis in UpAxis::ALL {
+                    ui.selectable_value(&mut self.camera.up, axis, axis.label());
+                }
+            });
+        ui.add(egui::Slider::new(&mut self.view_settings.max_sh_degree, 0..=3).text("SH degree"))
+            .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
+        ui.checkbox(
+            &mut self.view_settings.mip_filter,
+            "Mip-Splatting filter (M)",
+        )
+        .on_hover_text(
+            "For scenes trained with Mip-Splatting or gsplat's antialiased mode. \
+                 Standard 3DGS scenes look thin and faint with it on.",
+        );
+        ui.add(
+            egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
+                .logarithmic(true)
+                .text("Fly speed"),
+        );
+    }
+}
+
+fn panel_titles(registry: &mut gw_plugin_api::Registry) -> Vec<String> {
+    registry
+        .panels_mut()
+        .iter()
+        .map(|p| p.title().to_owned())
+        .collect()
 }
 
 impl eframe::App for GausswerkApp {
@@ -107,62 +607,68 @@ impl eframe::App for GausswerkApp {
         let ctx = ui.ctx().clone();
         self.loader.handle_dropped_files(&ctx);
         self.receive_loaded_files();
+        self.receive_selection();
+        self.handle_shortcuts(&ctx);
+        self.sync_gpu();
+        self.frame_target = self.transform_target();
 
-        egui::Panel::top("menu").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open…").clicked() {
-                        ui.close();
-                        self.loader.open_dialog(&ctx);
-                    }
-                });
-                ui.menu_button("View", |ui| {
-                    if ui.button("Frame scene").clicked() {
-                        if let Some(cloud) = &self.cloud {
-                            self.camera.frame_points(&cloud.positions);
-                        }
-                        ui.close();
-                    }
-                    ui.checkbox(&mut self.camera.up_is_neg_y, "Up is −Y (COLMAP)");
-                    ui.add(
-                        egui::Slider::new(&mut self.max_sh_degree, 0..=3)
-                            .text("SH degree (view-dependent color)"),
-                    );
-                });
-            });
-        });
+        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx));
 
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if self.loader.is_busy() {
                     ui.spinner();
                     ui.label("Loading…");
+                } else if self.document.is_some() {
+                    ui.label(format!(
+                        "{}: {} — {} selected",
+                        self.file_name, self.status, self.selected_count
+                    ));
                 } else {
                     ui.label(&self.status);
                 }
+                if let Some(tool) = self.active_tool_name() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(tool);
+                    });
+                }
             });
-        });
-
-        egui::Panel::left("tools").show(ui, |ui| {
-            ui.heading("Tools");
-            for plugin in self.registry.plugins() {
-                ui.label(plugin.name());
-            }
         });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(egui::Color32::from_gray(20)))
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                if self.render_state.is_some() {
-                    if ui.input(|i| i.key_pressed(egui::Key::F))
-                        && let Some(cloud) = &self.cloud
-                    {
-                        self.camera.frame_points(&cloud.positions);
-                    }
-                    viewport::show(ui, &mut self.camera, self.max_sh_degree);
-                } else {
-                    ui.centered_and_justified(|ui| ui.label(&self.status));
-                }
+                // The dock needs `&mut self` as its tab viewer while also
+                // borrowing the dock state, which lives in `self`. Taking the
+                // state out for the duration sidesteps the double borrow.
+                let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
+                egui_dock::DockArea::new(&mut dock)
+                    .style(egui_dock::Style::from_egui(ui.style()))
+                    .show_close_buttons(true)
+                    .show_inside(ui, self);
+                self.dock = dock;
             });
+
+        self.finish_frame(&ctx);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let persisted = Persisted {
+            dock: self.dock.clone(),
+            theme: self.theme,
+            view: ViewSettings {
+                max_sh_degree: self.view_settings.max_sh_degree,
+                mip_filter: self.view_settings.mip_filter,
+            },
+            up_axis: UpAxis::ALL
+                .iter()
+                .position(|a| *a == self.camera.up)
+                .unwrap_or(1),
+            fly_speed: self.camera.fly_speed,
+        };
+        eframe::set_value(storage, STORAGE_KEY, &persisted);
     }
 }
+
+#[cfg(test)]
+mod tests;

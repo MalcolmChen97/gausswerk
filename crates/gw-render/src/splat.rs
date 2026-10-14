@@ -1,8 +1,9 @@
 use glam::{Mat3, Mat4, Quat, Vec3};
-use gw_core::SplatCloud;
-use wgpu::util::DeviceExt as _;
+use gw_core::{SelectionMode, SplatCloud, SplatState};
 
+use crate::placement::Placement;
 use crate::radix_sort::{RadixSorter, SortBuffers};
+use crate::selection::{SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest};
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -18,6 +19,19 @@ pub struct FrameParams {
     pub fov_y: f32,
     /// Highest spherical-harmonic degree to evaluate (0 = base color only).
     pub max_sh_degree: u32,
+    /// Apply the Mip-Splatting 2D filter. Use for scenes trained with Mip-Splatting
+    /// (or gsplat's antialiased mode); standard 3DGS scenes look thin with it.
+    pub mip_filter: bool,
+    /// Selection shape to evaluate this frame, if a selection tool is active.
+    pub selection: Option<SelectionRequest>,
+    /// While a selection is in progress, show its result live by combining the
+    /// current hit set with the selection in this mode.
+    pub selection_preview: Option<SelectionMode>,
+    /// The cloud's local-to-world transform (`gw_core::Document::transform`).
+    pub model: Mat4,
+    /// A world-space transform to preview on the selected splats (while a
+    /// transform gizmo is dragged), before it is baked into the data.
+    pub selection_transform: Option<Mat4>,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -31,6 +45,8 @@ struct Uniforms {
     viewport: [f32; 2],
     focal: [f32; 2],
     flags: [u32; 4],
+    selection: [u32; 4],
+    place: Placement,
 }
 
 /// Mirrors `KeyParams` in `depth_keys.wgsl`.
@@ -41,6 +57,7 @@ struct KeyParams {
     count: u32,
     groups_x: u32,
     _pad: [u32; 2],
+    place: Placement,
 }
 
 /// GPU pipeline state shared by every splat cloud.
@@ -51,6 +68,7 @@ pub struct SplatRenderer {
     srgb_target: bool,
     key_pipeline: wgpu::ComputePipeline,
     sorter: RadixSorter,
+    select: SelectPipeline,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -58,12 +76,18 @@ pub struct GpuSplats {
     count: u32,
     sh_degree: u32,
     sh_words: u32,
+    centers: wgpu::Buffer,
+    covs: wgpu::Buffer,
+    sh: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// Mirror of `gw_core::Document::state`, four splats per word.
+    state: wgpu::Buffer,
+    selection: SelectionBuffers,
     sort: SortBuffers,
     key_params: wgpu::Buffer,
     key_bind_group: wgpu::BindGroup,
-    /// View direction of the last sort; `None` forces a re-sort.
-    sorted_for: Option<Vec3>,
+    /// View direction and placement of the last sort; `None` forces a re-sort.
+    sorted_for: Option<(Vec3, Placement)>,
 }
 
 #[derive(Debug)]
@@ -110,15 +134,133 @@ fn dispatch_size(groups: u32) -> (u32, u32) {
     (x, groups.div_ceil(x))
 }
 
+/// A cloud converted to the GPU layout.
+struct Packed {
+    /// Position and opacity after the sigmoid.
+    centers: Vec<[f32; 4]>,
+    /// Covariance upper triangles.
+    covs: Vec<[f32; 6]>,
+    /// f16 SH coefficients, `words * 2` per splat.
+    sh: Vec<u16>,
+}
+
+/// Converts `cloud` to the GPU layout, in parallel where threads are available.
+fn pack(cloud: &SplatCloud, sh_degree: u32) -> Packed {
+    let n = cloud.len();
+    let halves = sh_words(sh_degree) as usize * 2;
+    let mut packed = Packed {
+        centers: vec![[0.0; 4]; n],
+        covs: vec![[0.0; 6]; n],
+        sh: vec![0; n * halves],
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+        let chunk = n.div_ceil(threads).max(4096);
+        // `thread::scope` lets the threads borrow `cloud` and the output
+        // slices, because it guarantees they finish before the scope ends.
+        std::thread::scope(|scope| {
+            let parts = packed
+                .centers
+                .chunks_mut(chunk)
+                .zip(packed.covs.chunks_mut(chunk))
+                .zip(packed.sh.chunks_mut(chunk * halves.max(1)));
+            for (k, ((centers, covs), sh)) in parts.enumerate() {
+                scope.spawn(move || pack_range(cloud, k * chunk, centers, covs, sh, sh_degree));
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    pack_range(
+        cloud,
+        0,
+        &mut packed.centers,
+        &mut packed.covs,
+        &mut packed.sh,
+        sh_degree,
+    );
+
+    packed
+}
+
+/// Packs splats `start..start + centers.len()` into the given output slices.
+fn pack_range(
+    cloud: &SplatCloud,
+    start: usize,
+    centers: &mut [[f32; 4]],
+    covs: &mut [[f32; 6]],
+    sh: &mut [u16],
+    sh_degree: u32,
+) {
+    let halves = sh_words(sh_degree) as usize * 2;
+    let rest_per_channel = cloud.sh_rest_count / 3;
+    let coeffs = ((sh_degree + 1) * (sh_degree + 1)) as usize;
+    for (j, (center, cov)) in centers.iter_mut().zip(covs.iter_mut()).enumerate() {
+        let i = start + j;
+        let [x, y, z] = cloud.positions[i];
+        let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+        let (scale, opacity_scale) = apply_filter_3d(cloud.scales[i], filter);
+        *center = [x, y, z, sigmoid(cloud.opacities[i]) * opacity_scale];
+        *cov = covariance(scale, cloud.rotations[i]);
+
+        let out = &mut sh[j * halves..][..coeffs * 3];
+        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
+        for c in 0..3 {
+            out[c] = half::f16::from_f32(0.5 + SH_C0 * cloud.sh_dc[i][c]).to_bits();
+            for k in 1..coeffs {
+                // PLY stores f_rest channel-major: all red, then green, then blue.
+                let value = rest[c * rest_per_channel + k - 1];
+                out[k * 3 + c] = half::f16::from_f32(value).to_bits();
+            }
+        }
+    }
+}
+
+fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        // A zero-length buffer can't be bound.
+        size: bytes.max(4).next_multiple_of(4),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn make_bind_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    buffers: &[&wgpu::Buffer],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = buffers
+        .iter()
+        .enumerate()
+        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+            binding: binding as u32,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries,
+    })
+}
+
 impl SplatRenderer {
     /// Whether `device` can run the splat pipeline. WebGL2 has no storage
-    /// buffers or compute shaders; the sort's scatter pass binds 5 buffers.
+    /// buffers or compute shaders; the vertex shader binds 6 storage buffers.
     pub fn is_supported(device: &wgpu::Device) -> bool {
-        device.limits().max_storage_buffers_per_shader_stage >= 5
+        device.limits().max_storage_buffers_per_shader_stage >= 6
     }
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("splat.wgsl"));
+        let source = concat!(include_str!("project.wgsl"), include_str!("splat.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("splat.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
 
         let storage = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -147,6 +289,8 @@ impl SplatRenderer {
                 storage(2),
                 storage(3),
                 storage(4),
+                storage(5),
+                storage(6),
             ],
         });
 
@@ -192,7 +336,14 @@ impl SplatRenderer {
             mapped_at_creation: false,
         });
 
-        let key_shader = device.create_shader_module(wgpu::include_wgsl!("depth_keys.wgsl"));
+        let key_source = concat!(
+            include_str!("project.wgsl"),
+            include_str!("depth_keys.wgsl")
+        );
+        let key_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("depth_keys.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(key_source.into()),
+        });
         let key_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("splat depth keys"),
             layout: None,
@@ -209,6 +360,7 @@ impl SplatRenderer {
             srgb_target: target_format.is_srgb(),
             key_pipeline,
             sorter: RadixSorter::new(device),
+            select: SelectPipeline::new(device),
         }
     }
 
@@ -219,6 +371,7 @@ impl SplatRenderer {
     pub fn upload(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         cloud: &SplatCloud,
     ) -> Result<GpuSplats, UploadError> {
         let limits = device.limits();
@@ -240,74 +393,32 @@ impl SplatRenderer {
         }
         let words = sh_words(sh_degree);
 
-        let mut centers: Vec<[f32; 4]> = Vec::with_capacity(n);
-        let mut covs: Vec<f32> = Vec::with_capacity(n * 6);
-        // Two f16 values per word, as `unpack2x16float` reads them (low half first).
-        let mut sh: Vec<u16> = vec![0; n * words as usize * 2];
-        let rest_per_channel = cloud.sh_rest_count / 3;
-        let coeffs = ((sh_degree + 1) * (sh_degree + 1)) as usize;
-        for i in 0..n {
-            let [x, y, z] = cloud.positions[i];
-            centers.push([x, y, z, sigmoid(cloud.opacities[i])]);
-            covs.extend(covariance(cloud.scales[i], cloud.rotations[i]));
-
-            let out = &mut sh[i * words as usize * 2..][..coeffs * 3];
-            let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
-            for c in 0..3 {
-                out[c] = half::f16::from_f32(0.5 + SH_C0 * cloud.sh_dc[i][c]).to_bits();
-                for k in 1..coeffs {
-                    // PLY stores f_rest channel-major: all red, then green, then blue.
-                    let value = rest[c * rest_per_channel + k - 1];
-                    out[k * 3 + c] = half::f16::from_f32(value).to_bits();
-                }
-            }
-        }
-
-        let storage = |label, contents: &[u8]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                // A zero-length buffer can't be bound.
-                contents: if contents.is_empty() {
-                    &[0; 4]
-                } else {
-                    contents
-                },
-                usage: wgpu::BufferUsages::STORAGE,
-            })
-        };
-        let centers_buffer = storage("splat centers", bytemuck::cast_slice(&centers));
-        let covs_buffer = storage("splat covariances", bytemuck::cast_slice(&covs));
-        let sh_buffer = storage("splat SH", bytemuck::cast_slice(&sh));
+        let n64 = n as u64;
+        let centers = storage_buffer(device, "splat centers", n64 * 16);
+        let covs = storage_buffer(device, "splat covariances", n64 * COV_BYTES);
+        let sh = storage_buffer(device, "splat SH", n64 * u64::from(words) * 4);
         let sort = self
             .sorter
             .create_buffers(device, n as u32, wgpu::BufferUsages::empty());
+        // All zero (nothing selected); the app uploads the document's state.
+        let state = storage_buffer(device, "splat state", n64);
+        let selection =
+            SelectionBuffers::new(device, &self.select, &centers, &covs, &state, n as u32);
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat bind group"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: centers_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: covs_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: sort.values.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: sh_buffer.as_entire_binding(),
-                },
+        let bind_group = make_bind_group(
+            device,
+            "splat bind group",
+            &self.bind_group_layout,
+            &[
+                &self.uniforms,
+                &centers,
+                &covs,
+                &sort.values,
+                &sh,
+                &state,
+                &selection.hits,
             ],
-        });
+        );
 
         let key_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat key params"),
@@ -315,42 +426,33 @@ impl SplatRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let key_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat depth keys"),
-            layout: &self.key_pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: key_params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: centers_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: sort.keys.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: sort.values.as_entire_binding(),
-                },
-            ],
-        });
+        let key_bind_group = make_bind_group(
+            device,
+            "splat depth keys",
+            &self.key_pipeline.get_bind_group_layout(0),
+            &[&key_params, &centers, &sort.keys, &sort.values, &state],
+        );
 
-        Ok(GpuSplats {
+        let mut splats = GpuSplats {
             count: n as u32,
             sh_degree,
             sh_words: words,
+            centers,
+            covs,
+            sh,
             bind_group,
             sort,
             key_params,
             key_bind_group,
             sorted_for: None,
-        })
+            state,
+            selection,
+        };
+        splats.rewrite(queue, cloud);
+        Ok(splats)
     }
 
-    /// Updates uniforms and, if the view direction changed, records a GPU
+    /// Updates uniforms and, if the view or placement changed, records a GPU
     /// depth sort into `encoder`. Call once per frame before [`SplatRenderer::paint`].
     pub fn prepare(
         &self,
@@ -361,6 +463,7 @@ impl SplatRenderer {
     ) {
         let focal = frame.viewport_px[1] * 0.5 / (frame.fov_y * 0.5).tan();
         let eye = frame.view.inverse().w_axis;
+        let place = Placement::new(frame.model, frame.selection_transform);
         let uniforms = Uniforms {
             view: frame.view.to_cols_array_2d(),
             proj: frame.proj.to_cols_array_2d(),
@@ -371,19 +474,46 @@ impl SplatRenderer {
                 self.srgb_target as u32,
                 frame.max_sh_degree.min(splats.sh_degree),
                 splats.sh_words,
-                0,
+                frame.mip_filter as u32,
             ],
+            // 0 = no preview, else 1 + the mode (`as u32` gives the variant index).
+            selection: [frame.selection_preview.map_or(0, |m| m as u32 + 1), 0, 0, 0],
+            place,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+
+        splats.selection.start_readback();
+        if let Some(request) = &frame.selection
+            && splats.count > 0
+        {
+            let select_frame = SelectFrame {
+                view: &frame.view,
+                proj: &frame.proj,
+                viewport_px: frame.viewport_px,
+                focal,
+                mip: frame.mip_filter,
+                place,
+            };
+            let groups = dispatch_size(splats.count.div_ceil(256));
+            splats.selection.encode(
+                queue,
+                encoder,
+                &self.select,
+                &select_frame,
+                request,
+                splats.count,
+                groups,
+            );
+        }
 
         // The camera looks down -Z, so world-space forward is minus the third
         // row of the view rotation. Only the direction matters for the order:
         // moving the camera shifts every depth by the same amount.
         let forward = -frame.view.row(2).truncate();
-        if splats.count == 0 || splats.sorted_for == Some(forward) {
+        if splats.count == 0 || splats.sorted_for == Some((forward, place)) {
             return;
         }
-        splats.sorted_for = Some(forward);
+        splats.sorted_for = Some((forward, place));
 
         let (groups_x, groups_y) = dispatch_size(splats.count.div_ceil(256));
         let params = KeyParams {
@@ -391,6 +521,7 @@ impl SplatRenderer {
             count: splats.count,
             groups_x,
             _pad: [0; 2],
+            place,
         };
         queue.write_buffer(&splats.key_params, 0, bytemuck::bytes_of(&params));
         {
@@ -432,18 +563,79 @@ impl GpuSplats {
     pub fn sh_degree(&self) -> u32 {
         self.sh_degree
     }
+
+    /// Re-uploads the splat data after edits. `cloud` must have as many splats
+    /// as when it was uploaded.
+    pub fn rewrite(&mut self, queue: &wgpu::Queue, cloud: &SplatCloud) {
+        assert_eq!(cloud.len(), self.len(), "splat count changed");
+        let packed = pack(cloud, self.sh_degree);
+        queue.write_buffer(&self.centers, 0, bytemuck::cast_slice(&packed.centers));
+        queue.write_buffer(&self.covs, 0, bytemuck::cast_slice(&packed.covs));
+        // Pad to a multiple of 4 bytes (an odd number of f16 values).
+        let mut sh = packed.sh;
+        if sh.len() % 2 == 1 {
+            sh.push(0);
+        }
+        queue.write_buffer(&self.sh, 0, bytemuck::cast_slice(&sh));
+        self.sorted_for = None;
+    }
+
+    /// Mirrors the document's per-splat state (selection, deletion, ...) to the GPU.
+    pub fn write_state(&mut self, queue: &wgpu::Queue, state: &[SplatState]) {
+        let bytes: &[u8] = bytemuck::cast_slice(state);
+        // Buffer writes must be a multiple of 4 bytes; pad the last word.
+        let aligned = bytes.len() & !3;
+        if aligned > 0 {
+            queue.write_buffer(&self.state, 0, &bytes[..aligned]);
+        }
+        if aligned < bytes.len() {
+            let mut tail = [0u8; 4];
+            tail[..bytes.len() - aligned].copy_from_slice(&bytes[aligned..]);
+            queue.write_buffer(&self.state, aligned as u64, &tail);
+        }
+        // Selected splats may sort differently while a transform is previewed.
+        self.sorted_for = None;
+    }
+
+    /// Whether a finished selection is still being read back from the GPU.
+    /// Don't start another selection until it is done.
+    pub fn selection_pending(&self) -> bool {
+        self.selection.busy()
+    }
+
+    /// The hit bitset of the last finished selection, once it has been read
+    /// back (usually a frame or two after it finished). Call every frame.
+    pub fn poll_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
+        self.selection.poll(device)
+    }
 }
 
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// 3D covariance `R S Sᵀ Rᵀ` as its upper triangle: xx, xy, xz, yy, yz, zz.
-fn covariance(log_scale: [f32; 3], rot_wxyz: [f32; 4]) -> [f32; 6] {
+/// Linear scales and opacity factor after the Mip-Splatting 3D smoothing filter,
+/// which widens each axis by `filter` (a standard deviation) and dims the splat
+/// so its integral is unchanged. `filter = 0` returns the scales unchanged.
+fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
+    let s = Vec3::from(log_scale).exp();
+    if filter <= 0.0 {
+        return (s, 1.0);
+    }
+    let s2 = s * s;
+    let filtered = s2 + Vec3::splat(filter * filter);
+    (
+        filtered.sqrt(),
+        (s2.element_product() / filtered.element_product()).sqrt(),
+    )
+}
+
+/// 3D covariance `R S Sᵀ Rᵀ` (with `s` the linear scales) as its upper
+/// triangle: xx, xy, xz, yy, yz, zz.
+fn covariance(s: Vec3, rot_wxyz: [f32; 4]) -> [f32; 6] {
     let [w, x, y, z] = rot_wxyz;
     let q = Quat::from_xyzw(x, y, z, w).normalize();
     let q = if q.is_finite() { q } else { Quat::IDENTITY };
-    let s = Vec3::from(log_scale).exp();
     // Scaling the rotation's columns gives M = R S, so M Mᵀ = R S Sᵀ Rᵀ.
     let r = Mat3::from_quat(q);
     let m = Mat3::from_cols(r.x_axis * s.x, r.y_axis * s.y, r.z_axis * s.z);
@@ -460,7 +652,7 @@ mod tests {
 
     #[test]
     fn covariance_of_axis_aligned_splat() {
-        let c = covariance([0.0, 2f32.ln(), 3f32.ln()], [1.0, 0.0, 0.0, 0.0]);
+        let c = covariance(Vec3::new(1.0, 2.0, 3.0), [1.0, 0.0, 0.0, 0.0]);
         let expected = [1.0, 0.0, 0.0, 4.0, 0.0, 9.0];
         for (a, b) in c.iter().zip(expected) {
             assert!((a - b).abs() < 1e-5, "{c:?}");
@@ -471,11 +663,20 @@ mod tests {
     fn covariance_of_rotated_splat() {
         // 90° about Z swaps the x and y extents.
         let h = std::f32::consts::FRAC_1_SQRT_2;
-        let c = covariance([2f32.ln(), 0.0, 0.0], [h, 0.0, 0.0, h]);
+        let c = covariance(Vec3::new(2.0, 1.0, 1.0), [h, 0.0, 0.0, h]);
         assert!(
             (c[0] - 1.0).abs() < 1e-5 && (c[3] - 4.0).abs() < 1e-5,
             "{c:?}"
         );
+    }
+
+    #[test]
+    fn filter_3d_widens_and_preserves_integral() {
+        let (s, k) = apply_filter_3d([0.0, 0.0, 2f32.ln()], 1.0);
+        assert!((s - Vec3::new(2f32.sqrt(), 2f32.sqrt(), 5f32.sqrt())).length() < 1e-5);
+        // Opacity times the Gaussian volume (product of scales) is unchanged.
+        assert!((k * s.element_product() - 2.0).abs() < 1e-5);
+        assert_eq!(apply_filter_3d([0.0; 3], 0.0), (Vec3::ONE, 1.0));
     }
 
     #[test]
@@ -485,6 +686,247 @@ mod tests {
         assert_eq!(sh_degree_of(45), 3);
         assert_eq!(sh_words(0), 2);
         assert_eq!(sh_words(3), 24);
+    }
+
+    /// Runs one finished selection on the GPU and returns the hit indices.
+    fn select(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SplatRenderer,
+        splats: &mut GpuSplats,
+        shape: gw_core::SelectionShape,
+        whole_gaussian: bool,
+    ) -> Vec<usize> {
+        // Camera at the origin looking down -Z; 90° FOV on a 100 px viewport
+        // puts the point (x, y, -10) at pixel (50 + 5x, 50 - 5y).
+        let mut frame = FrameParams {
+            view: Mat4::IDENTITY,
+            proj: glam::camera::rh::proj::directx::perspective(
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+                0.1,
+                100.0,
+            ),
+            viewport_px: [100.0, 100.0],
+            fov_y: std::f32::consts::FRAC_PI_2,
+            max_sh_degree: 0,
+            mip_filter: false,
+            selection: Some(SelectionRequest {
+                shape,
+                whole_gaussian,
+                begin: true,
+                finish: true,
+            }),
+            selection_preview: None,
+            model: Mat4::IDENTITY,
+            selection_transform: None,
+        };
+        // Frame 1 selects and copies; frame 2 starts the readback.
+        for _ in 0..2 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.prepare(queue, &mut encoder, splats, &frame);
+            queue.submit([encoder.finish()]);
+            frame.selection = None;
+        }
+        let hits = loop {
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if let Some(hits) = splats.poll_selection(device) {
+                break hits;
+            }
+        };
+        (0..splats.len())
+            .filter(|&i| hits[i / 32] & (1 << (i % 32)) != 0)
+            .collect()
+    }
+
+    #[test]
+    fn gpu_selection_center_vs_whole_gaussian() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // 0: tiny splat at pixel (50, 50). 1: tiny at (65, 50).
+        // 2: big splat at (65, 50), about 5 px sigma, visible out to ~14 px.
+        // 3: tiny at (50, 50) but locked, so never selectable.
+        let mut cloud = SplatCloud::with_capacity(4, 0);
+        for (x, log_scale) in [(0.0, -5.0), (3.0, -5.0), (3.0, 0.0), (0.0, -5.0)] {
+            cloud.positions.push([x, 0.0, -10.0]);
+            cloud.scales.push([log_scale; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(5.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut state = vec![SplatState::default(); 4];
+        state[3].set(SplatState::LOCKED, true);
+        splats.write_state(&queue, &state);
+
+        let rect = gw_core::SelectionShape::Rect {
+            min: [40.0, 40.0],
+            max: [55.0, 60.0],
+        };
+        let mut run = |shape, whole| select(&device, &queue, &renderer, &mut splats, shape, whole);
+        assert_eq!(run(rect, false), [0]);
+        // The big splat reaches into the rect; the tiny one at the same spot doesn't.
+        assert_eq!(run(rect, true), [0, 2]);
+
+        let line = gw_core::SelectionShape::Capsule {
+            a: [65.0, 30.0],
+            b: [65.0, 70.0],
+            radius: 1.0,
+        };
+        assert_eq!(run(line, false), [1, 2]);
+        let near = gw_core::SelectionShape::Capsule {
+            a: [75.0, 50.0],
+            b: [75.0, 50.0],
+            radius: 2.0,
+        };
+        assert_eq!(run(near, false), Vec::<usize>::new());
+        assert_eq!(run(near, true), [2]);
+    }
+
+    /// Draws one big splat at the center of a 64 px target and returns the
+    /// center pixel, with the splat selected or not.
+    fn render_center_pixel(selected: bool) -> Option<[u8; 4]> {
+        render_center_pixel_placed(selected, Mat4::IDENTITY, None)
+    }
+
+    fn render_center_pixel_placed(
+        selected: bool,
+        model: Mat4,
+        selection_transform: Option<Mat4>,
+    ) -> Option<[u8; 4]> {
+        let (device, queue) = device()?;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([0.0, 0.0, -10.0]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(10.0);
+        // Mid gray.
+        cloud.sh_dc.push([0.0; 3]);
+        let renderer = SplatRenderer::new(&device, format);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut state = SplatState::default();
+        state.set(SplatState::SELECTED, selected);
+        splats.write_state(&queue, &[state]);
+
+        let size = 64;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let frame = FrameParams {
+            view: Mat4::IDENTITY,
+            proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
+            viewport_px: [size as f32; 2],
+            fov_y: 1.0,
+            max_sh_degree: 0,
+            mip_filter: false,
+            selection: None,
+            selection_preview: None,
+            model,
+            selection_transform,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.prepare(&queue, &mut encoder, &mut splats, &frame);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            renderer.paint(&mut pass, &splats);
+        }
+        // Rows of a texture copy must be 256-byte aligned: 64 px * 4 bytes = 256.
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size * size * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: None,
+                },
+            },
+            target.size(),
+        );
+        queue.submit([encoder.finish()]);
+        readback.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = readback.get_mapped_range(..).unwrap();
+        let i = ((size / 2 * size + size / 2) * 4) as usize;
+        Some(pixels[i..i + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn model_matrix_and_selection_preview_move_splats() {
+        let away = Mat4::from_translation(Vec3::new(50.0, 0.0, 0.0));
+        let (Some(moved), Some(previewed_back), Some(unselected)) = (
+            render_center_pixel_placed(false, away, None),
+            // The preview transform only applies to selected splats.
+            render_center_pixel_placed(true, away, Some(away.inverse())),
+            render_center_pixel_placed(false, away, Some(away.inverse())),
+        ) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        assert_eq!(
+            moved[..3],
+            [0, 0, 0],
+            "model matrix should move the splat away"
+        );
+        assert!(
+            previewed_back[0] > 100,
+            "preview should bring the selected splat back"
+        );
+        assert_eq!(
+            unselected[..3],
+            [0, 0, 0],
+            "preview must not move unselected splats"
+        );
+    }
+
+    #[test]
+    fn draws_splats_and_tints_selected_ones() {
+        let (Some(plain), Some(selected)) = (render_center_pixel(false), render_center_pixel(true))
+        else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // An opaque gray splat covers the center.
+        assert!(
+            plain[0] > 100 && plain[0] == plain[1] && plain[1] == plain[2],
+            "{plain:?}"
+        );
+        // Selected splats are tinted towards yellow: more red than blue.
+        assert!(selected[0] > selected[2] + 50, "{selected:?}");
     }
 
     /// Uploads splats along a line and checks the GPU order is back to front.
@@ -506,7 +948,7 @@ mod tests {
             cloud.sh_dc.push([0.0; 3]);
         }
         let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let mut splats = renderer.upload(&device, &cloud).unwrap();
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
 
         // Camera at the origin looking down +Z (glam's look_to wants a direction).
         let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
@@ -516,6 +958,11 @@ mod tests {
             viewport_px: [100.0, 100.0],
             fov_y: 1.0,
             max_sh_degree: 0,
+            selection: None,
+            selection_preview: None,
+            model: Mat4::IDENTITY,
+            selection_transform: None,
+            mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(&queue, &mut encoder, &mut splats, &frame);

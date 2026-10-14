@@ -1,0 +1,487 @@
+//! End-to-end UI tests: the real app, rendered headlessly with wgpu, driven by
+//! simulated mouse and keyboard input through `egui_kittest`.
+//!
+//! Set `GAUSSWERK_TEST_SHOTS=<dir>` to save the rendered frames as PNGs.
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
+
+use super::*;
+use gw_render::wgpu;
+
+/// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
+fn grid_cloud() -> SplatCloud {
+    let n = 100;
+    let mut cloud = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let x = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            let y = j as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            cloud.positions.push([x, y, 0.0]);
+            cloud.scales.push([0.006f32.ln(); 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(3.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+    }
+    cloud
+}
+
+/// kittest prefers software rasterizers for reproducible snapshots, but those
+/// take tens of seconds per frame to JIT our shaders. Prefer real GPUs (and
+/// Vulkan, whose shader compilation is fast); fall back to software.
+fn hardware_first_setup() -> eframe::egui_wgpu::WgpuSetup {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup
+        .instance_descriptor
+        .backends
+        .remove(wgpu::Backends::BROWSER_WEBGPU);
+    setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
+        let rank = |a: &&wgpu::Adapter| {
+            let info = a.get_info();
+            let device = match info.device_type {
+                wgpu::DeviceType::DiscreteGpu => 0,
+                wgpu::DeviceType::IntegratedGpu => 1,
+                wgpu::DeviceType::Cpu => 3,
+                _ => 2,
+            };
+            (device, info.backend != wgpu::Backend::Vulkan)
+        };
+        adapters
+            .iter()
+            .min_by_key(rank)
+            .cloned()
+            .ok_or_else(|| "no adapter".to_owned())
+    }));
+    // Same limits as the real app, so large scenes fit.
+    crate::request_full_buffer_limits(&mut setup);
+    WgpuSetup::CreateNew(setup)
+}
+
+/// Builds the app with a GPU, or returns `None` on machines without one.
+fn harness() -> Option<Harness<'static, GausswerkApp>> {
+    harness_with(grid_cloud())
+}
+
+fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
+    // Probe for an adapter first: building the harness would panic without one.
+    let instance = wgpu::Instance::default();
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+
+    let mut harness = Harness::builder()
+        .with_size([900.0, 600.0])
+        .wgpu_setup(hardware_first_setup())
+        .build_eframe(|cc| GausswerkApp::new(cc));
+    harness.set_render_every_step(true);
+    harness.state_mut().set_cloud("test".into(), cloud);
+    // Look at the grid face-on.
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = 0.0;
+    camera.yaw = std::f32::consts::PI;
+    harness.step();
+    Some(harness)
+}
+
+fn shot(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
+    if let Ok(dir) = std::env::var("GAUSSWERK_TEST_SHOTS") {
+        let image = harness.render().expect("render");
+        image
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .expect("save screenshot");
+    }
+}
+
+/// Steps until the selection has been read back and applied.
+fn settle(harness: &mut Harness<'_, GausswerkApp>) {
+    for _ in 0..30 {
+        harness.step();
+        if harness.state().pending_selection.is_none() {
+            return;
+        }
+    }
+    panic!("selection never finished");
+}
+
+fn set_modifiers(harness: &mut Harness<'_, GausswerkApp>, modifiers: Modifiers) {
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.step();
+}
+
+/// Left-drags from `a` to `b` over several frames.
+fn drag(harness: &mut Harness<'_, GausswerkApp>, a: Pos2, b: Pos2) {
+    let modifiers = harness.ctx.input(|i| i.modifiers);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.event(Event::PointerMoved(a));
+    harness.step();
+    harness.event(press(a, true));
+    harness.step();
+    for k in 1..=8 {
+        harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 8.0)));
+        harness.step();
+    }
+    harness.event(press(b, false));
+    harness.step();
+    settle(harness);
+}
+
+fn key(harness: &mut Harness<'_, GausswerkApp>, key: Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        harness.event(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+    harness.step();
+}
+
+fn selected(harness: &Harness<'_, GausswerkApp>) -> usize {
+    harness.state().selected_count
+}
+
+#[test]
+fn box_and_brush_selection_with_modes_and_undo() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let view = harness.state().viewport_rect;
+    assert!(view.width() > 100.0, "viewport not laid out: {view:?}");
+    shot(&mut harness, "0_loaded");
+
+    // Box-select the left half of the viewport. The grid is framed in the
+    // middle, so this takes roughly the half with x < 0.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let mid_x = view.center().x;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(mid_x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    assert!((4500..=5600).contains(&half), "left half selected {half}");
+    shot(&mut harness, "1_box_left_half");
+
+    // Shift adds the top half: three quarters.
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.right() - 5.0, view.center().y),
+    );
+    set_modifiers(&mut harness, Modifiers::NONE);
+    let three_quarters = selected(&harness);
+    assert!(
+        (7000..=8000).contains(&three_quarters),
+        "after adding top half {three_quarters}"
+    );
+    shot(&mut harness, "2_box_add_top");
+
+    // Undo and redo step through the history.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), half);
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), three_quarters);
+
+    // Ctrl + brush stroke across the middle subtracts a horizontal band.
+    harness.get_by_label("Brush Select (B)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    let y = view.center().y - 40.0;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, y),
+        pos2(view.right() - 5.0, y),
+    );
+    set_modifiers(&mut harness, Modifiers::NONE);
+    let after_brush = selected(&harness);
+    assert!(
+        after_brush < three_quarters - 500,
+        "brush subtract {three_quarters} -> {after_brush}"
+    );
+    shot(&mut harness, "3_brush_subtract");
+
+    // Intersect mode from the panel: keep only the selection inside a box.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.get_by_label("Intersect").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    let c = view.center();
+    drag(
+        &mut harness,
+        c - egui::vec2(60.0, 60.0),
+        c + egui::vec2(60.0, 60.0),
+    );
+    let intersected = selected(&harness);
+    assert!(
+        intersected > 0 && intersected < after_brush / 4,
+        "intersect {after_brush} -> {intersected}"
+    );
+    shot(&mut harness, "4_box_intersect");
+
+    // Delete removes the selection; undo restores it.
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(doc.live_count(), 10_000 - intersected);
+    assert_eq!(selected(&harness), 0);
+    shot(&mut harness, "5_deleted");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), intersected);
+}
+
+#[test]
+fn right_drag_flies_with_wasd() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let center = harness.state().viewport_rect.center();
+    let start_eye = harness.state().camera.eye();
+    let forward = (harness.state().camera.target - start_eye).normalize();
+
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let w_key = |pressed| Event::Key {
+        key: Key::W,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    harness.event(w_key(true));
+    for _ in 0..10 {
+        harness.step();
+    }
+    harness.event(w_key(false));
+    harness.event(right_button(false));
+    harness.step();
+
+    let moved = harness.state().camera.eye() - start_eye;
+    assert!(moved.length() > 0.1, "camera didn't move: {moved}");
+    // Straight ahead, without turning: the mouse didn't move.
+    assert!(
+        moved.normalize().dot(forward) > 0.99,
+        "moved {moved}, forward {forward}"
+    );
+}
+
+/// Selection timing on a real scene:
+/// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn large_scene_selection_timing() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
+        eprintln!("GAUSSWERK_TEST_PLY not set");
+        return;
+    };
+    let t = std::time::Instant::now();
+    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let n = cloud.len();
+    eprintln!("loaded {n} splats in {:?}", t.elapsed());
+    let Some(mut harness) = harness_with(cloud) else {
+        return;
+    };
+    eprintln!("status: {}", harness.state().status);
+    let view = harness.state().viewport_rect;
+
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let t = std::time::Instant::now();
+    drag(
+        &mut harness,
+        view.min + egui::vec2(2.0, 2.0),
+        view.max - egui::vec2(2.0, 2.0),
+    );
+    eprintln!(
+        "box select of the whole view: {} selected, {:?} for 10 frames + readback",
+        selected(&harness),
+        t.elapsed()
+    );
+    let t = std::time::Instant::now();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    eprintln!("undo: {:?}", t.elapsed());
+
+    harness.get_by_label("Brush Select (B)").click();
+    harness.step();
+    let t = std::time::Instant::now();
+    let y = view.center().y;
+    drag(
+        &mut harness,
+        pos2(view.left() + 50.0, y),
+        pos2(view.right() - 50.0, y),
+    );
+    eprintln!(
+        "brush stroke: {} selected, {:?}",
+        selected(&harness),
+        t.elapsed()
+    );
+    assert!(selected(&harness) > 0);
+
+    // Move the selection: committing bakes it into the data and re-uploads.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    let t = std::time::Instant::now();
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-90.0, 0.0),
+    );
+    eprintln!("move selection (drag + commit): {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    eprintln!("undo move: {:?}", t.elapsed());
+}
+
+/// Where a world-space point appears on screen.
+fn screen_pos(harness: &Harness<'_, GausswerkApp>, world: glam::Vec3) -> Pos2 {
+    let app = harness.state();
+    let rect = app.viewport_rect;
+    let proj = app.camera.projection_matrix(rect.width() / rect.height());
+    let ndc = (proj * app.camera.view_matrix()).project_point3(world);
+    pos2(
+        rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+        rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
+    )
+}
+
+fn pivot(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
+    harness.state().frame_target.expect("document loaded").pivot
+}
+
+#[test]
+fn gizmo_moves_whole_cloud_or_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Move tool; nothing selected, so the whole cloud moves.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    // Grab the X arrow (it points left on screen from this side) and pull it
+    // further along. The center would hit the Z axis, which faces the camera.
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
+    );
+    shot(&mut harness, "6_moved_cloud");
+    let doc = harness.state().document.as_ref().unwrap();
+    let moved = doc.transform.translation;
+    assert!(
+        moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
+        "expected a move along +X: {moved}"
+    );
+    assert_eq!(
+        doc.splats.positions[0],
+        [-1.0, -1.0, 0.0],
+        "data must not change"
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(doc.transform, gw_core::Trs::IDENTITY);
+
+    // Select the left half, then move only that.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let selected = selected(&harness);
+    assert!(selected > 4000, "selected {selected}");
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    shot(&mut harness, "7_moved_selection");
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(
+        doc.transform,
+        gw_core::Trs::IDENTITY,
+        "only the selection moves"
+    );
+    let (moved, kept): (Vec<usize>, Vec<usize>) =
+        (0..doc.splats.len()).partition(|&i| doc.state[i].is_selected());
+    let original = grid_cloud();
+    // Selected splats moved along +X only.
+    for &i in &moved {
+        let [x, y, z] = doc.splats.positions[i];
+        let [x0, y0, z0] = original.positions[i];
+        assert!(x > x0 + 0.05 && y == y0 && z == z0, "splat {i} moved oddly");
+    }
+    assert!(
+        kept.iter()
+            .all(|&i| doc.splats.positions[i] == original.positions[i])
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let doc = harness.state().document.as_ref().unwrap();
+    for (a, b) in doc.splats.positions.iter().zip(&original.positions) {
+        assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
+    }
+}
+
+#[test]
+fn gizmo_scales_whole_cloud() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::R, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    // The outer ring (about 100 px out) scales uniformly; drag it outwards.
+    drag(
+        &mut harness,
+        center + egui::vec2(100.0, 0.0),
+        center + egui::vec2(160.0, 0.0),
+    );
+    shot(&mut harness, "8_scaled_cloud");
+    let scale = harness.state().document.as_ref().unwrap().transform.scale;
+    assert!(
+        (scale.x - scale.y).abs() < 1e-4 && (scale.x - 1.0).abs() > 0.05,
+        "scale {scale}"
+    );
+}
+
+#[test]
+fn every_theme_renders() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    for theme in crate::theme::Theme::ALL {
+        theme.apply(&harness.ctx);
+        harness.state_mut().theme = theme;
+        harness.step();
+        shot(&mut harness, &format!("theme_{}", theme.label()));
+    }
+}

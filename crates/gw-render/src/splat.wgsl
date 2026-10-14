@@ -1,5 +1,6 @@
 // Gaussian splat rasterizer: one instanced quad per splat, drawn back to front
 // in the order given by `order`, blended with premultiplied alpha.
+// `project.wgsl` is prepended to this file.
 
 struct Uniforms {
     view: mat4x4<f32>,
@@ -13,7 +14,12 @@ struct Uniforms {
     // x: 1 if the render target is sRGB (the shader must output linear color).
     // y: SH degree to evaluate (0-3).
     // z: u32 words per splat in `sh`.
+    // w: 1 to apply the Mip-Splatting 2D filter.
     flags: vec4<u32>,
+    // x: selection preview mode: 0 = none, else 1 + SelectionMode (Set, Add,
+    //    Subtract, Intersect), combining `hits` with the current selection.
+    selection: vec4<u32>,
+    place: Placement,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -26,6 +32,10 @@ struct Uniforms {
 // Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
 // word. Coefficient 0 holds the base color 0.5 + C0 * dc.
 @group(0) @binding(4) var<storage, read> sh: array<u32>;
+// Per-splat state flags (gw_core::SplatState), four bytes per word.
+@group(0) @binding(5) var<storage, read> state: array<u32>;
+// Bitset of splats hit by the selection in progress.
+@group(0) @binding(6) var<storage, read> hits: array<u32>;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -35,6 +45,32 @@ struct VsOut {
 };
 
 const CULLED = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+
+const SELECTED: u32 = 1u;
+const HIDDEN: u32 = 2u;
+const LOCKED: u32 = 4u;
+const DELETED: u32 = 8u;
+const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
+
+fn splat_state(i: u32) -> u32 {
+    return (state[i / 4u] >> ((i % 4u) * 8u)) & 0xffu;
+}
+
+// Whether splat `i` is drawn as selected, including the selection in progress.
+fn shows_selected(i: u32, flags: u32) -> bool {
+    let selected = (flags & SELECTED) != 0u;
+    let mode = u.selection.x;
+    if mode == 0u || (flags & (HIDDEN | LOCKED)) != 0u {
+        return selected;
+    }
+    let hit = (hits[i / 32u] & (1u << (i % 32u))) != 0u;
+    switch mode {
+        case 1u: { return hit; }
+        case 2u: { return selected || hit; }
+        case 3u: { return selected && !hit; }
+        default: { return selected && hit; }
+    }
+}
 
 fn sh_half(base: u32, h: u32) -> f32 {
     let pair = unpack2x16float(sh[base + h / 2u]);
@@ -89,75 +125,46 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.position = CULLED;
 
     let idx = order[ii];
+    let flags = splat_state(idx);
+    if (flags & (HIDDEN | DELETED)) != 0u {
+        return out;
+    }
+
     let center = centers[idx];
-    let opacity = center.w;
-    if opacity < 1.0 / 255.0 {
-        return out;
-    }
-
-    let cam = u.view * vec4<f32>(center.xyz, 1.0);
-    let depth = -cam.z;
-    if depth < 0.01 {
-        return out;
-    }
-    let clip = u.proj * cam;
-    let ndc = clip.xy / clip.w;
-    if any(abs(ndc) > vec2<f32>(1.3)) {
-        return out;
-    }
-
     let b = idx * 6u;
     let cov3d = mat3x3<f32>(
         covs[b + 0u], covs[b + 1u], covs[b + 2u],
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-
-    // Jacobian of the perspective projection at the splat center (EWA splatting),
-    // mapping camera space to pixels. Columns are d(pixel)/d(cam.x, cam.y, cam.z).
-    let fx = u.focal.x;
-    let fy = u.focal.y;
-    let d2 = depth * depth;
-    let jac = mat3x3<f32>(
-        vec3<f32>(fx / depth, 0.0, 0.0),
-        vec3<f32>(0.0, fy / depth, 0.0),
-        vec3<f32>(fx * cam.x / d2, fy * cam.y / d2, 0.0),
-    );
-    let view_rot = mat3x3<f32>(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
-    let t = jac * view_rot;
-    let cov2d = t * cov3d * transpose(t);
-
-    // The 0.3 px² low-pass keeps sub-pixel splats from aliasing (as in 3DGS).
-    let a = cov2d[0][0] + 0.3;
-    let c = cov2d[1][1] + 0.3;
-    let off = cov2d[0][1];
-
-    // Eigen-decomposition of the 2x2 covariance gives the ellipse axes.
-    let mid = 0.5 * (a + c);
-    let radius = length(vec2<f32>(0.5 * (a - c), off));
-    let lambda1 = mid + radius;
-    let lambda2 = max(mid - radius, 0.1);
-    var dir = vec2<f32>(1.0, 0.0);
-    if abs(off) > 1e-9 {
-        dir = normalize(vec2<f32>(off, lambda1 - a));
-    } else if c > a {
-        dir = vec2<f32>(0.0, 1.0);
+    let placed = place_splat(u.place, (flags & SELECTED) != 0u, center.xyz, cov3d);
+    let f = project_splat(u.view, u.proj, u.focal, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
+    if !f.visible {
+        return out;
     }
-    let major = min(sqrt(2.0 * lambda1), 1024.0) * dir;
-    let minor = min(sqrt(2.0 * lambda2), 1024.0) * vec2<f32>(dir.y, -dir.x);
+
+    let axes = ellipse_axes(f.cov);
+    let major = min(sqrt(2.0 * axes.lambda1), 1024.0) * axes.major_dir;
+    let minor = min(sqrt(2.0 * axes.lambda2), 1024.0) * vec2<f32>(axes.major_dir.y, -axes.major_dir.x);
 
     // Triangle strip corners. |local| = 2 is where the Gaussian drops to exp(-4).
     let corner = vec2<f32>(f32(vi & 1u), f32(vi >> 1u)) * 4.0 - 2.0;
     let offset_px = corner.x * major + corner.y * minor;
 
-    out.position = vec4<f32>(ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
+    out.position = vec4<f32>(f.ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
     out.local = corner;
-    var rgb = clamp(eval_sh(idx, normalize(center.xyz - u.eye.xyz)), vec3<f32>(0.0), vec3<f32>(1.0));
+    // SH coefficients are in the splat's local frame, so look up the color
+    // with the view direction mapped back into it.
+    let dir = normalize(placed.to_local * (placed.center - u.eye.xyz));
+    var rgb = clamp(eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    if shows_selected(idx, flags) {
+        rgb = mix(rgb, SELECTION_TINT, 0.6);
+    }
     if u.flags.x != 0u {
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    out.color = vec4<f32>(rgb, opacity);
+    out.color = vec4<f32>(rgb, f.alpha);
     return out;
 }
 

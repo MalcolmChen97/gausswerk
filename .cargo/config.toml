@@ -1,0 +1,5 @@
+# transform-gizmo pulls in ahash's runtime RNG, which uses getrandom 0.3. On the
+# web, getrandom needs its browser backend selected explicitly (together with
+# its `wasm_js` feature, enabled in crates/gausswerk/Cargo.toml).
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

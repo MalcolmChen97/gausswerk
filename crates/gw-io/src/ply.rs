@@ -219,6 +219,8 @@ struct Columns {
     sh_dc: [usize; 3],
     /// `f_rest_0`, `f_rest_1`, ... in numeric order.
     sh_rest: Vec<usize>,
+    /// Mip-Splatting's `filter_3D`, if present.
+    filter_3d: Option<usize>,
 }
 
 impl Columns {
@@ -244,6 +246,7 @@ impl Columns {
             opacity: col("opacity")?,
             sh_dc: [col("f_dc_0")?, col("f_dc_1")?, col("f_dc_2")?],
             sh_rest: rest.into_iter().map(|(_, col)| col).collect(),
+            filter_3d: col("filter_3D").ok(),
         })
     }
 }
@@ -293,6 +296,9 @@ pub fn read_splat_ply(data: &[u8]) -> Result<SplatCloud, PlyError> {
     let count = vertex.count;
     let mut row = vec![0f32; names.len()];
     let mut cloud = SplatCloud::with_capacity(count, columns.sh_rest.len());
+    if columns.filter_3d.is_some() {
+        cloud.filter_3d = Some(Vec::with_capacity(count));
+    }
 
     match header.format {
         Format::Ascii => {
@@ -353,6 +359,10 @@ fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
     cloud.opacities.push(row[c.opacity]);
     cloud.sh_dc.push(get3(c.sh_dc));
     cloud.sh_rest.extend(c.sh_rest.iter().map(|&i| row[i]));
+    // `zip` pairs the two `Option`s: both are `Some` exactly when the column exists.
+    if let Some((filter, col)) = cloud.filter_3d.as_mut().zip(c.filter_3d) {
+        filter.push(row[col]);
+    }
 }
 
 /// Returns `body` advanced past every record of `element`.
@@ -464,6 +474,37 @@ mod tests {
             read_splat_ply(&data),
             Err(PlyError::UnexpectedEof)
         ));
+    }
+
+    #[test]
+    fn reads_mip_splatting_filter_3d() {
+        let mut text = String::from(
+            "ply
+format ascii 1.0
+element vertex 1
+",
+        );
+        for p in PROPS.iter().chain(&["filter_3D"]) {
+            text += &format!(
+                "property float {p}
+"
+            );
+        }
+        text += "end_header
+";
+        let line: Vec<String> = row(0)
+            .iter()
+            .chain(&[0.25])
+            .map(|v| v.to_string())
+            .collect();
+        text += &(line.join(" ")
+            + "
+");
+        let cloud = read_splat_ply(text.as_bytes()).unwrap();
+        assert_eq!(cloud.filter_3d, Some(vec![0.25]));
+        // Files without the column report `None`.
+        let plain = header("ascii", 0);
+        assert_eq!(read_splat_ply(plain.as_bytes()).unwrap().filter_3d, None);
     }
 
     #[test]
