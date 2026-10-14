@@ -1277,3 +1277,83 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     // The selection the plane was fitted to is back.
     assert_eq!(selected(&harness), half);
 }
+
+/// A closed surface of flat splats in the z = 0 plane, x and y in [-1, 1],
+/// with a square hole in the middle.
+fn holed_surface() -> SplatCloud {
+    let n = 60;
+    let spacing = 2.0 / n as f32;
+    let mut cloud = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let x = (i as f32 + 0.5) * spacing - 1.0;
+            let y = (j as f32 + 0.5) * spacing - 1.0;
+            if x.abs() < 0.25 && y.abs() < 0.25 {
+                continue;
+            }
+            cloud.positions.push([x, y, 0.0]);
+            let sigma = (spacing * 0.7).ln();
+            cloud.scales.push([sigma, sigma, (spacing * 0.05).ln()]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(3.0);
+            cloud
+                .sh_dc
+                .push(gw_core::primitive::rgb_to_sh_dc(glam::Vec3::new(
+                    0.7, 0.5, 0.3,
+                )));
+        }
+    }
+    cloud
+}
+
+#[test]
+fn fill_holes_patches_the_selected_surface() {
+    let Some(mut harness) = harness_with(holed_surface()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let before = doc(&harness).splats.len();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Fill Holes".into()))
+        .expect("Fill Holes tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    shot(&mut harness, "50_hole");
+    harness.get_by_label("Fill holes").click();
+    harness.step();
+    harness.step();
+
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    assert_eq!(d.layers[1].name, "Fill");
+    let added: Vec<u32> = (before as u32..d.splats.len() as u32).collect();
+    assert!(added.len() > 50, "{}", added.len());
+    // Everything new is in the hole, on the surface, in the surface's color.
+    let world = gw_core::layer::extract_world(d, &added);
+    for (p, dc) in world.positions.iter().zip(&world.sh_dc) {
+        assert!(
+            p[0].abs() < 0.35 && p[1].abs() < 0.35 && p[2].abs() < 1e-3,
+            "{p:?}"
+        );
+        let c = gw_core::primitive::sh_dc_to_rgb(*dc);
+        assert!(
+            (c - glam::Vec3::new(0.7, 0.5, 0.3)).abs().max_element() < 0.1,
+            "{c}"
+        );
+    }
+    // The selection stays for another try.
+    assert_eq!(selected(&harness), before);
+    assert_eq!(gpu_size(&harness).0, d.splats.len());
+    shot(&mut harness, "51_filled");
+    // Without the selection tint, to see how the patch blends in.
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    shot(&mut harness, "52_filled_deselected");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).splats.len(), before);
+}

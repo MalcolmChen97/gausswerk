@@ -325,25 +325,7 @@ impl Panel for PrimitivesPanel {
             });
         ui.separator();
 
-        egui::Grid::new("primitive style")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Splat size");
-                ui.add(egui::Slider::new(&mut self.style.size, 0.3..=1.5).suffix(" × spacing"))
-                    .on_hover_text("Around 0.7 the splats blend into a closed surface.");
-                ui.end_row();
-                ui.label("Thickness");
-                ui.add(egui::Slider::new(&mut self.style.thickness, 0.01..=1.0))
-                    .on_hover_text("1 makes round blobs, small values flat discs.");
-                ui.end_row();
-                ui.label("Opacity");
-                ui.add(egui::Slider::new(&mut self.style.opacity, 0.01..=1.0));
-                ui.end_row();
-                ui.label("Jitter");
-                ui.add(egui::Slider::new(&mut self.jitter, 0.0..=1.0))
-                    .on_hover_text("Moves splats randomly so their regular pattern doesn't show.");
-                ui.end_row();
-            });
+        splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
         ui.separator();
 
         ui.horizontal_wrapped(|ui| {
@@ -372,4 +354,30 @@ impl Panel for PrimitivesPanel {
                 .on_hover_text("Random brightness changes per splat.");
         });
     }
+}
+
+/// Settings for how generated splats look, shared by the panels that make them.
+pub(crate) fn splat_style_ui(
+    ui: &mut egui::Ui,
+    id: &str,
+    style: &mut SplatStyle,
+    jitter: &mut f32,
+) {
+    egui::Grid::new(id).num_columns(2).show(ui, |ui| {
+        ui.label("Splat size");
+        ui.add(egui::Slider::new(&mut style.size, 0.3..=1.5).suffix(" × spacing"))
+            .on_hover_text("Around 0.7 the splats blend into a closed surface.");
+        ui.end_row();
+        ui.label("Thickness");
+        ui.add(egui::Slider::new(&mut style.thickness, 0.01..=1.0))
+            .on_hover_text("1 makes round blobs, small values flat discs.");
+        ui.end_row();
+        ui.label("Opacity");
+        ui.add(egui::Slider::new(&mut style.opacity, 0.01..=1.0));
+        ui.end_row();
+        ui.label("Jitter");
+        ui.add(egui::Slider::new(jitter, 0.0..=1.0))
+            .on_hover_text("Moves splats randomly so their regular pattern doesn't show.");
+        ui.end_row();
+    });
 }

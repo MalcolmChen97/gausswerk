@@ -9,6 +9,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Quat, Vec2, Vec3};
 
+use crate::bounds::even_range;
 use crate::{Document, SplatCloud, layer::extract_world};
 
 /// Zeroth-order spherical-harmonic basis constant.
@@ -59,12 +60,12 @@ pub fn sh_dc_to_rgb(dc: [f32; 3]) -> Vec3 {
     Vec3::splat(0.5) + Vec3::from(dc) * SH_C0
 }
 
-fn logit(p: f32) -> f32 {
+pub(crate) fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-4, 1.0 - 1e-4);
     (p / (1.0 - p)).ln()
 }
 
-fn sigmoid(x: f32) -> f32 {
+pub(crate) fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
@@ -348,23 +349,10 @@ impl SelectionSample {
         let (mut min, mut max) = (Vec3::ZERO, Vec3::ZERO);
         for axis in 0..3 {
             let mut values: Vec<f32> = local.iter().map(|p| p[axis]).collect();
-            let n = values.len();
-            if n == 0 {
-                break;
+            if let Some((lo, hi)) = even_range(&mut values) {
+                min[axis] = lo;
+                max[axis] = hi;
             }
-            // Too few samples for percentiles to mean much: the plain range.
-            let (lo_i, hi_i) = if n < 50 {
-                (0, n - 1)
-            } else {
-                (n * 2 / 100, n * 98 / 100)
-            };
-            let lo = *values.select_nth_unstable_by(lo_i, f32::total_cmp).1;
-            let hi = *values.select_nth_unstable_by(hi_i, f32::total_cmp).1;
-            // In an even spread, the 2nd and 98th percentiles lie 2 % of the
-            // extent inside its ends.
-            let pad = if n < 50 { 0.0 } else { (hi - lo) * 0.02 / 0.96 };
-            min[axis] = lo - pad;
-            max[axis] = hi + pad;
         }
         (min, max)
     }
@@ -423,10 +411,10 @@ impl SelectionSample {
 
 /// A small, fast pseudo-random generator (SplitMix64): reproducible from its
 /// seed, which is all generation needs.
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -439,12 +427,12 @@ impl Rng {
     }
 
     /// Uniform in 0..1.
-    fn unit(&mut self) -> f32 {
+    pub(crate) fn unit(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
     /// Uniform in -1..1.
-    fn signed(&mut self) -> f32 {
+    pub(crate) fn signed(&mut self) -> f32 {
         self.unit() * 2.0 - 1.0
     }
 

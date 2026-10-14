@@ -1,6 +1,7 @@
 //! Built-in Gausswerk tools.
 
 mod axes_editor;
+mod fill_panel;
 mod lattice_tool;
 mod layers_panel;
 mod primitives_panel;
@@ -10,6 +11,7 @@ mod transform_tools;
 use gw_plugin_api::Registry;
 
 pub use axes_editor::AxesEditor;
+pub use fill_panel::FillPanel;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
 pub use primitives_panel::PrimitivesPanel;
@@ -26,4 +28,5 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_panel(TransformPanel::default());
     registry.register_panel(LayersPanel::default());
     registry.register_panel(PrimitivesPanel::default());
+    registry.register_panel(FillPanel::default());
 }

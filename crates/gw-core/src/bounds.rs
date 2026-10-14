@@ -33,6 +33,28 @@ pub fn robust_bounds(points: &[[f32; 3]]) -> Option<(Vec3, f32)> {
     Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(1e-3)))
 }
 
+/// The range covered by the bulk of `values` (reordered in place): the 2nd to
+/// 98th percentile, widened to where an even spread with those percentiles
+/// would end. Outliers don't count. `None` if `values` is empty.
+pub fn even_range(values: &mut [f32]) -> Option<(f32, f32)> {
+    let n = values.len();
+    if n == 0 {
+        return None;
+    }
+    // Too few values for percentiles to mean much: the plain range.
+    let (lo_i, hi_i) = if n < 50 {
+        (0, n - 1)
+    } else {
+        (n * 2 / 100, n * 98 / 100)
+    };
+    let lo = *values.select_nth_unstable_by(lo_i, f32::total_cmp).1;
+    let hi = *values.select_nth_unstable_by(hi_i, f32::total_cmp).1;
+    // In an even spread, the 2nd and 98th percentiles lie 2 % of the extent
+    // inside its ends.
+    let pad = if n < 50 { 0.0 } else { (hi - lo) * 0.02 / 0.96 };
+    Some((lo - pad, hi + pad))
+}
+
 /// A frame (as a rotation) for a point set's shape, from its `covariance`,
 /// meant to be predictable: X along the longest extent, Y the reference's Y
 /// (the scene's up) turned to stand square to X. So a car gets X along its

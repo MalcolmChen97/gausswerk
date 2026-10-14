@@ -9,6 +9,7 @@ mod cloud;
 mod command;
 mod dirty;
 mod document;
+pub mod fill;
 pub mod lattice;
 pub mod layer;
 pub mod primitive;
