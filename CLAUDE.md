@@ -117,6 +117,8 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   Transform and Layers.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
+- Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
+  errors and (in release) panics are shown in an `rfd` message box. Debug builds keep the console.
 - Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving downloads via a Blob link.
 
 Testing:

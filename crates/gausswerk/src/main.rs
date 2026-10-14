@@ -1,3 +1,6 @@
+// Release builds are GUI programs on Windows: no console window opens next to
+// the app. Debug builds keep the console for log output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
 // everything), which this lint mistakes for a typo of `(0..n).collect()`.
 #![allow(clippy::single_range_in_vec_init)]
@@ -39,6 +42,15 @@ fn wgpu_options() -> WgpuConfiguration {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
+    // Release builds have no console to print a panic to (see the top of
+    // this file), so show it instead of vanishing without a word.
+    if cfg!(not(debug_assertions)) {
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            default_hook(info);
+            show_error(&format!("Gausswerk crashed.\n\n{info}"));
+        }));
+    }
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -48,11 +60,28 @@ fn main() -> eframe::Result {
         wgpu_options: wgpu_options(),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Gausswerk",
         options,
         Box::new(|cc| Ok(Box::new(GausswerkApp::new(cc)))),
-    )
+    );
+    // E.g. no usable GPU, or the window couldn't be created.
+    if let Err(e) = &result {
+        log::error!("failed to start Gausswerk: {e}");
+        show_error(&format!("Gausswerk could not start.\n\n{e}"));
+    }
+    result
+}
+
+/// Shows `message` in a native error dialog and waits until it is closed.
+#[cfg(not(target_arch = "wasm32"))]
+fn show_error(message: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Gausswerk")
+        .set_description(message)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
 }
 
 #[cfg(target_arch = "wasm32")]
