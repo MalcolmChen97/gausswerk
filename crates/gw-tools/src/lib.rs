@@ -2,6 +2,7 @@
 
 mod axes_editor;
 mod fill_panel;
+mod gizmo;
 mod lattice_tool;
 mod layers_panel;
 mod primitives_panel;

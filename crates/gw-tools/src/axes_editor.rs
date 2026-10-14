@@ -6,9 +6,7 @@ use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{Tool, ToolContext};
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{
-    Gizmo, GizmoConfig, GizmoExt as _, GizmoMode, GizmoOrientation, GizmoVisuals,
-};
+use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
 use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
 
@@ -68,7 +66,7 @@ impl Tool for AxesEditor {
             .drag
             .unwrap_or_else(|| gizmo_transform(target.pivot, target.orientation));
         let mut axes = target.orientation;
-        match self.gizmo.interact(ctx.ui, &[current]) {
+        match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 self.drag = Some(new[0]);
                 axes = matrix(&new[0]).to_scale_rotation_translation().1;

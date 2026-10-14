@@ -1357,3 +1357,76 @@ fn fill_holes_patches_the_selected_surface() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(doc(&harness).splats.len(), before);
 }
+
+/// Drags with `button` from `a` to `b` without first moving the pointer
+/// there in a frame of its own: as when the mouse rests, then a button goes down.
+fn drag_with(harness: &mut Harness<'_, GausswerkApp>, button: PointerButton, a: Pos2, b: Pos2) {
+    let modifiers = harness.ctx.input(|i| i.modifiers);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers,
+    };
+    harness.event(press(a, true));
+    harness.step();
+    for k in 1..=8 {
+        harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 8.0)));
+        harness.step();
+    }
+    harness.event(press(b, false));
+    harness.step();
+}
+
+#[test]
+fn camera_buttons_work_while_a_gizmo_tool_is_active() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    for tool in [Key::W, Key::T] {
+        key(&mut harness, tool, Modifiers::NONE);
+        harness.step();
+        // Rest the pointer in the viewport, away from the gizmo.
+        let view = harness.state().viewport_rect;
+        let a = view.center() + egui::vec2(-view.width() * 0.3, view.height() * 0.3);
+        let b = a + egui::vec2(60.0, -30.0);
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        harness.step();
+
+        let before = harness.state().camera.clone();
+        drag_with(&mut harness, PointerButton::Middle, a, b);
+        let after = harness.state().camera.clone();
+        assert!(
+            (after.target - before.target).length() > 1e-3,
+            "{tool:?}: middle drag didn't pan"
+        );
+
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        harness.step();
+        set_modifiers(&mut harness, Modifiers::ALT);
+        let before = harness.state().camera.clone();
+        drag_with(&mut harness, PointerButton::Primary, a, b);
+        set_modifiers(&mut harness, Modifiers::NONE);
+        let after = harness.state().camera.clone();
+        assert!(
+            (after.yaw - before.yaw).abs() > 1e-3,
+            "{tool:?}: Alt + left drag didn't orbit"
+        );
+        // ...and didn't edit anything.
+        assert!(harness.state().history.done_names().next().is_none());
+
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        harness.step();
+        let before = harness.state().camera.clone();
+        drag_with(&mut harness, PointerButton::Secondary, a, b);
+        let after = harness.state().camera.clone();
+        assert!(
+            (after.yaw - before.yaw).abs() > 1e-3,
+            "{tool:?}: right drag didn't look around"
+        );
+    }
+}

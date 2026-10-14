@@ -25,6 +25,8 @@ introducing them.
 - `TopBottomPanel` / `SidePanel` are replaced by `egui::Panel::top(id)` / `Panel::left(id)`; panels
   and `CentralPanel` take `.show(ui, ..)`, not `ctx`.
 - Close menus with `ui.close()`.
+- Don't use `transform_gizmo_egui::GizmoExt::interact`: it puts a 1×1 widget under the cursor
+  every frame, which steals middle/Alt/right drags from the viewport. Use `gw_tools::gizmo::interact`.
 
 When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<version>/`.
 

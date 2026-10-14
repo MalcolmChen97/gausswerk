@@ -12,9 +12,7 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use gw_plugin_api::{Tool, ToolContext, ViewInfo};
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{
-    Gizmo, GizmoConfig, GizmoExt as _, GizmoMode, GizmoOrientation, GizmoVisuals,
-};
+use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
 use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
 
@@ -287,7 +285,7 @@ impl LatticeTool {
             Some(Drag::Gizmo { now, .. }) => *now,
             _ => gizmo_transform(centroid, session.lattice.rotation),
         };
-        let busy = match self.gizmo.interact(ctx.ui, &[current]) {
+        let busy = match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 let now = new[0];
                 let (start_points, start) = match self.drag.take() {

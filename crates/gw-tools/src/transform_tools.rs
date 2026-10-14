@@ -12,9 +12,7 @@ use gw_plugin_api::{
 };
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{
-    Gizmo, GizmoConfig, GizmoExt as _, GizmoMode, GizmoOrientation, GizmoVisuals,
-};
+use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformKind {
@@ -55,9 +53,7 @@ impl TransformTool {
             )
         });
         let hovered = pointer.is_some_and(|p| p.distance(center) <= RADIUS + 4.0);
-        // Not `response.hovered()`: the gizmo puts its own hit area under the
-        // cursor, so the viewport itself never counts as hovered here.
-        let in_viewport = pointer.is_some_and(|p| ctx.response.rect.contains(p));
+        let in_viewport = ctx.response.hovered();
         if self.uniform_drag.is_none() && pressed && hovered && in_viewport {
             self.uniform_drag = pointer;
         }
@@ -240,7 +236,7 @@ impl Tool for TransformTool {
             return;
         }
 
-        match self.gizmo.interact(ctx.ui, &[current]) {
+        match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 // Axis and plane handles always scale just their axes; the
                 // center dot and the outer ring scale uniformly.
