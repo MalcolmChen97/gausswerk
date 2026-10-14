@@ -1,5 +1,6 @@
 use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 
+use crate::mesh::Id;
 use crate::{Dirty, Layer, SplatCloud, SplatState};
 
 /// The shape of the selection: see [`Document::selection_stats`].
@@ -65,6 +66,9 @@ pub struct Document {
     /// Incremented by [`crate::History`] on every change, so derived data (like
     /// the selection's center) can be cached until the document changes.
     pub revision: u64,
+    /// Unique per document: with `revision`, identifies a state of the
+    /// document even across files opened one after another.
+    pub id: Id,
 }
 
 impl Document {
@@ -79,7 +83,29 @@ impl Document {
             active_layer: 0,
             dirty: Dirty::all(),
             revision: 0,
+            id: Id::new(),
         }
+    }
+
+    /// A document with no splats and `layer` (e.g. a mesh layer) as its only layer.
+    pub fn with_layer(layer: Layer) -> Self {
+        let mut doc = Self::new(SplatCloud::with_capacity(0, 0), "");
+        doc.layers[0] = layer;
+        doc
+    }
+
+    /// World-space bounding box of the visible meshes, in mesh layer `layer`
+    /// or (with `None`) in all shown mesh layers.
+    pub fn mesh_bounds(&self, layer: Option<usize>) -> Option<(Vec3, Vec3)> {
+        self.layers
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| match layer {
+                Some(only) => *i == only,
+                None => l.is_shown(),
+            })
+            .filter_map(|(i, l)| l.mesh_scene()?.bounds(self.layer_matrix(i)))
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
 
     pub fn layer(&self, splat: usize) -> &Layer {

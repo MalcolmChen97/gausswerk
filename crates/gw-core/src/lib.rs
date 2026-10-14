@@ -9,9 +9,11 @@ mod cloud;
 mod command;
 mod dirty;
 mod document;
+pub mod environment;
 pub mod fill;
 pub mod lattice;
 pub mod layer;
+pub mod mesh;
 pub mod primitive;
 pub mod selection;
 pub mod sh;
@@ -22,7 +24,9 @@ pub use cloud::SplatCloud;
 pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{Document, SelectionStats, StateCounts};
-pub use layer::{AddLayer, Batch, ColorAdjust, Layer, MergeLayer, RemoveLayer, SetLayer};
+pub use layer::{
+    AddLayer, Batch, ColorAdjust, Layer, LayerContent, MergeLayer, RemoveLayer, SetLayer,
+};
 pub use selection::{ClearFlag, FlagSelected, SelectionChange, SelectionMode, SelectionShape};
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};

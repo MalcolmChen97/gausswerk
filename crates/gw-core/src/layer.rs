@@ -1,8 +1,10 @@
-//! Layers: groups of splats with their own transform, visibility and color
-//! adjustment, plus copying splats out of the document and merging layers.
+//! Layers: groups of splats (or a mesh scene) with their own transform,
+//! visibility and color adjustment, plus copying splats out of the document
+//! and merging layers.
 
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::mesh::MeshScene;
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
 
@@ -63,18 +65,30 @@ impl Default for ColorAdjust {
     }
 }
 
+/// What a layer holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayerContent {
+    /// The splats in [`Document::splats`] whose [`Document::layer_of`] entry
+    /// points at this layer.
+    Splats,
+    /// A mesh scene; the layer has no splats.
+    Mesh(MeshScene),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub name: String,
-    /// Local-to-world transform of the layer's splats.
+    /// Local-to-world transform of the layer's splats or meshes.
     pub transform: Trs,
     pub visible: bool,
     pub adjust: ColorAdjust,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
+    pub content: LayerContent,
 }
 
 impl Layer {
+    /// A splat layer.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -82,12 +96,39 @@ impl Layer {
             visible: true,
             adjust: ColorAdjust::IDENTITY,
             removed: false,
+            content: LayerContent::Splats,
+        }
+    }
+
+    /// A mesh layer.
+    pub fn mesh(name: impl Into<String>, scene: MeshScene) -> Self {
+        Self {
+            content: LayerContent::Mesh(scene),
+            ..Self::new(name)
         }
     }
 
     /// Exists and is visible.
     pub fn is_shown(&self) -> bool {
         self.visible && !self.removed
+    }
+
+    /// The mesh scene, if this is a mesh layer.
+    pub fn mesh_scene(&self) -> Option<&MeshScene> {
+        match &self.content {
+            LayerContent::Mesh(scene) => Some(scene),
+            LayerContent::Splats => None,
+        }
+    }
+
+    pub fn is_mesh(&self) -> bool {
+        self.mesh_scene().is_some()
+    }
+
+    /// Whether the two layers hold the same kind of content, so they can be
+    /// merged.
+    pub fn same_kind(&self, other: &Layer) -> bool {
+        self.is_mesh() == other.is_mesh()
     }
 }
 
@@ -218,6 +259,11 @@ impl AddLayer {
             old_active: 0,
         }
     }
+
+    /// Adds a mesh layer (`layer` holds the scene).
+    pub fn mesh(name: impl Into<String>, layer: Layer) -> Self {
+        Self::new(name, SplatCloud::with_capacity(0, 0), layer, false)
+    }
 }
 
 impl Command for AddLayer {
@@ -325,38 +371,65 @@ impl Command for RemoveLayer {
     }
 }
 
-/// Moves all splats of layer `src` into layer `dst`, baking the difference
-/// in transform and color so they look the same, then removes `src`.
+/// Moves all splats (or mesh nodes) of layer `src` into layer `dst`, baking
+/// the difference in transform and color so they look the same, then
+/// removes `src`.
 pub struct MergeLayer {
     src: usize,
     dst: usize,
-    indices: Vec<u32>,
-    /// Transform from `src`'s local space into `dst`'s.
-    local: Mat4,
-    color: Mat3,
-    opacity: f32,
+    kind: MergeKind,
     old_active: usize,
 }
 
+enum MergeKind {
+    Splats {
+        indices: Vec<u32>,
+        /// Transform from `src`'s local space into `dst`'s.
+        local: Mat4,
+        color: Mat3,
+        opacity: f32,
+    },
+    /// The difference goes into the moved root nodes' transforms and tints,
+    /// so nothing is baked into vertices. Mesh nodes are cheap to copy, so
+    /// the scene is simply kept from before and after.
+    Meshes { old: MeshScene, merged: MeshScene },
+}
+
 impl MergeLayer {
-    /// Returns `None` if `src` and `dst` are the same layer.
+    /// Returns `None` if `src` and `dst` are the same layer or hold
+    /// different kinds of content (splats and meshes don't mix).
     pub fn new(doc: &Document, src: usize, dst: usize) -> Option<Self> {
-        if src == dst {
+        let (s, d) = (&doc.layers[src], &doc.layers[dst]);
+        if src == dst || !s.same_kind(d) {
             return None;
         }
-        let (s, d) = (&doc.layers[src], &doc.layers[dst]);
         // dst's adjustment is still applied when rendering, so bake
-        // dst⁻¹ · src: the merged splats then look exactly as before.
+        // dst⁻¹ · src: the merged content then looks exactly as before.
         let color = d.adjust.matrix().inverse() * s.adjust.matrix();
+        let local = d.transform.matrix().inverse() * s.transform.matrix();
+        let opacity = s.adjust.opacity / d.adjust.opacity.max(1e-3);
+        let kind = match (&s.content, &d.content) {
+            (LayerContent::Mesh(from), LayerContent::Mesh(into)) => {
+                let mut merged = into.clone();
+                merged.append(from, local, color, opacity);
+                MergeKind::Meshes {
+                    old: into.clone(),
+                    merged,
+                }
+            }
+            _ => MergeKind::Splats {
+                indices: (0..doc.layer_of.len() as u32)
+                    .filter(|&i| doc.layer_of[i as usize] as usize == src)
+                    .collect(),
+                local,
+                color,
+                opacity,
+            },
+        };
         Some(Self {
             src,
             dst,
-            indices: (0..doc.layer_of.len() as u32)
-                .filter(|&i| doc.layer_of[i as usize] as usize == src)
-                .collect(),
-            local: d.transform.matrix().inverse() * s.transform.matrix(),
-            color,
-            opacity: s.adjust.opacity / d.adjust.opacity.max(1e-3),
+            kind,
             old_active: doc.active_layer,
         })
     }
@@ -368,32 +441,51 @@ impl Command for MergeLayer {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        bake_color(&mut doc.splats, &self.indices, self.color, self.opacity);
-        transform_splats(&mut doc.splats, &self.indices, self.local);
-        for &i in &self.indices {
-            doc.layer_of[i as usize] = self.dst as u16;
+        match &self.kind {
+            MergeKind::Splats {
+                indices,
+                local,
+                color,
+                opacity,
+            } => {
+                bake_color(&mut doc.splats, indices, *color, *opacity);
+                transform_splats(&mut doc.splats, indices, *local);
+                for &i in indices {
+                    doc.layer_of[i as usize] = self.dst as u16;
+                }
+                doc.dirty.splats.mark_indices(indices);
+                doc.dirty.state.mark_indices(indices);
+            }
+            MergeKind::Meshes { merged, .. } => {
+                doc.layers[self.dst].content = LayerContent::Mesh(merged.clone());
+            }
         }
         doc.layers[self.src].removed = true;
         doc.active_layer = self.dst;
-        doc.dirty.splats.mark_indices(&self.indices);
-        doc.dirty.state.mark_indices(&self.indices);
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        for &i in &self.indices {
-            doc.layer_of[i as usize] = self.src as u16;
+        match &self.kind {
+            MergeKind::Splats {
+                indices,
+                local,
+                color,
+                opacity,
+            } => {
+                for &i in indices {
+                    doc.layer_of[i as usize] = self.src as u16;
+                }
+                transform_splats(&mut doc.splats, indices, local.inverse());
+                bake_color(&mut doc.splats, indices, color.inverse(), 1.0 / opacity);
+                doc.dirty.splats.mark_indices(indices);
+                doc.dirty.state.mark_indices(indices);
+            }
+            MergeKind::Meshes { old, .. } => {
+                doc.layers[self.dst].content = LayerContent::Mesh(old.clone());
+            }
         }
-        transform_splats(&mut doc.splats, &self.indices, self.local.inverse());
-        bake_color(
-            &mut doc.splats,
-            &self.indices,
-            self.color.inverse(),
-            1.0 / self.opacity,
-        );
         doc.layers[self.src].removed = false;
         doc.active_layer = self.old_active;
-        doc.dirty.splats.mark_indices(&self.indices);
-        doc.dirty.state.mark_indices(&self.indices);
     }
 }
 
@@ -523,5 +615,54 @@ mod tests {
         history.execute(&mut doc, Box::new(RemoveLayer::new(0)));
         assert_eq!(doc.active_layer, 1);
         assert_eq!(flatten(&doc).len(), 0);
+    }
+
+    fn triangle_scene() -> MeshScene {
+        use crate::mesh::{Material, Mesh, Primitive};
+        let p = Primitive::new(
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            None,
+            vec![0, 1, 2],
+            std::sync::Arc::new(Material::default()),
+        );
+        MeshScene::single(Mesh::new("tri", vec![p]))
+    }
+
+    #[test]
+    fn mesh_layers_merge_with_mesh_layers_only() {
+        let mut doc = Document::new(cloud(2), "splats");
+        let mut history = History::default();
+        let mut a = Layer::mesh("a", triangle_scene());
+        a.transform.translation = Vec3::X;
+        a.transform.scale = Vec3::splat(2.0);
+        let b = Layer::mesh("b", triangle_scene());
+        history.execute(&mut doc, Box::new(AddLayer::mesh("Import", a)));
+        history.execute(&mut doc, Box::new(AddLayer::mesh("Import", b)));
+        assert_eq!(doc.splats.len(), 2);
+        assert_eq!(doc.layers.len(), 3);
+        assert_eq!(doc.active_layer, 2);
+        assert!(MergeLayer::new(&doc, 1, 0).is_none());
+
+        let before = doc.layers[1]
+            .mesh_scene()
+            .unwrap()
+            .bounds(doc.layer_matrix(1));
+        let merge = MergeLayer::new(&doc, 1, 2).unwrap();
+        history.execute(&mut doc, Box::new(merge));
+        assert!(doc.layers[1].removed);
+        let merged = doc.layers[2].mesh_scene().unwrap();
+        assert_eq!(merged.nodes.len(), 2);
+        // The moved node stays where it was.
+        let moved = MeshScene {
+            nodes: vec![merged.nodes[1].clone()],
+        };
+        assert_eq!(moved.bounds(doc.layer_matrix(2)), before);
+
+        history.undo(&mut doc);
+        assert_eq!(doc.layers[2].mesh_scene().unwrap().nodes.len(), 1);
+        assert!(!doc.layers[1].removed);
+        history.undo(&mut doc);
+        history.undo(&mut doc);
+        assert_eq!(doc.layers.len(), 1);
     }
 }
