@@ -1,6 +1,32 @@
-use glam::{Mat4, Vec3};
+use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 
 use crate::{Dirty, Layer, SplatCloud, SplatState};
+
+/// The shape of the selection: see [`Document::selection_stats`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectionStats {
+    pub count: usize,
+    /// World-space bounding box of the selected splats' centers.
+    pub min: Vec3,
+    pub max: Vec3,
+    pub mean: Vec3,
+    /// Covariance of the centers: how they spread along each direction.
+    pub covariance: Mat3,
+}
+
+impl SelectionStats {
+    /// Whether `other` describes the same selection up to float rounding
+    /// (such as after a transform and its undo, which applies the inverse).
+    pub fn same_as(&self, other: &SelectionStats) -> bool {
+        let extent = (self.max - self.min).length().max(1e-6);
+        let eps = extent * 1e-4;
+        self.count == other.count
+            && self.min.abs_diff_eq(other.min, eps)
+            && self.max.abs_diff_eq(other.max, eps)
+            && self.mean.abs_diff_eq(other.mean, eps)
+            && self.covariance.abs_diff_eq(other.covariance, eps * extent)
+    }
+}
 
 /// Splat counts by state (see [`Document::state_counts`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -132,8 +158,15 @@ impl Document {
     /// World-space bounding box (min, max) of the selected splats' centers,
     /// or `None` if nothing is selected.
     pub fn selection_bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.selection_bounds_in(Quat::IDENTITY)
+    }
+
+    /// Bounding box of the selected splats' centers in a frame turned by
+    /// `rotation` (so in the coordinates `rotation⁻¹ · world`).
+    pub fn selection_bounds_in(&self, rotation: Quat) -> Option<(Vec3, Vec3)> {
+        let to_frame = Mat4::from_quat(rotation.inverse());
         let matrices: Vec<Mat4> = (0..self.layers.len())
-            .map(|l| self.layer_matrix(l))
+            .map(|l| to_frame * self.layer_matrix(l))
             .collect();
         let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         for i in 0..self.state.len() {
@@ -145,6 +178,46 @@ impl Document {
             }
         }
         (min.x <= max.x).then_some((min, max))
+    }
+
+    /// Bounds, mean and covariance of the selected splats' centers in world
+    /// space, in one pass; `None` if nothing is selected.
+    pub fn selection_stats(&self) -> Option<SelectionStats> {
+        let matrices: Vec<Mat4> = (0..self.layers.len())
+            .map(|l| self.layer_matrix(l))
+            .collect();
+        let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let mut count = 0usize;
+        // Sums for the mean and second moments, in f64 (millions of terms),
+        // relative to the first point to avoid cancellation far from the origin.
+        let mut origin = None;
+        let mut sum = DVec3::ZERO;
+        let mut sum_sq = DMat3::ZERO;
+        for i in 0..self.state.len() {
+            if !self.is_selected(i) {
+                continue;
+            }
+            let m = &matrices[self.layer_of[i] as usize];
+            let p = m.transform_point3(self.splats.positions[i].into());
+            min = min.min(p);
+            max = max.max(p);
+            let d = (p - *origin.get_or_insert(p)).as_dvec3();
+            count += 1;
+            sum += d;
+            sum_sq += DMat3::from_cols(d * d.x, d * d.y, d * d.z);
+        }
+        let origin = origin?;
+        let n = count as f64;
+        let mean = sum / n;
+        let covariance =
+            sum_sq * (1.0 / n) - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
+        Some(SelectionStats {
+            count,
+            min,
+            max,
+            mean: origin + mean.as_vec3(),
+            covariance: covariance.as_mat3(),
+        })
     }
 
     /// A layer to make active instead of `layer` (e.g. when it is removed):

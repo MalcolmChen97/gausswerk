@@ -61,6 +61,8 @@ pub(crate) struct Placement {
     lattice_origin: [f32; 4],
     lattice_inv_size: [f32; 4],
     lattice_dims: [u32; 4],
+    /// World to the box's axes; a WGSL `mat3x3` pads each column to 16 bytes.
+    lattice_rot_inv: [[f32; 4]; 3],
 }
 
 /// A lattice's control points, kept out of [`Placement`] because shaders
@@ -86,6 +88,7 @@ impl Placement {
             lattice_origin: [0.0; 4],
             lattice_inv_size: [0.0; 4],
             lattice_dims: [0; 4],
+            lattice_rot_inv: [[0.0; 4]; 3],
         };
         let mut points = LatticePoints([[0.0; 4]; MAX_LATTICE_POINTS]);
         if let Some(l) = lattice
@@ -97,6 +100,9 @@ impl Placement {
             place.lattice_inv_size = l.size.recip().extend(0.0).to_array();
             let smooth = l.interpolation == Interpolation::Smooth;
             place.lattice_dims = [nx, ny, nz, smooth as u32];
+            let inv = Mat3::from_quat(l.rotation.inverse());
+            place.lattice_rot_inv =
+                [inv.x_axis, inv.y_axis, inv.z_axis].map(|c| c.extend(0.0).to_array());
             for (dst, p) in points.0.iter_mut().zip(&l.points) {
                 *dst = p.extend(0.0).to_array();
             }

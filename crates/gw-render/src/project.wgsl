@@ -123,6 +123,8 @@ struct Placement {
     lattice_inv_size: vec4<f32>,
     // Control points per axis (xyz); w: 1 = smooth, 0 = linear.
     lattice_dims: vec4<u32>,
+    // World to the box's axes.
+    lattice_rot_inv: mat3x3<f32>,
 };
 
 // The lattice deformation of `gw_core::lattice`; see there for the math.
@@ -187,7 +189,7 @@ struct Deformed {
 };
 
 fn lattice_deform(p: Placement, x: vec3<f32>) -> Deformed {
-    let u = (x - p.lattice_origin.xyz) * p.lattice_inv_size.xyz;
+    let u = (p.lattice_rot_inv * (x - p.lattice_origin.xyz)) * p.lattice_inv_size.xyz;
     let n = vec3<i32>(p.lattice_dims.xyz);
     let bezier = p.lattice_dims.w != 0u;
     let ax = lattice_axis(u.x, n.x, bezier);
@@ -214,7 +216,7 @@ fn lattice_deform(p: Placement, x: vec3<f32>) -> Deformed {
     let s = p.lattice_inv_size.xyz;
     var out: Deformed;
     out.center = pos;
-    out.jacobian = mat3x3<f32>(dx * s.x, dy * s.y, dz * s.z);
+    out.jacobian = mat3x3<f32>(dx * s.x, dy * s.y, dz * s.z) * p.lattice_rot_inv;
     return out;
 }
 

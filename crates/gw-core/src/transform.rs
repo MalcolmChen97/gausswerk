@@ -177,6 +177,12 @@ pub(crate) fn reshape_splat(
     }
 }
 
+/// The rotation in the linear map `a` (with scale and shear taken out), for
+/// `det a > 0`.
+pub fn rotation_part(a: Mat3) -> Quat {
+    similarity_parts(a).map_or_else(|| polar_rotation(a), |(r, _)| r)
+}
+
 /// If `a` is a rotation times a positive uniform scale, returns both.
 pub(crate) fn similarity_parts(a: Mat3) -> Option<(Quat, f32)> {
     let ata = a.transpose() * a;
@@ -206,7 +212,7 @@ pub(crate) fn polar_rotation(a: Mat3) -> Quat {
 
 /// Splits a symmetric positive semi-definite covariance into a rotation and
 /// standard deviations, using Jacobi eigenvalue iteration.
-fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
+pub(crate) fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
     let mut m = cov.to_cols_array_2d().map(|c| c.map(f64::from));
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0f64]];
     for _ in 0..20 {

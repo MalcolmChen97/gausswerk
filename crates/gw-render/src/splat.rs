@@ -1293,7 +1293,10 @@ mod tests {
         let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
         for interpolation in Interpolation::ALL {
             let center = away + Vec3::new(0.0, 0.0, -10.0);
-            let mut lattice = Lattice::around(center, center, [3, 2, 4], interpolation);
+            // A turned lattice: its bounds are in its own frame.
+            let turn = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.4, 0.9, -0.3);
+            let c = turn.inverse() * center;
+            let mut lattice = Lattice::around(c, c, turn, [3, 2, 4], interpolation);
             for p in &mut lattice.points {
                 *p -= away;
             }

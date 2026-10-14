@@ -113,7 +113,18 @@ save (File → Save visible layers as PLY / SPZ / .splat). The pipeline: `gw_io:
   drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
   locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
   ("visible layers"), like hidden layers.
-- Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a world-aligned cage
+- Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
+  `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
+  scale locally), or a selection's axes (`bounds::principal_frame` of
+  `Document::selection_stats`: X along the longest extent, Y = scene up made square to X;
+  clearly flat selections (mid > 2 × thin spread) get Y = their normal instead). Users can
+  turn the axes: Edit toggle or hold D runs `gw_tools::AxesEditor` (rotate gizmo, Ctrl snaps
+  15°) instead of the active tool, emitting `ToolAction::SetLocalAxes` (`None` = Auto).
+  The app remembers frames per selection (`frames`, matched by `SelectionStats::same_as`,
+  last 64) and carries them through committed transforms (`frame_hint`), so they survive
+  undo/redo and unrelated edits. The lattice cage is fitted in that frame
+  (`Lattice::rotation`, `selection_bounds_in`).
+- Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
   (`J Σ Jᵀ`), SH rotated by the Jacobian's polar rotation (cached, rounded to ~0.5°). Points:
@@ -154,5 +165,5 @@ glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{vie
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
-oriented cages (aligned to the view or the selection), soft falloff into unselected
+view-aligned cages, soft falloff into unselected
 neighbours, multithreaded apply.

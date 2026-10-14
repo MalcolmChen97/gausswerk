@@ -1,5 +1,6 @@
 //! Built-in Gausswerk tools.
 
+mod axes_editor;
 mod lattice_tool;
 mod layers_panel;
 mod selection_tools;
@@ -7,10 +8,11 @@ mod transform_tools;
 
 use gw_plugin_api::Registry;
 
+pub use axes_editor::AxesEditor;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
 pub use selection_tools::{BoxSelect, BrushSelect};
-pub use transform_tools::{TransformKind, TransformPanel, TransformTool};
+pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
 
 pub fn register_all(registry: &mut Registry) {
     registry.register_tool(BoxSelect::default());

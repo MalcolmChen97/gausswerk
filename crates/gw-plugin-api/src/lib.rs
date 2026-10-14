@@ -31,6 +31,11 @@ pub trait Tool {
         false
     }
 
+    /// Whether the shared Global / Local orientation setting applies.
+    fn uses_orientation(&self) -> bool {
+        false
+    }
+
     /// Tool-specific options, shown in the tools panel while the tool is active.
     fn options_ui(&mut self, _ui: &mut egui::Ui) {}
 
@@ -118,17 +123,53 @@ pub struct SelectionStep {
     pub finish: bool,
 }
 
-/// Options shared by transform panels.
+/// Options shared by transform tools and panels.
 #[derive(Clone, Copy, Debug)]
 pub struct TransformSettings {
     /// Editing one numeric scale field changes all three.
     pub uniform_scale: bool,
+    pub orientation: Orientation,
+    /// The gizmo turns the selection's local axes instead of the splats.
+    pub edit_axes: bool,
 }
 
 impl Default for TransformSettings {
     fn default() -> Self {
         Self {
             uniform_scale: true,
+            orientation: Orientation::Global,
+            edit_axes: false,
+        }
+    }
+}
+
+impl TransformSettings {
+    /// The axes to move, turn and scale along for `target`.
+    pub fn axes(&self, target: &TransformTarget) -> Quat {
+        match self.orientation {
+            Orientation::Global => Quat::IDENTITY,
+            Orientation::Local => target.orientation,
+        }
+    }
+}
+
+/// Which axes gizmos and numeric fields use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Orientation {
+    /// The world's axes.
+    #[default]
+    Global,
+    /// The target's own axes: see [`TransformTarget::orientation`].
+    Local,
+}
+
+impl Orientation {
+    pub const ALL: [Self; 2] = [Self::Global, Self::Local];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Global => "Global",
+            Self::Local => "Local",
         }
     }
 }
@@ -138,8 +179,11 @@ impl Default for TransformSettings {
 pub struct TransformTarget {
     /// Pivot in world space: the selection's center, or the cloud's.
     pub pivot: Vec3,
-    /// Orientation of the target's local axes: the cloud's rotation when
-    /// transforming the whole cloud, identity for a selection.
+    /// Orientation of the target's local axes: the layer's rotation when
+    /// transforming a whole layer, else the selection's principal axes (X
+    /// along its longest extent, Y across its thinnest, i.e. the normal of a
+    /// flat patch; see `gw_core::bounds::principal_frame`). The app carries
+    /// a selection's axes along through the transforms it applies to it.
     pub orientation: Quat,
     /// Number of selected splats; 0 means the whole cloud is transformed.
     pub selected: usize,
@@ -160,6 +204,10 @@ pub enum ToolAction {
         delta: Mat4,
         name: String,
     },
+    /// Use these as the selection's local axes ([`TransformTarget::orientation`]),
+    /// or go back to the ones worked out from its shape (`None`). Not an edit
+    /// of the document, so not undoable.
+    SetLocalAxes(Option<Quat>),
     /// Make a layer the active one (not an edit, so not undoable).
     SetActiveLayer(usize),
     /// Draw layer `index` with these settings this frame, without changing
@@ -240,6 +288,13 @@ impl<'a> EditorContext<'a> {
             delta,
             name: name.into(),
         });
+    }
+
+    /// Sets the selection's local axes; `None` goes back to automatic ones.
+    pub fn set_local_axes(&mut self, axes: Option<Quat>) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::SetLocalAxes(_)));
+        self.actions.push(ToolAction::SetLocalAxes(axes));
     }
 
     /// Makes `layer` the active layer.

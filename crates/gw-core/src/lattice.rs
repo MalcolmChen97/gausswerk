@@ -50,12 +50,14 @@ impl Interpolation {
     }
 }
 
-/// A grid of control points over a world-space box.
+/// A grid of control points over a box in the world, which may be turned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lattice {
-    /// The box's minimum corner, where the rest grid starts.
+    /// The box's minimum corner in world space, where the rest grid starts.
     pub origin: Vec3,
-    /// The box's size; every component is positive.
+    /// The box's orientation: its edges run along this rotation's axes.
+    pub rotation: Quat,
+    /// The box's size along its own axes; every component is positive.
     pub size: Vec3,
     resolution: [usize; 3],
     pub interpolation: Interpolation,
@@ -65,11 +67,19 @@ pub struct Lattice {
 }
 
 impl Lattice {
-    /// An undeformed lattice filling the box `min..max`, with `resolution`
+    /// An undeformed lattice filling the box `min..max` of the frame turned by
+    /// `rotation` (coordinates `rotation⁻¹ · world`), with `resolution`
     /// points per axis (each clamped to `2..=MAX_RESOLUTION`).
-    pub fn new(min: Vec3, max: Vec3, resolution: [usize; 3], interpolation: Interpolation) -> Self {
+    pub fn new(
+        min: Vec3,
+        max: Vec3,
+        rotation: Quat,
+        resolution: [usize; 3],
+        interpolation: Interpolation,
+    ) -> Self {
         let mut lattice = Self {
-            origin: min,
+            origin: rotation * min,
+            rotation,
             size: (max - min).max(Vec3::splat(1e-6)),
             resolution: resolution.map(|n| n.clamp(2, MAX_RESOLUTION)),
             interpolation,
@@ -80,12 +90,14 @@ impl Lattice {
     }
 
     /// An undeformed lattice around the box `min..max` (such as the
-    /// selection's bounds): padded a little, so no splat sits right on a
-    /// face, and given some thickness if the box is flat (like a patch of
-    /// ground), so it can still be bent along that axis.
+    /// selection's bounds, in the frame turned by `rotation`): padded a
+    /// little, so no splat sits right on a face, and given some thickness if
+    /// the box is flat (like a patch of ground), so it can still be bent
+    /// along that axis.
     pub fn around(
         min: Vec3,
         max: Vec3,
+        rotation: Quat,
         resolution: [usize; 3],
         interpolation: Interpolation,
     ) -> Self {
@@ -97,6 +109,7 @@ impl Lattice {
         Self::new(
             center - size * 0.5,
             center + size * 0.5,
+            rotation,
             resolution,
             interpolation,
         )
@@ -124,7 +137,7 @@ impl Lattice {
         let t = Vec3::from_array(std::array::from_fn(|k| {
             c[k] as f32 / (self.resolution[k] - 1) as f32
         }));
-        self.origin + self.size * t
+        self.origin + self.rotation * (self.size * t)
     }
 
     pub fn rest_points(&self) -> Vec<Vec3> {
@@ -167,7 +180,7 @@ impl Lattice {
     /// Where world point `p` ends up, and the deformation's Jacobian there
     /// (how it stretches and turns its neighbourhood).
     pub fn deform(&self, p: Vec3) -> (Vec3, Mat3) {
-        let u = (p - self.origin) / self.size;
+        let u = (self.rotation.inverse() * (p - self.origin)) / self.size;
         let [nx, ny, nz] = self.resolution;
         let ax = axis_weights(u.x, nx, self.interpolation);
         let ay = axis_weights(u.y, ny, self.interpolation);
@@ -188,8 +201,10 @@ impl Lattice {
                 }
             }
         }
-        // The derivatives are per unit of `u`; the Jacobian is per world unit.
-        let jacobian = Mat3::from_cols(dx / self.size.x, dy / self.size.y, dz / self.size.z);
+        // The derivatives are per unit of `u`; the Jacobian is per world unit
+        // (and `u` was measured along the box's turned axes).
+        let jacobian = Mat3::from_cols(dx / self.size.x, dy / self.size.y, dz / self.size.z)
+            * Mat3::from_quat(self.rotation.inverse());
         (pos, jacobian)
     }
 }
@@ -359,10 +374,12 @@ mod tests {
     use crate::transform::transform_splats;
     use crate::{History, SelectionChange, Trs};
 
+    /// A turned lattice with every point nudged.
     fn bent(interpolation: Interpolation) -> Lattice {
         let mut l = Lattice::new(
             Vec3::new(-1.0, 0.0, 2.0),
             Vec3::new(3.0, 2.0, 3.0),
+            Quat::from_euler(glam::EulerRot::XYZ, 0.3, -0.5, 0.2),
             [3, 4, 2],
             interpolation,
         );
@@ -373,12 +390,22 @@ mod tests {
         l
     }
 
+    /// The world point at lattice coordinates `u`.
+    fn at(l: &Lattice, u: Vec3) -> Vec3 {
+        l.origin + l.rotation * (l.size * u)
+    }
+
     #[test]
     fn rest_lattice_is_identity() {
-        for interpolation in Interpolation::ALL {
+        let turned = Quat::from_rotation_y(0.7);
+        for (interpolation, rotation) in Interpolation::ALL
+            .into_iter()
+            .flat_map(|i| [(i, Quat::IDENTITY), (i, turned)])
+        {
             let l = Lattice::new(
                 Vec3::ZERO,
                 Vec3::new(2.0, 1.0, 4.0),
+                rotation,
                 [4, 2, 5],
                 interpolation,
             );
@@ -399,7 +426,7 @@ mod tests {
         for interpolation in Interpolation::ALL {
             let l = bent(interpolation);
             // Inside a cell, away from the linear mode's creases.
-            let p = Vec3::new(0.4, 0.45, 2.3);
+            let p = at(&l, Vec3::new(0.4, 0.45, 0.3));
             let (_, j) = l.deform(p);
             let h = 1e-3;
             for axis in 0..3 {
@@ -440,6 +467,7 @@ mod tests {
         let mut lattice = Lattice::around(
             Vec3::new(0.0, 0.0, -1.0),
             Vec3::new(2.0, 1.0, 0.0),
+            Quat::from_rotation_z(0.4),
             [3, 3, 3],
             Interpolation::Smooth,
         );

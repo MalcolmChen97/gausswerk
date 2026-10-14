@@ -5,7 +5,7 @@
 //! applies the result as one undoable edit; Escape drops it. Until then, undo
 //! and redo step through the point moves.
 
-use glam::{Quat, Vec3, Vec4Swizzles as _};
+use glam::{Vec3, Vec4Swizzles as _};
 use gw_core::Command;
 use gw_core::lattice::{DeformSplats, Interpolation, Lattice, MAX_RESOLUTION};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
@@ -217,6 +217,9 @@ impl LatticeTool {
     /// edits that leave the selection as it was.
     fn sync(&mut self, ctx: &ToolContext<'_>) {
         let (doc, target) = (ctx.document, ctx.target);
+        // Local: a cage turned to the selection's own axes, which fits a
+        // tilted patch more snugly than a world-aligned box.
+        let rotation = ctx.transform.axes(&target);
         if target.selected == 0 {
             self.session = None;
             self.drag = None;
@@ -233,15 +236,16 @@ impl LatticeTool {
             if !s.edited()
                 && s.revision == doc.revision
                 && s.lattice.resolution() == self.resolution
+                && s.lattice.rotation == rotation
             {
                 return;
             }
         }
-        let Some((min, max)) = doc.selection_bounds() else {
+        let Some((min, max)) = doc.selection_bounds_in(rotation) else {
             self.session = None;
             return;
         };
-        let lattice = Lattice::around(min, max, self.resolution, self.interpolation);
+        let lattice = Lattice::around(min, max, rotation, self.resolution, self.interpolation);
         self.session = Some(Session {
             picked: vec![false; lattice.points.len()],
             lattice,
@@ -270,8 +274,8 @@ impl LatticeTool {
             projection_matrix: row_matrix(ctx.view.proj),
             viewport: ctx.response.rect,
             modes: GizmoMode::all_from_kind(kind),
-            // The lattice is aligned with the world axes.
-            orientation: GizmoOrientation::Global,
+            // Along the lattice's own axes.
+            orientation: GizmoOrientation::Local,
             pixels_per_point: ctx.ui.ctx().pixels_per_point(),
             visuals: GizmoVisuals {
                 gizmo_size: 70.0,
@@ -281,7 +285,7 @@ impl LatticeTool {
         });
         let current = match &self.drag {
             Some(Drag::Gizmo { now, .. }) => *now,
-            _ => gizmo_transform(centroid, Quat::IDENTITY),
+            _ => gizmo_transform(centroid, session.lattice.rotation),
         };
         let busy = match self.gizmo.interact(ctx.ui, &[current]) {
             Some((_, new)) => {
@@ -322,6 +326,10 @@ impl Tool for LatticeTool {
 
     fn shortcut(&self) -> Option<egui::Key> {
         Some(egui::Key::T)
+    }
+
+    fn uses_orientation(&self) -> bool {
+        true
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

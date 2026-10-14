@@ -816,7 +816,13 @@ fn hide_lock_and_incremental_gpu_updates() {
 /// The lattice the Lattice tool fits around the selection by default.
 fn default_lattice(harness: &Harness<'_, GausswerkApp>) -> gw_core::lattice::Lattice {
     let (min, max) = doc(harness).selection_bounds().expect("a selection");
-    gw_core::lattice::Lattice::around(min, max, [3, 3, 3], gw_core::lattice::Interpolation::Smooth)
+    gw_core::lattice::Lattice::around(
+        min,
+        max,
+        glam::Quat::IDENTITY,
+        [3, 3, 3],
+        gw_core::lattice::Interpolation::Smooth,
+    )
 }
 
 /// Box-picks the row of lattice points at the top of the screen, then drags
@@ -938,4 +944,171 @@ fn lattice_bends_the_selection() {
     for (a, b) in reapplied.iter().zip(&bent) {
         assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
     }
+}
+
+/// The test grid stretched to 2 × 4 (long along Y), then turned 70° about
+/// Y, so its normal points mostly sideways on screen.
+fn tilted_patch() -> (SplatCloud, glam::Quat) {
+    let tilt = glam::Quat::from_rotation_y(70f32.to_radians());
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        let v = tilt * glam::Vec3::new(p[0], p[1] * 2.0, p[2]);
+        *p = v.into();
+    }
+    (cloud, tilt)
+}
+
+fn axes(harness: &Harness<'_, GausswerkApp>) -> glam::Quat {
+    harness
+        .state()
+        .frame_target
+        .expect("document loaded")
+        .orientation
+}
+
+#[test]
+fn local_axes_follow_the_selection() {
+    let (cloud, tilt) = tilted_patch();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    // X along the long side, Y the patch's normal (both up to sign).
+    let frame = axes(&harness);
+    let normal = tilt * glam::Vec3::Z;
+    assert!(
+        (frame * glam::Vec3::X).dot(glam::Vec3::Y).abs() > 0.999,
+        "{frame}"
+    );
+    assert!((frame * glam::Vec3::Y).dot(normal).abs() > 0.999, "{frame}");
+
+    // Turning the selection turns its axes exactly with it.
+    let pivot = pivot(&harness);
+    let turn = glam::Quat::from_axis_angle(glam::Vec3::new(0.3, 1.0, -0.2).normalize(), 0.8);
+    let delta = glam::Mat4::from_translation(pivot)
+        * glam::Mat4::from_quat(turn)
+        * glam::Mat4::from_translation(-pivot);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::CommitTransform {
+            delta,
+            name: "Turn".into(),
+        });
+    harness.step();
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(turn * frame, 1e-4));
+    // Undoing goes back to the shape's own axes.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(frame, 1e-4));
+
+    // In Local mode, the move gizmo's Y arrow pushes the patch along its normal.
+    harness.state_mut().transform_settings.orientation = gw_plugin_api::Orientation::Local;
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot);
+    let y_tip = screen_pos(&harness, pivot + frame * glam::Vec3::Y * 0.1);
+    let along = (y_tip - center).normalized();
+    let before = positions(&harness);
+    drag(&mut harness, center + along * 70.0, center + along * 130.0);
+    shot(&mut harness, "local_move_along_normal");
+    let after = positions(&harness);
+    let moved = glam::Vec3::from(after[0]) - glam::Vec3::from(before[0]);
+    assert!(moved.length() > 0.05, "moved {moved}");
+    let y = frame * glam::Vec3::Y;
+    assert!(
+        moved.normalize().dot(y).abs() > 0.999,
+        "moved {moved} vs normal {y}"
+    );
+}
+
+#[test]
+fn local_axes_can_be_turned_by_hand() {
+    let (cloud, _) = tilted_patch();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    let auto = axes(&harness);
+    let set = |h: &mut Harness<'_, GausswerkApp>, a: Option<glam::Quat>| {
+        h.state_mut()
+            .frame_actions
+            .push(ToolAction::SetLocalAxes(a));
+        h.step();
+        h.step();
+    };
+
+    // Set axes stick, are carried through a transform, and come back on undo.
+    let mine = glam::Quat::from_rotation_z(0.4) * auto;
+    set(&mut harness, Some(mine));
+    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
+    let pivot = pivot(&harness);
+    let turn = glam::Quat::from_rotation_y(0.5);
+    let delta = glam::Mat4::from_translation(pivot)
+        * glam::Mat4::from_quat(turn)
+        * glam::Mat4::from_translation(-pivot);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::CommitTransform {
+            delta,
+            name: "Turn".into(),
+        });
+    harness.step();
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(turn * mine, 1e-4));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
+    // Auto goes back to the axes from the shape.
+    set(&mut harness, None);
+    assert!(axes(&harness).abs_diff_eq(auto, 1e-6));
+
+    // Holding D and dragging a ring of the axes gizmo turns the axes only.
+    harness.event(Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert!(harness.state().editing_axes);
+    let center = screen_pos(&harness, pivot);
+    let before = positions(&harness);
+    drag(
+        &mut harness,
+        center + egui::vec2(0.0, -88.0),
+        center + egui::vec2(70.0, -60.0),
+    );
+    shot(&mut harness, "edit_axes");
+    harness.event(Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert!(!harness.state().editing_axes);
+    assert!(
+        !axes(&harness).abs_diff_eq(auto, 1e-3),
+        "the axes should have turned"
+    );
+    assert_eq!(
+        positions(&harness),
+        before,
+        "editing axes must not move splats"
+    );
+
+    // Esc leaves the Edit toggle.
+    harness.state_mut().transform_settings.edit_axes = true;
+    harness.step();
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(!harness.state().transform_settings.edit_axes);
 }

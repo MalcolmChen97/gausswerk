@@ -142,16 +142,22 @@ impl GausswerkApp {
         let slot = ui.painter().add(egui::Shape::Noop);
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
 
-        viewport::navigate(ui, &response, &mut self.camera, self.active_tool.is_some());
+        let tool_active = self.active_tool.is_some() || self.editing_axes;
+        viewport::navigate(ui, &response, &mut self.camera, tool_active);
 
         let selection_busy = self.pending_selection.is_some()
             && self
                 .with_gpu_splats(|splats, _| splats.selection_pending())
                 .unwrap_or(false);
-        let (Some(i), Some(doc), Some(target)) =
-            (self.active_tool, &self.document, self.frame_target)
-        else {
+        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
+        };
+        // While the local axes are edited, their gizmo takes the tool's place.
+        // `dyn Tool` lets either one be used through the same reference.
+        let tool: &mut dyn gw_plugin_api::Tool = match self.active_tool {
+            _ if self.editing_axes => &mut self.axes_editor,
+            Some(i) => self.registry.tools_mut()[i].as_mut(),
+            None => return,
         };
         let painter = ui.painter_at(rect);
         let view = ViewInfo {
@@ -163,9 +169,8 @@ impl GausswerkApp {
         // The tool's actions are kept apart first, to see whether it is
         // previewing a transform (which panels then show next frame).
         let mut actions = Vec::new();
-        // Disjoint field borrows: the tool comes from `registry` while the
-        // context borrows `document` and the settings.
-        let tool = &mut self.registry.tools_mut()[i];
+        // Disjoint field borrows: the tool comes from `registry` (or is the
+        // axes editor) while the context borrows `document` and the settings.
         let editor = EditorContext::new(
             doc,
             &mut self.selection_settings,
@@ -237,6 +242,12 @@ impl GausswerkApp {
                          is inside.",
                 );
                 ui.separator();
+            }
+            if self.registry.tools_mut()[i].uses_orientation() {
+                let has_selection = self.counts.selected > 0;
+                if gw_tools::orientation_row(ui, &mut self.transform_settings, has_selection) {
+                    self.set_local_axes(None);
+                }
             }
             self.registry.tools_mut()[i].options_ui(ui);
         }

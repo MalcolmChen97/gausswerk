@@ -1,0 +1,131 @@
+//! Turning the selection's local axes without moving the selection, for when
+//! the automatic ones don't match what the user has in mind.
+
+use glam::{Mat4, Vec3, Vec4Swizzles as _};
+use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::{Tool, ToolContext};
+use transform_gizmo_egui::config::GizmoModeKind;
+use transform_gizmo_egui::math::Transform;
+use transform_gizmo_egui::{
+    Gizmo, GizmoConfig, GizmoExt as _, GizmoMode, GizmoOrientation, GizmoVisuals,
+};
+
+use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
+
+/// Angle steps while Ctrl is held.
+const SNAP_DEGREES: f32 = 15.0;
+/// Length of the drawn axes, in points.
+const AXIS_LENGTH: f32 = 110.0;
+
+/// A rotation gizmo that turns the selection's local axes. The app runs it
+/// instead of the active tool while axes are being edited.
+#[derive(Default)]
+pub struct AxesEditor {
+    gizmo: Gizmo,
+    /// The gizmo transform as the drag in progress left it.
+    drag: Option<Transform>,
+}
+
+impl Tool for AxesEditor {
+    fn name(&self) -> &str {
+        "Edit Axes"
+    }
+
+    fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        let target = ctx.target;
+        let rect = ctx.response.rect;
+        if target.selected == 0 {
+            self.drag = None;
+            ctx.painter.text(
+                rect.center_top() + egui::vec2(0.0, 24.0),
+                egui::Align2::CENTER_TOP,
+                "Select splats to edit their axes (a layer's axes are its rotation)",
+                egui::FontId::proportional(14.0),
+                Color32::from_gray(220),
+            );
+            return;
+        }
+        let (snap, down) = ctx
+            .ui
+            .input(|i| (i.modifiers.command, i.pointer.primary_down()));
+        self.gizmo.update_config(GizmoConfig {
+            view_matrix: row_matrix(ctx.view.view),
+            projection_matrix: row_matrix(ctx.view.proj),
+            viewport: rect,
+            modes: GizmoMode::all_from_kind(GizmoModeKind::Rotate),
+            orientation: GizmoOrientation::Local,
+            snapping: snap,
+            snap_angle: SNAP_DEGREES.to_radians(),
+            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            visuals: GizmoVisuals {
+                gizmo_size: 90.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        let current = self
+            .drag
+            .unwrap_or_else(|| gizmo_transform(target.pivot, target.orientation));
+        let mut axes = target.orientation;
+        match self.gizmo.interact(ctx.ui, &[current]) {
+            Some((_, new)) => {
+                self.drag = Some(new[0]);
+                axes = matrix(&new[0]).to_scale_rotation_translation().1;
+                ctx.set_local_axes(Some(axes));
+            }
+            None if down && self.drag.is_some() => {}
+            None => self.drag = None,
+        }
+        draw_axes(ctx, target.pivot, axes);
+    }
+
+    fn deactivate(&mut self) {
+        self.drag = None;
+    }
+}
+
+/// Draws the axes of `axes` from `pivot`, labelled, so the frame is visible
+/// while it's being turned.
+fn draw_axes(ctx: &ToolContext<'_>, pivot: Vec3, axes: glam::Quat) {
+    let rect = ctx.response.rect;
+    let view_proj = ctx.view.proj * ctx.view.view;
+    let to_screen = |p: Vec3| {
+        let clip = view_proj * p.extend(1.0);
+        (clip.w > 1e-6).then(|| {
+            let ndc = clip.xyz() / clip.w;
+            egui::pos2(
+                rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+                rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
+            )
+        })
+    };
+    let Some(center) = to_screen(pivot) else {
+        return;
+    };
+    // World length that shows as `AXIS_LENGTH` across the view at the pivot.
+    let right = Mat4::inverse(&ctx.view.view).x_axis.truncate();
+    let Some(side) = to_screen(pivot + right) else {
+        return;
+    };
+    let length = AXIS_LENGTH / center.distance(side).max(1e-3);
+    let colors = [
+        Color32::from_rgb(235, 70, 70),
+        Color32::from_rgb(90, 210, 90),
+        Color32::from_rgb(80, 140, 255),
+    ];
+    for (k, (label, color)) in ["X", "Y", "Z"].into_iter().zip(colors).enumerate() {
+        let tip = pivot + axes * (Vec3::AXES[k] * length);
+        if let Some(end) = to_screen(tip) {
+            ctx.painter
+                .line_segment([center, end], Stroke::new(2.0, color));
+            ctx.painter.text(
+                end + (end - center).normalized() * 9.0,
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(13.0),
+                color,
+            );
+        }
+    }
+}

@@ -1,6 +1,8 @@
 //! Bounds of point sets.
 
-use glam::Vec3;
+use glam::{Mat3, Quat, Vec3};
+
+use crate::transform::decompose_covariance;
 
 /// Center and radius of the 2nd–98th percentile box of `points` on each axis.
 /// Splat scenes often have far-away floaters that would make a plain AABB useless.
@@ -29,4 +31,144 @@ pub fn robust_bounds(points: &[[f32; 3]]) -> Option<(Vec3, f32)> {
     }
     let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
     Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(1e-3)))
+}
+
+/// A frame (as a rotation) for a point set's shape, from its `covariance`,
+/// meant to be predictable: X along the longest extent, Y the reference's Y
+/// (the scene's up) turned to stand square to X. So a car gets X along its
+/// length and Y up, whatever its width and height.
+///
+/// Only a clearly flat shape (a patch of floor or wall) is different: its Y
+/// is the surface normal. Directions the shape doesn't pin down (the in-plane
+/// axes of a round patch, or every axis of a blob) are taken from
+/// `reference`, and each axis points the same way as the reference's.
+pub fn principal_frame(covariance: Mat3, reference: Quat) -> Quat {
+    let (rotation, spread) = decompose_covariance(covariance);
+    let m = Mat3::from_quat(rotation);
+    let mut axes = [
+        (spread.x, m.x_axis),
+        (spread.y, m.y_axis),
+        (spread.z, m.z_axis),
+    ];
+    // Longest first.
+    axes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let [(long, e_long), (mid, _), (thin, e_thin)] = axes;
+    // Spreads within 10 % of each other don't single out a direction.
+    let distinct = |a: f32, b: f32| a > b * 1.1 + 1e-9;
+    // Flat: at most half as thick as it is wide.
+    let flat = mid > thin * 2.0 + 1e-9;
+    let r = Mat3::from_quat(reference);
+    let refs = [r.x_axis, r.y_axis, r.z_axis];
+    let (x, y) = match (flat, distinct(long, mid)) {
+        (true, true) => (e_long, e_thin),
+        // Flat and round: the reference's X, laid into the plane.
+        (true, false) => (perpendicular(&refs, e_thin), e_thin),
+        // Long: the reference's Y (or Z if X stands upright), turned to
+        // stand square to X.
+        (false, true) => (e_long, perpendicular(&[refs[1], refs[2], refs[0]], e_long)),
+        (false, false) => return reference,
+    };
+    let x = same_way(x, &refs);
+    let y = same_way(y, &[refs[1], refs[2], refs[0]]);
+    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
+/// The first of `candidates` that isn't (nearly) parallel to the unit
+/// vector `n`, made perpendicular to it.
+fn perpendicular(candidates: &[Vec3; 3], n: Vec3) -> Vec3 {
+    candidates
+        .iter()
+        .map(|c| *c - n * c.dot(n))
+        .find(|v| v.length() > 0.3)
+        .unwrap_or_else(|| n.any_orthonormal_vector())
+        .normalize()
+}
+
+/// `v` or `-v`, whichever points along the first of `refs` that isn't
+/// (nearly) perpendicular to it.
+fn same_way(v: Vec3, refs: &[Vec3; 3]) -> Vec3 {
+    let d = refs
+        .iter()
+        .map(|r| v.dot(*r))
+        .find(|d| d.abs() > 0.1)
+        .unwrap_or(1.0);
+    if d < 0.0 { -v } else { v }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn covariance_of(points: &[Vec3]) -> Mat3 {
+        let mean = points.iter().sum::<Vec3>() / points.len() as f32;
+        let mut c = Mat3::ZERO;
+        for p in points {
+            let d = *p - mean;
+            c += Mat3::from_cols(d * d.x, d * d.y, d * d.z);
+        }
+        c * (1.0 / points.len() as f32)
+    }
+
+    /// A `w` × `h` grid of points in the XZ plane, turned by `rotation`.
+    fn patch(w: f32, h: f32, rotation: Quat) -> Vec<Vec3> {
+        let mut points = Vec::new();
+        for i in 0..=10 {
+            for j in 0..=10 {
+                let p = Vec3::new(
+                    w * (i as f32 / 10.0 - 0.5),
+                    0.0,
+                    h * (j as f32 / 10.0 - 0.5),
+                );
+                points.push(rotation * p);
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn frame_follows_the_shape() {
+        let tilt = Quat::from_euler(glam::EulerRot::XYZ, 0.5, 0.3, -0.2);
+        let frame = principal_frame(covariance_of(&patch(4.0, 2.0, tilt)), Quat::IDENTITY);
+        // Y is the patch's normal, X its long side, both up to sign.
+        assert!((frame * Vec3::Y).dot(tilt * Vec3::Y).abs() > 0.999);
+        assert!((frame * Vec3::X).dot(tilt * Vec3::X).abs() > 0.999);
+        // The signs follow the reference.
+        assert!((frame * Vec3::Y).dot(Vec3::Y) > 0.0);
+    }
+
+    #[test]
+    fn long_bulky_shapes_stand_up() {
+        // A car-like box, 4.5 × 1.5 × 1.8 (length, height, width), turned
+        // about the up axis and tipped a little: X along its length, Y up.
+        let mut points = Vec::new();
+        for i in 0..=8 {
+            for j in 0..=4 {
+                for k in 0..=4 {
+                    let t = Vec3::new(i as f32 / 8.0, j as f32 / 4.0, k as f32 / 4.0) - 0.5;
+                    points.push(t * Vec3::new(4.5, 1.5, 1.8));
+                }
+            }
+        }
+        let turn = Quat::from_rotation_y(1.1) * Quat::from_rotation_x(0.05);
+        let points: Vec<Vec3> = points.iter().map(|p| turn * *p).collect();
+        let frame = principal_frame(covariance_of(&points), Quat::IDENTITY);
+        assert!((frame * Vec3::X).dot(turn * Vec3::X).abs() > 0.999);
+        // Square to the length and as close to straight up as that allows.
+        let y = frame * Vec3::Y;
+        assert!(y.dot(frame * Vec3::X).abs() < 1e-5);
+        assert!(y.dot(Vec3::Y) > 0.99, "{y}");
+    }
+
+    #[test]
+    fn round_shapes_borrow_axes_from_the_reference() {
+        // A square patch: the normal comes from the shape, X from the reference.
+        let tilt = Quat::from_rotation_x(0.4);
+        let frame = principal_frame(covariance_of(&patch(2.0, 2.0, tilt)), Quat::IDENTITY);
+        assert!((frame * Vec3::Y).dot(tilt * Vec3::Y) > 0.999);
+        assert!((frame * Vec3::X).dot(Vec3::X) > 0.999);
+        // A blob: just the reference.
+        let reference = Quat::from_rotation_z(0.3);
+        let blob = principal_frame(Mat3::IDENTITY, reference);
+        assert!(blob.abs_diff_eq(reference, 1e-6));
+    }
 }

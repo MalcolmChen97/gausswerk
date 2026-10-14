@@ -7,7 +7,9 @@
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
 use gw_plugin_api::egui::{self, DragValue};
-use gw_plugin_api::{EditorContext, Panel, Tool, ToolContext, TransformTarget};
+use gw_plugin_api::{
+    EditorContext, Orientation, Panel, Tool, ToolContext, TransformSettings, TransformTarget,
+};
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
 use transform_gizmo_egui::{
@@ -171,6 +173,10 @@ impl Tool for TransformTool {
         }
     }
 
+    fn uses_orientation(&self) -> bool {
+        true
+    }
+
     /// W/E/R, as in Maya, 3ds Max, Unity and Unreal.
     fn shortcut(&self) -> Option<egui::Key> {
         Some(match self.kind {
@@ -212,10 +218,16 @@ impl Tool for TransformTool {
         });
 
         let target = ctx.target;
-        let current = self.drag.map_or_else(
-            || gizmo_transform(target.pivot, target.orientation),
-            |(_, now)| now,
-        );
+        // A layer's transform can't hold the shear that scaling it along
+        // other axes than its own would need, so a layer always scales locally.
+        let axes = if self.kind == TransformKind::Scale && target.selected == 0 {
+            target.orientation
+        } else {
+            ctx.transform.axes(&target)
+        };
+        let current = self
+            .drag
+            .map_or_else(|| gizmo_transform(target.pivot, axes), |(_, now)| now);
         let delta = |(start, now): (Transform, Transform)| matrix(&now) * matrix(&start).inverse();
         let dragging = ctx.ui.input(|i| i.pointer.primary_down());
 
@@ -297,12 +309,10 @@ impl TrsFields {
     }
 
     /// The fields as a relative transform around `pivot` (scale, then rotate,
-    /// then move).
-    fn delta_around(&self, pivot: Vec3) -> Mat4 {
-        Mat4::from_translation(self.translation + pivot)
-            * Mat4::from_quat(self.rotation())
-            * Mat4::from_scale(self.scale)
-            * Mat4::from_translation(-pivot)
+    /// then move), measured along the axes of `axes`.
+    fn delta_around(&self, pivot: Vec3, axes: Quat) -> Mat4 {
+        let frame = Mat4::from_rotation_translation(axes, pivot);
+        frame * self.to_trs().matrix() * frame.inverse()
     }
 }
 
@@ -357,16 +367,9 @@ impl Default for TransformPanel {
 impl TrsFields {
     /// Splits a transform around `pivot` back into fields, the inverse of
     /// [`TrsFields::delta_around`].
-    fn around(delta: Mat4, pivot: Vec3) -> Self {
-        let (scale, rotation, _) = delta.to_scale_rotation_translation();
-        Self {
-            translation: delta.transform_point3(pivot) - pivot,
-            ..Self::from_trs(Trs {
-                translation: Vec3::ZERO,
-                rotation,
-                scale,
-            })
-        }
+    fn around(delta: Mat4, pivot: Vec3, axes: Quat) -> Self {
+        let frame = Mat4::from_rotation_translation(axes, pivot);
+        Self::from_trs(Trs::from_matrix(frame.inverse() * delta * frame))
     }
 }
 
@@ -408,6 +411,45 @@ fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool) -> 
              center dot or the outer ring to scale uniformly.)",
     );
     (changed, active)
+}
+
+/// The Global / Local switch, plus editing the selection's local axes.
+/// Returns `true` if Auto was clicked: go back to automatic axes.
+pub fn orientation_row(
+    ui: &mut egui::Ui,
+    settings: &mut TransformSettings,
+    has_selection: bool,
+) -> bool {
+    let mut auto = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Axes");
+        for o in Orientation::ALL {
+            ui.selectable_value(&mut settings.orientation, o, o.label())
+                .on_hover_text(match o {
+                    Orientation::Global => "The world's axes.",
+                    Orientation::Local => {
+                        "A layer's own axes, or a selection's: X along its longest side and \
+                         Y up, or across a flat patch (its normal)."
+                    }
+                });
+        }
+        ui.add_enabled_ui(has_selection, |ui| {
+            let edit = ui
+                .toggle_value(&mut settings.edit_axes, "Edit (D)")
+                .on_hover_text(
+                    "Turn the selection's local axes with a gizmo, without moving it. \
+                     Hold D to edit briefly; Ctrl snaps to 15°.",
+                );
+            if edit.changed() && settings.edit_axes {
+                settings.orientation = Orientation::Local;
+            }
+            auto = ui
+                .button("Auto")
+                .on_hover_text("Go back to the axes worked out from the selection's shape.")
+                .clicked();
+        });
+    });
+    auto
 }
 
 /// Shows fields a gizmo drag is driving: read-only until the drag ends.
@@ -455,14 +497,14 @@ impl TransformPanel {
         if let Some(delta) = ctx.tool_preview
             && self.relative == TrsFields::IDENTITY
         {
-            let live = TrsFields::around(delta, target.pivot);
+            let live = TrsFields::around(delta, target.pivot, ctx.transform.axes(&target));
             gizmo_fields(ui, live, ctx.transform.uniform_scale);
             return;
         }
         let mut fields = self.relative;
         trs_fields(ui, &mut fields, &mut ctx.transform.uniform_scale);
         self.relative = fields;
-        let delta = fields.delta_around(target.pivot);
+        let delta = fields.delta_around(target.pivot, ctx.transform.axes(&target));
         let pending = fields != TrsFields::IDENTITY;
         if pending {
             ctx.preview_transform(delta);
@@ -505,6 +547,9 @@ impl Panel for TransformPanel {
                     .weak(),
             );
             self.cloud_edit = None;
+            if orientation_row(ui, ctx.transform, true) {
+                ctx.set_local_axes(None);
+            }
             self.selection_ui(ui, ctx, target);
         }
         let p = target.pivot;
@@ -528,7 +573,8 @@ mod tests {
             scale: Vec3::splat(1.5),
         };
         let pivot = Vec3::new(3.0, 4.0, 5.0);
-        let back = TrsFields::around(fields.delta_around(pivot), pivot);
+        let axes = Quat::from_euler(EulerRot::XYZ, 0.3, -0.2, 0.9);
+        let back = TrsFields::around(fields.delta_around(pivot, axes), pivot, axes);
         assert!((back.translation - fields.translation).length() < 1e-4);
         assert!((back.rotation_deg - fields.rotation_deg).length() < 1e-2);
         assert!((back.scale - fields.scale).length() < 1e-4);
