@@ -1,0 +1,537 @@
+//! Baking meshes into splats (see `docs/design/mesh-to-splat.md`). This
+//! module places the splats: where they go on the mesh surface, how they're
+//! oriented and sized, and the surface attributes a shader needs to shade
+//! them (normals, tangents, texture coordinates and their footprint). The
+//! shading and the fit to spherical harmonics happen on the GPU.
+//!
+//! Each triangle is sampled on a square lattice in its plane. The lattice
+//! depends only on the plane (not on the triangle), so triangles in the same
+//! plane, such as the two halves of a quad, share it and their seam doesn't
+//! show. A point on a shared edge belongs to exactly one of the triangles (the
+//! "top-left" rule of rasterizers). A triangle smaller than a lattice cell
+//! still contains a point with the probability its area implies, so dense
+//! meshes get covered as evenly as coarse ones.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use glam::{DVec2, Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+
+use crate::mesh::{Material, MeshScene, Primitive};
+use crate::primitive::Surfel;
+
+/// One splat on a mesh surface, in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub position: Vec3,
+    /// The disc: local X and Y in the triangle's plane, Z its normal (on the
+    /// side the vertex normals face).
+    pub rotation: Quat,
+    /// Unit shading normal, interpolated from the vertex normals.
+    pub normal: Vec3,
+    /// Tangent along increasing u of the normal texture's coordinates, with
+    /// the bitangent sign in w (bitangent = w · normal × tangent).
+    pub tangent: Vec4,
+    /// Texture coordinates, sets 0 and 1 (zero if the mesh has none).
+    pub uv: [Vec2; 2],
+    /// Per UV set, how the texture coordinates change over one spacing along
+    /// the disc's X and Y: the footprint for filtered texture lookups.
+    pub uv_footprint: [[Vec2; 2]; 2],
+    /// Linear RGBA vertex color (white if the mesh has none).
+    pub color: Vec4,
+}
+
+impl Sample {
+    /// The sample as a [`Surfel`] of the given spacing.
+    pub fn surfel(&self, spacing: f32) -> Surfel {
+        Surfel {
+            position: self.position,
+            rotation: self.rotation,
+            spacing: Vec2::splat(spacing),
+        }
+    }
+}
+
+/// A primitive of a node, with the samples placed on it.
+#[derive(Clone, Debug)]
+pub struct Part {
+    /// Index into [`MeshScene::nodes`].
+    pub node: usize,
+    /// Index into the node's mesh's primitives.
+    pub primitive: usize,
+    pub material: Arc<Material>,
+    /// Mesh to world: the layer's transform times the node's.
+    pub model: Mat4,
+    /// The node's color matrix and opacity (with its ancestors').
+    pub tint: Mat3,
+    pub opacity: f32,
+    /// Its samples in [`Placement::samples`].
+    pub samples: Range<usize>,
+}
+
+/// Splats placed on a mesh scene: [`place`]'s result.
+#[derive(Clone, Debug, Default)]
+pub struct Placement {
+    /// Distance between neighbouring samples.
+    pub spacing: f32,
+    pub samples: Vec<Sample>,
+    /// The parts with samples, in order: their ranges cover `samples`.
+    pub parts: Vec<Part>,
+}
+
+/// Visible primitives of `scene` with their mesh-to-world transforms.
+fn visible_primitives(
+    scene: &MeshScene,
+    model: Mat4,
+) -> impl Iterator<Item = (usize, usize, &Primitive, Mat4, Mat3, f32)> {
+    let resolved = scene.resolve();
+    scene
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, node)| {
+            let r = resolved[i];
+            let mesh = node.mesh.as_ref().filter(|_| r.visible)?;
+            Some((i, mesh, model * r.matrix, r.tint, r.opacity))
+        })
+        .flat_map(|(i, mesh, m, tint, opacity)| {
+            mesh.primitives
+                .iter()
+                .enumerate()
+                .map(move |(k, p)| (i, k, p, m, tint, opacity))
+        })
+}
+
+/// World-space corners of triangle `t` of `p`.
+fn corners(p: &Primitive, t: &[u32; 3], model: Mat4) -> [Vec3; 3] {
+    t.map(|i| model.transform_point3(Vec3::from(p.positions[i as usize])))
+}
+
+/// Total area of the visible meshes of `scene` placed with `model` (the
+/// layer's transform), in world units.
+pub fn surface_area(scene: &MeshScene, model: Mat4) -> f32 {
+    let mut area = 0.0f64;
+    for (_, _, p, m, _, _) in visible_primitives(scene, model) {
+        for t in p.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners(p, t, m);
+            area += 0.5 * (b - a).cross(c - a).length() as f64;
+        }
+    }
+    area as f32
+}
+
+/// The spacing that puts about `budget` splats on a surface of `area`.
+pub fn spacing_for_budget(area: f32, budget: usize) -> f32 {
+    (area / budget.max(1) as f32).sqrt()
+}
+
+/// The sampling lattice of a plane: points `(i, j) · spacing + offset` in
+/// the plane's (u, v) coordinates, for integers i, j.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lattice {
+    u: Vec3,
+    v: Vec3,
+    /// In units of the spacing, 0..1.
+    offset: DVec2,
+}
+
+impl Lattice {
+    /// The lattice of the plane with unit normal `n` through `point`, the
+    /// same for `n` and `-n` and any point of the plane.
+    fn of_plane(n: Vec3, point: Vec3, spacing: f32) -> Self {
+        // One normal per plane, whichever way the triangle faces.
+        let n = if n.dot(Vec3::new(0.573, 0.707, 0.415)) < 0.0 {
+            -n
+        } else {
+            n
+        };
+        // Lines across walls run level, on floors along X.
+        let helper = if n.y.abs() < 0.99 { Vec3::Y } else { Vec3::X };
+        let u = (helper - n * n.dot(helper)).normalize();
+        // Different planes get unrelated offsets. A fixed one would put the
+        // lattice in the same spot on every face of a mesh centered on the
+        // origin (a sphere's faces would all get the same count), skewing
+        // the density. Hashing the rounded plane keeps the offset the same
+        // for triangles in one plane.
+        let key = (n * 4096.0)
+            .round()
+            .as_ivec3()
+            .to_array()
+            .map(|k| k as i64)
+            .into_iter()
+            .chain([(n.dot(point) as f64 / spacing as f64 * 64.0).round() as i64]);
+        let mut h = 0x243f_6a88_85a3_08d3u64;
+        for k in key {
+            h = mix(h ^ k as u64);
+        }
+        let unit = |h: u64| (h >> 11) as f64 / (1u64 << 53) as f64;
+        Self {
+            u,
+            v: n.cross(u),
+            offset: DVec2::new(unit(h), unit(mix(h))),
+        }
+    }
+
+    /// `p`'s plane coordinates in units of the spacing, relative to the
+    /// lattice, so lattice points are at integer coordinates.
+    fn coordinates(&self, p: Vec3, inv_spacing: f64) -> DVec2 {
+        DVec2::new(p.dot(self.u) as f64, p.dot(self.v) as f64) * inv_spacing - self.offset
+    }
+}
+
+/// SplitMix64's finalizer: scrambles the bits of `z`.
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Whether a point exactly on the edge from `p` to `q` of a counterclockwise
+/// triangle belongs to it: edges on its top or left side do, so of two
+/// triangles sharing an edge exactly one gets the point.
+fn owns_edge(p: DVec2, q: DVec2) -> bool {
+    let e = q - p;
+    e.y < 0.0 || (e.y == 0.0 && e.x > 0.0)
+}
+
+/// The integer points inside the triangle `t` (counterclockwise, in lattice
+/// coordinates), as barycentric weights of its corners.
+fn lattice_points(t: [DVec2; 3], mut emit: impl FnMut([f64; 3])) {
+    let area2 = (t[1] - t[0]).perp_dot(t[2] - t[0]);
+    if area2 <= 0.0 {
+        return;
+    }
+    let min = t[0].min(t[1]).min(t[2]);
+    let max = t[0].max(t[1]).max(t[2]);
+    let edges = [(1, 2), (2, 0), (0, 1)];
+    let owns = edges.map(|(i, j)| owns_edge(t[i], t[j]));
+    for j in min.y.ceil() as i64..=max.y.floor() as i64 {
+        for i in min.x.ceil() as i64..=max.x.floor() as i64 {
+            let q = DVec2::new(i as f64, j as f64);
+            // Edge functions: twice the area of the sub-triangle opposite
+            // each corner, all positive inside.
+            let w = edges.map(|(a, b)| (t[b] - t[a]).perp_dot(q - t[a]));
+            let inside = (0..3).all(|k| w[k] > 0.0 || (w[k] == 0.0 && owns[k]));
+            if inside {
+                emit(w.map(|w| w / area2));
+            }
+        }
+    }
+}
+
+/// Places splats `spacing` apart on the visible meshes of `scene`, which a
+/// layer shows with transform `model`.
+pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
+    let mut placement = Placement {
+        spacing,
+        ..Default::default()
+    };
+    if !spacing.is_finite() || spacing <= 0.0 {
+        return placement;
+    }
+    let inv_spacing = 1.0 / spacing as f64;
+    for (node, primitive, p, m, tint, opacity) in visible_primitives(scene, model) {
+        let start = placement.samples.len();
+        let normal_matrix = Mat3::from_mat4(m).inverse().transpose();
+        let model3 = Mat3::from_mat4(m);
+        // The normal map's UV set and transform decide the tangents.
+        let normal_tex = p.material.normal_texture.as_ref();
+        let tangent_set = normal_tex.map_or(0, |t| t.uv_set.min(1) as usize);
+        let tangent_xform = normal_tex.map_or(Mat2::IDENTITY, |t| {
+            Mat2::from_cols(t.transform[0].into(), t.transform[1].into())
+        });
+        for t in p.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners(p, t, m);
+            let Some(face) = (b - a).cross(c - a).try_normalize() else {
+                continue;
+            };
+            let vertex = |i: usize| t[i] as usize;
+            let normals = [0, 1, 2]
+                .map(|i| (normal_matrix * Vec3::from(p.normals[vertex(i)])).normalize_or_zero());
+            // The disc faces the way the vertex normals do, whatever the winding.
+            let mean_normal = normals[0] + normals[1] + normals[2];
+            let z = if face.dot(mean_normal) < 0.0 {
+                -face
+            } else {
+                face
+            };
+
+            let lattice = Lattice::of_plane(face, a, spacing);
+            let mut t2 = [a, b, c].map(|p| lattice.coordinates(p, inv_spacing));
+            let mut order = [0usize, 1, 2];
+            if (t2[1] - t2[0]).perp_dot(t2[2] - t2[0]) < 0.0 {
+                t2.swap(1, 2);
+                order.swap(1, 2);
+            }
+
+            let x = lattice.u;
+            let y = z.cross(x);
+            let rotation = Quat::from_mat3(&Mat3::from_cols(x, y, z));
+            // UV change along the disc's axes over one spacing: solve
+            // d = α e1 + β e2 in the plane, then duv = α Δuv1 + β Δuv2.
+            let (e1, e2) = (b - a, c - a);
+            let gram = Mat2::from_cols(
+                Vec2::new(e1.dot(e1), e1.dot(e2)),
+                Vec2::new(e1.dot(e2), e2.dot(e2)),
+            );
+            let gram_inv = gram.inverse();
+            let coefficients = |d: Vec3| gram_inv * Vec2::new(d.dot(e1), d.dot(e2));
+            let (cx, cy) = (coefficients(x * spacing), coefficients(y * spacing));
+            let uvs = p.uvs.each_ref().map(|set| {
+                set.as_ref().map_or([Vec2::ZERO; 3], |uv| {
+                    [0, 1, 2].map(|i| Vec2::from(uv[vertex(i)]))
+                })
+            });
+            let uv_footprint = uvs.map(|uv| {
+                let (d1, d2) = (uv[1] - uv[0], uv[2] - uv[0]);
+                [cx.x * d1 + cx.y * d2, cy.x * d1 + cy.y * d2]
+            });
+            // Without vertex tangents: along increasing u of the normal map
+            // (as the mesh shader derives them), bitangent n × t.
+            let face_tangent = {
+                let uv = uvs[tangent_set].map(|uv| tangent_xform * uv);
+                let (d1, d2) = (uv[1] - uv[0], uv[2] - uv[0]);
+                let det = d1.perp_dot(d2);
+                ((e1 * d2.y - e2 * d1.y) * det.signum())
+                    .try_normalize()
+                    .unwrap_or(x)
+            };
+            let colors = p.colors.as_ref().map_or([Vec4::ONE; 3], |c| {
+                [0, 1, 2].map(|i| Vec4::from(c[vertex(i)]))
+            });
+            let tangents = p.tangents.as_ref().map(|tan| {
+                [0, 1, 2].map(|i| {
+                    let t = Vec4::from(tan[vertex(i)]);
+                    (model3 * t.truncate()).extend(t.w)
+                })
+            });
+
+            lattice_points(t2, |w| {
+                // Weights of the corners in their original order.
+                let mut weight = [0.0f32; 3];
+                for k in 0..3 {
+                    weight[order[k]] = w[k] as f32;
+                }
+                let mix3 = |q: [Vec3; 3]| q[0] * weight[0] + q[1] * weight[1] + q[2] * weight[2];
+                let mix2 = |q: [Vec2; 3]| q[0] * weight[0] + q[1] * weight[1] + q[2] * weight[2];
+                let mix4 = |q: [Vec4; 3]| q[0] * weight[0] + q[1] * weight[1] + q[2] * weight[2];
+                let normal = mix3(normals).try_normalize().unwrap_or(z);
+                let tangent = match tangents {
+                    Some(tan) => {
+                        let t = mix4(tan);
+                        let sign = if t.w < 0.0 { -1.0 } else { 1.0 };
+                        t.truncate().normalize_or(face_tangent).extend(sign)
+                    }
+                    None => face_tangent.extend(1.0),
+                };
+                placement.samples.push(Sample {
+                    position: mix3([a, b, c]),
+                    rotation,
+                    normal,
+                    tangent,
+                    uv: uvs.map(mix2),
+                    uv_footprint,
+                    color: mix4(colors),
+                });
+            });
+        }
+        if placement.samples.len() > start {
+            placement.parts.push(Part {
+                node,
+                primitive,
+                material: p.material.clone(),
+                model: m,
+                tint,
+                opacity,
+                samples: start..placement.samples.len(),
+            });
+        }
+    }
+    placement
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::{Mesh, MeshNode};
+
+    fn scene(p: Primitive) -> MeshScene {
+        MeshScene::single(Mesh::new("m", vec![p]))
+    }
+
+    /// A `size` × `size` square in XZ facing +Y, from the origin, split into
+    /// `n` × `n` quads of two triangles. UVs are x and z / size.
+    fn grid(size: f32, n: u32) -> Primitive {
+        let mut positions = Vec::new();
+        let mut uvs = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, z) = (i as f32 / n as f32, j as f32 / n as f32);
+                positions.push([x * size, 0.0, z * size]);
+                uvs.push([x, z]);
+            }
+        }
+        let mut indices = Vec::new();
+        let at = |i, j| j * (n + 1) + i;
+        for j in 0..n {
+            for i in 0..n {
+                // Counterclockwise seen from +Y.
+                indices.extend([at(i, j), at(i, j + 1), at(i + 1, j)]);
+                indices.extend([at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)]);
+            }
+        }
+        let mut p = Primitive::new(
+            positions,
+            Some(vec![[0.0, 1.0, 0.0]; ((n + 1) * (n + 1)) as usize]),
+            indices,
+            Arc::new(Material::default()),
+        );
+        p.uvs[0] = Some(uvs);
+        p
+    }
+
+    fn min_distance(samples: &[Sample]) -> f32 {
+        let mut min = f32::INFINITY;
+        for (i, a) in samples.iter().enumerate() {
+            for b in &samples[i + 1..] {
+                min = min.min(a.position.distance(b.position));
+            }
+        }
+        min
+    }
+
+    #[test]
+    fn a_quad_gets_an_even_lattice_without_seam() {
+        let placement = place(&scene(grid(1.0, 1)), Mat4::IDENTITY, 0.1);
+        assert_eq!(placement.samples.len(), 100);
+        // No point twice on the diagonal, none missing next to it.
+        assert!(min_distance(&placement.samples) > 0.099);
+        assert_eq!(placement.parts.len(), 1);
+        assert_eq!(placement.parts[0].samples, 0..100);
+    }
+
+    #[test]
+    fn tiny_coplanar_triangles_share_the_lattice() {
+        // 20 000 triangles, each far smaller than a lattice cell.
+        let coarse = place(&scene(grid(1.0, 1)), Mat4::IDENTITY, 0.1);
+        let fine = place(&scene(grid(1.0, 100)), Mat4::IDENTITY, 0.1);
+        assert_eq!(fine.samples.len(), coarse.samples.len());
+        assert!(min_distance(&fine.samples) > 0.099);
+    }
+
+    #[test]
+    fn curved_dense_meshes_get_the_expected_count() {
+        // A finely tessellated sphere: every triangle has its own plane.
+        let (rings, segments) = (60u32, 120u32);
+        let mut positions = Vec::new();
+        for r in 0..=rings {
+            let theta = std::f32::consts::PI * r as f32 / rings as f32;
+            for s in 0..=segments {
+                let phi = std::f32::consts::TAU * s as f32 / segments as f32;
+                positions.push([
+                    theta.sin() * phi.cos(),
+                    theta.cos(),
+                    theta.sin() * phi.sin(),
+                ]);
+            }
+        }
+        let mut indices = Vec::new();
+        let at = |r, s| r * (segments + 1) + s;
+        for r in 0..rings {
+            for s in 0..segments {
+                indices.extend([at(r, s), at(r, s + 1), at(r + 1, s)]);
+                indices.extend([at(r + 1, s), at(r, s + 1), at(r + 1, s + 1)]);
+            }
+        }
+        let normals = positions.clone();
+        let p = Primitive::new(
+            positions,
+            Some(normals),
+            indices,
+            Arc::new(Material::default()),
+        );
+        let scene = scene(p);
+        let spacing = 0.05;
+        let area = surface_area(&scene, Mat4::IDENTITY);
+        let expected = area / (spacing * spacing);
+        let placement = place(&scene, Mat4::IDENTITY, spacing);
+        let n = placement.samples.len() as f32;
+        assert!((n / expected - 1.0).abs() < 0.03, "{n} vs {expected}");
+        // Discs face outwards, along the vertex normals.
+        for s in &placement.samples {
+            let z = s.rotation * Vec3::Z;
+            assert!(z.dot(s.position.normalize()) > 0.99);
+            assert!(s.normal.dot(s.position.normalize()) > 0.999);
+        }
+    }
+
+    #[test]
+    fn layer_transform_and_hidden_nodes() {
+        let mut scene = scene(grid(1.0, 1));
+        let model = Mat4::from_scale(Vec3::splat(2.0));
+        assert!((surface_area(&scene, model) - 4.0).abs() < 1e-5);
+        assert_eq!(place(&scene, model, 0.1).samples.len(), 400);
+        assert_eq!(spacing_for_budget(4.0, 400), 0.1);
+
+        let mut child = MeshNode::new("child", Some(0), Mat4::from_translation(Vec3::Y));
+        child.mesh = scene.nodes[0].mesh.clone();
+        scene.nodes.push(child);
+        let both = place(&scene, Mat4::IDENTITY, 0.1);
+        assert_eq!(both.samples.len(), 200);
+        assert_eq!(both.parts.len(), 2);
+        assert_eq!(both.parts[1].samples, 100..200);
+        assert!(
+            both.samples[100..]
+                .iter()
+                .all(|s| (s.position.y - 1.0).abs() < 1e-6)
+        );
+        scene.nodes[0].visible = false;
+        assert!(place(&scene, Mat4::IDENTITY, 0.1).samples.is_empty());
+    }
+
+    #[test]
+    fn reversed_winding_still_faces_the_normals() {
+        let mut p = grid(1.0, 1);
+        for t in p.indices.as_chunks_mut::<3>().0 {
+            t.swap(1, 2);
+        }
+        let placement = place(&scene(p), Mat4::IDENTITY, 0.1);
+        assert_eq!(placement.samples.len(), 100);
+        for s in &placement.samples {
+            assert!((s.rotation * Vec3::Z).dot(Vec3::Y) > 0.999);
+        }
+    }
+
+    #[test]
+    fn texture_coordinates_and_footprint() {
+        // UVs are (x, z) / 2 on a 2 × 2 square.
+        let placement = place(&scene(grid(2.0, 1)), Mat4::IDENTITY, 0.1);
+        for s in &placement.samples {
+            let expected = Vec2::new(s.position.x, s.position.z) / 2.0;
+            assert!(s.uv[0].distance(expected) < 1e-5);
+            // One spacing (0.1) is 0.05 in UV, whatever the direction.
+            for d in s.uv_footprint[0] {
+                assert!((d.length() - 0.05).abs() < 1e-5, "{d}");
+            }
+            // u increases along +X.
+            assert!(s.tangent.truncate().distance(Vec3::X) < 1e-5);
+            assert_eq!(s.tangent.w, 1.0);
+            assert!(s.color.distance(Vec4::ONE) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn plane_lattices() {
+        let wall = Lattice::of_plane(Vec3::X, Vec3::new(2.0, 0.0, 0.0), 0.1);
+        // Vertical u, so the rows along v are level.
+        assert!(wall.u.distance(Vec3::Y) < 1e-6);
+        assert!(wall.v.dot(Vec3::X).abs() < 1e-6);
+        // Both faces of a plane and any point in it give the same lattice.
+        let other_point = Lattice::of_plane(-Vec3::X, Vec3::new(2.0, 5.0, -3.0), 0.1);
+        assert_eq!(wall, other_point);
+        // A parallel plane gets another offset.
+        let parallel = Lattice::of_plane(Vec3::X, Vec3::new(3.0, 0.0, 0.0), 0.1);
+        assert_ne!(wall.offset, parallel.offset);
+    }
+}

@@ -126,6 +126,14 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
   Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
+- Mesh-to-splat bake (in progress, plan in `docs/design/mesh-to-splat.md`): mesh shading is
+  split into `material.wgsl` (bindings, UV helpers) + `pbr.wgsl` (`Surface`, `light(s, v)`),
+  prepended via `scene::lighting_source()` so a compute bake can reuse it. Placement
+  (`gw_core::bake::place`): a square lattice per plane (axes from the normal, offset hashed
+  from the rounded plane, so coplanar triangles share it and different planes don't
+  correlate), top-left edge rule, discs on the face normal; samples carry interpolated
+  normal/tangent/UVs/vertex colour and UV footprints per spacing for `textureSampleGrad`.
+  Not wired to the UI yet; next is the bake compute pass.
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -251,5 +259,6 @@ neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
 transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,
 Draco/meshopt), mesh export, picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
-casting shadows, persisting the HDRI path. Later: baking lit glTF meshes into splats, see
-`docs/design/mesh-to-splat.md`.
+casting shadows, persisting the HDRI path. Mesh-to-splat: the bake compute pass (shade K
+directions per sample, tone map, SH-3 fit), "Convert to splats", a PSNR test against the mesh
+render (see `docs/design/mesh-to-splat.md`).

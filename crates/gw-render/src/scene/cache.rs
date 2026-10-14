@@ -56,7 +56,7 @@ pub(crate) struct GpuMaterial {
     pub double_sided: bool,
 }
 
-/// Mirrors `Material` in `mesh.wgsl`.
+/// Mirrors `Material` in `material.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {

@@ -1,6 +1,7 @@
 # Design note: baking lit meshes into splats
 
-Status: planned, not started. Depends on mesh import and display (glTF/glb as a mesh layer).
+Status: in progress. Mesh import, mesh layers and PBR display (the prerequisite) are done;
+the bake itself is being built (see [Plan](#plan)).
 
 ## Goal
 
@@ -48,7 +49,9 @@ Bake per splat:
   display-referred colors. Apply exposure, white balance and tonemapping, then sRGB-encode
   *each sample* before fitting. Since the fit is per sample, a nonlinear tonemap costs nothing.
   These are bake parameters with a live preview: the baked layer renders next to the scene, so
-  matching by eye beats automatic estimation.
+  matching by eye beats automatic estimation. The mesh preview already applies exposure and
+  tone mapping in `post.wgsl`; the bake uses the same code, so the baked splats match the mesh
+  as it was shown.
 
 ### Limits
 
@@ -68,17 +71,21 @@ Outdoors the sun dominates, and a trained scene can't supply it: its sky is low 
 parts:
 
 - **Sun:** a directional light with direction, intensity and color, set by the user while
-  comparing against the scene's own shadows.
-- **Environment from the scene:** render a cubemap of the splat scene at the object's position
-  with the existing renderer and use it as image-based lighting: an irradiance SH for diffuse,
-  plus split-sum prefiltered specular with a BRDF lookup table, as real-time glTF viewers do. This
-  gives sky fill and the scene's color tint.
+  comparing against the scene's own shadows. Exists (Lighting tab), including "Match
+  environment".
+- **Environment:** image-based lighting, as real-time glTF viewers do: SH9 irradiance for
+  diffuse, split-sum prefiltered specular with Karis's analytic environment BRDF. Exists, fed by
+  an HDRI or the procedural sky. The bake uses whatever the mesh preview uses.
+- **Environment from the scene (later):** render an equirect map of the splat scene at the
+  object's position with the existing renderer and feed it through the same prefilter. This
+  gives the scene's own sky fill and color tint, and becomes one more environment source.
 
 ### Sun shadows
 
 A shadow map from the sun's direction (not ray tracing):
 
-- Including the **mesh** gives self-shadowing (e.g. pergola slats on the patio floor).
+- Including the **mesh** gives self-shadowing (e.g. pergola slats on the patio floor). Exists:
+  a 2048² map fitted to the meshes' bounds.
 - Including the **scene splats** gives the house's shadow on the new object. Splat depth from the
   sun's view is a variation of the depth compositing in `pick.wgsl` / `pick::seen_depth`.
 
@@ -132,20 +139,48 @@ density. A splat budget slider keeps exported files reasonable.
 
 - glTF parsing: `gw-io` (already planned).
 - Calibration data: `gw-core` (`Document`).
-- Bake (placement, shading, fitting, shadow map) and the environment capture: a tool/plugin behind a Cargo
-  feature, with the heavy per-splat work in WGSL compute shaders. The tool emits commands; the
-  renderer only mirrors the result.
+- Placement: `gw_core::bake` (CPU, pure data, unit-tested).
+- Shading: the PBR code is shared between the mesh fragment shader and the bake.
+  `material.wgsl` holds the material bindings, `pbr.wgsl` the lighting of a `Surface` (position,
+  normals, material values) for a view direction. The fragment shader builds a `Surface` from
+  its interpolated attributes; the bake builds one per splat from the placement and lights it
+  from many directions.
+- Bake (shading, fitting): a compute pass in `gw-render` that reuses the scene renderer's
+  environment, shadow map and material bind groups. The UI (a panel behind a Cargo feature)
+  emits an `AddLayer` command; the renderer only mirrors the result.
 - "Inside mesh" selection: alongside the existing GPU selection modes.
 
 ## Plan
 
-1. Scene calibration (ground plane, scale).
-2. Mesh import and placement as a mesh layer (prerequisite).
-3. Bake: placement, PBR shading, SH fit, sun light, environment captured from the scene.
-4. Sun shadow map including the scene splats.
-5. "Inside mesh" selection for carving the scene.
+Done:
 
-Steps 1 and 5 are small and useful without the rest.
+- Mesh import (glTF/GLB, OBJ, PLY meshes) and placement as a mesh layer.
+- PBR display with IBL, sun and a mesh shadow map; exposure and tone mapping.
+
+Next, in order:
+
+1. **Shared shading code**: split `shade()` in `mesh.wgsl` into material sampling and the
+   lighting of a `Surface` for a view direction, so a compute shader can call the lighting.
+2. **Placement** (`gw_core::bake::place`): splats on the visible mesh nodes at the layer's
+   transform. Each triangle is sampled on a square lattice of the target spacing in its plane.
+   The lattice depends only on the plane, so coplanar triangles (split quads, floors) share it
+   and their seams don't show. A triangle smaller than a lattice cell gets a point with the
+   probability its area implies, so coverage stays even on dense meshes. The disc follows the
+   face normal; each sample keeps the interpolated normal, tangent (vertex tangents, else from
+   the triangle's UVs), UVs, vertex color and UV gradients across one spacing (for
+   `textureSampleGrad`, which compute shaders can use). Spacing is set directly or derived
+   from a splat budget.
+3. **Bake pass**: per splat, sample the material, shade K Fibonacci directions in the tangent
+   frame, apply exposure / tone mapping / sRGB, fit SH 3 with one precomputed weighted and
+   regularized pseudo-inverse, rotate to world.
+4. **Convert to splats**: an `AddLayer` with the result; the mesh layer is hidden. Mesh layers
+   aren't saved yet, so re-baking works within a session only.
+5. **Validation**: render the mesh and the baked splats from the same cameras and compare PSNR
+   (a GPU test on a real model, e.g. DamagedHelmet).
+6. Sun shadow map including the scene splats.
+7. Environment captured from the splat scene.
+8. Scene calibration (ground plane, scale) and "inside mesh" selection for carving. Both are
+   small and useful without the rest.
 
 ### Later, if needed
 
@@ -155,4 +190,3 @@ Steps 1 and 5 are small and useful without the rest.
   corrects the blending between overlapping splats, which the per-splat fit ignores.
 - Shadows from the object onto the scene ("shadow catcher": darken nearby scene splats' DC by a
   visibility ratio, as an undoable command).
-- Validation: render mesh and baked splats from the same cameras and compare PSNR.

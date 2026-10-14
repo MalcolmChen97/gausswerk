@@ -162,6 +162,22 @@ impl SceneFrame {
     }
 }
 
+/// The WGSL that lights a surface point: frame data, material bindings and the
+/// BRDF (`frame.wgsl`, `material.wgsl`, `pbr.wgsl`). Shaders that shade mesh
+/// surfaces (the mesh pass, the mesh-to-splat bake) start with it.
+pub(crate) fn lighting_source() -> String {
+    [
+        include_str!("frame.wgsl"),
+        include_str!("material.wgsl"),
+        include_str!("pbr.wgsl"),
+    ]
+    .concat()
+}
+
+fn mesh_shader_source() -> String {
+    lighting_source() + include_str!("mesh.wgsl")
+}
+
 /// Mirrors `Frame` in `frame.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -297,10 +313,7 @@ impl SceneRenderer {
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         };
-        let mesh_module = shader(
-            "mesh.wgsl",
-            &format!("{frame_source}{}", include_str!("mesh.wgsl")),
-        );
+        let mesh_module = shader("mesh.wgsl", &mesh_shader_source());
         let background_module = shader(
             "background.wgsl",
             &format!("{frame_source}{}", include_str!("background.wgsl")),
