@@ -485,3 +485,100 @@ fn every_theme_renders() {
         shot(&mut harness, &format!("theme_{}", theme.label()));
     }
 }
+
+/// Presses at `a` and moves to `b` without releasing.
+fn press_and_move(harness: &mut Harness<'_, GausswerkApp>, a: Pos2, b: Pos2) {
+    let press = Event::PointerButton {
+        pos: a,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(a));
+    harness.step();
+    harness.event(press);
+    harness.step();
+    for k in 1..=6 {
+        harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 6.0)));
+        harness.step();
+    }
+}
+
+fn release(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
+    harness.event(Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    harness.step();
+}
+
+fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
+    harness.state().document.as_ref().unwrap().transform.scale
+}
+
+#[test]
+fn transform_panel_follows_the_gizmo() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    let (a, b) = (
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
+    );
+    press_and_move(&mut harness, a, b);
+    // Panels show the preview from the previous frame: settle one frame.
+    harness.step();
+    // Mid-drag the panel shows the gizmo's values, read-only.
+    assert!(harness.query_by_label("Gizmo in use…").is_some());
+    let preview = harness.state().tool_preview.expect("gizmo preview");
+    shot(&mut harness, "9_panel_follows_gizmo");
+    release(&mut harness, b);
+    assert!(harness.query_by_label("Gizmo in use…").is_none());
+    // The committed transform is what was previewed.
+    let committed = harness
+        .state()
+        .document
+        .as_ref()
+        .unwrap()
+        .transform
+        .matrix();
+    assert!(
+        committed.abs_diff_eq(preview, 1e-4),
+        "{committed} vs {preview}"
+    );
+}
+
+#[test]
+fn scale_dot_is_uniform_and_axes_are_not() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::R, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+
+    // The center dot: up and right grows uniformly.
+    drag(&mut harness, center, center + egui::vec2(30.0, -30.0));
+    let s = cloud_scale(&harness);
+    assert!(s.x > 1.2 && s.x == s.y && s.y == s.z, "dot scale {s}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // The X handle (pointing left from this side) scales only X, even with
+    // the panel's "Uniform scale" on: that setting is for numeric input.
+    assert!(harness.state().transform_settings.uniform_scale);
+    let x_handle = center + egui::vec2(-60.0, 0.0);
+    drag(&mut harness, x_handle, x_handle + egui::vec2(-40.0, 0.0));
+    let s = cloud_scale(&harness);
+    assert!(
+        s.x != 1.0 && s.y == 1.0 && s.z == 1.0,
+        "single-axis scale {s}"
+    );
+}

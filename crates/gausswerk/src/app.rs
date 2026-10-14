@@ -7,7 +7,7 @@ use gw_core::{
     Command, DeleteSelected, Document, History, SelectionChange, SelectionMode, SplatCloud,
     transform_command,
 };
-use gw_plugin_api::{SelectionSettings, ToolAction, TransformTarget};
+use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
 use gw_render::{GpuSplats, OrbitCamera, SelectionRequest, SplatRenderer, UpAxis};
 
 use crate::loader::Loader;
@@ -38,6 +38,11 @@ pub struct GausswerkApp {
     camera: OrbitCamera,
     view_settings: ViewSettings,
     selection_settings: SelectionSettings,
+    transform_settings: TransformSettings,
+    /// What the active tool previewed last frame (shown live in panels), and
+    /// what it previews this frame.
+    tool_preview: Option<Mat4>,
+    next_tool_preview: Option<Mat4>,
     theme: Theme,
     dock: DockState<Tab>,
     /// Index into `registry.tools_mut()`; `None` = plain navigation.
@@ -113,6 +118,9 @@ impl GausswerkApp {
             camera: OrbitCamera::default(),
             view_settings: ViewSettings::default(),
             selection_settings: SelectionSettings::default(),
+            transform_settings: TransformSettings::default(),
+            tool_preview: None,
+            next_tool_preview: None,
             theme: Theme::default(),
             dock: dock::default_layout(&panel_titles),
             active_tool: None,
@@ -611,6 +619,7 @@ impl eframe::App for GausswerkApp {
         self.handle_shortcuts(&ctx);
         self.sync_gpu();
         self.frame_target = self.transform_target();
+        self.tool_preview = self.next_tool_preview.take();
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx));
 

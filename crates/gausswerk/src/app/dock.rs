@@ -3,7 +3,7 @@
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
 use gw_core::SelectionMode;
-use gw_plugin_api::{EditorContext, ToolContext, ViewInfo};
+use gw_plugin_api::{EditorContext, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
 use crate::viewport;
@@ -150,15 +150,20 @@ impl GausswerkApp {
                 .camera
                 .projection_matrix(rect.width() / rect.height().max(1.0)),
         };
+        // The tool's actions are kept apart first, to see whether it is
+        // previewing a transform (which panels then show next frame).
+        let mut actions = Vec::new();
         // Disjoint field borrows: the tool comes from `registry` while the
-        // context borrows `document`, `selection_settings` and `frame_actions`.
+        // context borrows `document` and the settings.
         let tool = &mut self.registry.tools_mut()[i];
         let editor = EditorContext::new(
             doc,
             &mut self.selection_settings,
+            &mut self.transform_settings,
             selection_busy,
             target,
-            &mut self.frame_actions,
+            self.tool_preview,
+            &mut actions,
         );
         let mut ctx = ToolContext {
             ui,
@@ -168,6 +173,11 @@ impl GausswerkApp {
             editor,
         };
         tool.update(&mut ctx);
+        self.next_tool_preview = actions.iter().find_map(|a| match a {
+            ToolAction::PreviewTransform(delta) => Some(*delta),
+            _ => None,
+        });
+        self.frame_actions.extend(actions);
     }
 
     fn tools_tab(&mut self, ui: &mut egui::Ui) {
@@ -305,8 +315,10 @@ impl GausswerkApp {
         let mut ctx = EditorContext::new(
             doc,
             &mut self.selection_settings,
+            &mut self.transform_settings,
             self.pending_selection.is_some(),
             target,
+            self.tool_preview,
             &mut self.frame_actions,
         );
         panel.ui(ui, &mut ctx);

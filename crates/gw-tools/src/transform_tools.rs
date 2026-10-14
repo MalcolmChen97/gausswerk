@@ -27,6 +27,8 @@ pub struct TransformTool {
     gizmo: Gizmo,
     /// The gizmo transform at the start of the drag in progress, and now.
     drag: Option<(Transform, Transform)>,
+    /// Scale tool only: where a drag of the center dot (uniform scale) started.
+    uniform_drag: Option<egui::Pos2>,
 }
 
 impl TransformTool {
@@ -35,8 +37,69 @@ impl TransformTool {
             kind,
             gizmo: Gizmo::default(),
             drag: None,
+            uniform_drag: None,
         }
     }
+
+    /// Scale tool: the dot at the gizmo's center scales all axes together.
+    /// Returns true while it owns the mouse (so the gizmo must not react).
+    fn uniform_dot(&mut self, ctx: &mut ToolContext<'_>, center: egui::Pos2) -> bool {
+        const RADIUS: f32 = 6.0;
+        let (pointer, pressed, down) = ctx.ui.input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.primary_pressed() && !i.modifiers.alt,
+                i.pointer.primary_down(),
+            )
+        });
+        let hovered = pointer.is_some_and(|p| p.distance(center) <= RADIUS + 4.0);
+        // Not `response.hovered()`: the gizmo puts its own hit area under the
+        // cursor, so the viewport itself never counts as hovered here.
+        let in_viewport = pointer.is_some_and(|p| ctx.response.rect.contains(p));
+        if self.uniform_drag.is_none() && pressed && hovered && in_viewport {
+            self.uniform_drag = pointer;
+        }
+        let active = self.uniform_drag.is_some();
+        let color = if active || hovered {
+            egui::Color32::from_rgb(255, 210, 60)
+        } else {
+            egui::Color32::from_gray(235)
+        };
+        ctx.painter.circle(
+            center,
+            RADIUS,
+            color,
+            egui::Stroke::new(1.0, egui::Color32::BLACK),
+        );
+
+        let Some(start) = self.uniform_drag else {
+            return false;
+        };
+        // Right or up grows, left or down shrinks: doubling per 100 points.
+        let moved = pointer.unwrap_or(start) - start;
+        let factor = 2f32.powf((moved.x - moved.y) / 100.0);
+        let pivot = ctx.target.pivot;
+        let delta = Mat4::from_translation(pivot)
+            * Mat4::from_scale(Vec3::splat(factor))
+            * Mat4::from_translation(-pivot);
+        if down {
+            ctx.preview_transform(delta);
+        } else {
+            ctx.commit_transform(delta, "Scale");
+            self.uniform_drag = None;
+        }
+        true
+    }
+}
+
+/// Where world point `p` appears in the viewport.
+fn project(ctx: &ToolContext<'_>, p: Vec3) -> egui::Pos2 {
+    let ndc = (ctx.view.proj * ctx.view.view).project_point3(p);
+    let rect = ctx.response.rect;
+    egui::pos2(
+        rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+        rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
+    )
 }
 
 /// glam (column-major, f32) to the gizmo's row-major f64 matrices.
@@ -156,11 +219,23 @@ impl Tool for TransformTool {
         let delta = |(start, now): (Transform, Transform)| matrix(&now) * matrix(&start).inverse();
         let dragging = ctx.ui.input(|i| i.pointer.primary_down());
 
+        // The center dot takes priority over the gizmo's own handles, which
+        // can overlap it (e.g. the axis pointing at the camera).
+        if self.kind == TransformKind::Scale
+            && self.drag.is_none()
+            && self.uniform_dot(ctx, project(ctx, target.pivot))
+        {
+            return;
+        }
+
         match self.gizmo.interact(ctx.ui, &[current]) {
             Some((_, new)) => {
+                // Axis and plane handles always scale just their axes; the
+                // center dot and the outer ring scale uniformly.
+                let now = new[0];
                 let start = self.drag.map_or(current, |(start, _)| start);
-                self.drag = Some((start, new[0]));
-                ctx.preview_transform(delta((start, new[0])));
+                self.drag = Some((start, now));
+                ctx.preview_transform(delta((start, now)));
             }
             None if dragging => {
                 // Still holding the button without new gizmo input: keep previewing.
@@ -179,6 +254,7 @@ impl Tool for TransformTool {
 
     fn deactivate(&mut self) {
         self.drag = None;
+        self.uniform_drag = None;
     }
 }
 
@@ -256,17 +332,17 @@ fn vec3_row(
     (changed, active)
 }
 
-/// Numeric transform input.
+/// Numeric transform input, linked to the gizmo tools.
 ///
 /// With nothing selected it edits the cloud's transform directly. With a
 /// selection it builds a relative transform (around the selection's center)
-/// that is previewed live and applied with a button.
+/// that is previewed live and applied with a button. While a gizmo is being
+/// dragged, the fields show its transform live.
 pub struct TransformPanel {
     /// Cloud transform being edited: the value when editing started, and now.
     cloud_edit: Option<(Trs, TrsFields)>,
     /// Pending relative transform for the selection.
     relative: TrsFields,
-    uniform_scale: bool,
 }
 
 impl Default for TransformPanel {
@@ -274,54 +350,84 @@ impl Default for TransformPanel {
         Self {
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
-            uniform_scale: true,
         }
     }
 }
 
-impl TransformPanel {
-    /// Edits all three fields; returns (changed, still being edited).
-    fn fields(&mut self, ui: &mut egui::Ui, fields: &mut TrsFields) -> (bool, bool) {
-        let before_scale = fields.scale;
-        let mut changed = false;
-        let mut active = false;
-        egui::Grid::new("transform fields")
-            .num_columns(4)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("");
-                for axis in ["X", "Y", "Z"] {
-                    ui.vertical_centered(|ui| ui.label(egui::RichText::new(axis).weak()));
-                }
-                ui.end_row();
-                for (c, a) in [
-                    vec3_row(ui, "Position", &mut fields.translation, 0.01, ""),
-                    vec3_row(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
-                    vec3_row(ui, "Scale", &mut fields.scale, 0.005, ""),
-                ] {
-                    changed |= c;
-                    active |= a;
-                }
-            });
-        if self.uniform_scale && fields.scale != before_scale {
-            // Apply the edited component's ratio to all three.
-            let ratio = (fields.scale / before_scale).to_array();
-            let r = ratio
-                .into_iter()
-                .find(|r| r.is_finite() && (*r - 1.0).abs() > 1e-7)
-                .unwrap_or(1.0);
-            fields.scale = before_scale * r;
+impl TrsFields {
+    /// Splits a transform around `pivot` back into fields, the inverse of
+    /// [`TrsFields::delta_around`].
+    fn around(delta: Mat4, pivot: Vec3) -> Self {
+        let (scale, rotation, _) = delta.to_scale_rotation_translation();
+        Self {
+            translation: delta.transform_point3(pivot) - pivot,
+            ..Self::from_trs(Trs {
+                translation: Vec3::ZERO,
+                rotation,
+                scale,
+            })
         }
-        ui.checkbox(&mut self.uniform_scale, "Uniform scale");
-        (changed, active)
     }
+}
 
+/// Edits all three rows; returns (changed, still being edited). `uniform`
+/// is the shared uniform-scale setting.
+fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool) -> (bool, bool) {
+    let before_scale = fields.scale;
+    let mut changed = false;
+    let mut active = false;
+    egui::Grid::new("transform fields")
+        .num_columns(4)
+        .spacing([6.0, 4.0])
+        .show(ui, |ui| {
+            ui.label("");
+            for axis in ["X", "Y", "Z"] {
+                ui.vertical_centered(|ui| ui.label(egui::RichText::new(axis).weak()));
+            }
+            ui.end_row();
+            for (c, a) in [
+                vec3_row(ui, "Position", &mut fields.translation, 0.01, ""),
+                vec3_row(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
+                vec3_row(ui, "Scale", &mut fields.scale, 0.005, ""),
+            ] {
+                changed |= c;
+                active |= a;
+            }
+        });
+    if *uniform && fields.scale != before_scale {
+        // Apply the edited component's ratio to all three.
+        let ratio = (fields.scale / before_scale).to_array();
+        let r = ratio
+            .into_iter()
+            .find(|r| r.is_finite() && (*r - 1.0).abs() > 1e-7)
+            .unwrap_or(1.0);
+        fields.scale = before_scale * r;
+    }
+    ui.checkbox(uniform, "Uniform scale").on_hover_text(
+        "Editing one scale field changes all three. (On the scale gizmo, use the \
+             center dot or the outer ring to scale uniformly.)",
+    );
+    (changed, active)
+}
+
+/// Shows fields a gizmo drag is driving: read-only until the drag ends.
+fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
+    ui.add_enabled_ui(false, |ui| trs_fields(ui, &mut fields, &mut uniform));
+    ui.label(egui::RichText::new("Gizmo in use…").small().weak());
+}
+
+impl TransformPanel {
     fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let current = ctx.document.transform;
+        if let (Some(delta), None) = (ctx.tool_preview, self.cloud_edit) {
+            let live = Trs::from_matrix(delta * current.matrix());
+            gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform.uniform_scale);
+            return;
+        }
         let mut fields = self
             .cloud_edit
             .map_or_else(|| TrsFields::from_trs(current), |(_, f)| f);
-        let (changed, active) = self.fields(ui, &mut fields);
+        let (changed, active) = trs_fields(ui, &mut fields, &mut ctx.transform.uniform_scale);
         if changed {
             let start = self.cloud_edit.map_or(current, |(start, _)| start);
             self.cloud_edit = Some((start, fields));
@@ -346,8 +452,15 @@ impl TransformPanel {
         ctx: &mut EditorContext<'_>,
         target: TransformTarget,
     ) {
+        if let Some(delta) = ctx.tool_preview
+            && self.relative == TrsFields::IDENTITY
+        {
+            let live = TrsFields::around(delta, target.pivot);
+            gizmo_fields(ui, live, ctx.transform.uniform_scale);
+            return;
+        }
         let mut fields = self.relative;
-        self.fields(ui, &mut fields);
+        trs_fields(ui, &mut fields, &mut ctx.transform.uniform_scale);
         self.relative = fields;
         let delta = fields.delta_around(target.pivot);
         let pending = fields != TrsFields::IDENTITY;
@@ -399,5 +512,24 @@ impl Panel for TransformPanel {
                 .small()
                 .weak(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_fields_round_trip() {
+        let fields = TrsFields {
+            translation: Vec3::new(1.0, -2.0, 0.5),
+            rotation_deg: Vec3::new(10.0, 20.0, -30.0),
+            scale: Vec3::splat(1.5),
+        };
+        let pivot = Vec3::new(3.0, 4.0, 5.0);
+        let back = TrsFields::around(fields.delta_around(pivot), pivot);
+        assert!((back.translation - fields.translation).length() < 1e-4);
+        assert!((back.rotation_deg - fields.rotation_deg).length() < 1e-2);
+        assert!((back.scale - fields.scale).length() < 1e-4);
     }
 }

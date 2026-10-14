@@ -93,6 +93,21 @@ pub struct SelectionStep {
     pub finish: bool,
 }
 
+/// Options shared by transform panels.
+#[derive(Clone, Copy, Debug)]
+pub struct TransformSettings {
+    /// Editing one numeric scale field changes all three.
+    pub uniform_scale: bool,
+}
+
+impl Default for TransformSettings {
+    fn default() -> Self {
+        Self {
+            uniform_scale: true,
+        }
+    }
+}
+
 /// What transform tools and panels act on.
 #[derive(Clone, Copy, Debug)]
 pub struct TransformTarget {
@@ -123,10 +138,14 @@ pub enum ToolAction {
 pub struct EditorContext<'a> {
     pub document: &'a Document,
     pub selection: &'a mut SelectionSettings,
+    pub transform: &'a mut TransformSettings,
     /// True while a finished selection is still being read back from the GPU.
     /// Tools shouldn't start a new selection until it clears.
     pub selection_busy: bool,
     pub target: TransformTarget,
+    /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
+    /// panels can show it live. `None` when no tool is mid-edit.
+    pub tool_preview: Option<Mat4>,
     actions: &'a mut Vec<ToolAction>,
 }
 
@@ -135,15 +154,19 @@ impl<'a> EditorContext<'a> {
     pub fn new(
         document: &'a Document,
         selection: &'a mut SelectionSettings,
+        transform: &'a mut TransformSettings,
         selection_busy: bool,
         target: TransformTarget,
+        tool_preview: Option<Mat4>,
         actions: &'a mut Vec<ToolAction>,
     ) -> Self {
         Self {
             document,
             selection,
+            transform,
             selection_busy,
             target,
+            tool_preview,
             actions,
         }
     }
