@@ -1039,13 +1039,22 @@ impl GausswerkApp {
                 }
                 ui.separator();
                 ui.add_enabled_ui(has_doc, |ui| {
-                    ui.label(egui::RichText::new("Save visible splat layers as").weak())
-                        .on_hover_text("Mesh layers aren't saved (yet).");
+                    ui.label(egui::RichText::new("Save visible splat layers as").weak());
                     for format in gw_io::Format::ALL {
                         let label = format!("{}…", format.description());
                         if ui.button(label).clicked() {
                             ui.close();
                             self.save_as(ctx, format);
+                        }
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Save visible mesh layers as").weak())
+                        .on_hover_text("One mesh with vertex colors; textures aren't saved (yet).");
+                    for format in gw_io::mesh::MeshFormat::ALL {
+                        let label = format!("{}…", format.description());
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.save_mesh_as(ctx, format);
                         }
                     }
                 });

@@ -11,8 +11,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
-use gw_core::mesh::MeshScene;
+use gw_core::mesh::{FlatMesh, MeshScene};
 use gw_io::Format;
+use gw_io::mesh::MeshFormat;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,14 +128,6 @@ fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode) -> Vec<JobResult> {
         .filter(|(name, _)| is_primary(name) || mode == LoadMode::Environment)
         .map(|(name, bytes)| parse(name.clone(), bytes, mode, &resolve))
         .collect()
-}
-
-/// The whole file in memory (on the web it's handed to the browser at once).
-#[cfg(target_arch = "wasm32")]
-fn encode(format: Format, cloud: &SplatCloud, antialiased: bool) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    gw_io::write(format, cloud, antialiased, &mut bytes).map_err(|e| e.to_string())?;
-    Ok(bytes)
 }
 
 impl Loader {
@@ -312,8 +305,7 @@ impl Loader {
     }
 
     /// Asks where to save, then writes `cloud` in the format matching the
-    /// chosen extension (natively on a worker thread).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// chosen extension.
     pub fn save_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -321,21 +313,44 @@ impl Loader {
         cloud: SplatCloud,
         antialiased: bool,
     ) {
+        let filters = Format::ALL.map(|f| (f.description(), f.extension()));
+        self.save_with(ctx, suggested_name, &filters, move |name, mut out| {
+            let format =
+                Format::from_name(name).ok_or("unknown extension (use .ply, .spz or .splat)")?;
+            gw_io::write(format, &cloud, antialiased, &mut out).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Asks where to save, then writes `mesh` in the format matching the
+    /// chosen extension.
+    pub fn save_mesh_dialog(&mut self, ctx: &egui::Context, suggested_name: &str, mesh: FlatMesh) {
+        let filters = MeshFormat::ALL.map(|f| (f.description(), f.extension()));
+        self.save_with(ctx, suggested_name, &filters, move |name, mut out| {
+            let format =
+                MeshFormat::from_name(name).ok_or("unknown extension (use .glb or .ply)")?;
+            gw_io::mesh::write_mesh(format, &mesh, &mut out).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Asks where to save (offering `filters`: description, extension), then
+    /// calls `write` with the chosen name and the file, natively on a worker
+    /// thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_with(
+        &mut self,
+        ctx: &egui::Context,
+        suggested_name: &str,
+        filters: &[(&str, &str)],
+        write: impl FnOnce(&str, &mut dyn std::io::Write) -> Result<(), String> + Send + 'static,
+    ) {
         let mut dialog = rfd::FileDialog::new().set_file_name(suggested_name);
-        for format in Format::ALL {
-            dialog = dialog.add_filter(format.description(), &[format.extension()]);
+        for (description, extension) in filters {
+            dialog = dialog.add_filter(*description, &[*extension]);
         }
         let Some(path) = dialog.save_file() else {
             return;
         };
         let name = path.display().to_string();
-        let Some(format) = Format::from_name(&name) else {
-            let _ = self.tx.send(JobResult::Saved(Err(format!(
-                "{name}: unknown extension (use .ply, .spz or .splat)"
-            ))));
-            self.pending += 1;
-            return;
-        };
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -344,7 +359,8 @@ impl Loader {
                 .map_err(|e| e.to_string())
                 .and_then(|file| {
                     let mut out = std::io::BufWriter::new(file);
-                    gw_io::write(format, &cloud, antialiased, &mut out).map_err(|e| e.to_string())
+                    write(&name, &mut out)?;
+                    std::io::Write::flush(&mut out).map_err(|e| e.to_string())
                 })
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
@@ -353,21 +369,21 @@ impl Loader {
         });
     }
 
-    /// On the web, "saving" downloads the file under `name`; its extension
-    /// picks the format.
+    /// On the web, "saving" downloads the file under `name`.
     #[cfg(target_arch = "wasm32")]
-    pub fn save_dialog(
+    fn save_with(
         &mut self,
         _ctx: &egui::Context,
         name: &str,
-        cloud: SplatCloud,
-        antialiased: bool,
+        _filters: &[(&str, &str)],
+        write: impl FnOnce(&str, &mut dyn std::io::Write) -> Result<(), String> + Send + 'static,
     ) {
         self.pending += 1;
-        let format = Format::from_name(name).unwrap_or(Format::Ply);
-        let result = encode(format, &cloud, antialiased)
-            .and_then(|bytes| download(name, &bytes))
-            .map(|()| name.to_owned());
+        let mut bytes = Vec::new();
+        let result = write(name, &mut bytes)
+            .and_then(|()| download(name, &bytes))
+            .map(|()| name.to_owned())
+            .map_err(|e| format!("{name}: {e}"));
         let _ = self.tx.send(JobResult::Saved(result));
     }
 }

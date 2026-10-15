@@ -4,7 +4,7 @@
 
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::mesh::MeshScene;
+use crate::mesh::{FlatMesh, MeshScene};
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
 
@@ -206,6 +206,23 @@ pub fn flatten(doc: &Document) -> SplatCloud {
         })
         .collect();
     extract_world(doc, &indices)
+}
+
+/// The visible mesh layers as one list of triangles, in world space, for
+/// export.
+pub fn flatten_meshes(doc: &Document) -> FlatMesh {
+    let mut out = FlatMesh::default();
+    for (i, layer) in doc.layers.iter().enumerate() {
+        if let (Some(scene), true) = (layer.mesh_scene(), layer.is_shown()) {
+            scene.flatten_into(
+                doc.layer_matrix(i),
+                layer.adjust.matrix(),
+                layer.adjust.opacity,
+                &mut out,
+            );
+        }
+    }
+    out
 }
 
 /// Several commands as one undo step.

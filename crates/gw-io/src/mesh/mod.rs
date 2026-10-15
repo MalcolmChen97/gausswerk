@@ -3,6 +3,9 @@
 
 pub mod gltf;
 pub mod obj;
+mod write;
+
+pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
 
 use std::sync::Arc;
 

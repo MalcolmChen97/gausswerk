@@ -499,6 +499,88 @@ impl MeshScene {
     pub fn children(&self, parent: Option<usize>) -> impl Iterator<Item = usize> + '_ {
         (0..self.nodes.len()).filter(move |&i| self.nodes[i].parent == parent)
     }
+
+    /// Appends the visible meshes to `out` with `model` (the layer's
+    /// transform) and the nodes' transforms applied, and colors multiplied
+    /// by `tint`/`opacity`, the nodes' and the materials' base colors.
+    /// Textures are left out.
+    pub fn flatten_into(&self, model: Mat4, tint: Mat3, opacity: f32, out: &mut FlatMesh) {
+        for (node, resolved) in self.nodes.iter().zip(self.resolve()) {
+            let (Some(mesh), true) = (&node.mesh, resolved.visible) else {
+                continue;
+            };
+            let m = model * resolved.matrix;
+            // Normals transform with the inverse transpose, which keeps them
+            // square to the surface under non-uniform scaling.
+            let normal_matrix = Mat3::from_mat4(m).inverse().transpose();
+            // A mirroring transform turns faces inside out: swap the winding back.
+            let mirrored = Mat3::from_mat4(m).determinant() < 0.0;
+            let color = tint * resolved.tint;
+            for p in &mesh.primitives {
+                let base = out.positions.len() as u32;
+                out.positions.extend(
+                    p.positions
+                        .iter()
+                        .map(|&v| m.transform_point3(Vec3::from(v)).to_array()),
+                );
+                out.normals.extend(p.normals.iter().map(|&n| {
+                    (normal_matrix * Vec3::from(n))
+                        .try_normalize()
+                        .unwrap_or(Vec3::Y)
+                        .to_array()
+                }));
+                let [r0, g0, b0, a0] = p.material.base_color;
+                let vertex_color = |i: usize| p.colors.as_ref().map_or([1.0; 4], |c| c[i]);
+                out.colors.extend((0..p.positions.len()).map(|i| {
+                    let [r, g, b, a] = vertex_color(i);
+                    let c = color * Vec3::new(r * r0, g * g0, b * b0);
+                    [c.x, c.y, c.z, a * a0 * opacity * resolved.opacity]
+                }));
+                for t in p.indices.as_chunks::<3>().0 {
+                    let [a, b, c] = t.map(|i| i + base);
+                    out.indices
+                        .extend(if mirrored { [a, c, b] } else { [a, b, c] });
+                }
+            }
+        }
+    }
+}
+
+/// Triangles with all transforms and colors applied, one list for a whole
+/// document: what mesh exporters write.
+#[derive(Clone, Debug, Default)]
+pub struct FlatMesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    /// Linear RGBA.
+    pub colors: Vec<[f32; 4]>,
+    /// Three per triangle, counter-clockwise seen from the front.
+    pub indices: Vec<u32>,
+}
+
+impl FlatMesh {
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    /// Applies `m` to positions and normals (e.g. turning the scene's up to +Y).
+    pub fn transform(&mut self, m: Mat4) {
+        let normal_matrix = Mat3::from_mat4(m).inverse().transpose();
+        for p in &mut self.positions {
+            *p = m.transform_point3((*p).into()).into();
+        }
+        for n in &mut self.normals {
+            *n = (normal_matrix * Vec3::from(*n))
+                .try_normalize()
+                .unwrap_or(Vec3::Y)
+                .into();
+        }
+        if Mat3::from_mat4(m).determinant() < 0.0 {
+            for t in self.indices.as_chunks_mut::<3>().0 {
+                t.swap(1, 2);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

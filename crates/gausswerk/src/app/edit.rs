@@ -2,12 +2,13 @@
 //! renderer.
 
 use eframe::{egui, egui_wgpu};
-use glam::Vec3;
-use gw_core::layer::{extract_world, flatten};
+use glam::{Mat4, Vec3};
+use gw_core::layer::{extract_world, flatten, flatten_meshes};
 use gw_core::mesh::MeshScene;
 use gw_core::{
     AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
 };
+use gw_io::mesh::MeshFormat;
 use gw_render::LayerParams;
 
 use super::GausswerkApp;
@@ -287,5 +288,31 @@ impl GausswerkApp {
         self.status = format!("Saving {} splats…", cloud.len());
         self.loader
             .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter);
+    }
+
+    /// Saves the visible mesh layers as one mesh (transforms and colors
+    /// baked in, textures left out).
+    pub(super) fn save_mesh_as(&mut self, ctx: &egui::Context, format: MeshFormat) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let mut mesh = flatten_meshes(doc);
+        if mesh.is_empty() {
+            self.status = "No visible mesh layer to save.".into();
+            return;
+        }
+        // glTF is Y-up; PLY keeps the scene's axes, so it lines up with the
+        // splats in other tools.
+        if format == MeshFormat::Glb {
+            mesh.transform(Mat4::from_quat(self.camera.up.to_y_up()));
+        }
+        let stem = self
+            .file_name
+            .rsplit_once('.')
+            .map_or(self.file_name.as_str(), |(stem, _)| stem);
+        let stem = if stem.is_empty() { "scene" } else { stem };
+        let name = format!("{stem}_mesh.{}", format.extension());
+        self.status = format!("Saving {} triangles…", mesh.indices.len() / 3);
+        self.loader.save_mesh_dialog(ctx, &name, mesh);
     }
 }
