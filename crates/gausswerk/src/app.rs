@@ -1,5 +1,6 @@
 mod dock;
 mod edit;
+mod jobs;
 
 use std::sync::Arc;
 
@@ -11,7 +12,9 @@ use gw_core::{
     ClearFlag, Command, Document, FlagSelected, History, SelectionChange, SelectionMode,
     SelectionStats, SplatCloud, StateCounts, transform::rotation_part, transform_command,
 };
-use gw_plugin_api::{SelectionSettings, ToolAction, TransformSettings, TransformTarget};
+use gw_plugin_api::{
+    JobOutcome, SelectionSettings, ToolAction, TransformSettings, TransformTarget,
+};
 use gw_render::{
     GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
     StandardView, UpAxis,
@@ -52,6 +55,8 @@ pub struct GausswerkApp {
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
     loader: Loader,
+    /// The background job (filling holes, baking a mesh), if one runs.
+    jobs: jobs::Jobs,
     document: Option<Document>,
     history: History,
     camera: OrbitCamera,
@@ -193,6 +198,7 @@ impl GausswerkApp {
             registry,
             render_state,
             loader,
+            jobs: jobs::Jobs::default(),
             document: None,
             history: History::default(),
             camera: OrbitCamera::default(),
@@ -266,7 +272,7 @@ impl GausswerkApp {
         Some(f(splats, rs))
     }
 
-    fn receive_jobs(&mut self) {
+    fn receive_files(&mut self) {
         while let Some(result) = self.loader.poll() {
             match result {
                 JobResult::Loaded(Ok(loaded)) => {
@@ -336,6 +342,8 @@ impl GausswerkApp {
         if let Some((center, radius)) = edit::scene_sphere(&doc, None) {
             self.camera.frame_sphere(center, radius);
         }
+        // A job's edit wouldn't fit the new scene.
+        self.jobs.cancel();
         // Free the old scene's GPU buffers before the new one is uploaded.
         edit::drop_gpu_copy(self.render_state.as_ref());
         self.document = Some(doc);
@@ -359,9 +367,20 @@ impl GausswerkApp {
     }
 
     /// Edits wait for an in-flight selection, which was computed against the
-    /// current state.
+    /// current state, and for a background job, whose edit will be made
+    /// against the document it started from.
     fn can_edit(&self) -> bool {
-        self.document.is_some() && self.pending_selection.is_none()
+        self.document.is_some() && self.pending_selection.is_none() && !self.jobs.is_busy()
+    }
+
+    /// Advances the background job; once it has finished, runs its edit.
+    /// Returns its message for the status bar then.
+    fn poll_job(&mut self, ctx: &egui::Context) -> Option<String> {
+        let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
+        if let Some(command) = finished.command {
+            self.execute(command);
+        }
+        Some(finished.message)
     }
 
     /// Undoes the active tool's last step if it has a pending edit (like a
@@ -733,8 +752,6 @@ impl GausswerkApp {
         let mut preview = None;
         let mut layer_preview = None;
         let mut lattice_preview = None;
-        // Shown after the GPU sync, which puts the scene summary there.
-        let mut notice = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Execute(command) => {
@@ -792,27 +809,24 @@ impl GausswerkApp {
                 ToolAction::PreviewLayer { index, layer } => layer_preview = Some((index, layer)),
                 ToolAction::PreviewLattice(lattice) => lattice_preview = Some(lattice),
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
-                ToolAction::BakeMesh(request) => {
-                    if self.can_edit()
-                        && let Some(doc) = &self.document
-                    {
+                ToolAction::BakeMesh(request, handle) => match &self.document {
+                    Some(doc) => {
                         let lighting = self.lighting.to_render(self.camera.up);
-                        match edit::bake_mesh(self.render_state.as_ref(), doc, &request, &lighting)
-                        {
-                            Ok((command, message)) => {
-                                self.execute(command);
-                                notice = Some(message);
-                            }
-                            Err(e) => notice = Some(e),
-                        }
+                        self.jobs.start_bake(ctx, doc, &request, lighting, handle);
+                    }
+                    None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
+                },
+                ToolAction::RunJob(job) => {
+                    if self.document.is_some() {
+                        self.jobs.start(ctx, job);
+                    } else {
+                        job.handle
+                            .finish(JobOutcome::Failed("Open a scene first.".into()));
                     }
                 }
             }
         }
         self.sync_gpu();
-        if let Some(notice) = notice {
-            self.status = notice;
-        }
         if self.pending_selection.is_some() || self.pending_focus.is_some() {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
@@ -1248,13 +1262,18 @@ impl eframe::App for GausswerkApp {
             LoadMode::Open
         };
         self.loader.handle_dropped_files(&ctx, drop_mode);
-        self.receive_jobs();
+        self.receive_files();
         self.receive_selection();
         self.receive_focus();
         self.animate_focus(&ctx);
         self.handle_shortcuts(&ctx);
         self.update_axes_editing(&ctx);
+        let job_message = self.poll_job(&ctx);
         self.sync_gpu();
+        // After the sync, which shows the scene summary when splats change.
+        if let Some(message) = job_message {
+            self.status = message;
+        }
         self.frame_target = self.transform_target();
         self.tool_preview = self.next_tool_preview.take();
 
@@ -1262,7 +1281,18 @@ impl eframe::App for GausswerkApp {
 
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if self.loader.is_busy() {
+                if let Some((name, handle)) = self.jobs.running() {
+                    if ui.button("Cancel").clicked() {
+                        handle.cancel();
+                    }
+                    ui.add(
+                        egui::ProgressBar::new(handle.fraction())
+                            .desired_width(160.0)
+                            .show_percentage()
+                            .animate(true),
+                    );
+                    ui.label(format!("{name}…"));
+                } else if self.loader.is_busy() {
                     ui.spinner();
                     ui.label("Loading…");
                 } else if self.document.is_some() {

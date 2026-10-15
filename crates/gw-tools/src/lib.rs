@@ -4,6 +4,7 @@ mod axes_editor;
 mod bake_panel;
 mod fill_panel;
 mod gizmo;
+mod job_ui;
 mod lattice_tool;
 mod layers_panel;
 mod outliner_panel;

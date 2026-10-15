@@ -1,0 +1,119 @@
+//! Background jobs: long edits (filling holes, baking meshes) that run while
+//! the UI stays responsive. Natively a job runs on a worker thread; on the
+//! web, where threads are optional, it runs on the UI thread one frame after
+//! it was asked for, so at least its progress is shown first.
+//!
+//! One job runs at a time, and the document can't be edited meanwhile, so
+//! the job's result still fits the document it was computed from.
+
+use std::sync::{Arc, Mutex};
+
+use gw_core::Command;
+use gw_core::progress::{Cancelled, Progress};
+
+/// What a finished job hands back to the app.
+#[derive(Default)]
+pub struct JobOutput {
+    /// An edit to run through the undo history.
+    pub command: Option<Box<dyn Command>>,
+    /// Shown in the status bar, e.g. "Filled 120 cells".
+    pub message: String,
+}
+
+/// Why a job ended without output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobError {
+    /// [`JobHandle::cancel`] was called (or the app had to drop the job).
+    Cancelled,
+    /// A message for the user.
+    Failed(String),
+}
+
+/// Lets a job bail out of a cancelled [`Progress`] with `?`: the `?` operator
+/// converts error types through `From`.
+impl From<Cancelled> for JobError {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
+impl From<String> for JobError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for JobError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_owned())
+    }
+}
+
+/// The work of a job: a closure that runs once, possibly on another thread.
+///
+/// `Send` means it may be moved to another thread, and `'static` that it
+/// borrows nothing from the caller, which may be gone by the time it runs:
+/// it must own (`move`) everything it uses. Data from the document has to be
+/// copied out first, e.g. with `gw_core::fill::FillSource::gather`.
+pub type JobWork = Box<dyn FnOnce(&Progress) -> Result<JobOutput, JobError> + Send + 'static>;
+
+/// A job for the app to run ([`crate::ToolAction::RunJob`]).
+pub struct Job {
+    /// What is being done, e.g. "Fill Holes"; shown with the progress.
+    pub name: String,
+    pub handle: JobHandle,
+    pub work: JobWork,
+}
+
+/// How a job ended, as its [`JobHandle`] reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobOutcome {
+    /// Finished; holds the output's message.
+    Done(String),
+    Failed(String),
+    Cancelled,
+}
+
+/// A view of a job for its starter (e.g. a panel showing its progress) and
+/// the app. Clones share the same job.
+#[derive(Clone, Debug, Default)]
+pub struct JobHandle {
+    progress: Progress,
+    outcome: Arc<Mutex<Option<JobOutcome>>>,
+}
+
+impl JobHandle {
+    pub fn progress(&self) -> &Progress {
+        &self.progress
+    }
+
+    /// The fraction done, as last reported.
+    pub fn fraction(&self) -> f32 {
+        self.progress.fraction()
+    }
+
+    /// Asks the job to stop. Its result is dropped even if it finishes anyway.
+    pub fn cancel(&self) {
+        self.progress.cancel();
+    }
+
+    /// Whether the job hasn't ended yet.
+    pub fn is_running(&self) -> bool {
+        self.outcome().is_none()
+    }
+
+    /// How the job ended, once it has.
+    pub fn outcome(&self) -> Option<JobOutcome> {
+        // A thread that panicked while holding the lock poisons it; the
+        // value inside is still fine to read.
+        self.outcome
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Records how the job ended. Called by the app.
+    pub fn finish(&self, outcome: JobOutcome) {
+        *self.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+    }
+}

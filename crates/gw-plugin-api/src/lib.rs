@@ -6,6 +6,10 @@ use gw_core::lattice::Lattice;
 use gw_core::primitive::SplatStyle;
 use gw_core::{Command, Document, Layer, SelectionMode, SelectionShape};
 
+mod job;
+pub use gw_core::progress::{Cancelled, Progress};
+pub use job::{Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork};
+
 /// Re-exported so plugins build against exactly the egui version the app uses.
 pub use egui;
 
@@ -230,8 +234,11 @@ pub enum ToolAction {
         layer: Layer,
     },
     /// Bake mesh layer `layer` into splats (a GPU job the app runs) and add
-    /// them as a new layer, hiding the mesh layer; one undoable edit.
-    BakeMesh(BakeRequest),
+    /// them as a new layer, hiding the mesh layer; one undoable edit. The
+    /// handle reports its progress like a [`Job`]'s.
+    BakeMesh(BakeRequest, JobHandle),
+    /// Run a long edit in the background (see [`Job`]).
+    RunJob(Job),
 }
 
 /// What [`ToolAction::BakeMesh`] bakes, and how.
@@ -255,6 +262,9 @@ pub struct EditorContext<'a> {
     /// True while a finished selection is still being read back from the GPU.
     /// Tools shouldn't start a new selection until it clears.
     pub selection_busy: bool,
+    /// The name of the background job running, if any. The document can't
+    /// be edited until it ends, and no other job can start.
+    pub running_job: Option<&'a str>,
     pub target: TransformTarget,
     pub camera: CameraFocus,
     /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
@@ -271,6 +281,7 @@ impl<'a> EditorContext<'a> {
         selection: &'a mut SelectionSettings,
         transform: &'a mut TransformSettings,
         selection_busy: bool,
+        running_job: Option<&'a str>,
         target: TransformTarget,
         camera: CameraFocus,
         tool_preview: Option<Mat4>,
@@ -281,6 +292,7 @@ impl<'a> EditorContext<'a> {
             selection,
             transform,
             selection_busy,
+            running_job,
             target,
             camera,
             tool_preview,
@@ -340,9 +352,31 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::PreviewLayer { index, layer });
     }
 
-    /// Bakes a mesh layer into splats ([`ToolAction::BakeMesh`]).
-    pub fn bake_mesh(&mut self, request: BakeRequest) {
-        self.actions.push(ToolAction::BakeMesh(request));
+    /// Bakes a mesh layer into splats ([`ToolAction::BakeMesh`]); the handle
+    /// follows the bake.
+    pub fn bake_mesh(&mut self, request: BakeRequest) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions
+            .push(ToolAction::BakeMesh(request, handle.clone()));
+        handle
+    }
+
+    /// Runs `work` in the background (see [`Job`]): it gets a [`Progress`]
+    /// to report to and check for cancellation, and returns the edit to make.
+    /// The handle follows the job. If another job is running, this one fails
+    /// at once (check [`EditorContext::running_job`] first).
+    pub fn run_job(
+        &mut self,
+        name: impl Into<String>,
+        work: impl FnOnce(&Progress) -> Result<JobOutput, JobError> + Send + 'static,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions.push(ToolAction::RunJob(Job {
+            name: name.into(),
+            handle: handle.clone(),
+            work: Box::new(work),
+        }));
+        handle
     }
 }
 

@@ -1,19 +1,20 @@
 //! The Fill Holes panel: patches holes in a selected, roughly flat surface
 //! (see `gw_core::fill`), as a new layer.
 
-use gw_core::fill::{FillSettings, fill_holes};
+use gw_core::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel};
+use gw_plugin_api::{EditorContext, JobOutput, Panel};
 
+use crate::job_ui::PanelJob;
 use crate::primitives_panel::splat_style_ui;
 
 pub struct FillPanel {
     settings: FillSettings,
     /// Set the cell size from the selected splats' size when filling.
     match_cell: bool,
-    status: String,
+    job: PanelJob,
 }
 
 impl Default for FillPanel {
@@ -24,12 +25,14 @@ impl Default for FillPanel {
                 ..FillSettings::default()
             },
             match_cell: true,
-            status: String::new(),
+            job: PanelJob::default(),
         }
     }
 }
 
 impl FillPanel {
+    /// Gathers the selection here (that needs the document) and fills in a
+    /// background job.
     fn fill(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
         if self.match_cell
@@ -39,26 +42,40 @@ impl FillPanel {
         }
         // The selection's axes: Y is the normal of a flat selection (or the
         // scene's up), which is the direction the surface is a height field in.
-        let Some(fill) = fill_holes(doc, ctx.target.orientation, &self.settings) else {
+        let Some(source) = FillSource::gather(doc, ctx.target.orientation) else {
             return;
         };
+        // `FillSettings` is `Copy`, so the job gets its own copy and the
+        // panel's settings can change while it runs.
+        let settings = self.settings;
         self.settings.seed = self.settings.seed.wrapping_add(1);
-        if fill.holes == 0 {
-            self.status = "No holes found. Try a higher threshold or smaller cells.".into();
-            return;
-        }
-        self.status = format!(
-            "Filled {} cells ({} × {} grid, cells {:.4} wide).",
-            fill.holes, fill.grid[0], fill.grid[1], fill.cell
-        );
-        self.settings.cell = fill.cell;
-        let layer = Layer {
-            transform: fill.frame,
-            ..Layer::new("Fill")
-        };
-        // The selection stays, so the fill can be undone and redone with
-        // other settings straight away.
-        ctx.execute(AddLayer::new("Fill Holes", fill.splats, layer, false));
+        let handle = ctx.run_job("Fill Holes", move |progress| {
+            let Some(fill) = source.fill(&settings, progress)? else {
+                return Err("The selection is too small to fill.".into());
+            };
+            if fill.holes == 0 {
+                return Ok(JobOutput {
+                    command: None,
+                    message: "No holes found. Try a higher threshold or smaller cells.".into(),
+                });
+            }
+            let message = format!(
+                "Filled {} cells ({} × {} grid, cells {:.4} wide).",
+                fill.holes, fill.grid[0], fill.grid[1], fill.cell
+            );
+            let layer = Layer {
+                transform: fill.frame,
+                ..Layer::new("Fill")
+            };
+            // The selection stays, so the fill can be undone and redone with
+            // other settings straight away.
+            let command = AddLayer::new("Fill Holes", fill.splats, layer, false);
+            Ok(JobOutput {
+                command: Some(Box::new(command)),
+                message,
+            })
+        });
+        self.job.start(handle);
     }
 }
 
@@ -69,9 +86,22 @@ impl Panel for FillPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let has_selection = ctx.target.selected > 0;
+        if !self.job.ui(ui) {
+            self.actions_ui(ui, ctx, has_selection);
+        }
+        ui.separator();
+        self.settings_ui(ui);
+    }
+}
+
+impl FillPanel {
+    fn actions_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, has_selection: bool) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(has_selection, egui::Button::new("Fill holes"))
+                .add_enabled(
+                    has_selection && ctx.running_job.is_none(),
+                    egui::Button::new("Fill holes"),
+                )
                 .on_hover_text(
                     "Adds splats where the selected surface is see-through, as a new \
                      layer. Undo, change settings and fill again to tweak.",
@@ -81,14 +111,15 @@ impl Panel for FillPanel {
                 self.fill(ctx);
             }
             let note = if has_selection {
-                self.status.as_str()
+                self.job.status.as_str()
             } else {
                 "Select a roughly flat area around the holes: ground, a floor, a wall."
             };
             ui.label(egui::RichText::new(note).small().weak());
         });
-        ui.separator();
+    }
 
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         egui::Grid::new("fill settings")
             .num_columns(2)

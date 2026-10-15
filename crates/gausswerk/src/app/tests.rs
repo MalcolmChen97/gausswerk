@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
 use super::*;
+use gw_plugin_api::{Job, JobHandle, JobOutput};
 use gw_render::wgpu;
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
@@ -111,6 +112,18 @@ fn settle(harness: &mut Harness<'_, GausswerkApp>) {
         }
     }
     panic!("selection never finished");
+}
+
+/// Steps until the background job has finished and its edit is made.
+fn finish_job(harness: &mut Harness<'_, GausswerkApp>) {
+    for _ in 0..500 {
+        harness.step();
+        if !harness.state().jobs.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the job never finished");
 }
 
 fn set_modifiers(harness: &mut Harness<'_, GausswerkApp>, modifiers: Modifiers) {
@@ -1430,6 +1443,11 @@ fn fill_holes_patches_the_selected_surface() {
     harness.get_by_label("Fill holes").click();
     harness.step();
     harness.step();
+    finish_job(&mut harness);
+    // The panel shows how it went (it learns that a frame later).
+    harness.step();
+    // In the panel and the status bar.
+    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 2);
 
     let d = doc(&harness);
     assert_eq!(d.layers.len(), 2);
@@ -1461,6 +1479,76 @@ fn fill_holes_patches_the_selected_surface() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(doc(&harness).splats.len(), before);
+}
+
+#[test]
+fn background_jobs_block_edits_and_can_be_cancelled() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let run = |harness: &mut Harness<'_, GausswerkApp>,
+               gate: std::sync::Arc<std::sync::Barrier>| {
+        let handle = JobHandle::default();
+        let work = move |progress: &gw_plugin_api::Progress| {
+            let _ = progress.set(0.5);
+            // Wait until the test has looked at the running job.
+            gate.wait();
+            progress.check()?;
+            Ok(JobOutput {
+                command: SelectionChange::select_all(doc_ref())
+                    .map(|c| Box::new(c) as Box<dyn gw_core::Command>),
+                message: "Done!".into(),
+            })
+        };
+        harness
+            .state_mut()
+            .frame_actions
+            .push(ToolAction::RunJob(Job {
+                name: "Test Job".into(),
+                handle: handle.clone(),
+                work: Box::new(work),
+            }));
+        // Started at the end of this frame, shown in the next.
+        harness.step();
+        harness.step();
+        handle
+    };
+    // A job's work can't borrow the document: here it builds its edit from
+    // a document of its own with the same splats.
+    fn doc_ref() -> &'static Document {
+        static DOC: std::sync::OnceLock<Document> = std::sync::OnceLock::new();
+        DOC.get_or_init(|| Document::new(grid_cloud(), "test"))
+    }
+
+    // While it runs, edits wait and the status bar shows it.
+    let handle = run(&mut harness, gate.clone());
+    assert!(handle.is_running());
+    harness.get_by_label("Test Job…");
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
+    // A second job is refused.
+    let second = run(
+        &mut harness,
+        std::sync::Arc::new(std::sync::Barrier::new(1)),
+    );
+    assert!(matches!(second.outcome(), Some(JobOutcome::Failed(_))));
+    gate.wait();
+    finish_job(&mut harness);
+    assert_eq!(handle.outcome(), Some(JobOutcome::Done("Done!".into())));
+    assert_eq!(selected(&harness), doc(&harness).splats.len());
+    assert_eq!(harness.state().status, "Done!");
+
+    // Cancelled: no edit.
+    harness.state_mut().undo_document();
+    let handle = run(&mut harness, gate.clone());
+    harness.get_by_label("Cancel").click();
+    harness.step();
+    gate.wait();
+    finish_job(&mut harness);
+    assert_eq!(handle.outcome(), Some(JobOutcome::Cancelled));
+    assert_eq!(selected(&harness), 0);
 }
 
 /// Drags with `button` from `a` to `b` without first moving the pointer
@@ -1846,9 +1934,9 @@ fn mesh_layers_bake_into_splats() {
     harness
         .state_mut()
         .frame_actions
-        .push(ToolAction::BakeMesh(request));
-    harness.step();
-    harness.step();
+        .push(ToolAction::BakeMesh(request, JobHandle::default()));
+    finish_job(&mut harness);
+    finish_job(&mut harness);
     let d = doc(&harness);
     assert_eq!(d.layers.len(), 2);
     assert!(!d.layers[0].visible, "the mesh layer is hidden");

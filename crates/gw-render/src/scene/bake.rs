@@ -3,9 +3,14 @@
 //! lighting from many directions and fitted with degree-3 spherical
 //! harmonics. See `docs/design/mesh-to-splat.md`.
 
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use glam::Vec3;
 use gw_core::SplatCloud;
 use gw_core::bake::{BAKED_FLOATS, Placement, Sample, to_cloud};
+use gw_core::mesh::Id;
 use gw_core::primitive::SplatStyle;
 
 use super::{
@@ -88,6 +93,8 @@ pub(super) struct Baker {
     frame_buffer: wgpu::Buffer,
     directions: wgpu::Buffer,
     direction_count: u32,
+    /// The bake's own shadow map.
+    shadow_view: wgpu::TextureView,
 }
 
 impl Baker {
@@ -165,6 +172,7 @@ impl Baker {
             frame_buffer,
             directions,
             direction_count: table.len() as u32,
+            shadow_view: super::shadow_map_view(device, "bake shadow map"),
         }
     }
 }
@@ -219,7 +227,7 @@ fn directions() -> Vec<[f32; 4]> {
 }
 
 /// One dispatch: a run of a part's samples.
-struct Job {
+struct Dispatch {
     /// Index into `Placement::parts`.
     part: usize,
     /// Samples in `Placement::samples`.
@@ -227,35 +235,117 @@ struct Job {
     end: usize,
 }
 
+/// Dispatches sent to the GPU together: they cover `samples`, which fit in
+/// the batch buffers.
+struct Batch {
+    samples: Range<usize>,
+    dispatches: Vec<Dispatch>,
+}
+
+/// Splits the parts with uploaded materials into batches of dispatches.
+fn batches(placement: &Placement, materials: impl Fn(Id) -> bool) -> Vec<Batch> {
+    let mut dispatches = Vec::new();
+    for (i, part) in placement.parts.iter().enumerate() {
+        if !materials(part.material.id) {
+            continue;
+        }
+        let mut start = part.samples.start;
+        while start < part.samples.end {
+            let end = (start + BATCH).min(part.samples.end);
+            dispatches.push(Dispatch {
+                part: i,
+                start,
+                end,
+            });
+            start = end;
+        }
+    }
+    let mut batches = Vec::new();
+    let mut dispatches = dispatches.into_iter().peekable();
+    // `while let` with `peek` takes as many consecutive dispatches as fit.
+    while let Some(first) = dispatches.next() {
+        let start = first.start;
+        let mut batch = vec![first];
+        while batch.len() < MAX_JOBS
+            && let Some(next) = dispatches.next_if(|d| d.end - start <= BATCH)
+        {
+            batch.push(next);
+        }
+        batches.push(Batch {
+            samples: start..batch[batch.len() - 1].end,
+            dispatches: batch,
+        });
+    }
+    batches
+}
+
+const MAP_PENDING: u8 = 0;
+const MAP_OK: u8 = 1;
+const MAP_FAILED: u8 = 2;
+
+/// A bake in progress, from [`SceneRenderer::start_bake`]. Each
+/// [`BakeJob::step`] reads back a finished batch and sends the next one, so
+/// the UI keeps running while the GPU works; it also works on the web, where
+/// waiting for the GPU isn't possible.
+pub struct BakeJob {
+    placement: Placement,
+    layer: LayerParams,
+    settings: BakeSettings,
+    /// Exposure factor and tone mapping mode, as `bake.wgsl` takes them.
+    exposure: f32,
+    tone: f32,
+    batches: Vec<Batch>,
+    /// The next batch to send.
+    next: usize,
+    /// The batch on the GPU and the status of mapping its output.
+    in_flight: Option<(usize, Arc<AtomicU8>)>,
+    /// Samples read back so far, for progress.
+    done: usize,
+    total: usize,
+    /// `BAKED_FLOATS` per sample, filled in as batches come back.
+    baked: Vec<f32>,
+    stride: u64,
+    frame_group: wgpu::BindGroup,
+    bake_group: wgpu::BindGroup,
+    uniforms: wgpu::Buffer,
+    samples: wgpu::Buffer,
+    output: wgpu::Buffer,
+    staging: wgpu::Buffer,
+}
+
 impl SceneRenderer {
-    /// Bakes the meshes under `placement` (from `gw_core::bake::place` on a
-    /// layer drawn with `layer`) into splats, lit by `lighting` as the mesh
-    /// pass lights them, with `shadow_casters` casting the sun's shadows.
+    /// Starts baking the meshes under `placement` (from `gw_core::bake::place`
+    /// on a layer drawn with `layer`) into splats, lit by `lighting` as the
+    /// mesh pass lights them, with `shadow_casters` casting the sun's shadows.
     /// The meshes must have been uploaded ([`SceneRenderer::sync_meshes`]);
-    /// parts whose material isn't are left out. Waits for the GPU.
+    /// parts whose material isn't are left out. Run it with [`BakeJob::step`].
     #[allow(clippy::too_many_arguments)]
-    pub fn bake(
+    pub fn start_bake(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        placement: &Placement,
+        placement: Placement,
         layer: &LayerParams,
         shadow_casters: &[MeshDraw],
         lighting: &Lighting,
         settings: &BakeSettings,
-    ) -> SplatCloud {
-        let mut baked = vec![0.0f32; placement.samples.len() * BAKED_FLOATS];
-        if placement.samples.is_empty() {
-            return to_cloud(placement, &baked, &settings.style);
-        }
+    ) -> BakeJob {
         if self.baker.is_none() {
             self.baker = Some(Baker::new(device, self));
         }
 
-        // Lighting: the sun's shadow map and the frame uniform.
+        // Lighting: the sun's shadow map (the bake's own: the viewport
+        // redraws the shared one every frame) and the frame uniform.
         let mut encoder = device.create_command_encoder(&Default::default());
         let draws = self.write_draws(device, queue, shadow_casters, Vec3::ZERO);
-        let shadow = self.render_shadow_map(queue, &mut encoder, &draws, lighting.sun);
+        let baker = self.baker.as_ref().expect("made above");
+        let shadow = self.render_shadow_map(
+            queue,
+            &mut encoder,
+            &draws,
+            lighting.sun,
+            &baker.shadow_view,
+        );
         let camera = FrameCamera {
             view_proj: glam::Mat4::IDENTITY,
             eye: Vec3::ZERO,
@@ -263,7 +353,6 @@ impl SceneRenderer {
             orthographic: false,
         };
         let frame = self.frame_uniform(lighting, &shadow, &camera);
-        let baker = self.baker.as_ref().expect("made above");
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         queue.submit([encoder.finish()]);
         let frame_group = frame_bind_group(
@@ -272,27 +361,9 @@ impl SceneRenderer {
             &baker.frame_buffer,
             &self.environment,
             &self.env_sampler,
-            &self.shadow_view,
+            &baker.shadow_view,
             &self.shadow_sampler,
         );
-
-        // Split the parts into dispatches of at most a batch each.
-        let mut jobs = Vec::new();
-        for (i, part) in placement.parts.iter().enumerate() {
-            if !self.cache.materials.contains_key(&part.material.id) {
-                continue;
-            }
-            let mut start = part.samples.start;
-            while start < part.samples.end {
-                let end = (start + BATCH).min(part.samples.end);
-                jobs.push(Job {
-                    part: i,
-                    start,
-                    end,
-                });
-                start = end;
-            }
-        }
 
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
             .max(size_of::<BakeUniform>() as u64);
@@ -345,77 +416,184 @@ impl SceneRenderer {
             ],
         });
 
-        let tone = lighting.tone_mapping.shader_mode() as f32;
-        let mut jobs = jobs.as_slice();
-        while !jobs.is_empty() {
-            // As many consecutive jobs as fit in a batch.
-            let first = jobs[0].start;
-            let mut n = 0;
-            while n < jobs.len() && n < MAX_JOBS && jobs[n].end - first <= BATCH {
-                n += 1;
-            }
-            let (batch, rest) = jobs.split_at(n);
-            jobs = rest;
-            let end = batch[n - 1].end;
+        let batches = batches(&placement, |id| self.cache.materials.contains_key(&id));
+        let total = batches.iter().map(|b| b.samples.len()).sum();
+        BakeJob {
+            baked: vec![0.0; placement.samples.len() * BAKED_FLOATS],
+            placement,
+            layer: *layer,
+            settings: *settings,
+            exposure: lighting.exposure.exp2(),
+            tone: lighting.tone_mapping.shader_mode() as f32,
+            batches,
+            next: 0,
+            in_flight: None,
+            done: 0,
+            total,
+            stride,
+            frame_group,
+            bake_group,
+            uniforms,
+            samples,
+            output,
+            staging,
+        }
+    }
 
-            let gpu: Vec<GpuSample> = placement.samples[first..end]
-                .iter()
-                .map(GpuSample::from)
-                .collect();
-            queue.write_buffer(&samples, 0, bytemuck::cast_slice(&gpu));
-            let mut params = vec![0u8; stride as usize * batch.len()];
-            for (k, job) in batch.iter().enumerate() {
-                let part = &placement.parts[job.part];
-                let uniform = BakeUniform {
-                    color: mat3_padded(layer.color * part.tint),
-                    params: [
-                        layer.opacity * part.opacity,
-                        lighting.exposure.exp2(),
-                        tone,
-                        settings.min_roughness,
-                    ],
-                    range: [
-                        (job.start - first) as u32,
-                        (job.end - job.start) as u32,
-                        baker.direction_count,
-                        0,
-                    ],
-                };
-                let at = k * stride as usize;
-                params[at..at + size_of::<BakeUniform>()]
-                    .copy_from_slice(bytemuck::bytes_of(&uniform));
+    /// Bakes as [`SceneRenderer::start_bake`] does, waiting for the GPU.
+    /// Not for the web, where waiting isn't possible.
+    #[allow(clippy::too_many_arguments)]
+    pub fn bake(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        placement: Placement,
+        layer: &LayerParams,
+        shadow_casters: &[MeshDraw],
+        lighting: &Lighting,
+        settings: &BakeSettings,
+    ) -> Result<SplatCloud, String> {
+        let mut job = self.start_bake(
+            device,
+            queue,
+            placement,
+            layer,
+            shadow_casters,
+            lighting,
+            settings,
+        );
+        loop {
+            if let Some(cloud) = job.step(device, queue, self)? {
+                return Ok(cloud);
             }
-            queue.write_buffer(&uniforms, 0, &params);
-
-            let mut encoder = device.create_command_encoder(&Default::default());
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&baker.pipeline);
-                pass.set_bind_group(0, &frame_group, &[]);
-                for (k, job) in batch.iter().enumerate() {
-                    let material = &self.cache.materials[&placement.parts[job.part].material.id];
-                    pass.set_bind_group(1, &material.bind_group, &[]);
-                    pass.set_bind_group(2, &bake_group, &[(k as u64 * stride) as u32]);
-                    pass.dispatch_workgroups((job.end - job.start).div_ceil(64) as u32, 1, 1);
-                }
-            }
-            let bytes = ((end - first) * BAKED_FLOATS * 4) as u64;
-            encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, bytes);
-            queue.submit([encoder.finish()]);
-            staging.map_async(wgpu::MapMode::Read, ..bytes, |r| {
-                r.expect("mapping the bake output")
-            });
             device
                 .poll(wgpu::PollType::wait_indefinitely())
-                .expect("waiting for the bake");
+                .map_err(|e| e.to_string())?;
+        }
+    }
+}
+
+impl BakeJob {
+    /// The fraction of samples baked.
+    pub fn fraction(&self) -> f32 {
+        self.done as f32 / self.total.max(1) as f32
+    }
+
+    /// Advances the bake without waiting: reads back the batch on the GPU if
+    /// it's done and sends the next one. Returns the splats once all batches
+    /// are back. `renderer` must be the one that started the bake.
+    pub fn step(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SceneRenderer,
+    ) -> Result<Option<SplatCloud>, String> {
+        if let Some((index, status)) = &self.in_flight {
+            // Natively, mapping callbacks only run when the device is
+            // polled; on the web the browser runs them between frames.
+            let _ = device.poll(wgpu::PollType::Poll);
+            match status.load(Ordering::Acquire) {
+                MAP_PENDING => return Ok(None),
+                MAP_FAILED => return Err("Reading the bake back from the GPU failed.".into()),
+                _ => {}
+            }
+            let range = self.batches[*index].samples.clone();
+            let bytes = (range.len() * BAKED_FLOATS * 4) as u64;
             {
-                let view = staging.get_mapped_range(..bytes).expect("mapped above");
-                baked[first * BAKED_FLOATS..end * BAKED_FLOATS]
+                let view = self
+                    .staging
+                    .get_mapped_range(..bytes)
+                    .map_err(|e| e.to_string())?;
+                self.baked[range.start * BAKED_FLOATS..range.end * BAKED_FLOATS]
                     .copy_from_slice(bytemuck::cast_slice(&view));
             }
-            staging.unmap();
+            self.staging.unmap();
+            self.done += range.len();
+            self.in_flight = None;
         }
-        to_cloud(placement, &baked, &settings.style)
+        if self.next < self.batches.len() {
+            self.send(device, queue, renderer)?;
+            return Ok(None);
+        }
+        Ok(Some(to_cloud(
+            &self.placement,
+            &self.baked,
+            &self.settings.style,
+        )))
+    }
+
+    /// Sends batch `next` to the GPU and starts mapping its output.
+    fn send(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SceneRenderer,
+    ) -> Result<(), String> {
+        let baker = renderer.baker.as_ref().ok_or("The baker is gone.")?;
+        let index = self.next;
+        self.next += 1;
+        let batch = &self.batches[index];
+        let first = batch.samples.start;
+        let gpu: Vec<GpuSample> = self.placement.samples[batch.samples.clone()]
+            .iter()
+            .map(GpuSample::from)
+            .collect();
+        queue.write_buffer(&self.samples, 0, bytemuck::cast_slice(&gpu));
+        let stride = self.stride as usize;
+        let mut params = vec![0u8; stride * batch.dispatches.len()];
+        for (k, d) in batch.dispatches.iter().enumerate() {
+            let part = &self.placement.parts[d.part];
+            let uniform = BakeUniform {
+                color: mat3_padded(self.layer.color * part.tint),
+                params: [
+                    self.layer.opacity * part.opacity,
+                    self.exposure,
+                    self.tone,
+                    self.settings.min_roughness,
+                ],
+                range: [
+                    (d.start - first) as u32,
+                    (d.end - d.start) as u32,
+                    baker.direction_count,
+                    0,
+                ],
+            };
+            params[k * stride..k * stride + size_of::<BakeUniform>()]
+                .copy_from_slice(bytemuck::bytes_of(&uniform));
+        }
+        queue.write_buffer(&self.uniforms, 0, &params);
+
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&baker.pipeline);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            for (k, d) in batch.dispatches.iter().enumerate() {
+                let id = self.placement.parts[d.part].material.id;
+                let material = renderer
+                    .cache
+                    .materials
+                    .get(&id)
+                    .ok_or("A material of the mesh was removed during the bake.")?;
+                pass.set_bind_group(1, &material.bind_group, &[]);
+                pass.set_bind_group(2, &self.bake_group, &[(k * stride) as u32]);
+                pass.dispatch_workgroups((d.end - d.start).div_ceil(64) as u32, 1, 1);
+            }
+        }
+        let bytes = (batch.samples.len() * BAKED_FLOATS * 4) as u64;
+        encoder.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
+        queue.submit([encoder.finish()]);
+        let status = Arc::new(AtomicU8::new(MAP_PENDING));
+        // The callback may run on another thread (natively), so it gets its
+        // own reference-counted handle to the status.
+        let callback_status = Arc::clone(&status);
+        self.staging
+            .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
+                let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
+                callback_status.store(value, Ordering::Release);
+            });
+        self.in_flight = Some((index, status));
+        Ok(())
     }
 }
 

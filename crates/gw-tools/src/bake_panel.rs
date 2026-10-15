@@ -8,6 +8,8 @@ use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel};
 
+use crate::job_ui::PanelJob;
+
 pub struct BakePanel {
     /// About this many splats.
     budget: usize,
@@ -15,6 +17,7 @@ pub struct BakePanel {
     style: SplatStyle,
     /// The active mesh layer's surface area, for (document revision, layer).
     area: Option<((u64, usize), f32)>,
+    job: PanelJob,
 }
 
 impl Default for BakePanel {
@@ -27,6 +30,7 @@ impl Default for BakePanel {
                 ..SplatStyle::default()
             },
             area: None,
+            job: PanelJob::default(),
         }
     }
 }
@@ -67,9 +71,16 @@ impl Panel for BakePanel {
         };
         let spacing = spacing_for_budget(area, self.budget);
 
+        let running = self.job.ui(ui);
         ui.horizontal_wrapped(|ui| {
+            if running {
+                return;
+            }
             if ui
-                .add_enabled(area > 0.0, egui::Button::new("Convert to splats"))
+                .add_enabled(
+                    area > 0.0 && ctx.running_job.is_none(),
+                    egui::Button::new("Convert to splats"),
+                )
                 .on_hover_text(
                     "Bakes the layer's look under the current lighting (environment, \
                      sun, shadows, exposure, tone mapping) into a new splat layer and \
@@ -77,18 +88,22 @@ impl Panel for BakePanel {
                 )
                 .clicked()
             {
-                ctx.bake_mesh(BakeRequest {
+                let handle = ctx.bake_mesh(BakeRequest {
                     layer: index,
                     spacing,
                     min_roughness: self.min_roughness,
                     style: self.style,
                 });
+                self.job.start(handle);
             }
             ui.label(
                 egui::RichText::new(format!("“{}”, splats {spacing:.4} apart", layer.name))
                     .small()
                     .weak(),
             );
+            if !self.job.status.is_empty() {
+                ui.label(egui::RichText::new(&self.job.status).small().weak());
+            }
         });
         ui.separator();
 

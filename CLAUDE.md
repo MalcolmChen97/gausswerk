@@ -127,9 +127,11 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
 - Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in
-  `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest)`, the
-  app (`edit::bake_mesh`) places, bakes (`SceneRenderer::bake`, waits for the GPU) and runs
-  a `Batch` (hide the mesh layer + `AddLayer` of world-space SH-3 splats). Mesh shading is
+  `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest, JobHandle)`;
+  a background job (`app/jobs.rs::BakeTask`) places samples on a worker thread, then runs
+  `SceneRenderer::start_bake` → `BakeJob::step` once a frame (one 64k batch sent / read back
+  per step, no waiting, own shadow map; `SceneRenderer::bake` is the blocking wrapper for
+  tests), and makes a `Batch` (hide the mesh layer + `AddLayer` of world-space SH-3 splats). Mesh shading is
   split into `material.wgsl` (bindings, UV helpers), `pbr.wgsl` (`Surface` incl. precomputed
   `sun_visibility`, `light(s, v)`) and `tonemap.wgsl` (`display_color`, shared with
   `post.wgsl`); `scene::lighting_source()` prepends them; frame/material bindings are visible
@@ -208,11 +210,20 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   floater coverage adds up), plus a random nearby covered cell's detail (colour − 5×5 mean). Holes
   and a 2-cell ring get one splat per cell (`surfels_to_cloud`) turned to the surface, with
   α = 1 − (1 − target)/(1 − coverage) to top up. New layer with the frame as its transform; the
-  selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release).
+  selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release),
+  as a background job: `FillSource::gather` on the UI thread, `FillSource::fill` in the job.
+- Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
+  work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
+  cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
+  message); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
+  shows it in a panel). Natively a worker thread (`Background`), on the web run on the UI
+  thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
+  built against the document it started from); opening a scene cancels it. The status bar
+  shows progress and Cancel.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
-  (commands, selection steps, transform/lattice/layer previews, active layer). Tools with a
+  (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform, Layers, Outliner, Primitives and Fill Holes.
+  Transform, Layers, Outliner, Primitives, Fill Holes and Mesh to Splats.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
@@ -258,8 +269,8 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Fill: run off the UI thread or multithreaded (~1.1 s per 1M selected splats), a
-coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
+**Next:** Lasso/sphere selection and an optional depth limit for selections (agreed next
+task). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
@@ -269,7 +280,7 @@ transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quan
 Draco/meshopt), mesh export, picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
 casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
-try it on real models (DamagedHelmet, an architectural glb) and time it; run the bake without
-blocking the UI (it waits for the GPU now); spacing from the scene's splat size; two-sided
+try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU
+batch in flight if the frame-paced bake is slow; spacing from the scene's splat size; two-sided
 shading for double-sided thin geometry (now mirrored); scene splats in the sun's shadow map;
 environment captured from the splat scene.

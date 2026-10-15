@@ -25,6 +25,7 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 
 use crate::bounds::even_range;
 use crate::primitive::{SplatStyle, Surfel, logit, sh_dc_to_rgb, sigmoid, surfels_to_cloud};
+use crate::progress::{Cancelled, Progress, Span};
 use crate::{Document, SplatCloud, Trs};
 
 /// At most this many cells along each side of the grid; coarser cells are
@@ -159,18 +160,63 @@ impl Accumulated {
 /// with its Y along the surface normal (as `bounds::principal_frame` gives
 /// for a flat selection). `None` if nothing is selected.
 pub fn fill_holes(doc: &Document, rotation: Quat, settings: &FillSettings) -> Option<Fill> {
-    let sources = gather(doc, rotation);
-    if sources.is_empty() {
-        return None;
+    FillSource::gather(doc, rotation)?
+        .fill(settings, &Progress::default())
+        .ok()
+        .flatten()
+}
+
+/// The selected splats, gathered from the document for [`FillSource::fill`].
+/// Gathering needs the document; filling doesn't, so it can run on another
+/// thread while the document stays with the UI.
+pub struct FillSource {
+    rotation: Quat,
+    sources: Vec<Source>,
+}
+
+impl FillSource {
+    /// The selected splats in the frame `rotation` (Y = the surface normal).
+    /// `None` if nothing is selected.
+    pub fn gather(doc: &Document, rotation: Quat) -> Option<Self> {
+        let sources = gather(doc, rotation);
+        (!sources.is_empty()).then_some(Self { rotation, sources })
     }
 
+    /// Number of selected splats.
+    pub fn len(&self) -> usize {
+        self.sources.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    /// Fills the holes (see [`fill_holes`]), reporting to `progress` and
+    /// stopping early if it's cancelled. `Ok(None)` if the selection has no
+    /// extent to put a grid on.
+    pub fn fill(
+        &self,
+        settings: &FillSettings,
+        progress: &Progress,
+    ) -> Result<Option<Fill>, Cancelled> {
+        fill_sources(&self.sources, self.rotation, settings, progress)
+    }
+}
+
+fn fill_sources(
+    sources: &[Source],
+    rotation: Quat,
+    settings: &FillSettings,
+    progress: &Progress,
+) -> Result<Option<Fill>, Cancelled> {
     // The grid spans the bulk of the selection; the frame's origin is in its
     // middle, at the selection's median height.
     let mut xs: Vec<f32> = sources.iter().map(|s| s.position.x).collect();
     let mut zs: Vec<f32> = sources.iter().map(|s| s.position.z).collect();
     let mut ys: Vec<f32> = sources.iter().map(|s| s.position.y).collect();
-    let (x0, x1) = even_range(&mut xs)?;
-    let (z0, z1) = even_range(&mut zs)?;
+    let (Some((x0, x1)), Some((z0, z1))) = (even_range(&mut xs), even_range(&mut zs)) else {
+        return Ok(None);
+    };
     let mid = ys.len() / 2;
     let base = *ys.select_nth_unstable_by(mid, f32::total_cmp).1;
     let extent = Vec2::new(x1 - x0, z1 - z0).max(Vec2::splat(1e-6));
@@ -192,9 +238,17 @@ pub fn fill_holes(doc: &Document, rotation: Quat, settings: &FillSettings) -> Op
     let band = settings.band.max(0.5) * cell;
     let mut surface = vec![base; grid.len()];
     let mut wide = (extent.max_element() * 0.25).max(band);
+    // Passes: wide, wide / 4, … down to band. They take most of the time.
+    let passes = 1 + (wide / band).log(4.0).ceil().max(0.0) as usize;
+    let mut pass = 0;
     let acc = loop {
         let last = wide <= band;
-        let acc = accumulate(&grid, &sources, &footprints, &surface, wide.max(band));
+        let span = progress.span(
+            0.9 * pass as f32 / passes as f32,
+            0.9 * (pass + 1) as f32 / passes as f32,
+        );
+        let acc = accumulate(&grid, sources, &footprints, &surface, wide.max(band), span)?;
+        pass += 1;
         let heights: Vec<f32> = (0..grid.len()).map(|k| acc.mean_height(k)).collect();
         let weights: Vec<f32> = acc.transmittance.iter().map(|t| 1.0 - t).collect();
         surface = push_pull(grid.nx, grid.nz, &heights, &weights);
@@ -204,6 +258,7 @@ pub fn fill_holes(doc: &Document, rotation: Quat, settings: &FillSettings) -> Op
         wide = (wide / 4.0).max(band);
     };
 
+    progress.set(0.9)?;
     let coverage: Vec<f32> = acc.transmittance.iter().map(|t| 1.0 - t).collect();
     let holes = find_holes(&grid, &coverage, settings.threshold, settings.enclosed_only);
 
@@ -256,7 +311,7 @@ pub fn fill_holes(doc: &Document, rotation: Quat, settings: &FillSettings) -> Op
     for p in &mut splats.positions {
         *p = (Vec3::from(*p) - center).into();
     }
-    Some(Fill {
+    Ok(Some(Fill {
         splats,
         frame: Trs {
             translation: rotation * center,
@@ -266,7 +321,7 @@ pub fn fill_holes(doc: &Document, rotation: Quat, settings: &FillSettings) -> Op
         grid: [grid.nx, grid.nz],
         cell,
         holes: holes.len(),
-    })
+    }))
 }
 
 /// The selected splats in the frame's coordinates (`rotation⁻¹ · world`),
@@ -331,7 +386,8 @@ fn accumulate(
     footprints: &[Footprint],
     surface: &[f32],
     band: f32,
-) -> Accumulated {
+    progress: Span<'_>,
+) -> Result<Accumulated, Cancelled> {
     let n = grid.len();
     let mut acc = Accumulated {
         weight: vec![0.0; n],
@@ -339,7 +395,10 @@ fn accumulate(
         color: vec![Vec3::ZERO; n],
         transmittance: vec![1.0; n],
     };
-    for (s, f) in sources.iter().zip(footprints) {
+    for (k, (s, f)) in sources.iter().zip(footprints).enumerate() {
+        if k % 65536 == 0 {
+            progress.set(k as f32 / sources.len() as f32)?;
+        }
         let p = Vec2::new(s.position.x, s.position.z);
         let (ci, cj) = grid.cell_of(p);
         let off = (s.position.y - surface[cj * grid.nx + ci]) / band;
@@ -369,7 +428,7 @@ fn accumulate(
             }
         }
     }
-    acc
+    Ok(acc)
 }
 
 /// Cells covered less than `threshold`. With `enclosed_only`, holes that
@@ -738,6 +797,20 @@ mod tests {
             fill.holes,
             fill.grid,
             start.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_cancelled_fill_stops_and_reports_progress_otherwise() {
+        let doc = surface_doc(0.04, |_, _| 0.0, |x, z| x * x + z * z < 0.04);
+        let source = FillSource::gather(&doc, Quat::IDENTITY).unwrap();
+        let progress = Progress::default();
+        assert!(source.fill(&settings(0.04), &progress).unwrap().is_some());
+        assert!(progress.fraction() >= 0.9);
+        progress.cancel();
+        assert_eq!(
+            source.fill(&settings(0.04), &progress).err(),
+            Some(Cancelled)
         );
     }
 

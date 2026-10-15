@@ -25,7 +25,7 @@ use gw_core::mesh::{Id, MeshScene};
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
-pub use bake::BakeSettings;
+pub use bake::{BakeJob, BakeSettings};
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
@@ -519,23 +519,7 @@ impl SceneRenderer {
                 resource: shadow_buffer.as_entire_binding(),
             }],
         });
-        let shadow_view = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("shadow map"),
-                size: wgpu::Extent3d {
-                    width: SHADOW_SIZE,
-                    height: SHADOW_SIZE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+        let shadow_view = shadow_map_view(device, "shadow map");
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -675,7 +659,8 @@ impl SceneRenderer {
         }
         let items = draws.items.as_slice();
         let lighting = &frame.lighting;
-        let shadow = self.render_shadow_map(queue, encoder, &draws, lighting.sun);
+        let shadow =
+            self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow_view);
 
         let proj = reverse_depth(frame.proj);
         let view_proj = proj * frame.view;
@@ -1029,13 +1014,14 @@ impl SceneRenderer {
     }
 
     /// Records the sun's shadow map of the opaque `draws`, if the sun casts
-    /// shadows. The map covers the draws' bounding sphere.
+    /// shadows, into `target`. The map covers the draws' bounding sphere.
     fn render_shadow_map(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         draws: &Draws,
         sun: Option<Sun>,
+        target: &wgpu::TextureView,
     ) -> ShadowMap {
         let (lo, hi) = (draws.lo, draws.hi);
         let Some(sun) = sun.filter(|s| s.shadows && lo.x <= hi.x) else {
@@ -1064,7 +1050,7 @@ impl SceneRenderer {
             label: Some("shadow map"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.shadow_view,
+                view: target,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -1208,6 +1194,26 @@ fn draw_buffer(
         }],
     });
     (buffer, bind_group)
+}
+
+/// A depth texture for the sun's shadow map.
+fn shadow_map_view(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1592,15 +1598,16 @@ mod tests {
             collect_draws(s, &layer, &mut draws);
         }
         let placement = gw_core::bake::place(scene, layer.model, spacing);
-        Some(renderer.bake(
+        let cloud = renderer.bake(
             &device,
             &queue,
-            &placement,
+            placement,
             &layer,
             &draws,
             lighting,
             &BakeSettings::default(),
-        ))
+        );
+        Some(cloud.expect("bake"))
     }
 
     /// PSNR of baked splats against the mesh they were baked from, rendered
