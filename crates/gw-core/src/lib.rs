@@ -23,6 +23,7 @@ pub mod progress;
 pub mod selection;
 pub mod sh;
 mod state;
+pub mod tint;
 pub mod transform;
 
 pub use cloud::{SplatCloud, apply_filter_3d};

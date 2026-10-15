@@ -82,14 +82,33 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 ## Status / next milestone
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
-file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB / PLY (`gw_io::mesh::write_mesh` of a `gw_core::mesh::FlatMesh` from `layer::flatten_meshes`: one primitive, vertex colors, no textures; GLB turned to Y-up). The pipeline:
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
 `gw_io::read_file` → `SplatCloud` or `MeshScene` → `Document` → `gw_render::SplatRenderer` /
 `SceneRenderer` → an egui-wgpu paint callback (`viewport.rs`: scene passes, then splats).
 
+- Projects (`.gwproj`, `gw_io::project`, app side `app/project.rs`; design in
+  `docs/design/project-files.md`): File → Save Project (Ctrl+S, natively back to the file it was
+  opened from / saved as, `project_path`) / Save Project As… (Ctrl+Shift+S); opened like any
+  file (always replaces the scene). A zip (crate `zip`) of stored entries: `project.json`
+  (layers with unbaked transform/adjust, active layer, the app's camera/view/lighting as opaque
+  `settings` JSON), `splats.ply` (all splat layers, extra float properties `gw_state` =
+  selected/hidden/locked and `gw_layer`; `ply::write_splat_ply_rows` / `read_splat_ply_extras`),
+  `meshes/<n>.glb` (`write_scene_glb`; node visibility/tint/opacity in `extras.gausswerk`, read
+  back by `read_gltf`), `environment.hdr`. Stored entries are read straight from the bytes.
+  Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're
+  skipped while writing). No copy: the app holds the document as `Arc<Document>`, a
+  `ProjectSave` shares it with the worker, and edits take it with `Arc::get_mut`, so while a
+  save runs (`is_saving`: strong count > 1) `can_edit` is false and job results / selection
+  readbacks wait. House (13.3M splats, SH 0): save 0.5 s (1 GB), open 0.5 s.
+  Unsaved changes: `saved` = (doc id, revision) as opened or last saved as a project (exports
+  don't count); "•" in the status bar and window title. Opening a file that replaces the scene,
+  and (natively) quitting, ask Save / Don't save / Cancel first (`UnsavedPrompt`, an
+  `egui::Modal`; Save runs the action once `JobResult::ProjectSaved` arrives; quitting during
+  a save waits for it). The web can't ask before a tab closes.
 - Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
   (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
   SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).
-  Meshes (`gw_io::mesh`, read only): glTF/GLB (`gltf` crate; external/data-URI buffers;
+  Meshes (`gw_io::mesh`; written as GLB by `write_scene_glb`, PLY flattened): glTF/GLB (`gltf` crate; external/data-URI buffers;
   `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
   *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/
   `map_Pr`/`norm` used, `map_Bump` only if it looks like a normal map), PLY meshes (same
@@ -353,7 +372,7 @@ the per-binding limit. Gizmo snapping and orientation. Lattice:
 view-aligned cages, soft falloff into unselected
 neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
 transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,
-Draco/meshopt), mesh export, picking/selecting nodes in the viewport and per-node transforms in
+Draco/meshopt), picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
 casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU

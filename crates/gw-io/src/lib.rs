@@ -2,6 +2,7 @@
 
 pub mod mesh;
 pub mod ply;
+pub mod project;
 pub mod splat;
 pub mod spz;
 
@@ -133,13 +134,23 @@ pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
 pub enum Content {
     Splats(Imported),
     Mesh(MeshScene),
+    /// A whole project ([`project`]).
+    Project(Box<project::Project>),
 }
 
 /// Mesh file extensions (PLY files can hold splats or a mesh).
 pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
 
 /// Every extension [`read_file`] reads.
-pub const ALL_EXTENSIONS: [&str; 6] = ["ply", "spz", "splat", "obj", "gltf", "glb"];
+pub const ALL_EXTENSIONS: [&str; 7] = [
+    project::EXTENSION,
+    "ply",
+    "spz",
+    "splat",
+    "obj",
+    "gltf",
+    "glb",
+];
 
 fn extension(name: &str) -> String {
     name.rsplit_once('.')
@@ -151,6 +162,9 @@ fn extension(name: &str) -> String {
 /// glTF buffers); see [`Resolver`].
 pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, IoError> {
     let ext = extension(name);
+    if ext == project::EXTENSION || project::is_project(data) {
+        return Ok(Content::Project(Box::new(project::read_project(data)?)));
+    }
     if mesh::gltf::is_glb(data) || ext == "gltf" || ext == "glb" {
         return Ok(Content::Mesh(mesh::gltf::read_gltf(data, resolve)?));
     }

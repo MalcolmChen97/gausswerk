@@ -127,6 +127,9 @@ impl Reader<'_> {
             .map_or_else(|| format!("Node {}", node.index()), str::to_owned);
         let local = Mat4::from_cols_array_2d(&node.transform().matrix());
         let mut out = MeshNode::new(name, parent, local);
+        if let Some(extras) = node.extras() {
+            read_node_extras(&mut out, extras.get());
+        }
         out.mesh = match node.mesh() {
             Some(mesh) => self.mesh(&mesh)?,
             None => None,
@@ -328,6 +331,26 @@ impl Reader<'_> {
         };
         self.images.insert(image.index(), texture.clone());
         texture
+    }
+}
+
+/// Applies the node settings that [`super::gltf_write`] keeps in a node's
+/// `extras` (visibility, tint, opacity). Anything else there is ignored.
+fn read_node_extras(node: &mut MeshNode, extras: &str) {
+    let Ok(serde_json::Value::Object(extras)) = serde_json::from_str(extras) else {
+        return;
+    };
+    let Some(ours) = extras.get(super::gltf_write::EXTRAS_KEY) else {
+        return;
+    };
+    if let Some(visible) = ours["visible"].as_bool() {
+        node.visible = visible;
+    }
+    if let Ok(tint) = serde_json::from_value::<[f32; 9]>(ours["tint"].clone()) {
+        node.tint = glam::Mat3::from_cols_array(&tint);
+    }
+    if let Some(opacity) = ours["opacity"].as_f64() {
+        node.opacity = opacity as f32;
     }
 }
 

@@ -2564,3 +2564,206 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert!((opacity(&harness, 0.0, 0.0) - full).abs() < 1e-6);
 }
+
+/// Steps until the loader has finished its file jobs.
+fn finish_files(harness: &mut Harness<'_, GausswerkApp>) {
+    for _ in 0..500 {
+        harness.step();
+        if !harness.state().loader.is_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the file job never finished");
+}
+
+#[test]
+fn project_saves_and_reopens_with_layers_states_and_camera() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!(
+        "gausswerk_test_{}.{}",
+        std::process::id(),
+        gw_io::project::EXTENSION
+    ));
+    let ctx = harness.ctx.clone();
+    let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let gw_io::Content::Mesh(scene) =
+        gw_io::read_file("tri.obj", obj.as_bytes(), &gw_io::mesh::no_files).unwrap()
+    else {
+        panic!("not a mesh");
+    };
+    let app = harness.state_mut();
+    let mut layer = app.mesh_layer("tri.obj", scene);
+    layer.visible = false;
+    app.import_mesh_layer("tri.obj".into(), layer);
+    let doc = Arc::get_mut(app.document.as_mut().unwrap()).unwrap();
+    for s in &mut doc.state[..5000] {
+        s.set(gw_core::SplatState::DELETED, true);
+    }
+    for s in &mut doc.state[5000..5100] {
+        s.set(gw_core::SplatState::HIDDEN, true);
+    }
+    app.camera.distance = 7.5;
+    app.camera.yaw = 0.25;
+    app.lighting.exposure = 1.5;
+    app.project_path = Some(path.clone());
+    assert!(app.has_unsaved_changes());
+    // A save shares the document: no edits until it has let go of it.
+    let held = app.document.clone();
+    assert!(app.is_saving() && !app.can_edit() && !app.save_project(&ctx, false));
+    drop(held);
+    assert!(app.can_edit());
+    assert!(app.save_project(&ctx, false));
+    finish_files(&mut harness);
+    let status = &harness.state().status;
+    assert!(status.starts_with("Saved"), "{status}");
+    assert!(!harness.state().has_unsaved_changes() && !harness.state().is_saving());
+
+    // Something else, then the project again.
+    let app = harness.state_mut();
+    app.set_cloud("other".into(), grid_cloud());
+    app.camera.distance = 1.0;
+    app.lighting.exposure = 0.0;
+    app.loader.load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_file(&path).ok();
+
+    let app = harness.state();
+    let doc = app.document.as_ref().unwrap();
+    // The deleted splats are gone for good; the hidden ones are still hidden.
+    assert_eq!(doc.splats.len(), 5000);
+    assert_eq!(app.counts.hidden, 100);
+    assert_eq!(doc.layers.len(), 2);
+    assert!(doc.layers[1].is_mesh() && !doc.layers[1].visible);
+    assert_eq!(doc.active_layer, 1);
+    assert_eq!(app.camera.distance, 7.5);
+    assert_eq!(app.camera.yaw, 0.25);
+    assert_eq!(app.lighting.exposure, 1.5);
+    assert_eq!(app.project_path.as_ref(), Some(&path));
+    assert!(app.history.undo_name().is_none());
+    // The splats made it to the GPU.
+    assert!(lit_pixels(&mut harness) > 1000);
+}
+
+/// Writes the grid as a PLY in the temp folder, for opening.
+fn grid_file(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("{}_{name}", std::process::id()));
+    let mut bytes = Vec::new();
+    gw_io::write(gw_io::Format::Ply, &grid_cloud(), false, &mut bytes).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn opening_over_unsaved_changes_asks_first() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let ctx = harness.ctx.clone();
+    let other = grid_file("other.ply");
+    // Unchanged: opening just replaces.
+    assert!(!harness.state().has_unsaved_changes());
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    assert!(harness.state().file_name.ends_with("other.ply"));
+    assert!(harness.state().unsaved_prompt.is_none());
+
+    // Changed: the prompt comes up, and the scene stays until it's answered.
+    harness.state_mut().select_all();
+    harness.step();
+    assert!(harness.state().has_unsaved_changes());
+    harness.state_mut().set_cloud("edited".into(), grid_cloud());
+    harness.state_mut().select_all();
+    harness.step();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    assert!(harness.state().unsaved_prompt.is_some());
+    assert_eq!(harness.state().file_name, "edited");
+    // The title marks the unsaved changes.
+    assert_eq!(harness.state().title, "edited • — Gausswerk");
+
+    harness.get_by_label("Cancel").click();
+    harness.step();
+    assert!(harness.state().unsaved_prompt.is_none());
+    assert_eq!(harness.state().file_name, "edited");
+
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    harness.get_by_label("Don't save").click();
+    harness.step();
+    assert!(harness.state().unsaved_prompt.is_none());
+    assert!(harness.state().file_name.ends_with("other.ply"));
+    assert!(!harness.state().has_unsaved_changes());
+
+    // Save: the project is written first, then the file opens.
+    let project = std::env::temp_dir().join(format!(
+        "{}_prompt.{}",
+        std::process::id(),
+        gw_io::project::EXTENSION
+    ));
+    let app = harness.state_mut();
+    app.select_all();
+    app.project_path = Some(project.clone());
+    harness.step();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    harness.get_by_label("Save").click();
+    finish_files(&mut harness);
+    harness.step();
+    let app = harness.state();
+    assert!(app.unsaved_prompt.is_none(), "{}", app.status);
+    assert!(app.file_name.ends_with("other.ply"));
+    assert!(project.exists());
+    std::fs::remove_file(&project).ok();
+    std::fs::remove_file(&other).ok();
+}
+
+#[test]
+fn quitting_with_unsaved_changes_asks_first() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let close = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+    };
+    // Nothing changed: no question.
+    close(&mut harness);
+    assert!(harness.state().unsaved_prompt.is_none());
+
+    harness.state_mut().select_all();
+    harness.step();
+    close(&mut harness);
+    assert!(harness.state().unsaved_prompt.is_some());
+    assert!(!harness.state().close_confirmed);
+    // The dialog is laid out on its first frame and placed on the next.
+    harness.step();
+    harness.step();
+    harness.get_by_label("Don't save").click();
+    harness.step();
+    let app = harness.state();
+    assert!(app.close_confirmed && app.unsaved_prompt.is_none());
+}

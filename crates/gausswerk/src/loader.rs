@@ -14,6 +14,7 @@ use gw_core::environment::HdrImage;
 use gw_core::mesh::{FlatMesh, MeshScene};
 use gw_io::Format;
 use gw_io::mesh::MeshFormat;
+use gw_io::project::{Project, ProjectSave};
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,10 +36,13 @@ pub enum Content {
     },
     Mesh(MeshScene),
     Environment(HdrImage),
+    Project(Box<Project>),
 }
 
 pub struct Loaded {
     pub name: String,
+    /// Where the file is, natively (projects are saved back there).
+    pub path: Option<std::path::PathBuf>,
     pub content: Content,
     pub mode: LoadMode,
 }
@@ -46,8 +50,11 @@ pub struct Loaded {
 /// Outcome of a background job. `Err` holds a message for the user; an empty
 /// one means the user cancelled.
 pub enum JobResult {
-    Loaded(Result<Loaded, String>),
+    // Boxed: a `Loaded` is big, and results wait in a channel.
+    Loaded(Result<Box<Loaded>, String>),
     Saved(Result<String, String>),
+    /// A project was saved (natively, the full path).
+    ProjectSaved(Result<String, String>),
 }
 
 pub struct Loader {
@@ -94,6 +101,7 @@ fn parse(name: String, bytes: &[u8], mode: LoadMode, resolve: gw_io::Resolver) -
                 antialiased: imported.antialiased,
             },
             gw_io::Content::Mesh(scene) => Content::Mesh(scene),
+            gw_io::Content::Project(project) => Content::Project(project),
         })
     };
     // Environment maps don't replace or add to the scene.
@@ -103,10 +111,13 @@ fn parse(name: String, bytes: &[u8], mode: LoadMode, resolve: gw_io::Resolver) -
     };
     JobResult::Loaded(
         content
-            .map(|content| Loaded {
-                name: name.clone(),
-                content,
-                mode,
+            .map(|content| {
+                Box::new(Loaded {
+                    name: name.clone(),
+                    path: None,
+                    content,
+                    mode,
+                })
             })
             .map_err(|e| format!("{name}: {e}")),
     )
@@ -242,7 +253,13 @@ impl Loader {
                     .ok()
             };
             let result = match std::fs::read(&path) {
-                Ok(bytes) => parse(name, &bytes, mode, &resolve),
+                Ok(bytes) => match parse(name, &bytes, mode, &resolve) {
+                    JobResult::Loaded(Ok(mut loaded)) => {
+                        loaded.path = Some(path.clone());
+                        JobResult::Loaded(Ok(loaded))
+                    }
+                    result => result,
+                },
                 Err(e) => JobResult::Loaded(Err(format!("{name}: {e}"))),
             };
             let _ = tx.send(result);
@@ -314,42 +331,107 @@ impl Loader {
         antialiased: bool,
     ) {
         let filters = Format::ALL.map(|f| (f.description(), f.extension()));
-        self.save_with(ctx, suggested_name, &filters, move |name, mut out| {
-            let format =
-                Format::from_name(name).ok_or("unknown extension (use .ply, .spz or .splat)")?;
-            gw_io::write(format, &cloud, antialiased, &mut out).map_err(|e| e.to_string())
-        });
+        self.save_with(
+            ctx,
+            suggested_name,
+            &filters,
+            JobResult::Saved,
+            move |name, mut out| {
+                let format = Format::from_name(name)
+                    .ok_or("unknown extension (use .ply, .spz or .splat)")?;
+                gw_io::write(format, &cloud, antialiased, &mut out).map_err(|e| e.to_string())
+            },
+        );
     }
 
-    /// Asks where to save, then writes `mesh` in the format matching the
-    /// chosen extension.
-    pub fn save_mesh_dialog(&mut self, ctx: &egui::Context, suggested_name: &str, mesh: FlatMesh) {
-        let filters = MeshFormat::ALL.map(|f| (f.description(), f.extension()));
-        self.save_with(ctx, suggested_name, &filters, move |name, mut out| {
-            let format =
-                MeshFormat::from_name(name).ok_or("unknown extension (use .glb or .ply)")?;
-            gw_io::mesh::write_mesh(format, &mesh, &mut out).map_err(|e| e.to_string())
-        });
+    /// Asks where to save, then writes `mesh` as `format`.
+    pub fn save_mesh_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        suggested_name: &str,
+        format: MeshFormat,
+        mesh: MeshExport,
+    ) {
+        let filters = [(format.description(), format.extension())];
+        self.save_with(
+            ctx,
+            suggested_name,
+            &filters,
+            JobResult::Saved,
+            move |_, mut out| {
+                match &mesh {
+                    MeshExport::Flat(mesh) => gw_io::mesh::write_mesh(format, mesh, &mut out),
+                    MeshExport::Scene(scene) => gw_io::mesh::write_scene_glb(scene, &mut out),
+                }
+                .map_err(|e| e.to_string())
+            },
+        );
+    }
+
+    /// Writes a project: natively to `path` if there is one, else where the
+    /// user picks (on the web it's downloaded). Returns whether it's being
+    /// saved (not if the user cancelled); a [`JobResult::ProjectSaved`]
+    /// follows then.
+    pub fn save_project(
+        &mut self,
+        ctx: &egui::Context,
+        suggested_name: &str,
+        path: Option<std::path::PathBuf>,
+        project: ProjectSave,
+    ) -> bool {
+        let filters = [("Gausswerk project", gw_io::project::EXTENSION)];
+        let write =
+            move |_: &str, out: &mut dyn WriteSeek| project.write(out).map_err(|e| e.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = path {
+            self.write_to(ctx, path, JobResult::ProjectSaved, write);
+            return true;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = path;
+        self.save_with(
+            ctx,
+            suggested_name,
+            &filters,
+            JobResult::ProjectSaved,
+            write,
+        )
     }
 
     /// Asks where to save (offering `filters`: description, extension), then
     /// calls `write` with the chosen name and the file, natively on a worker
-    /// thread.
+    /// thread, and sends the outcome as `done(..)`. Returns whether it's
+    /// being saved (not if the user cancelled).
     #[cfg(not(target_arch = "wasm32"))]
     fn save_with(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
         filters: &[(&str, &str)],
-        write: impl FnOnce(&str, &mut dyn std::io::Write) -> Result<(), String> + Send + 'static,
-    ) {
+        done: fn(Result<String, String>) -> JobResult,
+        write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
+    ) -> bool {
         let mut dialog = rfd::FileDialog::new().set_file_name(suggested_name);
         for (description, extension) in filters {
             dialog = dialog.add_filter(*description, &[*extension]);
         }
         let Some(path) = dialog.save_file() else {
-            return;
+            return false;
         };
+        self.write_to(ctx, path, done, write);
+        true
+    }
+
+    /// Calls `write` with `path`'s name and the file, on a worker thread, and
+    /// sends the outcome as `done(..)`. `write` is dropped before that.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_to(
+        &mut self,
+        ctx: &egui::Context,
+        path: std::path::PathBuf,
+        done: fn(Result<String, String>) -> JobResult,
+        write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
+    ) {
         let name = path.display().to_string();
         self.pending += 1;
         let tx = self.tx.clone();
@@ -364,7 +446,7 @@ impl Loader {
                 })
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
-            let _ = tx.send(JobResult::Saved(result));
+            let _ = tx.send(done(result));
             ctx.request_repaint();
         });
     }
@@ -376,16 +458,31 @@ impl Loader {
         _ctx: &egui::Context,
         name: &str,
         _filters: &[(&str, &str)],
-        write: impl FnOnce(&str, &mut dyn std::io::Write) -> Result<(), String> + Send + 'static,
-    ) {
+        done: fn(Result<String, String>) -> JobResult,
+        write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
+    ) -> bool {
         self.pending += 1;
-        let mut bytes = Vec::new();
+        let mut bytes = std::io::Cursor::new(Vec::new());
         let result = write(name, &mut bytes)
-            .and_then(|()| download(name, &bytes))
+            .and_then(|()| download(name, bytes.get_ref()))
             .map(|()| name.to_owned())
             .map_err(|e| format!("{name}: {e}"));
-        let _ = self.tx.send(JobResult::Saved(result));
+        let _ = self.tx.send(done(result));
+        true
     }
+}
+
+/// A file being written: writers like zip's need to seek back and forth.
+pub trait WriteSeek: std::io::Write + std::io::Seek {}
+
+impl<T: std::io::Write + std::io::Seek> WriteSeek for T {}
+
+/// What a mesh save writes.
+pub enum MeshExport {
+    /// Everything in one list of triangles (PLY).
+    Flat(FlatMesh),
+    /// The node hierarchy with materials and textures (glTF).
+    Scene(MeshScene),
 }
 
 /// Makes the browser download `bytes` as a file called `name`.

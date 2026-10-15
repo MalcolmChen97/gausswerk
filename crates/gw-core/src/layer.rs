@@ -4,7 +4,7 @@
 
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::mesh::{FlatMesh, MeshScene};
+use crate::mesh::{FlatMesh, MeshNode, MeshScene};
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
 
@@ -220,6 +220,49 @@ pub fn flatten_meshes(doc: &Document) -> FlatMesh {
                 layer.adjust.opacity,
                 &mut out,
             );
+        }
+    }
+    out
+}
+
+/// The visible mesh layers as one scene, for export: a root node per layer
+/// holding `root × ` its transform (`root` can turn the scene's up axis to
+/// +Y, say), under it the layer's visible nodes. Color adjustments and node
+/// tints are baked into the meshes (see [`crate::tint`]).
+pub fn export_meshes(doc: &Document, root: Mat4) -> MeshScene {
+    let mut out = MeshScene::default();
+    let mut baker = crate::tint::TintBaker::default();
+    for (i, layer) in doc.layers.iter().enumerate() {
+        let (Some(scene), true) = (layer.mesh_scene(), layer.is_shown()) else {
+            continue;
+        };
+        let layer_node = out.nodes.len();
+        out.nodes.push(MeshNode::new(
+            layer.name.clone(),
+            None,
+            root * doc.layer_matrix(i),
+        ));
+        let resolved = scene.resolve();
+        // Where each node went; hidden ones (and so their children) are left out.
+        let mut moved_to = vec![None; scene.nodes.len()];
+        for (j, (node, r)) in scene.nodes.iter().zip(&resolved).enumerate() {
+            if !r.visible {
+                continue;
+            }
+            let parent = match node.parent {
+                Some(p) => moved_to[p],
+                None => Some(layer_node),
+            };
+            let mut copy = MeshNode::new(node.name.clone(), parent, node.local);
+            copy.mesh = node.mesh.as_ref().map(|mesh| {
+                baker.mesh(
+                    mesh,
+                    layer.adjust.matrix() * r.tint,
+                    layer.adjust.opacity * r.opacity,
+                )
+            });
+            moved_to[j] = Some(out.nodes.len());
+            out.nodes.push(copy);
         }
     }
     out

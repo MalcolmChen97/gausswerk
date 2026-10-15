@@ -2,9 +2,11 @@
 //! decoding of the images they and environment maps use.
 
 pub mod gltf;
+mod gltf_write;
 pub mod obj;
 mod write;
 
+pub use gltf_write::write_scene_glb;
 pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
 
 use std::sync::Arc;

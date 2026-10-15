@@ -1,6 +1,7 @@
 mod dock;
 mod edit;
 mod jobs;
+mod project;
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::environment::HdrImage;
+use gw_core::mesh::Id;
 use gw_core::paint::PaintPreview;
 use gw_core::{
     ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
@@ -23,7 +25,7 @@ use gw_render::{
 };
 
 use crate::lighting::LightingSettings;
-use crate::loader::{Content, JobResult, LoadMode, Loader};
+use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
 use dock::Tab;
@@ -59,7 +61,9 @@ pub struct GausswerkApp {
     loader: Loader,
     /// The background job (filling holes, baking a mesh), if one runs.
     jobs: jobs::Jobs,
-    document: Option<Document>,
+    /// Shared with a project save while one is written (see
+    /// [`GausswerkApp::is_saving`]); edits take it with `Arc::get_mut`.
+    document: Option<Arc<Document>>,
     history: History,
     camera: OrbitCamera,
     view_settings: ViewSettings,
@@ -110,6 +114,19 @@ pub struct GausswerkApp {
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
     file_name: String,
+    /// The project file the scene was opened from or last saved as
+    /// (natively), where Save Project writes.
+    project_path: Option<std::path::PathBuf>,
+    /// The document state (id, revision) that is saved in a project or is
+    /// as it was opened, and the one a project save is writing.
+    saved: Option<(Id, u64)>,
+    saving: Option<(Id, u64)>,
+    /// Asking whether to save unsaved work before replacing it or quitting.
+    unsaved_prompt: Option<project::UnsavedPrompt>,
+    /// The user chose to quit without saving: let the window close.
+    close_confirmed: bool,
+    /// The window title last set.
+    title: String,
     /// Copied splats, in world space.
     clipboard: Option<SplatCloud>,
     /// Numbers names of pasted layers.
@@ -144,6 +161,13 @@ struct FocusAnim {
 /// Range of the field-of-view setting, in degrees (vertical).
 const MIN_FOV_DEGREES: f32 = 10.0;
 const MAX_FOV_DEGREES: f32 = 120.0;
+
+const SAVE_PROJECT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    egui::Key::S,
+);
 
 /// How long the camera takes to turn to a focused point, in seconds.
 const FOCUS_SECONDS: f64 = 0.25;
@@ -236,6 +260,12 @@ impl GausswerkApp {
             counts: StateCounts::default(),
             counted_revision: None,
             file_name: String::new(),
+            project_path: None,
+            saved: None,
+            saving: None,
+            unsaved_prompt: None,
+            close_confirmed: false,
+            title: String::new(),
             clipboard: None,
             paste_count: 0,
             status,
@@ -283,39 +313,65 @@ impl GausswerkApp {
         while let Some(result) = self.loader.poll() {
             match result {
                 JobResult::Loaded(Ok(loaded)) => {
-                    let import = loaded.mode == LoadMode::Import && self.document.is_some();
-                    match loaded.content {
-                        Content::Splats { cloud, antialiased } => {
-                            // The file says it was trained with anti-aliasing;
-                            // without that, there's no way to tell, so keep
-                            // the user's choice.
-                            if antialiased {
-                                self.view_settings.mip_filter = true;
-                            }
-                            if import {
-                                self.import_layer(loaded.name, cloud);
-                            } else {
-                                self.set_cloud(loaded.name, cloud);
-                            }
-                        }
-                        Content::Mesh(scene) => {
-                            let layer = self.mesh_layer(&loaded.name, scene);
-                            if import {
-                                self.import_mesh_layer(loaded.name, layer);
-                            } else {
-                                self.set_document(loaded.name, Document::with_layer(layer));
-                            }
-                        }
-                        Content::Environment(image) => self.set_environment(Some(image)),
+                    // Replacing unsaved work waits for the user's answer.
+                    if self.replaces_scene(&loaded) && self.has_unsaved_changes() {
+                        self.ask_about_unsaved(project::AfterPrompt::Open(loaded));
+                    } else {
+                        self.apply_loaded(loaded);
                     }
                 }
                 JobResult::Saved(Ok(path)) => self.status = format!("Saved {path}"),
+                JobResult::ProjectSaved(result) => self.project_saved(result),
                 // An empty message means the dialog was cancelled.
                 JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) if msg.is_empty() => {}
                 JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) => {
                     log::error!("{msg}");
                     self.status = msg;
                 }
+            }
+        }
+    }
+
+    /// Whether opening `loaded` replaces the scene (rather than adding a
+    /// layer or an environment map).
+    fn replaces_scene(&self, loaded: &Loaded) -> bool {
+        match loaded.content {
+            Content::Environment(_) => false,
+            Content::Project(_) => true,
+            Content::Splats { .. } | Content::Mesh(_) => {
+                loaded.mode != LoadMode::Import || self.document.is_none()
+            }
+        }
+    }
+
+    /// Opens or imports a loaded file.
+    fn apply_loaded(&mut self, loaded: Box<Loaded>) {
+        let import = loaded.mode == LoadMode::Import && self.document.is_some();
+        match loaded.content {
+            Content::Splats { cloud, antialiased } => {
+                // The file says it was trained with anti-aliasing; without
+                // that, there's no way to tell, so keep the user's choice.
+                if antialiased {
+                    self.view_settings.mip_filter = true;
+                }
+                if import {
+                    self.import_layer(loaded.name, cloud);
+                } else {
+                    self.set_cloud(loaded.name, cloud);
+                }
+            }
+            Content::Mesh(scene) => {
+                let layer = self.mesh_layer(&loaded.name, scene);
+                if import {
+                    self.import_mesh_layer(loaded.name, layer);
+                } else {
+                    self.set_document(loaded.name, Document::with_layer(layer));
+                }
+            }
+            Content::Environment(image) => self.set_environment(Some(image)),
+            // Projects always replace the scene.
+            Content::Project(project) => {
+                self.open_project(loaded.name, loaded.path, *project);
             }
         }
     }
@@ -353,7 +409,9 @@ impl GausswerkApp {
         self.jobs.cancel();
         // Free the old scene's GPU buffers before the new one is uploaded.
         edit::drop_gpu_copy(self.render_state.as_ref());
-        self.document = Some(doc);
+        // Just opened: nothing to save yet.
+        self.saved = Some((doc.id, doc.revision));
+        self.document = Some(Arc::new(doc));
         self.history.clear();
         self.pending_selection = None;
         self.target_cache = None;
@@ -363,12 +421,13 @@ impl GausswerkApp {
         self.counts = StateCounts::default();
         self.counted_revision = None;
         self.file_name = name;
+        self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
         self.sync_gpu();
     }
 
     fn execute(&mut self, command: Box<dyn Command>) {
-        if let Some(doc) = &mut self.document {
+        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
             self.history.execute(doc, command);
         }
     }
@@ -377,12 +436,28 @@ impl GausswerkApp {
     /// current state, and for a background job, whose edit will be made
     /// against the document it started from.
     fn can_edit(&self) -> bool {
-        self.document.is_some() && self.pending_selection.is_none() && !self.jobs.is_busy()
+        self.document.is_some()
+            && self.pending_selection.is_none()
+            && !self.jobs.is_busy()
+            && !self.is_saving()
+    }
+
+    /// Whether a project save is writing the document, which then can't
+    /// change until it's done.
+    fn is_saving(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|doc| Arc::strong_count(doc) > 1)
     }
 
     /// Advances the background job; once it has finished, runs its edit.
     /// Returns its message for the status bar then.
     fn poll_job(&mut self, ctx: &egui::Context) -> Option<String> {
+        // A finished job's edit waits until a project save has let go of
+        // the document.
+        if self.is_saving() {
+            return None;
+        }
         let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
         if let Some(command) = finished.command {
             self.execute(command);
@@ -406,7 +481,7 @@ impl GausswerkApp {
 
     fn undo_document(&mut self) {
         if self.can_edit()
-            && let Some(doc) = &mut self.document
+            && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
         {
             self.history.undo(doc);
         }
@@ -414,7 +489,7 @@ impl GausswerkApp {
 
     fn redo_document(&mut self) {
         if self.can_edit()
-            && let Some(doc) = &mut self.document
+            && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
         {
             self.history.redo(doc);
         }
@@ -469,7 +544,7 @@ impl GausswerkApp {
         if !self.can_edit() {
             return;
         }
-        if let Some(command) = self.document.as_ref().and_then(build) {
+        if let Some(command) = self.document.as_deref().and_then(build) {
             self.execute(command);
         }
     }
@@ -707,6 +782,10 @@ impl GausswerkApp {
 
     /// Applies a finished selection once the GPU has read its hits back.
     fn receive_selection(&mut self) {
+        // It's applied once a project save has let go of the document.
+        if self.is_saving() {
+            return;
+        }
         let Some(hits) = self
             .with_gpu_splats(|splats, rs| splats.poll_selection(&rs.device))
             .flatten()
@@ -737,7 +816,7 @@ impl GausswerkApp {
 
     /// Mirrors edited document data to the GPU.
     fn sync_gpu(&mut self) {
-        let Some(doc) = &mut self.document else {
+        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
             return;
         };
         let dirty = std::mem::take(&mut doc.dirty);
@@ -839,7 +918,7 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::SetActiveLayer(layer) => {
-                    if let Some(doc) = &mut self.document
+                    if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
                         && doc.layers.get(layer).is_some_and(|l| !l.removed)
                     {
                         doc.active_layer = layer;
@@ -970,6 +1049,11 @@ impl GausswerkApp {
         } else if pressed(S::new(M::COMMAND, Key::A)) {
             self.select_all();
         }
+        if pressed(SAVE_PROJECT_AS) {
+            self.save_project(ctx, true);
+        } else if pressed(SAVE_PROJECT) {
+            self.save_project(ctx, false);
+        }
         if pressed(S::new(M::COMMAND, Key::D)) {
             self.duplicate();
         }
@@ -1072,6 +1156,26 @@ impl GausswerkApp {
                 }
                 ui.separator();
                 ui.add_enabled_ui(has_doc, |ui| {
+                    let save = egui::Button::new("Save Project")
+                        .shortcut_text(ctx.format_shortcut(&SAVE_PROJECT));
+                    if ui
+                        .add(save)
+                        .on_hover_text(
+                            "Save all layers, splat states, camera and lighting as a \
+                             .gwproj file, to carry on later",
+                        )
+                        .clicked()
+                    {
+                        ui.close();
+                        self.save_project(ctx, false);
+                    }
+                    let save_as = egui::Button::new("Save Project As…")
+                        .shortcut_text(ctx.format_shortcut(&SAVE_PROJECT_AS));
+                    if ui.add(save_as).clicked() {
+                        ui.close();
+                        self.save_project(ctx, true);
+                    }
+                    ui.separator();
                     ui.label(egui::RichText::new("Save visible splat layers as").weak());
                     for format in gw_io::Format::ALL {
                         let label = format!("{}…", format.description());
@@ -1082,7 +1186,10 @@ impl GausswerkApp {
                     }
                     ui.separator();
                     ui.label(egui::RichText::new("Save visible mesh layers as").weak())
-                        .on_hover_text("One mesh with vertex colors; textures aren't saved (yet).");
+                        .on_hover_text(
+                            "glTF keeps the node tree, materials and textures; \
+                             PLY is one mesh with vertex colors.",
+                        );
                     for format in gw_io::mesh::MeshFormat::ALL {
                         let label = format!("{}…", format.description());
                         if ui.button(label).clicked() {
@@ -1323,7 +1430,10 @@ impl eframe::App for GausswerkApp {
         self.receive_selection();
         self.receive_focus();
         self.animate_focus(&ctx);
-        self.handle_shortcuts(&ctx);
+        // The unsaved-changes dialog takes the keyboard (Escape, Enter).
+        if self.unsaved_prompt.is_none() {
+            self.handle_shortcuts(&ctx);
+        }
         self.update_axes_editing(&ctx);
         let job_message = self.poll_job(&ctx);
         self.sync_gpu();
@@ -1351,11 +1461,22 @@ impl eframe::App for GausswerkApp {
                     ui.label(format!("{name}…"));
                 } else if self.loader.is_busy() {
                     ui.spinner();
-                    ui.label("Loading…");
+                    ui.label(if self.is_saving() {
+                        "Saving…"
+                    } else {
+                        "Loading…"
+                    });
                 } else if self.document.is_some() {
                     ui.label(format!(
-                        "{}: {} — {} selected",
-                        self.file_name, self.status, self.counts.selected
+                        "{}{}: {} — {} selected",
+                        self.file_name,
+                        if self.has_unsaved_changes() {
+                            " •"
+                        } else {
+                            ""
+                        },
+                        self.status,
+                        self.counts.selected
                     ));
                 } else {
                     ui.label(&self.status);
@@ -1387,6 +1508,9 @@ impl eframe::App for GausswerkApp {
                 self.dock = dock;
             });
 
+        self.unsaved_prompt_ui(&ctx);
+        self.check_close(&ctx);
+        self.update_title(&ctx);
         self.finish_frame(&ctx);
     }
 

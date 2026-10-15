@@ -287,6 +287,18 @@ impl Columns {
 
 /// Parses a 3DGS PLY file into a [`SplatCloud`].
 pub fn read_splat_ply(data: &[u8]) -> Result<SplatCloud, PlyError> {
+    Ok(read_splat_ply_extras(data, &[])?.0)
+}
+
+/// Per-splat values of extra properties, `None` for those a file lacks.
+pub type ExtraValues = Vec<Option<Vec<f32>>>;
+
+/// Parses a 3DGS PLY file, plus the per-splat values of the vertex
+/// properties named in `extras` (`None` for those the file lacks).
+pub fn read_splat_ply_extras(
+    data: &[u8],
+    extras: &[&str],
+) -> Result<(SplatCloud, ExtraValues), PlyError> {
     let header = parse_header(data)?;
 
     let vertex_index = header
@@ -320,6 +332,22 @@ pub fn read_splat_ply(data: &[u8]) -> Result<SplatCloud, PlyError> {
         }
     }
     let columns = Columns::find(&names)?;
+    let extra_columns: Vec<Option<usize>> = extras
+        .iter()
+        .map(|e| names.iter().position(|n| n == e))
+        .collect();
+    let mut extra_values: ExtraValues = extra_columns
+        .iter()
+        .map(|c| c.map(|_| Vec::with_capacity(vertex.count)))
+        .collect();
+    let mut push = |cloud: &mut SplatCloud, row: &[f32]| {
+        push_row(cloud, &columns, row);
+        for (values, col) in extra_values.iter_mut().zip(&extra_columns) {
+            if let (Some(values), Some(col)) = (values, col) {
+                values.push(row[*col]);
+            }
+        }
+    };
 
     let mut body = &data[header.body_offset..];
     // Skip elements stored before `vertex` (rare in practice).
@@ -346,7 +374,7 @@ pub fn read_splat_ply(data: &[u8]) -> Result<SplatCloud, PlyError> {
                         .parse()
                         .map_err(|_| PlyError::BadAsciiValue(tok.to_owned()))?;
                 }
-                push_row(&mut cloud, &columns, &row);
+                push(&mut cloud, &row);
             }
         }
         Format::BinaryLittleEndian | Format::BinaryBigEndian => {
@@ -372,12 +400,12 @@ pub fn read_splat_ply(data: &[u8]) -> Result<SplatCloud, PlyError> {
                         offset += size;
                     }
                 }
-                push_row(&mut cloud, &columns, &row);
+                push(&mut cloud, &row);
             }
         }
     }
 
-    Ok(cloud)
+    Ok((cloud, extra_values))
 }
 
 fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
@@ -741,9 +769,25 @@ fn skip_element_values(body: &mut Body, element: &Element) -> Result<(), PlyErro
 /// Writes a standard binary 3DGS PLY file (the layout the reference trainer
 /// writes, readable by every splat tool). Keeps `filter_3D` if present.
 pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    write_splat_ply_rows(cloud, 0..cloud.len(), &[], out)
+}
+
+/// An extra per-splat vertex property, written as a float after the
+/// standard ones: its name and its value for a splat index.
+pub type PlyExtra<'a> = (&'a str, &'a dyn Fn(usize) -> f32);
+
+/// Writes the splats at `rows` (indices into `cloud`, in that order), with
+/// `extras` as further properties. Other tools ignore properties they don't
+/// know, so the file stays a standard 3DGS PLY.
+pub fn write_splat_ply_rows(
+    cloud: &SplatCloud,
+    rows: impl ExactSizeIterator<Item = usize>,
+    extras: &[PlyExtra],
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
     let mut header = format!(
         "ply\nformat binary_little_endian 1.0\ncomment Written by Gausswerk\nelement vertex {}\n",
-        cloud.len()
+        rows.len()
     );
     let mut names: Vec<String> = [
         "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
@@ -760,6 +804,7 @@ pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std
     if cloud.filter_3d.is_some() {
         names.push("filter_3D".into());
     }
+    names.extend(extras.iter().map(|(name, _)| name.to_string()));
     for name in &names {
         header += &format!("property float {name}\n");
     }
@@ -770,7 +815,7 @@ pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std
     let mut row: Vec<f32> = Vec::with_capacity(names.len());
     // Buffer a block of rows at a time: one write per splat would be slow.
     let mut block: Vec<u8> = Vec::with_capacity(names.len() * 4 * 4096);
-    for i in 0..cloud.len() {
+    for i in rows {
         row.clear();
         row.extend(cloud.positions[i]);
         row.extend([0.0; 3]);
@@ -782,6 +827,7 @@ pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std
         if let Some(filter) = &cloud.filter_3d {
             row.push(filter[i]);
         }
+        row.extend(extras.iter().map(|(_, value)| value(i)));
         for v in &row {
             block.extend(v.to_le_bytes());
         }

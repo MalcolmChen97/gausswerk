@@ -20,6 +20,29 @@ fn main() {
                 print_mesh(&scene);
                 continue;
             }
+            Ok(gw_io::Content::Project(project)) => {
+                println!("{path}  ({:.2?})", t.elapsed());
+                let doc = &project.document;
+                println!(
+                    "  project      {} splats (SH rest {}), environment {:?}",
+                    doc.splats.len(),
+                    doc.splats.sh_rest_count,
+                    project.environment.as_ref().map(|e| &e.name)
+                );
+                for (i, layer) in doc.layers.iter().enumerate() {
+                    let splats = doc.layer_of.iter().filter(|&&l| l as usize == i).count();
+                    println!(
+                        "  layer {i}      {:?}{}: {}",
+                        layer.name,
+                        if layer.visible { "" } else { " (hidden)" },
+                        match layer.mesh_scene() {
+                            Some(scene) => format!("{} triangles", scene.stats().triangles),
+                            None => format!("{splats} splats"),
+                        }
+                    );
+                }
+                continue;
+            }
             Err(e) => {
                 println!("{path}: {e}");
                 continue;
