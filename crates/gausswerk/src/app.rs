@@ -9,8 +9,9 @@ use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::environment::HdrImage;
 use gw_core::{
-    ClearFlag, Command, Document, FlagSelected, History, SelectionChange, SelectionMode,
-    SelectionStats, SplatCloud, StateCounts, transform::rotation_part, transform_command,
+    ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
+    SelectionMode, SelectionStats, SplatCloud, StateCounts, transform::rotation_part,
+    transform_command,
 };
 use gw_plugin_api::{
     JobOutcome, SelectionSettings, ToolAction, TransformSettings, TransformTarget,
@@ -533,6 +534,18 @@ impl GausswerkApp {
         Some(self.registry.tools_mut()[i].name().to_owned())
     }
 
+    /// The Range depth limit to show in the viewport: while a selection tool
+    /// that would use it is active (not while editing axes).
+    fn shown_depth_range(&mut self) -> Option<[f32; 2]> {
+        let DepthLimit::Range { near, far } = self.selection_settings.depth else {
+            return None;
+        };
+        let i = self.active_tool.filter(|_| !self.editing_axes)?;
+        self.registry.tools_mut()[i]
+            .uses_selection_settings()
+            .then_some([near, far])
+    }
+
     /// The selection's center (or the active layer's), recomputed only when
     /// the document changed: both scan every splat.
     fn transform_target(&mut self) -> Option<TransformTarget> {
@@ -871,6 +884,7 @@ impl GausswerkApp {
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
             pick: self.focus_request.take(),
+            depth_range: self.shown_depth_range(),
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
         };

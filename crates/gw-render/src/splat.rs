@@ -45,6 +45,9 @@ pub struct FrameParams {
     /// Find the depth of what's seen at this pixel (viewport pixels, origin
     /// top-left); read it back with [`GpuSplats::poll_pick`].
     pub pick: Option<[f32; 2]>,
+    /// Show this view-depth range (near, far) of a Range selection: splats
+    /// in front of it are drawn cool gray, those beyond it warm gray.
+    pub depth_range: Option<[f32; 2]>,
     /// Hide splats behind meshes, using the depth given to
     /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
     pub mesh_occlusion: bool,
@@ -62,6 +65,8 @@ struct Uniforms {
     occlusion: [f32; 2],
     flags: [u32; 4],
     selection: [u32; 4],
+    // Depth range to show: near, far, 1 = on, unused.
+    range: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -732,6 +737,9 @@ impl SplatRenderer {
                 0,
                 0,
             ],
+            range: frame
+                .depth_range
+                .map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
             place,
             lattice,
         };
@@ -1149,6 +1157,7 @@ mod tests {
             selection_transform: None,
             selection_lattice: None,
             pick: None,
+            depth_range: None,
             mesh_occlusion: false,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
@@ -1207,6 +1216,7 @@ mod tests {
                 selection_transform: None,
                 selection_lattice: None,
                 pick: Some(pixel),
+                depth_range: None,
                 mesh_occlusion: false,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
@@ -1603,6 +1613,7 @@ mod tests {
             selection_transform,
             selection_lattice,
             pick: None,
+            depth_range: None,
             mesh_occlusion: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -1819,6 +1830,7 @@ mod tests {
             selection_transform: None,
             selection_lattice: None,
             pick: None,
+            depth_range: None,
             mesh_occlusion: false,
             mip_filter: false,
         };

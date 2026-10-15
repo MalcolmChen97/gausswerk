@@ -2132,3 +2132,54 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
     let front = if eye_z > 0.0 { 0.0 } else { -0.3 };
     assert_eq!(depths[0], front);
 }
+
+#[test]
+fn range_depth_limit_grays_out_what_it_cannot_reach() {
+    let Some(mut harness) = harness_with(two_grids()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Brush Select (B)").click();
+    harness.step();
+    let view = harness.state().camera.view_matrix();
+    let depth = |z: f32| -view.transform_point3(glam::Vec3::new(0.0, 0.0, z)).z;
+    let front_z = if depth(0.0) < depth(-0.3) { 0.0 } else { -0.3 };
+    let front = depth(front_z);
+    let center = screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front_z));
+    let plain = pixel_at(&mut harness, center);
+    let set_range = |harness: &mut Harness<'_, GausswerkApp>, near: f32, far: f32| {
+        harness.state_mut().selection_settings.depth = DepthLimit::Range { near, far };
+        harness.step();
+        harness.step();
+    };
+    let same = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3);
+
+    // In range: as before.
+    set_range(&mut harness, front * 0.5, front * 1.5);
+    assert!(same(pixel_at(&mut harness, center), plain));
+    // In front of the range: cool gray.
+    set_range(&mut harness, front * 1.1, front * 1.5);
+    shot(&mut harness, "62_range_near");
+    let near = pixel_at(&mut harness, center);
+    assert!(!same(near, plain) && near[2] > near[0] + 15, "{near:?}");
+    // Beyond it: warm gray.
+    set_range(&mut harness, front * 0.2, front * 0.5);
+    let far = pixel_at(&mut harness, center);
+    assert!(far[0] > far[2] + 15, "{far:?}");
+
+    // Selected splats outside the range stay yellow.
+    harness.state_mut().select_all();
+    settle(&mut harness);
+    let selected = pixel_at(&mut harness, center);
+    assert!(
+        selected[0] > selected[2] + 80 && selected[1] > selected[2] + 60,
+        "{selected:?}"
+    );
+    harness.state_mut().select_none();
+    harness.step();
+
+    // Only shown while a selection tool is active.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.step();
+    assert!(same(pixel_at(&mut harness, center), plain));
+}

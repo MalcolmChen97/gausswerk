@@ -171,6 +171,8 @@ pub struct FrameExtras {
     pub selection_lattice: Option<gw_core::lattice::Lattice>,
     /// Pixel to find the depth at; see [`FrameParams::pick`].
     pub pick: Option<[f32; 2]>,
+    /// See [`FrameParams::depth_range`].
+    pub depth_range: Option<[f32; 2]>,
     pub mesh_draws: Vec<MeshDraw>,
     pub lighting: Lighting,
 }
@@ -208,6 +210,7 @@ pub fn viewport_shape(
         selection_transform: extras.selection_transform,
         selection_lattice: extras.selection_lattice,
         pick: extras.pick,
+        depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),
     };
     egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback { frame, scene }).into()

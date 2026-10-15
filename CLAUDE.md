@@ -180,7 +180,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   `SURFACE_ALPHA` per pixel (depth-tested, `fs_surface`) into an R32Float view-depth image,
   only when `SurfaceKey` (camera, placement, layers, `GpuSplats::generation`) changed; splats
   more than tolerance × depth behind it are skipped, and the brush becomes a 3D capsule (radius
-  in world units at the surface) around the surface points under the stroke.
+  in world units at the surface) around the surface points under the stroke. While a
+  selection tool is active in Range mode, `FrameParams::depth_range` shows it: splats in front
+  of it are drawn cool gray, beyond it warm gray (under the selection tint, which stays).
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of
@@ -280,7 +282,7 @@ glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{vie
 
 **Next:** Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
-yet); a preview of the Range (tint splats outside it). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
+yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Gizmo snapping and orientation. Lattice:

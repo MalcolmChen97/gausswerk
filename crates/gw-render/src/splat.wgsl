@@ -20,6 +20,8 @@ struct Uniforms {
     //    Subtract, Intersect), combining `hits` with the current selection.
     // y: 1 = tint locked splats.
     selection: vec4<u32>,
+    // Depth range to show: x = near, y = far, z = 1 if on.
+    range: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
@@ -62,6 +64,8 @@ const LOCKED: u32 = 4u;
 const DELETED: u32 = 8u;
 const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
 const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
+const NEAR_GRAY = vec3<f32>(0.85, 0.95, 1.15);
+const FAR_GRAY = vec3<f32>(1.1, 0.95, 0.8);
 
 fn lattice_point(i: u32) -> vec3<f32> {
     return u.lattice[i].xyz;
@@ -177,6 +181,12 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    if u.range.z != 0.0 && (out.depth < u.range.x || out.depth > u.range.y) {
+        // Outside the Range selection: flat gray, cool in front of it and
+        // warm beyond it. Before the selection tint, which stays visible.
+        let gray = 0.25 + 0.5 * dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        rgb = gray * select(FAR_GRAY, NEAR_GRAY, out.depth < u.range.x);
+    }
     if shows_selected(idx, flags) {
         rgb = mix(rgb, SELECTION_TINT, 0.6);
     } else if u.selection.y != 0u && (flags & LOCKED) != 0u {
