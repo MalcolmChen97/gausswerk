@@ -27,6 +27,8 @@ struct Uniforms {
     range: vec4<f32>,
     // Paint preview: rgb = color, a = strength.
     paint: vec4<f32>,
+    // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
+    paint_opacity: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
@@ -117,20 +119,36 @@ fn tint(base: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     return luma + (t - luma) * ((1.0 - luma) / max(m - luma, 1e-6));
 }
 
-// Splat `i`'s display color as the paint stroke in progress would leave it.
-fn painted(i: u32, flags: u32, rgb: vec3<f32>) -> vec3<f32> {
-    let mode = u.selection.z;
-    if mode == 0u || (flags & (HIDDEN | LOCKED)) != 0u || !is_hit(i) {
-        return rgb;
+// How strongly the paint stroke in progress paints splat `i`: its strength
+// if the splat was hit (and may be painted), else 0.
+fn paint_weight(i: u32, flags: u32) -> f32 {
+    if u.selection.z == 0u || (flags & (HIDDEN | LOCKED)) != 0u || !is_hit(i) {
+        return 0.0;
     }
     if (u.selection.w & 2u) != 0u && (flags & SELECTED) == 0u {
+        return 0.0;
+    }
+    return u.paint.a;
+}
+
+// A display color as the paint stroke in progress would leave it, at weight `w`.
+fn painted(rgb: vec3<f32>, w: f32) -> vec3<f32> {
+    if w == 0.0 || u.paint_opacity.z == 0.0 {
         return rgb;
     }
     var goal = u.paint.rgb;
-    if mode == 2u {
+    if u.selection.z == 2u {
         goal = tint(rgb, goal);
     }
-    return mix(rgb, goal, u.paint.a);
+    return mix(rgb, goal, w);
+}
+
+// An opacity (as seen) as the paint stroke in progress would leave it.
+fn painted_alpha(alpha: f32, w: f32) -> f32 {
+    if w == 0.0 || u.paint_opacity.y == 0.0 {
+        return alpha;
+    }
+    return mix(alpha, u.paint_opacity.x, w);
 }
 
 fn sh_half(base: u32, h: u32) -> f32 {
@@ -223,7 +241,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = painted(idx, flags, rgb);
+    let paint_w = paint_weight(idx, flags);
+    rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (out.depth < u.range.x || out.depth > u.range.y) {
         // Outside the Range selection: flat gray, cool in front of it and
         // warm beyond it. Before the selection tint, which stays visible.
@@ -241,7 +260,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    out.color = vec4<f32>(rgb, f.alpha * layer.params.x);
+    out.color = vec4<f32>(rgb, painted_alpha(f.alpha * layer.params.x, paint_w));
     return out;
 }
 

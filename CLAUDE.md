@@ -263,7 +263,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
 - Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
   that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's
   luma), strength, hardness (smoothstep falloff), optional fading of SH rest ("Remove
-  view-dependent color", on by default: sky reflections live there), only inside the selection
+  view-dependent color", on by default: sky reflections live there), and/or opacity toward a
+  target (as seen, through the layer's opacity; target 0 = soft eraser, splats painted below
+  `MIN_OPACITY` 1/255 get the DELETED flag), only inside the selection
   if there is one, "Paint Selection" button, Ctrl + click picks up the opacity-weighted average
   color under the brush (Surface depth if the limit is Off). Colors are display colors through
   the layer's `ColorAdjust` (inverted when writing). It reuses the GPU brush selection: steps

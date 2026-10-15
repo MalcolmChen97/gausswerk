@@ -2444,4 +2444,29 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert!(doc(&harness).splats.sh_dc.iter().all(|&dc| dc == [0.0; 3]));
+
+    // Opacity alone, toward 0: a soft eraser. The preview fades the stroke.
+    harness.get_by_label("Change color").click();
+    harness.get_by_label("Change opacity").click();
+    harness.step();
+    let shown = lit_pixels(&mut harness);
+    press_and_move(&mut harness, a, b);
+    let fading = lit_pixels(&mut harness);
+    assert!(fading < shown - 100, "{fading} of {shown}");
+    release(&mut harness, b);
+    settle(&mut harness);
+    shot(&mut harness, "paint_2_fade");
+    assert_eq!(harness.state().history.undo_name(), Some("Fade"));
+    let opacity = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
+        let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
+        let o = doc(harness).splats.opacities[index(y) * 100 + index(x)];
+        1.0 / (1.0 + (-o).exp())
+    };
+    let full = 1.0 / (1.0 + (-3.0f32).exp());
+    assert!((opacity(&harness, 0.0, 0.0) - full * (1.0 - paint.strength)).abs() < 1e-4);
+    assert_eq!(opacity(&harness, 0.0, 0.8), full);
+    assert_eq!(grid_color(&harness, 0.0, 0.0), gray, "color untouched");
+    assert!(lit_pixels(&mut harness) < shown - 100);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert!((opacity(&harness, 0.0, 0.0) - full).abs() < 1e-6);
 }

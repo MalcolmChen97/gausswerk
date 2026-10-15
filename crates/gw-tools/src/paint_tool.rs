@@ -158,37 +158,52 @@ impl Tool for PaintTool {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for mode in PaintMode::ALL {
-                ui.selectable_value(&mut self.paint.mode, mode, mode.label());
-            }
-        })
-        .response
-        .on_hover_text(
-            "Paint: toward the color. Tint: toward its hue and saturation, keeping \
-             each splat's brightness (shading and texture stay).",
-        );
-        ui.horizontal(|ui| {
-            let mut rgb = self.paint.color.to_array();
-            ui.color_edit_button_rgb(&mut rgb);
-            self.paint.color = Vec3::from(rgb);
-            ui.label("Color (Ctrl + click: pick up)");
+        ui.checkbox(&mut self.paint.recolor, "Change color");
+        ui.add_enabled_ui(self.paint.recolor, |ui| {
+            ui.horizontal(|ui| {
+                for mode in PaintMode::ALL {
+                    ui.selectable_value(&mut self.paint.mode, mode, mode.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Paint: toward the color. Tint: toward its hue and saturation, keeping \
+                 each splat's brightness (shading and texture stay).",
+            );
+            ui.horizontal(|ui| {
+                let mut rgb = self.paint.color.to_array();
+                ui.color_edit_button_rgb(&mut rgb);
+                self.paint.color = Vec3::from(rgb);
+                ui.label("Ctrl + click: pick up");
+            });
+            let mut flatten = self.paint.flatten > 0.0;
+            ui.checkbox(&mut flatten, "Remove view-dependent color")
+                .on_hover_text(
+                    "Fade the color that changes with the viewing angle (higher SH bands) \
+                     as much as the base color is painted. Stray sky reflections often \
+                     live there.",
+                );
+            self.paint.flatten = if flatten { 1.0 } else { 0.0 };
         });
+        ui.checkbox(&mut self.paint.set_opacity, "Change opacity")
+            .on_hover_text(
+                "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
+                 splats that fade out completely are deleted. Raising opacity can turn \
+                 soft, translucent splats into visible blobs.",
+            );
+        ui.add_enabled(
+            self.paint.set_opacity,
+            egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
+        );
+        ui.separator();
         ui.add(egui::Slider::new(&mut self.paint.strength, 0.0..=1.0).text("Strength"));
         ui.add(egui::Slider::new(&mut self.radius, 2.0..=300.0).text("Radius ([ / ])"));
         ui.add(egui::Slider::new(&mut self.hardness, 0.0..=1.0).text("Hardness"))
             .on_hover_text("How much of the brush paints at full strength before fading out.");
-        let mut flatten = self.paint.flatten > 0.0;
-        ui.checkbox(&mut flatten, "Remove view-dependent color")
-            .on_hover_text(
-                "Fade the color that changes with the viewing angle (higher SH bands) as \
-                 much as the base color is painted. Stray sky reflections often live there.",
-            );
-        self.paint.flatten = if flatten { 1.0 } else { 0.0 };
         ui.checkbox(&mut self.only_selected, "Only inside the selection")
             .on_hover_text("With a selection, paint only selected splats.");
         if ui
-            .button("Paint Selection")
+            .add_enabled(self.paint.is_active(), egui::Button::new("Paint Selection"))
             .on_hover_text("Paint every selected splat at the set strength.")
             .clicked()
         {
@@ -347,9 +362,10 @@ impl Tool for PaintTool {
             }
             return None;
         }
-        let name = match stroke.paint.mode {
-            PaintMode::Paint => "Paint",
-            PaintMode::Tint => "Tint",
+        let name = match stroke.paint {
+            Paint { recolor: true, .. } => stroke.paint.mode.label(),
+            Paint { opacity, .. } if opacity < paint::MIN_OPACITY => "Fade",
+            _ => "Paint Opacity",
         };
         PaintSplats::new(name, stroke.paint, indices, weights)
             .map(|c| Box::new(c) as Box<dyn Command>)

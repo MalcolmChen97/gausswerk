@@ -75,6 +75,8 @@ struct Uniforms {
     range: [f32; 4],
     // Paint preview: color, strength.
     paint: [f32; 4],
+    // Paint preview: target opacity, 1 = paint opacity, 1 = paint color, unused.
+    paint_opacity: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -753,6 +755,15 @@ impl SplatRenderer {
             paint: frame.paint_preview.map_or([0.0; 4], |p| {
                 let c = p.paint.color;
                 [c.x, c.y, c.z, p.paint.strength]
+            }),
+            paint_opacity: frame.paint_preview.map_or([0.0; 4], |p| {
+                let on = |b: bool| b as u32 as f32;
+                [
+                    p.paint.opacity,
+                    on(p.paint.set_opacity),
+                    on(p.paint.recolor),
+                    0.0,
+                ]
             }),
             place,
             lattice,
