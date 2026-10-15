@@ -4,7 +4,7 @@
 use glam::{Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
 use gw_core::primitive::SplatStyle;
-use gw_core::{Command, Document, Layer, SelectionMode, SelectionShape};
+use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
 
 mod job;
 pub use gw_core::progress::{Cancelled, Progress};
@@ -91,6 +91,8 @@ pub struct SelectionSettings {
     /// Select every splat whose visible footprint the shape touches, rather than
     /// only splats whose center is inside it.
     pub whole_gaussian: bool,
+    /// How deep the selection reaches.
+    pub depth: DepthLimit,
 }
 
 impl Default for SelectionSettings {
@@ -98,6 +100,7 @@ impl Default for SelectionSettings {
         Self {
             mode: SelectionMode::Set,
             whole_gaussian: true,
+            depth: DepthLimit::Off,
         }
     }
 }
@@ -118,11 +121,12 @@ impl SelectionSettings {
 /// One step of a GPU selection, evaluated by the renderer. A stroke is a
 /// sequence of steps; the first has `begin`, the last has `finish`, and the
 /// app turns the accumulated hits into one undoable command.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SelectionStep {
     pub shape: SelectionShape,
     pub mode: SelectionMode,
     pub whole_gaussian: bool,
+    pub depth: DepthLimit,
     /// Discard earlier hits of this stroke first.
     pub begin: bool,
     pub finish: bool,

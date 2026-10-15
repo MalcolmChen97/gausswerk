@@ -303,3 +303,10 @@ fn place_center(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>
     }
     return world;
 }
+
+// The surface depth image (see `SplatRenderer::prepare`): per pixel, the view
+// depth of the nearest splat fragment at least this opaque, so faint
+// floaters don't count as a surface.
+const SURFACE_ALPHA: f32 = 0.35;
+// Stored where no splat is that opaque.
+const NO_SURFACE: f32 = 3.0e38;

@@ -21,12 +21,13 @@ pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
 pub use outliner_panel::OutlinerPanel;
 pub use primitives_panel::PrimitivesPanel;
-pub use selection_tools::{BoxSelect, BrushSelect};
+pub use selection_tools::{BoxSelect, BrushSelect, LassoSelect};
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
 
 pub fn register_all(registry: &mut Registry) {
     registry.register_tool(BoxSelect::default());
     registry.register_tool(BrushSelect::default());
+    registry.register_tool(LassoSelect::default());
     registry.register_tool(TransformTool::new(TransformKind::Move));
     registry.register_tool(TransformTool::new(TransformKind::Rotate));
     registry.register_tool(TransformTool::new(TransformKind::Scale));

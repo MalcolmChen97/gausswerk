@@ -2,12 +2,15 @@ use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
-use gw_core::{SelectionMode, SplatCloud, SplatState};
+use gw_core::{DepthLimit, SelectionMode, SplatCloud, SplatState};
 
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
-use crate::selection::{SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest};
+use crate::selection::{
+    NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
+    SelectionBuffers, SelectionRequest, SurfaceKey,
+};
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -78,6 +81,8 @@ struct KeyParams {
 /// GPU pipeline state shared by every splat cloud.
 pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
+    /// Draws the surface image for depth-limited selection.
+    surface_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     /// Group 1: the meshes' view depth, which hides splats behind them.
     occluder_layout: wgpu::BindGroupLayout,
@@ -116,6 +121,8 @@ pub struct GpuSplats {
     key_bind_group: wgpu::BindGroup,
     /// View direction and placement of the last sort; `None` forces a re-sort.
     sorted_for: Option<(Vec3, Placement, LatticePoints, Vec<LayerGpu>)>,
+    /// Bumped by every change of the splats or their state.
+    generation: u64,
     /// Per-layer settings, rewritten every frame.
     layers: wgpu::Buffer,
 }
@@ -340,7 +347,7 @@ impl SplatRenderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -431,6 +438,39 @@ impl SplatRenderer {
             cache: None,
         });
 
+        // The surface image for depth-limited selection: no color blending,
+        // the depth test keeps the nearest opaque-enough fragment.
+        let surface_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("splat surface pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: SURFACE_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_surface"),
+                compilation_options: Default::default(),
+                targets: &[Some(SURFACE_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat uniforms"),
             size: size_of::<Uniforms>() as u64,
@@ -457,6 +497,7 @@ impl SplatRenderer {
 
         Self {
             pipeline,
+            surface_pipeline,
             bind_group_layout,
             occluder_layout,
             no_occluder,
@@ -642,6 +683,7 @@ impl SplatRenderer {
             key_params,
             key_bind_group,
             sorted_for: None,
+            generation: 0,
             state,
             layers,
             selection,
@@ -653,6 +695,7 @@ impl SplatRenderer {
     /// depth sort into `encoder`. Call once per frame before [`SplatRenderer::paint`].
     pub fn prepare(
         &self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         splats: &mut GpuSplats,
@@ -722,7 +765,19 @@ impl SplatRenderer {
         }
         if let Some(request) = &frame.selection {
             if splats.count > 0 {
+                if matches!(request.depth, DepthLimit::Surface { .. }) {
+                    let key = SurfaceKey {
+                        view: frame.view,
+                        proj: frame.proj,
+                        place,
+                        lattice,
+                        layers: layers.clone(),
+                        generation: splats.generation,
+                    };
+                    self.draw_surface(device, encoder, splats, &select_frame, key);
+                }
                 splats.selection.encode(
+                    device,
                     queue,
                     encoder,
                     &self.select,
@@ -772,6 +827,56 @@ impl SplatRenderer {
         self.sorter.encode(encoder, &splats.sort);
     }
 
+    /// Draws the surface image (see `selection.rs`) for depth-limited
+    /// selection, unless it was drawn for `key` already. Uses the uniforms
+    /// [`SplatRenderer::prepare`] wrote this frame.
+    fn draw_surface(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &SelectFrame<'_>,
+        key: SurfaceKey,
+    ) {
+        let targets = splats.selection.targets(device, &self.select, frame.size());
+        if targets.surface_for.as_ref() == Some(&key) {
+            return;
+        }
+        targets.surface_for = Some(key);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("splat surface"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.surface,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: NO_SURFACE,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.surface_depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.surface_pipeline);
+        pass.set_bind_group(0, &splats.bind_group, &[]);
+        pass.set_bind_group(1, &self.no_occluder, &[]);
+        pass.draw(0..4, 0..splats.count);
+    }
+
     /// Records the draw into `pass`. The viewport must already be set to the
     /// area the splats should cover. `occluder` holds the view depth of
     /// meshes drawn under the splats (with [`FrameParams::mesh_occlusion`]).
@@ -817,11 +922,17 @@ impl GpuSplats {
         self.capacity as usize
     }
 
+    /// Splats or their state changed: sort again, and redraw the selection surface.
+    fn changed(&mut self) {
+        self.sorted_for = None;
+        self.generation += 1;
+    }
+
     fn set_count(&mut self, queue: &wgpu::Queue, count: u32) {
         if count != self.count {
             self.count = count;
             self.sort.set_len(queue, count);
-            self.sorted_for = None;
+            self.changed();
         }
     }
 
@@ -852,7 +963,7 @@ impl GpuSplats {
             if sh_bytes > 0 {
                 queue.write_buffer(&self.sh, first * sh_bytes, bytemuck::cast_slice(&packed.sh));
             }
-            self.sorted_for = None;
+            self.changed();
         }
     }
 
@@ -879,7 +990,7 @@ impl GpuSplats {
                 bytemuck::cast_slice(&words),
             );
             // Selected splats may sort differently while a transform is previewed.
-            self.sorted_for = None;
+            self.changed();
         }
     }
 
@@ -947,6 +1058,7 @@ fn covariance(s: Vec3, rot_wxyz: [f32; 4]) -> [f32; 6] {
 mod tests {
     use super::*;
     use crate::radix_sort::tests::{device, read_u32s};
+    use gw_core::SelectionShape;
 
     #[test]
     fn covariance_of_axis_aligned_splat() {
@@ -1000,8 +1112,28 @@ mod tests {
         renderer: &SplatRenderer,
         splats: &mut GpuSplats,
         proj: Mat4,
-        shape: gw_core::SelectionShape,
+        shape: &gw_core::SelectionShape,
         whole_gaussian: bool,
+        mip_filter: bool,
+    ) -> Vec<usize> {
+        let request = SelectionRequest {
+            shape: shape.clone(),
+            whole_gaussian,
+            depth: DepthLimit::Off,
+            begin: true,
+            finish: true,
+        };
+        select_request(device, queue, renderer, splats, proj, request, mip_filter)
+    }
+
+    /// Runs `request` (which must finish) on the GPU and returns the hit indices.
+    fn select_request(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SplatRenderer,
+        splats: &mut GpuSplats,
+        proj: Mat4,
+        request: SelectionRequest,
         mip_filter: bool,
     ) -> Vec<usize> {
         let mut frame = FrameParams {
@@ -1010,12 +1142,7 @@ mod tests {
             viewport_px: [100.0, 100.0],
             max_sh_degree: 0,
             mip_filter,
-            selection: Some(SelectionRequest {
-                shape,
-                whole_gaussian,
-                begin: true,
-                finish: true,
-            }),
+            selection: Some(request),
             selection_preview: None,
             tint_locked: true,
             layers: vec![LayerParams::default()],
@@ -1027,7 +1154,7 @@ mod tests {
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
             let mut encoder = device.create_command_encoder(&Default::default());
-            renderer.prepare(queue, &mut encoder, splats, &frame);
+            renderer.prepare(device, queue, &mut encoder, splats, &frame);
             queue.submit([encoder.finish()]);
             frame.selection = None;
         }
@@ -1085,7 +1212,7 @@ mod tests {
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
                 let mut encoder = device.create_command_encoder(&Default::default());
-                renderer.prepare(&queue, &mut encoder, splats, &frame);
+                renderer.prepare(&device, &queue, &mut encoder, splats, &frame);
                 queue.submit([encoder.finish()]);
                 frame.pick = None;
             }
@@ -1142,23 +1269,134 @@ mod tests {
                 false,
             )
         };
-        assert_eq!(run(rect, false), [0]);
+        assert_eq!(run(&rect, false), [0]);
         // The big splat reaches into the rect; the tiny one at the same spot doesn't.
-        assert_eq!(run(rect, true), [0, 2]);
+        assert_eq!(run(&rect, true), [0, 2]);
 
         let line = gw_core::SelectionShape::Capsule {
             a: [65.0, 30.0],
             b: [65.0, 70.0],
             radius: 1.0,
         };
-        assert_eq!(run(line, false), [1, 2]);
+        assert_eq!(run(&line, false), [1, 2]);
         let near = gw_core::SelectionShape::Capsule {
             a: [75.0, 50.0],
             b: [75.0, 50.0],
             radius: 2.0,
         };
-        assert_eq!(run(near, false), Vec::<usize>::new());
-        assert_eq!(run(near, true), [2]);
+        assert_eq!(run(&near, false), Vec::<usize>::new());
+        assert_eq!(run(&near, true), [2]);
+    }
+
+    /// An opaque wall of 41 × 41 small splats at depth 5, 1 px apart and a
+    /// quarter pixel off the pixel grid (pixel (50 + i, 49 - j) for splat
+    /// (i, j), i and j in -20..=20), then: two splats hidden behind it (depth
+    /// 8, pixels 50 and 56 across), a faint floater in front (depth 3) and an
+    /// opaque splat seen beside it (depth 10).
+    fn wall_scene() -> SplatCloud {
+        let mut cloud = SplatCloud::with_capacity(41 * 41 + 4, 0);
+        let mut push = |p: [f32; 3], log_scale: f32, opacity: f32| {
+            cloud.positions.push(p);
+            cloud.scales.push([log_scale; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(opacity);
+            cloud.sh_dc.push([0.0; 3]);
+        };
+        for i in -20..=20 {
+            for j in -20..=20 {
+                let (x, y) = (0.1 * i as f32 + 0.025, 0.1 * j as f32 + 0.025);
+                push([x, y, -5.0], 0.08f32.ln(), 5.0);
+            }
+        }
+        push([0.0, 0.0, -8.0], 0.05f32.ln(), 5.0);
+        push([1.0, 0.0, -8.0], 0.05f32.ln(), 5.0);
+        push([0.5, 0.5, -3.0], 0.05f32.ln(), -2.5);
+        push([6.0, 0.0, -10.0], 0.2f32.ln(), 5.0);
+        cloud
+    }
+
+    #[test]
+    fn depth_limits_keep_selections_off_what_is_behind() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let cloud = wall_scene();
+        let wall = 41 * 41;
+        let [behind1, behind2, floater, beside] = [wall, wall + 1, wall + 2, wall + 3];
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let n = cloud.len();
+        splats.write_state(
+            &queue,
+            &vec![SplatState::default(); n],
+            &vec![0; n],
+            &[0..n],
+        );
+        let mut run = |shape: SelectionShape, depth| {
+            let request = SelectionRequest {
+                shape,
+                whole_gaussian: false,
+                depth,
+                begin: true,
+                finish: true,
+            };
+            let proj = test_perspective();
+            select_request(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                proj,
+                request,
+                false,
+            )
+        };
+        let all = SelectionShape::Rect {
+            min: [0.0, 0.0],
+            max: [100.0, 100.0],
+        };
+        let surface = DepthLimit::Surface { tolerance: 0.05 };
+
+        assert_eq!(run(all.clone(), DepthLimit::Off).len(), n);
+        // What's behind the wall is out of reach; the faint floater in front
+        // and the splat seen beside the wall aren't.
+        let hits = run(all.clone(), surface);
+        assert_eq!(hits.len(), n - 2);
+        assert!(!hits.contains(&behind1) && !hits.contains(&behind2));
+        assert!(hits.contains(&floater) && hits.contains(&beside));
+        let range = DepthLimit::Range {
+            near: 4.0,
+            far: 6.0,
+        };
+        assert_eq!(run(all, range), (0..wall).collect::<Vec<_>>());
+
+        // The brush on the surface: a ball of 5.5 px (0.55 at depth 5) around
+        // the wall's middle. Without a depth limit it also hits the splat
+        // behind the wall at that pixel.
+        let brush = SelectionShape::Capsule {
+            a: [50.0, 50.0],
+            b: [50.0, 50.0],
+            radius: 5.5,
+        };
+        let in_ball: Vec<usize> = (0..wall)
+            .filter(|&k| {
+                let p = cloud.positions[k];
+                p[0] * p[0] + p[1] * p[1] <= 0.55 * 0.55
+            })
+            .collect();
+        assert!(in_ball.len() > 50, "{}", in_ball.len());
+        assert_eq!(run(brush.clone(), surface), in_ball);
+        let hits = run(brush, DepthLimit::Off);
+        assert!(hits.contains(&behind1) && hits.len() == in_ball.len() + 1);
+
+        // A lasso around the pixel columns left of 48: the wall's i ≤ -3.
+        let lasso = SelectionShape::Lasso(
+            vec![[0.0, 0.0], [48.0, 0.0], [48.0, 100.0], [0.0, 100.0]].into(),
+        );
+        let left: Vec<usize> = (0..wall).filter(|k| k / 41 <= 17).collect();
+        assert_eq!(run(lasso.clone(), DepthLimit::Off), left);
+        assert_eq!(run(lasso, surface), left);
     }
 
     #[test]
@@ -1199,9 +1437,9 @@ mod tests {
             min: [40.0, 40.0],
             max: [55.0, 60.0],
         };
-        assert_eq!(run(rect, false), [0]);
+        assert_eq!(run(&rect, false), [0]);
         // Only reaches into the rect if it keeps its size at depth 40.
-        assert_eq!(run(rect, true), [0, 1]);
+        assert_eq!(run(&rect, true), [0, 1]);
     }
 
     /// With the Mip-Splatting filter, a far-away (sub-pixel) splat is drawn so
@@ -1240,7 +1478,7 @@ mod tests {
                     &renderer,
                     &mut splats,
                     test_perspective(),
-                    shape,
+                    &shape,
                     whole,
                     mip,
                 );
@@ -1368,7 +1606,7 @@ mod tests {
             mesh_occlusion: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.prepare(queue, &mut encoder, splats, &frame);
+        renderer.prepare(device, queue, &mut encoder, splats, &frame);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -1585,7 +1823,7 @@ mod tests {
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.prepare(&queue, &mut encoder, &mut splats, &frame);
+        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
         queue.submit([encoder.finish()]);
 
         let order = read_u32s(&device, &queue, &splats.sort.values, n);

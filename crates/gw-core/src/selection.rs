@@ -1,7 +1,38 @@
 //! Selection: how a new hit set combines with the current selection, the
 //! screen-space shapes tools select with, and the commands that change it.
 
+use std::sync::Arc;
+
 use crate::{Command, Document, SplatState};
+
+/// Which splats under a selection shape can be hit, by their distance from
+/// the camera, so a selection doesn't reach through to what's behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DepthLimit {
+    /// Everything under the shape, however deep.
+    #[default]
+    Off,
+    /// Only splats on or in front of the surface seen at their pixel (the
+    /// nearest fairly opaque splat), up to `tolerance` × its distance behind
+    /// it. The brush becomes a ball on that surface: it hits splats within
+    /// its radius of the surface point under the cursor.
+    Surface { tolerance: f32 },
+    /// Only splats between these view depths (distance along the view
+    /// direction, in world units).
+    Range { near: f32, far: f32 },
+}
+
+impl DepthLimit {
+    pub const SURFACE: Self = Self::Surface { tolerance: 0.05 };
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Surface { .. } => "Surface",
+            Self::Range { .. } => "Range",
+        }
+    }
+}
 
 /// How a selection operation combines its hits with the current selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,8 +70,12 @@ impl SelectionMode {
 }
 
 /// A selection shape in viewport pixels: origin at the top-left, y pointing down.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Cloning is cheap: a lasso's points are shared (`Arc`), not copied.
+#[derive(Clone, Debug, PartialEq)]
 pub enum SelectionShape {
+    /// The inside of a closed polygon (even-odd rule), e.g. a freehand lasso.
+    Lasso(Arc<[[f32; 2]]>),
     Rect {
         min: [f32; 2],
         max: [f32; 2],

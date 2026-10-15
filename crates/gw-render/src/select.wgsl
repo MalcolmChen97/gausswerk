@@ -6,13 +6,14 @@ struct SelectParams {
     proj: mat4x4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    // Rect: p0 = min corner, p1 = max corner. Capsule: segment p0-p1.
+    // Rect: p0 = min corner, p1 = max corner. Capsule: segment p0-p1. Lasso:
+    // p0 = min corner, p1 = max corner of its bounds; the shape is in `mask`.
     // Viewport pixels, origin top-left, y down.
     p0: vec2<f32>,
     p1: vec2<f32>,
     // Capsule radius in pixels.
     radius: f32,
-    // 0 = rect, 1 = capsule.
+    // 0 = rect, 1 = capsule, 2 = lasso.
     kind: u32,
     // 1 = hit if any visible part of the splat touches the shape ("whole
     // Gaussian"); 0 = only the center counts.
@@ -22,6 +23,13 @@ struct SelectParams {
     count: u32,
     // Workgroups per row of the 2D dispatch.
     groups_x: u32,
+    // 0 = no depth limit, 1 = surface, 2 = range (gw_core::DepthLimit).
+    depth_mode: u32,
+    // Surface: how far behind the surface a splat may be, × its depth.
+    tolerance: f32,
+    // Range: view depths.
+    near: f32,
+    far: f32,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -32,6 +40,10 @@ struct SelectParams {
 @group(0) @binding(3) var<storage, read> state: array<u32>;
 @group(0) @binding(4) var<storage, read_write> hits: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
+// View depth of the surface seen at each viewport pixel (NO_SURFACE: none).
+@group(1) @binding(0) var surface: texture_2d<f32>;
+// 1 inside the lasso, per viewport pixel.
+@group(1) @binding(1) var mask: texture_2d<u32>;
 
 fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
@@ -77,6 +89,85 @@ fn segment_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - (a + t * e));
 }
 
+// The texel of viewport pixel `p` (clamped to the texture).
+fn texel_of(p: vec2<f32>, size: vec2<u32>) -> vec2<u32> {
+    return min(vec2<u32>(max(p, vec2<f32>(0.0))), size - 1u);
+}
+
+fn in_lasso(p: vec2<f32>) -> bool {
+    if any(p < params.p0) || any(p > params.p1) {
+        return false;
+    }
+    return textureLoad(mask, texel_of(p, textureDimensions(mask)), 0).r != 0u;
+}
+
+// View depth of the surface seen at viewport pixel `p`, or NO_SURFACE.
+fn surface_depth(p: vec2<f32>) -> f32 {
+    return textureLoad(surface, texel_of(p, textureDimensions(surface)), 0).r;
+}
+
+// The view-space point at view depth `depth` under viewport pixel `p`.
+fn unproject(p: vec2<f32>, depth: f32) -> vec3<f32> {
+    let ndc = vec2<f32>(p.x / params.viewport.x * 2.0 - 1.0, 1.0 - p.y / params.viewport.y * 2.0);
+    let proj = params.proj;
+    let scale = vec2<f32>(proj[0][0], proj[1][1]);
+    if is_orthographic(proj) {
+        return vec3<f32>((ndc - vec2<f32>(proj[3][0], proj[3][1])) / scale, -depth);
+    }
+    // clip.xy = scale · xy + proj[2].xy · z with z = -depth, clip.w = depth.
+    return vec3<f32>((ndc + vec2<f32>(proj[2][0], proj[2][1])) * depth / scale, -depth);
+}
+
+// World (= view) units per viewport pixel at view depth `depth`, vertically.
+fn units_per_pixel(depth: f32) -> f32 {
+    let per_ndc = 2.0 / (params.viewport.y * params.proj[1][1]);
+    if is_orthographic(params.proj) {
+        return per_ndc;
+    }
+    return per_ndc * depth;
+}
+
+fn segment_dist3(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let e = b - a;
+    let ee = dot(e, e);
+    var t = 0.0;
+    if ee > 1e-20 {
+        t = clamp(dot(p - a, e) / ee, 0.0, 1.0);
+    }
+    return length(p - (a + t * e));
+}
+
+// The brush on the surface (Surface depth limit): within the brush radius,
+// in world units at the surface, of the surface points under the stroke
+// segment p0-p1. `cam` is the splat's center in view space, `reach` how far
+// its visible part extends beyond it.
+fn in_ball(cam: vec3<f32>, reach: f32) -> bool {
+    var d0 = surface_depth(params.p0);
+    var d1 = surface_depth(params.p1);
+    if d0 >= NO_SURFACE && d1 >= NO_SURFACE {
+        return false;
+    }
+    // Off the surface at one end: use the other end's point.
+    if d0 >= NO_SURFACE {
+        d0 = d1;
+    }
+    if d1 >= NO_SURFACE {
+        d1 = d0;
+    }
+    let a = unproject(params.p0, d0);
+    let b = unproject(params.p1, d1);
+    let radius = params.radius * units_per_pixel(0.5 * (abs(d0) + abs(d1)));
+    return segment_dist3(cam, a, b) <= radius + reach;
+}
+
+// An upper bound of the largest eigenvalue of symmetric `m` (Gershgorin).
+fn max_eigen_bound(m: mat3x3<f32>) -> f32 {
+    let r0 = abs(m[0][0]) + abs(m[1][0]) + abs(m[2][0]);
+    let r1 = abs(m[0][1]) + abs(m[1][1]) + abs(m[2][1]);
+    let r2 = abs(m[0][2]) + abs(m[1][2]) + abs(m[2][2]);
+    return max(r0, max(r1, r2));
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     let i = (wg.y * params.groups_x + wg.x) * 256u + lid;
@@ -111,6 +202,34 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     }
     // To viewport pixels with y down; flipping y negates the off-diagonal term.
     let c = vec2<f32>((f.ndc.x + 1.0) * 0.5, (1.0 - f.ndc.y) * 0.5) * params.viewport;
+    let cam = (params.view * vec4<f32>(placed.center, 1.0)).xyz;
+    let depth = -cam.z;
+    if params.depth_mode == 2u && (depth < params.near || depth > params.far) {
+        return;
+    }
+    // Splats further behind the surface seen at their pixel than the
+    // tolerance can't be hit. Where nothing is opaque, anything can.
+    if params.depth_mode == 1u {
+        let s = surface_depth(c);
+        if s < NO_SURFACE && depth > s + params.tolerance * abs(s) {
+            return;
+        }
+    }
+
+    // The visible extent: where alpha * exp(-m²/2) drops below 1/255, capped at
+    // the rendered quad (m² = 8). Faint splats are touched only near their core.
+    let m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
+
+    if params.depth_mode == 1u && params.kind == 1u {
+        var reach = 0.0;
+        if params.whole != 0u && m2 > 0.0 {
+            reach = sqrt(m2 * max_eigen_bound(placed.cov));
+        }
+        if in_ball(cam, reach) {
+            atomicOr(&hits[i / 32u], 1u << (i % 32u));
+        }
+        return;
+    }
 
     // A center inside the shape always counts, in both modes: "whole Gaussian"
     // only adds splats that reach into it. (Splats too faint to see from here,
@@ -119,13 +238,23 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     var hit = false;
     if params.kind == 0u {
         hit = all(c >= params.p0) && all(c <= params.p1);
-    } else {
+    } else if params.kind == 1u {
         hit = segment_dist(c, params.p0, params.p1) <= params.radius;
+    } else {
+        hit = in_lasso(c);
     }
-    // The visible extent: where alpha * exp(-m²/2) drops below 1/255, capped at
-    // the rendered quad (m² = 8). Faint splats are touched only near their core.
-    let m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
-    if !hit && params.whole != 0u && m2 > 0.0 {
+    if !hit && params.whole != 0u && m2 > 0.0 && params.kind == 2u {
+        // Touches the lasso if one of 8 points around the visible ellipse
+        // is inside it.
+        let axes = ellipse_axes(vec3<f32>(f.cov.x, -f.cov.y, f.cov.z));
+        let e1 = axes.major_dir * sqrt(m2 * axes.lambda1);
+        let e2 = vec2<f32>(axes.major_dir.y, -axes.major_dir.x) * sqrt(m2 * axes.lambda2);
+        for (var k = 0u; k < 8u && !hit; k++) {
+            let angle = f32(k) * 0.785398163;
+            hit = in_lasso(c + cos(angle) * e1 + sin(angle) * e2);
+        }
+    }
+    if !hit && params.whole != 0u && m2 > 0.0 && params.kind != 2u {
         let axes = ellipse_axes(vec3<f32>(f.cov.x, -f.cov.y, f.cov.z));
         let s1 = sqrt(m2 * axes.lambda1);
         let s2 = sqrt(m2 * axes.lambda2);

@@ -71,7 +71,7 @@ impl CallbackTrait for ViewportCallback {
                 renderer.occluder_layout(),
             );
             if let Some(splats) = splats {
-                renderer.prepare(queue, encoder, splats, &self.frame);
+                renderer.prepare(device, queue, encoder, splats, &self.frame);
             }
         }
         Vec::new()

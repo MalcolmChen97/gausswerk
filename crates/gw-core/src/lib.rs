@@ -29,6 +29,8 @@ pub use document::{Document, SelectionStats, StateCounts};
 pub use layer::{
     AddLayer, Batch, ColorAdjust, Layer, LayerContent, MergeLayer, RemoveLayer, SetLayer,
 };
-pub use selection::{ClearFlag, FlagSelected, SelectionChange, SelectionMode, SelectionShape};
+pub use selection::{
+    ClearFlag, DepthLimit, FlagSelected, SelectionChange, SelectionMode, SelectionShape,
+};
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};

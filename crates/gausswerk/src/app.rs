@@ -770,6 +770,7 @@ impl GausswerkApp {
                         request = Some(SelectionRequest {
                             shape: step.shape,
                             whole_gaussian: step.whole_gaussian,
+                            depth: step.depth,
                             begin: step.begin,
                             finish: step.finish,
                         });

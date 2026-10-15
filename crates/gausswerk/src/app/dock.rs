@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_core::SelectionMode;
+use gw_core::{DepthLimit, SelectionMode};
 use gw_plugin_api::{CameraFocus, EditorContext, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
@@ -283,6 +283,7 @@ impl GausswerkApp {
                     "Select every splat the shape touches, not only those whose center \
                          is inside.",
                 );
+                depth_limit_ui(ui, &mut self.selection_settings.depth, self.camera.distance);
                 ui.separator();
             }
             if self.registry.tools_mut()[i].uses_orientation() {
@@ -428,5 +429,80 @@ impl GausswerkApp {
             &mut self.frame_actions,
         );
         panel.ui(ui, &mut ctx);
+    }
+}
+
+/// The selection depth limit: Off / Surface / Range and their settings.
+/// `distance` is the camera's distance to its target, for a default range.
+fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Depth");
+        let options = [
+            DepthLimit::Off,
+            DepthLimit::SURFACE,
+            DepthLimit::Range {
+                near: 0.0,
+                far: distance,
+            },
+        ];
+        for option in options {
+            let current = depth.label() == option.label();
+            let hover = match option {
+                DepthLimit::Off => "Select through the whole depth.",
+                DepthLimit::Surface { .. } => {
+                    "Only select what's on or in front of the surface you see, not what's \
+                     behind it. The brush becomes a ball rolling over the surface."
+                }
+                DepthLimit::Range { .. } => "Only select splats within a distance range.",
+            };
+            if ui
+                .selectable_label(current, option.label())
+                .on_hover_text(hover)
+                .clicked()
+                && !current
+            {
+                *depth = option;
+            }
+        }
+    });
+    match depth {
+        DepthLimit::Off => {}
+        DepthLimit::Surface { tolerance } => {
+            ui.label("Reach behind the surface");
+            ui.add(
+                egui::Slider::new(tolerance, 0.0..=0.5)
+                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                    .custom_parser(|s| {
+                        s.trim_end_matches(['%', ' '])
+                            .parse::<f64>()
+                            .ok()
+                            .map(|v| v / 100.0)
+                    }),
+            )
+            .on_hover_text(
+                "How far behind the surface splats still count, as a share of its \
+                 distance from the camera.",
+            );
+        }
+        DepthLimit::Range { near, far } => {
+            ui.horizontal_wrapped(|ui| {
+                let speed = (distance * 0.005).max(1e-4);
+                ui.label("From");
+                ui.add(egui::DragValue::new(near).speed(speed).range(0.0..=*far));
+                ui.label("to");
+                ui.add(
+                    egui::DragValue::new(far)
+                        .speed(speed)
+                        .range(*near..=f32::MAX),
+                );
+                if ui
+                    .small_button("To target")
+                    .on_hover_text("End the range at the camera's orbit target.")
+                    .clicked()
+                {
+                    *far = distance.max(*near);
+                }
+            });
+        }
     }
 }

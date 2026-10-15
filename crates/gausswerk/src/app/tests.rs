@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
 use super::*;
+use gw_core::DepthLimit;
 use gw_plugin_api::{Job, JobHandle, JobOutput};
 use gw_render::wgpu;
 
@@ -149,6 +150,28 @@ fn drag(harness: &mut Harness<'_, GausswerkApp>, a: Pos2, b: Pos2) {
         harness.step();
     }
     harness.event(press(b, false));
+    harness.step();
+    settle(harness);
+}
+
+/// Left-drags along `path`, one point per frame.
+fn drag_path(harness: &mut Harness<'_, GausswerkApp>, path: &[Pos2]) {
+    let modifiers = harness.ctx.input(|i| i.modifiers);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.event(Event::PointerMoved(path[0]));
+    harness.step();
+    harness.event(press(path[0], true));
+    harness.step();
+    for &p in &path[1..] {
+        harness.event(Event::PointerMoved(p));
+        harness.step();
+    }
+    harness.event(press(path[path.len() - 1], false));
     harness.step();
     settle(harness);
 }
@@ -2006,4 +2029,106 @@ fn scale_fields_cannot_flatten_a_layer() {
     }
     harness.step();
     assert_eq!(cloud_scale(&harness), glam::Vec3::ONE);
+}
+
+#[test]
+fn lasso_selects_what_it_encloses() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Lasso Select (G)").click();
+    harness.step();
+    // Around the grid's left half (x < 0), in a few strokes.
+    let corners = [
+        glam::Vec3::new(-1.2, 1.2, 0.0),
+        glam::Vec3::new(0.0, 1.2, 0.0),
+        glam::Vec3::new(0.0, -1.2, 0.0),
+        glam::Vec3::new(-1.2, -1.2, 0.0),
+    ];
+    let mut path = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        for t in 0..6 {
+            path.push(screen_pos(&harness, a.lerp(b, t as f32 / 6.0)));
+        }
+    }
+    drag_path(&mut harness, &path);
+    shot(&mut harness, "60_lasso_left_half");
+    let d = doc(&harness);
+    let picked = d.selected_indices();
+    assert!((4800..=5200).contains(&picked.len()), "{}", picked.len());
+    assert!(
+        picked
+            .iter()
+            .all(|&i| d.splats.positions[i as usize][0] < 0.02)
+    );
+}
+
+/// Two grids of overlapping splats, one 0.3 behind the other.
+fn two_grids() -> SplatCloud {
+    let n = 60;
+    let mut cloud = SplatCloud::with_capacity(2 * n * n, 0);
+    for z in [0.0, -0.3] {
+        for j in 0..n {
+            for i in 0..n {
+                let x = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                let y = j as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                cloud.positions.push([x, y, z]);
+                cloud
+                    .scales
+                    .push([0.03f32.ln(), 0.03f32.ln(), 0.003f32.ln()]);
+                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+                cloud.opacities.push(5.0);
+                cloud.sh_dc.push([0.0; 3]);
+            }
+        }
+    }
+    cloud
+}
+
+#[test]
+fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
+    let Some(mut harness) = harness_with(two_grids()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Brush Select (B)").click();
+    harness.step();
+    let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
+        let a = screen_pos(harness, glam::Vec3::new(-0.6, 0.1, 0.0));
+        let b = screen_pos(harness, glam::Vec3::new(0.6, 0.1, 0.0));
+        drag(harness, a, b);
+        let d = doc(harness);
+        let mut depths: Vec<f32> = d
+            .selected_indices()
+            .iter()
+            .map(|&i| d.splats.positions[i as usize][2])
+            .collect();
+        let count = depths.len();
+        depths.dedup();
+        (count, depths)
+    };
+
+    // Through the whole depth, the stroke takes both grids.
+    let (through, depths) = stroke(&mut harness);
+    assert!(through > 100, "{through}");
+    assert_eq!(depths.len(), 2, "{depths:?}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // On the surface, only the grid in front, under the stroke.
+    harness.get_by_label("Surface").click();
+    harness.step();
+    assert!(matches!(
+        harness.state().selection_settings.depth,
+        DepthLimit::Surface { .. }
+    ));
+    let (count, depths) = stroke(&mut harness);
+    shot(&mut harness, "61_surface_brush");
+    assert!(count > 50, "{count}");
+    assert_eq!(depths.len(), 1, "{depths:?}");
+    // The camera looks at the grids from +Z or -Z: the front one is nearer.
+    let eye_z = harness.state().camera.view_matrix().inverse().w_axis.z;
+    let front = if eye_z > 0.0 { 0.0 } else { -0.3 };
+    assert_eq!(depths[0], front);
 }

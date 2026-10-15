@@ -1382,7 +1382,7 @@ mod tests {
         let mut encoder = device.create_command_encoder(&Default::default());
         scene.prepare(&device, &queue, &mut encoder, &frame, occluder_layout);
         if let (Some(r), Some(gpu)) = (&splat_renderer, &mut gpu_splats) {
-            r.prepare(&queue, &mut encoder, gpu, &splat_frame);
+            r.prepare(&device, &queue, &mut encoder, gpu, &splat_frame);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

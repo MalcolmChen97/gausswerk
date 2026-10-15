@@ -162,8 +162,8 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   don't fit, and uploads everything only if the SH layout changes. The radix sort takes a
   length below its capacity (`SortBuffers::set_len`). Layer settings need no dirty marks (the
   layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.
-- Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B, Set/Add/Subtract/
-  Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
+- Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
+  Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
   layers. Copy puts a marker text on the system clipboard because egui only sends `Paste` events
   for clipboard text; paste uses the internal clipboard only while that marker is there.
@@ -172,6 +172,15 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
   locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
   ("visible layers"), like hidden layers.
+- Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
+  `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
+  by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared
+  selection setting, captured per stroke): Off, Range {near, far} (view depth), Surface
+  {tolerance}: `SplatRenderer::draw_surface` renders the nearest fragment with alpha ≥
+  `SURFACE_ALPHA` per pixel (depth-tested, `fs_surface`) into an R32Float view-depth image,
+  only when `SurfaceKey` (camera, placement, layers, `GpuSplats::generation`) changed; splats
+  more than tolerance × depth behind it are skipped, and the brush becomes a 3D capsule (radius
+  in world units at the surface) around the surface points under the stroke.
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of
@@ -269,11 +278,12 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Lasso/sphere selection and an optional depth limit for selections (agreed next
-task). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
+**Next:** Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
+surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
+yet); a preview of the Range (tint splats outside it). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
-the per-binding limit. Lasso/sphere selection, gizmo snapping and orientation. Lattice:
+the per-binding limit. Gizmo snapping and orientation. Lattice:
 view-aligned cages, soft falloff into unselected
 neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
 transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,

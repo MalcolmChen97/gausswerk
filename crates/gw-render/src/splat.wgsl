@@ -50,7 +50,7 @@ struct VsOut {
     @location(1) color: vec4<f32>,
     // Position in the viewport (0–1, y down).
     @location(2) screen: vec2<f32>,
-    // View depth of the splat's center, or -1 to skip the mesh depth test.
+    // View depth of the splat's center.
     @location(3) @interpolate(flat) depth: f32,
 };
 
@@ -171,10 +171,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.position = vec4<f32>(f.ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
     out.local = corner;
     out.screen = vec2<f32>(out.position.x * 0.5 + 0.5, 0.5 - out.position.y * 0.5);
-    out.depth = -1.0;
-    if u.occlusion.x != 0.0 {
-        out.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
-    }
+    out.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
@@ -205,7 +202,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if alpha < 1.0 / 255.0 {
         discard;
     }
-    if in.depth >= 0.0 {
+    if u.occlusion.x != 0.0 {
         let size = textureDimensions(mesh_depth);
         let texel = min(vec2<u32>(in.screen * vec2<f32>(size)), size - 1u);
         if in.depth > textureLoad(mesh_depth, texel, 0).r {
@@ -213,4 +210,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
     return vec4<f32>(in.color.rgb * alpha, alpha);
+}
+
+struct SurfaceOut {
+    @location(0) depth: f32,
+    @builtin(frag_depth) order: f32,
+};
+
+// The surface depth pass: of the fragments at least SURFACE_ALPHA opaque, the
+// depth test keeps the nearest, whose view depth goes to the color target.
+// `order` only has to grow with the view depth (which is negative behind the
+// eye in orthographic views), not be precise.
+@fragment
+fn fs_surface(in: VsOut) -> SurfaceOut {
+    let r2 = dot(in.local, in.local);
+    if r2 > 4.0 || exp(-r2) * in.color.a < SURFACE_ALPHA {
+        discard;
+    }
+    var out: SurfaceOut;
+    out.depth = in.depth;
+    out.order = 0.5 + atan(in.depth) / 3.14159265;
+    return out;
 }
