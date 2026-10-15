@@ -2,6 +2,7 @@
 
 mod axes_editor;
 mod bake_panel;
+mod decimate_panel;
 mod fill_panel;
 mod gizmo;
 mod job_ui;
@@ -18,6 +19,7 @@ use gw_plugin_api::Registry;
 
 pub use axes_editor::AxesEditor;
 pub use bake_panel::BakePanel;
+pub use decimate_panel::DecimatePanel;
 pub use fill_panel::FillPanel;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
@@ -42,6 +44,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_panel(OutlinerPanel);
     registry.register_panel(PrimitivesPanel::default());
     registry.register_panel(FillPanel::default());
+    registry.register_panel(DecimatePanel::default());
     registry.register_panel(BakePanel::default());
     registry.register_panel(MeshPanel::default());
 }

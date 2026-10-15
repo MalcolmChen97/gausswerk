@@ -145,7 +145,7 @@ impl Panel for BakePanel {
 }
 
 /// 1 234 567 → "1.23 M".
-fn format_count(n: usize) -> String {
+pub(crate) fn format_count(n: usize) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..1_000_000 => format!("{:.0} k", n as f64 / 1e3),

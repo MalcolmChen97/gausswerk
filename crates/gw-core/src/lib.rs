@@ -8,6 +8,7 @@ pub mod bake;
 pub mod bounds;
 mod cloud;
 mod command;
+pub mod decimate;
 mod dirty;
 mod document;
 pub mod environment;

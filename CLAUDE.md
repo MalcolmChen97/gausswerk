@@ -260,6 +260,19 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   α = 1 − (1 − target)/(1 − coverage) to top up. New layer with the frame as its transform; the
   selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release),
   as a background job: `FillSource::gather` on the UI thread, `FillSource::fill` in the job.
+- Decimate (panel `gw_tools::DecimatePanel`, algorithm `gw_core::decimate`): merges the selection
+  or all visible unlocked splats down to a budget (`Budget::Share` / `Count`), within each layer.
+  Rounds: k-d tree (`decimate/kdtree.rs`, 8 nearest) → each group's cheapest partner by Runnalls'
+  cost (mass × log-det growth of the moment-matched covariance, regularized for flat splats, +
+  `color_detail` × the same for color variance; mass = α × surface area) → cheapest pairs merge
+  greedily, ≤ 25 % of groups per round. Then each group's splat is refit to its *coverage*
+  (`fit_to_coverage`: members composited `1 − ∏(1 − αG)` on a 13² grid in the merged plane;
+  moments of that, widened where α would pass 0.99): plain moment matching left a pockmarked
+  surface (a Gaussian is peaked where a tiled patch is flat). `DecimateSplats` overwrites one
+  splat per group and flags the rest DELETED; SH rest is averaged in `apply` (the job copies no
+  SH). Nymphs statue (600k, SH 3): 10 % in ~0.45 s, 35–37 dB PSNR full view / 31–34 dB close up
+  (`real_splats_decimate`, ignored; `GAUSSWERK_TEST_SHARE`, `_COLOR`, `_ZOOM`); 2 % still
+  recognizable, ~31 dB. `gw-io` example `decimate` (in out share|count).
 - Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
   that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's
   luma), strength, hardness (smoothstep falloff), optional fading of SH rest ("Remove
@@ -285,7 +298,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform, Layers, Outliner, Primitives, Fill Holes, Mesh to Splats and Splats to Mesh.
+  Transform, Layers, Outliner, Primitives, Fill Holes, Decimate, Mesh to Splats and Splats to Mesh.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front

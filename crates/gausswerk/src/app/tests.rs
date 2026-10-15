@@ -2342,6 +2342,100 @@ fn real_splats_to_mesh() {
     shoot(&mut harness, "mesh");
 }
 
+#[test]
+fn decimate_panel_merges_splats_and_undo_restores_them() {
+    let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Decimate");
+    let center = screen_pos(&harness, glam::Vec3::ZERO);
+    harness.get_by_label("Decimate").click();
+    harness.step();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    let status = harness.state().status.clone();
+    assert!(status.starts_with("Merged"), "{status}");
+    // Half the splats by default, and the sphere still covers the middle.
+    assert_eq!(doc(&harness).live_count(), 10_000);
+    shot(&mut harness, "70_decimated_sphere");
+    assert!(is_red(pixel_at(&mut harness, center)));
+
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(doc(&harness).live_count(), 20_000);
+}
+
+/// Decimates a real splat scene and compares views before and after:
+/// `GAUSSWERK_TEST_SPLATS=scene.spz cargo test --release -p gausswerk -- --ignored real_splats_decimate --nocapture`.
+/// Optional: `GAUSSWERK_TEST_SHARE` (0.1), `GAUSSWERK_TEST_COLOR` (color detail, 2),
+/// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1),
+/// `GAUSSWERK_TEST_SHOTS=<dir>` saves the views.
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_SPLATS"]
+fn real_splats_decimate() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_SPLATS") else {
+        eprintln!("GAUSSWERK_TEST_SPLATS not set");
+        return;
+    };
+    let env =
+        |name: &str, default: f32| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+    let imported = gw_io::read_any(&path, &std::fs::read(&path).unwrap()).unwrap();
+    let Some(mut harness) = harness_with(imported.cloud) else {
+        return;
+    };
+    harness.state_mut().camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
+    let views = [0.0f32, 1.6, std::f32::consts::PI];
+    let shoot = |harness: &mut Harness<'_, GausswerkApp>, what: &str| {
+        let mut images = Vec::new();
+        for (k, yaw) in views.iter().enumerate() {
+            harness.state_mut().camera.yaw = *yaw;
+            harness.step();
+            shot(harness, &format!("decimate_{k}_{what}"));
+            images.push(harness.render().expect("render"));
+        }
+        images
+    };
+    let before = shoot(&mut harness, "before");
+
+    let share = env("GAUSSWERK_TEST_SHARE", 0.1);
+    let settings = gw_core::decimate::DecimateSettings {
+        budget: gw_core::decimate::Budget::Share(share),
+        color_detail: env("GAUSSWERK_TEST_COLOR", 2.0),
+    };
+    let t = std::time::Instant::now();
+    let source = gw_core::decimate::DecimateSource::gather(doc(&harness)).unwrap();
+    let command = source.decimate(&settings, &Default::default()).unwrap();
+    eprintln!(
+        "{:.2?}: {} → {} splats",
+        t.elapsed(),
+        command.decimated(),
+        command.kept()
+    );
+    harness.state_mut().execute(Box::new(command));
+    let after = shoot(&mut harness, "after");
+
+    // PSNR over the viewport, per view.
+    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    for (k, (a, b)) in before.iter().zip(&after).enumerate() {
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for (x, y, p) in a.enumerate_pixels() {
+            if !view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5)) {
+                continue;
+            }
+            let q = b.get_pixel(x, y);
+            for c in 0..3 {
+                let d = f64::from(p.0[c]) - f64::from(q.0[c]);
+                sum += d * d;
+            }
+            n += 3;
+        }
+        let psnr = 10.0 * (255.0f64.powi(2) / (sum / n as f64)).log10();
+        eprintln!("view {k}: {psnr:.1} dB");
+    }
+}
+
 /// Display color (view-independent) of the grid splat nearest (x, y).
 fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3 {
     let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;

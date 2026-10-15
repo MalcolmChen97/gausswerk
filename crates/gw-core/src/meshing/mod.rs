@@ -40,7 +40,7 @@
 mod color;
 mod decimate;
 mod field;
-mod parallel;
+pub(crate) mod parallel;
 mod surface;
 
 use std::collections::HashMap;
