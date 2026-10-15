@@ -208,6 +208,8 @@ pub struct CameraFocus {
     pub distance: f32,
     /// A rotation whose +Y is the scene's up direction.
     pub up_frame: Quat,
+    /// The camera's position in world space.
+    pub eye: Vec3,
 }
 
 /// What a tool or panel asks the app to do.

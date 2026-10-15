@@ -7,6 +7,7 @@ mod gizmo;
 mod job_ui;
 mod lattice_tool;
 mod layers_panel;
+mod mesh_panel;
 mod outliner_panel;
 mod primitives_panel;
 mod selection_tools;
@@ -19,6 +20,7 @@ pub use bake_panel::BakePanel;
 pub use fill_panel::FillPanel;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
+pub use mesh_panel::MeshPanel;
 pub use outliner_panel::OutlinerPanel;
 pub use primitives_panel::PrimitivesPanel;
 pub use selection_tools::{BoxSelect, BrushSelect, LassoSelect};
@@ -38,4 +40,5 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_panel(PrimitivesPanel::default());
     registry.register_panel(FillPanel::default());
     registry.register_panel(BakePanel::default());
+    registry.register_panel(MeshPanel::default());
 }

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
-use gw_core::{DepthLimit, SelectionMode, SplatCloud, SplatState};
+use gw_core::{DepthLimit, SelectionMode, SplatCloud, SplatState, apply_filter_3d};
 
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
@@ -1031,22 +1031,6 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// Linear scales and opacity factor after the Mip-Splatting 3D smoothing filter,
-/// which widens each axis by `filter` (a standard deviation) and dims the splat
-/// so its integral is unchanged. `filter = 0` returns the scales unchanged.
-fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
-    let s = Vec3::from(log_scale).exp();
-    if filter <= 0.0 {
-        return (s, 1.0);
-    }
-    let s2 = s * s;
-    let filtered = s2 + Vec3::splat(filter * filter);
-    (
-        filtered.sqrt(),
-        (s2.element_product() / filtered.element_product()).sqrt(),
-    )
-}
-
 /// 3D covariance `R S Sᵀ Rᵀ` (with `s` the linear scales) as its upper
 /// triangle: xx, xy, xz, yy, yz, zz.
 fn covariance(s: Vec3, rot_wxyz: [f32; 4]) -> [f32; 6] {
@@ -1086,15 +1070,6 @@ mod tests {
             (c[0] - 1.0).abs() < 1e-5 && (c[3] - 4.0).abs() < 1e-5,
             "{c:?}"
         );
-    }
-
-    #[test]
-    fn filter_3d_widens_and_preserves_integral() {
-        let (s, k) = apply_filter_3d([0.0, 0.0, 2f32.ln()], 1.0);
-        assert!((s - Vec3::new(2f32.sqrt(), 2f32.sqrt(), 5f32.sqrt())).length() < 1e-5);
-        // Opacity times the Gaussian volume (product of scales) is unchanged.
-        assert!((k * s.element_product() - 2.0).abs() < 1e-5);
-        assert_eq!(apply_filter_3d([0.0; 3], 0.0), (Vec3::ONE, 1.0));
     }
 
     #[test]

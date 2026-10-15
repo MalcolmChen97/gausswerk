@@ -1,5 +1,7 @@
 //! The splat data itself.
 
+use glam::Vec3;
+
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
 /// All per-splat vectors have the same length, [`SplatCloud::len`].
@@ -141,6 +143,22 @@ impl SplatCloud {
     }
 }
 
+/// Linear scales and opacity factor after the Mip-Splatting 3D smoothing filter,
+/// which widens each axis by `filter` (a standard deviation) and dims the splat
+/// so its integral is unchanged. `filter = 0` returns the scales unchanged.
+pub fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
+    let s = Vec3::from(log_scale).exp();
+    if filter <= 0.0 {
+        return (s, 1.0);
+    }
+    let s2 = s * s;
+    let filtered = s2 + Vec3::splat(filter * filter);
+    (
+        filtered.sqrt(),
+        (s2.element_product() / filtered.element_product()).sqrt(),
+    )
+}
+
 /// Converts one splat's SH rest coefficients (channel-major) to `count`
 /// floats, keeping the lowest degrees.
 fn convert_sh_rest(src: &[f32], count: usize) -> impl Iterator<Item = f32> + '_ {
@@ -187,6 +205,15 @@ mod tests {
         );
         c.set_sh_rest_count(3);
         assert_eq!(&c.sh_rest[0..3], &[0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn filter_3d_widens_and_preserves_integral() {
+        let (s, k) = apply_filter_3d([0.0, 0.0, 2f32.ln()], 1.0);
+        assert!((s - Vec3::new(2f32.sqrt(), 2f32.sqrt(), 5f32.sqrt())).length() < 1e-5);
+        // Opacity times the Gaussian volume (product of scales) is unchanged.
+        assert!((k * s.element_product() - 2.0).abs() < 1e-5);
+        assert_eq!(apply_filter_3d([0.0; 3], 0.0), (Vec3::ONE, 1.0));
     }
 
     #[test]

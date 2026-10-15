@@ -1,0 +1,383 @@
+//! The Splats to Mesh panel: turns the selected (or all visible) splats
+//! into a smooth, closed mesh layer (see `gw_core::meshing`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
+use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
+use gw_core::{AddLayer, Batch, Command, FlagSelected, Layer, SetLayer, SplatState};
+use gw_plugin_api::egui;
+use gw_plugin_api::{EditorContext, JobOutput, Panel};
+
+use crate::job_ui::PanelJob;
+
+/// What the splats show, which decides where empty space is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Subject {
+    /// Seen from outside: empty space surrounds it.
+    Object,
+    /// Seen from inside: empty space is around the camera.
+    Room,
+    /// No carving: thin sheets get both sides.
+    Open,
+}
+
+impl Subject {
+    const ALL: [Self; 3] = [Self::Object, Self::Room, Self::Open];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Object => "Object",
+            Self::Room => "Room",
+            Self::Open => "Open",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Object => {
+                "Seen from outside. Everything empty space from outside can't reach is \
+                 filled, so the mesh is closed and has no back faces."
+            }
+            Self::Room => {
+                "Seen from inside, like a room. Empty space is carved from the camera's \
+                 position, so put the camera inside first."
+            }
+            Self::Open => {
+                "No filling: every sheet of splats gets a surface on both sides. For \
+                 thin things neither of the others suits."
+            }
+        }
+    }
+}
+
+pub struct MeshPanel {
+    /// `settings.cells` is set from the three fields below when converting.
+    settings: MeshSettings,
+    /// Cells by size (in scene units) rather than by count.
+    by_size: bool,
+    count: usize,
+    size: Option<f32>,
+    /// The cell size of the last mesh made, as `f32` bits (0 = none yet).
+    /// The job sets it from its thread, hence an atomic in an `Arc`.
+    last_cell: Arc<AtomicU32>,
+    subject: Subject,
+    hide_splats: bool,
+    /// Show the splats' colors as they are, without the scene's lighting.
+    unlit: bool,
+    job: PanelJob,
+}
+
+impl Default for MeshPanel {
+    fn default() -> Self {
+        Self {
+            settings: MeshSettings::default(),
+            by_size: false,
+            count: 256,
+            size: None,
+            last_cell: Arc::default(),
+            subject: Subject::Object,
+            hide_splats: true,
+            unlit: true,
+            job: PanelJob::default(),
+        }
+    }
+}
+
+impl MeshPanel {
+    fn cells(&self) -> Cells {
+        match (self.by_size, self.size) {
+            (true, Some(size)) => Cells::Size(size),
+            _ => Cells::Count(self.count),
+        }
+    }
+
+    /// Gathers the splats here (that needs the document) and meshes them in
+    /// a background job.
+    fn convert(&mut self, ctx: &mut EditorContext<'_>) {
+        let doc = ctx.document;
+        let Some(source) = MeshSource::gather(doc) else {
+            return;
+        };
+        // Hiding is built against the document as it is now, as the job's
+        // command is.
+        let hide: Vec<Box<dyn Command>> = if !self.hide_splats {
+            Vec::new()
+        } else if source.from_selection {
+            FlagSelected::new("Hide", doc, SplatState::HIDDEN)
+                .into_iter()
+                .map(|c| Box::new(c) as Box<dyn Command>)
+                .collect()
+        } else {
+            doc.layers
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.is_shown() && !l.is_mesh())
+                .map(|(index, l)| {
+                    Box::new(SetLayer {
+                        name: "Hide layer".into(),
+                        index,
+                        old: l.clone(),
+                        new: Layer {
+                            visible: false,
+                            ..l.clone()
+                        },
+                    }) as Box<dyn Command>
+                })
+                .collect()
+        };
+        let empty = match self.subject {
+            Subject::Object => EmptySpace::Outside,
+            Subject::Room => EmptySpace::Around(ctx.camera.eye),
+            Subject::Open => EmptySpace::Off,
+        };
+        let settings = MeshSettings {
+            cells: self.cells(),
+            ..self.settings
+        };
+        let (unlit, double_sided) = (self.unlit, self.subject == Subject::Open);
+        let last_cell = self.last_cell.clone();
+        let handle = ctx.run_job("Splats to Mesh", move |progress| {
+            let Some(mesh) = source.mesh(&settings, empty, progress)? else {
+                return Err("No surface found. Try a lower surface opacity.".into());
+            };
+            last_cell.store(mesh.cell.to_bits(), Ordering::Relaxed);
+            let triangles = mesh.indices.len() / 3;
+            let [nx, ny, nz] = mesh.grid;
+            let mut message = format!("Made {triangles} triangles");
+            if mesh.triangles_before > triangles {
+                message += &format!(" (simplified from {})", mesh.triangles_before);
+            }
+            message += &format!(
+                ", {nx} × {ny} × {nz} grid in {} tiles, cells {:.4} wide",
+                mesh.tiles, mesh.cell
+            );
+            if mesh.pieces_removed > 0 {
+                message += &format!(", dropped {} small pieces", mesh.pieces_removed);
+            }
+            message += ".";
+            if mesh.point_outside {
+                message += " The camera was outside the splats, so empty space was \
+                            carved from outside.";
+            }
+            let material = Material {
+                name: "Splat colors".into(),
+                roughness: 0.9,
+                double_sided,
+                unlit,
+                ..Material::default()
+            };
+            let mut primitive =
+                Primitive::new(mesh.positions, None, mesh.indices, Arc::new(material));
+            primitive.colors = Some(mesh.colors);
+            let scene = MeshScene::single(Mesh::new("Splat mesh", vec![primitive]));
+            let mut commands: Vec<Box<dyn Command>> = vec![Box::new(AddLayer::mesh(
+                "Add mesh",
+                Layer::mesh("Mesh", scene),
+            ))];
+            commands.extend(hide);
+            Ok(JobOutput {
+                command: Some(Box::new(Batch {
+                    name: "Splats to Mesh".into(),
+                    commands,
+                })),
+                message,
+            })
+        });
+        self.job.start(handle);
+    }
+}
+
+impl Panel for MeshPanel {
+    fn title(&self) -> &str {
+        "Splats to Mesh"
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        if !self.job.ui(ui) {
+            let doc = ctx.document;
+            let selected = ctx.target.selected;
+            let has_splats = selected > 0 || !doc.splats.is_empty();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        has_splats && ctx.running_job.is_none(),
+                        egui::Button::new("Convert to mesh"),
+                    )
+                    .on_hover_text(
+                        "Makes a smooth mesh of the splats' surface as a new layer. Undo, \
+                         change settings and convert again to tweak.",
+                    )
+                    .clicked()
+                {
+                    self.convert(ctx);
+                }
+                let what = if selected > 0 {
+                    format!("{selected} selected splats")
+                } else {
+                    "all visible splats (select some to mesh only those)".to_owned()
+                };
+                ui.label(egui::RichText::new(what).small().weak());
+                if !self.job.status.is_empty() {
+                    ui.label(egui::RichText::new(&self.job.status).small().weak());
+                }
+            });
+        }
+        ui.separator();
+        self.settings_ui(ui);
+    }
+}
+
+impl MeshPanel {
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for subject in Subject::ALL {
+                ui.selectable_value(&mut self.subject, subject, subject.label())
+                    .on_hover_text(subject.hint());
+            }
+        });
+        // Borrowing the fields one by one lets the closure below change
+        // several of them (borrowing `self` whole would allow only one).
+        let Self {
+            settings: s,
+            by_size,
+            count,
+            size,
+            last_cell,
+            ..
+        } = self;
+        let last = f32::from_bits(last_cell.load(Ordering::Relaxed));
+        egui::Grid::new("mesh settings")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("Cells");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(by_size, false, "By count")
+                        .on_hover_text(
+                            "A number of cells along the longest side of what's meshed: \
+                         smaller parts get finer cells.",
+                        );
+                    ui.selectable_value(by_size, true, "By size").on_hover_text(
+                        "Cells of a set size in scene units: the same detail whatever is \
+                         meshed, so parts of a scene meshed one by one match.",
+                    );
+                });
+                ui.end_row();
+                ui.label("");
+                ui.horizontal(|ui| {
+                    if *by_size {
+                        let value = size.get_or_insert(if last > 0.0 { last } else { 0.01 });
+                        // Read before `DragValue` borrows `value` mutably.
+                        let speed = *value * 0.01;
+                        ui.add(
+                            egui::DragValue::new(value)
+                                .speed(speed)
+                                .range(1e-6..=f32::MAX)
+                                .max_decimals(5),
+                        )
+                        .on_hover_text(
+                            "Cell width in scene units. Details smaller than a cell or two \
+                             are lost; halving it takes about 4 × as long.",
+                        );
+                    } else {
+                        ui.add(
+                            egui::Slider::new(count, 32..=4096)
+                                .logarithmic(true)
+                                .suffix(" cells"),
+                        )
+                        .on_hover_text(
+                            "Cells along the longest side of what's meshed. Details smaller \
+                             than a cell or two are lost. Large grids are worked through in \
+                             tiles; doubling it takes about 4 × as long.",
+                        );
+                    }
+                    if last > 0.0
+                        && ui
+                            .small_button(format!("Last: {last:.5}"))
+                            .on_hover_text(
+                                "Use the cell size of the last mesh made, to mesh another \
+                                 part with the same detail.",
+                            )
+                            .clicked()
+                    {
+                        *by_size = true;
+                        *size = Some(last);
+                    }
+                });
+                ui.end_row();
+                ui.label("Simplify");
+                ui.add(
+                    egui::Slider::new(&mut s.simplify, 0.0..=2.0)
+                        .suffix(" cells")
+                        .max_decimals(2),
+                )
+                .on_hover_text(
+                    "Merges triangles where that moves the surface less than this, so \
+                     flat areas get large triangles. 0 keeps them all.",
+                );
+                ui.end_row();
+                ui.label("Color detail");
+                ui.add_enabled(
+                    s.simplify > 0.0,
+                    egui::Slider::new(&mut s.color_detail, 0.0..=4.0),
+                )
+                .on_hover_text(
+                    "How much color changes hold back simplifying: higher keeps more \
+                     triangles where colors change, 0 simplifies by shape alone.",
+                );
+                ui.end_row();
+                ui.label("Smoothing");
+                ui.add(egui::Slider::new(&mut s.smoothing, 0.0..=4.0).suffix(" cells"))
+                    .on_hover_text("Blurs the splats' opacity before finding the surface.");
+                ui.end_row();
+                ui.label("Relax");
+                ui.add(egui::Slider::new(&mut s.relax, 0..=50).suffix(" steps"))
+                    .on_hover_text("Evens out the mesh's faces without shrinking it.");
+                ui.end_row();
+                ui.label("Surface opacity");
+                ui.add(egui::Slider::new(&mut s.level, 0.05..=0.95))
+                    .on_hover_text(
+                        "How opaque the splats must be where the surface lies. Lower \
+                         makes the mesh fuller and follows fainter splats.",
+                    );
+                ui.end_row();
+                ui.label("Close gaps");
+                ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
+                    .on_hover_text(
+                        "Holes about twice this wide are closed when filling the inside \
+                         (Object and Room).",
+                    );
+                ui.end_row();
+                ui.label("Drop pieces under");
+                ui.add(
+                    egui::Slider::new(&mut s.min_piece, 0.0..=0.5)
+                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                        .custom_parser(|t| {
+                            t.trim_end_matches('%')
+                                .trim()
+                                .parse::<f64>()
+                                .ok()
+                                .map(|v| v / 100.0)
+                        }),
+                )
+                .on_hover_text("Pieces smaller than this share of the largest are floaters.");
+                ui.end_row();
+                ui.label("Ignore splats under");
+                ui.add(egui::Slider::new(&mut s.min_opacity, 0.0..=0.5))
+                    .on_hover_text("Fainter splats are left out: haze and floaters.");
+                ui.end_row();
+            });
+        ui.checkbox(&mut self.settings.fit, "Fit to splats")
+            .on_hover_text(
+                "Move the surface into the middle of the splats it wraps. Without it, \
+                 surfaces lie around their outermost splats and come out puffed up.",
+            );
+        ui.checkbox(&mut self.hide_splats, "Hide the splats")
+            .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
+        ui.checkbox(&mut self.unlit, "Unlit").on_hover_text(
+            "Show the splats' colors as they are. Untick to light the mesh like other \
+                 meshes, which shows its shape better.",
+        );
+    }
+}

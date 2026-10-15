@@ -15,6 +15,7 @@ pub mod fill;
 pub mod lattice;
 pub mod layer;
 pub mod mesh;
+pub mod meshing;
 pub mod primitive;
 pub mod progress;
 pub mod selection;
@@ -22,7 +23,7 @@ pub mod sh;
 mod state;
 pub mod transform;
 
-pub use cloud::SplatCloud;
+pub use cloud::{SplatCloud, apply_filter_3d};
 pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{Document, SelectionStats, StateCounts};

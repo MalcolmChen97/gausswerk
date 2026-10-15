@@ -234,6 +234,7 @@ impl GausswerkApp {
             distance: self.camera.distance,
             // `to_y_up` turns the scene's up axis to +Y; its inverse turns +Y to it.
             up_frame: self.camera.up.to_y_up().inverse(),
+            eye: self.camera.eye(),
         }
     }
 

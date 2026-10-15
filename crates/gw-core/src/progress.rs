@@ -34,10 +34,16 @@ impl std::error::Error for Cancelled {}
 impl Progress {
     /// Records that `fraction` (0..=1) of the work is done, and returns
     /// `Err(Cancelled)` if it should stop, so work can bail out with `?`.
+    ///
+    /// Progress never goes back: when parts of the work run on several
+    /// threads at once (one finishing a step while another starts the
+    /// next), the furthest along is kept, so the bar doesn't flicker.
     pub fn set(&self, fraction: f32) -> Result<(), Cancelled> {
         let fraction = fraction.clamp(0.0, 1.0);
-        // Relaxed: the value is only shown, nothing else is synchronized by it.
-        self.0.done.store(fraction.to_bits(), Ordering::Relaxed);
+        // Non-negative floats order the same as their bit patterns do as
+        // integers, so the larger fraction is the larger `u32`. Relaxed: the
+        // value is only shown, nothing else is synchronized by it.
+        self.0.done.fetch_max(fraction.to_bits(), Ordering::Relaxed);
         self.check()
     }
 
@@ -94,6 +100,16 @@ impl Span<'_> {
     pub fn check(&self) -> Result<(), Cancelled> {
         self.progress.check()
     }
+
+    /// A view of `start..end` of this part, like [`Progress::span`].
+    pub fn span(&self, start: f32, end: f32) -> Span<'_> {
+        let at = |f: f32| self.start + (self.end - self.start) * f;
+        Span {
+            progress: self.progress,
+            start: at(start),
+            end: at(end),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -111,5 +127,19 @@ mod tests {
         progress.cancel();
         assert_eq!(worker.set(0.9), Err(Cancelled));
         assert_eq!(worker.check(), Err(Cancelled));
+    }
+
+    #[test]
+    fn progress_never_goes_back() {
+        // A worker still finishing step 1 reports after the main thread has
+        // moved on to step 2: the bar stays on step 2.
+        let progress = Progress::default();
+        let (step1, step2) = (progress.span(0.0, 0.5), progress.span(0.5, 1.0));
+        step2.set(0.2).unwrap();
+        step1.set(0.9).unwrap();
+        assert_eq!(progress.fraction(), 0.6);
+        step1.set(1.0).unwrap();
+        step2.set(0.5).unwrap();
+        assert_eq!(progress.fraction(), 0.75);
     }
 }

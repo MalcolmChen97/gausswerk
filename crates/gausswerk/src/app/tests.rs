@@ -2183,3 +2183,161 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
     harness.step();
     assert!(same(pixel_at(&mut harness, center), plain));
 }
+
+/// Flat red splats on a sphere of radius `r` around the origin, facing out.
+fn splat_sphere(r: f32, count: usize) -> SplatCloud {
+    let mut cloud = SplatCloud::with_capacity(count, 0);
+    let spacing = (4.0 * std::f32::consts::PI * r * r / count as f32).sqrt();
+    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+    let c0 = 0.282_094_8;
+    for i in 0..count {
+        let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
+        let ring = (1.0 - y * y).sqrt();
+        let phi = golden * i as f32;
+        let n = glam::Vec3::new(ring * phi.cos(), y, ring * phi.sin());
+        let rot = glam::Quat::from_rotation_arc(glam::Vec3::Z, n);
+        cloud.positions.push((n * r).into());
+        cloud
+            .scales
+            .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
+        cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
+        cloud.opacities.push(3.0);
+        cloud.sh_dc.push([0.5 / c0, -0.5 / c0, -0.5 / c0]);
+    }
+    cloud
+}
+
+fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel(title.into()))
+        .unwrap_or_else(|| panic!("{title} tab"));
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+}
+
+#[test]
+fn splats_convert_to_a_mesh_layer() {
+    let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Splats to Mesh");
+    let center = screen_pos(&harness, glam::Vec3::ZERO);
+    shot(&mut harness, "60_splat_sphere");
+    harness.get_by_label("Convert to mesh").click();
+    harness.step();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    let status = harness.state().status.clone();
+    assert!(status.starts_with("Made"), "{status}");
+
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    assert!(!d.layers[0].visible, "the splats are hidden");
+    let scene = d.layers[1].mesh_scene().expect("a mesh layer");
+    let stats = scene.stats();
+    assert!(stats.triangles > 1000, "{stats:?}");
+    // The mesh covers the sphere, in the splats' color.
+    shot(&mut harness, "61_mesh_sphere");
+    assert!(is_red(pixel_at(&mut harness, center)));
+
+    // One undo brings the splats back.
+    harness.state_mut().undo_document();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 1);
+    assert!(d.layers[0].visible);
+}
+
+/// Meshes a real splat scene and saves views of the splats and the mesh:
+/// Meshes a real splat scene and saves matching views of the splats and the
+/// (lit) mesh:
+/// `GAUSSWERK_TEST_SPLATS=scene.spz GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored real_splats_to_mesh --nocapture`.
+/// Optional: `GAUSSWERK_TEST_RES` (cells, 256), `GAUSSWERK_TEST_MODE` (object / open),
+/// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1), `GAUSSWERK_TEST_PITCH` (radians).
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_SPLATS"]
+fn real_splats_to_mesh() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_SPLATS") else {
+        eprintln!("GAUSSWERK_TEST_SPLATS not set");
+        return;
+    };
+    let env =
+        |name: &str, default: f32| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+    let imported = gw_io::read_any(&path, &std::fs::read(&path).unwrap()).unwrap();
+    let Some(mut harness) = harness_with(imported.cloud) else {
+        return;
+    };
+    {
+        let camera = &mut harness.state_mut().camera;
+        camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
+        camera.pitch = env("GAUSSWERK_TEST_PITCH", 0.0);
+    }
+    let views = [0.0f32, 1.6, std::f32::consts::PI];
+    let shoot = |harness: &mut Harness<'_, GausswerkApp>, what: &str| {
+        for (k, yaw) in views.iter().enumerate() {
+            harness.state_mut().camera.yaw = *yaw;
+            harness.step();
+            shot(harness, &format!("real_{k}_{what}"));
+        }
+    };
+    shoot(&mut harness, "splats");
+
+    let settings = gw_core::meshing::MeshSettings {
+        cells: gw_core::meshing::Cells::Count(env("GAUSSWERK_TEST_RES", 256.0) as usize),
+        fit: env("GAUSSWERK_TEST_FIT", 0.0) != 0.0,
+        simplify: env("GAUSSWERK_TEST_SIMPLIFY", 0.3),
+        ..Default::default()
+    };
+    let empty = match std::env::var("GAUSSWERK_TEST_MODE").as_deref() {
+        Ok("open") => gw_core::meshing::EmptySpace::Off,
+        _ => gw_core::meshing::EmptySpace::Outside,
+    };
+    let t = std::time::Instant::now();
+    let source = gw_core::meshing::MeshSource::gather(doc(&harness)).unwrap();
+    let mesh = source
+        .mesh(&settings, empty, &Default::default())
+        .unwrap()
+        .unwrap();
+    eprintln!(
+        "{:.2?}: {} triangles, grid {:?}, cell {:.5}",
+        t.elapsed(),
+        mesh.indices.len() / 3,
+        mesh.grid,
+        mesh.cell
+    );
+    let material = gw_core::mesh::Material {
+        roughness: 0.9,
+        double_sided: true,
+        ..Default::default()
+    };
+    let mut primitive =
+        gw_core::mesh::Primitive::new(mesh.positions, None, mesh.indices, material.into());
+    primitive.colors = Some(mesh.colors);
+    let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![primitive]));
+    let old = doc(&harness).layers[0].clone();
+    let hidden = gw_core::Layer {
+        visible: false,
+        ..old.clone()
+    };
+    harness.state_mut().execute(Box::new(gw_core::Batch {
+        name: "Mesh".into(),
+        commands: vec![
+            Box::new(gw_core::AddLayer::mesh(
+                "Mesh",
+                gw_core::Layer::mesh("Mesh", scene),
+            )),
+            Box::new(gw_core::SetLayer {
+                name: "Hide".into(),
+                index: 0,
+                old,
+                new: hidden,
+            }),
+        ],
+    }));
+    harness.state_mut().lighting.sun = true;
+    harness.step();
+    shoot(&mut harness, "mesh");
+}

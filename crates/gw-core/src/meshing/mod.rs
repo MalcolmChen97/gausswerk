@@ -1,0 +1,718 @@
+//! Turning splats into a mesh: a smooth, closed surface rather than every
+//! last detail.
+//!
+//! Splats from 3DGS training rarely lie neatly on surfaces: they overlap,
+//! stick out a little in front and behind, and floaters hang in the air. So
+//! instead of fitting a surface to the splats one by one, this works on a
+//! voxel grid (the *lattice*), where noise averages out:
+//!
+//! 1. **Opacity field.** Every splat adds its Gaussian to an opacity field
+//!    sampled on the lattice: at each sample, `1 − ∏(1 − αᵢ Gᵢ(x))`, the
+//!    share of light the splats there would block. Splats are widened by
+//!    half a cell so thin ones aren't missed between samples.
+//! 2. **Carving out empty space.** Samples more opaque than the level are
+//!    solid. Empty space is flood-filled from outside the lattice (objects)
+//!    or from a point such as the camera (rooms), through gaps wider than a
+//!    few cells. Everything the flood doesn't reach is inside, so it's
+//!    filled: a scan's thin shell of splats becomes one closed surface
+//!    instead of a front and a back sheet, and small holes close.
+//! 3. **Smoothing.** The field is blurred, which rounds off noise and lumps.
+//! 4. **Surface.** Surface Nets: one vertex per lattice cube the level
+//!    crosses, at the mean of the crossings on its edges, and a quad per
+//!    crossed edge. It makes evenly shaped faces, which suit smoothing.
+//! 5. **Clean-up.** Taubin smoothing (which, unlike plain averaging,
+//!    doesn't shrink the mesh) evens out the faces' stair steps.
+//! 6. **Color.** Each vertex gets the color the splats show there, seen from
+//!    outside ([`color`]).
+//! 7. **Simplifying.** Edges are collapsed where that changes the shape and
+//!    colors least ([`decimate`]), so flat areas get large triangles.
+//! 8. Pieces much smaller than the largest are floaters and go.
+//!
+//! **Tiles.** Fine lattices don't fit in memory whole, so steps 1–7 run tile
+//! by tile. Carving needs the whole lattice, so it's first done on a coarse
+//! copy; each tile then floods its own fine samples from the places the
+//! coarse pass found deep in empty space. Each tile also works on a margin
+//! around it, so smoothing sees the same surroundings as on its neighbours,
+//! and keeps only its core. Vertices are named by their lattice cube, which
+//! stitches the tiles: the vertices along a seam are made by both tiles,
+//! kept in place when simplifying, and merged.
+
+mod color;
+mod decimate;
+mod field;
+mod parallel;
+mod surface;
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use glam::{Mat3, Quat, Vec3};
+
+use self::decimate::Tolerance;
+use self::field::Grid;
+use crate::primitive::{sh_dc_to_rgb, sigmoid};
+use crate::progress::{Cancelled, Progress, Span};
+use crate::{Document, SplatState, apply_filter_3d};
+
+/// The coarse lattice for carving has at most this many samples.
+const COARSE_SAMPLES: usize = 16 << 20;
+
+/// Tiles (with their margins) are at most this many samples per side,
+/// about 32 M samples, some 300 MB while a tile is worked on.
+const TILE_SIDE: usize = 320;
+
+/// A color change from black to white counts as this many cells of
+/// distance when simplifying, times [`MeshSettings::color_detail`].
+const COLOR_CELLS: f32 = 4.0;
+
+/// How large the lattice's cells are. The mesh can't hold details smaller
+/// than a cell or two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cells {
+    /// This many along the longest side of what's meshed.
+    Count(usize),
+    /// This wide, in scene units: the same detail whatever is meshed, so
+    /// parts of a scene meshed one by one match.
+    Size(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshSettings {
+    pub cells: Cells,
+    /// Opacity (0..1) at which the surface lies. Lower makes the mesh fuller,
+    /// following fainter splats.
+    pub level: f32,
+    /// Gaps up to about twice this many cells wide count as closed when
+    /// carving out empty space.
+    pub close_gaps: usize,
+    /// Standard deviation of the blur, in cells: higher is smoother.
+    pub smoothing: f32,
+    /// Taubin smoothing steps on the mesh.
+    pub relax: usize,
+    /// Pieces with less than this fraction of the area of the largest one
+    /// are dropped.
+    pub min_piece: f32,
+    /// Splats less opaque than this are left out.
+    pub min_opacity: f32,
+    /// Move the surface into the middle of the splats' layer (see
+    /// `surface::fit_to_splats`) rather than leaving it around their
+    /// outermost ones.
+    pub fit: bool,
+    /// How far (RMS, in cells) simplifying may move the surface; 0 keeps
+    /// every triangle.
+    pub simplify: f32,
+    /// How much colors hold back simplifying: 0 ignores them, higher keeps
+    /// more vertices where colors change.
+    pub color_detail: f32,
+    /// Cells per tile side; 0 picks the largest that fits in memory.
+    pub tile: usize,
+}
+
+impl Default for MeshSettings {
+    fn default() -> Self {
+        Self {
+            cells: Cells::Count(256),
+            level: 0.5,
+            close_gaps: 1,
+            smoothing: 1.0,
+            relax: 8,
+            min_piece: 0.05,
+            min_opacity: 0.05,
+            fit: false,
+            simplify: 0.3,
+            color_detail: 3.0,
+            tile: 0,
+        }
+    }
+}
+
+/// Where empty space is, for carving it out of the field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EmptySpace {
+    /// Around the splats: what lies outside the lattice is empty. For objects.
+    Outside,
+    /// Around this world-space point, e.g. the camera inside a room.
+    Around(Vec3),
+    /// Don't carve: thin sheets of splats get a surface on both sides.
+    Off,
+}
+
+/// The mesh made from splats, in world space.
+pub struct SplatMesh {
+    pub positions: Vec<[f32; 3]>,
+    /// Linear RGBA vertex colors.
+    pub colors: Vec<[f32; 4]>,
+    /// Three per triangle, counter-clockwise seen from outside.
+    pub indices: Vec<u32>,
+    /// Lattice size in samples, and the cell size.
+    pub grid: [usize; 3],
+    pub cell: f32,
+    /// Number of tiles with something in them.
+    pub tiles: usize,
+    /// Triangles before simplifying.
+    pub triangles_before: usize,
+    /// Number of small pieces dropped.
+    pub pieces_removed: usize,
+    /// [`EmptySpace::Around`]'s point was outside the lattice, so empty
+    /// space was carved from outside instead.
+    pub point_outside: bool,
+}
+
+/// A splat as the mesher sees it, in world space.
+#[derive(Clone, Copy)]
+struct Blob {
+    center: Vec3,
+    /// Covariance: xx, xy, xz, yy, yz, zz.
+    cov: [f32; 6],
+    alpha: f32,
+    /// Display color (as `sh_dc_to_rgb` gives).
+    color: Vec3,
+}
+
+/// The splats to mesh, gathered from the document by [`MeshSource::gather`].
+/// Meshing doesn't need the document, so it can run on another thread.
+pub struct MeshSource {
+    blobs: Vec<Blob>,
+    /// Whether the splats are the selection (else everything visible).
+    pub from_selection: bool,
+}
+
+impl MeshSource {
+    /// The selected splats, or with no selection all visible ones, with
+    /// their layers' transforms and color adjustments applied. `None` if
+    /// there are none.
+    pub fn gather(doc: &Document) -> Option<Self> {
+        let selected = doc.selected_indices();
+        let from_selection = !selected.is_empty();
+        let indices = if from_selection {
+            selected
+        } else {
+            (0..doc.state.len() as u32)
+                .filter(|&i| {
+                    let i = i as usize;
+                    let state = doc.state[i];
+                    !state.is_deleted()
+                        && state.0 & SplatState::HIDDEN == 0
+                        && doc.layer(i).is_shown()
+                })
+                .collect()
+        };
+        if indices.is_empty() {
+            return None;
+        }
+        let layers: Vec<(glam::Mat4, Mat3, Mat3, f32)> = doc
+            .layers
+            .iter()
+            .map(|l| {
+                let m = l.transform.matrix();
+                (m, Mat3::from_mat4(m), l.adjust.matrix(), l.adjust.opacity)
+            })
+            .collect();
+        let splats = &doc.splats;
+        let blobs = indices
+            .into_iter()
+            .map(|i| {
+                let i = i as usize;
+                let (model, linear, color, opacity) = &layers[doc.layer_of[i] as usize];
+                let [w, x, y, z] = splats.rotations[i];
+                let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
+                // The Mip-Splatting 3D filter widens and dims splats, as
+                // the renderer does.
+                let filter = splats.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+                let (scale, dim) = apply_filter_3d(splats.scales[i], filter);
+                let a = *linear * r * Mat3::from_diagonal(scale);
+                let s = a * a.transpose();
+                Blob {
+                    center: model.transform_point3(splats.positions[i].into()),
+                    cov: [
+                        s.x_axis.x, s.y_axis.x, s.z_axis.x, s.y_axis.y, s.z_axis.y, s.z_axis.z,
+                    ],
+                    alpha: sigmoid(splats.opacities[i]) * dim * opacity,
+                    color: *color * sh_dc_to_rgb(splats.sh_dc[i]),
+                }
+            })
+            .collect();
+        Some(Self {
+            blobs,
+            from_selection,
+        })
+    }
+
+    /// Number of splats gathered.
+    pub fn len(&self) -> usize {
+        self.blobs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blobs.is_empty()
+    }
+
+    /// Makes the mesh (see the module docs), reporting to `progress` and
+    /// stopping early if it's cancelled. `Ok(None)` if no surface was found.
+    pub fn mesh(
+        &self,
+        settings: &MeshSettings,
+        empty: EmptySpace,
+        progress: &Progress,
+    ) -> Result<Option<SplatMesh>, Cancelled> {
+        let min_opacity = settings.min_opacity.max(2.0 / 255.0);
+        let ids: Vec<u32> = (0..self.blobs.len() as u32)
+            .filter(|&i| {
+                let b = &self.blobs[i as usize];
+                b.alpha >= min_opacity && b.center.is_finite()
+            })
+            .collect();
+        let Some(lattice) = Grid::lattice(&self.blobs, &ids, settings.cells) else {
+            return Ok(None);
+        };
+        let level = settings.level.clamp(0.01, 0.99);
+        progress.set(0.02)?;
+
+        // Empty space on a coarse lattice.
+        let mut point_outside = false;
+        let carving = match empty {
+            EmptySpace::Off => None,
+            EmptySpace::Outside | EmptySpace::Around(_) => {
+                let mut factor = 2;
+                while lattice.coarse(factor).len() > COARSE_SAMPLES {
+                    factor += 1;
+                }
+                let coarse = lattice.coarse(factor);
+                let field = field::density(&coarse, &self.blobs, &ids, progress.span(0.02, 0.08))?;
+                let seed = match empty {
+                    EmptySpace::Around(p) => Some(p),
+                    _ => None,
+                };
+                let gaps = settings.close_gaps.div_ceil(factor);
+                let (deep, outside) = field::empty_space(&field, &coarse, level, gaps, seed);
+                point_outside = outside;
+                Some(Carving {
+                    deep,
+                    coarse,
+                    factor,
+                })
+            }
+        };
+        progress.set(0.1)?;
+
+        // Tiles: cores of `tile` edge starts per axis, with margins.
+        let margin = 2 * settings.relax
+            + 2
+            + if settings.fit {
+                surface::FIT_REACH as usize + 2
+            } else {
+                0
+            };
+        let border = field::blur_radius(settings.smoothing) + settings.close_gaps + 2;
+        let extra = margin + border + 1;
+        let tile = if settings.tile > 0 {
+            settings.tile
+        } else {
+            TILE_SIDE.saturating_sub(2 * extra).max(32)
+        };
+        let plan = TilePlan::new(&lattice, tile, extra);
+        let lists = plan.assign(&self.blobs, &ids, &lattice);
+        let busy: Vec<usize> = (0..lists.len()).filter(|&t| !lists[t].is_empty()).collect();
+
+        // Tiles one after another; each tile's colors and simplifying (much
+        // of it on one thread) run on a worker while the next tile's field
+        // is made. At most `IN_FLIGHT` tiles wait for that, which bounds the
+        // memory they hold.
+        const IN_FLIGHT: usize = 2;
+        let tiles_span = progress.span(0.1, 0.9);
+        let jobs: Vec<(TileJob, Span)> = busy
+            .iter()
+            .enumerate()
+            .map(|(k, &t)| {
+                let n = busy.len() as f32;
+                let job = TileJob {
+                    blobs: &self.blobs,
+                    ids: &lists[t],
+                    lattice: &lattice,
+                    core: plan.core(t),
+                    margin,
+                    border,
+                    carving: carving.as_ref(),
+                    settings,
+                    level,
+                };
+                (job, tiles_span.span(k as f32 / n, (k + 1) as f32 / n))
+            })
+            .collect();
+        let mut stitched = Stitched::default();
+        if parallel::thread_count() == 1 {
+            for (job, span) in &jobs {
+                if let Some(surface) = job.surface(*span)? {
+                    stitched.add(job.finish(surface, *span)?);
+                }
+            }
+        } else {
+            // A scoped thread can borrow the jobs: the scope waits for it.
+            std::thread::scope(|scope| -> Result<(), Cancelled> {
+                let mut waiting = std::collections::VecDeque::new();
+                for (job, span) in &jobs {
+                    let Some(surface) = job.surface(*span)? else {
+                        continue;
+                    };
+                    waiting.push_back(scope.spawn(move || job.finish(surface, *span)));
+                    while waiting.len() > IN_FLIGHT {
+                        let handle = waiting.pop_front().expect("not empty");
+                        stitched.add(handle.join().expect("meshing thread panicked")?);
+                    }
+                }
+                for handle in waiting {
+                    stitched.add(handle.join().expect("meshing thread panicked")?);
+                }
+                Ok(())
+            })?;
+        }
+        let Stitched {
+            mut positions,
+            mut colors,
+            mut indices,
+            triangles_before,
+            ..
+        } = stitched;
+
+        // Floaters.
+        let (new_index, pieces_removed) =
+            surface::small_pieces(&positions, &mut indices, settings.min_piece);
+        positions = surface::remap(&positions, &new_index);
+        colors = surface::remap(&colors, &new_index);
+        if indices.is_empty() {
+            return Ok(None);
+        }
+        // Simplify along the seams, which the tiles left alone.
+        if busy.len() > 1 && settings.simplify > 0.0 {
+            let locked = surface::boundary_vertices(positions.len(), &indices);
+            decimate::decimate(
+                &mut positions,
+                &mut colors,
+                &mut indices,
+                &locked,
+                tolerance(settings, lattice.cell),
+                progress.span(0.9, 1.0),
+            )?;
+        }
+
+        Ok(Some(SplatMesh {
+            positions: positions.into_iter().map(Into::into).collect(),
+            colors: colors
+                .into_iter()
+                .map(|c| {
+                    let c = c.map(srgb_to_linear);
+                    [c.x, c.y, c.z, 1.0]
+                })
+                .collect(),
+            indices,
+            grid: lattice.global,
+            cell: lattice.cell,
+            tiles: busy.len(),
+            triangles_before,
+            pieces_removed,
+            point_outside,
+        }))
+    }
+}
+
+fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {
+    Tolerance {
+        distance: settings.simplify * cell,
+        color: settings.color_detail * COLOR_CELLS * cell,
+        cell,
+    }
+}
+
+/// The coarse pass's result: where empty space surely is.
+struct Carving {
+    /// Per coarse sample: deep in empty space.
+    deep: Vec<bool>,
+    coarse: Grid,
+    /// Coarse cells are this many lattice cells.
+    factor: usize,
+}
+
+impl Carving {
+    /// Whether lattice sample `g` is deep in empty space.
+    fn is_deep(&self, g: [usize; 3]) -> bool {
+        let c: [usize; 3] = std::array::from_fn(|a| {
+            ((g[a] + self.factor / 2) / self.factor).min(self.coarse.n[a] - 1)
+        });
+        self.deep[self.coarse.index(c[0], c[1], c[2])]
+    }
+}
+
+/// How the lattice splits into tiles. A tile's *core* is the edges (named by
+/// their first sample) it makes faces for; edges start from sample 1 to
+/// `global − 2`, so each axis has `global − 2` of them, cut into runs of
+/// `tile`. Around the core, `extra` samples on each side hold the margin and
+/// what the field there needs.
+struct TilePlan {
+    tile: usize,
+    extra: usize,
+    counts: [usize; 3],
+    global: [usize; 3],
+}
+
+impl TilePlan {
+    fn new(lattice: &Grid, tile: usize, extra: usize) -> Self {
+        let counts = lattice.global.map(|g| (g - 2).div_ceil(tile));
+        Self {
+            tile,
+            extra,
+            counts,
+            global: lattice.global,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.counts.iter().product()
+    }
+
+    fn coords(&self, t: usize) -> [usize; 3] {
+        let [nx, ny, _] = self.counts;
+        [t % nx, t / nx % ny, t / (nx * ny)]
+    }
+
+    /// The core of tile `t`: edge starts per axis.
+    fn core(&self, t: usize) -> [Range<usize>; 3] {
+        let c = self.coords(t);
+        std::array::from_fn(|a| {
+            let start = 1 + c[a] * self.tile;
+            start..(start + self.tile).min(self.global[a] - 1)
+        })
+    }
+
+    /// The blobs `ids` reaching into each tile (with its extra samples).
+    fn assign(&self, blobs: &[Blob], ids: &[u32], lattice: &Grid) -> Vec<Vec<u32>> {
+        let mut lists = vec![Vec::new(); self.len()];
+        let extra = self.extra as f32;
+        for &i in ids {
+            let b = &blobs[i as usize];
+            let half = b.reach(lattice.cell);
+            // The range of tiles along each axis whose samples the blob's
+            // box overlaps.
+            let range: [Range<usize>; 3] = std::array::from_fn(|a| {
+                let to_sample = |v: f32| (v - lattice.origin[a]) / lattice.cell;
+                let (lo, hi) = (
+                    to_sample(b.center[a] - half[a]),
+                    to_sample(b.center[a] + half[a]),
+                );
+                let first = ((lo - 1.0 - extra) / self.tile as f32).floor().max(0.0) as usize;
+                let last = ((hi - 1.0 + extra) / self.tile as f32).floor().max(0.0) as usize;
+                first.min(self.counts[a])..(last + 1).min(self.counts[a])
+            });
+            for z in range[2].clone() {
+                for y in range[1].clone() {
+                    for x in range[0].clone() {
+                        lists[(z * self.counts[1] + y) * self.counts[0] + x].push(i);
+                    }
+                }
+            }
+        }
+        lists
+    }
+}
+
+/// Meshing one tile.
+struct TileJob<'a> {
+    blobs: &'a [Blob],
+    /// The blobs reaching into the tile.
+    ids: &'a [u32],
+    lattice: &'a Grid,
+    core: [Range<usize>; 3],
+    margin: usize,
+    border: usize,
+    carving: Option<&'a Carving>,
+    settings: &'a MeshSettings,
+    level: f32,
+}
+
+/// A tile's finished part of the mesh.
+struct Piece {
+    positions: Vec<Vec3>,
+    colors: Vec<Vec3>,
+    indices: Vec<u32>,
+    /// Per vertex: its lattice cube if it's on a seam (or an open edge),
+    /// to merge it with the same vertex of neighbouring tiles.
+    seams: Vec<Option<u64>>,
+    triangles_before: usize,
+}
+
+/// A tile's surface, smoothed and cut to its core, before colors and
+/// simplifying.
+struct TileSurface {
+    grid: Grid,
+    positions: Vec<Vec3>,
+    indices: Vec<u32>,
+    /// Each vertex's lattice cube.
+    cubes: Vec<u64>,
+}
+
+impl TileJob<'_> {
+    /// The field, the surface and its smoothing: the first 65 % of `progress`.
+    fn surface(&self, progress: Span) -> Result<Option<TileSurface>, Cancelled> {
+        let global = self.lattice.global;
+        let settings = self.settings;
+        // Edges that get faces: the core and the margin around it.
+        let own: [Range<usize>; 3] = std::array::from_fn(|a| {
+            let c = &self.core[a];
+            c.start.saturating_sub(self.margin).max(1)..(c.end + self.margin).min(global[a] - 1)
+        });
+        // Samples: those around the edges, and what the blur and the gap
+        // closing read around those.
+        let lo = own.clone().map(|r| r.start.saturating_sub(1 + self.border));
+        let hi: [usize; 3] = std::array::from_fn(|a| own[a].end + 1 + self.border);
+        let grid = self.lattice.tile(lo, hi);
+
+        let mut field = field::density(&grid, self.blobs, self.ids, progress.span(0.0, 0.45))?;
+        if let Some(carving) = self.carving {
+            field::fill_inside(&mut field, &grid, self.level, settings.close_gaps, |p| {
+                carving.is_deep(grid.global_of(p))
+            });
+        }
+        progress.set(0.5)?;
+        field::blur(
+            &mut field,
+            &grid,
+            settings.smoothing,
+            progress.span(0.5, 0.6),
+        )?;
+        let net = surface::surface_nets(&field, &grid, self.level, &own, &self.core);
+        drop(field);
+        if net.indices.is_empty() {
+            return Ok(None);
+        }
+
+        // Smooth with the margin, then keep the core.
+        let surface::Net {
+            positions,
+            cubes,
+            mut indices,
+            core,
+        } = net;
+        let new_index = surface::compact(&mut indices, positions.len(), |_| true);
+        let mut positions = surface::remap(&positions, &new_index);
+        let cubes = surface::remap(&cubes, &new_index);
+        let pinned = surface::boundary_vertices(positions.len(), &indices);
+        surface::relax(&mut positions, &indices, settings.relax, &pinned);
+        if settings.fit {
+            let normals = surface::vertex_normals(&positions, &indices);
+            positions = surface::fit_to_splats(
+                &positions,
+                &normals,
+                self.blobs,
+                self.ids,
+                &grid,
+                progress.span(0.6, 0.65),
+            )?;
+            surface::relax(&mut positions, &indices, settings.relax, &pinned);
+        }
+        let new_index = surface::compact(&mut indices, positions.len(), |k| core[k]);
+        let positions = surface::remap(&positions, &new_index);
+        let cubes = surface::remap(&cubes, &new_index);
+        if indices.is_empty() {
+            return Ok(None);
+        }
+        progress.set(0.65)?;
+        Ok(Some(TileSurface {
+            grid,
+            positions,
+            indices,
+            cubes,
+        }))
+    }
+
+    /// Colors and simplifying: the last 35 % of `progress`.
+    fn finish(&self, surface: TileSurface, progress: Span) -> Result<Piece, Cancelled> {
+        let TileSurface {
+            grid,
+            mut positions,
+            mut indices,
+            cubes,
+        } = surface;
+        let normals = surface::vertex_normals(&positions, &indices);
+        let mut colors = color::vertex_colors(
+            &positions,
+            &normals,
+            &indices,
+            self.blobs,
+            self.ids,
+            &grid,
+            progress.span(0.65, 0.8),
+        )?;
+        let triangles_before = indices.len() / 3;
+
+        // Seams (and open edges) stay put when simplifying, so they still
+        // match the neighbouring tiles' and can be merged.
+        let seam = surface::boundary_vertices(positions.len(), &indices);
+        let new_index = decimate::decimate(
+            &mut positions,
+            &mut colors,
+            &mut indices,
+            &seam,
+            tolerance(self.settings, grid.cell),
+            progress.span(0.8, 1.0),
+        )?;
+        let mut seams = vec![None; positions.len()];
+        for (old, &new) in new_index.iter().enumerate() {
+            if new != u32::MAX && seam[old] {
+                seams[new as usize] = Some(cubes[old]);
+            }
+        }
+        Ok(Piece {
+            positions,
+            colors,
+            indices,
+            seams,
+            triangles_before,
+        })
+    }
+}
+
+/// The tiles' pieces joined into one mesh.
+#[derive(Default)]
+struct Stitched {
+    positions: Vec<Vec3>,
+    colors: Vec<Vec3>,
+    indices: Vec<u32>,
+    /// The vertex made for each seam cube so far.
+    seams: HashMap<u64, u32>,
+    triangles_before: usize,
+}
+
+impl Stitched {
+    fn add(&mut self, piece: Piece) {
+        let mut index = Vec::with_capacity(piece.positions.len());
+        for i in 0..piece.positions.len() {
+            if let Some(cube) = piece.seams[i]
+                && let Some(&existing) = self.seams.get(&cube)
+            {
+                index.push(existing);
+                continue;
+            }
+            let new = self.positions.len() as u32;
+            self.positions.push(piece.positions[i]);
+            self.colors.push(piece.colors[i]);
+            if let Some(cube) = piece.seams[i] {
+                self.seams.insert(cube, new);
+            }
+            index.push(new);
+        }
+        self.indices
+            .extend(piece.indices.iter().map(|&i| index[i as usize]));
+        self.triangles_before += piece.triangles_before;
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[cfg(test)]
+mod tests;

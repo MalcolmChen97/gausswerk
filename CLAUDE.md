@@ -82,7 +82,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 ## Status / next milestone
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
-file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). The pipeline:
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB / PLY (`gw_io::mesh::write_mesh` of a `gw_core::mesh::FlatMesh` from `layer::flatten_meshes`: one primitive, vertex colors, no textures; GLB turned to Y-up). The pipeline:
 `gw_io::read_file` → `SplatCloud` or `MeshScene` → `Document` → `gw_render::SplatRenderer` /
 `SceneRenderer` → an egui-wgpu paint callback (`viewport.rs`: scene passes, then splats).
 
@@ -97,7 +97,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   `comment TextureFile`). Referenced files come through a `Resolver` callback: natively next
   to the file, on the web from the files picked/dropped together. OBJ/PLY materials are
   double-sided. Environment maps: `read_environment` (hdr/exr linear, png/jpg linearized).
-  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension.
+  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension; `examples/splat_to_mesh.rs` meshes a splat file.
 - Meshes (`gw_core::mesh`): `MeshScene` = flat node list (parents first; `local` Mat4,
   visibility, tint/opacity) holding `Arc<Mesh>` → `Primitive`s (positions, normals computed
   if missing, 2 UV sets, linear vertex colors, tangents) → `Arc<Material>` (glTF
@@ -107,7 +107,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   mesh-only documents, `AddLayer::mesh`); imported meshes get a layer rotation that stands
   their Y-up upright in the scene's up axis. `MergeLayer` refuses mixed kinds; mesh merges
   append the nodes with the transform/colour difference in the moved roots (no vertex baking).
-  Transform tools with no selection move mesh layers like splat layers. Mesh layers aren't saved.
+  Transform tools with no selection move mesh layers like splat layers. Mesh layers aren't kept in splat saves.
 - Scene rendering (`gw_render::scene::SceneRenderer`): offscreen Rgba16Float 4× MSAA,
   reversed depth; background (environment or transparent for the solid colour), opaque
   meshes, then blended ones far to near (pipelines per blend/double-sided/mirrored, made
@@ -145,6 +145,43 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
   through `display_color` before the fit; batches of 64k samples. Quality vs the mesh render
   (`scene::tests::baked_*`): ~42 dB diffuse; with a sun highlight 29/35/38/40 dB at roughness
   0.5/0.6/0.7/0.8, hence `min_roughness` 0.5 by default.
+- Splats to mesh (Splats to Mesh panel, `gw_tools::MeshPanel`; `gw_core::meshing/`: `field`,
+  `surface`, `color`, `decimate`, `parallel`): the selection or all visible splats (hidden ones
+  never count, so hiding/selecting shrinks the bounds) → a lattice (`Cells::Count(n)` along the
+  longest side, or `Cells::Size(s)` in scene units so parts meshed one by one match; the panel's
+  "Last" button copies the last run's cell; clamped to 8..=16384 cells; bounds = 0.5–99.5 % box grown over dense
+  coarse cells attached to it, `bulk_bounds`, so a selected house keeps its chimney), worked
+  through in tiles (`TilePlan`, ≤ 320 samples per side with margins; `MeshSettings::tile` forces
+  a size). Per tile: opacity field `1 − ∏(1 − αG)` (splats widened ½ cell, rows solved
+  analytically, z-slabs on scoped threads; 1 thread on wasm) → fill inside: samples ≥ level are
+  solid; a flood fill (through gaps > `close_gaps`, then grown back) seeded where a *coarse*
+  whole-lattice pass (`empty_space`, factor ≥ 2, ≤ 16M samples, from the padding = Object or the
+  camera eye = Room) found samples deep in empty space; unreached → 1 (Open skips carving) →
+  blur → Surface Nets over the core + a margin (2 × relax + 2 cells, faces touching the padding
+  dropped) → Taubin (boundary pinned) → optional fit (`fit_to_splats`, off by default: mean shift
+  into the middle of the splat layer; users found it shrank things) → crop to the core → colors
+  → simplify with seams locked. Vertices carry their lattice cube id (`cube_id`); seam vertices
+  are the cropped mesh's boundary and are merged by id (`Stitched`), so tiles join watertight
+  (`tiles_stitch_into_one_closed_surface`: identical to untiled). Each tile's colors + simplify
+  run on a scoped worker while the next tile's field is made (≤ 2 in flight). Then: drop pieces
+  under `min_piece` × the largest *area* → one more simplify pass for the seams.
+  Splats get the Mip-Splatting 3D filter as rendered (`apply_filter_3d`, shared with
+  gw-render: widened *and dimmed*). Colors (`color.rs`): per vertex, splats within 3 cells along
+  the normal, each as its Gaussian projected onto the plane through the vertex, widened by a
+  0.3-cell "pixel" and dimmed to keep its total (like the Mip 2D filter; without that, tiny
+  dark mortar splats and bright grass blades filled whole cells: `tiny_splats_count_by_their_size`),
+  composited front to back like the renderer, so splats under the surface hardly count
+  (`hidden_splats_dont_color...`). The house PLY has no `filter_3D`: its "mip" is the 2D view filter.
+  Simplify (`decimate.rs`): 6D quadric edge collapse (Garland–Heckbert 1998: xyz + color ×
+  `color_detail` (default 3; at 1 the house's tile/brick texture merged away) × 4 cells), subset placement (either end or midpoint), link condition, flip
+  check, locked vertices; error = RMS distance over the merged planes' area capped at 4 × 4
+  cells (uncapped, big flat faces hid bevelled edges). `simplify` 0.3 cells: cube 52k → 494
+  triangles at 0.1 % volume change. House (18M splats, 1024 → 1072 × 848 × 320, 20 tiles):
+  6.4M → 2.9M triangles in ~38 s; statue (600k, 256) < 1 s. `real_splats_to_mesh` (ignored,
+  `GAUSSWERK_TEST_SPLATS`, optional `_RES`, `_MODE`, `_FIT`, `_SIMPLIFY`, `_ZOOM`, `_PITCH`) shoots
+  splats vs mesh; `gw-io` example `splat_to_mesh` (cells: a count or a size; env `SIMPLIFY`). Why the fit exists: one opaque splat
+  makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
+  surface opacity and resolution is the users' preferred fix.
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -234,7 +271,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat). 
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform, Layers, Outliner, Primitives, Fill Holes and Mesh to Splats.
+  Transform, Layers, Outliner, Primitives, Fill Holes, Mesh to Splats and Splats to Mesh.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
@@ -295,4 +332,4 @@ casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU
 batch in flight if the frame-paced bake is slow; spacing from the scene's splat size; two-sided
 shading for double-sided thin geometry (now mirrored); scene splats in the sun's shadow map;
-environment captured from the splat scene.
+environment captured from the splat scene. Splats to mesh: textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
