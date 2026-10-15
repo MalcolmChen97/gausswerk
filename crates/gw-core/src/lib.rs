@@ -16,6 +16,7 @@ pub mod lattice;
 pub mod layer;
 pub mod mesh;
 pub mod meshing;
+pub mod paint;
 pub mod primitive;
 pub mod progress;
 pub mod selection;

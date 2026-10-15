@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
+use gw_core::paint::PaintPreview;
 use gw_core::{DepthLimit, SelectionMode, SplatCloud, SplatState, apply_filter_3d};
 
 use crate::pick::{PickBuffers, PickPipeline};
@@ -48,6 +49,11 @@ pub struct FrameParams {
     /// Show this view-depth range (near, far) of a Range selection: splats
     /// in front of it are drawn cool gray, those beyond it warm gray.
     pub depth_range: Option<[f32; 2]>,
+    /// While a paint stroke is in progress, draw the splats it hit so far
+    /// painted (the hit set of [`FrameParams::selection`]).
+    pub paint_preview: Option<PaintPreview>,
+    /// Draw selected splats highlighted.
+    pub tint_selected: bool,
     /// Hide splats behind meshes, using the depth given to
     /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
     pub mesh_occlusion: bool,
@@ -67,6 +73,8 @@ struct Uniforms {
     selection: [u32; 4],
     // Depth range to show: near, far, 1 = on, unused.
     range: [f32; 4],
+    // Paint preview: color, strength.
+    paint: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -734,12 +742,18 @@ impl SplatRenderer {
             selection: [
                 frame.selection_preview.map_or(0, |m| m as u32 + 1),
                 frame.tint_locked as u32,
-                0,
-                0,
+                // 0 = no paint preview, else 1 + the mode.
+                frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
+                (!frame.tint_selected) as u32
+                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1,
             ],
             range: frame
                 .depth_range
                 .map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
+            paint: frame.paint_preview.map_or([0.0; 4], |p| {
+                let c = p.paint.color;
+                [c.x, c.y, c.z, p.paint.strength]
+            }),
             place,
             lattice,
         };
@@ -1133,6 +1147,8 @@ mod tests {
             selection_lattice: None,
             pick: None,
             depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
             mesh_occlusion: false,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
@@ -1192,6 +1208,8 @@ mod tests {
                 selection_lattice: None,
                 pick: Some(pixel),
                 depth_range: None,
+                paint_preview: None,
+                tint_selected: true,
                 mesh_occlusion: false,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
@@ -1589,6 +1607,8 @@ mod tests {
             selection_lattice,
             pick: None,
             depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
             mesh_occlusion: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -1806,6 +1826,8 @@ mod tests {
             selection_lattice: None,
             pick: None,
             depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
             mesh_occlusion: false,
             mip_filter: false,
         };

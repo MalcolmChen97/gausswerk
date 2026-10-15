@@ -2341,3 +2341,107 @@ fn real_splats_to_mesh() {
     harness.step();
     shoot(&mut harness, "mesh");
 }
+
+/// Display color (view-independent) of the grid splat nearest (x, y).
+fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3 {
+    let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
+    let i = index(y) * 100 + index(x);
+    gw_core::primitive::sh_dc_to_rgb(doc(harness).splats.sh_dc[i])
+}
+
+/// Viewport pixels clearly greener than they are red.
+fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let image = harness.render().expect("render");
+    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    image
+        .enumerate_pixels()
+        .filter(|&(x, y, p)| {
+            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
+                && i32::from(p.0[1]) > i32::from(p.0[0]) + 15
+        })
+        .count()
+}
+
+#[test]
+fn paint_brush_recolors_previews_and_picks_up_colors() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let gray = glam::Vec3::splat(0.5);
+    let paint = gw_core::paint::Paint::default();
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    assert_eq!(green_pixels(&mut harness), 0);
+
+    // While the stroke is drawn, the hit splats are shown painted.
+    let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+    press_and_move(&mut harness, a, b);
+    assert!(green_pixels(&mut harness) > 100);
+    assert_eq!(grid_color(&harness, 0.0, 0.0), gray, "not painted yet");
+    release(&mut harness, b);
+    settle(&mut harness);
+    shot(&mut harness, "paint_1_stroke");
+
+    // On the stroke: at full brush weight; far off it: untouched.
+    let expected = gray.lerp(paint.color, paint.strength);
+    let center = grid_color(&harness, 0.0, 0.0);
+    assert!(center.abs_diff_eq(expected, 1e-3), "{center}");
+    assert_eq!(grid_color(&harness, 0.0, 0.8), gray);
+    assert_eq!(grid_color(&harness, 0.9, 0.0), gray);
+    // The soft edge: some splats painted part way.
+    let column: Vec<f32> = (0..20)
+        .map(|k| grid_color(&harness, 0.0, k as f32 * 0.01).x)
+        .collect();
+    assert!(
+        column.iter().any(|&r| r > expected.x + 0.01 && r < 0.49),
+        "{column:?}"
+    );
+    assert!(green_pixels(&mut harness) > 100);
+
+    // With a selection, only selected splats get paint. (The box takes the
+    // half with x > 0: the camera looks at the grid from behind.)
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    assert!(selected(&harness) > 1000);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    let painted = grid_color(&harness, 0.3, 0.0);
+    let unselected = grid_color(&harness, -0.3, 0.0);
+    drag(&mut harness, a, b);
+    assert!(
+        grid_color(&harness, 0.3, 0.0).abs_diff_eq(painted.lerp(paint.color, paint.strength), 1e-3)
+    );
+    assert_eq!(grid_color(&harness, -0.3, 0.0), unselected);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
+
+    // Ctrl + click picks up the gray far from the stroke; painting with it
+    // takes the stroke back toward gray.
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    let far = screen_pos(&harness, glam::Vec3::new(0.0, 0.8, 0.0));
+    drag(&mut harness, far, far);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert_eq!(
+        grid_color(&harness, 0.0, 0.8),
+        gray,
+        "picking up paints nothing"
+    );
+    drag(&mut harness, a, b);
+    let center = grid_color(&harness, 0.0, 0.0);
+    let regrayed = expected.lerp(gray, paint.strength);
+    assert!(center.abs_diff_eq(regrayed, 1e-3), "{center}");
+
+    // Undo takes both strokes back exactly.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert!(doc(&harness).splats.sh_dc.iter().all(|&dc| dc == [0.0; 3]));
+}

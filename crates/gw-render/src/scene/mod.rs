@@ -1363,6 +1363,8 @@ mod tests {
             selection_lattice: None,
             pick: None,
             depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
             mesh_occlusion: frame.is_active(),
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {

@@ -166,6 +166,10 @@ pub fn navigate(
 pub struct FrameExtras {
     pub selection: Option<SelectionRequest>,
     pub selection_preview: Option<SelectionMode>,
+    /// See [`FrameParams::paint_preview`].
+    pub paint_preview: Option<gw_core::paint::PaintPreview>,
+    /// Don't highlight selected splats (see [`FrameParams::tint_selected`]).
+    pub hide_selection: bool,
     pub layers: Vec<LayerParams>,
     pub selection_transform: Option<glam::Mat4>,
     pub selection_lattice: Option<gw_core::lattice::Lattice>,
@@ -205,6 +209,8 @@ pub fn viewport_shape(
         mip_filter: settings.mip_filter,
         selection: extras.selection,
         selection_preview: extras.selection_preview,
+        paint_preview: extras.paint_preview,
+        tint_selected: !extras.hide_selection,
         tint_locked: settings.tint_locked,
         layers: extras.layers,
         selection_transform: extras.selection_transform,

@@ -3,6 +3,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 use gw_core::lattice::Lattice;
+use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
 
@@ -34,6 +35,24 @@ pub trait Tool {
     /// Whether the shared selection options (mode, "whole Gaussian") apply.
     fn uses_selection_settings(&self) -> bool {
         false
+    }
+
+    /// Whether the shared depth limit applies (it does for selection tools).
+    fn uses_depth_limit(&self) -> bool {
+        self.uses_selection_settings()
+    }
+
+    /// Whether selected splats are drawn highlighted while the tool is active.
+    /// A tool that shows colors (like painting) can turn that off.
+    fn shows_selection(&self) -> bool {
+        true
+    }
+
+    /// The hits of a finished stroke this tool made with
+    /// [`StrokeUse::Tool`]: bit `i % 32` of word `i / 32` is set if splat
+    /// `i` was hit. Returns the edit to make, if any.
+    fn receive_hits(&mut self, _hits: &[u32], _doc: &Document) -> Option<Box<dyn Command>> {
+        None
     }
 
     /// Whether the shared Global / Local orientation setting applies.
@@ -120,7 +139,8 @@ impl SelectionSettings {
 
 /// One step of a GPU selection, evaluated by the renderer. A stroke is a
 /// sequence of steps; the first has `begin`, the last has `finish`, and the
-/// app turns the accumulated hits into one undoable command.
+/// app turns the accumulated hits into one undoable command (or hands them
+/// to the tool, see [`StrokeUse`]).
 #[derive(Clone, Debug)]
 pub struct SelectionStep {
     pub shape: SelectionShape,
@@ -130,6 +150,19 @@ pub struct SelectionStep {
     /// Discard earlier hits of this stroke first.
     pub begin: bool,
     pub finish: bool,
+    /// What the hits are for.
+    pub purpose: StrokeUse,
+}
+
+/// What a stroke's hits are for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum StrokeUse {
+    /// Combined with the selection in the step's `mode`.
+    #[default]
+    Select,
+    /// Handed to the tool that made the stroke ([`Tool::receive_hits`]).
+    /// Meanwhile the hit splats are drawn painted with `preview`, if given.
+    Tool { preview: Option<PaintPreview> },
 }
 
 /// Options shared by transform tools and panels.

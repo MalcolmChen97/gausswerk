@@ -19,9 +19,14 @@ struct Uniforms {
     // x: selection preview mode: 0 = none, else 1 + SelectionMode (Set, Add,
     //    Subtract, Intersect), combining `hits` with the current selection.
     // y: 1 = tint locked splats.
+    // z: paint preview mode: 0 = none, else 1 + PaintMode (Paint, Tint),
+    //    applied to the splats in `hits`.
+    // w: bit 0 = don't highlight selected splats; bit 1 = paint only selected ones.
     selection: vec4<u32>,
     // Depth range to show: x = near, y = far, z = 1 if on.
     range: vec4<f32>,
+    // Paint preview: rgb = color, a = strength.
+    paint: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
@@ -80,15 +85,52 @@ fn shows_selected(i: u32, flags: u32) -> bool {
     let selected = (flags & SELECTED) != 0u;
     let mode = u.selection.x;
     if mode == 0u || (flags & (HIDDEN | LOCKED)) != 0u {
-        return selected;
+        return selected && (u.selection.w & 1u) == 0u;
     }
-    let hit = (hits[i / 32u] & (1u << (i % 32u))) != 0u;
+    let hit = is_hit(i);
     switch mode {
         case 1u: { return hit; }
         case 2u: { return selected || hit; }
         case 3u: { return selected && !hit; }
         default: { return selected && hit; }
     }
+}
+
+fn is_hit(i: u32) -> bool {
+    return (hits[i / 32u] & (1u << (i % 32u))) != 0u;
+}
+
+const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
+
+// `color`'s hue and saturation at `base`'s luma (gw_core::paint::tint).
+fn tint(base: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
+    let luma = clamp(dot(base, LUMA), 0.0, 1.0);
+    let color_luma = dot(color, LUMA);
+    if color_luma < 1e-4 {
+        return vec3<f32>(luma);
+    }
+    let t = color * (luma / color_luma);
+    let m = max(t.x, max(t.y, t.z));
+    if m <= 1.0 {
+        return t;
+    }
+    return luma + (t - luma) * ((1.0 - luma) / max(m - luma, 1e-6));
+}
+
+// Splat `i`'s display color as the paint stroke in progress would leave it.
+fn painted(i: u32, flags: u32, rgb: vec3<f32>) -> vec3<f32> {
+    let mode = u.selection.z;
+    if mode == 0u || (flags & (HIDDEN | LOCKED)) != 0u || !is_hit(i) {
+        return rgb;
+    }
+    if (u.selection.w & 2u) != 0u && (flags & SELECTED) == 0u {
+        return rgb;
+    }
+    var goal = u.paint.rgb;
+    if mode == 2u {
+        goal = tint(rgb, goal);
+    }
+    return mix(rgb, goal, u.paint.a);
 }
 
 fn sh_half(base: u32, h: u32) -> f32 {
@@ -181,6 +223,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    rgb = painted(idx, flags, rgb);
     if u.range.z != 0.0 && (out.depth < u.range.x || out.depth > u.range.y) {
         // Outside the Range selection: flat gray, cool in front of it and
         // warm beyond it. Before the selection tint, which stays visible.

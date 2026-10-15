@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
-use gw_plugin_api::{SelectionStep, Tool, ToolContext};
+use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext};
 
 const OUTLINE: Color32 = Color32::from_rgb(255, 200, 30);
 
@@ -71,6 +71,7 @@ impl StrokeSettings {
             depth: self.depth,
             begin,
             finish,
+            purpose: StrokeUse::Select,
         }
     }
 }

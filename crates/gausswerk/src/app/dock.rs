@@ -284,6 +284,8 @@ impl GausswerkApp {
                     "Select every splat the shape touches, not only those whose center \
                          is inside.",
                 );
+            }
+            if self.registry.tools_mut()[i].uses_depth_limit() {
                 depth_limit_ui(ui, &mut self.selection_settings.depth, self.camera.distance);
                 ui.separator();
             }

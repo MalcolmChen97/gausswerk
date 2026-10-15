@@ -8,13 +8,14 @@ use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::environment::HdrImage;
+use gw_core::paint::PaintPreview;
 use gw_core::{
     ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
     SelectionMode, SelectionStats, SplatCloud, StateCounts, transform::rotation_part,
     transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, SelectionSettings, ToolAction, TransformSettings, TransformTarget,
+    JobOutcome, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
 };
 use gw_render::{
     GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
@@ -150,6 +151,11 @@ const FOCUS_SECONDS: f64 = 0.25;
 struct PendingSelection {
     mode: SelectionMode,
     label: String,
+    /// The tool to hand the hits to ([`StrokeUse::Tool`]), by index; `None`
+    /// changes the selection.
+    tool: Option<usize>,
+    /// Shown on the hit splats meanwhile.
+    paint: Option<PaintPreview>,
 }
 
 impl GausswerkApp {
@@ -542,7 +548,7 @@ impl GausswerkApp {
         };
         let i = self.active_tool.filter(|_| !self.editing_axes)?;
         self.registry.tools_mut()[i]
-            .uses_selection_settings()
+            .uses_depth_limit()
             .then_some([near, far])
     }
 
@@ -710,11 +716,22 @@ impl GausswerkApp {
         let Some(pending) = self.pending_selection.take() else {
             return;
         };
-        if let Some(doc) = &self.document
-            && let Some(change) =
-                SelectionChange::from_hits(pending.label, doc, &hits, pending.mode)
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let command: Option<Box<dyn Command>> = match pending.tool {
+            Some(tool) => self
+                .registry
+                .tools_mut()
+                .get_mut(tool)
+                .and_then(|t| t.receive_hits(&hits, doc)),
+            None => SelectionChange::from_hits(pending.label, doc, &hits, pending.mode)
+                .map(|c| Box::new(c) as Box<dyn Command>),
+        };
+        if let Some(command) = command
+            && self.can_edit()
         {
-            self.execute(Box::new(change));
+            self.execute(command);
         }
     }
 
@@ -761,6 +778,10 @@ impl GausswerkApp {
     /// splat rendering into the viewport's reserved slot.
     fn finish_frame(&mut self, ctx: &egui::Context) {
         let tool_name = self.active_tool_name();
+        let tint_selected = self.editing_axes
+            || self
+                .active_tool
+                .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
         let mut request = None;
         let mut preview = None;
         let mut layer_preview = None;
@@ -774,9 +795,15 @@ impl GausswerkApp {
                 }
                 ToolAction::Select(step) => {
                     if step.begin && self.pending_selection.is_none() {
+                        let (tool, paint) = match step.purpose {
+                            StrokeUse::Select => (None, None),
+                            StrokeUse::Tool { preview } => (self.active_tool, preview),
+                        };
                         self.pending_selection = Some(PendingSelection {
                             mode: step.mode,
                             label: tool_name.clone().unwrap_or_else(|| "Select".into()),
+                            tool,
+                            paint,
                         });
                     }
                     if self.pending_selection.is_some() {
@@ -879,7 +906,13 @@ impl GausswerkApp {
         }
         let extras = FrameExtras {
             selection: request,
-            selection_preview: self.pending_selection.as_ref().map(|p| p.mode),
+            selection_preview: self
+                .pending_selection
+                .as_ref()
+                .filter(|p| p.tool.is_none())
+                .map(|p| p.mode),
+            paint_preview: self.pending_selection.as_ref().and_then(|p| p.paint),
+            hide_selection: !tint_selected,
             layers,
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),

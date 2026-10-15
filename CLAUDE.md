@@ -260,6 +260,18 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   α = 1 − (1 − target)/(1 − coverage) to top up. New layer with the frame as its transform; the
   selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release),
   as a background job: `FillSource::gather` on the UI thread, `FillSource::fill` in the job.
+- Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
+  that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's
+  luma), strength, hardness (smoothstep falloff), optional fading of SH rest ("Remove
+  view-dependent color", on by default: sky reflections live there), only inside the selection
+  if there is one, "Paint Selection" button, Ctrl + click picks up the opacity-weighted average
+  color under the brush (Surface depth if the limit is Off). Colors are display colors through
+  the layer's `ColorAdjust` (inverted when writing). It reuses the GPU brush selection: steps
+  with `StrokeUse::Tool { preview }` send the hits to `Tool::receive_hits` instead of the
+  selection; the falloff is computed there on the CPU (screen distance to the stroke).
+  Meanwhile `splat.wgsl` draws the hit splats painted (`FrameParams::paint_preview`, at full
+  weight), and the selection highlight is off (`Tool::shows_selection`). Tools opt into the
+  shared depth limit with `Tool::uses_depth_limit`.
 - Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
   work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
