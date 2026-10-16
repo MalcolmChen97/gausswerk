@@ -158,6 +158,7 @@ impl GausswerkApp {
             &response,
             &mut self.camera,
             tool_active,
+            &mut self.navigation,
             &mut self.walk,
             &mut self.walk_settings,
             self.document.as_deref(),

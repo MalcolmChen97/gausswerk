@@ -339,7 +339,12 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   speed; stands up only where the standing capsule `Walker::fits`), Space jumps, E takes off
   into flight, the wheel scales the player (`WalkSettings::units_per_meter`, per scene, not
   persisted: guessed as robust scene radius / 8 m, mesh-only = 1; off ~5× on the aerial house
-  scene, which is ~0.035). Physics runs only while right-dragging. `CollisionGrid::build`
+  scene, which is ~0.035). Physics runs only while right-dragging.
+  Mouse look (`viewport::Navigation`, both fly and walk): right-drag locks and hides the cursor
+  (`CursorGrab::Confined` then `Locked`; the web ignores it) and turns by egui's raw
+  `pointer.motion()` (unaccelerated counts; falls back to `delta()` × ppp), eased in over
+  `look_smoothing` (default 30 ms); fly/walk velocities ease in and out (`viewport::approach`,
+  ~0.1 s). `NavigationSettings` (persisted, Scene panel): look/orbit speed, smoothing, invert Y. `CollisionGrid::build`
   (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)
   over cells (0.1 m), coverage ≥ 0.5 = solid, 26-connected clusters < 64 cells dropped,
   mesh triangles solid; 8³ bit bricks in a hash map, plus per cell the mean height of its

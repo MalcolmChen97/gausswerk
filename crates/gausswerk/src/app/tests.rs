@@ -401,14 +401,20 @@ fn tab_while_right_dragging_walks_on_the_floor() {
     }
     assert!(harness.state().walk.crouching);
     let crouched = eye_y(&harness);
-    assert!((crouched + 0.6 * eye_height).abs() < 0.01 * u, "eye at {crouched}");
+    assert!(
+        (crouched + 0.6 * eye_height).abs() < 0.01 * u,
+        "eye at {crouched}"
+    );
     set_modifiers(&mut harness, Modifiers::NONE);
     for _ in 0..20 {
         harness.step();
     }
     assert!(!harness.state().walk.crouching);
     let standing = eye_y(&harness);
-    assert!((standing + eye_height).abs() < 0.01 * u, "eye at {standing}");
+    assert!(
+        (standing + eye_height).abs() < 0.01 * u,
+        "eye at {standing}"
+    );
 
     // E takes off into flight, which stays on for the next drag.
     key(&mut harness, Key::E, Modifiers::NONE);
@@ -1783,6 +1789,32 @@ fn drag_with(harness: &mut Harness<'_, GausswerkApp>, button: PointerButton, a: 
     }
     harness.event(press(b, false));
     harness.step();
+}
+
+#[test]
+fn look_speed_scales_mouse_look_and_smoothing_finishes_the_turn() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let center = harness.state().viewport_rect.center();
+    let (a, b) = (center, center + egui::vec2(40.0, 0.0));
+    let mut turn = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
+        harness.state_mut().navigation.settings.look_speed = speed;
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        let before = harness.state().camera.yaw;
+        drag_with(harness, PointerButton::Secondary, a, b);
+        // Smoothing eases out the rest of the turn after the drag.
+        for _ in 0..30 {
+            harness.step();
+        }
+        harness.state().camera.yaw - before
+    };
+    let one = turn(&mut harness, 1.0);
+    let two = turn(&mut harness, 2.0);
+    assert!(one.abs() > 1e-2, "turned {one}");
+    assert!((two / one - 2.0).abs() < 1e-3, "turned {one} then {two}");
 }
 
 #[test]

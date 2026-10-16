@@ -27,7 +27,9 @@ use gw_render::{
 use crate::lighting::LightingSettings;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
-use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
+use crate::viewport::{
+    self, FrameExtras, Navigation, NavigationSettings, ViewSettings, ViewportResources,
+};
 use crate::walk::{Walk, WalkSettings};
 use dock::Tab;
 
@@ -51,6 +53,8 @@ struct Persisted {
     lighting: LightingSettings,
     #[serde(default)]
     walk: WalkSettings,
+    #[serde(default)]
+    navigation: NavigationSettings,
 }
 
 fn default_fov_degrees() -> f32 {
@@ -72,6 +76,8 @@ pub struct GausswerkApp {
     /// Right-drag walking (Tab) and its collision grid.
     walk: Walk,
     walk_settings: WalkSettings,
+    /// Mouse look smoothing, cursor locking and speed preferences.
+    navigation: Navigation,
     view_settings: ViewSettings,
     lighting: LightingSettings,
     /// The loaded environment map; `None` = the default sky.
@@ -241,6 +247,7 @@ impl GausswerkApp {
             camera: OrbitCamera::default(),
             walk: Walk::default(),
             walk_settings: WalkSettings::default(),
+            navigation: Navigation::default(),
             view_settings: ViewSettings::default(),
             lighting: LightingSettings::default(),
             environment: None,
@@ -298,6 +305,7 @@ impl GausswerkApp {
                 .to_radians();
             app.lighting = saved.lighting;
             app.walk_settings = saved.walk;
+            app.navigation.settings = saved.navigation;
         }
         app.theme.apply(&cc.egui_ctx);
         app
@@ -1417,6 +1425,42 @@ impl GausswerkApp {
                 .suffix(" m")
                 .text("Eye height"),
         );
+        ui.separator();
+        let nav = &mut self.navigation.settings;
+        let speeds = NavigationSettings::MIN_SPEED..=NavigationSettings::MAX_SPEED;
+        ui.add(
+            egui::Slider::new(&mut nav.look_speed, speeds.clone())
+                .logarithmic(true)
+                .suffix("×")
+                .text("Look speed"),
+        )
+        .on_hover_text("How fast right-drag turns the view (flying and walking).");
+        ui.add(
+            egui::Slider::new(&mut nav.orbit_speed, speeds)
+                .logarithmic(true)
+                .suffix("×")
+                .text("Orbit speed"),
+        )
+        .on_hover_text("How fast left-drag orbits.");
+        let mut smoothing_ms = nav.look_smoothing * 1000.0;
+        if ui
+            .add(
+                egui::Slider::new(
+                    &mut smoothing_ms,
+                    0.0..=NavigationSettings::MAX_SMOOTHING * 1000.0,
+                )
+                .suffix(" ms")
+                .text("Look smoothing"),
+            )
+            .on_hover_text(
+                "How long the view lags behind the mouse while looking around. A little \
+                 evens out choppy turning; 0 turns it off.",
+            )
+            .changed()
+        {
+            nav.look_smoothing = smoothing_ms / 1000.0;
+        }
+        ui.checkbox(&mut nav.invert_y, "Invert mouse look");
     }
 }
 
@@ -1560,6 +1604,7 @@ impl eframe::App for GausswerkApp {
             fov_degrees: self.camera.fov_y.to_degrees(),
             lighting: self.lighting.clone(),
             walk: self.walk_settings.clone(),
+            navigation: self.navigation.settings.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

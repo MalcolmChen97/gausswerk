@@ -251,6 +251,9 @@ pub struct Walk {
     /// Walking waits for collision tiles: "Building collision…".
     waiting: bool,
     walker: Option<Walker>,
+    /// Horizontal velocity in the grid frame, eased toward what the keys ask
+    /// for so steps start and stop smoothly.
+    velocity: Vec3,
     /// The eye position the walker last put the camera at: if the camera is
     /// elsewhere, something else moved it and the walker starts afresh.
     eye: Option<Vec3>,
@@ -404,6 +407,7 @@ impl Walk {
             self.feet_y = eye.y - eye_height;
             self.eye_lift = eye_height;
             self.walker = Some(Walker::new(grid, eye - Vec3::Y * eye_height, &body));
+            self.velocity = Vec3::ZERO;
         }
         // `grid` borrows `self.grid` and `walker` borrows `self.walker`: the
         // borrow checker allows both because they are different fields.
@@ -432,8 +436,12 @@ impl Walk {
         }
         let direction =
             (right * input.direction.x + forward * input.direction.z).normalize_or_zero();
+        self.velocity = crate::viewport::approach(self.velocity, direction * speed, input.dt);
         let jump = input.jump.then_some(JUMP_SPEED * u);
-        walker.step(grid, &body, direction * speed, jump, GRAVITY * u, input.dt);
+        walker.step(grid, &body, self.velocity, jump, GRAVITY * u, input.dt);
+        if self.velocity != Vec3::ZERO {
+            ctx.request_repaint();
+        }
 
         // Ease the feet over steps (but follow falls and jumps exactly) and
         // the eye into crouches.

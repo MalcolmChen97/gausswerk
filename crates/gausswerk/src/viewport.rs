@@ -98,35 +98,168 @@ pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
     ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag())
 }
 
+/// Mouse and movement preferences, saved between sessions.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct NavigationSettings {
+    /// Mouse-look speed (right drag), as a multiple of the default.
+    pub look_speed: f32,
+    /// Orbit speed (left drag), as a multiple of the default.
+    pub orbit_speed: f32,
+    /// How long mouse look lags behind the mouse, in seconds (0 = off). A
+    /// little lag evens out uneven frames and mouse reports.
+    pub look_smoothing: f32,
+    /// Moving the mouse up looks down.
+    pub invert_y: bool,
+}
+
+impl Default for NavigationSettings {
+    fn default() -> Self {
+        Self {
+            look_speed: 1.0,
+            orbit_speed: 1.0,
+            look_smoothing: 0.03,
+            invert_y: false,
+        }
+    }
+}
+
+impl NavigationSettings {
+    pub const MIN_SPEED: f32 = 0.1;
+    pub const MAX_SPEED: f32 = 10.0;
+    pub const MAX_SMOOTHING: f32 = 0.2;
+}
+
+/// Radians turned per mouse count (raw motion) at look speed 1.
+const LOOK_PER_COUNT: f32 = 0.003;
+/// How quickly flying and walking reach the speed asked for (and stop), per
+/// second: about 0.1 s to full speed instead of jumping to it.
+const MOVE_RESPONSE: f32 = 25.0;
+
+/// Navigation state between frames.
+#[derive(Default)]
+pub struct Navigation {
+    pub settings: NavigationSettings,
+    /// Mouse look still to turn by (yaw, pitch in radians), eased in over
+    /// [`NavigationSettings::look_smoothing`].
+    pending_look: egui::Vec2,
+    /// Flying velocity in camera space (as passed to [`OrbitCamera::fly`]),
+    /// eased toward what the keys ask for.
+    fly_velocity: glam::Vec3,
+    /// The cursor is locked and hidden for mouse look.
+    cursor_locked: bool,
+}
+
+impl Navigation {
+    /// Locks the cursor in place and hides it while right-dragging, so mouse
+    /// look turns as far as the mouse moves (raw motion keeps coming), and
+    /// shows it again afterwards where it was.
+    fn lock_cursor(&mut self, ctx: &egui::Context, lock: bool) {
+        if lock == self.cursor_locked {
+            return;
+        }
+        self.cursor_locked = lock;
+        use egui::{ViewportCommand, viewport::CursorGrab};
+        if lock {
+            // Locked isn't available everywhere (X11): Confined then stays,
+            // which at least keeps the cursor in the window.
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::Confined));
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::Locked));
+            ctx.send_viewport_cmd(ViewportCommand::CursorVisible(false));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::None));
+            ctx.send_viewport_cmd(ViewportCommand::CursorVisible(true));
+        }
+    }
+
+    /// Turns the camera by part of the pending look, so it eases in.
+    fn apply_look(&mut self, ctx: &egui::Context, camera: &mut OrbitCamera, dt: f32) {
+        let smoothing = self.settings.look_smoothing;
+        let share = if smoothing > 0.0 {
+            1.0 - (-dt / smoothing).exp()
+        } else {
+            1.0
+        };
+        let mut turn = self.pending_look * share;
+        // Finish once what's left is too small to see.
+        if (self.pending_look - turn).length() < 1e-5 {
+            turn = self.pending_look;
+        } else {
+            ctx.request_repaint();
+        }
+        self.pending_look -= turn;
+        if turn != egui::Vec2::ZERO {
+            camera.look(turn.x, turn.y);
+        }
+    }
+}
+
+/// Eases a velocity toward `target` over a frame of `dt` seconds, so moving
+/// starts and stops smoothly.
+pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 {
+    let next = current.lerp(target, 1.0 - (-MOVE_RESPONSE * dt).exp());
+    // Settle instead of creeping toward the target forever.
+    if next.distance(target) < 1e-3 * current.length().max(target.length()) {
+        target
+    } else {
+        next
+    }
+}
+
 /// Camera controls. Right button held: fly (mouse look, WASD to move, Q/E down/up,
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
 /// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player). Middle
 /// drag pans and the wheel zooms. Left drag orbits and Shift + left drag pans,
 /// unless a tool is active: then the left button belongs to the tool and Alt +
 /// left drag orbits.
+#[allow(clippy::too_many_arguments)]
 pub fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,
     camera: &mut OrbitCamera,
     tool_active: bool,
+    nav: &mut Navigation,
     walk: &mut Walk,
     walk_settings: &mut WalkSettings,
     doc: Option<&gw_core::Document>,
 ) {
     let height = response.rect.height().max(1.0);
-    let (secondary_down, pointer_delta, modifiers, scroll, dt) = ui.input(|i| {
-        (
-            i.pointer.secondary_down(),
-            i.pointer.delta(),
-            i.modifiers,
-            i.smooth_scroll_delta.y,
-            i.stable_dt.min(0.1),
-        )
-    });
+    let (secondary_down, motion, pointer_delta, modifiers, scroll, dt, focused, ppp) =
+        ui.input(|i| {
+            (
+                i.pointer.secondary_down(),
+                i.pointer.motion(),
+                i.pointer.delta(),
+                i.modifiers,
+                i.smooth_scroll_delta.y,
+                i.stable_dt.min(0.1),
+                i.focused,
+                i.pixels_per_point,
+            )
+        });
 
-    walk.navigating = secondary_down && response.is_pointer_button_down_on();
-    if walk.navigating {
-        camera.look(pointer_delta.x * 0.004, pointer_delta.y * 0.004);
+    // Losing focus (Alt+Tab) ends it too, so the cursor isn't left locked.
+    let navigating = secondary_down && response.is_pointer_button_down_on() && focused;
+    if !navigating {
+        nav.fly_velocity = glam::Vec3::ZERO;
+    }
+    walk.navigating = navigating;
+    nav.lock_cursor(ui.ctx(), navigating);
+    if navigating {
+        // Raw mouse motion: unaccelerated, and it keeps coming while the
+        // cursor is locked. Integrations without it (the web, tests) give
+        // the cursor's movement, in pixels to roughly match.
+        let counts = motion.unwrap_or(pointer_delta * ppp);
+        let mut turn = counts * LOOK_PER_COUNT * nav.settings.look_speed;
+        if nav.settings.invert_y {
+            turn.y = -turn.y;
+        }
+        nav.pending_look += turn;
+    }
+    // What's left of a look eases out after the button is let go.
+    nav.apply_look(ui.ctx(), camera, dt);
+
+    if navigating {
         let key = |k| ui.input(|i| i.key_down(k)) as i32 as f32;
         use egui::Key;
         let pressed = |k| ui.input(|i| i.key_pressed(k));
@@ -162,15 +295,16 @@ pub fn navigate(
             key(Key::E) - key(Key::Q),
             key(Key::W) - key(Key::S),
         );
-        if dir != glam::Vec3::ZERO {
-            let boost = if modifiers.shift {
-                4.0
-            } else if modifiers.command {
-                0.25
-            } else {
-                1.0
-            };
-            camera.fly(dir.normalize() * boost, dt);
+        let boost = if modifiers.shift {
+            4.0
+        } else if modifiers.command {
+            0.25
+        } else {
+            1.0
+        };
+        nav.fly_velocity = approach(nav.fly_velocity, dir.normalize_or_zero() * boost, dt);
+        if nav.fly_velocity != glam::Vec3::ZERO {
+            camera.fly(nav.fly_velocity, dt);
         }
         if scroll != 0.0 {
             camera.fly_speed = (camera.fly_speed * (scroll * 0.002).exp()).clamp(0.01, 100.0);
@@ -188,7 +322,7 @@ pub fn navigate(
     if pan {
         camera.pan(delta.x / height, delta.y / height);
     } else if orbit {
-        let speed = std::f32::consts::PI / height;
+        let speed = std::f32::consts::PI / height * nav.settings.orbit_speed;
         camera.orbit(delta.x * speed, delta.y * speed);
     }
     if response.hovered() && scroll != 0.0 {
