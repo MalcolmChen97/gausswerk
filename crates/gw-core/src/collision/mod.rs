@@ -10,7 +10,15 @@
 //! The grid is axis-aligned in a frame whose +Y is the scene's up axis, so
 //! "down" is a column of cells. Only solid cells are stored, as bit sets in
 //! 8³ bricks, which keeps scenes with large empty volumes small.
+//!
+//! The grid is made of tiles: columns of [`TILE`]² cells, as high as the
+//! scene, built one at a time from a [`CollisionSource`]. A walker only needs
+//! the tiles around it, so [`CollisionGrid`] holds just those (tiles are
+//! added with [`CollisionGrid::insert`] and dropped with
+//! [`CollisionGrid::retain_tiles`]); [`CollisionGrid::build`] builds them all,
+//! for small scenes and tests.
 
+mod source;
 mod walker;
 
 #[cfg(test)]
@@ -19,10 +27,11 @@ mod tests;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use glam::{IVec3, Mat3, Mat4, Quat, Vec3};
+use glam::{IVec2, IVec3, Quat, Vec3};
 
-use crate::{Document, SplatState};
+use crate::Document;
 
+pub use source::{CollisionSource, TILE, Tile, tiles_around};
 pub use walker::{Body, Walker};
 
 /// Bricks are `BRICK³` cells.
@@ -35,6 +44,9 @@ type Bits = [u64; BRICK_CELLS / 64];
 const MAX_SAMPLES: usize = 24;
 /// Splats fainter than this don't count.
 const MIN_ALPHA: f32 = 0.02;
+
+/// A tile's position, in tiles along X and Z of the grid frame.
+pub type TileKey = IVec2;
 
 /// How a scene is turned into solid cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,89 +75,106 @@ impl CollisionParams {
     }
 }
 
-/// The solid cells of a scene; see the module docs.
+/// The solid cells of the tiles built so far; see the module docs.
 pub struct CollisionGrid {
     cell: f32,
     /// Rotation from world space into the grid's frame (+Y up).
     frame: Quat,
+    /// The bricks of all tiles held.
     bricks: CellMap<Brick>,
+    tiles: TileMap<TileStats>,
     /// Lowest solid cell's index along Y (`i32::MAX` if there is none).
+    min_y: i32,
+}
+
+/// What [`CollisionGrid`] remembers about a tile besides its bricks.
+#[derive(Clone, Copy)]
+struct TileStats {
     min_y: i32,
     solid: usize,
 }
 
 impl CollisionGrid {
-    /// Builds the grid for the visible splats and meshes of `doc`. `frame`
-    /// turns world space into a frame whose +Y points up (such as
-    /// `UpAxis::to_y_up`). Spread over threads where there are any.
-    pub fn build(doc: &Document, frame: Quat, params: &CollisionParams) -> Self {
-        let to_grid = Mat4::from_quat(frame);
-        // Hidden layers get `None`: their splats are skipped.
-        let layers: Vec<Option<(Mat4, f32)>> = doc
-            .layers
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                l.is_shown()
-                    .then(|| (to_grid * doc.layer_matrix(i), l.adjust.opacity))
-            })
-            .collect();
-
-        let n = doc.splats.len();
-        let coverage = parallel_chunks(n, |range| {
-            let mut coverage = Coverage::new(params.cell);
-            splat_coverage(doc, range, &layers, params, &mut coverage);
-            coverage
-        })
-        .into_iter()
-        .reduce(|mut a, b| {
-            a.merge(b);
-            a
-        })
-        .unwrap_or_else(|| Coverage::new(params.cell));
-
-        let mut bricks = coverage.solid(params.coverage);
-        remove_small_clusters(&mut bricks, params.min_cluster);
-        // Meshes are solid wherever they are, however small; where they
-        // share a cell with splats, their height wins (it's exact).
-        let mut meshes = Coverage::new(params.cell);
-        mesh_coverage(doc, to_grid, params.cell, &mut meshes);
-        for (key, mesh) in meshes.solid(0.5) {
-            match bricks.get_mut(&key) {
-                Some(brick) => {
-                    for index in 0..BRICK_CELLS {
-                        if mesh.bits[index / 64] & (1 << (index % 64)) != 0 {
-                            brick.bits[index / 64] |= 1 << (index % 64);
-                            brick.height[index] = mesh.height[index];
-                        }
-                    }
-                }
-                None => {
-                    bricks.insert(key, mesh);
-                }
-            }
+    /// An empty grid for the tiles of `source`.
+    pub fn new(source: &CollisionSource) -> Self {
+        Self {
+            cell: source.params().cell,
+            frame: source.frame(),
+            bricks: CellMap::default(),
+            tiles: TileMap::default(),
+            min_y: i32::MAX,
         }
-        bricks.retain(|_, brick| brick.bits.iter().any(|&w| w != 0));
+    }
 
-        let mut min_y = i32::MAX;
-        let mut solid = 0;
-        for (key, brick) in &bricks {
-            solid += brick
+    /// Builds every tile of the visible splats and meshes of `doc` at once.
+    /// `frame` turns world space into a frame whose +Y points up (such as
+    /// [`glam::Quat::IDENTITY`] for +Y up scenes).
+    pub fn build(doc: &Document, frame: Quat, params: &CollisionParams) -> Self {
+        let source = CollisionSource::new(doc, frame, params);
+        let keys = source.tiles();
+        let mut grid = Self::new(&source);
+        let parts = parallel_chunks(keys.len(), 1, |range| {
+            range
+                .map(|i| source.build_tile(keys[i]))
+                .collect::<Vec<_>>()
+        });
+        for tile in parts.into_iter().flatten() {
+            grid.insert(tile);
+        }
+        grid
+    }
+
+    /// Adds (or replaces) a tile.
+    pub fn insert(&mut self, tile: Tile) {
+        let Tile { key, bricks } = tile;
+        if self.has_tile(key) {
+            self.retain_tiles(|k| k != key);
+        }
+        let mut stats = TileStats {
+            min_y: i32::MAX,
+            solid: 0,
+        };
+        for (brick_key, brick) in &bricks {
+            stats.solid += brick
                 .bits
                 .iter()
                 .map(|w| w.count_ones() as usize)
                 .sum::<usize>();
             if let Some(y) = (0..BRICK).find(|&y| layer_has_bits(&brick.bits, y)) {
-                min_y = min_y.min(key.y * BRICK + y);
+                stats.min_y = stats.min_y.min(brick_key.y * BRICK + y);
             }
         }
-        Self {
-            cell: params.cell,
-            frame,
-            bricks,
-            min_y,
-            solid,
+        self.min_y = self.min_y.min(stats.min_y);
+        self.tiles.insert(key, stats);
+        self.bricks.extend(bricks);
+    }
+
+    /// Whether tile `key` has been added.
+    pub fn has_tile(&self, key: TileKey) -> bool {
+        self.tiles.contains_key(&key)
+    }
+
+    /// Number of tiles held.
+    pub fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
+    /// Drops the tiles for which `keep` is false.
+    pub fn retain_tiles(&mut self, mut keep: impl FnMut(TileKey) -> bool) {
+        let before = self.tiles.len();
+        self.tiles.retain(|&key, _| keep(key));
+        if self.tiles.len() == before {
+            return;
         }
+        let tiles = &self.tiles;
+        self.bricks
+            .retain(|&key, _| tiles.contains_key(&source::tile_of_brick(key)));
+        self.min_y = self
+            .tiles
+            .values()
+            .map(|t| t.min_y)
+            .min()
+            .unwrap_or(i32::MAX);
     }
 
     /// Edge length of a cell, in world units.
@@ -168,18 +197,9 @@ impl CollisionGrid {
         self.frame.inverse() * p
     }
 
-    /// Number of solid cells.
+    /// Number of solid cells in the tiles held.
     pub fn solid_cells(&self) -> usize {
-        self.solid
-    }
-
-    /// Height (in the grid frame) below which nothing is solid.
-    pub fn bottom(&self) -> f32 {
-        if self.min_y == i32::MAX {
-            0.0
-        } else {
-            self.min_y as f32 * self.cell
-        }
+        self.tiles.values().map(|t| t.solid).sum()
     }
 
     pub fn is_solid(&self, c: IVec3) -> bool {
@@ -257,61 +277,74 @@ struct Brick {
     height: [u8; BRICK_CELLS],
 }
 
-/// Per cell, while the grid is built: the opacity spread into it, and its
+/// Per cell, while a tile is built: the opacity spread into it, and its
 /// sum weighted by height (in cells above the cell's bottom).
 struct CoverageBrick {
     amount: [f32; BRICK_CELLS],
     height: [f32; BRICK_CELLS],
 }
 
+/// Coverage of the cells in a region of columns (cell indices `lo` up to
+/// but not including `hi`, along X and Z); anything outside is ignored.
 struct Coverage {
     inv_cell: f32,
-    bricks: CellMap<Box<CoverageBrick>>,
+    lo: IVec2,
+    hi: IVec2,
+    /// Index into `bricks` of each brick.
+    index: CellMap<u32>,
+    bricks: Vec<CoverageBrick>,
+    /// The brick added to last, and its index: consecutive samples mostly
+    /// land in the same brick, and this skips the hash lookup then.
+    last: Option<(IVec3, usize)>,
 }
 
 impl Coverage {
-    fn new(cell: f32) -> Self {
+    fn new(cell: f32, lo: IVec2, hi: IVec2) -> Self {
         Self {
             inv_cell: 1.0 / cell,
-            bricks: CellMap::default(),
+            lo,
+            hi,
+            index: CellMap::default(),
+            bricks: Vec::new(),
+            last: None,
         }
     }
 
     fn add(&mut self, p: Vec3, amount: f32) {
         let p = p * self.inv_cell;
         let c = p.floor();
-        let (key, index) = split(c.as_ivec3());
-        let brick = self.bricks.entry(key).or_insert_with(|| {
-            Box::new(CoverageBrick {
-                amount: [0.0; BRICK_CELLS],
-                height: [0.0; BRICK_CELLS],
-            })
-        });
-        brick.amount[index] += amount;
-        brick.height[index] += amount * (p.y - c.y);
-    }
-
-    fn merge(&mut self, other: Coverage) {
-        for (key, cells) in other.bricks {
-            match self.bricks.get_mut(&key) {
-                Some(mine) => {
-                    for i in 0..BRICK_CELLS {
-                        mine.amount[i] += cells.amount[i];
-                        mine.height[i] += cells.height[i];
-                    }
-                }
-                None => {
-                    self.bricks.insert(key, cells);
-                }
-            }
+        let ci = c.as_ivec3();
+        if ci.x < self.lo.x || ci.x >= self.hi.x || ci.z < self.lo.y || ci.z >= self.hi.y {
+            return;
         }
+        let (key, cell) = split(ci);
+        let brick = match self.last {
+            Some((last, brick)) if last == key => brick,
+            _ => {
+                let next = self.bricks.len() as u32;
+                let brick = *self.index.entry(key).or_insert(next) as usize;
+                if brick == self.bricks.len() {
+                    self.bricks.push(CoverageBrick {
+                        amount: [0.0; BRICK_CELLS],
+                        height: [0.0; BRICK_CELLS],
+                    });
+                }
+                self.last = Some((key, brick));
+                brick
+            }
+        };
+        let brick = &mut self.bricks[brick];
+        brick.amount[cell] += amount;
+        brick.height[cell] += amount * (p.y - c.y);
     }
 
     /// The cells covered at least `threshold`.
     fn solid(self, threshold: f32) -> CellMap<Brick> {
-        self.bricks
+        let bricks = self.bricks;
+        self.index
             .into_iter()
-            .filter_map(|(key, cells)| {
+            .filter_map(|(key, i)| {
+                let cells = &bricks[i as usize];
                 let mut brick = Brick {
                     bits: [0; BRICK_CELLS / 64],
                     height: [0; BRICK_CELLS],
@@ -329,120 +362,10 @@ impl Coverage {
     }
 }
 
-/// Spreads splats `range` over the cells they cover. A splat is treated as
-/// a disc along its two longest axes: an opaque Gaussian disc of 1σ radii
-/// `a`, `b` hides an area of 2π·|a × b|.
-fn splat_coverage(
-    doc: &Document,
-    range: std::ops::Range<usize>,
-    layers: &[Option<(Mat4, f32)>],
-    params: &CollisionParams,
-    coverage: &mut Coverage,
-) {
-    let splats = &doc.splats;
-    let cell = params.cell;
-    let half = 0.5 * cell;
-    let max_size = params.max_splat_cells * cell;
-    let mut wu = [0.0f32; MAX_SAMPLES];
-    let mut wv = [0.0f32; MAX_SAMPLES];
-    for i in range {
-        if doc.state[i].0 & (SplatState::HIDDEN | SplatState::DELETED) != 0 {
-            continue;
-        }
-        let Some((model, layer_opacity)) = layers[doc.layer_of[i] as usize] else {
-            continue;
-        };
-        let alpha = crate::primitive::sigmoid(splats.opacities[i]) * layer_opacity;
-        if alpha < MIN_ALPHA {
-            continue;
-        }
-        let [w, x, y, z] = splats.rotations[i];
-        let q = Quat::from_xyzw(x, y, z, w);
-        let q = if q.length_squared() > 0.0 {
-            q.normalize()
-        } else {
-            Quat::IDENTITY
-        };
-        let linear = Mat3::from_mat4(model) * Mat3::from_quat(q);
-        let s = Vec3::from(splats.scales[i]).exp();
-        let mut axes = [
-            linear.x_axis * s.x,
-            linear.y_axis * s.y,
-            linear.z_axis * s.z,
-        ];
-        axes.sort_by(|p, q| q.length_squared().total_cmp(&p.length_squared()));
-        let [a, b, _] = axes;
-        let (la, lb) = (a.length(), b.length());
-        if la.is_nan() || la > max_size {
-            continue;
-        }
-        let center = model.transform_point3(Vec3::from(splats.positions[i]));
-        let total = alpha * std::f32::consts::TAU * a.cross(b).length() / (cell * cell);
-        if 3.0 * la <= half {
-            coverage.add(center, total);
-            continue;
-        }
-        // Sample ±3σ on a grid at most half a cell apart; the weights of
-        // the separable Gaussian are normalized so the samples add up to
-        // `total`.
-        let nu = ((6.0 * la / half).ceil() as usize).clamp(1, MAX_SAMPLES);
-        let nv = ((6.0 * lb / half).ceil() as usize).clamp(1, MAX_SAMPLES);
-        let fill = |w: &mut [f32], n: usize| {
-            let mut sum = 0.0;
-            for (k, w) in w[..n].iter_mut().enumerate() {
-                let u = -3.0 + (k as f32 + 0.5) * 6.0 / n as f32;
-                *w = (-0.5 * u * u).exp();
-                sum += *w;
-            }
-            sum
-        };
-        let norm = total / (fill(&mut wu, nu) * fill(&mut wv, nv));
-        for (ku, &wu) in wu[..nu].iter().enumerate() {
-            let u = -3.0 + (ku as f32 + 0.5) * 6.0 / nu as f32;
-            for (kv, &wv) in wv[..nv].iter().enumerate() {
-                let v = -3.0 + (kv as f32 + 0.5) * 6.0 / nv as f32;
-                let amount = wu * wv * norm;
-                if amount > 1e-3 {
-                    coverage.add(center + a * u + b * v, amount);
-                }
-            }
-        }
-    }
-}
-
-/// Cells crossed by the triangles of visible meshes.
-fn mesh_coverage(doc: &Document, to_grid: Mat4, cell: f32, coverage: &mut Coverage) {
-    for (layer_index, layer) in doc.layers.iter().enumerate() {
-        let Some(scene) = layer.mesh_scene().filter(|_| layer.is_shown()) else {
-            continue;
-        };
-        let layer_matrix = to_grid * doc.layer_matrix(layer_index);
-        for (node, resolved) in scene.nodes.iter().zip(scene.resolve()) {
-            let Some(mesh) = node.mesh.as_ref().filter(|_| resolved.visible) else {
-                continue;
-            };
-            let m = layer_matrix * resolved.matrix;
-            for prim in &mesh.primitives {
-                let p = |i: u32| m.transform_point3(Vec3::from(prim.positions[i as usize]));
-                for tri in prim.indices.as_chunks::<3>().0 {
-                    let [a, b, c] = [p(tri[0]), p(tri[1]), p(tri[2])];
-                    // Barycentric samples at most half a cell apart.
-                    let longest = (b - a).length().max((c - a).length()).max((c - b).length());
-                    let n = ((longest / (0.5 * cell)).ceil() as usize).clamp(1, 4096);
-                    for i in 0..=n {
-                        for j in 0..=n - i {
-                            let (s, t) = (i as f32 / n as f32, j as f32 / n as f32);
-                            coverage.add(a + (b - a) * s + (c - a) * t, 1.0);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Clears solid clusters (26-connected) of fewer than `min` cells.
-fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize) {
+/// Clears solid clusters (26-connected) of fewer than `min` cells, except
+/// those reaching the edge of the region `(lo, hi)` (cell columns, as in
+/// [`Coverage`]): they may go on outside it.
+fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize, (lo, hi): (IVec2, IVec2)) {
     if min <= 1 {
         return;
     }
@@ -456,6 +379,7 @@ fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize) {
         map.get(&key)
             .is_some_and(|bits| bits[index / 64] & (1 << (index % 64)) != 0)
     };
+    let on_edge = |c: IVec3| c.x == lo.x || c.x == hi.x - 1 || c.z == lo.y || c.z == hi.y - 1;
     let mut visited = CellMap::<Bits>::default();
     let mut small = Vec::new();
     let mut stack = Vec::new();
@@ -474,11 +398,13 @@ fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize) {
             }
             // Flood fill the cluster, remembering its cells while it's small.
             let mut size = 0;
+            let mut reaches_edge = false;
             cluster.clear();
             stack.push(start);
             set_bit(&mut visited, start);
             while let Some(c) = stack.pop() {
                 size += 1;
+                reaches_edge |= on_edge(c);
                 if size < min {
                     cluster.push(c);
                 }
@@ -494,7 +420,7 @@ fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize) {
                     }
                 }
             }
-            if size < min {
+            if size < min && !reaches_edge {
                 small.extend_from_slice(&cluster);
             }
         }
@@ -512,16 +438,22 @@ fn set_bit(map: &mut CellMap<Bits>, c: IVec3) {
     map.entry(key).or_insert([0; BRICK_CELLS / 64])[index / 64] |= 1 << (index % 64);
 }
 
-/// Runs `work` on `0..n` split into one chunk per thread (natively; on the
-/// web, on this thread). Scoped threads may borrow from the caller's stack,
-/// which is what lets them all read the document without copying it.
-fn parallel_chunks<T: Send>(n: usize, work: impl Fn(std::ops::Range<usize>) -> T + Sync) -> Vec<T> {
+/// Runs `work` on `0..n` split into one chunk per thread (natively, when
+/// there are at least `min` items; on the web, on this thread). Scoped threads
+/// may borrow from the caller's stack, which is what lets them all read the
+/// document without copying it.
+fn parallel_chunks<T: Send>(
+    n: usize,
+    min: usize,
+    work: impl Fn(std::ops::Range<usize>) -> T + Sync,
+) -> Vec<T> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let threads = std::thread::available_parallelism()
             .map_or(1, |t| t.get())
-            .min(8);
-        if threads > 1 && n > 100_000 {
+            .min(8)
+            .min(n);
+        if threads > 1 && n >= min {
             let chunk = n.div_ceil(threads);
             let work = &work;
             return std::thread::scope(|scope| {
@@ -532,6 +464,8 @@ fn parallel_chunks<T: Send>(n: usize, work: impl Fn(std::ops::Range<usize>) -> T
             });
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = min;
     vec![work(0..n)]
 }
 
@@ -539,6 +473,8 @@ fn parallel_chunks<T: Send>(n: usize, work: impl Fn(std::ops::Range<usize>) -> T
 /// faster than the default (which resists deliberate collisions, not needed
 /// here).
 type CellMap<V> = HashMap<IVec3, V, BuildHasherDefault<CellHasher>>;
+/// The same for tiles.
+type TileMap<V> = HashMap<IVec2, V, BuildHasherDefault<CellHasher>>;
 
 #[derive(Default)]
 struct CellHasher(u64);

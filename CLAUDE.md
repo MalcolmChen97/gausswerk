@@ -343,13 +343,26 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)
   over cells (0.1 m), coverage ≥ 0.5 = solid, 26-connected clusters < 64 cells dropped,
   mesh triangles solid; 8³ bit bricks in a hash map, plus per cell the mean height of its
-  content (u8), so ground reads the real surface, not cell tops. `Walker`: capsule whose
+  content (u8), so ground reads the real surface, not cell tops. Built in tiles (`TILE` = 64²
+  cell columns, full height) from a `CollisionSource`: a 28-byte copy per splat (center, two
+  axes fixed-point, alpha) in 16² cell bins with their max reach (~420 MB for 15M splats, ~0.3 s),
+  so tiles build on other threads while the document is edited. A tile builds with a one-brick
+  margin (clusters reaching it are kept) and keeps only its own bricks. The old whole-scene
+  build took 13 GB at 0.1 m and ~70 GB at 0.03 m on a 15M-splat scan (8 threads × 4 KB per
+  touched brick) and froze the machine; memory is now independent of the cell size. Splats
+  within ~a cell go to their center's cell, larger ones are sampled ~1σ apart (½–1 cell). `Walker`: capsule whose
   bottom sphere starts at step height (0.35 m); ground = highest surface under a footprint of
   ½ radius (bridges holes) within step range; walls push out horizontally, ceilings down;
-  moves split to ½ cell; nothing below at all = hover ("No ground below"). The grid is
-  rebuilt (next frame, after showing "Building collision…") when the document revision, up
-  axis or scale (> 30 %) changes: ~0.5 s on the 14.8M-splat house at 8 threads.
-  `gw-io/examples/collision.rs` builds a grid for a file and prints timing and ground samples.
+  moves split to ½ cell; nothing below at all = hover ("No ground below"). App side
+  (`walk.rs`, `Collision`): tiles within 16 cells of the walker must be built before it moves
+  (built at once on scoped threads when walking starts, after a frame showing "Building
+  collision…"), tiles within one tile are built ahead on background threads (≤ 4 at once,
+  sent back over a channel, tagged with a generation), tiles beyond two are dropped. A new
+  source is made when the document revision, up axis or scale (> 30 %) changes; walking goes
+  on over the old grid until the new one has the tiles around the walker. Densest tile of
+  the 15M-splat scan (2.5M splats reach it): ~0.4 s; app peak 3.7 GB walking it at 0.1 m.
+  `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
+  (`ALL=1`: every tile) and prints timing, memory and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
@@ -383,9 +396,10 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Walk: a better scale guess or a two-point "set scale" measurement, building the
-grid off the UI thread (keep the old one meanwhile; selections bump the revision too, so a
-selection made while walking costs a rebuild), smoother voxel-staircase walls.
+**Next:** Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
+two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
+selections bump the revision, so a selection made while walking costs one); faster tiles
+(cluster removal is ~25 % of a tile); smoother voxel-staircase walls.
 Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`

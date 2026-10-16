@@ -290,3 +290,68 @@ fn crouching_fits_under_low_overhangs() {
     assert!(!walker.fits(&grid, &BODY));
     assert!(walker.fits(&grid, &crouched));
 }
+
+#[test]
+fn tiles_built_one_by_one_match_the_whole_grid() {
+    // A floor across the four tiles around the origin, a wall along a tile
+    // edge, and a floater straddling one (dropped in both tiles).
+    let wall = Shape::Plane {
+        width: 3.0,
+        depth: 10.0,
+    };
+    let wall = splats(
+        wall,
+        Quat::from_rotation_z(FRAC_PI_2),
+        Vec3::new(0.0, 1.5, 0.0),
+    );
+    let floater = splats(
+        Shape::Disc { radius: 0.06 },
+        Quat::IDENTITY,
+        Vec3::new(TILE as f32 * CELL, 2.5, 1.0),
+    );
+    let doc = document(&[floor(), wall, floater]);
+    let whole = grid(&doc);
+    let source = CollisionSource::new(&doc, Quat::IDENTITY, &CollisionParams::with_cell(CELL));
+    let mut tiled = CollisionGrid::new(&source);
+    for key in source.tiles() {
+        tiled.insert(source.build_tile(key));
+    }
+    assert!(whole.solid_cells() > 0);
+    assert_eq!(tiled.solid_cells(), whole.solid_cells());
+    for x in -60..60 {
+        for z in -60..60 {
+            for y in -2..32 {
+                let c = IVec3::new(x, y, z);
+                assert_eq!(tiled.is_solid(c), whole.is_solid(c), "cell {c}");
+            }
+        }
+    }
+    assert!(!whole.is_solid(whole.cell_of(Vec3::new(TILE as f32 * CELL, 2.5, 1.0))));
+}
+
+#[test]
+fn grid_holds_only_the_tiles_it_was_given() {
+    let doc = document(&[floor()]);
+    let source = CollisionSource::new(&doc, Quat::IDENTITY, &CollisionParams::with_cell(CELL));
+    let mut grid = CollisionGrid::new(&source);
+    grid.insert(source.build_tile(IVec2::ZERO));
+    let inside = Vec3::new(1.0, 0.0, 1.0);
+    let outside = Vec3::new(-1.0, 0.0, 1.0);
+    assert!(grid.ground(inside, 0.1, 1.0, -1.0).is_some());
+    assert_eq!(grid.ground(outside, 0.1, 1.0, -1.0), None);
+    let one_tile = grid.solid_cells();
+    // Building a tile again replaces it.
+    grid.insert(source.build_tile(IVec2::ZERO));
+    assert_eq!(grid.solid_cells(), one_tile);
+    grid.insert(source.build_tile(IVec2::new(-1, 0)));
+    assert!(grid.ground(outside, 0.1, 1.0, -1.0).is_some());
+    grid.retain_tiles(|key| key != IVec2::ZERO);
+    assert_eq!(grid.ground(inside, 0.1, 1.0, -1.0), None);
+    assert!(grid.ground(outside, 0.1, 1.0, -1.0).is_some());
+    assert_eq!(grid.solid_cells(), one_tile);
+    assert_eq!(grid.tile_count(), 1);
+    // The tiles around a point.
+    let keys: Vec<_> = tiles_around(Vec3::new(0.5, 7.0, -0.5), 1.0, CELL).collect();
+    assert_eq!(keys.len(), 4);
+    assert!(keys.contains(&IVec2::new(-1, -1)) && keys.contains(&IVec2::new(0, 0)));
+}

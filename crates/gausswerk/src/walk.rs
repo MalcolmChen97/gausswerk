@@ -2,10 +2,16 @@
 //! it with flying). The collision math lives in `gw_core::collision`; this
 //! module keeps the grid up to date and moves the camera with the walker.
 
+use std::collections::HashSet;
+use std::sync::{Arc, mpsc};
+
 use eframe::egui;
 use glam::Vec3;
 use gw_core::Document;
-use gw_core::collision::{Body, CollisionGrid, CollisionParams, Walker};
+use gw_core::collision::{
+    Body, CollisionGrid, CollisionParams, CollisionSource, TILE, Tile, TileKey, Walker,
+    tiles_around,
+};
 use gw_core::mesh::Id;
 use gw_render::{OrbitCamera, UpAxis};
 
@@ -79,12 +85,148 @@ const CELL_TOLERANCE: f32 = 1.3;
 /// How quickly the eye catches up with a step up or down, per second.
 const STEP_SMOOTHING: f32 = 15.0;
 
+/// Tiles within this many cells of the walker (along the ground) must be
+/// built before it moves: more than its radius plus a frame's movement.
+const NEEDED_CELLS: f32 = 16.0;
+/// Tiles within this many cells are built ahead in the background.
+const AHEAD_CELLS: f32 = TILE as f32;
+/// Tiles farther away than this are dropped.
+const KEEP_CELLS: f32 = 2.0 * TILE as f32;
+/// Most tiles built in the background at once.
+const MAX_BUILDS: usize = 4;
+
 /// What a grid was built from, to tell when it's out of date.
 #[derive(Clone, Copy, PartialEq)]
 struct GridKey {
     document: Id,
     revision: u64,
     up: UpAxis,
+}
+
+/// A collision grid and what it's built from. Only the tiles around the
+/// walker are built (see `gw_core::collision`), so memory and build time
+/// don't grow with the scene.
+struct Collision {
+    key: GridKey,
+    /// Shared with the threads building tiles.
+    source: Arc<CollisionSource>,
+    grid: CollisionGrid,
+    /// Tiles being built in the background.
+    building: HashSet<TileKey>,
+    generation: u64,
+}
+
+/// The channel background tile builds send their tiles back on.
+struct Built {
+    sender: mpsc::Sender<(u64, Tile)>,
+    receiver: mpsc::Receiver<(u64, Tile)>,
+}
+
+impl Default for Built {
+    fn default() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self { sender, receiver }
+    }
+}
+
+impl Collision {
+    fn new(key: GridKey, source: Arc<CollisionSource>, generation: u64) -> Self {
+        Self {
+            key,
+            grid: CollisionGrid::new(&source),
+            source,
+            building: HashSet::new(),
+            generation,
+        }
+    }
+
+    /// Tiles within `cells` of `at` (in the grid frame), nearest first.
+    fn tiles_near(&self, at: Vec3, cells: f32) -> Vec<TileKey> {
+        let cell = self.grid.cell();
+        let mut keys: Vec<TileKey> = tiles_around(at, cells * cell, cell).collect();
+        keys.sort_by(|a, b| tile_gap(*a, at, cell).total_cmp(&tile_gap(*b, at, cell)));
+        keys
+    }
+
+    /// Whether the tiles a walker at `at` could touch are built.
+    fn ready(&self, at: Vec3) -> bool {
+        self.tiles_near(at, NEEDED_CELLS)
+            .into_iter()
+            .all(|key| self.grid.has_tile(key))
+    }
+
+    /// Builds the tiles needed at `at` right away, side by side on scoped
+    /// threads (natively).
+    fn build_now(&mut self, at: Vec3) {
+        let missing: Vec<TileKey> = self
+            .tiles_near(at, NEEDED_CELLS)
+            .into_iter()
+            .filter(|&key| !self.grid.has_tile(key))
+            .collect();
+        let source = &*self.source;
+        #[cfg(not(target_arch = "wasm32"))]
+        let tiles: Vec<Tile> = std::thread::scope(|scope| {
+            let handles: Vec<_> = missing
+                .iter()
+                .map(|&key| scope.spawn(move || source.build_tile(key)))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        #[cfg(target_arch = "wasm32")]
+        let tiles: Vec<Tile> = missing.iter().map(|&key| source.build_tile(key)).collect();
+        for tile in tiles {
+            self.grid.insert(tile);
+        }
+    }
+
+    /// Starts building the missing tiles near `at`, nearest first, in the
+    /// background (on the web: one per frame, on this thread).
+    fn request(&mut self, ctx: &egui::Context, built: &Built, at: Vec3) {
+        for key in self.tiles_near(at, AHEAD_CELLS) {
+            if self.building.len() >= MAX_BUILDS {
+                return;
+            }
+            if self.grid.has_tile(key) || self.building.contains(&key) {
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.building.insert(key);
+                let source = Arc::clone(&self.source);
+                let sender = built.sender.clone();
+                let ctx = ctx.clone();
+                let generation = self.generation;
+                std::thread::spawn(move || {
+                    let tile = source.build_tile(key);
+                    // The walk may have ended (and the receiver with it).
+                    let _ = sender.send((generation, tile));
+                    ctx.request_repaint();
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (ctx, built);
+                self.grid.insert(self.source.build_tile(key));
+                return;
+            }
+        }
+    }
+
+    /// Drops tiles far from `at`.
+    fn drop_far(&mut self, at: Vec3) {
+        let cell = self.grid.cell();
+        self.grid
+            .retain_tiles(|key| tile_gap(key, at, cell) <= KEEP_CELLS * cell);
+    }
+}
+
+/// How far `p` is from tile `key` along X or Z (0 inside it).
+fn tile_gap(key: TileKey, p: Vec3, cell: f32) -> f32 {
+    let size = TILE as f32 * cell;
+    let lo = key.as_vec2() * size;
+    let hi = lo + size;
+    let p = glam::Vec2::new(p.x, p.z);
+    (lo - p).max(p - hi).max(glam::Vec2::ZERO).max_element()
 }
 
 /// Walk-mode state: whether right-drag walks or flies, and the walker.
@@ -97,10 +239,17 @@ pub struct Walk {
     pub navigating: bool,
     /// Tab was pressed while navigating (taken out of egui's input first).
     pub tab_pressed: bool,
-    grid: Option<(GridKey, CollisionGrid)>,
-    /// The grid is out of date and gets rebuilt next frame, once the
-    /// "Building collision" note has been shown.
-    rebuild: bool,
+    /// The collision grid walked on.
+    collision: Option<Collision>,
+    /// A newer one (after an edit or rescaling), used once it has the tiles
+    /// around the walker.
+    next: Option<Collision>,
+    /// Numbers [`Collision`]s, so tiles built for an old one are dropped.
+    generation: u64,
+    /// Tiles built in the background arrive here.
+    built: Built,
+    /// Walking waits for collision tiles: "Building collision…".
+    waiting: bool,
     walker: Option<Walker>,
     /// The eye position the walker last put the camera at: if the camera is
     /// elsewhere, something else moved it and the walker starts afresh.
@@ -141,7 +290,7 @@ impl Walk {
 
     /// A note for the viewport: what walking is waiting for, if anything.
     pub fn note(&self) -> Option<&'static str> {
-        if self.rebuild {
+        if self.waiting {
             Some("Building collision…")
         } else if self.walker.is_some_and(|w| w.no_ground) {
             Some("No ground below")
@@ -149,6 +298,20 @@ impl Walk {
             Some("No room to stand up")
         } else {
             None
+        }
+    }
+
+    /// Puts the tiles built in the background into the grid they're for.
+    fn receive_tiles(&mut self) {
+        while let Ok((generation, tile)) = self.built.receiver.try_recv() {
+            let target = [&mut self.collision, &mut self.next]
+                .into_iter()
+                .flatten()
+                .find(|c| c.generation == generation);
+            if let Some(c) = target {
+                c.building.remove(&tile.key());
+                c.grid.insert(tile);
+            }
         }
     }
 
@@ -173,25 +336,60 @@ impl Walk {
             revision: doc.revision,
             up: camera.up,
         };
-        let current = self.grid.as_ref().is_some_and(|(k, grid)| {
-            let ratio = settings.cell() / grid.cell();
-            *k == key && ratio < CELL_TOLERANCE && ratio > 1.0 / CELL_TOLERANCE
-        });
-        if !current {
-            if !self.rebuild {
-                // Show the note first: building can take a moment.
-                self.rebuild = true;
+        let cell = settings.cell();
+        let fresh = |c: &Collision| {
+            let ratio = cell / c.grid.cell();
+            c.key == key && ratio < CELL_TOLERANCE && ratio > 1.0 / CELL_TOLERANCE
+        };
+        let frame = camera.up.to_y_up();
+        let at = frame * camera.eye();
+        if !self.collision.as_ref().is_some_and(fresh) && !self.next.as_ref().is_some_and(fresh) {
+            if self.collision.is_none() && !self.waiting {
+                // Show the note first: gathering the splats can take a moment.
+                self.waiting = true;
                 ctx.request_repaint();
                 return;
             }
-            let params = CollisionParams::with_cell(settings.cell());
-            let grid = CollisionGrid::build(doc, camera.up.to_y_up(), &params);
-            self.grid = Some((key, grid));
-            self.rebuild = false;
+            let params = CollisionParams::with_cell(cell);
+            let source = Arc::new(CollisionSource::new(doc, frame, &params));
+            self.generation += 1;
+            let mut next = Collision::new(key, source, self.generation);
+            if self.collision.is_none() {
+                // Nothing to walk on meanwhile: build what's needed now.
+                next.build_now(at);
+            }
+            self.next = Some(next);
         }
-        let Some((_, grid)) = &self.grid else {
+        self.receive_tiles();
+        // A newer grid replaces the one walked on once it has the tiles
+        // around the walker.
+        if let Some(next) = &mut self.next {
+            next.request(ctx, &self.built, at);
+            if next.ready(at) {
+                if self
+                    .collision
+                    .as_ref()
+                    .is_none_or(|c| c.grid.frame() != next.grid.frame())
+                {
+                    self.walker = None;
+                }
+                self.collision = self.next.take();
+            }
+        }
+        let Some(collision) = &mut self.collision else {
+            self.waiting = true;
+            ctx.request_repaint();
             return;
         };
+        collision.request(ctx, &self.built, at);
+        collision.drop_far(at);
+        // Wait for the tiles the walker could touch this frame.
+        self.waiting = !collision.ready(at);
+        if self.waiting {
+            ctx.request_repaint();
+            return;
+        }
+        let grid = &collision.grid;
 
         let u = settings.units_per_meter;
         let eye = camera.eye();
