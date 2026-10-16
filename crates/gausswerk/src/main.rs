@@ -10,6 +10,7 @@ mod lighting;
 mod loader;
 mod theme;
 mod viewport;
+mod walk;
 
 use std::sync::Arc;
 

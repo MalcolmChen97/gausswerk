@@ -7,6 +7,7 @@
 pub mod bake;
 pub mod bounds;
 mod cloud;
+pub mod collision;
 mod command;
 pub mod decimate;
 mod dirty;

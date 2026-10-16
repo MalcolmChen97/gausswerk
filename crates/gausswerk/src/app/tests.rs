@@ -329,6 +329,197 @@ fn right_drag_flies_with_wasd() {
     );
 }
 
+#[test]
+fn tab_while_right_dragging_walks_on_the_floor() {
+    // A 10 × 10 floor in the y = 0 plane; the scene is −Y up (the default).
+    let floor = gw_core::primitive::Shape::Plane {
+        width: 10.0,
+        depth: 10.0,
+    };
+    let surfels = floor.surfels(0.05, 0.3, 1);
+    let colors = vec![glam::Vec3::splat(0.6); surfels.len()];
+    let style = gw_core::primitive::SplatStyle::default();
+    let cloud = gw_core::primitive::surfels_to_cloud(&surfels, &colors, &style);
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Eye 3 m above the floor, looking along the horizon.
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = 0.0;
+    camera.target += glam::Vec3::new(0.0, -3.0, 0.0) - camera.eye();
+    let center = harness.state().viewport_rect.center();
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let hold = |harness: &mut Harness<'_, GausswerkApp>, key, pressed| {
+        harness.event(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    key(&mut harness, Key::Tab, Modifiers::NONE);
+    assert!(harness.state().walk.enabled);
+    for _ in 0..60 {
+        harness.step();
+    }
+    // The scale is guessed from the scene's size when walking starts.
+    let settings = &harness.state().walk_settings;
+    let u = settings.units_per_meter;
+    assert!(u > 0.2 && u < 1.0, "{u} units per meter");
+    let eye_height = settings.eye_height * u;
+    let eye = harness.state().camera.eye();
+    // Up is −Y: standing on the floor puts the eye at y = −eye height.
+    assert!((eye.y + eye_height).abs() < 0.01 * u, "eye at {eye}");
+
+    // Walking keeps the height.
+    hold(&mut harness, Key::W, true);
+    for _ in 0..10 {
+        harness.step();
+    }
+    hold(&mut harness, Key::W, false);
+    harness.step();
+    let walked = harness.state().camera.eye() - eye;
+    assert!(walked.length() > 0.3, "walked {walked}");
+    assert!(walked.y.abs() < 0.02, "walked {walked}");
+
+    // Ctrl crouches (the eye eases down to 60 %), and letting go stands up.
+    let eye_y = |harness: &Harness<'_, GausswerkApp>| harness.state().camera.eye().y;
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    for _ in 0..20 {
+        harness.step();
+    }
+    assert!(harness.state().walk.crouching);
+    let crouched = eye_y(&harness);
+    assert!((crouched + 0.6 * eye_height).abs() < 0.01 * u, "eye at {crouched}");
+    set_modifiers(&mut harness, Modifiers::NONE);
+    for _ in 0..20 {
+        harness.step();
+    }
+    assert!(!harness.state().walk.crouching);
+    let standing = eye_y(&harness);
+    assert!((standing + eye_height).abs() < 0.01 * u, "eye at {standing}");
+
+    // E takes off into flight, which stays on for the next drag.
+    key(&mut harness, Key::E, Modifiers::NONE);
+    assert!(!harness.state().walk.enabled);
+    harness.event(right_button(false));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    assert!(!harness.state().walk.enabled);
+    harness.event(right_button(false));
+    harness.step();
+}
+
+/// Walks through a real scene, printing where the walker goes and saving
+/// frames: `GAUSSWERK_TEST_PLY=scene.ply [GAUSSWERK_TEST_UP=+z]
+/// GAUSSWERK_TEST_SHOTS=dir cargo test --release -p gausswerk -- --ignored
+/// --nocapture real_scene_walk`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn real_scene_walk() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
+        eprintln!("GAUSSWERK_TEST_PLY not set");
+        return;
+    };
+    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let Some(mut harness) = harness_with(cloud) else {
+        return;
+    };
+    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
+        let labels = ["+y", "-y", "+z", "-z"];
+        let i = labels
+            .iter()
+            .position(|l| *l == up)
+            .expect("+y, -y, +z or -z");
+        harness.state_mut().camera.up = UpAxis::ALL[i];
+    }
+    // Start a little above the middle of the scene, looking along the horizon.
+    let positions = &doc(&harness).splats.positions;
+    let sample: Vec<[f32; 3]> = positions.iter().step_by(100).copied().collect();
+    let (middle, radius) = gw_core::bounds::robust_bounds(&sample).unwrap();
+    let camera = &mut harness.state_mut().camera;
+    let up = camera.up.to_y_up().inverse() * glam::Vec3::Y;
+    camera.pitch = 0.0;
+    camera.target += middle + up * radius * 0.3 - camera.eye();
+    let center = harness.state().viewport_rect.center();
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let report = |harness: &Harness<'_, GausswerkApp>, what: &str| {
+        let app = harness.state();
+        eprintln!(
+            "{what}: eye {:.3}, {:.3} units per meter, {:?}",
+            app.camera.eye(),
+            app.walk_settings.units_per_meter,
+            app.walk.note()
+        );
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    report(&harness, "start");
+    key(&mut harness, Key::Tab, Modifiers::NONE);
+    let t = std::time::Instant::now();
+    harness.step();
+    eprintln!("collision grid built in {:?}", t.elapsed());
+    for _ in 0..40 {
+        harness.step();
+    }
+    report(&harness, "landed");
+    // `GAUSSWERK_TEST_UNITS` overrides the guessed scale (units per meter).
+    if let Ok(units) = std::env::var("GAUSSWERK_TEST_UNITS") {
+        harness.state_mut().walk_settings.units_per_meter = units.parse().unwrap();
+        for _ in 0..20 {
+            harness.step();
+        }
+        report(&harness, "rescaled");
+    }
+    shot(&mut harness, "walk_0_landed");
+    for (i, turn) in [0.0, 200.0, 200.0].into_iter().enumerate() {
+        // 0.004 rad per point: 200 points turn about 46°.
+        harness.event(Event::PointerMoved(center + egui::vec2(turn, 0.0)));
+        harness.step();
+        harness.event(Event::Key {
+            key: Key::W,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        for _ in 0..30 {
+            harness.step();
+        }
+        harness.event(Event::Key {
+            key: Key::W,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        report(&harness, &format!("walked {i}"));
+        shot(&mut harness, &format!("walk_{}_walked", i + 1));
+    }
+    harness.event(right_button(false));
+    harness.step();
+}
+
 /// Renders a real mesh file, lit by the default sky and a sun, into
 /// `GAUSSWERK_TEST_SHOTS`: `GAUSSWERK_TEST_MESH=model.glb
 /// GAUSSWERK_TEST_SHOTS=dir cargo test -p gausswerk -- --ignored real_mesh`

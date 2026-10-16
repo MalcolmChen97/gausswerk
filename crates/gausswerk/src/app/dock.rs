@@ -153,7 +153,18 @@ impl GausswerkApp {
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
 
         let tool_active = self.active_tool.is_some() || self.editing_axes;
-        viewport::navigate(ui, &response, &mut self.camera, tool_active);
+        viewport::navigate(
+            ui,
+            &response,
+            &mut self.camera,
+            tool_active,
+            &mut self.walk,
+            &mut self.walk_settings,
+            self.document.as_deref(),
+        );
+        if self.walk.navigating {
+            self.navigation_hint(ui, rect);
+        }
         // Double-click focuses on what's under the cursor. With a tool active,
         // plain clicks are the tool's, so Alt is needed, as for orbiting.
         let (double, alt, pos) = ui.input(|i| {
@@ -226,6 +237,29 @@ impl GausswerkApp {
             _ => None,
         });
         self.frame_actions.extend(actions);
+    }
+
+    /// Which way right-drag moves, and how to switch, in the viewport's corner.
+    fn navigation_hint(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let mut text = if self.walk.enabled {
+            format!(
+                "Walk · Tab: fly · E: take off · Space: jump · Ctrl: crouch · Wheel: player size \
+                 ({:.3} units per meter)",
+                self.walk_settings.units_per_meter
+            )
+        } else {
+            "Fly · Tab: walk".to_owned()
+        };
+        if let Some(note) = self.walk.note() {
+            text = format!("{text}\n{note}");
+        }
+        let painter = ui.painter_at(rect);
+        let font = egui::FontId::proportional(13.0);
+        let galley = painter.layout_no_wrap(text, font, egui::Color32::WHITE);
+        let pos = rect.left_top() + egui::vec2(10.0, 8.0);
+        let background = egui::Rect::from_min_size(pos, galley.size()).expand(5.0);
+        painter.rect_filled(background, 4.0, egui::Color32::from_black_alpha(140));
+        painter.galley(pos, galley, egui::Color32::WHITE);
     }
 
     fn camera_focus(&self) -> CameraFocus {
@@ -303,6 +337,7 @@ impl GausswerkApp {
         ui.label(
             egui::RichText::new(
                 "Right drag: fly (WASD, Q/E, Shift/Ctrl, wheel = speed)\n\
+                 Tab while right-dragging: walk (Space: jump, Ctrl: crouch, E: take off, wheel = size)\n\
                  Middle drag: pan · Wheel: zoom · F: frame\n\
                  Left drag: orbit (Alt + left with a tool)\n\
                  Double-click: focus on the point (Alt + double-click with a tool)\n\

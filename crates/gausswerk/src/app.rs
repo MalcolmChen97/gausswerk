@@ -28,6 +28,7 @@ use crate::lighting::LightingSettings;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{self, FrameExtras, ViewSettings, ViewportResources};
+use crate::walk::{Walk, WalkSettings};
 use dock::Tab;
 
 /// Key for the UI state saved between sessions.
@@ -48,6 +49,8 @@ struct Persisted {
     fov_degrees: f32,
     #[serde(default)]
     lighting: LightingSettings,
+    #[serde(default)]
+    walk: WalkSettings,
 }
 
 fn default_fov_degrees() -> f32 {
@@ -66,6 +69,9 @@ pub struct GausswerkApp {
     document: Option<Arc<Document>>,
     history: History,
     camera: OrbitCamera,
+    /// Right-drag walking (Tab) and its collision grid.
+    walk: Walk,
+    walk_settings: WalkSettings,
     view_settings: ViewSettings,
     lighting: LightingSettings,
     /// The loaded environment map; `None` = the default sky.
@@ -233,6 +239,8 @@ impl GausswerkApp {
             document: None,
             history: History::default(),
             camera: OrbitCamera::default(),
+            walk: Walk::default(),
+            walk_settings: WalkSettings::default(),
             view_settings: ViewSettings::default(),
             lighting: LightingSettings::default(),
             environment: None,
@@ -289,6 +297,7 @@ impl GausswerkApp {
                 .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
                 .to_radians();
             app.lighting = saved.lighting;
+            app.walk_settings = saved.walk;
         }
         app.theme.apply(&cc.egui_ctx);
         app
@@ -1389,6 +1398,25 @@ impl GausswerkApp {
                 .logarithmic(true)
                 .text("Fly speed"),
         );
+        let walk = &mut self.walk_settings;
+        ui.add(
+            egui::Slider::new(
+                &mut walk.units_per_meter,
+                WalkSettings::MIN_UNITS_PER_METER..=WalkSettings::MAX_UNITS_PER_METER,
+            )
+            .logarithmic(true)
+            .text("Units per meter"),
+        )
+        .on_hover_text(
+            "Scene units in one meter, for walking (Tab while right-dragging): it sizes \
+             the player, speeds and gravity. Scans have arbitrary units; the wheel changes \
+             it while walking.",
+        );
+        ui.add(
+            egui::Slider::new(&mut walk.eye_height, 0.3..=3.0)
+                .suffix(" m")
+                .text("Eye height"),
+        );
     }
 }
 
@@ -1514,6 +1542,10 @@ impl eframe::App for GausswerkApp {
         self.finish_frame(&ctx);
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::walk::intercept_tab(&mut self.walk, raw_input);
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let persisted = Persisted {
             dock: self.dock.clone(),
@@ -1527,6 +1559,7 @@ impl eframe::App for GausswerkApp {
             orthographic: self.camera.projection == Projection::Orthographic,
             fov_degrees: self.camera.fov_y.to_degrees(),
             lighting: self.lighting.clone(),
+            walk: self.walk_settings.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

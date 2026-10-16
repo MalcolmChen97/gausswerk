@@ -333,6 +333,23 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
   (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
   ortho focus pans instead of turning.
+- Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging
+  toggles walk/fly (sticky across drags; `walk::intercept_tab` in `raw_input_hook` keeps egui
+  from using Tab for focus). Walking: WASD, Shift runs, Ctrl crouches (eye at 0.6×, half
+  speed; stands up only where the standing capsule `Walker::fits`), Space jumps, E takes off
+  into flight, the wheel scales the player (`WalkSettings::units_per_meter`, per scene, not
+  persisted: guessed as robust scene radius / 8 m, mesh-only = 1; off ~5× on the aerial house
+  scene, which is ~0.035). Physics runs only while right-dragging. `CollisionGrid::build`
+  (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)
+  over cells (0.1 m), coverage ≥ 0.5 = solid, 26-connected clusters < 64 cells dropped,
+  mesh triangles solid; 8³ bit bricks in a hash map, plus per cell the mean height of its
+  content (u8), so ground reads the real surface, not cell tops. `Walker`: capsule whose
+  bottom sphere starts at step height (0.35 m); ground = highest surface under a footprint of
+  ½ radius (bridges holes) within step range; walls push out horizontally, ceilings down;
+  moves split to ½ cell; nothing below at all = hover ("No ground below"). The grid is
+  rebuilt (next frame, after showing "Building collision…") when the document revision, up
+  axis or scale (> 30 %) changes: ~0.5 s on the 14.8M-splat house at 8 threads.
+  `gw-io/examples/collision.rs` builds a grid for a file and prints timing and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
@@ -354,6 +371,9 @@ Testing:
   test frame, mostly CPU passes over all splats (counts, selection center, command building).
   `GAUSSWERK_TEST_MESH=<file> [GAUSSWERK_TEST_HDRI=<file>] GAUSSWERK_TEST_SHOTS=<dir> cargo
   test -p gausswerk -- --ignored real_mesh` renders a real mesh (Khronos DamagedHelmet works).
+  `GAUSSWERK_TEST_PLY=<file> [GAUSSWERK_TEST_UP=+z] [GAUSSWERK_TEST_UNITS=0.035]
+  GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored --nocapture
+  real_scene_walk` drops a walker above the scene's middle and walks (the house is +Z up).
 - The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
   the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
@@ -363,7 +383,10 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
+**Next:** Walk: a better scale guess or a two-point "set scale" measurement, building the
+grid off the UI thread (keep the old one meanwhile; selections bump the revision too, so a
+selection made while walking costs a rebuild), smoother voxel-staircase walls.
+Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
 import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU

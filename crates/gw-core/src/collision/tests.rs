@@ -1,0 +1,292 @@
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::Arc;
+
+use glam::{Quat, Vec3};
+
+use super::*;
+use crate::mesh::{Material, Mesh, MeshScene, Primitive};
+use crate::primitive::{Shape, SplatStyle, surfels_to_cloud};
+use crate::{Layer, SplatCloud};
+
+const CELL: f32 = 0.1;
+/// Surfaces read up to one cell high (the top of the cell they fall in).
+const TOLERANCE: f32 = CELL * 1.01;
+const BODY: Body = Body {
+    radius: 0.25,
+    height: 1.8,
+    step: 0.35,
+};
+const GRAVITY: f32 = 9.81;
+const DT: f32 = 1.0 / 60.0;
+
+/// Splats covering `shape`, turned by `rotation` and moved to `offset`.
+fn splats(shape: Shape, rotation: Quat, offset: Vec3) -> SplatCloud {
+    let mut surfels = shape.surfels(0.05, 0.3, 7);
+    for s in &mut surfels {
+        s.position = rotation * s.position + offset;
+        s.rotation = rotation * s.rotation;
+    }
+    surfels_to_cloud(
+        &surfels,
+        &vec![Vec3::ONE; surfels.len()],
+        &SplatStyle::default(),
+    )
+}
+
+fn floor() -> SplatCloud {
+    let plane = Shape::Plane {
+        width: 10.0,
+        depth: 10.0,
+    };
+    splats(plane, Quat::IDENTITY, Vec3::ZERO)
+}
+
+fn document(parts: &[SplatCloud]) -> Document {
+    let mut cloud = SplatCloud::with_capacity(0, 0);
+    for part in parts {
+        cloud.append(part);
+    }
+    Document::new(cloud, "test")
+}
+
+fn grid(doc: &Document) -> CollisionGrid {
+    CollisionGrid::build(doc, Quat::IDENTITY, &CollisionParams::with_cell(CELL))
+}
+
+/// Steps `walker` for `seconds` at `velocity`.
+fn walk(walker: &mut Walker, grid: &CollisionGrid, velocity: Vec3, seconds: f32) {
+    for _ in 0..(seconds / DT) as usize {
+        walker.step(grid, &BODY, velocity, None, GRAVITY, DT);
+    }
+}
+
+#[test]
+fn floor_is_found_and_floaters_are_dropped() {
+    // A few splats floating at head height.
+    let floater = splats(Shape::Disc { radius: 0.06 }, Quat::IDENTITY, Vec3::Y * 1.5);
+    let doc = document(&[floor(), floater]);
+    let grid = grid(&doc);
+    let g = grid.ground(Vec3::ZERO, 0.1, 1.0, -1.0).expect("floor");
+    assert!(g.abs() <= TOLERANCE, "floor at {g}");
+    assert!(!grid.is_solid(grid.cell_of(Vec3::Y * 1.5)));
+    // From above the floater, the floor is the only ground.
+    let g = grid.ground(Vec3::ZERO, 0.1, 3.0, -1.0).unwrap();
+    assert!(g.abs() <= TOLERANCE);
+    // Nothing outside the floor.
+    assert_eq!(grid.ground(Vec3::X * 20.0, 0.1, 3.0, -10.0), None);
+}
+
+#[test]
+fn faint_and_hidden_splats_are_not_solid() {
+    let mut faint = floor();
+    let style = SplatStyle {
+        opacity: 0.01,
+        ..Default::default()
+    };
+    faint.opacities.fill(crate::primitive::logit(style.opacity));
+    assert_eq!(grid(&document(&[faint])).solid_cells(), 0);
+
+    let mut doc = document(&[floor()]);
+    doc.layers[0].visible = false;
+    assert_eq!(grid(&doc).solid_cells(), 0);
+}
+
+#[test]
+fn walker_falls_and_lands() {
+    let doc = document(&[floor()]);
+    let grid = grid(&doc);
+    let mut walker = Walker::new(&grid, Vec3::Y * 3.0, &BODY);
+    assert!(!walker.on_ground);
+    walk(&mut walker, &grid, Vec3::ZERO, 2.0);
+    assert!(walker.on_ground);
+    assert!(
+        walker.feet.y.abs() <= TOLERANCE,
+        "feet at {}",
+        walker.feet.y
+    );
+    // And stays there while walking.
+    walk(&mut walker, &grid, Vec3::X * 1.5, 2.0);
+    assert!(walker.on_ground);
+    assert!(
+        (walker.feet.x - 3.0).abs() < 0.05,
+        "feet at {}",
+        walker.feet
+    );
+    assert!(walker.feet.y.abs() <= TOLERANCE);
+}
+
+#[test]
+fn walker_starting_below_eye_height_stands_on_the_floor() {
+    let doc = document(&[floor()]);
+    let grid = grid(&doc);
+    // Feet under the floor, head above it.
+    let walker = Walker::new(&grid, Vec3::Y * -1.0, &BODY);
+    assert!(walker.on_ground);
+    assert!(walker.feet.y.abs() <= TOLERANCE);
+}
+
+#[test]
+fn walls_stop_the_walker_and_it_slides_along_them() {
+    // A wall facing −X at x = 2.
+    let wall = Shape::Plane {
+        width: 3.0,
+        depth: 10.0,
+    };
+    let wall = splats(
+        wall,
+        Quat::from_rotation_z(FRAC_PI_2),
+        Vec3::new(2.0, 1.5, 0.0),
+    );
+    let doc = document(&[floor(), wall]);
+    let grid = grid(&doc);
+    let mut walker = Walker::new(&grid, Vec3::ZERO, &BODY);
+    // Diagonally into the wall: blocked along X, still moving along Z.
+    walk(&mut walker, &grid, Vec3::new(1.5, 0.0, 1.5), 3.0);
+    let gap = 2.0 - walker.feet.x;
+    assert!(
+        gap > BODY.radius - 2.0 * CELL && gap < BODY.radius + 2.0 * CELL,
+        "feet at {}",
+        walker.feet
+    );
+    assert!(walker.feet.z > 4.0, "feet at {}", walker.feet);
+    assert!(walker.on_ground);
+}
+
+#[test]
+fn low_ledges_are_climbed_and_high_ones_block() {
+    let step = |height: f32| {
+        let size = Vec3::new(2.0, height, 4.0);
+        splats(
+            Shape::Box { size },
+            Quat::IDENTITY,
+            Vec3::new(2.0, height * 0.5, 0.0),
+        )
+    };
+    for (height, climbed) in [(0.2, true), (0.7, false)] {
+        let doc = document(&[floor(), step(height)]);
+        let grid = grid(&doc);
+        let mut walker = Walker::new(&grid, Vec3::new(-1.0, 0.0, 0.0), &BODY);
+        walk(&mut walker, &grid, Vec3::X * 1.5, 2.0);
+        assert_eq!(
+            walker.feet.x > 1.0,
+            climbed,
+            "{height}: feet at {}",
+            walker.feet
+        );
+        if climbed {
+            assert!(
+                (walker.feet.y - height).abs() <= TOLERANCE,
+                "feet at {}",
+                walker.feet
+            );
+        }
+    }
+}
+
+#[test]
+fn ceilings_stop_jumps() {
+    let ceiling = Shape::Plane {
+        width: 10.0,
+        depth: 10.0,
+    };
+    let ceiling = splats(ceiling, Quat::from_rotation_x(PI), Vec3::Y * 2.2);
+    let doc = document(&[floor(), ceiling]);
+    let grid = grid(&doc);
+    let mut walker = Walker::new(&grid, Vec3::ZERO, &BODY);
+    let mut highest: f32 = 0.0;
+    walker.step(&grid, &BODY, Vec3::ZERO, Some(4.0), GRAVITY, DT);
+    for _ in 0..120 {
+        walker.step(&grid, &BODY, Vec3::ZERO, None, GRAVITY, DT);
+        highest = highest.max(walker.feet.y);
+    }
+    // The head stays below the ceiling (a 4 m/s jump would rise 0.8 m).
+    assert!(highest + BODY.height <= 2.2 + CELL, "rose to {highest}");
+    assert!(highest > 0.2);
+    assert!(walker.on_ground);
+}
+
+#[test]
+fn walker_hovers_where_there_is_no_ground() {
+    let doc = document(&[floor()]);
+    let grid = grid(&doc);
+    let mut walker = Walker::new(&grid, Vec3::new(20.0, 1.0, 0.0), &BODY);
+    walk(&mut walker, &grid, Vec3::ZERO, 1.0);
+    assert!(walker.no_ground);
+    assert_eq!(walker.feet.y, 1.0);
+}
+
+#[test]
+fn up_axis_frame_is_applied() {
+    // −Y up, as in COLMAP scenes: the walker starts at world y = −3, above
+    // the floor, and falls towards +Y.
+    let doc = document(&[floor()]);
+    let frame = Quat::from_rotation_x(PI);
+    let grid = CollisionGrid::build(&doc, frame, &CollisionParams::with_cell(CELL));
+    let start = grid.to_grid(Vec3::new(0.5, -3.0, 0.5));
+    let mut walker = Walker::new(&grid, start, &BODY);
+    walk(&mut walker, &grid, Vec3::ZERO, 2.0);
+    assert!(walker.on_ground);
+    let feet = grid.to_world(walker.feet);
+    assert!(feet.y.abs() <= TOLERANCE, "feet at {feet}");
+}
+
+#[test]
+fn meshes_are_solid() {
+    let positions = vec![
+        [-5.0, 0.0, -5.0],
+        [5.0, 0.0, -5.0],
+        [5.0, 0.0, 5.0],
+        [-5.0, 0.0, 5.0],
+    ];
+    let prim = Primitive::new(
+        positions,
+        None,
+        vec![0, 2, 1, 0, 3, 2],
+        Arc::new(Material::default()),
+    );
+    let scene = MeshScene::single(Mesh::new("floor", vec![prim]));
+    let mut doc = Document::with_layer(Layer::mesh("floor", scene));
+    doc.layers[0].transform.translation = Vec3::Y * 1.0;
+    let grid = grid(&doc);
+    let g = grid.ground(Vec3::ZERO, 0.1, 3.0, -1.0).expect("mesh floor");
+    assert!((g - 1.0).abs() <= TOLERANCE, "floor at {g}");
+}
+
+#[test]
+fn hasher_spreads_neighbouring_cells() {
+    use std::hash::BuildHasher;
+    let hasher = BuildHasherDefault::<CellHasher>::default();
+    let mut low_bits = std::collections::HashSet::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            low_bits.insert(hasher.hash_one(IVec3::new(x, 0, z)) & 0xff);
+        }
+    }
+    assert!(low_bits.len() > 140, "{} distinct", low_bits.len());
+}
+
+#[test]
+fn crouching_fits_under_low_overhangs() {
+    // A 1.4 m high slab over x in [1, 3]: too low to stand under.
+    let slab = Shape::Plane {
+        width: 2.0,
+        depth: 10.0,
+    };
+    let slab = splats(slab, Quat::from_rotation_x(PI), Vec3::new(2.0, 1.4, 0.0));
+    let doc = document(&[floor(), slab]);
+    let grid = grid(&doc);
+    let crouched = Body {
+        height: 1.1,
+        ..BODY
+    };
+    let mut walker = Walker::new(&grid, Vec3::ZERO, &crouched);
+    assert!(walker.fits(&grid, &BODY));
+    // Crouched, the walker gets under the slab, where it can't stand up.
+    for _ in 0..(1.5 / DT) as usize {
+        walker.step(&grid, &crouched, Vec3::X * 1.5, None, GRAVITY, DT);
+    }
+    assert!(walker.feet.x > 2.0, "feet at {}", walker.feet);
+    assert!(walker.feet.y.abs() <= TOLERANCE, "feet at {}", walker.feet);
+    assert!(!walker.fits(&grid, &BODY));
+    assert!(walker.fits(&grid, &crouched));
+}

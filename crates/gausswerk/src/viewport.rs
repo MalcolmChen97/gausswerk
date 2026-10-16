@@ -1,6 +1,7 @@
 //! The 3D viewport: camera input and the egui paint callback that draws the
 //! meshes, background and splats.
 
+use crate::walk::{Walk, WalkInput, WalkSettings};
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
@@ -98,14 +99,19 @@ pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
 }
 
 /// Camera controls. Right button held: fly (mouse look, WASD to move, Q/E down/up,
-/// Shift faster, Ctrl slower, scroll changes speed). Middle drag pans and the
-/// wheel zooms. Left drag orbits and Shift + left drag pans, unless a tool is
-/// active: then the left button belongs to the tool and Alt + left drag orbits.
+/// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
+/// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player). Middle
+/// drag pans and the wheel zooms. Left drag orbits and Shift + left drag pans,
+/// unless a tool is active: then the left button belongs to the tool and Alt +
+/// left drag orbits.
 pub fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,
     camera: &mut OrbitCamera,
     tool_active: bool,
+    walk: &mut Walk,
+    walk_settings: &mut WalkSettings,
+    doc: Option<&gw_core::Document>,
 ) {
     let height = response.rect.height().max(1.0);
     let (secondary_down, pointer_delta, modifiers, scroll, dt) = ui.input(|i| {
@@ -118,10 +124,39 @@ pub fn navigate(
         )
     });
 
-    if secondary_down && response.is_pointer_button_down_on() {
+    walk.navigating = secondary_down && response.is_pointer_button_down_on();
+    if walk.navigating {
         camera.look(pointer_delta.x * 0.004, pointer_delta.y * 0.004);
         let key = |k| ui.input(|i| i.key_down(k)) as i32 as f32;
         use egui::Key;
+        let pressed = |k| ui.input(|i| i.key_pressed(k));
+        // Tab normally arrives through `walk::intercept_tab`; tests that
+        // drive `ui` directly bypass it.
+        if std::mem::take(&mut walk.tab_pressed) || pressed(Key::Tab) {
+            walk.toggle();
+        }
+        if walk.enabled && pressed(Key::E) {
+            walk.take_off();
+        }
+        if walk.enabled {
+            let input = WalkInput {
+                direction: glam::Vec3::new(
+                    key(Key::D) - key(Key::A),
+                    0.0,
+                    key(Key::W) - key(Key::S),
+                ),
+                run: modifiers.shift,
+                crouch: modifiers.command,
+                jump: pressed(Key::Space),
+                dt,
+            };
+            walk.update(ui.ctx(), camera, doc, walk_settings, &input);
+            if scroll != 0.0 {
+                walk_settings.scale((scroll * 0.002).exp());
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
         let dir = glam::Vec3::new(
             key(Key::D) - key(Key::A),
             key(Key::E) - key(Key::Q),
