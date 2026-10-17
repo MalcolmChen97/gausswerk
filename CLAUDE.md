@@ -164,7 +164,11 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   callback asks for repaints while busy). Per direction: orthographic depth maps (512², the opaque
   meshes' box grown by ½ its size per side, fitted per direction (`sky_views`; texel per
   direction in `dirs.w` / `texels`), depth range = reach) of the meshes alone (shadow pipeline) and
-  the splats alone (`fs_occluder`: alpha ≥ `SURFACE_ALPHA`, center depth). Only splats a map
+  the splats alone (`fs_occluder`: stochastic transparency, each fragment kept with probability
+  = its alpha by a PCG hash of splat, texel and direction (`SkyView::seed`), so translucent
+  layers block as their combined opacity does and the noise averages over directions (a fixed
+  alpha threshold left captured walls of translucent layers patchy); alpha < 0.05 dropped;
+  center depth). Only splats a map
   sees take part: at a run's start `sky.wgsl`'s `cull` lists them (world box of all maps, then
   each map with a 3σ margin; atomic append), `args` writes indirect draw/dispatch arguments, and
   the occluder passes bind the list in place of the depth order. Splats (compute, `main`,

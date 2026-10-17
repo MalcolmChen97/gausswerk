@@ -24,6 +24,9 @@ pub(crate) struct SkyView {
     pub far: f32,
     /// Texel size in world units (the larger side, if they aren't square).
     pub texel: f32,
+    /// Seeds the random choices of its occluder pass (`fs_occluder`), so
+    /// each direction makes different ones.
+    pub seed: u32,
 }
 
 impl SkyView {
@@ -354,7 +357,7 @@ impl SplatRenderer {
                 range: [0.0; 4],
                 paint: [0.0; 4],
                 paint_opacity: [0.0; 4],
-                sky: [0.0, 1.0 / view.far, group, 0.0],
+                sky: [0.0, 1.0 / view.far, group, view.seed as f32],
                 place,
                 lattice,
             };

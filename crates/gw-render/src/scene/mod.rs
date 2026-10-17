@@ -1709,6 +1709,30 @@ mod tests {
     }
 
     #[test]
+    fn translucent_splats_cast_shadows_together() {
+        // A wall of splats that are each only 30 % opaque, but overlap into
+        // a nearly opaque surface (as captured walls often are): it shades the
+        // floor about as much as a wall of opaque splats does.
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let darkening = |opacity: f32| {
+            let mut wall = SplatCloud::with_capacity(0, 0);
+            splat_sheet(&mut wall, 2, -8.0, [-1.0, 1.0], [-2.0, 0.0], 0.05);
+            // Stored before the sigmoid.
+            wall.opacities.fill((opacity / (1.0 - opacity)).ln());
+            let on = render(&[&floor], Some(&wall), contact_lighting(true), 1.2)?;
+            let off = render(&[&floor], Some(&wall), contact_lighting(false), 1.2)?;
+            Some(luma(pixel(&off, 32, 45)) - luma(pixel(&on, 32, 45)))
+        };
+        let Some(opaque) = darkening(0.99) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let translucent = darkening(0.3).unwrap();
+        assert!(opaque > 5.0, "{opaque}");
+        assert!(translucent > 0.7 * opaque, "{translucent} vs {opaque}");
+    }
+
+    #[test]
     fn contact_shadows_darken_meshes_next_to_splats() {
         // A splat wall stands on a mesh floor: the floor in front of it is
         // darker than off to the side, which isn't changed.

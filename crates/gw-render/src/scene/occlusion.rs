@@ -279,6 +279,7 @@ fn sky_views(lo: Vec3, hi: Vec3, up: Vec3, reach: f32) -> Vec<SkyView> {
                 dir,
                 far,
                 texel: (max - min).max_element() / MAP_SIZE as f32,
+                seed: k as u32,
             }
         })
         .collect()

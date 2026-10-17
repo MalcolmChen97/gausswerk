@@ -32,7 +32,8 @@ struct Uniforms {
     paint_opacity: vec4<f32>,
     // x: strength of the contact shadows in `sky_shade` (0 = off).
     // y: in the sky occluder pass, depth-map units per world unit; z: which
-    //    casting layers it draws (1 = captured, 2 = added).
+    //    casting layers it draws (1 = captured, 2 = added); w: the sky
+    //    direction's number (seeds its random choices).
     sky: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
@@ -68,6 +69,8 @@ struct VsOut {
     @location(2) screen: vec2<f32>,
     // View depth of the splat's center.
     @location(3) @interpolate(flat) depth: f32,
+    // The splat's index (for the sky occluder pass's random choices).
+    @location(4) @interpolate(flat) id: u32,
 };
 
 const CULLED = vec4<f32>(0.0, 0.0, 2.0, 1.0);
@@ -253,6 +256,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.local = corner;
     out.screen = vec2<f32>(out.position.x * 0.5 + 0.5, 0.5 - out.position.y * 0.5);
     out.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
+    out.id = idx;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
@@ -333,13 +337,29 @@ fn fs_surface(in: VsOut) -> SurfaceOut {
     return out;
 }
 
-// The sky occluder pass (contact shadows): like the surface pass, but seen
-// from a sky direction, keeping the depth along it (0–1 over the map's range).
+// PCG hash (Jarzynski & Olano 2020): well-mixed bits from any input.
+fn pcg(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// The sky occluder pass (contact shadows): the depth along a sky direction
+// (0–1 over the map's range) of the nearest fragment kept. Each fragment is
+// kept with the probability of its opacity (stochastic transparency), with
+// choices independent per splat, texel and direction: so several translucent
+// layers block as much as their combined opacity does, nearest first,
+// without sorting, and the noise averages out over the directions.
 @fragment
 fn fs_occluder(in: VsOut) -> @builtin(frag_depth) f32 {
     let r2 = dot(in.local, in.local);
     let z = in.depth * u.sky.y;
-    if r2 > 4.0 || exp(-r2) * in.color.a < SURFACE_ALPHA || z < 0.0 || z > 1.0 {
+    let alpha = exp(-r2) * in.color.a;
+    let texel = vec2<u32>(in.position.xy);
+    let h = pcg(in.id ^ pcg(texel.x ^ pcg(texel.y ^ pcg(u32(u.sky.w)))));
+    let chance = f32(h >> 8u) / 16777216.0;
+    // Nearly invisible fragments (faint floaters) are left out.
+    if r2 > 4.0 || alpha < 0.05 || alpha <= chance || z < 0.0 || z > 1.0 {
         discard;
     }
     return z;
