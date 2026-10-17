@@ -94,6 +94,7 @@ pub fn layer_params(doc: &Document, preview: Option<(usize, Layer)>) -> Vec<Laye
                 color: layer.adjust.matrix(),
                 opacity: layer.adjust.opacity,
                 visible: layer.is_shown(),
+                contact_shadows: layer.contact_shadows,
             }
         })
         .collect()

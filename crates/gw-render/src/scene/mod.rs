@@ -125,6 +125,9 @@ pub struct MeshDraw {
     /// Color adjustment (linear RGB) and opacity factor.
     pub color: Mat3,
     pub opacity: f32,
+    /// The layer's contact shadow settings: blocks the sky / is shaded.
+    pub casts: bool,
+    pub receives: bool,
 }
 
 /// Appends the draws for the visible nodes of `scene`, placed by `layer`.
@@ -143,6 +146,8 @@ pub fn collect_draws(scene: &MeshScene, layer: &LayerParams, out: &mut Vec<MeshD
                 model,
                 color: layer.color * r.tint,
                 opacity: layer.opacity * r.opacity,
+                casts: layer.contact_shadows.casts,
+                receives: layer.contact_shadows.receives,
             });
         }
     }
@@ -230,7 +235,7 @@ impl DrawUniform {
             model: draw.model.to_cols_array_2d(),
             normal: mat3_padded(model3.inverse().transpose()),
             color: mat3_padded(draw.color),
-            params: [draw.opacity, 0.0, 0.0, 0.0],
+            params: [draw.opacity, draw.receives as u32 as f32, 0.0, 0.0],
         }
     }
 }
@@ -1358,6 +1363,30 @@ mod tests {
         fov: f32,
         sh_degree: u32,
     ) -> Option<Vec<[u8; 4]>> {
+        let layers = TestLayers::default();
+        render_layers(scenes, splats, &layers, lighting, fov, sh_degree)
+    }
+
+    /// Layer settings for [`render_layers`].
+    #[derive(Default)]
+    struct TestLayers {
+        /// For every mesh.
+        mesh: LayerParams,
+        /// The splats' layers (one with defaults if empty)...
+        splats: Vec<LayerParams>,
+        /// ... and each splat's (all in the first if empty).
+        layer_of: Vec<u16>,
+    }
+
+    /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
+    fn render_layers(
+        scenes: &[&MeshScene],
+        splats: Option<&SplatCloud>,
+        layers: &TestLayers,
+        lighting: Lighting,
+        fov: f32,
+        sh_degree: u32,
+    ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
         let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
         scene.sync_meshes(&device, &queue, scenes.iter().copied());
@@ -1366,9 +1395,17 @@ mod tests {
             let mut gpu = r.upload(&device, &queue, cloud).unwrap();
             let n = cloud.len();
             let state = vec![SplatState::default(); n];
-            gpu.write_state(&queue, &state, &vec![0; n], &[0..n]);
+            let layer_of = match layers.layer_of.len() {
+                0 => vec![0; n],
+                _ => layers.layer_of.clone(),
+            };
+            gpu.write_state(&queue, &state, &layer_of, &[0..n]);
             gpu
         });
+        let splat_layers = match layers.splats.len() {
+            0 => vec![LayerParams::default()],
+            _ => layers.splats.clone(),
+        };
         let own_layout;
         let occluder_layout = match &splat_renderer {
             Some(r) => r.occluder_layout(),
@@ -1393,7 +1430,7 @@ mod tests {
         let proj = glam::camera::rh::proj::directx::perspective(fov, 1.0, 0.1, 100.0);
         let mut draws = Vec::new();
         for s in scenes {
-            collect_draws(s, &LayerParams::default(), &mut draws);
+            collect_draws(s, &layers.mesh, &mut draws);
         }
         let frame = SceneFrame {
             view: Mat4::IDENTITY,
@@ -1412,7 +1449,7 @@ mod tests {
             selection: None,
             selection_preview: None,
             tint_locked: false,
-            layers: vec![LayerParams::default()],
+            layers: splat_layers,
             selection_transform: None,
             selection_lattice: None,
             pick: None,
@@ -1707,6 +1744,85 @@ mod tests {
             let (a, b) = (luma(pixel(&on, x, 45)), luma(pixel(&off, x, 45)));
             assert!((a - b).abs() < 2.0, "at {x}: {a} vs {b}");
         }
+    }
+
+    /// A layer with these contact shadow settings.
+    fn contact_layer(casts: bool, receives: bool, captured: bool) -> LayerParams {
+        LayerParams {
+            contact_shadows: gw_core::ContactShadowSettings {
+                casts,
+                receives,
+                captured,
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn contact_shadow_layer_settings() {
+        // Luma in front of the wall, with contact shadows on and off.
+        let near = |scenes: &[&MeshScene], splats: &SplatCloud, layers: &TestLayers| {
+            let on = render_layers(scenes, Some(splats), layers, contact_lighting(true), 1.2, 0)?;
+            let off = render_layers(
+                scenes,
+                Some(splats),
+                layers,
+                contact_lighting(false),
+                1.2,
+                0,
+            )?;
+            Some((luma(pixel(&on, 32, 45)), luma(pixel(&off, 32, 45))))
+        };
+        let mut ground = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut ground, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        let ground_count = ground.len();
+
+        // A splat wall added to the capture (not captured with it) shades
+        // the captured ground like a mesh wall would. A mesh floor under the
+        // ground makes contact shadows run.
+        let below = floor(-6.0, 6.0, -14.0, -2.0, -2.5);
+        let mut splats = ground.clone();
+        splat_sheet(&mut splats, 2, -8.0, [-1.0, 1.0], [-2.0, 0.0], 0.05);
+        let mut layers = TestLayers {
+            splats: vec![LayerParams::default(), contact_layer(true, true, false)],
+            layer_of: (0..splats.len())
+                .map(|i| (i >= ground_count) as u16)
+                .collect(),
+            ..Default::default()
+        };
+        let Some((on, off)) = near(&[&below], &splats, &layers) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        assert!(on < off * 0.96, "added wall: {on} vs {off}");
+        // Ground that doesn't receive stays as it is.
+        layers.splats[0] = contact_layer(true, false, true);
+        let (on, off) = near(&[&below], &splats, &layers).unwrap();
+        assert!((on - off).abs() < 2.0, "not receiving: {on} vs {off}");
+        // Nor does a wall that doesn't cast shade it.
+        layers.splats = vec![LayerParams::default(), contact_layer(false, true, false)];
+        let (on, off) = near(&[&below], &splats, &layers).unwrap();
+        assert!((on - off).abs() < 2.0, "not casting: {on} vs {off}");
+
+        // A mesh wall that doesn't cast leaves the ground alone too.
+        let wall = quad(-1.0, 1.0, -2.0, 0.0, -8.0, Material::default());
+        let layers = TestLayers {
+            mesh: contact_layer(false, true, true),
+            ..Default::default()
+        };
+        let (on, off) = near(&[&wall, &below], &ground, &layers).unwrap();
+        assert!((on - off).abs() < 2.0, "mesh not casting: {on} vs {off}");
+
+        // A mesh floor that doesn't receive keeps its light by a splat wall.
+        let mesh_floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let mut wall = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut wall, 2, -8.0, [-1.0, 1.0], [-2.0, 0.0], 0.05);
+        let layers = TestLayers {
+            mesh: contact_layer(true, false, true),
+            ..Default::default()
+        };
+        let (on, off) = near(&[&mesh_floor], &wall, &layers).unwrap();
+        assert!((on - off).abs() < 2.0, "mesh not receiving: {on} vs {off}");
     }
 
     /// Times contact shadow frames on a big scene: a porch-sized box on a

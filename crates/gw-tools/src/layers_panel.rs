@@ -493,6 +493,43 @@ impl LayersPanel {
                 "Reset Layer Color",
                 Layer {
                     adjust: ColorAdjust::IDENTITY,
+                    ..layer.clone()
+                },
+            );
+        }
+
+        ui.label(egui::RichText::new("Contact shadows").strong())
+            .on_hover_text(
+                "Soft shadows from the sky between meshes and splats \
+                 (turned on in the Lighting tab).",
+            );
+        let mut contact = layer.contact_shadows;
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut contact.casts, "Casts").on_hover_text(
+                "Blocks the sky for the layers around it. Turning this off for big or \
+                     far-away layers (like the rest of a neighborhood) also makes contact \
+                     shadows faster, and for meshes keeps the shadow maps sharp.",
+            );
+            ui.checkbox(&mut contact.receives, "Receives")
+                .on_hover_text("Gets darker where something blocks its sky.");
+            if !layer.is_mesh() {
+                ui.checkbox(&mut contact.captured, "Part of the capture")
+                    .on_hover_text(
+                        "Captured together with what's around it, so how those splats shade \
+                         each other is in their colors already and isn't added again. Turn it \
+                         off for splats added to the scene (like a model baked to splats): \
+                         they then shade the captured splats, and are shaded by everything, \
+                         as meshes are.",
+                    );
+            }
+        });
+        if contact != layer.contact_shadows {
+            Self::set_layer(
+                ctx,
+                index,
+                "Contact Shadow Settings",
+                Layer {
+                    contact_shadows: contact,
                     ..layer
                 },
             );

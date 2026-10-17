@@ -124,9 +124,18 @@ struct LayerGpu {
     model_inv: mat4x4<f32>,
     // Color adjustment (hue, saturation, brightness) applied to linear RGB.
     color: mat3x3<f32>,
-    // x: opacity multiplier, y: 1 if visible.
+    // x: opacity multiplier, y: 1 if visible, z: contact shadow flags
+    // (CONTACT_CASTS | CONTACT_RECEIVES | CONTACT_CAPTURED).
     params: vec4<f32>,
 };
+
+const CONTACT_CASTS: u32 = 1u;
+const CONTACT_RECEIVES: u32 = 2u;
+const CONTACT_CAPTURED: u32 = 4u;
+
+fn layer_contact(layer: LayerGpu) -> u32 {
+    return u32(layer.params.z);
+}
 
 // A transform or lattice being previewed on the selected splats (while a
 // gizmo or a lattice point is dragged).

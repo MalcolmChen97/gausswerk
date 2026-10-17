@@ -30,7 +30,8 @@ struct Uniforms {
     // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
     paint_opacity: vec4<f32>,
     // x: strength of the contact shadows in `sky_shade` (0 = off).
-    // y: in the sky occluder pass, depth-map units per world unit.
+    // y: in the sky occluder pass, depth-map units per world unit; z: which
+    //    casting layers it draws (1 = captured, 2 = added).
     sky: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
@@ -215,6 +216,15 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
     if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
         return out;
+    }
+    if u.sky.y > 0.0 {
+        // A sky occluder pass draws the casting layers of one kind: captured
+        // (z = 1) or added (z = 2).
+        let contact = layer_contact(layer);
+        let captured = (contact & CONTACT_CAPTURED) != 0u;
+        if (contact & CONTACT_CASTS) == 0u || captured != (u.sky.z == 1.0) {
+            return out;
+        }
     }
 
     let center = centers[idx];

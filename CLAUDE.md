@@ -165,7 +165,13 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   sampled 64× per fragment (`sky_visibility` in `pbr.wgsl`; below-horizon light counts as open)
   and scale the environment light. Results are double-buffered and swap in when complete; any
   change (`GpuSplats` id/generation, layers, previews, caster draws, up, reach) restarts.
-  ~70 MB GPU while on. Global, not per layer yet.
+  ~70 MB GPU while on. Per layer (`Layer::contact_shadows`: `ContactShadowSettings` casts /
+  receives / captured, Layers panel, saved in projects; `LayerParams` → `LayerGpu::params.z`
+  bits `CONTACT_*`, `MeshDraw::casts/receives` → `Draw::params.y`): non-casting meshes aren't
+  casters (nor in the bounds); the cull skips splat layers that neither cast nor receive; the
+  occluder pass draws captured casting splats into the splat maps (`sky.z` = 1) and added
+  (`captured` off) ones on top of the mesh maps (`sky.z` = 2, only if any); added splats are
+  shaded like meshes (every direction counts, splat bias against the mesh maps).
 - Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in
   `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest, JobHandle)`;
   a background job (`app/jobs.rs::BakeTask`) places samples on a worker thread, then runs
@@ -433,13 +439,10 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Contact shadows / photoreal mesh-in-capture (agreed order): per-layer settings (mesh
-"Casts contact shadows", which also keeps it out of the map bounds; splat "Captured" vs "Added":
-added layers cast onto captured ones), shown in the Layers panel's active-layer section (layer
-groups and multi-select were deferred); then mesh lighting from an
+**Next:** Photoreal mesh-in-capture (agreed order): mesh lighting from an
 environment rendered from the splats at the meshes; then matching the colour pipeline (splats
 skip exposure/tone mapping). Later: map clusters for far-apart meshes, a high-quality stills
-mode, fewer restarts on selection-only changes.
+mode, fewer restarts on selection-only changes. Layers: groups and multi-select (deferred).
 Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles

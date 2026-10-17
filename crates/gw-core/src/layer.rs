@@ -65,6 +65,31 @@ impl Default for ColorAdjust {
     }
 }
 
+/// How a layer takes part in contact shadows: soft shadows from the sky
+/// between meshes and splats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContactShadowSettings {
+    /// Blocks the sky for other layers (and itself).
+    pub casts: bool,
+    /// Gets darker where something blocks its sky.
+    pub receives: bool,
+    /// Splat layers: captured together with what's around them, so how they
+    /// shade each other is in their colors already and isn't added again.
+    /// Turned off, the layer counts as added to the capture (like a mesh):
+    /// it shades captured splats, and is shaded by everything.
+    pub captured: bool,
+}
+
+impl Default for ContactShadowSettings {
+    fn default() -> Self {
+        Self {
+            casts: true,
+            receives: true,
+            captured: true,
+        }
+    }
+}
+
 /// What a layer holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LayerContent {
@@ -82,6 +107,7 @@ pub struct Layer {
     pub transform: Trs,
     pub visible: bool,
     pub adjust: ColorAdjust,
+    pub contact_shadows: ContactShadowSettings,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
@@ -95,6 +121,7 @@ impl Layer {
             transform: Trs::IDENTITY,
             visible: true,
             adjust: ColorAdjust::IDENTITY,
+            contact_shadows: ContactShadowSettings::default(),
             removed: false,
             content: LayerContent::Splats,
         }

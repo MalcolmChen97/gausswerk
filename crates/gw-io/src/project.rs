@@ -22,7 +22,9 @@ use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use gw_core::environment::HdrImage;
-use gw_core::{ColorAdjust, Document, Layer, LayerContent, SplatCloud, SplatState, Trs};
+use gw_core::{
+    ColorAdjust, ContactShadowSettings, Document, Layer, LayerContent, SplatCloud, SplatState, Trs,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zip::write::SimpleFileOptions;
@@ -208,6 +210,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.visible = saved.visible;
         layer.transform = saved.transform.to_trs();
         layer.adjust = saved.adjust.to_adjust();
+        layer.contact_shadows = saved.contact_shadows.to_settings();
         layers.push(layer);
     }
     if layers.is_empty() {
@@ -338,6 +341,8 @@ struct LayerEntry {
     transform: TrsEntry,
     #[serde(default)]
     adjust: AdjustEntry,
+    #[serde(default)]
+    contact_shadows: ContactShadowsEntry,
 }
 
 fn yes() -> bool {
@@ -372,6 +377,7 @@ impl LayerEntry {
                 brightness,
                 opacity,
             },
+            contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
         }
     }
 }
@@ -383,6 +389,41 @@ impl LayerEntry {
 enum ContentEntry {
     Splats,
     Mesh { file: String },
+}
+
+/// [`ContactShadowSettings`]; projects from before them get the defaults.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct ContactShadowsEntry {
+    casts: bool,
+    receives: bool,
+    captured: bool,
+}
+
+impl Default for ContactShadowsEntry {
+    fn default() -> Self {
+        Self::from(ContactShadowSettings::default())
+    }
+}
+
+impl From<ContactShadowSettings> for ContactShadowsEntry {
+    fn from(s: ContactShadowSettings) -> Self {
+        Self {
+            casts: s.casts,
+            receives: s.receives,
+            captured: s.captured,
+        }
+    }
+}
+
+impl ContactShadowsEntry {
+    fn to_settings(&self) -> ContactShadowSettings {
+        ContactShadowSettings {
+            casts: self.casts,
+            receives: self.receives,
+            captured: self.captured,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -486,13 +527,16 @@ mod tests {
         scene
     }
 
-    /// Layers: 0 splats (moved, tinted), 1 mesh (hidden), 2 removed splats,
+    /// Layers: 0 splats (moved, tinted, added: not captured, not receiving
+    /// contact shadows), 1 mesh (hidden), 2 removed splats,
     /// 3 splats (active). Splat 1 is deleted, splat 2 hidden + selected.
     fn document() -> Document {
         let mut doc = Document::new(cloud(6), "first");
         doc.layers[0].transform.translation = Vec3::new(1.0, 2.0, 3.0);
         doc.layers[0].transform.rotation = Quat::from_rotation_y(0.5);
         doc.layers[0].adjust.hue_deg = 30.0;
+        doc.layers[0].contact_shadows.captured = false;
+        doc.layers[0].contact_shadows.receives = false;
         let mut mesh = Layer::mesh("mesh", mesh_scene());
         mesh.visible = false;
         mesh.transform.scale = Vec3::splat(2.0);

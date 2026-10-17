@@ -448,6 +448,7 @@ impl SceneRenderer {
                 splat_frame,
                 &views,
                 targets,
+                &gpu.mesh_temp.layers[..n],
                 MAP_SIZE,
             ),
             None => {
@@ -496,7 +497,8 @@ impl SceneRenderer {
         }
     }
 
-    /// The opaque draws of `draws` whose meshes are uploaded.
+    /// The opaque draws of `draws` that cast contact shadows and whose
+    /// meshes are uploaded.
     fn sky_casters(&self, draws: &[MeshDraw]) -> Casters {
         let mut casters = Casters {
             uniforms: Vec::new(),
@@ -512,7 +514,7 @@ impl SceneRenderer {
             let Some(material) = self.cache.materials.get(&p.material) else {
                 continue;
             };
-            if material.blend || draw.opacity < 0.999 {
+            if !draw.casts || material.blend || draw.opacity < 0.999 {
                 continue;
             }
             let (lo, hi) = super::world_bounds(p.min, p.max, draw.model);

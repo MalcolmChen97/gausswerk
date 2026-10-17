@@ -32,8 +32,8 @@ pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{Document, SelectionStats, StateCounts};
 pub use layer::{
-    AddLayer, Batch, ColorAdjust, Layer, LayerContent, MergeLayer, RemoveLayer, SetLayer,
-    SetLayerOrder,
+    AddLayer, Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, MergeLayer,
+    RemoveLayer, SetLayer, SetLayerOrder,
 };
 pub use selection::{
     ClearFlag, DepthLimit, FlagSelected, SelectionChange, SelectionMode, SelectionShape,

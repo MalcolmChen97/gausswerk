@@ -6,11 +6,13 @@
 // directions to each listed splat's running sums and, after the last batch,
 // turns them into the darkening the splat shader applies.
 //
-// Splats are captured with their own occlusion (by other splats) baked in, so
-// only what meshes add counts: per direction, `seen` is whether the sky is
-// open past the splats, and the darkening is 1 − Σ w·seen·open past meshes /
-// Σ w·seen. Directions the splats block drop out of both sums; a splat no
-// mesh shades keeps exactly its color.
+// Captured splats have their occlusion by other captured splats baked in,
+// so only what meshes (and added splat layers, drawn into the mesh maps) add
+// counts: per direction, `seen` is whether the sky is open past the captured
+// splats, and the darkening is 1 − Σ w·seen·open past meshes / Σ w·seen.
+// Directions the captured splats block drop out of both sums; a splat no
+// mesh shades keeps exactly its color. Added splats are shaded like meshes:
+// by everything, every direction counting.
 
 struct SkyParams {
     // World to each direction's depth map (orthographic, depth 0–1).
@@ -109,14 +111,16 @@ fn thinnest_axis(cov: mat3x3<f32>) -> vec4<f32> {
     return vec4<f32>(normalize(n), clamp(flatness, 0.0, 1.0));
 }
 
-// Splat `i` placed in the world (as drawn), if it's drawn at all.
-fn placed_splat(i: u32, placed: ptr<function, Placed>) -> bool {
+// Splat `i` placed in the world (as drawn) and its layer's contact shadow
+// flags, if it's drawn at all.
+fn placed_splat(i: u32, placed: ptr<function, Placed>, contact: ptr<function, u32>) -> bool {
     let word = state[i];
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
     if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
         return false;
     }
+    *contact = layer_contact(layer);
     let b = i * 6u;
     let cov3d = mat3x3<f32>(
         covs[b + 0u], covs[b + 1u], covs[b + 2u],
@@ -135,7 +139,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     var placed: Placed;
-    if !placed_splat(i, &placed) {
+    var contact = 0u;
+    if !placed_splat(i, &placed, &contact) || (contact & (CONTACT_CASTS | CONTACT_RECEIVES)) == 0u {
         return;
     }
     let c = placed.center;
@@ -180,7 +185,11 @@ fn update(slot: u32, i: u32) -> u32 {
     let first = (sky.counts.y & 1u) != 0u;
     var sum = select(sums[slot], 0u, first);
     var placed: Placed;
-    if placed_splat(i, &placed) {
+    var contact = 0u;
+    if placed_splat(i, &placed, &contact) && (contact & CONTACT_RECEIVES) != 0u {
+        // Added splats (not captured) are drawn into the mesh maps, as
+        // meshes: they're in the way of themselves there.
+        let captured = (contact & CONTACT_CAPTURED) != 0u;
         let axis = thinnest_axis(placed.cov);
         var open = f32(sum & 0xffffu) / SUM_SCALE;
         var seen = f32(sum >> 16u) / SUM_SCALE;
@@ -196,13 +205,16 @@ fn update(slot: u32, i: u32) -> u32 {
             // neighbours on the same surface count as in the way.
             let extent = sqrt(max(dot(dir.xyz, placed.cov * dir.xyz), 0.0));
             let splat_bias = (2.0 * extent + 2.0 * texel) * dir.w;
-            let mesh_bias = (0.5 * extent + 1.5 * texel) * dir.w;
+            let mesh_bias = select(splat_bias, (0.5 * extent + 1.5 * texel) * dir.w, captured);
             let past_splats = textureSampleCompareLevel(splat_maps, map_sampler, uv, j, p.z - splat_bias);
             let past_meshes = textureSampleCompareLevel(mesh_maps, map_sampler, uv, j, p.z - mesh_bias);
             // Lambert's cosine for flat splats; round ones face every way.
             let w = mix(1.0, abs(dot(axis.xyz, dir.xyz)), axis.w);
             open += w * past_splats * past_meshes;
-            seen += w * past_splats;
+            // Captured splats: the directions captured splats block are
+            // in their colors already, so they don't count. Added ones
+            // lose those too.
+            seen += select(w, w * past_splats, captured);
         }
         sum = u32(round(open * SUM_SCALE)) | (u32(round(seen * SUM_SCALE)) << 16u);
     }

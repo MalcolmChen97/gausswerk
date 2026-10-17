@@ -1,4 +1,5 @@
 use glam::{Mat3, Mat4};
+use gw_core::ContactShadowSettings;
 use gw_core::lattice::{Interpolation, Lattice};
 
 /// How one layer is drawn this frame.
@@ -11,6 +12,7 @@ pub struct LayerParams {
     /// Opacity multiplier.
     pub opacity: f32,
     pub visible: bool,
+    pub contact_shadows: ContactShadowSettings,
 }
 
 impl Default for LayerParams {
@@ -20,6 +22,7 @@ impl Default for LayerParams {
             color: Mat3::IDENTITY,
             opacity: 1.0,
             visible: true,
+            contact_shadows: ContactShadowSettings::default(),
         }
     }
 }
@@ -42,7 +45,12 @@ impl From<&LayerParams> for LayerGpu {
             model_inv: l.model.inverse().to_cols_array_2d(),
             color: [l.color.x_axis, l.color.y_axis, l.color.z_axis]
                 .map(|c| c.extend(0.0).to_array()),
-            params: [l.opacity, l.visible as u32 as f32, 0.0, 0.0],
+            params: [
+                l.opacity,
+                l.visible as u32 as f32,
+                contact_flags(l.contact_shadows) as f32,
+                0.0,
+            ],
         }
     }
 }
@@ -109,4 +117,9 @@ impl Placement {
         }
         (place, points)
     }
+}
+
+/// `LayerGpu::params.z` bits: contact shadow settings (`project.wgsl`).
+pub(crate) fn contact_flags(s: ContactShadowSettings) -> u32 {
+    s.casts as u32 | (s.receives as u32) << 1 | (s.captured as u32) << 2
 }

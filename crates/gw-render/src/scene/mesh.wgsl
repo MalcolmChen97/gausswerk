@@ -9,7 +9,7 @@ struct Draw {
     normal: mat3x3<f32>,
     // Color adjustment of the layer and node (linear RGB).
     color: mat3x3<f32>,
-    // x: opacity.
+    // x: opacity, y: 1 to receive contact shadows.
     params: vec4<f32>,
 };
 
@@ -115,7 +115,11 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     s.base_color = base.rgb;
     s.metallic = mr.x;
     s.roughness = mr.y;
-    s.occlusion = material_occlusion(occlusion_tex_value) * sky_visibility(in.world, geometric_n);
+    var sky_shade = 1.0;
+    if draw.params.y != 0.0 {
+        sky_shade = sky_visibility(in.world, geometric_n);
+    }
+    s.occlusion = material_occlusion(occlusion_tex_value) * sky_shade;
     s.emissive = draw.color * material.emissive.rgb * emissive_value;
     s.unlit = material.emissive.w != 0.0;
 

@@ -114,8 +114,9 @@ pub(super) struct SplatSky {
     candidate_count: wgpu::Buffer,
     /// Indirect draw (bytes 0–15) and dispatch (16–27) arguments.
     indirect: wgpu::Buffer,
-    /// Uniforms and bind group for each view of a batch's occluder passes:
-    /// all are written before the passes run, so each needs its own.
+    /// Uniforms and bind group for each of a batch's occluder passes (two
+    /// per view: captured and added layers): all are written before the
+    /// passes run, so each needs its own.
     occluders: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
@@ -148,7 +149,7 @@ impl SplatRenderer {
             use wgpu::BufferUsages as U;
             let candidates =
                 super::storage_buffer(device, "splat sky candidates", u64::from(*capacity) * 4);
-            let occluders = (0..MAX_BATCH)
+            let occluders = (0..2 * MAX_BATCH)
                 .map(|_| {
                     let uniforms = buffer(
                         "splat sky occluder uniforms",
@@ -296,8 +297,9 @@ impl SplatRenderer {
     }
 
     /// Records the listed splats' depth maps for `views` (at most
-    /// [`MAX_BATCH`]) into `targets` (`size` × `size`, [`OCCLUDER_FORMAT`]),
-    /// placed as `frame` places them.
+    /// [`MAX_BATCH`]; targets `size` × `size`, [`OCCLUDER_FORMAT`]), placed
+    /// as `frame` places them: casting captured layers into `splat_targets`
+    /// (cleared first), casting added ones on top of what's in `mesh_targets`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_sky_occluders(
         &self,
@@ -307,7 +309,8 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
         views: &[SkyView],
-        targets: &[wgpu::TextureView],
+        splat_targets: &[wgpu::TextureView],
+        mesh_targets: &[wgpu::TextureView],
         size: u32,
     ) {
         let sh_words = splats.sh_words;
@@ -317,8 +320,27 @@ impl SplatRenderer {
         let sky = splats.sky.as_ref().expect("made above");
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
-        for ((view, target), (uniforms_buffer, bind_group)) in
-            views.iter().zip(targets).zip(&sky.occluders)
+        let added = frame
+            .layers
+            .iter()
+            .any(|l| l.visible && l.contact_shadows.casts && !l.contact_shadows.captured);
+        // Captured layers into the splats' maps; added ones (if any) into the
+        // meshes', on top of the meshes.
+        let mut passes: Vec<(f32, &SkyView, &wgpu::TextureView, wgpu::LoadOp<f32>)> = views
+            .iter()
+            .zip(splat_targets)
+            .map(|(v, t)| (1.0, v, t, wgpu::LoadOp::Clear(1.0)))
+            .collect();
+        if added {
+            passes.extend(
+                views
+                    .iter()
+                    .zip(mesh_targets)
+                    .map(|(v, t)| (2.0, v, t, wgpu::LoadOp::Load)),
+            );
+        }
+        for ((group, view, target, load), (uniforms_buffer, bind_group)) in
+            passes.into_iter().zip(&sky.occluders)
         {
             let uniforms = Uniforms {
                 view: view.view.to_cols_array_2d(),
@@ -332,7 +354,7 @@ impl SplatRenderer {
                 range: [0.0; 4],
                 paint: [0.0; 4],
                 paint_opacity: [0.0; 4],
-                sky: [0.0, 1.0 / view.far, 0.0, 0.0],
+                sky: [0.0, 1.0 / view.far, group, 0.0],
                 place,
                 lattice,
             };
@@ -343,7 +365,7 @@ impl SplatRenderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: target,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        load,
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
