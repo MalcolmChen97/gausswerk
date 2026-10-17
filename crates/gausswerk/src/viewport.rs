@@ -361,6 +361,8 @@ pub struct FrameExtras {
     pub depth_range: Option<[f32; 2]>,
     pub mesh_draws: Vec<MeshDraw>,
     pub lighting: Lighting,
+    /// See [`FrameParams::exposure`].
+    pub splat_exposure: f32,
 }
 
 /// The paint callback that renders the meshes, background and splats into `rect`.
@@ -400,6 +402,7 @@ pub fn viewport_shape(
         pick: extras.pick,
         depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),
+        exposure: extras.splat_exposure,
     };
     egui_wgpu::Callback::new_paint_callback(
         rect,

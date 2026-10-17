@@ -314,6 +314,7 @@ mod tests {
                 paint_preview: None,
                 tint_selected: false,
                 mesh_occlusion: false,
+                exposure: 1.0,
             };
             let mut capture = ProbeCapture::new(&device, &renderer, Vec3::ZERO, 64).unwrap();
             while !capture.step(&device, &queue, &renderer, &mut splats, &frame) {

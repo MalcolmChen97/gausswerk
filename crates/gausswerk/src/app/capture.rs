@@ -88,6 +88,7 @@ impl GausswerkApp {
             paint_preview: None,
             tint_selected: false,
             mesh_occlusion: false,
+            exposure: 1.0,
         };
         let done = {
             let mut renderer = rs.renderer.write();

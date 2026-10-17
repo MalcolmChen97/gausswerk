@@ -1031,6 +1031,7 @@ impl GausswerkApp {
             depth_range: self.shown_depth_range(),
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
+            splat_exposure: self.lighting.splat_exposure(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);

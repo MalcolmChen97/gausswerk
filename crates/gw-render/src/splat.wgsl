@@ -9,7 +9,8 @@ struct Uniforms {
     eye: vec4<f32>,
     // Viewport size in physical pixels.
     viewport: vec2<f32>,
-    // x: 1 to hide splats behind meshes (`mesh_depth`).
+    // x: 1 to hide splats behind meshes (`mesh_depth`); y: exposure, a
+    //    multiplier of linear light (1 = as captured).
     occlusion: vec2<f32>,
     // x: 1 if the render target is sRGB (the shader must output linear color).
     // y: SH degree to evaluate (0-3).
@@ -262,6 +263,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         // Occlusion takes light away, so it scales linear color; 3DGS colors
         // are sRGB-encoded.
         rgb *= pow(1.0 - u.sky.x * dark, 1.0 / 2.2);
+    }
+    if u.occlusion.y != 1.0 {
+        // Exposure, in linear light like the meshes'; captured colors have
+        // nothing above white to bring down.
+        rgb = min(rgb * pow(max(u.occlusion.y, 0.0), 1.0 / 2.2), vec3<f32>(1.0));
     }
     let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);

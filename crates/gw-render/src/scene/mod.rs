@@ -1376,6 +1376,8 @@ mod tests {
         splats: Vec<LayerParams>,
         /// ... and each splat's (all in the first if empty).
         layer_of: Vec<u16>,
+        /// [`FrameParams::exposure`] (1 if `None`).
+        splat_exposure: Option<f32>,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1457,6 +1459,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             mesh_occlusion: frame.is_active(),
+            exposure: layers.splat_exposure.unwrap_or(1.0),
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -1746,6 +1749,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exposure_brightens_splats_in_linear_light() {
+        // A big opaque gray splat (0.5 as stored) filling the view.
+        let mut gray = SplatCloud::with_capacity(1, 0);
+        gray.positions.push([0.0, 0.0, -5.0]);
+        gray.scales.push([2.0f32.ln(), 2.0f32.ln(), 0.01f32.ln()]);
+        gray.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        gray.opacities.push(10.0);
+        gray.sh_dc.push([0.0; 3]);
+        let shown = |exposure| {
+            let layers = TestLayers {
+                splat_exposure: Some(exposure),
+                ..Default::default()
+            };
+            let pixels = render_layers(&[], Some(&gray), &layers, Lighting::default(), 1.0, 0)?;
+            Some(f32::from(pixel(&pixels, 32, 32)[0]) / 255.0)
+        };
+        let Some(as_captured) = shown(1.0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        assert!((as_captured - 0.5).abs() < 0.01, "{as_captured}");
+        // +1 EV: twice the light, 0.5 × 2^(1/2.2) as stored.
+        let brighter = shown(2.0).unwrap();
+        assert!((brighter - 0.684).abs() < 0.01, "{brighter}");
+        // Clipped at white (splats are at most 99 % opaque, over black here).
+        assert!(shown(16.0).unwrap() > 0.98);
+    }
+
     /// A layer with these contact shadow settings.
     fn contact_layer(casts: bool, receives: bool, captured: bool) -> LayerParams {
         LayerParams {
@@ -1889,6 +1921,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             mesh_occlusion: true,
+            exposure: 1.0,
         };
         // Taking `scene` and `gpu` as arguments (not capturing them) leaves them
         // free to use between runs.

@@ -34,6 +34,8 @@ pub struct LightingSettings {
     pub exposure: f32,
     /// Index into [`ToneMapping::ALL`].
     pub tone_mapping: usize,
+    /// The exposure applies to splats too, so both brighten together.
+    pub exposure_splats: bool,
     /// Soft shadows from the sky between meshes and splats.
     pub contact_shadows: bool,
     /// See [`ContactShadows`].
@@ -56,6 +58,7 @@ impl Default for LightingSettings {
             shadows: true,
             exposure: 0.0,
             tone_mapping: 0,
+            exposure_splats: true,
             contact_shadows: false,
             contact_strength: ContactShadows::default().strength,
             contact_reach: ContactShadows::default().reach,
@@ -113,6 +116,15 @@ impl LightingSettings {
                 strength: self.contact_strength,
                 reach: self.contact_reach,
             }),
+        }
+    }
+
+    /// The splats' share of the exposure (a multiplier of linear light).
+    pub fn splat_exposure(&self) -> f32 {
+        if self.exposure_splats {
+            self.exposure.exp2()
+        } else {
+            1.0
         }
     }
 
@@ -318,9 +330,22 @@ pub fn lighting_ui(
                 for (i, t) in ToneMapping::ALL.iter().enumerate() {
                     ui.selectable_value(&mut settings.tone_mapping, i, t.label());
                 }
-            });
+            })
+            .response
+            .on_hover_text(
+                "For meshes only: splats keep the look they were captured with. PBR Neutral \
+                 leaves all but the brightest colors unchanged, so meshes match splats best.",
+            );
         ui.end_row();
     });
+    ui.checkbox(
+        &mut settings.exposure_splats,
+        "Exposure applies to splats too",
+    )
+    .on_hover_text(
+        "Brighten or darken the splats with the meshes, so they keep matching. Splats have \
+             nothing above white, so brightening them clips their highlights.",
+    );
     actions
 }
 

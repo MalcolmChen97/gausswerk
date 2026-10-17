@@ -60,6 +60,9 @@ pub struct FrameParams {
     /// Hide splats behind meshes, using the depth given to
     /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
     pub mesh_occlusion: bool,
+    /// Multiplies the splats' light (in linear light, clipped at white), as
+    /// the exposure does the meshes'. 1 leaves them as captured.
+    pub exposure: f32,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -802,7 +805,7 @@ impl SplatRenderer {
             proj: frame.proj.to_cols_array_2d(),
             eye: eye.to_array(),
             viewport: frame.viewport_px,
-            occlusion: [frame.mesh_occlusion as u32 as f32, 0.0],
+            occlusion: [frame.mesh_occlusion as u32 as f32, frame.exposure],
             flags: [
                 self.srgb_target as u32,
                 frame.max_sh_degree.min(splats.sh_degree),
@@ -1250,6 +1253,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             mesh_occlusion: false,
+            exposure: 1.0,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1311,6 +1315,7 @@ mod tests {
                 paint_preview: None,
                 tint_selected: true,
                 mesh_occlusion: false,
+                exposure: 1.0,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
@@ -1710,6 +1715,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             mesh_occlusion: false,
+            exposure: 1.0,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(device, queue, &mut encoder, splats, &frame);
@@ -1929,6 +1935,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             mesh_occlusion: false,
+            exposure: 1.0,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());

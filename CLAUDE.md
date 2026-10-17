@@ -143,6 +143,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   Environment map…, or dropped .hdr/.exr; default procedural sky), intensity, rotation, show
   as background (+ blur), sun azimuth/elevation (relative to the map; "Match environment" aims
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
+  Exposure also applies to splats by default ("Exposure applies to splats too":
+  `FrameParams::exposure`, `occlusion.y` in `splat.wgsl`, linear light, clipped at white); tone
+  mapping is meshes only (PBR Neutral is identity below ~0.76, so it matches splats best).
   Lights meshes only. "Capture from splats" (`gw_render::probe::ProbeCapture`, app side
   `app/capture.rs`): the captured splat layers seen from the middle of the visible meshes
   (else the camera target) become the environment map: six 256² cube faces with the normal splat
@@ -448,10 +451,12 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Photoreal mesh-in-capture (agreed order): matching the colour pipeline (splats
-skip exposure/tone mapping). Environment capture: a movable probe point, re-capturing
-automatically after edits, captures blending several probes for big meshes. Later: map clusters for far-apart meshes, a high-quality stills
-mode, fewer restarts on selection-only changes. Layers: groups and multi-select (deferred).
+**Next:** Photoreal mesh-in-capture: the user tests contact shadows, the Layers panel, the
+environment capture and splat exposure on the house scene (and times contact shadows on a quiet
+GPU). Environment capture: a movable probe point, re-capturing automatically after edits,
+captures blending several probes for big meshes. Contact shadows: map clusters for far-apart
+meshes, a high-quality stills mode, fewer restarts on selection-only changes. Layers: groups and
+multi-select (deferred).
 Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles
