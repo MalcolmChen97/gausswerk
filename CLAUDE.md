@@ -143,7 +143,16 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   Environment map…, or dropped .hdr/.exr; default procedural sky), intensity, rotation, show
   as background (+ blur), sun azimuth/elevation (relative to the map; "Match environment" aims
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
-  Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
+  Lights meshes only. "Capture from splats" (`gw_render::probe::ProbeCapture`, app side
+  `app/capture.rs`): the captured splat layers seen from the middle of the visible meshes
+  (else the camera target) become the environment map: six 256² cube faces with the normal splat
+  pipeline (`prepare` + `paint`, contact shadows off), one per frame, each submitted at once (so
+  the face's uniforms aren't overwritten) and read back async (`Readback::copy_texture`; works on
+  the web); then resampled into a 1024 × 512 equirect on the CPU, decoded to linear light
+  (premultiplied; sRGB vs non-sRGB targets, BGRA swapped), over `environment_base` (the loaded
+  HDRI or default sky, turned as it was) where coverage < 1. Stored with only the up axis as its
+  rotation (the map rotation setting is reset to 0), saved in projects like a loaded HDRI.
+  `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
 - Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
   in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
@@ -439,9 +448,9 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Photoreal mesh-in-capture (agreed order): mesh lighting from an
-environment rendered from the splats at the meshes; then matching the colour pipeline (splats
-skip exposure/tone mapping). Later: map clusters for far-apart meshes, a high-quality stills
+**Next:** Photoreal mesh-in-capture (agreed order): matching the colour pipeline (splats
+skip exposure/tone mapping). Environment capture: a movable probe point, re-capturing
+automatically after edits, captures blending several probes for big meshes. Later: map clusters for far-apart meshes, a high-quality stills
 mode, fewer restarts on selection-only changes. Layers: groups and multi-select (deferred).
 Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;

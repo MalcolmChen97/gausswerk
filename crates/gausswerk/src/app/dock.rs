@@ -400,8 +400,23 @@ impl GausswerkApp {
     }
 
     fn lighting_tab(&mut self, ui: &mut egui::Ui) {
-        let actions =
-            crate::lighting::lighting_ui(ui, &mut self.lighting, self.environment.as_ref());
+        use crate::lighting::CaptureState;
+        let capture = match &self.environment_capture {
+            Some(capture) => CaptureState::Running(capture.progress()),
+            None if self.document.as_ref().is_some_and(|d| !d.splats.is_empty()) => {
+                CaptureState::Ready
+            }
+            None => CaptureState::Unavailable,
+        };
+        let actions = crate::lighting::lighting_ui(
+            ui,
+            &mut self.lighting,
+            self.environment.as_ref(),
+            capture,
+        );
+        if actions.capture_environment {
+            self.start_environment_capture();
+        }
         if actions.load_environment {
             self.loader
                 .open_dialog(ui.ctx(), crate::loader::LoadMode::Environment);

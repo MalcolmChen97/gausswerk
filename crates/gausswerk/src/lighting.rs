@@ -156,6 +156,15 @@ fn brightest_direction(env: &HdrImage) -> (f32, f32) {
 pub struct LightingActions {
     pub load_environment: bool,
     pub default_environment: bool,
+    pub capture_environment: bool,
+}
+
+/// Whether an environment can be captured from the splats, and how far
+/// along a capture is.
+pub enum CaptureState {
+    Unavailable,
+    Ready,
+    Running(f32),
 }
 
 /// The Lighting panel. `environment` is the loaded map, if any.
@@ -163,6 +172,7 @@ pub fn lighting_ui(
     ui: &mut egui::Ui,
     settings: &mut LightingSettings,
     environment: Option<&Arc<HdrImage>>,
+    capture: CaptureState,
 ) -> LightingActions {
     let mut actions = LightingActions::default();
     ui.label(
@@ -189,6 +199,29 @@ pub fn lighting_ui(
             actions.default_environment = true;
         }
     });
+    match capture {
+        CaptureState::Running(progress) => {
+            ui.add(egui::ProgressBar::new(progress).text("Capturing from the splats…"));
+        }
+        state => {
+            if ui
+                .add_enabled(
+                    matches!(state, CaptureState::Ready),
+                    egui::Button::new("Capture from splats"),
+                )
+                .on_hover_text(
+                    "Light the meshes with the captured scene itself, as seen from the middle \
+                     of the meshes (or the view's target without any). The HDRI or default sky \
+                     loaded before shows where there are no splats, usually the sky. Splat \
+                     layers that aren't part of the capture (Layers panel) are left out.",
+                )
+                .on_disabled_hover_text("Needs splats.")
+                .clicked()
+            {
+                actions.capture_environment = true;
+            }
+        }
+    }
     let name = environment.map_or("Default sky", |e| e.name.as_str());
     ui.label(egui::RichText::new(name).weak());
     egui::Grid::new("environment")

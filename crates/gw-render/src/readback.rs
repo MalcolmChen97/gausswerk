@@ -82,6 +82,24 @@ impl Readback {
         self.state = State::Copied;
     }
 
+    /// Records copying all of a 4-byte-per-texel `texture` (mip 0, layer 0),
+    /// whose rows must be a multiple of 256 bytes, to the staging buffer.
+    pub fn copy_texture(&mut self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(texture.width() * 4),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        self.state = State::Copied;
+    }
+
     /// Starts mapping the staging buffer if last frame copied into it. Must run
     /// after that frame's commands were submitted, hence one frame later.
     pub fn start(&mut self) {

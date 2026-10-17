@@ -1,3 +1,4 @@
+mod capture;
 mod dock;
 mod edit;
 mod jobs;
@@ -80,8 +81,12 @@ pub struct GausswerkApp {
     navigation: Navigation,
     view_settings: ViewSettings,
     lighting: LightingSettings,
-    /// The loaded environment map; `None` = the default sky.
+    /// The environment map lighting meshes; `None` = the default sky.
     environment: Option<Arc<HdrImage>>,
+    /// The environment loaded (or the default sky), which shows where an
+    /// environment captured from the splats has no splats.
+    environment_base: Option<Arc<HdrImage>>,
+    environment_capture: Option<capture::EnvironmentCapture>,
     selection_settings: SelectionSettings,
     transform_settings: TransformSettings,
     /// What the active tool previewed last frame (shown live in panels), and
@@ -251,6 +256,8 @@ impl GausswerkApp {
             view_settings: ViewSettings::default(),
             lighting: LightingSettings::default(),
             environment: None,
+            environment_base: None,
+            environment_capture: None,
             selection_settings: SelectionSettings::default(),
             transform_settings: TransformSettings::default(),
             tool_preview: None,
@@ -399,9 +406,17 @@ impl GausswerkApp {
         self.set_document(name, Document::new(cloud, layer_name));
     }
 
-    /// Uses `image` as the environment map (`None`: the default sky).
+    /// Uses `image` as the environment map (`None`: the default sky), also
+    /// as the base of environment captures.
     fn set_environment(&mut self, image: Option<HdrImage>) {
-        self.environment = image.map(Arc::new);
+        let image = image.map(Arc::new);
+        self.environment_base = image.clone();
+        self.use_environment(image);
+    }
+
+    /// Lights with `image` (`None`: the default sky).
+    fn use_environment(&mut self, image: Option<Arc<HdrImage>>) {
+        self.environment = image;
         if let Some(rs) = &self.render_state
             && let Some(res) = rs
                 .renderer
@@ -1501,6 +1516,7 @@ impl eframe::App for GausswerkApp {
         self.receive_files();
         self.receive_selection();
         self.receive_focus();
+        self.step_environment_capture(&ctx);
         self.animate_focus(&ctx);
         // The unsaved-changes dialog takes the keyboard (Escape, Enter).
         if self.unsaved_prompt.is_none() {

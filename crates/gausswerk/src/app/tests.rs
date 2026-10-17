@@ -2092,6 +2092,54 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     shot(&mut harness, "layers_panel_drag");
 }
 
+#[test]
+fn environment_captured_from_the_splats_lights_meshes() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A mesh square halfway between the camera and the gray grid: the
+    // capture is taken from its middle, looking at the grid one way.
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-0.1, 0.1, -0.1, 0.1, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.state_mut().lighting.environment_rotation = 30.0;
+    harness.step();
+    harness.state_mut().start_environment_capture();
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().environment_capture.is_none() {
+            break;
+        }
+    }
+    let app = harness.state();
+    assert!(app.environment_capture.is_none(), "{}", app.status);
+    let env = app.environment.clone().expect("captured");
+    assert_eq!(env.name, "Captured from the splats");
+    // It's stored without a turn of its own.
+    assert_eq!(app.lighting.environment_rotation, 0.0);
+    let world_to_env = glam::Mat3::from_quat(app.camera.up.to_y_up());
+    let toward = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, -z.signum()));
+    let away = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, z.signum()));
+    // Away from the grid: the default sky, as it was turned (30°).
+    let sky = gw_render::scene::default_sky();
+    let turned = glam::Mat3::from_rotation_y(-30f32.to_radians()) * world_to_env;
+    let sky_away = sky.sample(turned * glam::Vec3::new(0.0, 0.0, z.signum()));
+    assert!(away.abs_diff_eq(sky_away, 0.05), "{away} vs {sky_away}");
+    // Towards it: the grid's gray (0.5 as stored, ~0.22 in linear light)
+    // over the sky that shows between its small splats: much darker.
+    let sky_toward = sky.sample(turned * glam::Vec3::new(0.0, 0.0, -z.signum()));
+    assert!(
+        toward.x < sky_toward.x * 0.6,
+        "{toward} vs sky {sky_toward}"
+    );
+}
+
 /// Mean luma of the 9 × 9 points around `pos`.
 fn luma_around(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2) -> f32 {
     let image = harness.render().expect("render");

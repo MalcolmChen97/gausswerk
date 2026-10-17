@@ -10,6 +10,7 @@
 pub mod camera;
 mod pick;
 mod placement;
+pub mod probe;
 mod radix_sort;
 mod readback;
 pub mod scene;

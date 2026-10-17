@@ -27,6 +27,29 @@ impl HdrImage {
         }
     }
 
+    /// The image towards unit direction `dir` (+Y up, the center looking
+    /// down -Z, as the renderer maps it), interpolated bilinearly.
+    pub fn sample(&self, dir: glam::Vec3) -> glam::Vec3 {
+        use glam::Vec3;
+        let d = dir.normalize_or(Vec3::Y);
+        let u = 0.5 + d.x.atan2(-d.z) / std::f32::consts::TAU;
+        let v = d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+        let (w, h) = (self.width as f32, self.height as f32);
+        let (px, py) = (u * w - 0.5, (v * h - 0.5).clamp(0.0, h - 1.0));
+        let (x0, y0) = (px.floor(), py.floor());
+        let (fx, fy) = (px - x0, py - y0);
+        let at = |x: f32, y: f32| {
+            // Longitude wraps around; latitude is clamped.
+            let x = (x as i64).rem_euclid(i64::from(self.width)) as u32;
+            let y = (y.max(0.0) as u32).min(self.height - 1);
+            Vec3::from(self.pixels[(y * self.width + x) as usize])
+        };
+        at(x0, y0) * (1.0 - fx) * (1.0 - fy)
+            + at(x0 + 1.0, y0) * fx * (1.0 - fy)
+            + at(x0, y0 + 1.0) * (1.0 - fx) * fy
+            + at(x0 + 1.0, y0 + 1.0) * fx * fy
+    }
+
     /// Halves the size until the width is at most `max_width`, averaging
     /// 2×2 blocks (for GPUs whose texture size limit is smaller).
     pub fn downsampled_to(mut self, max_width: u32) -> Self {

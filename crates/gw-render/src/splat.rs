@@ -114,6 +114,8 @@ pub struct SplatRenderer {
     no_occluder: wgpu::BindGroup,
     uniforms: wgpu::Buffer,
     srgb_target: bool,
+    /// The format of the targets [`SplatRenderer::paint`] draws into.
+    target_format: wgpu::TextureFormat,
     key_pipeline: wgpu::ComputePipeline,
     sorter: RadixSorter,
     select: SelectPipeline,
@@ -573,6 +575,7 @@ impl SplatRenderer {
             no_occluder,
             uniforms,
             srgb_target: target_format.is_srgb(),
+            target_format,
             key_pipeline,
             sorter: RadixSorter::new(device),
             select: SelectPipeline::new(device),
@@ -1000,6 +1003,11 @@ impl SplatRenderer {
     /// viewport's pixels.
     pub fn occluder_layout(&self) -> &wgpu::BindGroupLayout {
         &self.occluder_layout
+    }
+
+    /// The format of the targets [`SplatRenderer::paint`] draws into.
+    pub fn target_format(&self) -> wgpu::TextureFormat {
+        self.target_format
     }
 }
 
