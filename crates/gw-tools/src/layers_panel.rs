@@ -7,7 +7,7 @@ use gw_core::{
     AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder,
 };
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 
 #[derive(Default)]
 pub struct LayersPanel {
@@ -540,6 +540,10 @@ impl LayersPanel {
 impl Panel for LayersPanel {
     fn title(&self) -> &str {
         "Layers"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Scene
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

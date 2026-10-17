@@ -5,7 +5,7 @@ use gw_core::Document;
 use gw_core::decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_core::mesh::Id;
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel};
+use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
 use crate::bake_panel::format_count;
 use crate::job_ui::PanelJob;
@@ -101,6 +101,10 @@ impl DecimatePanel {
 impl Panel for DecimatePanel {
     fn title(&self) -> &str {
         "Decimate"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Process
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

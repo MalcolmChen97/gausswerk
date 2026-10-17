@@ -6,7 +6,7 @@ use glam::Vec3;
 use gw_core::primitive::{self, ColorSource, SelectionSample, Shape, SplatStyle};
 use gw_core::{AddLayer, Batch, Command, Layer, SelectionChange, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 
 /// More splats than this in one primitive is almost certainly a typo in
 /// the spacing, and would take a while to make.
@@ -272,6 +272,10 @@ impl PrimitivesPanel {
 impl Panel for PrimitivesPanel {
     fn title(&self) -> &str {
         "Primitives"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Generate
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

@@ -8,7 +8,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_core::{AddLayer, Batch, Command, FlagSelected, Layer, SetLayer, SplatState};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel};
+use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
 use crate::job_ui::PanelJob;
 
@@ -192,6 +192,10 @@ impl MeshPanel {
 impl Panel for MeshPanel {
     fn title(&self) -> &str {
         "Splats to Mesh"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Process
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

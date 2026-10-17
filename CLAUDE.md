@@ -392,6 +392,12 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform, Layers, Outliner, Primitives, Fill Holes, Decimate, Mesh to Splats and Splats to Mesh.
+  A tool gives the tool strip an `icon` (a Phosphor glyph from `gw_plugin_api::icons`, crate
+  `egui-phosphor`, installed by `install_icons`) and a `ToolGroup`, the status bar a `hint`, and
+  draws `options_ui` into the one-row options bar: compact widgets (`widgets::value_field`,
+  `icon_toggle`/`icon_value`), rarely changed ones in `widgets::more_options` (a popup). A
+  panel's `PanelCategory` (Scene / Edit / Generate / Process / Other) groups the Window menu,
+  places it in the default layout, and Generate/Process panels are listed in the Splats menu.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
@@ -443,7 +449,18 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
   (`ALL=1`: every tile) and prints timing, memory and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
-  helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`.
+  helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
+  (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group; Frame,
+  Orthographic and Controls at the bottom) and an options bar on top: the tool's name, the
+  shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
+  camera options while navigating. The bar is one fixed-height row that scrolls sideways
+  (wrapping changed its height per tool, which moved the viewport). The status bar's right
+  end shows the active tool's hint. Help → Controls (F1) lists every control. Default layout:
+  viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
+  panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
+  the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by
+  their accessible label ("Box Select (Q)"); options in a `more_options` popup need the bar
+  scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
   errors and (in release) panics are shown in an `rfd` message box. Debug builds keep the console.
 - Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving downloads via a Blob link.

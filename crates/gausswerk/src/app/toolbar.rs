@@ -1,0 +1,420 @@
+//! The tool strip on the viewport's left edge, the options bar above the
+//! viewport, the status bar's usage hint and the Controls window.
+
+use eframe::egui::{self, RichText};
+use gw_core::{DepthLimit, SelectionMode};
+use gw_plugin_api::{SelectionSettings, ToolGroup, icons, widgets};
+use gw_render::Projection;
+
+use super::{GausswerkApp, STANDARD_VIEW_KEYS, shortcut_text};
+
+/// Tool strip buttons, in points.
+const STRIP_BUTTON: f32 = 28.0;
+const STRIP_ICON: f32 = 18.0;
+/// Height of the options bar's row, in points.
+const BAR_HEIGHT: f32 = 24.0;
+
+/// What plain navigation does, for the status bar and the Controls window.
+const NAVIGATE_HINT: &str = "Left drag: orbit · Right drag: fly (Tab: walk) · Middle drag: pan · \
+                             Wheel: zoom · Double-click: focus · F: frame";
+
+impl GausswerkApp {
+    /// The options bar and the tool strip, at the viewport tab's top and
+    /// left. The viewport gets the rest of the tab.
+    pub(super) fn toolbars(&mut self, ui: &mut egui::Ui) {
+        let fill = ui.visuals().panel_fill;
+        egui::Panel::top("tool options")
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ui, |ui| self.options_bar(ui));
+        egui::Panel::left("tool strip")
+            .resizable(false)
+            .exact_size(STRIP_BUTTON + 8.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(4, 6)),
+            )
+            .show(ui, |ui| self.tool_strip(ui));
+    }
+
+    /// Navigate, then the tools by group; view buttons at the bottom.
+    fn tool_strip(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.vertical_centered(|ui| {
+            let navigate = self.active_tool.is_none();
+            if strip_button(ui, navigate, icons::HAND, "Navigate (Esc)").clicked() {
+                chosen = Some(None);
+            }
+            let tools = self.registry.tools_mut();
+            for group in ToolGroup::ALL {
+                let mut members = (0..tools.len())
+                    .filter(|&i| tools[i].group() == group)
+                    .peekable();
+                if members.peek().is_none() {
+                    continue;
+                }
+                ui.separator();
+                for i in members {
+                    let tool = &tools[i];
+                    let label = match tool.shortcut() {
+                        Some(key) => format!("{} ({})", tool.name(), key.name()),
+                        None => tool.name().to_owned(),
+                    };
+                    let active = self.active_tool == Some(i);
+                    if strip_button(ui, active, tool.icon(), &label).clicked() {
+                        chosen = Some(Some(i));
+                    }
+                }
+            }
+        });
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            if strip_button(ui, self.show_controls, icons::QUESTION, "Controls (F1)").clicked() {
+                self.show_controls ^= true;
+            }
+            let ortho = self.camera.projection == Projection::Orthographic;
+            if strip_button(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)").clicked() {
+                self.camera.toggle_projection();
+            }
+            if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
+                self.frame_scene();
+            }
+        });
+        if let Some(tool) = chosen {
+            self.set_tool(tool);
+        }
+    }
+
+    /// The active tool's name and options: the shared ones it uses first,
+    /// then its own. Camera options while navigating.
+    ///
+    /// One row that scrolls sideways if it doesn't fit: wrapping would change
+    /// the bar's height, and so move the viewport, when the tool changes.
+    fn options_bar(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::horizontal()
+            .id_salt("tool options")
+            .show(ui, |ui| ui.horizontal(|ui| self.options_row(ui)));
+    }
+
+    fn options_row(&mut self, ui: &mut egui::Ui) {
+        // Fits icon buttons, so the bar is as high for every tool.
+        ui.set_min_height(BAR_HEIGHT);
+        ui.spacing_mut().slider_width = 90.0;
+        if self.editing_axes {
+            title(ui, icons::COMPASS, "Edit Axes");
+            ui.label(RichText::new("Turns the selection's local axes, not the splats.").weak());
+            return;
+        }
+        let Some(i) = self.active_tool else {
+            self.navigate_options(ui);
+            return;
+        };
+        let has_selection = self.counts.selected > 0;
+        let distance = self.camera.distance;
+        // Borrows `registry` only, so the settings below can be borrowed too.
+        let tool = &mut self.registry.tools_mut()[i];
+        title(ui, tool.icon(), tool.name());
+        if tool.uses_selection_settings() {
+            ui.separator();
+            selection_mode_ui(ui, &mut self.selection_settings);
+        }
+        if tool.uses_depth_limit() {
+            ui.separator();
+            depth_limit_ui(ui, &mut self.selection_settings.depth, distance);
+        }
+        let mut auto_axes = false;
+        if tool.uses_orientation() {
+            ui.separator();
+            auto_axes = gw_tools::orientation_row(ui, &mut self.transform_settings, has_selection);
+        }
+        separated(ui, |ui| tool.options_ui(ui));
+        if auto_axes {
+            self.set_local_axes(None);
+        }
+    }
+
+    /// Camera options, as the "options" of plain navigation.
+    fn navigate_options(&mut self, ui: &mut egui::Ui) {
+        title(ui, icons::HAND, "Navigate");
+        ui.separator();
+        for (projection, label) in [
+            (Projection::Perspective, "Perspective"),
+            (Projection::Orthographic, "Orthographic"),
+        ] {
+            ui.selectable_value(&mut self.camera.projection, projection, label)
+                .on_hover_text("Toggle with 5");
+        }
+        if self.camera.projection == Projection::Perspective {
+            let mut fov = self.camera.fov_y.to_degrees();
+            let slider =
+                egui::Slider::new(&mut fov, super::MIN_FOV_DEGREES..=super::MAX_FOV_DEGREES)
+                    .suffix("°")
+                    .text("FOV");
+            if ui
+                .add(slider)
+                .on_hover_text("Vertical field of view.")
+                .changed()
+            {
+                self.camera.fov_y = fov.to_radians();
+            }
+        }
+        ui.menu_button("Views", |ui| {
+            for (view, key, ctrl) in STANDARD_VIEW_KEYS {
+                let button =
+                    egui::Button::new(view.label()).shortcut_text(shortcut_text(key, ctrl));
+                if ui.add(button).clicked() {
+                    self.camera.set_standard_view(view);
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        ui.add(
+            egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
+                .logarithmic(true)
+                .text("Fly speed"),
+        )
+        .on_hover_text("The wheel changes it while flying.");
+    }
+
+    /// One line on how to use what's active, for the status bar.
+    pub(super) fn usage_hint(&mut self) -> String {
+        if self.editing_axes {
+            return "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into();
+        }
+        match self.active_tool {
+            Some(i) => {
+                let tool = &self.registry.tools_mut()[i];
+                tool.hint().unwrap_or_else(|| tool.name().to_owned())
+            }
+            None => NAVIGATE_HINT.into(),
+        }
+    }
+
+    /// Every mouse and key control, in a window (Help → Controls, F1).
+    pub(super) fn controls_window(&mut self, ctx: &egui::Context) {
+        let tools: Vec<(String, String)> = self
+            .registry
+            .tools_mut()
+            .iter()
+            .map(|t| {
+                let key = t
+                    .shortcut()
+                    .map(|k| k.name().to_owned())
+                    .unwrap_or_default();
+                (key, t.name().to_owned())
+            })
+            .collect();
+        egui::Window::new("Controls")
+            .open(&mut self.show_controls)
+            .resizable(false)
+            // Wide enough for the longest line, so nothing gets cut off.
+            .min_width(640.0)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let section = |ui: &mut egui::Ui, name: &str, rows: &[(&str, &str)]| {
+                    ui.label(RichText::new(name).strong());
+                    egui::Grid::new(name)
+                        .num_columns(2)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for (keys, action) in rows {
+                                ui.label(RichText::new(*keys).monospace());
+                                ui.label(*action);
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(6.0);
+                };
+                section(
+                    ui,
+                    "Camera",
+                    &[
+                        ("Left drag", "Orbit (Alt + left drag with a tool)"),
+                        (
+                            "Right drag",
+                            "Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed",
+                        ),
+                        (
+                            "Tab while flying",
+                            "Walk: Space jump, Ctrl crouch, E take off, wheel = size",
+                        ),
+                        ("Middle drag", "Pan"),
+                        ("Wheel", "Zoom"),
+                        (
+                            "Double-click",
+                            "Focus on the point (Alt + double-click with a tool)",
+                        ),
+                        ("F", "Frame the scene"),
+                        (
+                            "1 / 3 / 7",
+                            "Front / right / top view (Ctrl: opposite side)",
+                        ),
+                        ("5", "Perspective / orthographic"),
+                    ],
+                );
+                let mut tool_rows = vec![("Esc", "Navigate (or cancel the tool's edit)")];
+                tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+                tool_rows.push(("D (hold)", "Edit the selection's local axes"));
+                section(ui, "Tools", &tool_rows);
+                section(
+                    ui,
+                    "Editing",
+                    &[
+                        ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                        ("Ctrl+A / Ctrl+Shift+A", "Select all / none"),
+                        ("Ctrl+I", "Invert the selection"),
+                        (
+                            "Shift / Ctrl",
+                            "While selecting: add / subtract (both: intersect)",
+                        ),
+                        ("Del", "Delete the selection"),
+                        (
+                            "H / Shift+H / Alt+H",
+                            "Hide selected / unselected, unhide all",
+                        ),
+                        ("L / Alt+L", "Lock selected, unlock all"),
+                        (
+                            "Ctrl+X / C / V / D",
+                            "Cut, copy, paste, duplicate to a new layer",
+                        ),
+                        ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
+                        ("M", "Mip-Splatting filter on/off"),
+                    ],
+                );
+            });
+    }
+}
+
+/// A tool strip button: an icon, with `label` as its tooltip and its
+/// accessible name.
+fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> egui::Response {
+    let button = egui::Button::selectable(selected, RichText::new(icon).size(STRIP_ICON))
+        .min_size(egui::vec2(STRIP_BUTTON, STRIP_BUTTON));
+    let response = ui.add(button);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            response.enabled(),
+            selected,
+            label,
+        )
+    });
+    response.on_hover_text(label)
+}
+
+fn title(ui: &mut egui::Ui, icon: &str, name: &str) {
+    ui.label(RichText::new(format!("{icon} {name}")).strong());
+}
+
+/// Runs `add_contents` after a separator, drawn only if it added anything
+/// (so tools without options leave no dangling line).
+fn separated(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let gap = ui.spacing().item_spacing.x;
+    let row = ui.cursor();
+    ui.add_space(gap);
+    let before = ui.min_rect();
+    add_contents(ui);
+    if ui.min_rect() != before {
+        let x = row.left() + gap / 2.0;
+        let height = ui.spacing().interact_size.y;
+        let y = egui::Rangef::new(row.top(), row.top() + height);
+        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().set(slot, egui::Shape::vline(x, y, stroke));
+    }
+}
+
+/// Set / Add / Subtract / Intersect and "Whole Gaussian".
+fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings) {
+    for mode in SelectionMode::ALL {
+        let (icon, keys) = match mode {
+            SelectionMode::Set => (icons::SQUARE, "Replaces the selection."),
+            SelectionMode::Add => (icons::UNITE_SQUARE, "Hold Shift to add."),
+            SelectionMode::Subtract => (icons::SUBTRACT_SQUARE, "Hold Ctrl to subtract."),
+            SelectionMode::Intersect => (icons::INTERSECT_SQUARE, "Hold Shift+Ctrl to intersect."),
+        };
+        widgets::icon_value(ui, &mut settings.mode, mode, icon, mode.label()).on_hover_text(keys);
+    }
+    ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
+        .on_hover_text(
+            "Select every splat the shape touches, not only those whose center is inside.",
+        );
+}
+
+/// The selection depth limit: Off / Surface / Range and their settings.
+/// `distance` is the camera's distance to its target, for a default range.
+fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
+    ui.label("Depth");
+    let options = [
+        DepthLimit::Off,
+        DepthLimit::SURFACE,
+        DepthLimit::Range {
+            near: 0.0,
+            far: distance,
+        },
+    ];
+    for option in options {
+        let current = depth.label() == option.label();
+        let hover = match option {
+            DepthLimit::Off => "Select through the whole depth.",
+            DepthLimit::Surface { .. } => {
+                "Only select what's on or in front of the surface you see, not what's \
+                 behind it. The brush becomes a ball rolling over the surface."
+            }
+            DepthLimit::Range { .. } => "Only select splats within a distance range.",
+        };
+        if ui
+            .selectable_label(current, option.label())
+            .on_hover_text(hover)
+            .clicked()
+            && !current
+        {
+            *depth = option;
+        }
+    }
+    match depth {
+        DepthLimit::Off => {}
+        DepthLimit::Surface { tolerance } => {
+            ui.add(
+                egui::DragValue::new(tolerance)
+                    .range(0.0..=0.5)
+                    .speed(0.002)
+                    .prefix("Reach ")
+                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                    .custom_parser(|s| {
+                        s.trim_end_matches(['%', ' '])
+                            .parse::<f64>()
+                            .ok()
+                            .map(|v| v / 100.0)
+                    }),
+            )
+            .on_hover_text(
+                "How far behind the surface splats still count, as a share of its \
+                 distance from the camera.",
+            );
+        }
+        DepthLimit::Range { near, far } => {
+            let speed = (distance * 0.005).max(1e-4);
+            ui.label("From");
+            ui.add(egui::DragValue::new(near).speed(speed).range(0.0..=*far));
+            ui.label("to");
+            ui.add(
+                egui::DragValue::new(far)
+                    .speed(speed)
+                    .range(*near..=f32::MAX),
+            );
+            if ui
+                .small_button("To target")
+                .on_hover_text("End the range at the camera's orbit target.")
+                .clicked()
+            {
+                *far = distance.max(*near);
+            }
+        }
+    }
+}

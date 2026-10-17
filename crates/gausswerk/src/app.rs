@@ -3,6 +3,7 @@ mod dock;
 mod edit;
 mod jobs;
 mod project;
+mod toolbar;
 
 use std::sync::Arc;
 
@@ -18,7 +19,8 @@ use gw_core::{
     transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
+    JobOutcome, PanelCategory, SelectionSettings, StrokeUse, ToolAction, TransformSettings,
+    TransformTarget,
 };
 use gw_render::{
     GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
@@ -56,7 +58,14 @@ struct Persisted {
     walk: WalkSettings,
     #[serde(default)]
     navigation: NavigationSettings,
+    /// [`LAYOUT_VERSION`] when `dock` was saved (0 before it existed).
+    #[serde(default)]
+    layout_version: u32,
 }
+
+/// Bumped when the default layout changes enough that saved layouts should
+/// be replaced by it once.
+const LAYOUT_VERSION: u32 = 2;
 
 fn default_fov_degrees() -> f32 {
     OrbitCamera::DEFAULT_FOV_DEGREES
@@ -144,6 +153,8 @@ pub struct GausswerkApp {
     close_confirmed: bool,
     /// The window title last set.
     title: String,
+    /// The Controls window (Help → Controls, F1) is open.
+    show_controls: bool,
     /// Copied splats, in world space.
     clipboard: Option<SplatCloud>,
     /// Numbers names of pasted layers.
@@ -241,7 +252,7 @@ impl GausswerkApp {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
         }
 
-        let panel_titles = panel_titles(&mut registry);
+        let panels = panel_infos(&mut registry);
         let mut app = Self {
             registry,
             render_state,
@@ -263,7 +274,7 @@ impl GausswerkApp {
             tool_preview: None,
             next_tool_preview: None,
             theme: Theme::default(),
-            dock: dock::default_layout(&panel_titles),
+            dock: dock::default_layout(&panels),
             active_tool: None,
             pending_selection: None,
             focus_request: None,
@@ -288,6 +299,7 @@ impl GausswerkApp {
             unsaved_prompt: None,
             close_confirmed: false,
             title: String::new(),
+            show_controls: false,
             clipboard: None,
             paste_count: 0,
             status,
@@ -298,7 +310,9 @@ impl GausswerkApp {
             .storage
             .and_then(|s| eframe::get_value::<Persisted>(s, STORAGE_KEY))
         {
-            app.dock = dock::with_panels(saved.dock, &panel_titles);
+            if saved.layout_version >= LAYOUT_VERSION {
+                app.dock = dock::with_panels(saved.dock, &panels);
+            }
             app.theme = saved.theme;
             app.view_settings = saved.view;
             app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
@@ -315,6 +329,7 @@ impl GausswerkApp {
             app.navigation.settings = saved.navigation;
         }
         app.theme.apply(&cc.egui_ctx);
+        gw_plugin_api::install_icons(&cc.egui_ctx);
         app
     }
 
@@ -1096,6 +1111,9 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::Delete)) {
             self.delete_selected();
         }
+        if pressed(S::new(M::NONE, Key::F1)) {
+            self.show_controls ^= true;
+        }
         if pressed(S::new(M::NONE, Key::Escape)) {
             if self.transform_settings.edit_axes {
                 self.transform_settings.edit_axes = false;
@@ -1328,24 +1346,48 @@ impl GausswerkApp {
                 ui.separator();
                 self.view_settings_ui(ui);
             });
+            let panels = panel_infos(&mut self.registry);
+            // Panels that make or process splats, to bring up from a menu.
+            ui.menu_button("Splats", |ui| {
+                for category in [PanelCategory::Generate, PanelCategory::Process] {
+                    ui.label(egui::RichText::new(category.label()).weak());
+                    for panel in panels.iter().filter(|p| p.category == category) {
+                        if ui.button(&panel.title).clicked() {
+                            dock::show_tab(
+                                &mut self.dock,
+                                Tab::Panel(panel.title.clone()),
+                                &panels,
+                            );
+                            ui.close();
+                        }
+                    }
+                }
+            });
             ui.menu_button("Window", |ui| {
-                let mut tabs = vec![Tab::Tools, Tab::Scene, Tab::Lighting, Tab::History];
-                tabs.extend(panel_titles(&mut self.registry).into_iter().map(Tab::Panel));
-                for tab in tabs {
-                    let path = self.dock.find_tab(&tab);
-                    let mut open = path.is_some();
-                    if ui.checkbox(&mut open, tab.title()).changed() {
-                        match path {
-                            Some(path) => {
-                                self.dock.remove_tab(path);
+                let tabs = dock::closable_tabs(&panels);
+                for category in PanelCategory::ALL {
+                    let in_category = tabs
+                        .iter()
+                        .filter(|t| t.category(&panels) == Some(category));
+                    for (i, tab) in in_category.enumerate() {
+                        if i == 0 {
+                            ui.label(egui::RichText::new(category.label()).weak());
+                        }
+                        let path = self.dock.find_tab(tab);
+                        let mut open = path.is_some();
+                        if ui.checkbox(&mut open, tab.title()).changed() {
+                            match path {
+                                Some(path) => {
+                                    self.dock.remove_tab(path);
+                                }
+                                None => dock::show_tab(&mut self.dock, tab.clone(), &panels),
                             }
-                            None => self.dock.push_to_focused_leaf(tab),
                         }
                     }
                 }
                 ui.separator();
                 if ui.button("Reset layout").clicked() {
-                    self.dock = dock::default_layout(&panel_titles(&mut self.registry));
+                    self.dock = dock::default_layout(&panels);
                     ui.close();
                 }
                 ui.separator();
@@ -1358,6 +1400,15 @@ impl GausswerkApp {
                         }
                     }
                 });
+            });
+            ui.menu_button("Help", |ui| {
+                if ui
+                    .add(egui::Button::new("Controls").shortcut_text("F1"))
+                    .clicked()
+                {
+                    self.show_controls = true;
+                    ui.close();
+                }
             });
         });
     }
@@ -1496,11 +1547,14 @@ fn shortcut_text(key: egui::Key, ctrl: bool) -> String {
     format!("{ctrl}{}", key.name())
 }
 
-fn panel_titles(registry: &mut gw_plugin_api::Registry) -> Vec<String> {
+fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {
     registry
         .panels_mut()
         .iter()
-        .map(|p| p.title().to_owned())
+        .map(|p| dock::PanelInfo {
+            title: p.title().to_owned(),
+            category: p.category(),
+        })
         .collect()
 }
 
@@ -1570,14 +1624,10 @@ impl eframe::App for GausswerkApp {
                 } else {
                     ui.label(&self.status);
                 }
-                let tool = if self.editing_axes {
-                    Some("Edit Axes (Esc: done, Ctrl: snap)".to_owned())
-                } else {
-                    self.active_tool_name()
-                };
-                if let Some(tool) = tool {
+                if self.document.is_some() {
+                    let hint = self.usage_hint();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(tool);
+                        ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
                     });
                 }
             });
@@ -1597,6 +1647,7 @@ impl eframe::App for GausswerkApp {
                 self.dock = dock;
             });
 
+        self.controls_window(&ctx);
         self.unsaved_prompt_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);
@@ -1622,6 +1673,7 @@ impl eframe::App for GausswerkApp {
             lighting: self.lighting.clone(),
             walk: self.walk_settings.clone(),
             navigation: self.navigation.settings.clone(),
+            layout_version: LAYOUT_VERSION,
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

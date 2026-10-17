@@ -4,7 +4,7 @@
 use gw_core::mesh::MeshScene;
 use gw_core::{Layer, LayerContent, SetLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 
 #[derive(Default)]
 pub struct OutlinerPanel;
@@ -83,6 +83,10 @@ impl OutlinerPanel {
 impl Panel for OutlinerPanel {
     fn title(&self) -> &str {
         "Outliner"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Scene
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

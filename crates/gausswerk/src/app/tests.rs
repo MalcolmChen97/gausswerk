@@ -1379,10 +1379,12 @@ fn local_axes_can_be_turned_by_hand() {
     assert!(harness.state().editing_axes);
     let center = screen_pos(&harness, pivot);
     let before = positions(&harness);
+    // Along the view-axis ring: a circle of 100 points whatever the view, so
+    // unlike the axis rings it doesn't move with the viewport's shape.
     drag(
         &mut harness,
-        center + egui::vec2(0.0, -88.0),
-        center + egui::vec2(70.0, -60.0),
+        center + egui::vec2(0.0, -100.0),
+        center + egui::vec2(70.7, -70.7),
     );
     shot(&mut harness, "edit_axes");
     harness.event(Event::Key {
@@ -3000,8 +3002,25 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     assert!(doc(&harness).splats.sh_dc.iter().all(|&dc| dc == [0.0; 3]));
 
     // Opacity alone, toward 0: a soft eraser. The preview fades the stroke.
-    harness.get_by_label("Change color").click();
+    // The options bar's "Color" checkbox (panels have "Color" labels too).
+    let recolor = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::CheckBox)
+        .label("Color");
+    harness.get(recolor).click();
+    // Opacity is in the options bar's popup; the button opens and closes it.
+    // The test window is narrow: the bar has to be scrolled to the button.
+    // Scrolling is animated.
+    harness.get_by_label("More options").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("More options").click();
+    // A popup's first frame only sizes it.
+    harness.step();
+    harness.step();
     harness.get_by_label("Change opacity").click();
+    harness.step();
+    harness.get_by_label("More options").click();
     harness.step();
     let shown = lit_pixels(&mut harness);
     press_and_move(&mut harness, a, b);

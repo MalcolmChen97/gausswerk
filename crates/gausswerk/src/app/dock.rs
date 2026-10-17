@@ -2,8 +2,7 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_core::{DepthLimit, SelectionMode};
-use gw_plugin_api::{CameraFocus, EditorContext, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{CameraFocus, EditorContext, PanelCategory, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
 use crate::viewport;
@@ -11,6 +10,8 @@ use crate::viewport;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Viewport,
+    /// No longer shown (tools are in the viewport's tool strip); kept so
+    /// layouts saved with it still load. [`with_panels`] drops it.
     Tools,
     Scene,
     History,
@@ -18,6 +19,13 @@ pub enum Tab {
     Lighting,
     /// A plugin panel, by title.
     Panel(String),
+}
+
+/// A plugin panel's tab title and what it is for.
+#[derive(Clone, Debug)]
+pub struct PanelInfo {
+    pub title: String,
+    pub category: PanelCategory,
 }
 
 impl Tab {
@@ -31,49 +39,118 @@ impl Tab {
             Self::Panel(title) => title,
         }
     }
+
+    /// The Window menu's group; `None` for the viewport, which is always open.
+    pub fn category(&self, panels: &[PanelInfo]) -> Option<PanelCategory> {
+        Some(match self {
+            Self::Viewport | Self::Tools => return None,
+            Self::Scene | Self::Lighting => PanelCategory::Scene,
+            Self::History => PanelCategory::Edit,
+            Self::Panel(title) => panels
+                .iter()
+                .find(|p| p.title == *title)
+                .map_or(PanelCategory::Other, |p| p.category),
+        })
+    }
 }
 
-/// Tools on the left, the viewport in the middle, plugin panels and the scene
-/// info on the right with the history below them.
-pub fn default_layout(panels: &[String]) -> DockState<Tab> {
+/// Every tab that can be closed and opened again, panels in registration order.
+pub fn closable_tabs(panels: &[PanelInfo]) -> Vec<Tab> {
+    let mut tabs = vec![Tab::Scene, Tab::Lighting, Tab::History];
+    tabs.extend(panels.iter().map(|p| Tab::Panel(p.title.clone())));
+    tabs
+}
+
+/// The viewport on the left; on the right the scene panels (layers,
+/// outliner), then exact edits, lighting and info, then the panels that
+/// make or process splats.
+pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
+    let tabs_of = |categories: &[PanelCategory]| -> Vec<Tab> {
+        panels
+            .iter()
+            .filter(|p| categories.contains(&p.category))
+            .map(|p| Tab::Panel(p.title.clone()))
+            .collect()
+    };
+    let scene = tabs_of(&[PanelCategory::Scene]);
+    let mut edit = tabs_of(&[PanelCategory::Edit]);
+    edit.extend([Tab::Lighting, Tab::Scene, Tab::History]);
+    let operations = tabs_of(&[
+        PanelCategory::Generate,
+        PanelCategory::Process,
+        PanelCategory::Other,
+    ]);
+
     let mut dock = DockState::new(vec![Tab::Viewport]);
     let surface = dock.main_surface_mut();
-    let [center, _left] = surface.split_left(NodeIndex::root(), 0.17, vec![Tab::Tools]);
-    // The Layers panel gets its own slot; other panels share the top one.
-    let (layers, others): (Vec<Tab>, Vec<Tab>) = panels
-        .iter()
-        .cloned()
-        .map(Tab::Panel)
-        .partition(|t| t.title() == "Layers");
-    let mut right_tabs = others;
-    right_tabs.push(Tab::Lighting);
-    right_tabs.push(Tab::Scene);
-    let [_center, right] = surface.split_right(center, 0.7, right_tabs);
-    let [_top, below] = surface.split_below(right, 0.42, vec![Tab::History]);
-    if !layers.is_empty() {
-        // Layers between the top panels and the history.
-        surface.split_above(below, 0.6, layers);
+    // `fraction` is the share of the left or upper node.
+    let [_viewport, mut edit_node] = surface.split_right(NodeIndex::root(), 0.74, edit);
+    if !scene.is_empty() {
+        [edit_node, _] = surface.split_above(edit_node, 0.34, scene);
+    }
+    if !operations.is_empty() {
+        surface.split_below(edit_node, 0.45, operations);
     }
     dock
 }
 
-/// A saved layout, plus any panels it doesn't know about yet (added since
-/// it was saved).
-pub fn with_panels(mut dock: DockState<Tab>, panels: &[String]) -> DockState<Tab> {
+/// A saved layout, without the old Tools tab and with any panels it doesn't
+/// know about yet (added since it was saved).
+pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<Tab> {
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
     }
-    let new_tabs = panels
-        .iter()
-        .cloned()
-        .map(Tab::Panel)
-        .chain([Tab::Lighting]);
-    for tab in new_tabs {
+    if let Some(path) = dock.find_tab(&Tab::Tools) {
+        dock.remove_tab(path);
+    }
+    for tab in closable_tabs(panels) {
         if dock.find_tab(&tab).is_none() {
-            dock.push_to_first_leaf(tab);
+            add_tab(&mut dock, tab, panels);
         }
     }
     dock
+}
+
+/// Shows `tab`: makes it the active tab of its group, adding it next to
+/// tabs of the same category if it isn't open.
+pub fn show_tab(dock: &mut DockState<Tab>, tab: Tab, panels: &[PanelInfo]) {
+    let path = match dock.find_tab(&tab) {
+        Some(path) => path,
+        None => {
+            add_tab(dock, tab.clone(), panels);
+            let Some(path) = dock.find_tab(&tab) else {
+                return;
+            };
+            path
+        }
+    };
+    // Can't fail: the path was just found.
+    let _ = dock.set_active_tab(path);
+    dock.set_focused_node_and_surface(path.node_path());
+}
+
+/// Adds `tab` to the group of the first open tab of its category, else to
+/// any group but the viewport's, else to a new group right of the viewport.
+fn add_tab(dock: &mut DockState<Tab>, tab: Tab, panels: &[PanelInfo]) {
+    let category = tab.category(panels);
+    let open = |dock: &DockState<Tab>, same_category: bool| {
+        dock.iter_all_tabs()
+            .find(|(_, t)| {
+                **t != Tab::Viewport && (!same_category || t.category(panels) == category)
+            })
+            .map(|(path, _)| path.node_path())
+    };
+    let node = open(dock, true).or_else(|| open(dock, false));
+    match node.and_then(|node| dock.leaf_mut(node).ok()) {
+        Some(leaf) => leaf.append_tab(tab),
+        None => {
+            let surface = dock.main_surface_mut();
+            let viewport = surface
+                .find_tab(&Tab::Viewport)
+                .map_or(NodeIndex::root(), |(node, _)| node);
+            surface.split_right(viewport, 0.74, vec![tab]);
+        }
+    }
 }
 
 impl TabViewer for GausswerkApp {
@@ -90,7 +167,7 @@ impl TabViewer for GausswerkApp {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
         match tab {
             Tab::Viewport => self.viewport_tab(ui),
-            Tab::Tools => self.tools_tab(ui),
+            Tab::Tools => {}
             Tab::Scene => self.scene_tab(ui),
             Tab::History => self.history_tab(ui),
             Tab::Lighting => self.lighting_tab(ui),
@@ -132,6 +209,7 @@ impl TabViewer for GausswerkApp {
 
 impl GausswerkApp {
     fn viewport_tab(&mut self, ui: &mut egui::Ui) {
+        self.toolbars(ui);
         let response = viewport::allocate(ui);
         let rect = response.rect;
         self.viewport_rect = rect;
@@ -273,82 +351,6 @@ impl GausswerkApp {
         }
     }
 
-    fn tools_tab(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
-        if ui
-            .selectable_label(self.active_tool.is_none(), "Navigate (Esc)")
-            .clicked()
-        {
-            chosen = Some(None);
-        }
-        for (i, tool) in self.registry.tools_mut().iter().enumerate() {
-            let label = match tool.shortcut() {
-                Some(key) => format!("{} ({})", tool.name(), key.name()),
-                None => tool.name().to_owned(),
-            };
-            if ui
-                .selectable_label(self.active_tool == Some(i), label)
-                .clicked()
-            {
-                chosen = Some(Some(i));
-            }
-        }
-        if let Some(tool) = chosen {
-            self.set_tool(tool);
-        }
-
-        if let Some(i) = self.active_tool {
-            ui.separator();
-            if self.registry.tools_mut()[i].uses_selection_settings() {
-                ui.label("Selection mode");
-                ui.horizontal_wrapped(|ui| {
-                    for mode in SelectionMode::ALL {
-                        ui.selectable_value(&mut self.selection_settings.mode, mode, mode.label());
-                    }
-                });
-                ui.label(
-                    egui::RichText::new("Hold Shift to add, Ctrl to subtract, both to intersect.")
-                        .small()
-                        .weak(),
-                );
-                ui.checkbox(
-                    &mut self.selection_settings.whole_gaussian,
-                    "Whole Gaussian",
-                )
-                .on_hover_text(
-                    "Select every splat the shape touches, not only those whose center \
-                         is inside.",
-                );
-            }
-            if self.registry.tools_mut()[i].uses_depth_limit() {
-                depth_limit_ui(ui, &mut self.selection_settings.depth, self.camera.distance);
-                ui.separator();
-            }
-            if self.registry.tools_mut()[i].uses_orientation() {
-                let has_selection = self.counts.selected > 0;
-                if gw_tools::orientation_row(ui, &mut self.transform_settings, has_selection) {
-                    self.set_local_axes(None);
-                }
-            }
-            self.registry.tools_mut()[i].options_ui(ui);
-        }
-
-        ui.separator();
-        ui.label(egui::RichText::new("Camera").strong());
-        ui.label(
-            egui::RichText::new(
-                "Right drag: fly (WASD, Q/E, Shift/Ctrl, wheel = speed)\n\
-                 Tab while right-dragging: walk (Space: jump, Ctrl: crouch, E: take off, wheel = size)\n\
-                 Middle drag: pan · Wheel: zoom · F: frame\n\
-                 Left drag: orbit (Alt + left with a tool)\n\
-                 Double-click: focus on the point (Alt + double-click with a tool)\n\
-                 1 / 3 / 7: front / right / top (Ctrl: opposite) · 5: orthographic",
-            )
-            .small()
-            .weak(),
-        );
-    }
-
     fn scene_tab(&mut self, ui: &mut egui::Ui) {
         if let Some(doc) = &self.document {
             egui::Grid::new("scene info").num_columns(2).show(ui, |ui| {
@@ -483,80 +485,5 @@ impl GausswerkApp {
             &mut self.frame_actions,
         );
         panel.ui(ui, &mut ctx);
-    }
-}
-
-/// The selection depth limit: Off / Surface / Range and their settings.
-/// `distance` is the camera's distance to its target, for a default range.
-fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Depth");
-        let options = [
-            DepthLimit::Off,
-            DepthLimit::SURFACE,
-            DepthLimit::Range {
-                near: 0.0,
-                far: distance,
-            },
-        ];
-        for option in options {
-            let current = depth.label() == option.label();
-            let hover = match option {
-                DepthLimit::Off => "Select through the whole depth.",
-                DepthLimit::Surface { .. } => {
-                    "Only select what's on or in front of the surface you see, not what's \
-                     behind it. The brush becomes a ball rolling over the surface."
-                }
-                DepthLimit::Range { .. } => "Only select splats within a distance range.",
-            };
-            if ui
-                .selectable_label(current, option.label())
-                .on_hover_text(hover)
-                .clicked()
-                && !current
-            {
-                *depth = option;
-            }
-        }
-    });
-    match depth {
-        DepthLimit::Off => {}
-        DepthLimit::Surface { tolerance } => {
-            ui.label("Reach behind the surface");
-            ui.add(
-                egui::Slider::new(tolerance, 0.0..=0.5)
-                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                    .custom_parser(|s| {
-                        s.trim_end_matches(['%', ' '])
-                            .parse::<f64>()
-                            .ok()
-                            .map(|v| v / 100.0)
-                    }),
-            )
-            .on_hover_text(
-                "How far behind the surface splats still count, as a share of its \
-                 distance from the camera.",
-            );
-        }
-        DepthLimit::Range { near, far } => {
-            ui.horizontal_wrapped(|ui| {
-                let speed = (distance * 0.005).max(1e-4);
-                ui.label("From");
-                ui.add(egui::DragValue::new(near).speed(speed).range(0.0..=*far));
-                ui.label("to");
-                ui.add(
-                    egui::DragValue::new(far)
-                        .speed(speed)
-                        .range(*near..=f32::MAX),
-                );
-                if ui
-                    .small_button("To target")
-                    .on_hover_text("End the range at the camera's orbit target.")
-                    .clicked()
-                {
-                    *far = distance.max(*near);
-                }
-            });
-        }
     }
 }

@@ -6,7 +6,7 @@
 use gw_core::bake::{spacing_for_budget, surface_area};
 use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
-use gw_plugin_api::{BakeRequest, EditorContext, Panel};
+use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory};
 
 use crate::job_ui::PanelJob;
 
@@ -38,6 +38,10 @@ impl Default for BakePanel {
 impl Panel for BakePanel {
     fn title(&self) -> &str {
         "Mesh to Splats"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Generate
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

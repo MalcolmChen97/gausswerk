@@ -10,7 +10,7 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::paint::{self, Paint, PaintMode, PaintPreview, PaintSplats};
 use gw_core::{Command, DepthLimit, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
-use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext};
+use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, widgets};
 
 /// A new stroke point is added once the pointer moved this fraction of the
 /// brush radius: enough to leave no gaps, few enough to keep the falloff
@@ -157,51 +157,48 @@ impl Tool for PaintTool {
         false
     }
 
+    fn icon(&self) -> &str {
+        icons::PAINT_BRUSH
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Paint
+    }
+
+    fn hint(&self) -> Option<String> {
+        Some(
+            "Drag to paint · Ctrl+click: pick up the color under the brush · [ / ]: radius · \
+             Depth Surface keeps paint off what's behind"
+                .into(),
+        )
+    }
+
     fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.paint.recolor, "Change color");
+        ui.checkbox(&mut self.paint.recolor, "Color")
+            .on_hover_text("Change the splats' color.");
         ui.add_enabled_ui(self.paint.recolor, |ui| {
-            ui.horizontal(|ui| {
-                for mode in PaintMode::ALL {
-                    ui.selectable_value(&mut self.paint.mode, mode, mode.label());
-                }
-            })
-            .response
-            .on_hover_text(
-                "Paint: toward the color. Tint: toward its hue and saturation, keeping \
-                 each splat's brightness (shading and texture stay).",
-            );
-            ui.horizontal(|ui| {
-                let mut rgb = self.paint.color.to_array();
-                ui.color_edit_button_rgb(&mut rgb);
-                self.paint.color = Vec3::from(rgb);
-                ui.label("Ctrl + click: pick up");
-            });
-            let mut flatten = self.paint.flatten > 0.0;
-            ui.checkbox(&mut flatten, "Remove view-dependent color")
-                .on_hover_text(
-                    "Fade the color that changes with the viewing angle (higher SH bands) \
-                     as much as the base color is painted. Stray sky reflections often \
-                     live there.",
-                );
-            self.paint.flatten = if flatten { 1.0 } else { 0.0 };
+            for mode in PaintMode::ALL {
+                ui.selectable_value(&mut self.paint.mode, mode, mode.label())
+                    .on_hover_text(match mode {
+                        PaintMode::Paint => "Toward the color.",
+                        PaintMode::Tint => {
+                            "Toward its hue and saturation, keeping each splat's brightness \
+                             (shading and texture stay)."
+                        }
+                    });
+            }
+            let mut rgb = self.paint.color.to_array();
+            ui.color_edit_button_rgb(&mut rgb)
+                .on_hover_text("Ctrl + click in the view picks up the color there.");
+            self.paint.color = Vec3::from(rgb);
         });
-        ui.checkbox(&mut self.paint.set_opacity, "Change opacity")
-            .on_hover_text(
-                "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
-                 splats that fade out completely are deleted. Raising opacity can turn \
-                 soft, translucent splats into visible blobs.",
-            );
-        ui.add_enabled(
-            self.paint.set_opacity,
-            egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
-        );
         ui.separator();
-        ui.add(egui::Slider::new(&mut self.paint.strength, 0.0..=1.0).text("Strength"));
-        ui.add(egui::Slider::new(&mut self.radius, 2.0..=300.0).text("Radius ([ / ])"));
-        ui.add(egui::Slider::new(&mut self.hardness, 0.0..=1.0).text("Hardness"))
+        widgets::value_field(ui, &mut self.paint.strength, 0.0..=1.0, "Strength");
+        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
+            .on_hover_text("In screen points. [ and ] change it.");
+        widgets::value_field(ui, &mut self.hardness, 0.0..=1.0, "Hardness")
             .on_hover_text("How much of the brush paints at full strength before fading out.");
-        ui.checkbox(&mut self.only_selected, "Only inside the selection")
-            .on_hover_text("With a selection, paint only selected splats.");
+        ui.separator();
         if ui
             .add_enabled(self.paint.is_active(), egui::Button::new("Paint Selection"))
             .on_hover_text("Paint every selected splat at the set strength.")
@@ -209,14 +206,31 @@ impl Tool for PaintTool {
         {
             self.paint_selection = true;
         }
-        ui.label(
-            egui::RichText::new(
-                "Ctrl + click picks up the average color under the brush. A Surface depth \
-                 limit keeps paint off what's behind.",
+        widgets::more_options(ui, |ui| {
+            ui.checkbox(&mut self.paint.set_opacity, "Change opacity")
+                .on_hover_text(
+                    "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
+                     splats that fade out completely are deleted. Raising opacity can turn \
+                     soft, translucent splats into visible blobs.",
+                );
+            ui.add_enabled(
+                self.paint.set_opacity,
+                egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
+            );
+            ui.separator();
+            let mut flatten = self.paint.flatten > 0.0;
+            ui.add_enabled(
+                self.paint.recolor,
+                egui::Checkbox::new(&mut flatten, "Remove view-dependent color"),
             )
-            .small()
-            .weak(),
-        );
+            .on_hover_text(
+                "Fade the color that changes with the viewing angle (higher SH bands) as \
+                 much as the base color is painted. Stray sky reflections often live there.",
+            );
+            self.paint.flatten = if flatten { 1.0 } else { 0.0 };
+            ui.checkbox(&mut self.only_selected, "Only inside the selection")
+                .on_hover_text("With a selection, paint only selected splats.");
+        });
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

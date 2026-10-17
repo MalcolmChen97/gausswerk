@@ -5,7 +5,7 @@ use gw_core::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel};
+use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
 use crate::job_ui::PanelJob;
 use crate::primitives_panel::splat_style_ui;
@@ -82,6 +82,10 @@ impl FillPanel {
 impl Panel for FillPanel {
     fn title(&self) -> &str {
         "Fill Holes"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Generate
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

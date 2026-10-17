@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
-use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext};
+use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, widgets};
 
 const OUTLINE: Color32 = Color32::from_rgb(255, 200, 30);
 
@@ -33,6 +33,9 @@ fn draw_badge(ctx: &ToolContext<'_>, pos: Pos2, mode: SelectionMode) {
         );
     }
 }
+
+/// The modifier keys every selection tool takes, for its hint.
+const MODE_KEYS: &str = "Shift: add · Ctrl: subtract · Shift+Ctrl: intersect";
 
 /// Whether the left button was just pressed in the viewport to start a selection.
 /// Alt + left drag is left to the camera.
@@ -85,6 +88,18 @@ pub struct BoxSelect {
 impl Tool for BoxSelect {
     fn name(&self) -> &str {
         "Box Select"
+    }
+
+    fn icon(&self) -> &str {
+        icons::SELECTION
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Select
+    }
+
+    fn hint(&self) -> Option<String> {
+        Some(format!("Drag a box · Click: pick · {MODE_KEYS}"))
     }
 
     fn uses_selection_settings(&self) -> bool {
@@ -176,6 +191,18 @@ impl Tool for BrushSelect {
         "Brush Select"
     }
 
+    fn icon(&self) -> &str {
+        icons::CIRCLE_DASHED
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Select
+    }
+
+    fn hint(&self) -> Option<String> {
+        Some(format!("Drag to brush · [ / ]: radius · {MODE_KEYS}"))
+    }
+
     fn uses_selection_settings(&self) -> bool {
         true
     }
@@ -185,7 +212,8 @@ impl Tool for BrushSelect {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.add(egui::Slider::new(&mut self.radius, 2.0..=300.0).text("Radius ([ / ])"));
+        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
+            .on_hover_text("In screen points. [ and ] change it.");
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -276,6 +304,18 @@ const LASSO_STEP: f32 = 2.0;
 impl Tool for LassoSelect {
     fn name(&self) -> &str {
         "Lasso Select"
+    }
+
+    fn icon(&self) -> &str {
+        icons::LASSO
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Select
+    }
+
+    fn hint(&self) -> Option<String> {
+        Some(format!("Drag around what to select · {MODE_KEYS}"))
     }
 
     fn uses_selection_settings(&self) -> bool {

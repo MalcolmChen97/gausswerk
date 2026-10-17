@@ -1,0 +1,74 @@
+//! Small widgets shared by tools, panels and the app, so they look and
+//! behave alike.
+
+use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
+
+use crate::icons;
+
+/// Icon size in toggles and strip buttons, in points.
+pub const ICON_SIZE: f32 = 16.0;
+
+/// A toggle button showing `icon`. `label` is its tooltip and its accessible
+/// name (what screen readers and UI tests find it by); a further
+/// `on_hover_text` adds lines to the tooltip.
+pub fn icon_toggle(ui: &mut Ui, selected: bool, icon: &str, label: &str) -> Response {
+    let button = egui::Button::selectable(selected, RichText::new(icon).size(ICON_SIZE));
+    let response = ui.add(button);
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Button, response.enabled(), selected, label)
+    });
+    response.on_hover_text(label)
+}
+
+/// Like [`icon_toggle`], with `value` set to `option` when clicked.
+pub fn icon_value<T: PartialEq>(
+    ui: &mut Ui,
+    value: &mut T,
+    option: T,
+    icon: &str,
+    label: &str,
+) -> Response {
+    let mut response = icon_toggle(ui, *value == option, icon, label);
+    if response.clicked() && *value != option {
+        *value = option;
+        response.mark_changed();
+    }
+    response
+}
+
+/// A compact number field for options bars, shown as "label value": drag
+/// sideways to change it, click to type. Needs much less room than a slider.
+pub fn value_field<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    label: &str,
+) -> Response {
+    // About 300 points of dragging from one end of the range to the other.
+    let span = range.end().to_f64() - range.start().to_f64();
+    let field = egui::DragValue::new(value)
+        .range(range)
+        .speed(span / 300.0)
+        // Whole numbers for big ranges (radii in points), else hundredths.
+        .max_decimals(if span >= 20.0 { 0 } else { 2 })
+        .prefix(format!("{label} "));
+    let response = ui.add(field);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, response.enabled(), label));
+    response
+}
+
+/// A button that opens a popup of further options, for the end of a tool's
+/// options bar: what doesn't need to be in view all the time. The popup
+/// stays open while its widgets are used; a click outside closes it.
+pub fn more_options<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    const LABEL: &str = "More options";
+    let text = format!("{} {}", icons::SLIDERS_HORIZONTAL, icons::CARET_DOWN);
+    let response = ui.button(RichText::new(text).size(ICON_SIZE));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), LABEL));
+    let response = response.on_hover_text(LABEL);
+    egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .layout(egui::Layout::top_down(egui::Align::Min))
+        .show(add_contents)
+        .map(|r| r.inner)
+}

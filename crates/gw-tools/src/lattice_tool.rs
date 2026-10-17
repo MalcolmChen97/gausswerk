@@ -9,7 +9,7 @@ use glam::{Vec3, Vec4Swizzles as _};
 use gw_core::Command;
 use gw_core::lattice::{DeformSplats, Interpolation, Lattice, MAX_RESOLUTION};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
-use gw_plugin_api::{Tool, ToolContext, ViewInfo};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, ViewInfo, icons, widgets};
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
 use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
@@ -330,92 +330,105 @@ impl Tool for LatticeTool {
         true
     }
 
+    fn icon(&self) -> &str {
+        icons::GRID_NINE
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Deform
+    }
+
+    fn hint(&self) -> Option<String> {
+        Some(
+            "Drag points to bend the selection · Click: pick · Shift+click: pick more · \
+             Drag on empty space: pick in a box · Enter: apply · Esc: reset · Ctrl+Z: step back"
+                .into(),
+        )
+    }
+
     fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            egui::RichText::new(
-                "Drag the lattice's points to bend the selection. Click a point to pick \
-                 it, Shift+click to pick more, or drag a box around several. Enter \
-                 applies, Esc cancels, Ctrl+Z steps back.",
-            )
-            .small()
-            .weak(),
-        );
         let edited = self.session.as_ref().is_some_and(Session::edited);
-        egui::Grid::new("lattice options")
-            .num_columns(2)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Points");
-                ui.add_enabled_ui(!edited, |ui| {
+        ui.label("Gizmo");
+        for kind in GizmoKind::ALL {
+            let icon = match kind {
+                GizmoKind::Off => icons::CURSOR,
+                GizmoKind::Move => icons::ARROWS_OUT_CARDINAL,
+                GizmoKind::Rotate => icons::ARROW_CLOCKWISE,
+                GizmoKind::Scale => icons::ARROWS_OUT,
+            };
+            let response = widgets::icon_value(ui, &mut self.gizmo_kind, kind, icon, kind.label());
+            if kind == GizmoKind::Off {
+                response.on_hover_text("No gizmo: drag the points in the view plane.");
+            }
+        }
+        ui.separator();
+        if ui
+            .add_enabled(edited, egui::Button::new("Apply"))
+            .on_hover_text("Enter")
+            .clicked()
+        {
+            self.apply_requested = true;
+            // The viewport may have been drawn already this frame.
+            ui.ctx().request_repaint();
+        }
+        if ui
+            .add_enabled(edited, egui::Button::new("Reset"))
+            .on_hover_text("Esc")
+            .clicked()
+        {
+            self.reset();
+        }
+        if ui
+            .add_enabled(self.session.is_some(), egui::Button::new("Pick all"))
+            .clicked()
+            && let Some(s) = &mut self.session
+        {
+            s.picked.fill(true);
+        }
+        widgets::more_options(ui, |ui| {
+            egui::Grid::new("lattice options")
+                .num_columns(2)
+                .spacing([6.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("Points");
+                    ui.add_enabled_ui(!edited, |ui| {
+                        ui.horizontal(|ui| {
+                            for (axis, n) in ["X", "Y", "Z"].into_iter().zip(&mut self.resolution) {
+                                ui.add(
+                                    egui::DragValue::new(n)
+                                        .range(2..=MAX_RESOLUTION)
+                                        .prefix(format!("{axis} ")),
+                                );
+                            }
+                        });
+                    })
+                    .response
+                    .on_hover_text("Control points per axis.")
+                    .on_disabled_hover_text("Apply or cancel the lattice to change its points.");
+                    ui.end_row();
+
+                    ui.label("Bend");
                     ui.horizontal(|ui| {
-                        for (axis, n) in ["X", "Y", "Z"].into_iter().zip(&mut self.resolution) {
-                            ui.add(
-                                egui::DragValue::new(n)
-                                    .range(2..=MAX_RESOLUTION)
-                                    .prefix(format!("{axis} ")),
-                            );
+                        for interpolation in Interpolation::ALL {
+                            let tip = match interpolation {
+                                Interpolation::Smooth => {
+                                    "Every point pulls on the whole lattice, bending it smoothly."
+                                }
+                                Interpolation::Linear => {
+                                    "Each point only moves the cells next to it; cell borders \
+                                     can show as creases."
+                                }
+                            };
+                            ui.selectable_value(
+                                &mut self.interpolation,
+                                interpolation,
+                                interpolation.label(),
+                            )
+                            .on_hover_text(tip);
                         }
                     });
-                })
-                .response
-                .on_hover_text("Control points per axis.")
-                .on_disabled_hover_text("Apply or cancel the lattice to change its points.");
-                ui.end_row();
-
-                ui.label("Bend");
-                ui.horizontal(|ui| {
-                    for interpolation in Interpolation::ALL {
-                        let tip = match interpolation {
-                            Interpolation::Smooth => {
-                                "Every point pulls on the whole lattice, bending it smoothly."
-                            }
-                            Interpolation::Linear => {
-                                "Each point only moves the cells next to it; cell borders \
-                                 can show as creases."
-                            }
-                        };
-                        ui.selectable_value(
-                            &mut self.interpolation,
-                            interpolation,
-                            interpolation.label(),
-                        )
-                        .on_hover_text(tip);
-                    }
+                    ui.end_row();
                 });
-                ui.end_row();
-
-                ui.label("Gizmo");
-                ui.horizontal(|ui| {
-                    for kind in GizmoKind::ALL {
-                        ui.selectable_value(&mut self.gizmo_kind, kind, kind.label());
-                    }
-                })
-                .response
-                .on_hover_text("Moves, rotates or scales the picked points.");
-                ui.end_row();
-            });
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(edited, egui::Button::new("Apply").shortcut_text("Enter"))
-                .clicked()
-            {
-                self.apply_requested = true;
-                // The viewport may have been drawn already this frame.
-                ui.ctx().request_repaint();
-            }
-            if ui
-                .add_enabled(edited, egui::Button::new("Reset").shortcut_text("Esc"))
-                .clicked()
-            {
-                self.reset();
-            }
-            if ui
-                .add_enabled(self.session.is_some(), egui::Button::new("Pick all"))
-                .clicked()
-                && let Some(s) = &mut self.session
-            {
-                s.picked.fill(true);
-            }
         });
     }
 

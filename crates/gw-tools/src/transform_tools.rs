@@ -8,7 +8,8 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
 use gw_plugin_api::egui::{self, DragValue};
 use gw_plugin_api::{
-    EditorContext, Orientation, Panel, Tool, ToolContext, TransformSettings, TransformTarget,
+    EditorContext, Orientation, Panel, PanelCategory, Tool, ToolContext, ToolGroup,
+    TransformSettings, TransformTarget, icons,
 };
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::math::Transform;
@@ -182,15 +183,27 @@ impl Tool for TransformTool {
         })
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            egui::RichText::new(
-                "Drag the gizmo. Acts on the selection, or on the active layer if nothing \
-                 is selected. Use the Transform panel for exact values.",
-            )
-            .small()
-            .weak(),
-        );
+    fn icon(&self) -> &str {
+        match self.kind {
+            TransformKind::Move => icons::ARROWS_OUT_CARDINAL,
+            TransformKind::Rotate => icons::ARROW_CLOCKWISE,
+            TransformKind::Scale => icons::ARROWS_OUT,
+        }
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Transform
+    }
+
+    fn hint(&self) -> Option<String> {
+        let extra = match self.kind {
+            TransformKind::Scale => " · Center dot: scale evenly",
+            _ => "",
+        };
+        Some(format!(
+            "Drag the gizmo: acts on the selection, or on the active layer if nothing \
+             is selected{extra} · Transform panel: exact values"
+        ))
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -551,6 +564,10 @@ impl TransformPanel {
 impl Panel for TransformPanel {
     fn title(&self) -> &str {
         "Transform"
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Edit
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

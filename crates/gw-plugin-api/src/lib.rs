@@ -8,11 +8,24 @@ use gw_core::primitive::SplatStyle;
 use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
 
 mod job;
+pub mod widgets;
 pub use gw_core::progress::{Cancelled, Progress};
 pub use job::{Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork};
 
 /// Re-exported so plugins build against exactly the egui version the app uses.
 pub use egui;
+
+/// The Phosphor icon font's glyphs (<https://phosphoricons.com>), for tool
+/// icons and compact buttons. The app installs the font ([`install_icons`]),
+/// so these work in any text.
+pub use egui_phosphor::regular as icons;
+
+/// Adds the icon font to egui's fonts, as a fallback for proportional text.
+pub fn install_icons(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+}
 
 pub trait Plugin {
     /// Human-readable name shown in the UI.
@@ -29,6 +42,22 @@ pub trait Tool {
 
     /// Key that activates the tool.
     fn shortcut(&self) -> Option<egui::Key> {
+        None
+    }
+
+    /// The tool strip's icon: one of [`icons`].
+    fn icon(&self) -> &str {
+        icons::WRENCH
+    }
+
+    /// Where the tool goes in the tool strip.
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Other
+    }
+
+    /// How to use the tool (mouse buttons, keys), shown in the status bar
+    /// while it is active. Keep it to one line.
+    fn hint(&self) -> Option<String> {
         None
     }
 
@@ -60,7 +89,10 @@ pub trait Tool {
         false
     }
 
-    /// Tool-specific options, shown in the tools panel while the tool is active.
+    /// Tool-specific options, shown in the options bar above the viewport
+    /// while the tool is active. `ui` lays widgets out in a wrapping row, so
+    /// keep them compact (toggles, short sliders, drag values) and put rarely
+    /// changed options in [`widgets::more_options`].
     fn options_ui(&mut self, _ui: &mut egui::Ui) {}
 
     /// Called every frame while the tool is active and a document is loaded.
@@ -94,10 +126,71 @@ pub trait Tool {
     }
 }
 
+/// Groups of tools in the tool strip, in strip order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolGroup {
+    Select,
+    Transform,
+    /// Bending and warping, such as the lattice.
+    Deform,
+    Paint,
+    Other,
+}
+
+impl ToolGroup {
+    pub const ALL: [ToolGroup; 5] = [
+        Self::Select,
+        Self::Transform,
+        Self::Deform,
+        Self::Paint,
+        Self::Other,
+    ];
+}
+
+/// What a panel is for. It groups the Window menu, picks the panel's place
+/// in the default layout, and Generate and Process panels are also listed in
+/// the Splats menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelCategory {
+    /// What's in the scene: layers, nodes.
+    Scene,
+    /// Exact edits of what's there, such as numeric transforms.
+    Edit,
+    /// Makes new splats: primitives, filled holes, baked meshes.
+    Generate,
+    /// Turns splats into something else: fewer splats, meshes.
+    Process,
+    Other,
+}
+
+impl PanelCategory {
+    pub const ALL: [PanelCategory; 5] = [
+        Self::Scene,
+        Self::Edit,
+        Self::Generate,
+        Self::Process,
+        Self::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scene => "Scene",
+            Self::Edit => "Edit",
+            Self::Generate => "Generate",
+            Self::Process => "Process",
+            Self::Other => "Other",
+        }
+    }
+}
+
 /// A dockable panel, such as numeric transform input.
 pub trait Panel {
     /// Tab title.
     fn title(&self) -> &str;
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Other
+    }
 
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
