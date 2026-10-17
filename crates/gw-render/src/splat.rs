@@ -1780,27 +1780,38 @@ mod tests {
         layer: LayerParams,
         selection_transform: Option<Mat4>,
     ) -> [u8; 4] {
-        render_center_with(
-            device,
-            queue,
-            renderer,
-            splats,
-            layer,
-            selection_transform,
-            None,
-        )
+        let previews = Previews {
+            transform: selection_transform,
+            ..Default::default()
+        };
+        render_center_with(device, queue, renderer, splats, layer, previews)
     }
 
-    /// [`render_center`], with a lattice previewed on the selected splats.
+    /// What a frame previews, for [`render_center_with`].
+    #[derive(Default)]
+    struct Previews {
+        /// Moves the selected splats.
+        transform: Option<Mat4>,
+        /// Bends the selected splats.
+        lattice: Option<Lattice>,
+        /// A selection stroke in progress: its shape and mode.
+        stroke: Option<(SelectionRequest, SelectionMode)>,
+    }
+
+    /// [`render_center`], with any of the [`Previews`].
     fn render_center_with(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         renderer: &SplatRenderer,
         splats: &mut GpuSplats,
         layer: LayerParams,
-        selection_transform: Option<Mat4>,
-        selection_lattice: Option<Lattice>,
+        previews: Previews,
     ) -> [u8; 4] {
+        let Previews {
+            transform: selection_transform,
+            lattice: selection_lattice,
+            stroke,
+        } = previews;
         let format = TEST_FORMAT;
         let size = 64;
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -1824,8 +1835,8 @@ mod tests {
             viewport_px: [size as f32; 2],
             max_sh_degree: 0,
             mip_filter: false,
-            selection: None,
-            selection_preview: None,
+            selection_preview: stroke.as_ref().map(|(_, mode)| *mode),
+            selection: stroke.map(|(request, _)| request),
             tint_locked: true,
             layers: vec![layer],
             selection_transform,
@@ -1950,6 +1961,69 @@ mod tests {
     }
 
     #[test]
+    fn subtract_and_intersect_strokes_show_what_they_would_drop() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut selected = SplatState::default();
+        selected.set(SplatState::SELECTED, true);
+        splats.write_state(&queue, &[selected], &[0], &[0..1]);
+        // A box in the corner of the 64 px view: it misses the splat, or
+        // one over the middle that hits it.
+        let stroke = |hit: bool, mode: SelectionMode| {
+            let (min, max) = if hit {
+                ([24.0, 24.0], [40.0, 40.0])
+            } else {
+                ([0.0, 0.0], [4.0, 4.0])
+            };
+            let request = SelectionRequest {
+                shape: gw_core::SelectionShape::Rect { min, max },
+                whole_gaussian: false,
+                depth: DepthLimit::Off,
+                begin: true,
+                finish: false,
+            };
+            Some((request, mode))
+        };
+        let mut render = |stroke| {
+            let layer = LayerParams::default();
+            render_center_with(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                layer,
+                Previews {
+                    stroke,
+                    ..Default::default()
+                },
+            )
+        };
+        let tinted = render(None);
+        let kept = render(stroke(true, SelectionMode::Intersect));
+        let dropped = render(stroke(false, SelectionMode::Intersect));
+        let subtracted = render(stroke(true, SelectionMode::Subtract));
+        let replaced = render(stroke(false, SelectionMode::Set));
+        // Kept by the intersection: the full selection tint.
+        assert_eq!(kept, tinted);
+        // Dropped: still warm, but much less than the selection.
+        let warmth = |p: [u8; 4]| i32::from(p[0]) - i32::from(p[2]);
+        for p in [dropped, subtracted] {
+            assert!(
+                warmth(p) > 10 && warmth(p) < warmth(tinted) - 30,
+                "{p:?} vs {tinted:?}"
+            );
+        }
+        // Set mode doesn't show what it replaces: plain gray.
+        assert_eq!(warmth(replaced), 0, "{replaced:?}");
+    }
+
+    #[test]
     fn tints_locked_splats_blue() {
         let Some((device, queue)) = device() else {
             eprintln!("no GPU adapter; skipping");
@@ -2004,8 +2078,10 @@ mod tests {
                     &renderer,
                     &mut splats,
                     layer,
-                    None,
-                    Some(lattice.clone()),
+                    Previews {
+                        lattice: Some(lattice.clone()),
+                        ..Default::default()
+                    },
                 );
                 if selected {
                     assert!(pixel[0] > 100, "{interpolation:?}: {pixel:?}");

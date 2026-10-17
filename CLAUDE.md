@@ -313,6 +313,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   in world units at the surface) around the surface points under the stroke. While a
   selection tool is active in Range mode, `FrameParams::depth_range` shows it: splats in front
   of it are drawn cool gray, beyond it warm gray (under the selection tint, which stays).
+  During a Subtract or Intersect stroke, splats selected now that the stroke would drop are
+  drawn muted (gray with a little of the selection tint; `LOOK_DROPPED` in `splat.wgsl`), so
+  intersecting shows where the old selection is; Set mode doesn't show what it replaces.
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of

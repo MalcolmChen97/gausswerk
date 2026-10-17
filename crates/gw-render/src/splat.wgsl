@@ -131,20 +131,38 @@ fn splat_state(i: u32) -> u32 {
     return state_flags(state[i]);
 }
 
-// Whether splat `i` is drawn as selected, including the selection in progress.
-fn shows_selected(i: u32, flags: u32) -> bool {
+// How splat `i` is drawn with respect to the selection (`selection_look`).
+const LOOK_PLAIN: u32 = 0u;
+const LOOK_SELECTED: u32 = 1u;
+// Selected now, but not once the Subtract or Intersect stroke in progress
+// is done: shown muted, so the user sees what the stroke would drop (and,
+// intersecting, where to reach to keep it).
+const LOOK_DROPPED: u32 = 2u;
+
+// How splat `i` is drawn, including the selection stroke in progress.
+fn selection_look(i: u32, flags: u32) -> u32 {
     let selected = (flags & SELECTED) != 0u;
     let mode = u.selection.x;
     if mode == 0u || (flags & (HIDDEN | LOCKED)) != 0u {
-        return selected && (u.selection.w & 1u) == 0u;
+        return select(LOOK_PLAIN, LOOK_SELECTED, selected && (u.selection.w & 1u) == 0u);
     }
     let hit = is_hit(i);
+    var after: bool;
     switch mode {
-        case 1u: { return hit; }
-        case 2u: { return selected || hit; }
-        case 3u: { return selected && !hit; }
-        default: { return selected && hit; }
+        case 1u: { after = hit; }
+        case 2u: { after = selected || hit; }
+        case 3u: { after = selected && !hit; }
+        default: { after = selected && hit; }
     }
+    if after {
+        return LOOK_SELECTED;
+    }
+    // Set mode replaces the selection anyway; showing what it drops would
+    // only clutter the view.
+    if selected && mode >= 3u {
+        return LOOK_DROPPED;
+    }
+    return LOOK_PLAIN;
 }
 
 fn is_hit(i: u32) -> bool {
@@ -324,8 +342,14 @@ fn shade(idx: u32) -> Shaded {
         let gray = 0.25 + 0.5 * dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         rgb = gray * select(FAR_GRAY, NEAR_GRAY, s.depth < u.range.x);
     }
-    if shows_selected(idx, flags) {
+    let look = selection_look(idx, flags);
+    if look == LOOK_SELECTED {
         rgb = mix(rgb, SELECTION_TINT, 0.6);
+    } else if look == LOOK_DROPPED {
+        // Gray (keeping the brightness) with a little of the selection tint:
+        // apart from both the vivid selection and the scene's own colors.
+        let luma = dot(rgb, LUMA);
+        rgb = mix(vec3<f32>(luma), SELECTION_TINT, 0.3);
     } else if u.selection.y != 0u && (flags & LOCKED) != 0u {
         // Gray (keeping the brightness, so detail stays visible), tinted blue.
         let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
