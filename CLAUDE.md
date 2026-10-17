@@ -173,7 +173,10 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   only meshes add any; u16+u16 sums per listed splat, a darkening byte per splat (`sky_shade`,
   binding 8; cleared, then atomically ORed after the last batch) applied in linear light.
   Splat layers never widen the maps: only mesh bounds do. `contact_shadow_timing` (ignored)
-  times a run on a big synthetic scene against an empty submission. Meshes: the merged maps (min, Depth16 array, `sky_merge.wgsl`) are
+  times a run on a big synthetic scene against an empty submission: 4M ground splats around a
+  porch-sized mesh, RTX 4070 Ti SUPER, release: 0.6 ms for the first batch (with the cull),
+  0.4–0.5 ms per batch after, 7 ms per run. Real scenes cost more where many splats are near the
+  meshes (within reach): those are drawn into all 64 maps. Meshes: the merged maps (min, Depth16 array, `sky_merge.wgsl`) are
   sampled 64× per fragment (`sky_visibility` in `pbr.wgsl`; below-horizon light counts as open)
   and scale the environment light. Results are double-buffered and swap in when complete; any
   change (`GpuSplats` id/generation, layers, previews, caster draws, up, reach) restarts.
@@ -452,8 +455,8 @@ Testing:
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
 **Next:** Photoreal mesh-in-capture: the user tests contact shadows, the Layers panel, the
-environment capture and splat exposure on the house scene (and times contact shadows on a quiet
-GPU). Environment capture: a movable probe point, re-capturing automatically after edits,
+environment capture and splat exposure on the house scene (contact shadow timing on a quiet
+GPU: done, see Contact shadows). Environment capture: a movable probe point, re-capturing automatically after edits,
 captures blending several probes for big meshes. Contact shadows: map clusters for far-apart
 meshes, a high-quality stills mode, fewer restarts on selection-only changes. Layers: groups and
 multi-select (deferred).
