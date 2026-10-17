@@ -292,8 +292,8 @@ impl Command for Batch {
     }
 }
 
-/// Adds splats as a new layer (paste, duplicate, import). The new layer
-/// becomes active.
+/// Adds splats as a new layer (paste, duplicate, import), shown right
+/// above the active layer. The new layer becomes active.
 pub struct AddLayer {
     name: String,
     data: SplatCloud,
@@ -303,6 +303,7 @@ pub struct AddLayer {
     start: usize,
     old_sh_rest_count: usize,
     old_active: usize,
+    old_order: Vec<usize>,
 }
 
 impl AddLayer {
@@ -317,6 +318,7 @@ impl AddLayer {
             start: 0,
             old_sh_rest_count: 0,
             old_active: 0,
+            old_order: Vec::new(),
         }
     }
 
@@ -346,6 +348,16 @@ impl Command for AddLayer {
         state.set(SplatState::SELECTED, self.select);
         doc.state.resize(doc.splats.len(), state);
         doc.layer_of.resize(doc.splats.len(), layer as u16);
+        // Shown right above the active layer.
+        self.old_order = doc.layer_order.clone();
+        let mut order = doc.layers_in_order();
+        order.retain(|&l| l != layer);
+        let above = order
+            .iter()
+            .position(|&l| l == self.old_active)
+            .map_or(order.len(), |p| p + 1);
+        order.insert(above, layer);
+        doc.layer_order = order;
         doc.active_layer = layer;
         // Only the appended splats are new. (If the SH layout grew, a renderer
         // notices that on its own and uploads everything.)
@@ -368,9 +380,47 @@ impl Command for AddLayer {
         doc.state.truncate(self.start);
         doc.layer_of.truncate(self.start);
         doc.layers.pop();
+        doc.layer_order = std::mem::take(&mut self.old_order);
         doc.active_layer = self.old_active;
         // Nothing to mark: the remaining splats are unchanged, and renderers
         // notice the smaller count themselves.
+    }
+}
+
+/// Changes the order layers are shown in ([`Document::layer_order`]).
+pub struct SetLayerOrder {
+    old: Vec<usize>,
+    new: Vec<usize>,
+}
+
+impl SetLayerOrder {
+    /// Moves `layer` right above (or below) layer `target` in the shown
+    /// order; `None` if that changes nothing.
+    pub fn moving(doc: &Document, layer: usize, target: usize, above: bool) -> Option<Self> {
+        let old = doc.layers_in_order();
+        if layer == target || !old.contains(&target) {
+            return None;
+        }
+        let mut new = old.clone();
+        new.retain(|&l| l != layer);
+        let at = new.iter().position(|&l| l == target)? + usize::from(above);
+        new.insert(at, layer);
+        (new != old).then_some(Self { old, new })
+    }
+}
+
+impl Command for SetLayerOrder {
+    fn name(&self) -> &str {
+        "Move Layer"
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        // Nothing to mark dirty: the order only changes how layers are listed.
+        doc.layer_order = self.new.clone();
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        doc.layer_order = self.old.clone();
     }
 }
 
@@ -565,6 +615,42 @@ mod tests {
             c.sh_rest.extend((0..9).map(|k| k as f32 * 0.1));
         }
         c
+    }
+
+    #[test]
+    fn layers_are_shown_in_their_own_order() {
+        let mut doc = Document::new(cloud(2), "a");
+        let mut history = History::default();
+        let add = |name: &str| AddLayer::new(name, cloud(1), Layer::new(name), false);
+        history.execute(&mut doc, Box::new(add("b")));
+        history.execute(&mut doc, Box::new(add("c")));
+        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
+        // A new layer goes right above the active one, not on top.
+        doc.active_layer = 0;
+        history.execute(&mut doc, Box::new(add("d")));
+        assert_eq!(doc.layers_in_order(), [0, 3, 1, 2]);
+        history.undo(&mut doc);
+        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
+        assert_eq!(doc.active_layer, 0);
+
+        // Moving: above or below another layer; nothing if it wouldn't move.
+        assert!(SetLayerOrder::moving(&doc, 2, 1, true).is_none());
+        let to_bottom = SetLayerOrder::moving(&doc, 2, 0, false).unwrap();
+        history.execute(&mut doc, Box::new(to_bottom));
+        assert_eq!(doc.layers_in_order(), [2, 0, 1]);
+        let up = SetLayerOrder::moving(&doc, 2, 1, true).unwrap();
+        history.execute(&mut doc, Box::new(up));
+        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
+        history.undo(&mut doc);
+        assert_eq!(doc.layers_in_order(), [2, 0, 1]);
+
+        // Removing the active layer falls back to the one shown below it.
+        doc.active_layer = 0;
+        history.execute(&mut doc, Box::new(RemoveLayer::new(0)));
+        assert_eq!(doc.active_layer, 2);
+        // Stale or repeated entries are ignored; missing layers go on top.
+        doc.layer_order = vec![9, 1, 1];
+        assert_eq!(doc.layers_in_order(), [1, 0, 2]);
     }
 
     #[test]

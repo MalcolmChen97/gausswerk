@@ -1,8 +1,11 @@
-//! The Layers panel: visibility, the active layer, renaming, merging,
-//! deleting and per-layer color adjustment.
+//! The Layers panel: the layers in the order they're shown, with visibility,
+//! the active layer, renaming, reordering and merging by drag and drop,
+//! a menu per layer, and the active layer's color adjustment.
 
 use gw_core::mesh::Id;
-use gw_core::{AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer};
+use gw_core::{
+    AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder,
+};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel};
 
@@ -10,11 +13,45 @@ use gw_plugin_api::{EditorContext, Panel};
 pub struct LayersPanel {
     /// Color settings being dragged: (layer, current value).
     color_edit: Option<(usize, ColorAdjust)>,
-    /// Name being typed for the active layer.
-    name_edit: Option<(usize, String)>,
+    /// The layer being renamed in its row, and the name typed so far.
+    renaming: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer, for the document state
     /// (id and revision) it was counted at.
     counts: Option<((Id, u64), Vec<usize>)>,
+}
+
+/// What's carried while a layer's row is dragged.
+struct DraggedLayer(usize);
+
+/// Something asked for in the panel, done once the list is drawn (the list
+/// reads the document while it's drawn).
+enum Action {
+    Activate(usize),
+    SetVisible(usize, bool),
+    /// Edit the name in the layer's row.
+    StartRename(usize),
+    Rename(usize, String),
+    Duplicate(usize),
+    Select(usize),
+    Delete(usize),
+    MergeInto {
+        src: usize,
+        dst: usize,
+    },
+    Move {
+        layer: usize,
+        target: usize,
+        above: bool,
+    },
+}
+
+/// Where a dragged layer would go.
+#[derive(Clone, Copy, PartialEq)]
+enum Drop {
+    /// Next to `target`, above or below it.
+    Beside { target: usize, above: bool },
+    /// Merged into `target`.
+    Into(usize),
 }
 
 impl LayersPanel {
@@ -54,134 +91,341 @@ impl LayersPanel {
         }
     }
 
-    fn list(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+    /// The live layers `layer` can be merged into (of the same kind), top
+    /// to bottom as shown.
+    fn merge_targets(ctx: &EditorContext<'_>, layer: usize) -> Vec<usize> {
+        let doc = ctx.document;
+        doc.layers_in_order()
+            .into_iter()
+            .rev()
+            .filter(|&l| {
+                l != layer && !doc.layers[l].removed && doc.layers[l].same_kind(&doc.layers[layer])
+            })
+            .collect()
+    }
+
+    fn run(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
+        let doc = ctx.document;
+        match action {
+            Action::Activate(index) => ctx.set_active_layer(index),
+            Action::SetVisible(index, visible) => {
+                let name = if visible { "Show Layer" } else { "Hide Layer" };
+                let layer = Layer {
+                    visible,
+                    ..doc.layers[index].clone()
+                };
+                Self::set_layer(ctx, index, name, layer);
+            }
+            Action::StartRename(index) => {
+                self.renaming = Some((index, doc.layers[index].name.clone()));
+            }
+            Action::Rename(index, name) => {
+                let name = name.trim();
+                if !name.is_empty() {
+                    let layer = Layer {
+                        name: name.to_owned(),
+                        ..doc.layers[index].clone()
+                    };
+                    Self::set_layer(ctx, index, "Rename Layer", layer);
+                }
+            }
+            Action::Duplicate(index) => {
+                let mut copy = doc.layers[index].clone();
+                copy.name = format!("{} copy", copy.name);
+                if copy.is_mesh() {
+                    ctx.execute(AddLayer::mesh("Duplicate Layer", copy));
+                } else {
+                    // The splats as they are in the layer's own space, so the
+                    // copy keeps the same transform and color settings.
+                    let members: Vec<u32> = (0..doc.splats.len() as u32)
+                        .filter(|&i| {
+                            doc.layer_of[i as usize] as usize == index
+                                && !doc.state[i as usize].is_deleted()
+                        })
+                        .collect();
+                    let data = doc.splats.subset(&members);
+                    ctx.execute(AddLayer::new("Duplicate Layer", data, copy, false));
+                }
+            }
+            Action::Select(index) => {
+                if let Some(change) = SelectionChange::from_fn("Select Layer", doc, |i, _| {
+                    doc.layer_of[i] as usize == index
+                }) {
+                    ctx.execute(change);
+                }
+            }
+            Action::Delete(index) => ctx.execute(RemoveLayer::new(index)),
+            Action::MergeInto { src, dst } => {
+                if let Some(merge) = MergeLayer::new(doc, src, dst) {
+                    ctx.execute(merge);
+                }
+            }
+            Action::Move {
+                layer,
+                target,
+                above,
+            } => {
+                if let Some(order) = SetLayerOrder::moving(doc, layer, target, above) {
+                    ctx.execute(order);
+                }
+            }
+        }
+    }
+
+    /// The commands for layer `index`: in its row's context menu and, for
+    /// the active layer, under the list.
+    fn layer_menu(
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        index: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let doc = ctx.document;
+        let layer = &doc.layers[index];
+        let live_layers = doc.layers.iter().filter(|l| !l.removed).count();
+        if ui.button("Rename").clicked() {
+            actions.push(Action::StartRename(index));
+            ui.close();
+        }
+        if ui
+            .button("Duplicate")
+            .on_hover_text("Copy the layer into a new layer above it")
+            .clicked()
+        {
+            actions.push(Action::Activate(index));
+            actions.push(Action::Duplicate(index));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!layer.is_mesh(), egui::Button::new("Select contents"))
+            .on_hover_text("Select every splat in the layer")
+            .on_disabled_hover_text("Mesh layers have no splats to select.")
+            .clicked()
+        {
+            actions.push(Action::Select(index));
+            ui.close();
+        }
+        Self::merge_menu(ui, ctx, index, actions);
+        ui.separator();
+        if ui
+            .add_enabled(live_layers > 1, egui::Button::new("Delete"))
+            .on_disabled_hover_text("The last layer can't be deleted.")
+            .clicked()
+        {
+            actions.push(Action::Delete(index));
+            ui.close();
+        }
+    }
+
+    /// "Merge into" with the layers `index` can be merged into.
+    fn merge_menu(
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        index: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let targets = Self::merge_targets(ctx, index);
+        let enabled = !targets.is_empty();
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.menu_button("Merge into", |ui| {
+                for target in targets {
+                    if ui
+                        .button(&ctx.document.layers[target].name)
+                        .on_hover_text(
+                            "Move this layer's content into that layer, keeping its look \
+                             (transform and color are baked in)",
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::MergeInto {
+                            src: index,
+                            dst: target,
+                        });
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_disabled_hover_text("No other layer of the same kind (splats or meshes).");
+        });
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>, actions: &mut Vec<Action>) {
         let counts = self.counts(ctx);
-        let active = ctx.document.active_layer;
-        // Newest on top, as in most editors.
-        for index in (0..ctx.document.layers.len()).rev() {
-            let layer = ctx.document.layers[index].clone();
+        let doc = ctx.document;
+        let active = doc.active_layer;
+        let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
+        let mut rows = Vec::new();
+        // Top of the list = top of the order.
+        for index in doc.layers_in_order().into_iter().rev() {
+            let layer = &doc.layers[index];
             if layer.removed {
                 continue;
             }
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 let mut visible = layer.visible;
                 if ui
                     .checkbox(&mut visible, "")
                     .on_hover_text("Show or hide this layer")
                     .changed()
                 {
-                    let name = if visible { "Show Layer" } else { "Hide Layer" };
-                    Self::set_layer(
-                        ctx,
-                        index,
-                        name,
-                        Layer {
-                            visible,
-                            ..layer.clone()
-                        },
+                    actions.push(Action::SetVisible(index, visible));
+                }
+                if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(name)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Layer name"),
                     );
+                    if !edit.has_focus() && !edit.lost_focus() {
+                        edit.request_focus();
+                    }
+                    if edit.lost_focus() {
+                        let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        let (_, name) = self.renaming.take().expect("renaming this row");
+                        if !cancelled {
+                            actions.push(Action::Rename(index, name));
+                        }
+                    }
+                    return;
                 }
-                let label = if layer.is_mesh() {
-                    format!("⏶ {}  ({} triangles)", layer.name, counts[index])
-                } else {
-                    format!("{}  ({})", layer.name, counts[index])
+                let icon = if layer.is_mesh() { "⏶ " } else { "" };
+                let unit = match (layer.is_mesh(), counts[index]) {
+                    (false, _) => "",
+                    (true, 1) => " triangle",
+                    (true, _) => " triangles",
                 };
-                let text = if layer.visible {
-                    egui::RichText::new(label)
-                } else {
-                    egui::RichText::new(label).weak()
-                };
-                if ui.selectable_label(index == active, text).clicked() {
-                    ctx.set_active_layer(index);
+                let mut name = egui::RichText::new(format!("{icon}{}", layer.name));
+                if !layer.visible {
+                    name = name.weak();
                 }
+                let response = ui
+                    .add(
+                        egui::Button::selectable(index == active, name)
+                            .right_text(
+                                egui::RichText::new(format!("{}{unit}", counts[index])).weak(),
+                            )
+                            .min_size(egui::vec2(ui.available_width(), 0.0))
+                            .sense(egui::Sense::click_and_drag()),
+                    )
+                    .on_hover_text(
+                        "Double-click to rename, right-click for more. Drag to reorder, or \
+                         onto another layer of the same kind to merge into it.",
+                    );
+                response.dnd_set_drag_payload(DraggedLayer(index));
+                if response.clicked() || response.drag_started() {
+                    actions.push(Action::Activate(index));
+                }
+                if response.double_clicked() {
+                    actions.push(Action::StartRename(index));
+                }
+                response.context_menu(|ui| Self::layer_menu(ui, ctx, index, actions));
             });
+            rows.push((index, row.response.rect));
+        }
+
+        if let Some(dragged) = dragged {
+            self.drop_target(ui, ctx, dragged, &rows, actions);
         }
     }
 
-    fn actions(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+    /// Shows where the dragged layer would go, and moves or merges it when
+    /// it's let go.
+    fn drop_target(
+        &self,
+        ui: &egui::Ui,
+        ctx: &EditorContext<'_>,
+        dragged: usize,
+        rows: &[(usize, egui::Rect)],
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(pointer) = ui.ctx().pointer_interact_pos() else {
+            return;
+        };
         let doc = ctx.document;
-        let active = doc.active_layer;
-        let is_mesh = doc.layers[active].is_mesh();
-        // The live layer of the same kind created before the active one:
-        // splats merge with splats, meshes with meshes.
-        let below = (0..active)
-            .rev()
-            .find(|&l| !doc.layers[l].removed && doc.layers[l].same_kind(&doc.layers[active]));
-        let live_layers = doc.layers.iter().filter(|l| !l.removed).count();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!is_mesh, egui::Button::new("Select"))
-                .on_hover_text("Select every splat in the active layer")
-                .on_disabled_hover_text("Mesh layers have no splats to select.")
-                .clicked()
-                && let Some(change) = SelectionChange::from_fn("Select Layer", doc, |i, _| {
-                    doc.layer_of[i] as usize == active
-                })
-            {
-                ctx.execute(change);
+        let width = ui.min_rect().x_range();
+        let Some(&(target, rect)) = rows
+            .iter()
+            .find(|(_, r)| r.y_range().contains(pointer.y) && width.contains(pointer.x))
+        else {
+            return;
+        };
+        let t = (pointer.y - rect.top()) / rect.height().max(1.0);
+        let mergeable = target != dragged && doc.layers[target].same_kind(&doc.layers[dragged]);
+        let drop = if mergeable && (0.25..=0.75).contains(&t) {
+            Drop::Into(target)
+        } else {
+            Drop::Beside {
+                target,
+                above: t < 0.5,
             }
-            if is_mesh
-                && ui
-                    .button("Duplicate")
-                    .on_hover_text("Copy the active mesh layer into a new layer")
-                    .clicked()
-            {
-                let mut copy = doc.layers[active].clone();
-                copy.name = format!("{} copy", copy.name);
-                ctx.execute(AddLayer::mesh("Duplicate Layer", copy));
+        };
+        if drop
+            == (Drop::Beside {
+                target: dragged,
+                above: t < 0.5,
+            })
+        {
+            return;
+        }
+
+        let rect = egui::Rect::from_x_y_ranges(width, rect.y_range());
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("layer drop"),
+        ));
+        let stroke = ui.visuals().selection.stroke;
+        let hint = match drop {
+            Drop::Into(target) => {
+                painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+                format!("Merge into {}", doc.layers[target].name)
             }
-            if ui
-                .add_enabled(below.is_some(), egui::Button::new("Merge down"))
-                .on_hover_text(
-                    "Move the active layer's content into the nearest layer of the same \
-                     kind below it, keeping its look (transform and color are baked in).",
-                )
-                .on_disabled_hover_text("No layer of the same kind (splats or mesh) below.")
-                .clicked()
-                && let Some(below) = below
-                && let Some(merge) = MergeLayer::new(doc, active, below)
-            {
-                ctx.execute(merge);
+            Drop::Beside { above, .. } => {
+                let y = if above { rect.top() } else { rect.bottom() };
+                painter.hline(width, y, egui::Stroke::new(2.0, stroke.color));
+                "Move here".to_owned()
             }
-            if ui
-                .add_enabled(live_layers > 1, egui::Button::new("Delete"))
-                .on_hover_text("Delete the active layer")
-                .clicked()
-            {
-                ctx.execute(RemoveLayer::new(active));
-            }
-        });
+        };
+        // Beside the pointer, on the side with more room (panels are often
+        // docked at the window's right edge).
+        let (offset, align) = if pointer.x > ui.ctx().content_rect().center().x {
+            (-14.0, egui::Align2::RIGHT_CENTER)
+        } else {
+            (14.0, egui::Align2::LEFT_CENTER)
+        };
+        let visuals = ui.visuals();
+        let color = visuals.strong_text_color();
+        let galley = painter.layout_no_wrap(hint, egui::FontId::proportional(12.0), color);
+        let margin = egui::vec2(5.0, 3.0);
+        let rect = align.anchor_size(
+            pointer + egui::vec2(offset, 0.0),
+            galley.size() + 2.0 * margin,
+        );
+        painter.rect(
+            rect,
+            3.0,
+            visuals.window_fill,
+            visuals.window_stroke,
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(rect.min + margin, galley, color);
+
+        if ui.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            actions.push(match drop {
+                Drop::Into(dst) => Action::MergeInto { src: dragged, dst },
+                Drop::Beside { target, above } => Action::Move {
+                    layer: dragged,
+                    target,
+                    above,
+                },
+            });
+        }
     }
 
     fn properties(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document.active_layer;
         let layer = ctx.document.layers[index].clone();
-
-        // Name: committed when the field loses focus (or Enter is pressed).
-        let mut name = match &self.name_edit {
-            Some((i, name)) if *i == index => name.clone(),
-            _ => layer.name.clone(),
-        };
-        let response = ui.add(egui::TextEdit::singleline(&mut name).hint_text("Layer name"));
-        if response.changed() {
-            self.name_edit = Some((index, name.clone()));
-        }
-        if response.lost_focus()
-            && let Some((i, name)) = self.name_edit.take()
-            && i == index
-            && !name.trim().is_empty()
-        {
-            let name = name.trim().to_owned();
-            Self::set_layer(
-                ctx,
-                index,
-                "Rename Layer",
-                Layer {
-                    name,
-                    ..layer.clone()
-                },
-            );
-        }
 
         // Color: previewed while dragging, one undo step per drag. The
         // document keeps the old value until the drag ends.
@@ -262,14 +506,23 @@ impl Panel for LayersPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        self.actions(ui, ctx);
-        ui.separator();
+        let mut actions = Vec::new();
         egui::ScrollArea::vertical()
             .max_height(ui.available_height() * 0.5)
             .auto_shrink([false, true])
-            .show(ui, |ui| self.list(ui, ctx));
+            .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
-        ui.label(egui::RichText::new("Active layer").strong());
+        let active = ctx.document.active_layer;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(&ctx.document.layers[active].name).strong());
+            ui.menu_button("Layer ⏷", |ui| {
+                Self::layer_menu(ui, ctx, active, &mut actions);
+            });
+            Self::merge_menu(ui, ctx, active, &mut actions);
+        });
+        for action in actions {
+            self.run(ctx, action);
+        }
         self.properties(ui, ctx);
         ui.label(
             egui::RichText::new(

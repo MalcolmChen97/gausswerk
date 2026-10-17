@@ -58,6 +58,11 @@ pub struct Document {
     /// Layers in creation order. Removed layers stay in the list (flagged), so
     /// layer indices never change and removal is cheap to undo.
     pub layers: Vec<Layer>,
+    /// The order layers are shown in, bottom to top, as indices into `layers`.
+    /// Only for showing (and saving) them: splats point at layers by index,
+    /// so `layers` itself never changes order. May be incomplete or stale;
+    /// read it through [`Document::layers_in_order`].
+    pub layer_order: Vec<usize>,
     /// The layer that whole-layer operations (like transforming with nothing
     /// selected) act on.
     pub active_layer: usize,
@@ -80,6 +85,7 @@ impl Document {
             state: vec![SplatState::default(); n],
             layer_of: vec![0; n],
             layers: vec![Layer::new(layer_name)],
+            layer_order: vec![0],
             active_layer: 0,
             dirty: Dirty::all(),
             revision: 0,
@@ -247,11 +253,31 @@ impl Document {
     }
 
     /// A layer to make active instead of `layer` (e.g. when it is removed):
-    /// the nearest one that still exists.
+    /// the nearest one shown that still exists, preferring the one below.
     pub fn fallback_layer(&self, layer: usize) -> usize {
-        (0..self.layers.len())
-            .filter(|&l| l != layer && !self.layers[l].removed)
-            .min_by_key(|&l| l.abs_diff(layer))
-            .unwrap_or(layer)
+        let order = self.layers_in_order();
+        let at = order.iter().position(|&l| l == layer).unwrap_or(0);
+        order
+            .iter()
+            .enumerate()
+            .filter(|&(_, &l)| l != layer && !self.layers[l].removed)
+            // Ties (one above, one below) go to the one below.
+            .min_by_key(|&(p, _)| (p.abs_diff(at), p > at))
+            .map_or(layer, |(_, &l)| l)
+    }
+
+    /// Layer indices in the order the layers are shown, bottom to top
+    /// (removed ones included): [`Document::layer_order`], then any layers
+    /// it doesn't list, so code that pushes layers needn't keep it up to date.
+    pub fn layers_in_order(&self) -> Vec<usize> {
+        let mut listed = vec![false; self.layers.len()];
+        let mut order: Vec<usize> = self
+            .layer_order
+            .iter()
+            .copied()
+            .filter(|&l| l < listed.len() && !std::mem::replace(&mut listed[l], true))
+            .collect();
+        order.extend((0..self.layers.len()).filter(|&l| !listed[l]));
+        order
     }
 }

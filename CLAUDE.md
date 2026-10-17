@@ -226,8 +226,19 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
   brightness = a linear 3×3 colour matrix, plus opacity), all baked exactly into SH on merge,
-  copy and export. Commands: `AddLayer` (paste/duplicate/import), `SetLayer`, `RemoveLayer`,
-  `MergeLayer`, `Batch`. `extract_world` / `flatten` give world-space copies.
+  copy and export. Commands: `AddLayer` (paste/duplicate/import; shown right above the active
+  layer), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
+  `SetLayerOrder`, `Batch`. `extract_world` / `flatten` give world-space copies. Display order
+  is separate from the indices: `Document::layer_order` (bottom to top; may be stale or
+  incomplete, read it through `layers_in_order`, which puts unlisted layers on top); only for
+  showing, saving (projects write layers in that order) and the fallback when the active layer
+  is deleted. Layers panel (`gw_tools::LayersPanel`): rows in that order (visibility, name,
+  count); drag a row to reorder, or onto the middle of a same-kind row to merge into it
+  (`egui::DragAndDrop` payload, drop line / outline + hint drawn on a foreground layer);
+  double-click renames in place; right-click (or the "Layer ⏷" menu for the active layer):
+  Rename, Duplicate (splat layers copy their splats in layer space), Select contents, Merge into ▸,
+  Delete. Panel actions are collected while drawing and run afterwards. Tests: a menu's
+  first frame is a sizing pass (buttons disabled), so step twice after opening one.
 - Rendering: GPU radix depth sort, SH ≤ 3, optional Mip-Splatting 2D filter. Per-splat state
   word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
   matrix, opacity, visibility) is bound in the render, selection and depth-key shaders.
@@ -424,8 +435,8 @@ glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{vie
 
 **Next:** Contact shadows / photoreal mesh-in-capture (agreed order): per-layer settings (mesh
 "Casts contact shadows", which also keeps it out of the map bounds; splat "Captured" vs "Added":
-added layers cast onto captured ones), together with a Layers panel rework (drag-and-drop
-reordering, renaming; today layers must be added in merge order); then mesh lighting from an
+added layers cast onto captured ones), shown in the Layers panel's active-layer section (layer
+groups and multi-select were deferred); then mesh lighting from an
 environment rendered from the splats at the meshes; then matching the colour pipeline (splats
 skip exposure/tone mapping). Later: map clusters for far-apart meshes, a high-quality stills
 mode, fewer restarts on selection-only changes.

@@ -82,11 +82,13 @@ impl ProjectSave {
         let mut zip = ZipWriter::new(out);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-        // Removed layers are dropped, so the others are renumbered.
+        // Removed layers are dropped, so the others are renumbered; they're
+        // written in the order they're shown, which is how they're read back.
         let mut new_index = vec![None; doc.layers.len()];
         let mut layers = Vec::new();
         let mut meshes = Vec::new();
-        for (i, layer) in doc.layers.iter().enumerate() {
+        for i in doc.layers_in_order() {
+            let layer = &doc.layers[i];
             if layer.removed {
                 continue;
             }
@@ -566,6 +568,21 @@ mod tests {
         // Radiance HDR keeps about 1 % precision.
         assert!((env.pixels[0][1] - 0.5).abs() < 0.01 && (env.pixels[1][0] - 2.0).abs() < 0.02);
         assert_eq!(project.settings["camera"]["fov"], 50);
+    }
+
+    #[test]
+    fn layers_are_saved_in_the_order_shown() {
+        // Shown bottom to top: last, first, mesh (and the removed one).
+        let mut doc = document();
+        doc.layer_order = vec![3, 0, 2, 1];
+        let doc = Arc::new(doc);
+        let back = round_trip(&doc, None).document;
+        let names: Vec<&str> = back.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["last", "first", "mesh"]);
+        assert_eq!(back.layers_in_order(), [0, 1, 2]);
+        // Splats follow their layers, and the active one stays active.
+        assert_eq!(back.layer_of, [1, 1, 0, 0]);
+        assert_eq!(back.layers[back.active_layer].name, "last");
     }
 
     #[test]

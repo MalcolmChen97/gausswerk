@@ -974,14 +974,23 @@ fn duplicate_paste_and_layer_operations() {
     harness.step();
     assert_eq!(doc(&harness).layers.len(), 3);
 
-    // Delete the pasted layer from the Layers panel, then merge the
-    // duplicate down into the base layer.
+    // Delete the pasted layer from the Layers panel's menu, then merge the
+    // duplicate into the base layer.
+    // A menu's first frame only measures it (its buttons are disabled).
+    harness.get_by_label("Layer ⏷").click();
+    harness.step();
+    harness.step();
     harness.get_by_label("Delete").click();
     harness.step();
     harness.step();
     assert!(doc(&harness).layers[2].removed);
     assert_eq!(doc(&harness).active_layer, 1);
-    harness.get_by_label("Merge down").click();
+    harness.get_by_label("Merge into").click();
+    harness.step();
+    harness.step();
+    let base = doc(&harness).layers[0].name.clone();
+    // The menu's entry is the last button with that name (the list has one).
+    harness.get_all_by_label(&base).last().unwrap().click();
     harness.step();
     harness.step();
     let d = doc(&harness);
@@ -1014,7 +1023,7 @@ fn import_adds_a_layer() {
     assert_eq!(d.layers[1].name, "extra");
     assert_eq!(d.active_layer, 1);
     // Listed in the Layers panel with its splat count.
-    assert!(harness.query_by_label("extra  (100)").is_some());
+    assert!(harness.query_by_label("extra 100").is_some());
 }
 
 /// Viewport pixels that show something other than the background.
@@ -1920,7 +1929,7 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     let d = doc(&harness);
     assert_eq!((d.layers.len(), d.active_layer), (2, 1));
     assert!(d.layers[1].is_mesh());
-    assert!(harness.query_by_label("⏶ quad  (2 triangles)").is_some());
+    assert!(harness.query_by_label("⏶ quad 2 triangles").is_some());
     let status = &harness.state().status;
     assert!(status.contains("2 triangles in 2 layers"), "{status}");
 
@@ -1981,6 +1990,106 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     harness.state_mut().undo_document();
     harness.step();
     assert_eq!(nodes(&harness), Some(1));
+}
+
+#[test]
+fn layers_reorder_merge_and_rename_in_the_list() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    for name in ["alpha.glb", "beta.glb"] {
+        let layer = harness
+            .state()
+            .mesh_layer(name, red_quad(-0.1, 0.1, -0.1, 0.1, 0.5));
+        harness.state_mut().import_mesh_layer(name.into(), layer);
+        harness.step();
+    }
+    // Shown top to bottom: beta, alpha, test.
+    assert_eq!(doc(&harness).layers_in_order(), [0, 1, 2]);
+    // A layer's row: the button with its name (the status bar has it too).
+    let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
+        let by = egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::Button)
+            .label_contains(name);
+        h.get(by).rect()
+    };
+
+    // Dropping alpha on beta's top edge moves it above beta.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    drag(
+        &mut harness,
+        alpha.center(),
+        egui::pos2(beta.center().x, beta.top() + 2.0),
+    );
+    harness.step();
+    assert_eq!(doc(&harness).layers_in_order(), [0, 2, 1]);
+    assert!(doc(&harness).layers.iter().all(|l| !l.removed));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).layers_in_order(), [0, 1, 2]);
+
+    // Dropping it on the middle of beta merges it into beta; on the splat
+    // layer (another kind) it only moves.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    drag(&mut harness, alpha.center(), beta.center());
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers[1].removed && !d.layers[2].removed);
+    assert_eq!(d.layers[2].mesh_scene().map(|s| s.nodes.len()), Some(2));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let (alpha, test) = (row(&harness, "⏶ alpha"), row(&harness, "test"));
+    drag(
+        &mut harness,
+        alpha.center(),
+        test.center() + egui::vec2(0.0, 4.0),
+    );
+    harness.step();
+    assert_eq!(doc(&harness).layers_in_order(), [1, 0, 2]);
+    assert!(doc(&harness).layers.iter().all(|l| !l.removed));
+
+    // Double-clicking a name edits it in place; Enter keeps the new name.
+    let test = row(&harness, "test");
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    harness.event(Event::PointerMoved(test.center()));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: test.center(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.event(Event::Text("ground".into()));
+    harness.step();
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    assert_eq!(doc(&harness).layers[0].name, "ground");
+
+    // Mid-drag: the merge outline (alpha over beta), for the screenshot.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    harness.event(Event::PointerMoved(alpha.center()));
+    harness.step();
+    harness.event(Event::PointerButton {
+        pos: alpha.center(),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    for k in 1..=4 {
+        let t = k as f32 / 4.0;
+        harness.event(Event::PointerMoved(alpha.center().lerp(beta.center(), t)));
+        harness.step();
+    }
+    shot(&mut harness, "layers_panel_drag");
 }
 
 /// Mean luma of the 9 × 9 points around `pos`.
@@ -2085,7 +2194,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
     assert_eq!((d.splats.len(), d.layers.len()), (0, 1));
     assert!(app.status.contains("1 triangles"), "{}", app.status);
     // The Layers panel counts the new document's layer, not the old one's.
-    assert!(harness.query_by_label("⏶ tri  (1 triangles)").is_some());
+    assert!(harness.query_by_label("⏶ tri 1 triangle").is_some());
     let app = harness.state();
     let d = app.document.as_ref().unwrap();
     // Framed: the triangle's center is the camera's target, wherever the
