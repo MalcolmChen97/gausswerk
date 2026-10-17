@@ -1,0 +1,443 @@
+//! The splats' part of the contact shadows (`scene::occlusion` runs them):
+//! drawing the splats into sky directions' depth maps, and adding those
+//! directions up per splat (`sky.wgsl`).
+
+use glam::{Mat4, Vec3};
+
+use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, dispatch_size, make_bind_group};
+use crate::placement::{LatticePoints, Placement};
+
+/// Format of the splats' depth maps.
+pub(crate) const OCCLUDER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Most directions [`SplatRenderer::accumulate_sky`] takes at once.
+pub(crate) const MAX_BATCH: usize = 4;
+
+/// One sky direction's depth map: an orthographic view looking down from
+/// that direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyView {
+    pub view: Mat4,
+    pub proj: Mat4,
+    /// Unit vector towards the sky.
+    pub dir: Vec3,
+    /// Depth range of the map: depth 1 is this far from the eye.
+    pub far: f32,
+    /// Texel size in world units (the larger side, if they aren't square).
+    pub texel: f32,
+}
+
+impl SkyView {
+    pub fn matrix(&self) -> Mat4 {
+        self.proj * self.view
+    }
+}
+
+/// A batch of directions to add to the splats' sums.
+pub(crate) struct SkyBatch<'a> {
+    pub views: &'a [SkyView],
+    /// Start the sums from zero.
+    pub first: bool,
+    /// Turn the sums into the darkening that's drawn.
+    pub last: bool,
+    /// Depth arrays (a layer per view) of the meshes alone and the splats alone.
+    pub mesh_maps: &'a wgpu::TextureView,
+    pub splat_maps: &'a wgpu::TextureView,
+    /// A comparison sampler (`LessEqual`).
+    pub sampler: &'a wgpu::Sampler,
+}
+
+/// Mirrors `SkyParams` in `sky.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkyParams {
+    matrices: [[[f32; 4]; 4]; MAX_BATCH],
+    dirs: [[f32; 4]; MAX_BATCH],
+    counts: [u32; 4],
+    texels: [f32; MAX_BATCH],
+    place: Placement,
+    lattice: LatticePoints,
+}
+
+/// Most maps a run has (`CullParams` in `sky.wgsl`).
+const MAX_VIEWS: usize = 64;
+
+/// Mirrors `CullParams` in `sky.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CullParams {
+    matrices: [[[f32; 4]; 4]; MAX_VIEWS],
+    lo: [f32; 4],
+    hi: [f32; 4],
+}
+
+/// The entry points of `sky.wgsl`.
+pub(super) struct SkyPipelines {
+    cull: wgpu::ComputePipeline,
+    args: wgpu::ComputePipeline,
+    main: wgpu::ComputePipeline,
+}
+
+impl SkyPipelines {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let source = concat!(include_str!("../project.wgsl"), include_str!("../sky.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sky.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        // Each gets a layout of just the bindings its entry point uses.
+        let pipeline = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            cull: pipeline("cull"),
+            args: pipeline("args"),
+            main: pipeline("main"),
+        }
+    }
+}
+
+/// Buffers for one [`GpuSplats`], made the first time contact shadows run.
+pub(super) struct SplatSky {
+    /// Per listed splat: the running sums of `sky.wgsl`.
+    sums: wgpu::Buffer,
+    params: wgpu::Buffer,
+    cull_params: wgpu::Buffer,
+    /// The splats the run's maps see, and how many.
+    candidates: wgpu::Buffer,
+    candidate_count: wgpu::Buffer,
+    /// Indirect draw (bytes 0–15) and dispatch (16–27) arguments.
+    indirect: wgpu::Buffer,
+    /// Uniforms and bind group for each view of a batch's occluder passes:
+    /// all are written before the passes run, so each needs its own.
+    occluders: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl SplatRenderer {
+    /// Makes `splats`' sky buffers if they don't exist yet. (Returning a
+    /// reference to them would keep all of `splats` borrowed while it's
+    /// used; callers borrow `splats.sky` and the other fields separately.)
+    fn make_sky_buffers(&self, device: &wgpu::Device, splats: &mut GpuSplats) {
+        let GpuSplats {
+            sky,
+            capacity,
+            centers,
+            covs,
+            sh,
+            state,
+            selection,
+            layers,
+            sky_shade,
+            ..
+        } = splats;
+        sky.get_or_insert_with(|| {
+            let buffer = |label, size: u64, usage| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage,
+                    mapped_at_creation: false,
+                })
+            };
+            use wgpu::BufferUsages as U;
+            let candidates =
+                super::storage_buffer(device, "splat sky candidates", u64::from(*capacity) * 4);
+            let occluders = (0..MAX_BATCH)
+                .map(|_| {
+                    let uniforms = buffer(
+                        "splat sky occluder uniforms",
+                        size_of::<Uniforms>() as u64,
+                        U::UNIFORM | U::COPY_DST,
+                    );
+                    // The listed splats take the place of the depth order.
+                    let bind_group = make_bind_group(
+                        device,
+                        "splat sky occluder",
+                        &self.bind_group_layout,
+                        &[
+                            &uniforms,
+                            centers,
+                            covs,
+                            &candidates,
+                            sh,
+                            state,
+                            &selection.hits,
+                            layers,
+                            sky_shade,
+                        ],
+                    );
+                    (uniforms, bind_group)
+                })
+                .collect();
+            SplatSky {
+                sums: super::storage_buffer(device, "splat sky sums", u64::from(*capacity) * 4),
+                params: buffer(
+                    "splat sky params",
+                    size_of::<SkyParams>() as u64,
+                    U::UNIFORM | U::COPY_DST,
+                ),
+                cull_params: buffer(
+                    "splat sky cull params",
+                    size_of::<CullParams>() as u64,
+                    U::UNIFORM | U::COPY_DST,
+                ),
+                candidates,
+                candidate_count: buffer("splat sky candidate count", 16, U::STORAGE | U::COPY_DST),
+                indirect: buffer("splat sky indirect", 32, U::STORAGE | U::INDIRECT),
+                occluders,
+            }
+        });
+    }
+
+    /// The batch-independent parts of `SkyParams` for `splats`. Every pass
+    /// of a frame reads the same buffer (the last write before the frame's
+    /// commands run), so `cull`'s parts must not change between batches.
+    fn sky_params(&self, splats: &GpuSplats, frame: &FrameParams) -> SkyParams {
+        let (place, lattice) =
+            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (groups_x, _) = dispatch_size(splats.count.div_ceil(256));
+        SkyParams {
+            matrices: [[[0.0; 4]; 4]; MAX_BATCH],
+            dirs: [[0.0; 4]; MAX_BATCH],
+            counts: [0, 0, splats.count, groups_x],
+            texels: [0.0; MAX_BATCH],
+            place,
+            lattice,
+        }
+    }
+
+    /// Records listing the splats that any of `views` (a run's maps, at
+    /// most 64) sees: only those are drawn into the maps and shaded. Run it
+    /// at the start of a run, before its first batch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cull_sky(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        views: &[SkyView],
+    ) {
+        super::write_layers(queue, splats, frame);
+        self.make_sky_buffers(device, splats);
+        let sky = splats.sky.as_ref().expect("made above");
+        let params = self.sky_params(splats, frame);
+        queue.write_buffer(&sky.params, 0, bytemuck::bytes_of(&params));
+
+        let mut cull = CullParams {
+            matrices: [[[0.0; 4]; 4]; MAX_VIEWS],
+            lo: [f32::INFINITY; 4],
+            hi: [f32::NEG_INFINITY; 4],
+        };
+        let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for (k, view) in views.iter().take(MAX_VIEWS).enumerate() {
+            let matrix = view.matrix();
+            cull.matrices[k] = matrix.to_cols_array_2d();
+            // The box each map sees, as the corners of its clip volume.
+            let inverse = matrix.inverse();
+            for corner in 0..8 {
+                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
+                let ndc = Vec3::new(pick(1, -1.0, 1.0), pick(2, -1.0, 1.0), pick(4, 0.0, 1.0));
+                let world = inverse.project_point3(ndc);
+                lo = lo.min(world);
+                hi = hi.max(world);
+            }
+        }
+        if views.len() < MAX_VIEWS {
+            // Unused maps repeat the first, so they list nothing new.
+            for k in views.len()..MAX_VIEWS {
+                cull.matrices[k] = cull.matrices[0];
+            }
+        }
+        cull.lo = lo.extend(0.0).to_array();
+        cull.hi = hi.extend(0.0).to_array();
+        queue.write_buffer(&sky.cull_params, 0, bytemuck::bytes_of(&cull));
+        encoder.clear_buffer(&sky.candidate_count, 0, None);
+
+        let cull_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat sky cull"),
+            layout: &self.sky.cull.get_bind_group_layout(0),
+            entries: &[
+                buffer(0, &sky.params),
+                buffer(1, &splats.centers),
+                buffer(2, &splats.covs),
+                buffer(3, &splats.state),
+                buffer(4, &splats.layers),
+                buffer(10, &sky.candidates),
+                buffer(11, &sky.candidate_count),
+                buffer(12, &sky.cull_params),
+            ],
+        });
+        let args_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat sky args"),
+            layout: &self.sky.args.get_bind_group_layout(0),
+            entries: &[buffer(11, &sky.candidate_count), buffer(13, &sky.indirect)],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("splat sky cull"),
+            timestamp_writes: None,
+        });
+        if splats.count > 0 {
+            let (groups_x, groups_y) = dispatch_size(splats.count.div_ceil(256));
+            pass.set_pipeline(&self.sky.cull);
+            pass.set_bind_group(0, &cull_group, &[]);
+            pass.dispatch_workgroups(groups_x, groups_y, 1);
+        }
+        pass.set_pipeline(&self.sky.args);
+        pass.set_bind_group(0, &args_group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+
+    /// Records the listed splats' depth maps for `views` (at most
+    /// [`MAX_BATCH`]) into `targets` (`size` × `size`, [`OCCLUDER_FORMAT`]),
+    /// placed as `frame` places them.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_sky_occluders(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        views: &[SkyView],
+        targets: &[wgpu::TextureView],
+        size: u32,
+    ) {
+        let sh_words = splats.sh_words;
+        // Normally written by `prepare` later this frame, which may not run.
+        super::write_layers(queue, splats, frame);
+        self.make_sky_buffers(device, splats);
+        let sky = splats.sky.as_ref().expect("made above");
+        let (place, lattice) =
+            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        for ((view, target), (uniforms_buffer, bind_group)) in
+            views.iter().zip(targets).zip(&sky.occluders)
+        {
+            let uniforms = Uniforms {
+                view: view.view.to_cols_array_2d(),
+                proj: view.proj.to_cols_array_2d(),
+                eye: view.view.inverse().w_axis.to_array(),
+                viewport: [size as f32; 2],
+                occlusion: [0.0; 2],
+                // Linear output (none is written), SH degree 0 (only alpha matters).
+                flags: [0, 0, sh_words, frame.mip_filter as u32],
+                selection: [0, 0, 0, 1],
+                range: [0.0; 4],
+                paint: [0.0; 4],
+                paint_opacity: [0.0; 4],
+                sky: [0.0, 1.0 / view.far, 0.0, 0.0],
+                place,
+                lattice,
+            };
+            queue.write_buffer(uniforms_buffer, 0, bytemuck::bytes_of(&uniforms));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("splat sky occluders"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: target,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.occluder_pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(1, &self.no_occluder, &[]);
+            pass.draw_indirect(&sky.indirect, 0);
+        }
+    }
+
+    /// Records adding `batch`'s directions to each listed splat's contact
+    /// shadow; after the last batch, the shadows drawn are replaced.
+    pub(crate) fn accumulate_sky(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        batch: &SkyBatch<'_>,
+    ) {
+        let mut params = self.sky_params(splats, frame);
+        params.counts[0] = batch.views.len().min(MAX_BATCH) as u32;
+        params.counts[1] = batch.first as u32 | (batch.last as u32) << 1;
+        for (j, view) in batch.views.iter().take(MAX_BATCH).enumerate() {
+            params.matrices[j] = view.matrix().to_cols_array_2d();
+            params.dirs[j] = view.dir.extend(1.0 / view.far).to_array();
+            params.texels[j] = view.texel;
+        }
+        self.make_sky_buffers(device, splats);
+        let sky = splats.sky.as_ref().expect("made above");
+        queue.write_buffer(&sky.params, 0, bytemuck::bytes_of(&params));
+        if batch.last {
+            // Splats no longer listed get no shadow; the listed ones are
+            // ORed in below.
+            encoder.clear_buffer(&splats.sky_shade, 0, None);
+        }
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat contact shadows"),
+            layout: &self.sky.main.get_bind_group_layout(0),
+            entries: &[
+                buffer(0, &sky.params),
+                buffer(1, &splats.centers),
+                buffer(2, &splats.covs),
+                buffer(3, &splats.state),
+                buffer(4, &splats.layers),
+                buffer(5, &sky.sums),
+                buffer(6, &splats.sky_shade),
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(batch.mesh_maps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(batch.splat_maps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(batch.sampler),
+                },
+                buffer(10, &sky.candidates),
+                buffer(11, &sky.candidate_count),
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("splat contact shadows"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.sky.main);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups_indirect(&sky.indirect, 16);
+    }
+}
+
+fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
+impl GpuSplats {
+    /// Identifies this upload (see the `id` field).
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Bumped by every change of the splats or their state.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}

@@ -45,6 +45,8 @@ impl Default for ViewSettings {
 struct ViewportCallback {
     frame: FrameParams,
     scene: SceneFrame,
+    /// To ask for more frames while contact shadows are worked out.
+    ctx: egui::Context,
 }
 
 impl CallbackTrait for ViewportCallback {
@@ -64,6 +66,17 @@ impl CallbackTrait for ViewportCallback {
                 splats,
                 scene,
             } = res;
+            let busy = scene.update_contact_shadows(
+                device,
+                queue,
+                encoder,
+                &self.scene,
+                splats.as_mut().map(|s| (&*renderer, s)),
+                &self.frame,
+            );
+            if busy {
+                self.ctx.request_repaint();
+            }
             scene.prepare(
                 device,
                 queue,
@@ -388,5 +401,13 @@ pub fn viewport_shape(
         depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),
     };
-    egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback { frame, scene }).into()
+    egui_wgpu::Callback::new_paint_callback(
+        rect,
+        ViewportCallback {
+            frame,
+            scene,
+            ctx: ctx.clone(),
+        },
+    )
+    .into()
 }

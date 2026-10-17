@@ -1,0 +1,692 @@
+//! Contact shadows: soft occlusion of the sky between meshes and splats, so
+//! modeled parts sit in a captured scene (a porch darkens the ground under
+//! it, the house darkens the porch's side facing it).
+//!
+//! The sky is sampled in [`DIRECTIONS`] directions over the upper hemisphere.
+//! For each, the meshes and the splats (as solid where they're at least
+//! `SURFACE_ALPHA` opaque) are drawn into orthographic depth maps looking
+//! down from that direction, over a region around the meshes. Then:
+//!
+//! - Splats get the occlusion meshes add (`sky.wgsl`): a direction counts if
+//!   the sky is open past the splats, and is lost if a mesh is in the way.
+//!   Their own occlusion by other splats is in the capture already.
+//! - Meshes get the occlusion by everything: their shader (`sky_visibility`
+//!   in `pbr.wgsl`) samples the maps of meshes and splats merged, which are
+//!   kept in a texture array, and darkens the environment light.
+//!
+//! Directions are worked through [`BATCH`] per frame, and the result only
+//! replaces the shown one once all are done (two sets of maps), so edits
+//! don't make the shadows flicker. Anything that moves what's drawn starts
+//! over.
+
+use bytemuck::Zeroable;
+use glam::{Mat4, Vec3};
+use gw_core::lattice::Lattice;
+use gw_core::mesh::Id;
+
+use super::{DrawUniform, MeshDraw, SceneFrame, SceneRenderer, draw_buffer, frame_bind_group};
+use crate::placement::LayerParams;
+use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
+
+/// Sky directions sampled.
+pub const DIRECTIONS: usize = 64;
+/// Directions worked out per frame.
+const BATCH: usize = splat::sky::MAX_BATCH;
+/// Width and height of each direction's depth map.
+const MAP_SIZE: u32 = 512;
+/// The kept maps. Their range is a few dozen meters at most, which 16 bits
+/// resolve to about a millimeter.
+const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+/// The per-batch maps of meshes alone and splats alone.
+const TEMP_FORMAT: wgpu::TextureFormat = splat::sky::OCCLUDER_FORMAT;
+/// The maps cover the meshes' bounds grown by this many times their size
+/// (the radius around them) on every side, so the ground around them gets
+/// their shadow.
+const REGION_MARGIN: f32 = 0.5;
+
+/// Contact shadow settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactShadows {
+    /// How much of the blocked light is taken away (0–1).
+    pub strength: f32,
+    /// How far away things still block the sky, as a multiple of the
+    /// meshes' size (the radius of their bounds).
+    pub reach: f32,
+}
+
+impl Default for ContactShadows {
+    fn default() -> Self {
+        Self {
+            strength: 1.0,
+            reach: 4.0,
+        }
+    }
+}
+
+/// Mirrors `Sky` in `frame.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkyUniform {
+    matrices: [[[f32; 4]; 4]; DIRECTIONS],
+    dirs: [[f32; 4]; DIRECTIONS],
+    /// Directions (0 = off), strength, unused, unused.
+    params: [f32; 4],
+    up: [f32; 4],
+}
+
+/// Everything a run's result depends on: when it changes, start over.
+#[derive(PartialEq)]
+struct SkyKey {
+    casters: Vec<(Id, Mat4)>,
+    up: Vec3,
+    reach: f32,
+    splats: Option<SplatKey>,
+}
+
+#[derive(PartialEq)]
+struct SplatKey {
+    id: u64,
+    generation: u64,
+    layers: Vec<LayerParams>,
+    transform: Option<Mat4>,
+    lattice: Option<Lattice>,
+    mip_filter: bool,
+}
+
+/// A depth texture array, with a view of each layer and of all of them.
+struct Maps {
+    layers: Vec<wgpu::TextureView>,
+    array: wgpu::TextureView,
+}
+
+impl Maps {
+    fn new(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, count: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: MAP_SIZE,
+                height: MAP_SIZE,
+                depth_or_array_layers: count,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let layers = (0..count)
+            .map(|i| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: i,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let array = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        Self { layers, array }
+    }
+}
+
+/// The GPU side, made when contact shadows are first used (about 70 MB).
+struct SkyGpu {
+    mesh_temp: Maps,
+    splat_temp: Maps,
+    /// One set is shown, the other worked on.
+    maps: [Maps; 2],
+    shown: usize,
+    /// A light matrix per direction of a batch (`shadow.wgsl`'s group 0).
+    lights: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    draws: wgpu::Buffer,
+    draw_group: wgpu::BindGroup,
+    merge_pipeline: wgpu::RenderPipeline,
+    /// Per direction of a batch: its mesh and splat maps, to merge.
+    merge_groups: Vec<wgpu::BindGroup>,
+}
+
+/// State of the contact shadows; part of [`SceneRenderer`].
+pub(super) struct SkyOcclusion {
+    /// Bound for the maps while none are shown.
+    off_maps: wgpu::TextureView,
+    /// Always zero: for the mesh-to-splat bake.
+    pub(super) off_uniform: wgpu::Buffer,
+    /// What the mesh shader reads; rewritten every frame.
+    pub(super) uniform: wgpu::Buffer,
+    gpu: Option<SkyGpu>,
+    key: Option<SkyKey>,
+    /// The run in progress: its views and how many are done.
+    views: Vec<SkyView>,
+    done: usize,
+    /// The shown result, if any, and the splats it was made for.
+    shown: Option<(SkyUniform, Option<u64>)>,
+}
+
+impl SkyOcclusion {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let uniform = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<SkyUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let off_maps = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no contact shadows"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: MAP_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        Self {
+            off_maps,
+            off_uniform: uniform("no contact shadows"),
+            uniform: uniform("contact shadows"),
+            gpu: None,
+            key: None,
+            views: Vec::new(),
+            done: 0,
+            shown: None,
+        }
+    }
+
+    /// The maps the mesh shader samples.
+    pub(super) fn shown_maps(&self) -> &wgpu::TextureView {
+        match (&self.gpu, &self.shown) {
+            (Some(gpu), Some(_)) => &gpu.maps[gpu.shown].array,
+            _ => &self.off_maps,
+        }
+    }
+}
+
+/// The opaque mesh draws that block the sky, with their uniforms.
+struct Casters {
+    uniforms: Vec<u8>,
+    /// Primitive and offset of its uniforms.
+    items: Vec<(Id, u32)>,
+    key: Vec<(Id, Mat4)>,
+    lo: Vec3,
+    hi: Vec3,
+}
+
+/// Direction `k` of `n`, spread evenly over the hemisphere around `up`
+/// (a Fibonacci spiral: equal heights cut equal areas of a sphere).
+fn hemisphere_direction(k: usize, n: usize, up: Vec3) -> Vec3 {
+    let (a, b) = up.any_orthonormal_pair();
+    let z = (k as f32 + 0.5) / n as f32;
+    let phi = k as f32 * 2.399_963;
+    let r = (1.0 - z * z).max(0.0).sqrt();
+    (up * z + (a * phi.cos() + b * phi.sin()) * r).normalize()
+}
+
+/// The views of a run over casters in the box `lo`..`hi`: that box grown
+/// on every side (so the ground around them gets their shadow), seen from
+/// each direction from far enough away to see what's within `reach` sizes.
+fn sky_views(lo: Vec3, hi: Vec3, up: Vec3, reach: f32) -> Vec<SkyView> {
+    let size = ((hi - lo).length() * 0.5).max(1e-3);
+    let margin = Vec3::splat(size * REGION_MARGIN);
+    let (lo, hi) = (lo - margin, hi + margin);
+    let center = (lo + hi) * 0.5;
+    let radius = (hi - lo).length() * 0.5;
+    let reach = size * reach.max(0.0);
+    let far = reach + 2.0 * radius;
+    (0..DIRECTIONS)
+        .map(|k| {
+            let dir = hemisphere_direction(k, DIRECTIONS, up);
+            let hint = if dir.dot(up).abs() > 0.99 {
+                up.any_orthonormal_vector()
+            } else {
+                up
+            };
+            let eye = center + dir * (radius + reach);
+            let view = glam::camera::rh::view::look_to_mat4(eye, -dir, hint);
+            // Each map covers the box as seen from its direction, which is
+            // tighter than the sphere around it for flat or long boxes.
+            let (mut min, mut max) = (glam::Vec2::INFINITY, glam::Vec2::NEG_INFINITY);
+            for corner in 0..8 {
+                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
+                let c = Vec3::new(
+                    pick(1, lo.x, hi.x),
+                    pick(2, lo.y, hi.y),
+                    pick(4, lo.z, hi.z),
+                );
+                let p = view.transform_point3(c).truncate();
+                min = min.min(p);
+                max = max.max(p);
+            }
+            SkyView {
+                view,
+                proj: glam::camera::rh::proj::directx::orthographic(
+                    min.x, max.x, min.y, max.y, 0.0, far,
+                ),
+                dir,
+                far,
+                texel: (max - min).max_element() / MAP_SIZE as f32,
+            }
+        })
+        .collect()
+}
+
+impl SceneRenderer {
+    /// Works on the contact shadows ([`super::Lighting::contact_shadows`])
+    /// for `frame`'s meshes and, if given, the splats as `splat_frame` draws
+    /// them: one batch of directions per call. Call once a frame before
+    /// [`SceneRenderer::prepare`] and [`SplatRenderer::prepare`]. Returns
+    /// whether more frames are needed to finish.
+    pub fn update_contact_shadows(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &SceneFrame,
+        mut splats: Option<(&SplatRenderer, &mut GpuSplats)>,
+        splat_frame: &FrameParams,
+    ) -> bool {
+        let casters = self.sky_casters(&frame.draws);
+        let Some(settings) = frame
+            .lighting
+            .contact_shadows
+            .filter(|_| !casters.items.is_empty())
+        else {
+            self.clear_contact_shadows(device, queue);
+            if let Some((_, gpu)) = splats {
+                gpu.sky_strength = 0.0;
+            }
+            return false;
+        };
+        let up = (frame.lighting.environment_rotation.transpose() * Vec3::Y).normalize();
+        let key = SkyKey {
+            casters: casters.key.clone(),
+            up,
+            reach: settings.reach,
+            splats: splats.as_ref().map(|(_, gpu)| SplatKey {
+                id: gpu.id(),
+                generation: gpu.generation(),
+                layers: splat_frame.layers.clone(),
+                transform: splat_frame.selection_transform,
+                lattice: splat_frame.selection_lattice.clone(),
+                mip_filter: splat_frame.mip_filter,
+            }),
+        };
+        if self.sky.key.as_ref() != Some(&key) {
+            self.sky.key = Some(key);
+            self.start_contact_shadows(&casters, up, settings.reach);
+        }
+        if self.sky.done < DIRECTIONS {
+            self.contact_shadow_batch(device, queue, encoder, &casters, &mut splats, splat_frame);
+        }
+
+        let splat_id = splats.as_ref().map(|(_, gpu)| gpu.id());
+        let mut uniform = SkyUniform::zeroed();
+        let mut splat_strength = 0.0;
+        if let Some((shown, shown_splats)) = &self.sky.shown {
+            uniform = *shown;
+            uniform.params[1] = settings.strength;
+            if *shown_splats == splat_id {
+                splat_strength = settings.strength;
+            }
+        }
+        queue.write_buffer(&self.sky.uniform, 0, bytemuck::bytes_of(&uniform));
+        if let Some((_, gpu)) = splats {
+            gpu.sky_strength = splat_strength;
+        }
+        self.sky.done < DIRECTIONS
+    }
+
+    /// Drops the contact shadows and their GPU memory.
+    fn clear_contact_shadows(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.sky.key = None;
+        self.sky.done = 0;
+        let had_maps = self.sky.gpu.is_some();
+        self.sky.gpu = None;
+        if self.sky.shown.take().is_some() {
+            queue.write_buffer(
+                &self.sky.uniform,
+                0,
+                bytemuck::bytes_of(&SkyUniform::zeroed()),
+            );
+        }
+        if had_maps {
+            self.rebind_frame(device);
+        }
+    }
+
+    fn rebind_frame(&mut self, device: &wgpu::Device) {
+        self.frame_bind_group = frame_bind_group(
+            device,
+            &self.frame_layout,
+            &self.frame_buffer,
+            &self.environment,
+            &self.env_sampler,
+            &self.shadow_view,
+            &self.shadow_sampler,
+            &self.sky.uniform,
+            self.sky.shown_maps(),
+        );
+    }
+
+    /// Sets up a run's views: a region around the casters, seen from each
+    /// direction from far enough away to see what's within `reach` sizes.
+    fn start_contact_shadows(&mut self, casters: &Casters, up: Vec3, reach: f32) {
+        self.sky.views = sky_views(casters.lo, casters.hi, up, reach);
+        self.sky.done = 0;
+    }
+
+    fn contact_shadow_batch(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        casters: &Casters,
+        splats: &mut Option<(&SplatRenderer, &mut GpuSplats)>,
+        splat_frame: &FrameParams,
+    ) {
+        if self.sky.gpu.is_none() {
+            self.sky.gpu = Some(self.sky_gpu(device));
+        }
+        let first = self.sky.done;
+        let n = BATCH.min(DIRECTIONS - first);
+        let views = self.sky.views[first..first + n].to_vec();
+        let stride = self.draw_stride;
+        let gpu = self.sky.gpu.as_mut().expect("made above");
+
+        // The meshes alone.
+        if casters.uniforms.len() as u64 > gpu.draws.size() {
+            let count = (casters.uniforms.len() as u64 / stride).next_power_of_two();
+            (gpu.draws, gpu.draw_group) = draw_buffer(device, &self.draw_layout, stride, count);
+        }
+        queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
+        for (j, view) in views.iter().enumerate() {
+            let (light, light_group) = &gpu.lights[j];
+            queue.write_buffer(
+                light,
+                0,
+                bytemuck::bytes_of(&view.matrix().to_cols_array_2d()),
+            );
+            let mut pass = depth_pass(encoder, "contact shadow meshes", &gpu.mesh_temp.layers[j]);
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, light_group, &[]);
+            for &(primitive, offset) in &casters.items {
+                let p = &self.cache.primitives[&primitive];
+                pass.set_bind_group(1, &gpu.draw_group, &[offset]);
+                pass.set_vertex_buffer(0, p.vertices.slice(..));
+                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..p.index_count, 0, 0..1);
+            }
+        }
+
+        // The splats alone: those any of the run's maps sees, listed once.
+        if first == 0
+            && let Some((renderer, splats)) = splats
+        {
+            renderer.cull_sky(device, queue, encoder, splats, splat_frame, &self.sky.views);
+        }
+        let targets = &gpu.splat_temp.layers[..n];
+        match splats {
+            Some((renderer, splats)) => renderer.draw_sky_occluders(
+                device,
+                queue,
+                encoder,
+                splats,
+                splat_frame,
+                &views,
+                targets,
+                MAP_SIZE,
+            ),
+            None => {
+                for target in targets {
+                    depth_pass(encoder, "contact shadow splats", target);
+                }
+            }
+        }
+
+        // Both, kept for the mesh shader.
+        let work = &gpu.maps[1 - gpu.shown];
+        for j in 0..n {
+            let mut pass = depth_pass(encoder, "contact shadow merge", &work.layers[first + j]);
+            pass.set_pipeline(&gpu.merge_pipeline);
+            pass.set_bind_group(0, &gpu.merge_groups[j], &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        let last = first + n == DIRECTIONS;
+        if let Some((renderer, splats)) = splats {
+            let batch = SkyBatch {
+                views: &views,
+                first: first == 0,
+                last,
+                mesh_maps: &gpu.mesh_temp.array,
+                splat_maps: &gpu.splat_temp.array,
+                sampler: &self.shadow_sampler,
+            };
+            renderer.accumulate_sky(device, queue, encoder, splats, splat_frame, &batch);
+        }
+        self.sky.done = first + n;
+
+        if last {
+            gpu.shown = 1 - gpu.shown;
+            let mut uniform = SkyUniform::zeroed();
+            for (k, view) in self.sky.views.iter().enumerate() {
+                uniform.matrices[k] = view.matrix().to_cols_array_2d();
+                uniform.dirs[k] = view.dir.extend(view.texel).to_array();
+            }
+            let up = self.sky.key.as_ref().map_or(Vec3::Z, |k| k.up);
+            uniform.params = [DIRECTIONS as f32, 0.0, 0.0, 0.0];
+            uniform.up = up.extend(0.0).to_array();
+            let splat_id = splats.as_ref().map(|(_, gpu)| gpu.id());
+            self.sky.shown = Some((uniform, splat_id));
+            self.rebind_frame(device);
+        }
+    }
+
+    /// The opaque draws of `draws` whose meshes are uploaded.
+    fn sky_casters(&self, draws: &[MeshDraw]) -> Casters {
+        let mut casters = Casters {
+            uniforms: Vec::new(),
+            items: Vec::new(),
+            key: Vec::new(),
+            lo: Vec3::INFINITY,
+            hi: Vec3::NEG_INFINITY,
+        };
+        for draw in draws {
+            let Some(p) = self.cache.primitives.get(&draw.primitive) else {
+                continue;
+            };
+            let Some(material) = self.cache.materials.get(&p.material) else {
+                continue;
+            };
+            if material.blend || draw.opacity < 0.999 {
+                continue;
+            }
+            let (lo, hi) = super::world_bounds(p.min, p.max, draw.model);
+            casters.lo = casters.lo.min(lo);
+            casters.hi = casters.hi.max(hi);
+            let offset = casters.uniforms.len() as u32;
+            casters
+                .uniforms
+                .extend_from_slice(bytemuck::bytes_of(&DrawUniform::new(draw)));
+            casters
+                .uniforms
+                .resize(offset as usize + self.draw_stride as usize, 0);
+            casters.items.push((draw.primitive, offset));
+            casters.key.push((draw.primitive, draw.model));
+        }
+        casters
+    }
+
+    fn sky_gpu(&self, device: &wgpu::Device) -> SkyGpu {
+        let mesh_temp = Maps::new(device, "contact shadow meshes", TEMP_FORMAT, BATCH as u32);
+        let splat_temp = Maps::new(device, "contact shadow splats", TEMP_FORMAT, BATCH as u32);
+        let maps =
+            [0, 1].map(|_| Maps::new(device, "contact shadow maps", MAP_FORMAT, DIRECTIONS as u32));
+        let lights = (0..BATCH)
+            .map(|_| {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("contact shadow light"),
+                    size: 64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("contact shadow light"),
+                    layout: &self.shadow_frame_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    }],
+                });
+                (buffer, group)
+            })
+            .collect();
+        let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
+
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sky_merge.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("sky_merge.wgsl").into()),
+        });
+        let merge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("contact shadow merge"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: MAP_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let merge_groups = (0..BATCH)
+            .map(|j| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("contact shadow merge"),
+                    layout: &merge_pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&mesh_temp.layers[j]),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&splat_temp.layers[j]),
+                        },
+                    ],
+                })
+            })
+            .collect();
+        SkyGpu {
+            mesh_temp,
+            splat_temp,
+            maps,
+            shown: 0,
+            lights,
+            draws,
+            draw_group,
+            merge_pipeline,
+            merge_groups,
+        }
+    }
+}
+
+/// Begins a pass that clears depth `target` to the far plane.
+fn depth_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: &str,
+    target: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: target,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directions_cover_the_hemisphere_evenly() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let dirs: Vec<Vec3> = (0..DIRECTIONS)
+            .map(|k| hemisphere_direction(k, DIRECTIONS, up))
+            .collect();
+        assert!(dirs.iter().all(|d| d.dot(up) > 0.0 && d.is_normalized()));
+        // Even in solid angle: the mean height is ½, and they balance out
+        // sideways.
+        let mean = dirs.iter().sum::<Vec3>() / DIRECTIONS as f32;
+        assert!((mean.z - 0.5).abs() < 0.01, "{mean}");
+        assert!(mean.truncate().length() < 0.05, "{mean}");
+    }
+
+    #[test]
+    fn maps_fit_the_box_seen_from_each_direction() {
+        // A flat 10 × 10 × 0.2 deck (Z up): its size is ~7.07, so the box is
+        // grown by ~3.54 on every side, to 17.1 × 17.1 × 7.3. The sphere
+        // around that would need maps 24.6 wide. From the top direction (7°
+        // off vertical, so the box's height adds a little) ~18 is enough.
+        let (lo, hi) = (Vec3::new(-5.0, -5.0, 0.0), Vec3::new(5.0, 5.0, 0.2));
+        let views = sky_views(lo, hi, Vec3::Z, 4.0);
+        let top = &views[DIRECTIONS - 1];
+        assert!(top.dir.z > 0.99);
+        let width = top.texel * MAP_SIZE as f32;
+        assert!(width > 17.0 && width < 19.0, "{width}");
+        // Every corner of the grown box is inside every map, in depth too.
+        let m = Vec3::splat(0.5 * (hi - lo).length() * 0.5);
+        for view in &views {
+            for corner in 0..8 {
+                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
+                let (lo, hi) = (lo - m, hi + m);
+                let c = Vec3::new(
+                    pick(1, lo.x, hi.x),
+                    pick(2, lo.y, hi.y),
+                    pick(4, lo.z, hi.z),
+                );
+                let p = view.matrix().project_point3(c);
+                assert!(p.abs().max_element() <= 1.0 + 1e-4, "{p}");
+            }
+        }
+    }
+}

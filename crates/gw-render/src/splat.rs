@@ -13,6 +13,9 @@ use crate::selection::{
     SelectionBuffers, SelectionRequest, SurfaceKey,
 };
 
+pub(crate) mod sky;
+pub(crate) use sky::{SkyBatch, SkyView};
+
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
 
@@ -77,6 +80,8 @@ struct Uniforms {
     paint: [f32; 4],
     // Paint preview: target opacity, 1 = paint opacity, 1 = paint color, unused.
     paint_opacity: [f32; 4],
+    // Contact shadow strength; depth-map units per world unit (occluder pass).
+    sky: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -98,6 +103,10 @@ pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
     /// Draws the surface image for depth-limited selection.
     surface_pipeline: wgpu::RenderPipeline,
+    /// Draws splats into a sky direction's depth map (contact shadows).
+    occluder_pipeline: wgpu::RenderPipeline,
+    /// Lists and shades splats for the contact shadows.
+    sky: sky::SkyPipelines,
     bind_group_layout: wgpu::BindGroupLayout,
     /// Group 1: the meshes' view depth, which hides splats behind them.
     occluder_layout: wgpu::BindGroupLayout,
@@ -116,6 +125,10 @@ pub struct SplatRenderer {
 /// Buffers may hold more splats than are drawn (`capacity` ≥ `count`), so
 /// splats can be appended, and appends undone, without new buffers.
 pub struct GpuSplats {
+    /// Unique among all uploads, so results computed for another one (or
+    /// for these buffers before they were replaced) aren't mistaken for
+    /// this one's.
+    id: u64,
     count: u32,
     capacity: u32,
     /// The cloud's `sh_rest_count` when uploaded. If it changes, the SH data
@@ -140,6 +153,12 @@ pub struct GpuSplats {
     generation: u64,
     /// Per-layer settings, rewritten every frame.
     layers: wgpu::Buffer,
+    /// Contact shadows: per splat, four to a word, how much meshes darken
+    /// it (0–255). Written by the sky occlusion; drawn with `sky_strength`.
+    sky_shade: wgpu::Buffer,
+    pub(crate) sky_strength: f32,
+    /// The sky occlusion's working buffers, made on first use.
+    sky: Option<sky::SplatSky>,
 }
 
 #[derive(Debug)]
@@ -335,9 +354,9 @@ fn make_bind_group(
 
 impl SplatRenderer {
     /// Whether `device` can run the splat pipeline. WebGL2 has no storage
-    /// buffers or compute shaders; the vertex shader binds 7 storage buffers.
+    /// buffers or compute shaders; the vertex shader binds 8 storage buffers.
     pub fn is_supported(device: &wgpu::Device) -> bool {
-        device.limits().max_storage_buffers_per_shader_stage >= 7
+        device.limits().max_storage_buffers_per_shader_stage >= 8
     }
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
@@ -377,6 +396,7 @@ impl SplatRenderer {
                 storage(5),
                 storage(6),
                 storage(7),
+                storage(8),
             ],
         });
 
@@ -486,6 +506,39 @@ impl SplatRenderer {
             cache: None,
         });
 
+        // A sky direction's depth map of the splats: depth only, the depth
+        // test keeps the nearest opaque-enough fragment.
+        let occluder_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("splat sky occluder pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: sky::OCCLUDER_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_occluder"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat uniforms"),
             size: size_of::<Uniforms>() as u64,
@@ -513,6 +566,8 @@ impl SplatRenderer {
         Self {
             pipeline,
             surface_pipeline,
+            occluder_pipeline,
+            sky: sky::SkyPipelines::new(device),
             bind_group_layout,
             occluder_layout,
             no_occluder,
@@ -606,6 +661,18 @@ impl SplatRenderer {
                 encoder.copy_buffer_to_buffer(from, 0, to, 0, old * bytes_per_splat);
             }
         }
+        // Contact shadows keep showing until they're worked out again
+        // (one byte per splat, copied in whole words).
+        if old > 0 {
+            encoder.copy_buffer_to_buffer(
+                &splats.sky_shade,
+                0,
+                &grown.sky_shade,
+                0,
+                old.div_ceil(4) * 4,
+            );
+        }
+        grown.sky_strength = splats.sky_strength;
         // Submitted now, so the copies run before the writes of the added
         // splats, which go out with the next submission.
         queue.submit([encoder.finish()]);
@@ -647,6 +714,7 @@ impl SplatRenderer {
             capacity,
         );
         let pick = PickBuffers::new(device, &self.pick, &centers, &covs, &state, &layers);
+        let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
 
         let bind_group = make_bind_group(
             device,
@@ -661,6 +729,7 @@ impl SplatRenderer {
                 &state,
                 &selection.hits,
                 &layers,
+                &sky_shade,
             ],
         );
 
@@ -684,7 +753,12 @@ impl SplatRenderer {
             ],
         );
 
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         GpuSplats {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sky_shade,
+            sky_strength: 0.0,
+            sky: None,
             count: 0,
             capacity,
             sh_rest_count,
@@ -719,15 +793,7 @@ impl SplatRenderer {
         let eye = frame.view.inverse().w_axis;
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
-        let layers: Vec<LayerGpu> = frame
-            .layers
-            .iter()
-            .take(MAX_LAYERS)
-            .map(LayerGpu::from)
-            .collect();
-        if !layers.is_empty() {
-            queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
-        }
+        let layers = write_layers(queue, splats, frame);
         let uniforms = Uniforms {
             view: frame.view.to_cols_array_2d(),
             proj: frame.proj.to_cols_array_2d(),
@@ -765,6 +831,7 @@ impl SplatRenderer {
                     0.0,
                 ]
             }),
+            sky: [splats.sky_strength, 0.0, 0.0, 0.0],
             place,
             lattice,
         };
@@ -1050,6 +1117,20 @@ impl GpuSplats {
     pub fn pick_pending(&self) -> bool {
         self.pick.busy()
     }
+}
+
+/// Writes `frame`'s layer table for `splats`, and returns it.
+fn write_layers(queue: &wgpu::Queue, splats: &GpuSplats, frame: &FrameParams) -> Vec<LayerGpu> {
+    let layers: Vec<LayerGpu> = frame
+        .layers
+        .iter()
+        .take(MAX_LAYERS)
+        .map(LayerGpu::from)
+        .collect();
+    if !layers.is_empty() {
+        queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
+    }
+    layers
 }
 
 fn sigmoid(x: f32) -> f32 {

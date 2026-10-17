@@ -16,6 +16,7 @@ mod bake;
 mod cache;
 mod environment;
 mod mipmap;
+mod occlusion;
 
 use std::collections::HashMap;
 
@@ -30,6 +31,8 @@ use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
 use mipmap::MipGenerator;
+pub use occlusion::ContactShadows;
+use occlusion::SkyOcclusion;
 
 /// How HDR mesh colors are mapped to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +96,9 @@ pub struct Lighting {
     /// Exposure in stops (EV): each step doubles the brightness.
     pub exposure: f32,
     pub tone_mapping: ToneMapping,
+    /// Soft shadows from the sky between meshes and splats; see
+    /// [`SceneRenderer::update_contact_shadows`].
+    pub contact_shadows: Option<ContactShadows>,
 }
 
 impl Default for Lighting {
@@ -105,6 +111,7 @@ impl Default for Lighting {
             sun: None,
             exposure: 0.0,
             tone_mapping: ToneMapping::Neutral,
+            contact_shadows: None,
         }
     }
 }
@@ -216,6 +223,35 @@ struct DrawUniform {
     params: [f32; 4],
 }
 
+impl DrawUniform {
+    fn new(draw: &MeshDraw) -> Self {
+        let model3 = Mat3::from_mat4(draw.model);
+        Self {
+            model: draw.model.to_cols_array_2d(),
+            normal: mat3_padded(model3.inverse().transpose()),
+            color: mat3_padded(draw.color),
+            params: [draw.opacity, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// World bounds of the box `min`..`max` moved by `model`.
+fn world_bounds(min: Vec3, max: Vec3, model: Mat4) -> (Vec3, Vec3) {
+    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for corner in 0..8 {
+        let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
+        let c = Vec3::new(
+            pick(1, min.x, max.x),
+            pick(2, min.y, max.y),
+            pick(4, min.z, max.z),
+        );
+        let c = model.transform_point3(c);
+        lo = lo.min(c);
+        hi = hi.max(c);
+    }
+    (lo, hi)
+}
+
 fn mat3_padded(m: Mat3) -> [[f32; 4]; 3] {
     [m.x_axis, m.y_axis, m.z_axis].map(|c| c.extend(0.0).to_array())
 }
@@ -273,6 +309,8 @@ pub struct SceneRenderer {
     mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     background_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    /// `shadow.wgsl`'s group 0: the light matrix.
+    shadow_frame_layout: wgpu::BindGroupLayout,
     resolve_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
@@ -304,6 +342,7 @@ pub struct SceneRenderer {
     active: bool,
     /// The mesh-to-splat bake, made on first use.
     baker: Option<bake::Baker>,
+    sky: SkyOcclusion,
 }
 
 impl SceneRenderer {
@@ -370,6 +409,17 @@ impl SceneRenderer {
                     binding: 5,
                     visibility: SHADING,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                uniform(6, SHADING, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: SHADING,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -528,6 +578,7 @@ impl SceneRenderer {
             ..Default::default()
         });
         let env_sampler = environment::env_sampler(device);
+        let sky = SkyOcclusion::new(device);
 
         let draw_stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
             .max(size_of::<DrawUniform>() as u64);
@@ -544,6 +595,8 @@ impl SceneRenderer {
             &env_sampler,
             &shadow_view,
             &shadow_sampler,
+            &sky.uniform,
+            sky.shown_maps(),
         );
 
         Self {
@@ -552,6 +605,7 @@ impl SceneRenderer {
             mesh_pipelines: HashMap::new(),
             background_pipeline,
             shadow_pipeline,
+            shadow_frame_layout,
             resolve_pipeline,
             composite_pipeline,
             frame_layout,
@@ -578,6 +632,7 @@ impl SceneRenderer {
             pick_empty: false,
             active: false,
             baker: None,
+            sky,
         }
     }
 
@@ -612,6 +667,8 @@ impl SceneRenderer {
             &self.env_sampler,
             &self.shadow_view,
             &self.shadow_sampler,
+            &self.sky.uniform,
+            self.sky.shown_maps(),
         );
     }
 
@@ -961,24 +1018,11 @@ impl SceneRenderer {
                 continue;
             };
             let center = draw.model.transform_point3((p.min + p.max) * 0.5);
-            for corner in 0..8 {
-                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-                let c = Vec3::new(
-                    pick(1, p.min.x, p.max.x),
-                    pick(2, p.min.y, p.max.y),
-                    pick(4, p.min.z, p.max.z),
-                );
-                let c = draw.model.transform_point3(c);
-                lo = lo.min(c);
-                hi = hi.max(c);
-            }
+            let (draw_lo, draw_hi) = world_bounds(p.min, p.max, draw.model);
+            lo = lo.min(draw_lo);
+            hi = hi.max(draw_hi);
             let model3 = Mat3::from_mat4(draw.model);
-            let uniform = DrawUniform {
-                model: draw.model.to_cols_array_2d(),
-                normal: mat3_padded(model3.inverse().transpose()),
-                color: mat3_padded(draw.color),
-                params: [draw.opacity, 0.0, 0.0, 0.0],
-            };
+            let uniform = DrawUniform::new(draw);
             let offset = uniforms.len() as u32;
             uniforms.extend_from_slice(bytemuck::bytes_of(&uniform));
             uniforms.resize(offset as usize + self.draw_stride as usize, 0);
@@ -1225,6 +1269,8 @@ fn frame_bind_group(
     env_sampler: &wgpu::Sampler,
     shadow_view: &wgpu::TextureView,
     shadow_sampler: &wgpu::Sampler,
+    sky_uniform: &wgpu::Buffer,
+    sky_maps: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene frame"),
@@ -1253,6 +1299,14 @@ fn frame_bind_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: wgpu::BindingResource::Sampler(shadow_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: sky_uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(sky_maps),
             },
         ],
     })
@@ -1382,6 +1436,23 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
+        // Contact shadows take a few frames to work out.
+        loop {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let splats = splat_renderer.as_ref().zip(gpu_splats.as_mut());
+            let busy = scene.update_contact_shadows(
+                &device,
+                &queue,
+                &mut encoder,
+                &frame,
+                splats,
+                &splat_frame,
+            );
+            queue.submit([encoder.finish()]);
+            if !busy {
+                break;
+            }
+        }
         let mut encoder = device.create_command_encoder(&Default::default());
         scene.prepare(&device, &queue, &mut encoder, &frame, occluder_layout);
         if let (Some(r), Some(gpu)) = (&splat_renderer, &mut gpu_splats) {
@@ -1508,6 +1579,253 @@ mod tests {
         assert!(
             (unshadowed - lit).abs() < lit * 0.15,
             "{unshadowed} vs {lit}"
+        );
+    }
+
+    /// A rectangle in the plane y = `y`, facing up, spanning `x0..x1` × `z0..z1`.
+    fn floor(x0: f32, x1: f32, z0: f32, z1: f32, y: f32) -> MeshScene {
+        let material = Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let p = Primitive::new(
+            vec![[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]],
+            None,
+            vec![0, 1, 2, 0, 2, 3],
+            Arc::new(material),
+        );
+        MeshScene::single(Mesh::new("floor", vec![p]))
+    }
+
+    /// Flat gray splats `spacing` apart filling a rectangle: `plane` picks the
+    /// axis they're thin along (1 = y: a floor, 2 = z: a wall facing the
+    /// camera) at `at` on it; the other two axes span `a` and `b`.
+    fn splat_sheet(
+        cloud: &mut SplatCloud,
+        plane: usize,
+        at: f32,
+        a: [f32; 2],
+        b: [f32; 2],
+        spacing: f32,
+    ) {
+        let steps = |r: [f32; 2]| ((r[1] - r[0]) / spacing).round() as usize + 1;
+        let (others, size) = match plane {
+            1 => ([0, 2], [spacing, 0.01, spacing]),
+            _ => ([0, 1], [spacing, spacing, 0.01]),
+        };
+        for i in 0..steps(a) {
+            for j in 0..steps(b) {
+                let mut p = [0.0; 3];
+                p[plane] = at;
+                p[others[0]] = a[0] + i as f32 * spacing;
+                p[others[1]] = b[0] + j as f32 * spacing;
+                cloud.positions.push(p);
+                cloud.scales.push(size.map(f32::ln));
+                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+                cloud.opacities.push(5.0);
+                // 0.5 + C0 × dc = 0.6.
+                cloud.sh_dc.push([0.1 / 0.282_094_8; 3]);
+            }
+        }
+    }
+
+    fn contact_lighting(on: bool) -> Lighting {
+        Lighting {
+            contact_shadows: on.then(ContactShadows::default),
+            ..Default::default()
+        }
+    }
+
+    // In the contact shadow tests the camera looks down -Z with 1.2 rad FOV
+    // and the ground is at y = -2: (x, -2, -7) is at pixel (32 + 4.7x, 45).
+
+    #[test]
+    fn contact_shadows_darken_splats_next_to_meshes() {
+        // A mesh wall stands on splat ground; the ground just in front of it
+        // loses part of its sky, the ground off to the side doesn't.
+        let white = Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-1.0, 1.0, -2.0, 0.0, -8.0, white);
+        let mut ground = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut ground, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        let Some(on) = render(&[&wall], Some(&ground), contact_lighting(true), 1.2) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(&[&wall], Some(&ground), contact_lighting(false), 1.2).unwrap();
+        // About 15 % less light there: ~7 % in sRGB-encoded values.
+        let (near, near_off) = (luma(pixel(&on, 32, 45)), luma(pixel(&off, 32, 45)));
+        assert!(
+            near < near_off * 0.96,
+            "near the wall {near}, without {near_off}"
+        );
+        let (aside, aside_off) = (luma(pixel(&on, 12, 45)), luma(pixel(&off, 12, 45)));
+        assert!(
+            (aside - aside_off).abs() < 2.0,
+            "aside {aside}, without {aside_off}"
+        );
+    }
+
+    #[test]
+    fn contact_shadows_darken_meshes_next_to_splats() {
+        // A splat wall stands on a mesh floor: the floor in front of it is
+        // darker than off to the side, which isn't changed.
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let mut wall = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut wall, 2, -8.0, [-1.0, 1.0], [-2.0, 0.0], 0.05);
+        let Some(on) = render(&[&floor], Some(&wall), contact_lighting(true), 1.2) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(&[&floor], Some(&wall), contact_lighting(false), 1.2).unwrap();
+        let (near, aside) = (luma(pixel(&on, 32, 45)), luma(pixel(&on, 12, 45)));
+        assert!(near < aside * 0.93, "near the wall {near}, aside {aside}");
+        let aside_off = luma(pixel(&off, 12, 45));
+        assert!(
+            (aside - aside_off).abs() < aside * 0.05,
+            "{aside} vs {aside_off}"
+        );
+    }
+
+    #[test]
+    fn contact_shadows_leave_occlusion_by_splats_alone() {
+        // Splat ground with a splat wall on it: the capture has their
+        // occlusion already, so contact shadows don't add any. A mesh floor
+        // under the ground (hidden by it, blocking nothing above) makes them run.
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.5);
+        let mut splats = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut splats, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        splat_sheet(&mut splats, 2, -8.0, [-1.0, 1.0], [-2.0, 0.0], 0.05);
+        let Some(on) = render(&[&floor], Some(&splats), contact_lighting(true), 1.2) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(&[&floor], Some(&splats), contact_lighting(false), 1.2).unwrap();
+        for x in [12, 32] {
+            let (a, b) = (luma(pixel(&on, x, 45)), luma(pixel(&off, x, 45)));
+            assert!((a - b).abs() < 2.0, "at {x}: {a} vs {b}");
+        }
+    }
+
+    /// Times contact shadow frames on a big scene: a porch-sized box on a
+    /// 1 km square of ground splats (`GAUSSWERK_TEST_SPLATS_N`, default 4M).
+    /// `cargo test --release -p gw-render -- --ignored --nocapture contact_shadow_timing`
+    #[test]
+    #[ignore]
+    fn contact_shadow_timing() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let n: usize = std::env::var("GAUSSWERK_TEST_SPLATS_N")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(4_000_000);
+        let side = (n as f32).sqrt() as usize;
+        let spacing = 1000.0 / side as f32;
+        let mut cloud = SplatCloud::with_capacity(side * side, 0);
+        splat_sheet(
+            &mut cloud,
+            1,
+            0.0,
+            [-500.0, -500.0 + spacing * (side - 1) as f32],
+            [-500.0, -500.0 + spacing * (side - 1) as f32],
+            spacing,
+        );
+        let porch = floor(-3.0, 3.0, -2.0, 2.0, 3.0);
+        let renderer = SplatRenderer::new(&device, FORMAT);
+        let mut gpu = renderer.upload(&device, &queue, &cloud).unwrap();
+        let count = cloud.len();
+        gpu.write_state(
+            &queue,
+            &vec![SplatState::default(); count],
+            &vec![0; count],
+            &[0..count],
+        );
+        let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        scene.sync_meshes(&device, &queue, [&porch].into_iter());
+        let mut draws = Vec::new();
+        collect_draws(&porch, &LayerParams::default(), &mut draws);
+        let frame = SceneFrame {
+            view: Mat4::IDENTITY,
+            proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
+            viewport_px: [SIZE as f32; 2],
+            draws,
+            lighting: contact_lighting(true),
+            pick: None,
+        };
+        let splat_frame = FrameParams {
+            view: frame.view,
+            proj: frame.proj,
+            viewport_px: frame.viewport_px,
+            max_sh_degree: 0,
+            mip_filter: false,
+            selection: None,
+            selection_preview: None,
+            tint_locked: false,
+            layers: vec![LayerParams::default()],
+            selection_transform: None,
+            selection_lattice: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            mesh_occlusion: true,
+        };
+        // Taking `scene` and `gpu` as arguments (not capturing them) leaves them
+        // free to use between runs.
+        let run = |scene: &mut SceneRenderer, gpu: &mut crate::GpuSplats| {
+            let mut times = Vec::new();
+            loop {
+                let start = std::time::Instant::now();
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let busy = scene.update_contact_shadows(
+                    &device,
+                    &queue,
+                    &mut encoder,
+                    &frame,
+                    Some((&renderer, &mut *gpu)),
+                    &splat_frame,
+                );
+                queue.submit([encoder.finish()]);
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                times.push(start.elapsed().as_secs_f64() * 1e3);
+                if !busy {
+                    break times;
+                }
+            }
+        };
+        // The first run also compiles and allocates.
+        run(&mut scene, &mut gpu);
+        // What a frame costs anyway (high if other programs use the GPU).
+        let mut empty: Vec<f64> = (0..9)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let encoder = device.create_command_encoder(&Default::default());
+                queue.submit([encoder.finish()]);
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        empty.sort_by(f64::total_cmp);
+        eprintln!("an empty submission: median {:.1} ms", empty[4]);
+        // An edit (rewriting the state, as a selection does) starts over.
+        gpu.write_state(
+            &queue,
+            &vec![SplatState::default(); count],
+            &vec![0; count],
+            &[0..count],
+        );
+        let times = run(&mut scene, &mut gpu);
+        let total: f64 = times.iter().sum();
+        eprintln!(
+            "{count} splats: {} frames, first {:.1} ms, then {:.1}–{:.1} ms, {total:.0} ms in all",
+            times.len(),
+            times[0],
+            times[1..].iter().copied().fold(f64::INFINITY, f64::min),
+            times[1..].iter().copied().fold(0.0, f64::max),
         );
     }
 

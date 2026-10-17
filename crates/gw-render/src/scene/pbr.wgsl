@@ -65,6 +65,44 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, p.z);
 }
 
+// Fraction of the sky's light reaching `world` past the meshes and splats
+// around it (contact shadows), for a surface facing `n`: 1 where nothing is in
+// the way. Light from below the horizon counts as unblocked.
+fn sky_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let count = u32(sky.params.x);
+    if count == 0u || sky.params.y == 0.0 {
+        return 1.0;
+    }
+    var open = 0.0;
+    var total = 0.0;
+    for (var k = 0u; k < count; k++) {
+        let d = sky.dirs[k].xyz;
+        let texel = sky.dirs[k].w;
+        let w = dot(n, d);
+        if w <= 0.0 {
+            continue;
+        }
+        // Offsetting along the normal and towards the sky keeps surfaces
+        // from shadowing themselves.
+        let p = sky.matrices[k] * vec4<f32>(world + (n + d) * texel * 1.5, 1.0);
+        let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        var v = 1.0;
+        if all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0)) && p.z >= 0.0 && p.z <= 1.0 {
+            v = textureSampleCompareLevel(sky_maps, shadow_sampler, uv, k, p.z);
+        }
+        open += w * v;
+        total += w;
+    }
+    if total <= 0.0 {
+        return 1.0;
+    }
+    // Of the cosine-weighted light a surface gets, (1 + n·up) / 2 comes
+    // from above the horizon.
+    let above = 0.5 * (1.0 + dot(n, sky.up.xyz));
+    let visible = above * open / total + 1.0 - above;
+    return mix(1.0, visible, sky.params.y);
+}
+
 // Radiance leaving surface point `s` towards unit direction `v` (from the
 // surface to the eye).
 fn light(s: Surface, v: vec3<f32>) -> vec3<f32> {

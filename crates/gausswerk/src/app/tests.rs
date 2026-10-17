@@ -1983,6 +1983,86 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert_eq!(nodes(&harness), Some(1));
 }
 
+/// Mean luma of the 9 × 9 points around `pos`.
+fn luma_around(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2) -> f32 {
+    let image = harness.render().expect("render");
+    let p = pos * harness.ctx.pixels_per_point();
+    let mut sum = 0.0;
+    for dy in -4..=4 {
+        for dx in -4..=4 {
+            let [r, g, b, _] = image
+                .get_pixel((p.x as i32 + dx) as u32, (p.y as i32 + dy) as u32)
+                .0;
+            sum += 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+        }
+    }
+    sum / 81.0
+}
+
+#[test]
+fn contact_shadows_darken_splats_around_meshes() {
+    // A dense gray splat wall seen face-on, and a mesh square floating just
+    // in front of it: it blocks some of the sky of the wall right under it
+    // (the scene is −Y up).
+    let n = 200;
+    let mut wall = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let s = |k: usize| k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            wall.positions.push([s(i), s(j), 0.0]);
+            wall.scales
+                .push([0.008f32.ln(), 0.008f32.ln(), 0.002f32.ln()]);
+            wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            wall.opacities.push(5.0);
+            wall.sh_dc.push([0.0; 3]);
+        }
+    }
+    let Some(mut harness) = harness_with(wall) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z.signum() * 0.08;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-0.3, 0.3, -0.3, 0.3, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let below = screen_pos(&harness, glam::Vec3::new(0.0, 0.33, 0.0));
+    let far = screen_pos(&harness, glam::Vec3::new(0.7, 0.6, 0.0));
+    let (below_off, far_off) = (
+        luma_around(&mut harness, below),
+        luma_around(&mut harness, far),
+    );
+
+    // The directions are worked through over a few frames.
+    harness.state_mut().lighting.contact_shadows = true;
+    for _ in 0..20 {
+        harness.step();
+    }
+    shot(&mut harness, "contact_shadows");
+    let (below_on, far_on) = (
+        luma_around(&mut harness, below),
+        luma_around(&mut harness, far),
+    );
+    assert!(
+        below_on < below_off * 0.95,
+        "below {below_on} vs {below_off}"
+    );
+    assert!((far_on - far_off).abs() < 1.0, "far {far_on} vs {far_off}");
+
+    // Strength 0 turns them off at once.
+    harness.state_mut().lighting.contact_strength = 0.0;
+    harness.step();
+    let below_none = luma_around(&mut harness, below);
+    assert!(
+        (below_none - below_off).abs() < 1.0,
+        "{below_none} vs {below_off}"
+    );
+}
+
 #[test]
 fn opening_a_mesh_file_replaces_the_scene() {
     let Some(mut harness) = harness() else {

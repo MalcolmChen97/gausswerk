@@ -145,6 +145,27 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
   Lights meshes only. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
+- Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
+  in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
+  meshes and splats, for overcast captures. 64 directions over the upper hemisphere (scene up =
+  `env_rotation`ᵀ·Y), 4 per frame (`update_contact_shadows`, before `prepare`; the viewport
+  callback asks for repaints while busy). Per direction: orthographic depth maps (512², the opaque
+  meshes' box grown by ½ its size per side, fitted per direction (`sky_views`; texel per
+  direction in `dirs.w` / `texels`), depth range = reach) of the meshes alone (shadow pipeline) and
+  the splats alone (`fs_occluder`: alpha ≥ `SURFACE_ALPHA`, center depth). Only splats a map
+  sees take part: at a run's start `sky.wgsl`'s `cull` lists them (world box of all maps, then
+  each map with a 3σ margin; atomic append), `args` writes indirect draw/dispatch arguments, and
+  the occluder passes bind the list in place of the depth order. Splats (compute, `main`,
+  per listed splat): Σ w·past_splats·past_meshes / Σ w·past_splats, w = Lambert on the
+  thinnest axis blended by flatness, so occlusion by splats (already in the capture) cancels and
+  only meshes add any; u16+u16 sums per listed splat, a darkening byte per splat (`sky_shade`,
+  binding 8; cleared, then atomically ORed after the last batch) applied in linear light.
+  Splat layers never widen the maps: only mesh bounds do. `contact_shadow_timing` (ignored)
+  times a run on a big synthetic scene against an empty submission. Meshes: the merged maps (min, Depth16 array, `sky_merge.wgsl`) are
+  sampled 64× per fragment (`sky_visibility` in `pbr.wgsl`; below-horizon light counts as open)
+  and scale the environment light. Results are double-buffered and swap in when complete; any
+  change (`GpuSplats` id/generation, layers, previews, caster draws, up, reach) restarts.
+  ~70 MB GPU while on. Global, not per layer yet.
 - Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in
   `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest, JobHandle)`;
   a background job (`app/jobs.rs::BakeTask`) places samples on a worker thread, then runs
@@ -401,7 +422,14 @@ Testing:
 
 glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-**Next:** Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
+**Next:** Contact shadows / photoreal mesh-in-capture (agreed order): per-layer settings (mesh
+"Casts contact shadows", which also keeps it out of the map bounds; splat "Captured" vs "Added":
+added layers cast onto captured ones), together with a Layers panel rework (drag-and-drop
+reordering, renaming; today layers must be added in merge order); then mesh lighting from an
+environment rendered from the splats at the meshes; then matching the colour pipeline (splats
+skip exposure/tone mapping). Later: map clusters for far-apart meshes, a high-quality stills
+mode, fewer restarts on selection-only changes.
+Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles
 (cluster removal is ~25 % of a tile); smoother voxel-staircase walls.

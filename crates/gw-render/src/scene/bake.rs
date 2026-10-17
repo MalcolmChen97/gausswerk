@@ -363,6 +363,8 @@ impl SceneRenderer {
             &self.env_sampler,
             &baker.shadow_view,
             &self.shadow_sampler,
+            &self.sky.off_uniform,
+            self.sky.shown_maps(),
         );
 
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)

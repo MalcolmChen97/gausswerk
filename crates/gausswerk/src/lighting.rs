@@ -1,12 +1,13 @@
 //! Lighting and background settings (environment map, sun, exposure) and
-//! their panel. They light meshes only: splats carry their own baked light.
+//! their panel. They light meshes only: splats carry their own baked light,
+//! though contact shadows darken them where meshes block the sky.
 
 use std::sync::Arc;
 
 use eframe::egui;
 use glam::{Mat3, Vec3};
 use gw_core::environment::HdrImage;
-use gw_render::{Background, Lighting, Sun, ToneMapping, UpAxis};
+use gw_render::{Background, ContactShadows, Lighting, Sun, ToneMapping, UpAxis};
 
 /// User-facing lighting settings, saved between sessions (except the
 /// environment map itself).
@@ -33,6 +34,11 @@ pub struct LightingSettings {
     pub exposure: f32,
     /// Index into [`ToneMapping::ALL`].
     pub tone_mapping: usize,
+    /// Soft shadows from the sky between meshes and splats.
+    pub contact_shadows: bool,
+    /// See [`ContactShadows`].
+    pub contact_strength: f32,
+    pub contact_reach: f32,
 }
 
 impl Default for LightingSettings {
@@ -50,6 +56,9 @@ impl Default for LightingSettings {
             shadows: true,
             exposure: 0.0,
             tone_mapping: 0,
+            contact_shadows: false,
+            contact_strength: ContactShadows::default().strength,
+            contact_reach: ContactShadows::default().reach,
         }
     }
 }
@@ -100,6 +109,10 @@ impl LightingSettings {
                 .get(self.tone_mapping)
                 .copied()
                 .unwrap_or_default(),
+            contact_shadows: self.contact_shadows.then_some(ContactShadows {
+                strength: self.contact_strength,
+                reach: self.contact_reach,
+            }),
         }
     }
 
@@ -153,9 +166,11 @@ pub fn lighting_ui(
 ) -> LightingActions {
     let mut actions = LightingActions::default();
     ui.label(
-        egui::RichText::new("Lights meshes; splats keep their own baked lighting.")
-            .small()
-            .weak(),
+        egui::RichText::new(
+            "Lights meshes; splats keep their own baked lighting (but get contact shadows).",
+        )
+        .small()
+        .weak(),
     );
     ui.separator();
     ui.label(egui::RichText::new("Environment").strong());
@@ -226,6 +241,31 @@ pub fn lighting_ui(
         });
         ui.checkbox(&mut settings.shadows, "Hard shadows")
             .on_hover_text("Meshes cast shadows in the sunlight.");
+    });
+
+    ui.separator();
+    ui.checkbox(
+        &mut settings.contact_shadows,
+        egui::RichText::new("Contact shadows").strong(),
+    )
+    .on_hover_text(
+        "Soft shadows from the sky between meshes and splats, so meshes sit in a \
+         captured scene: meshes darken the splats under and around them, and \
+         splats and meshes darken meshes. Splats don't darken each other: the \
+         capture already has that. Best with splats captured under an overcast sky.",
+    );
+    ui.add_enabled_ui(settings.contact_shadows, |ui| {
+        egui::Grid::new("contact shadows")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("Strength");
+                ui.add(egui::Slider::new(&mut settings.contact_strength, 0.0..=1.0));
+                ui.end_row();
+                ui.label("Reach")
+                    .on_hover_text("How far away things still block the sky, in mesh sizes");
+                ui.add(egui::Slider::new(&mut settings.contact_reach, 0.5..=20.0).suffix("×"));
+                ui.end_row();
+            });
     });
 
     ui.separator();

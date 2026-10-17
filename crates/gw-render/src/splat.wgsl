@@ -29,6 +29,9 @@ struct Uniforms {
     paint: vec4<f32>,
     // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
     paint_opacity: vec4<f32>,
+    // x: strength of the contact shadows in `sky_shade` (0 = off).
+    // y: in the sky occluder pass, depth-map units per world unit.
+    sky: vec4<f32>,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
@@ -49,6 +52,8 @@ struct Uniforms {
 // Bitset of splats hit by the selection in progress.
 @group(0) @binding(6) var<storage, read> hits: array<u32>;
 @group(0) @binding(7) var<storage, read> layers: array<LayerGpu>;
+// Per splat, four to a word: how much meshes darken it (contact shadows, 0–255).
+@group(0) @binding(8) var<storage, read> sky_shade: array<u32>;
 // View depth of the meshes drawn under the splats, per viewport pixel.
 @group(1) @binding(0) var mesh_depth: texture_2d<f32>;
 
@@ -203,6 +208,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var out: VsOut;
     out.position = CULLED;
 
+    // In the sky occluder pass, `order` lists the splats its maps see.
     let idx = order[ii];
     let word = state[idx];
     let flags = state_flags(word);
@@ -241,6 +247,12 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    if u.sky.x > 0.0 {
+        let dark = f32((sky_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
+        // Occlusion takes light away, so it scales linear color; 3DGS colors
+        // are sRGB-encoded.
+        rgb *= pow(1.0 - u.sky.x * dark, 1.0 / 2.2);
+    }
     let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (out.depth < u.range.x || out.depth > u.range.y) {
@@ -303,4 +315,16 @@ fn fs_surface(in: VsOut) -> SurfaceOut {
     out.depth = in.depth;
     out.order = 0.5 + atan(in.depth) / 3.14159265;
     return out;
+}
+
+// The sky occluder pass (contact shadows): like the surface pass, but seen
+// from a sky direction, keeping the depth along it (0–1 over the map's range).
+@fragment
+fn fs_occluder(in: VsOut) -> @builtin(frag_depth) f32 {
+    let r2 = dot(in.local, in.local);
+    let z = in.depth * u.sky.y;
+    if r2 > 4.0 || exp(-r2) * in.color.a < SURFACE_ALPHA || z < 0.0 || z > 1.0 {
+        discard;
+    }
+    return z;
 }

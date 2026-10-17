@@ -115,7 +115,7 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     s.base_color = base.rgb;
     s.metallic = mr.x;
     s.roughness = mr.y;
-    s.occlusion = material_occlusion(occlusion_tex_value);
+    s.occlusion = material_occlusion(occlusion_tex_value) * sky_visibility(in.world, geometric_n);
     s.emissive = draw.color * material.emissive.rgb * emissive_value;
     s.unlit = material.emissive.w != 0.0;
 
