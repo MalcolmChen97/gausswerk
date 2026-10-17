@@ -358,6 +358,7 @@ impl SplatRenderer {
                 paint: [0.0; 4],
                 paint_opacity: [0.0; 4],
                 sky: [0.0, 1.0 / view.far, group, view.seed as f32],
+                prepass: [0; 4],
                 place,
                 lattice,
             };
@@ -410,6 +411,8 @@ impl SplatRenderer {
             // Splats no longer listed get no shadow; the listed ones are
             // ORed in below.
             encoder.clear_buffer(&splats.sky_shade, 0, None);
+            // The splats look different now.
+            splats.projected_for = None;
         }
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat contact shadows"),

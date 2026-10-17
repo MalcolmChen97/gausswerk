@@ -1,6 +1,15 @@
-// Gaussian splat rasterizer: one instanced quad per splat, drawn back to front
-// in the order given by `order`, blended with premultiplied alpha.
-// `project.wgsl` is prepended to this file.
+// Gaussian splat rasterizer: one triangle per splat, drawn back to front,
+// blended with premultiplied alpha. `project.wgsl` is prepended to this file.
+//
+// Each frame (unless nothing changed) the splats are shaded once each and
+// the visible ones listed, in three dispatches over all splats:
+// `cs_project` shades (placement, projection, color) into `projected_out`
+// and counts each workgroup's visible splats; `cs_offsets` turns the counts
+// into where each workgroup's list starts; `cs_compact` lists the visible
+// splats' depth keys and indices for the radix sort. The list is in index
+// order, so splats at the same depth always blend in the same order. Then
+// `vs_projected` only expands each sorted splat into its triangle. The
+// surface and sky occluder passes shade in the vertex shader (`vs_main`).
 
 struct Uniforms {
     view: mat4x4<f32>,
@@ -35,6 +44,9 @@ struct Uniforms {
     //    casting layers it draws (1 = captured, 2 = added); w: the sky
     //    direction's number (seeds its random choices).
     sky: vec4<f32>,
+    // x: splat count; y: workgroups per row of a dispatch over them; z: where
+    // `projected_out`'s records start; w: workgroups in that dispatch.
+    prepass: vec4<u32>,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
@@ -45,7 +57,8 @@ struct Uniforms {
 @group(0) @binding(1) var<storage, read> centers: array<vec4<f32>>;
 // Upper triangle of the 3D covariance per splat: xx, xy, xz, yy, yz, zz.
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
-// Splat indices sorted back to front.
+// `vs_projected`: the drawn splats' indices, sorted back to front. The sky
+// occluder pass: the splats its maps see.
 @group(0) @binding(3) var<storage, read> order: array<u32>;
 // Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
 // word. Coefficient 0 holds the base color 0.5 + C0 * dc.
@@ -54,9 +67,35 @@ struct Uniforms {
 @group(0) @binding(5) var<storage, read> state: array<u32>;
 // Bitset of splats hit by the selection in progress.
 @group(0) @binding(6) var<storage, read> hits: array<u32>;
-@group(0) @binding(7) var<storage, read> layers: array<LayerGpu>;
+// A uniform rather than storage like elsewhere: `cs_project` already binds
+// as many storage buffers as WebGPU guarantees (8). Must match MAX_LAYERS
+// in splat.rs.
+const MAX_LAYERS: u32 = 256u;
+@group(0) @binding(7) var<uniform> layers: array<LayerGpu, MAX_LAYERS>;
 // Per splat, four to a word: how much meshes darken it (contact shadows, 0–255).
 @group(0) @binding(8) var<storage, read> sky_shade: array<u32>;
+
+// What `cs_project` writes per splat: words 0..capacity hold the view depth
+// (NOT_DRAWN for splats that aren't drawn), then from word `u.prepass.z` six
+// words per splat: the center in NDC (2 × f32), the half axes in pixels
+// (`Shaded::major/minor`, f16 pairs) and the color (rg, ba as f16 pairs).
+// Depths come first so that `cs_compact` reads only them.
+@group(0) @binding(9) var<storage, read_write> projected_out: array<u32>;
+// Per workgroup of `cs_project`: how many splats it draws; then
+// (`cs_offsets`) where its entries of the list start.
+@group(0) @binding(10) var<storage, read_write> group_counts: array<u32>;
+// `projected_out`, read by `cs_compact` and `vs_projected`.
+@group(0) @binding(11) var<storage, read> projected: array<u32>;
+// The list for the sort: depth keys and splat indices, and how many.
+@group(0) @binding(12) var<storage, read_write> keys_out: array<u32>;
+@group(0) @binding(13) var<storage, read_write> values_out: array<u32>;
+@group(0) @binding(14) var<storage, read_write> sort_len: array<u32>;
+// The main draw's indirect arguments.
+@group(0) @binding(15) var<storage, read_write> draw_args: array<u32>;
+
+const NOT_DRAWN: u32 = 0xffffffffu;
+const RECORD_WORDS: u32 = 6u;
+
 // View depth of the meshes drawn under the splats, per viewport pixel.
 @group(1) @binding(0) var mesh_depth: texture_2d<f32>;
 
@@ -208,18 +247,30 @@ fn eval_sh(idx: u32, dir: vec3<f32>) -> vec3<f32> {
     return color;
 }
 
-@vertex
-fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
-    var out: VsOut;
-    out.position = CULLED;
+// A splat as drawn, before it's expanded into a triangle or quad.
+struct Shaded {
+    // False if it isn't drawn (hidden, culled, or not in this sky pass).
+    visible: bool,
+    // Center in normalized device coordinates.
+    ndc: vec2<f32>,
+    // Half axes of the ellipse |local| = 1 in pixels.
+    major: vec2<f32>,
+    minor: vec2<f32>,
+    // View depth of the center.
+    depth: f32,
+    // As output: rgb (linear for an sRGB target) and alpha.
+    color: vec4<f32>,
+};
 
-    // In the sky occluder pass, `order` lists the splats its maps see.
-    let idx = order[ii];
+fn shade(idx: u32) -> Shaded {
+    var s: Shaded;
+    s.visible = false;
+
     let word = state[idx];
     let flags = state_flags(word);
-    let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+    let layer = layers[min(state_layer(word), MAX_LAYERS - 1u)];
     if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
-        return out;
+        return s;
     }
     if u.sky.y > 0.0 {
         // A sky occluder pass draws the casting layers of one kind: captured
@@ -227,7 +278,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         let contact = layer_contact(layer);
         let captured = (contact & CONTACT_CAPTURED) != 0u;
         if (contact & CONTACT_CASTS) == 0u || captured != (u.sky.z == 1.0) {
-            return out;
+            return s;
         }
     }
 
@@ -241,22 +292,14 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let placed = place_splat(u.place, layer, (flags & SELECTED) != 0u, center.xyz, cov3d);
     let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
     if !f.visible {
-        return out;
+        return s;
     }
 
     let axes = ellipse_axes(f.cov);
-    let major = min(sqrt(2.0 * axes.lambda1), 1024.0) * axes.major_dir;
-    let minor = min(sqrt(2.0 * axes.lambda2), 1024.0) * vec2<f32>(axes.major_dir.y, -axes.major_dir.x);
-
-    // Triangle strip corners. |local| = 2 is where the Gaussian drops to exp(-4).
-    let corner = vec2<f32>(f32(vi & 1u), f32(vi >> 1u)) * 4.0 - 2.0;
-    let offset_px = corner.x * major + corner.y * minor;
-
-    out.position = vec4<f32>(f.ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
-    out.local = corner;
-    out.screen = vec2<f32>(out.position.x * 0.5 + 0.5, 0.5 - out.position.y * 0.5);
-    out.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
-    out.id = idx;
+    s.major = min(sqrt(2.0 * axes.lambda1), 1024.0) * axes.major_dir;
+    s.minor = min(sqrt(2.0 * axes.lambda2), 1024.0) * vec2<f32>(axes.major_dir.y, -axes.major_dir.x);
+    s.ndc = f.ndc;
+    s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
@@ -275,11 +318,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     }
     let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);
-    if u.range.z != 0.0 && (out.depth < u.range.x || out.depth > u.range.y) {
+    if u.range.z != 0.0 && (s.depth < u.range.x || s.depth > u.range.y) {
         // Outside the Range selection: flat gray, cool in front of it and
         // warm beyond it. Before the selection tint, which stays visible.
         let gray = 0.25 + 0.5 * dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        rgb = gray * select(FAR_GRAY, NEAR_GRAY, out.depth < u.range.x);
+        rgb = gray * select(FAR_GRAY, NEAR_GRAY, s.depth < u.range.x);
     }
     if shows_selected(idx, flags) {
         rgb = mix(rgb, SELECTION_TINT, 0.6);
@@ -292,8 +335,198 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    out.color = vec4<f32>(rgb, painted_alpha(f.alpha * layer.params.x, paint_w));
+    s.color = vec4<f32>(rgb, painted_alpha(f.alpha * layer.params.x, paint_w));
+    s.visible = true;
+    return s;
+}
+
+// The vertex at `corner` (in units where the Gaussian is exp(-dot(local,
+// local)); it drops to exp(-4) at |local| = 2) of a shaded splat's shape.
+fn splat_vertex(corner: vec2<f32>, ndc: vec2<f32>, major: vec2<f32>, minor: vec2<f32>, depth: f32, color: vec4<f32>, id: u32) -> VsOut {
+    var out: VsOut;
+    let offset_px = corner.x * major + corner.y * minor;
+    out.position = vec4<f32>(ndc + offset_px * 2.0 / u.viewport, 0.5, 1.0);
+    out.local = corner;
+    out.screen = vec2<f32>(out.position.x * 0.5 + 0.5, 0.5 - out.position.y * 0.5);
+    out.depth = depth;
+    out.color = color;
+    out.id = id;
     return out;
+}
+
+// The surface and sky occluder passes: shades in the vertex shader.
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
+    // The sky occluder pass draws the splats its maps see, listed in
+    // `order`; the surface pass draws them all, in any order (it's depth
+    // tested).
+    var idx = ii;
+    if u.sky.y > 0.0 {
+        idx = order[ii];
+    }
+    let s = shade(idx);
+    if !s.visible {
+        var out: VsOut;
+        out.position = CULLED;
+        return out;
+    }
+    // A quad around |local| <= 2, as a triangle strip.
+    let corner = vec2<f32>(f32(vi & 1u), f32(vi >> 1u)) * 4.0 - 2.0;
+    return splat_vertex(corner, s.ndc, s.major, s.minor, s.depth, s.color, idx);
+}
+
+// Orders view depths so that ascending keys are back to front: maps the
+// float to a u32 with the same ordering (flip all bits of negatives, only
+// the sign bit of positives), then inverts it.
+fn depth_key(depth: f32) -> u32 {
+    let bits = bitcast<u32>(depth);
+    let mask = select(0x80000000u, 0xffffffffu, (bits >> 31u) == 1u);
+    return ~(bits ^ mask);
+}
+
+var<workgroup> group_count: atomic<u32>;
+
+// The workgroup number of a dispatch over all splats (`u.prepass.y` per row).
+fn group_index(wg: vec3<u32>) -> u32 {
+    return wg.y * u.prepass.y + wg.x;
+}
+
+// Shades every splat into `projected_out`, and counts each workgroup's.
+@compute @workgroup_size(256)
+fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
+    if lid == 0u {
+        atomicStore(&group_count, 0u);
+    }
+    workgroupBarrier();
+    let i = group_index(wg) * 256u + lid;
+    if i < u.prepass.x {
+        let s = shade(i);
+        if s.visible {
+            let base = u.prepass.z + i * RECORD_WORDS;
+            projected_out[base] = bitcast<u32>(s.ndc.x);
+            projected_out[base + 1u] = bitcast<u32>(s.ndc.y);
+            projected_out[base + 2u] = pack2x16float(s.major);
+            projected_out[base + 3u] = pack2x16float(s.minor);
+            projected_out[base + 4u] = pack2x16float(s.color.rg);
+            projected_out[base + 5u] = pack2x16float(s.color.ba);
+            projected_out[i] = bitcast<u32>(s.depth);
+            atomicAdd(&group_count, 1u);
+        } else {
+            projected_out[i] = NOT_DRAWN;
+        }
+    }
+    workgroupBarrier();
+    if lid == 0u {
+        group_counts[group_index(wg)] = atomicLoad(&group_count);
+    }
+}
+
+var<workgroup> partial: array<u32, 256>;
+
+// One workgroup: turns `group_counts` into each workgroup's first entry
+// (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
+// to sort and draw. Each thread sums a run of counts, the runs' sums are
+// scanned, and each thread then writes its run's offsets.
+@compute @workgroup_size(256)
+fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
+    let groups = u.prepass.w;
+    let run = (groups + 255u) / 256u;
+    let start = min(lid * run, groups);
+    let end = min(start + run, groups);
+    var sum = 0u;
+    for (var g = start; g < end; g++) {
+        sum += group_counts[g];
+    }
+    partial[lid] = sum;
+    workgroupBarrier();
+    // Hillis-Steele inclusive scan of the runs' sums.
+    for (var offset = 1u; offset < 256u; offset <<= 1u) {
+        var v = partial[lid];
+        if lid >= offset {
+            v += partial[lid - offset];
+        }
+        workgroupBarrier();
+        partial[lid] = v;
+        workgroupBarrier();
+    }
+    var next = partial[lid] - sum;
+    for (var g = start; g < end; g++) {
+        let count = group_counts[g];
+        group_counts[g] = next;
+        next += count;
+    }
+    if lid == 255u {
+        let total = partial[255];
+        sort_len[0] = total;
+        // Vertices, instances, first vertex, first instance.
+        draw_args[0] = 3u * total;
+        draw_args[1] = 1u;
+        draw_args[2] = 0u;
+        draw_args[3] = 0u;
+    }
+}
+
+// Which of the workgroup's threads have a splat to list, one bit each.
+var<workgroup> listed: array<atomic<u32>, 8>;
+
+// Lists the drawn splats' depth keys and indices for the sort, in index
+// order: each workgroup's from where `cs_offsets` says, by thread.
+@compute @workgroup_size(256)
+fn cs_compact(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
+    if lid < 8u {
+        atomicStore(&listed[lid], 0u);
+    }
+    workgroupBarrier();
+    let i = group_index(wg) * 256u + lid;
+    var depth = NOT_DRAWN;
+    if i < u.prepass.x {
+        depth = projected[i];
+    }
+    let word = lid / 32u;
+    let bit = 1u << (lid % 32u);
+    if depth != NOT_DRAWN {
+        atomicOr(&listed[word], bit);
+    }
+    workgroupBarrier();
+    if depth != NOT_DRAWN {
+        // Its place among the workgroup's: the listed threads before it.
+        var rank = countOneBits(atomicLoad(&listed[word]) & (bit - 1u));
+        for (var w = 0u; w < word; w++) {
+            rank += countOneBits(atomicLoad(&listed[w]));
+        }
+        let slot = group_counts[group_index(wg)] + rank;
+        keys_out[slot] = depth_key(bitcast<f32>(depth));
+        values_out[slot] = i;
+    }
+}
+
+// Corners of an equilateral triangle around the circle |local| = 2.
+const TRIANGLE = array<vec2<f32>, 3>(
+    vec2<f32>(0.0, 4.0),
+    vec2<f32>(-3.4641016, -2.0),
+    vec2<f32>(3.4641016, -2.0),
+);
+
+// The main draw: a triangle per listed splat, back to front. One triangle
+// instead of a quad's two, and no instancing: the draw is limited by how
+// fast the GPU takes in splats, not by their pixels (with instanced quads
+// it took 7.7 ms for the 14.5M splats of a house scan, at any resolution;
+// triangles cover 30 % more pixels but took 6.4 ms, and less close up too).
+@vertex
+fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
+    let idx = order[v / 3u];
+    let base = u.prepass.z + idx * RECORD_WORDS;
+    let ndc = vec2<f32>(bitcast<f32>(projected[base]), bitcast<f32>(projected[base + 1u]));
+    let color = vec4<f32>(unpack2x16float(projected[base + 4u]), unpack2x16float(projected[base + 5u]));
+    return splat_vertex(
+        TRIANGLE[v % 3u],
+        ndc,
+        unpack2x16float(projected[base + 2u]),
+        unpack2x16float(projected[base + 3u]),
+        bitcast<f32>(projected[idx]),
+        color,
+        idx,
+    );
 }
 
 @fragment

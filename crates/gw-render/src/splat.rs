@@ -85,18 +85,8 @@ struct Uniforms {
     paint_opacity: [f32; 4],
     // Contact shadow strength; depth-map units per world unit (occluder pass).
     sky: [f32; 4],
-    place: Placement,
-    lattice: LatticePoints,
-}
-
-/// Mirrors `KeyParams` in `depth_keys.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct KeyParams {
-    forward: [f32; 4],
-    count: u32,
-    groups_x: u32,
-    _pad: [u32; 2],
+    // `cs_project`: splat count, workgroups per row of its dispatch.
+    prepass: [u32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -119,7 +109,13 @@ pub struct SplatRenderer {
     srgb_target: bool,
     /// The format of the targets [`SplatRenderer::paint`] draws into.
     target_format: wgpu::TextureFormat,
-    key_pipeline: wgpu::ComputePipeline,
+    /// The main draw's group 0 (`vs_projected`).
+    draw_layout: wgpu::BindGroupLayout,
+    /// Shade the splats and list the drawn ones (`cs_project`,
+    /// `cs_offsets`, `cs_compact`).
+    project_pipeline: wgpu::ComputePipeline,
+    offsets_pipeline: wgpu::ComputePipeline,
+    compact_pipeline: wgpu::ComputePipeline,
     sorter: RadixSorter,
     select: SelectPipeline,
     pick: PickPipeline,
@@ -149,11 +145,20 @@ pub struct GpuSplats {
     state: wgpu::Buffer,
     selection: SelectionBuffers,
     pick: PickBuffers,
+    /// Sorts the drawn splats back to front (keys and indices from `cs_compact`).
     sort: SortBuffers,
-    key_params: wgpu::Buffer,
-    key_bind_group: wgpu::BindGroup,
-    /// View direction and placement of the last sort; `None` forces a re-sort.
-    sorted_for: Option<(Vec3, Placement, LatticePoints, Vec<LayerGpu>)>,
+    /// Shading and listing the drawn splats (`cs_project`, `cs_offsets`,
+    /// `cs_compact`). Their working buffers (`projected_out`, `group_counts`
+    /// in `splat.wgsl`) live only in these bind groups and `draw_bind_group`,
+    /// which keep them alive.
+    project_bind_group: wgpu::BindGroup,
+    offsets_bind_group: wgpu::BindGroup,
+    compact_bind_group: wgpu::BindGroup,
+    /// The main draw's arguments, written by `cs_offsets`.
+    draw_args: wgpu::Buffer,
+    draw_bind_group: wgpu::BindGroup,
+    /// What `projected` and the sort were made for; `None` makes them again.
+    projected_for: Option<ProjectKey>,
     /// Bumped by every change of the splats or their state.
     generation: u64,
     /// Per-layer settings, rewritten every frame.
@@ -185,11 +190,27 @@ impl std::fmt::Display for UploadError {
 
 impl std::error::Error for UploadError {}
 
-/// Layers beyond this many share the last one's settings when drawn.
-const MAX_LAYERS: usize = 1024;
+/// Everything a frame's shading of the splats depends on: when the next
+/// frame's is the same, last frame's list and sort are drawn again.
+#[derive(PartialEq)]
+struct ProjectKey {
+    /// The [`Uniforms`]' bytes (camera, settings, previews, ...).
+    uniforms: Vec<u8>,
+    layers: Vec<LayerGpu>,
+    generation: u64,
+}
+
+/// Layers beyond this many share the last one's settings when drawn. Must
+/// match `MAX_LAYERS` in `splat.wgsl`, which binds them as a uniform (at most
+/// 64 KiB).
+const MAX_LAYERS: usize = 256;
 
 /// Bytes per splat of the covariance buffer, the largest buffer apart from SH.
 const COV_BYTES: u64 = 24;
+/// Bytes per splat of `projected_out` (`splat.wgsl`): a view depth and a record
+/// (`RECORD_WORDS` in `splat.wgsl`).
+const PROJECTED_BYTES: u64 = 4 + RECORD_BYTES;
+const RECORD_BYTES: u64 = 24;
 
 /// `u32` words per splat holding RGB f16 triples for SH degrees `0..=degree`.
 fn sh_words(degree: u32) -> u32 {
@@ -215,9 +236,10 @@ fn max_buffer_bytes(device: &wgpu::Device) -> u64 {
         .min(limits.max_buffer_size)
 }
 
-/// Most splats `device` can hold (the covariance buffer is the limit).
+/// Most splats `device` can hold (the covariance and projected buffers are
+/// the limit).
 fn max_splats(device: &wgpu::Device) -> usize {
-    (max_buffer_bytes(device) / COV_BYTES) as usize
+    (max_buffer_bytes(device) / COV_BYTES.max(PROJECTED_BYTES)) as usize
 }
 
 /// The SH degree to upload for `capacity` splats: the cloud's, lowered until
@@ -336,6 +358,18 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
     })
 }
 
+/// Bind group entries binding whole buffers. (A function rather than a
+/// closure: the entries borrow the buffers, which a closure's signature can't
+/// say.)
+fn entries<'a>(list: &[(u32, &'a wgpu::Buffer)]) -> Vec<wgpu::BindGroupEntry<'a>> {
+    list.iter()
+        .map(|&(binding, buffer)| wgpu::BindGroupEntry {
+            binding,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect()
+}
+
 fn make_bind_group(
     device: &wgpu::Device,
     label: &str,
@@ -400,8 +434,34 @@ impl SplatRenderer {
                 storage(4),
                 storage(5),
                 storage(6),
-                storage(7),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
                 storage(8),
+            ],
+        });
+        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("splat draw layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage(3),
+                storage(11),
             ],
         });
 
@@ -449,17 +509,22 @@ impl SplatRenderer {
             immediate_size: 0,
         });
 
+        let draw_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("splat draw pipeline layout"),
+            bind_group_layouts: &[Some(&draw_layout), Some(&occluder_layout)],
+            immediate_size: 0,
+        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("splat pipeline"),
-            layout: Some(&layout),
+            layout: Some(&draw_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some("vs_projected"),
                 compilation_options: Default::default(),
                 buffers: &[],
             },
             primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                topology: wgpu::PrimitiveTopology::TriangleList,
                 ..Default::default()
             },
             depth_stencil: None,
@@ -551,22 +616,21 @@ impl SplatRenderer {
             mapped_at_creation: false,
         });
 
-        let key_source = concat!(
-            include_str!("project.wgsl"),
-            include_str!("depth_keys.wgsl")
-        );
-        let key_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("depth_keys.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(key_source.into()),
-        });
-        let key_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("splat depth keys"),
-            layout: None,
-            module: &key_shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        // `layout: None`: each gets the layout of just the bindings its entry
+        // point uses.
+        let compute = |label, entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let project_pipeline = compute("splat projection", "cs_project");
+        let offsets_pipeline = compute("splat list offsets", "cs_offsets");
+        let compact_pipeline = compute("splat list", "cs_compact");
 
         Self {
             pipeline,
@@ -579,7 +643,10 @@ impl SplatRenderer {
             uniforms,
             srgb_target: target_format.is_srgb(),
             target_format,
-            key_pipeline,
+            draw_layout,
+            project_pipeline,
+            offsets_pipeline,
+            compact_pipeline,
             sorter: RadixSorter::new(device),
             select: SelectPipeline::new(device),
             pick: PickPipeline::new(device),
@@ -607,7 +674,7 @@ impl SplatRenderer {
         }
         let sh_degree = sh_degree_for(device, cloud.sh_rest_count, n);
         let mut splats = self.allocate(device, n as u32, cloud.sh_rest_count, sh_degree);
-        splats.set_count(queue, n as u32);
+        splats.set_count(n as u32);
         splats.write_splats(queue, cloud, &[0..n]);
         Ok(splats)
     }
@@ -633,7 +700,7 @@ impl SplatRenderer {
             return Ok(true);
         }
         if n <= splats.capacity as usize {
-            splats.set_count(queue, n as u32);
+            splats.set_count(n as u32);
             return Ok(false);
         }
         let max_splats = max_splats(device);
@@ -682,7 +749,7 @@ impl SplatRenderer {
         // Submitted now, so the copies run before the writes of the added
         // splats, which go out with the next submission.
         queue.submit([encoder.finish()]);
-        grown.set_count(queue, n as u32);
+        grown.set_count(n as u32);
         *splats = grown;
         Ok(false)
     }
@@ -705,11 +772,15 @@ impl SplatRenderer {
             .create_buffers(device, capacity, wgpu::BufferUsages::empty());
         // One word per splat: state flags and layer index.
         let state = storage_buffer(device, "splat state", n64 * 4);
-        let layers = storage_buffer(
-            device,
-            "splat layers",
-            (MAX_LAYERS * size_of::<LayerGpu>()) as u64,
-        );
+        // Storage for most shaders, a uniform for `splat.wgsl`.
+        let layers = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("splat layers"),
+            size: (MAX_LAYERS * size_of::<LayerGpu>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::UNIFORM
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let selection = SelectionBuffers::new(
             device,
             &self.select,
@@ -721,6 +792,19 @@ impl SplatRenderer {
         );
         let pick = PickBuffers::new(device, &self.pick, &centers, &covs, &state, &layers);
         let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
+        let projected = storage_buffer(device, "splat projected", n64 * PROJECTED_BYTES);
+        let (groups_x, groups_y) = dispatch_size(capacity.div_ceil(256));
+        let group_counts = storage_buffer(
+            device,
+            "splat group counts",
+            u64::from(groups_x * groups_y) * 4,
+        );
+        let draw_args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("splat draw args"),
+            size: 16,
+            usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
 
         let bind_group = make_bind_group(
             device,
@@ -738,26 +822,55 @@ impl SplatRenderer {
                 &sky_shade,
             ],
         );
-
-        let key_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("splat key params"),
-            size: size_of::<KeyParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let key_bind_group = make_bind_group(
-            device,
-            "splat depth keys",
-            &self.key_pipeline.get_bind_group_layout(0),
+        let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries(list),
+            })
+        };
+        let project_bind_group = bind(
+            "splat projection",
+            &self.project_pipeline,
             &[
-                &key_params,
-                &centers,
-                &sort.keys,
-                &sort.values,
-                &state,
-                &layers,
+                (0, &self.uniforms),
+                (1, &centers),
+                (2, &covs),
+                (4, &sh),
+                (5, &state),
+                (6, &selection.hits),
+                (7, &layers),
+                (8, &sky_shade),
+                (9, &projected),
+                (10, &group_counts),
             ],
         );
+        let offsets_bind_group = bind(
+            "splat list offsets",
+            &self.offsets_pipeline,
+            &[
+                (0, &self.uniforms),
+                (10, &group_counts),
+                (14, &sort.len),
+                (15, &draw_args),
+            ],
+        );
+        let compact_bind_group = bind(
+            "splat list",
+            &self.compact_pipeline,
+            &[
+                (0, &self.uniforms),
+                (10, &group_counts),
+                (11, &projected),
+                (12, &sort.keys),
+                (13, &sort.values),
+            ],
+        );
+        let draw_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat draw"),
+            layout: &self.draw_layout,
+            entries: &entries(&[(0, &self.uniforms), (3, &sort.values), (11, &projected)]),
+        });
 
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         GpuSplats {
@@ -775,9 +888,12 @@ impl SplatRenderer {
             sh,
             bind_group,
             sort,
-            key_params,
-            key_bind_group,
-            sorted_for: None,
+            project_bind_group,
+            offsets_bind_group,
+            compact_bind_group,
+            draw_args,
+            draw_bind_group,
+            projected_for: None,
             generation: 0,
             state,
             layers,
@@ -786,8 +902,9 @@ impl SplatRenderer {
         }
     }
 
-    /// Updates uniforms and, if the view or placement changed, records a GPU
-    /// depth sort into `encoder`. Call once per frame before [`SplatRenderer::paint`].
+    /// Updates uniforms and records shading the splats and sorting the visible
+    /// ones into `encoder`, unless nothing they depend on changed since the
+    /// last call. Call once per frame before [`SplatRenderer::paint`].
     pub fn prepare(
         &self,
         device: &wgpu::Device,
@@ -800,6 +917,7 @@ impl SplatRenderer {
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
         let layers = write_layers(queue, splats, frame);
+        let groups = dispatch_size(splats.count.div_ceil(256));
         let uniforms = Uniforms {
             view: frame.view.to_cols_array_2d(),
             proj: frame.proj.to_cols_array_2d(),
@@ -838,6 +956,7 @@ impl SplatRenderer {
                 ]
             }),
             sky: [splats.sky_strength, 0.0, 0.0, 0.0],
+            prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
             place,
             lattice,
         };
@@ -853,7 +972,6 @@ impl SplatRenderer {
             place,
             lattice: &lattice,
         };
-        let groups = dispatch_size(splats.count.div_ceil(256));
         if let Some(cursor) = frame.pick {
             if splats.count > 0 {
                 splats.pick.encode(
@@ -899,36 +1017,37 @@ impl SplatRenderer {
             }
         }
 
-        // The camera looks down -Z, so world-space forward is minus the third
-        // row of the view rotation. Only the direction matters for the order:
-        // moving the camera shifts every depth by the same amount.
-        let forward = -frame.view.row(2).truncate();
-        let key = (forward, place, lattice, layers);
-        if splats.count == 0 || splats.sorted_for.as_ref() == Some(&key) {
+        if splats.count == 0 {
             return;
         }
-        splats.sorted_for = Some(key);
-
-        let (groups_x, groups_y) = dispatch_size(splats.count.div_ceil(256));
-        let params = KeyParams {
-            forward: forward.extend(0.0).to_array(),
-            count: splats.count,
-            groups_x,
-            _pad: [0; 2],
-            place,
-            lattice,
+        // A selection made this frame changes the hits, which the colors show.
+        let key = ProjectKey {
+            uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
+            layers,
+            generation: splats.generation,
         };
-        queue.write_buffer(&splats.key_params, 0, bytemuck::bytes_of(&params));
+        if frame.selection.is_none() && splats.projected_for.as_ref() == Some(&key) {
+            return;
+        }
+        splats.projected_for = Some(key);
+
         {
             // The pass borrows `encoder` mutably; the block ends that borrow
-            // before the sorter needs the encoder again.
+            // before the sorter needs the encoder again. wgpu orders the
+            // dispatches (each sees the previous one's writes).
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("splat depth keys"),
+                label: Some("splat projection"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.key_pipeline);
-            pass.set_bind_group(0, &splats.key_bind_group, &[]);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.set_pipeline(&self.project_pipeline);
+            pass.set_bind_group(0, &splats.project_bind_group, &[]);
+            pass.dispatch_workgroups(groups.0, groups.1, 1);
+            pass.set_pipeline(&self.offsets_pipeline);
+            pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.compact_pipeline);
+            pass.set_bind_group(0, &splats.compact_bind_group, &[]);
+            pass.dispatch_workgroups(groups.0, groups.1, 1);
         }
         self.sorter.encode(encoder, &splats.sort);
     }
@@ -996,9 +1115,10 @@ impl SplatRenderer {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &splats.bind_group, &[]);
+        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
         pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
-        pass.draw(0..4, 0..splats.count);
+        // A triangle per splat `prepare` listed as visible.
+        pass.draw_indirect(&splats.draw_args, 0);
     }
 
     /// The layout of the bind group given to [`SplatRenderer::paint`] as
@@ -1033,16 +1153,16 @@ impl GpuSplats {
         self.capacity as usize
     }
 
-    /// Splats or their state changed: sort again, and redraw the selection surface.
+    /// Splats or their state changed: shade and sort again, and redraw the
+    /// selection surface.
     fn changed(&mut self) {
-        self.sorted_for = None;
+        self.projected_for = None;
         self.generation += 1;
     }
 
-    fn set_count(&mut self, queue: &wgpu::Queue, count: u32) {
+    fn set_count(&mut self, count: u32) {
         if count != self.count {
             self.count = count;
-            self.sort.set_len(queue, count);
             self.changed();
         }
     }
@@ -1942,7 +2062,11 @@ mod tests {
         renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
         queue.submit([encoder.finish()]);
 
+        // All are in view (the identity projection is orthographic).
+        let listed = read_u32s(&device, &queue, &splats.sort.len, 1)[0];
+        assert_eq!(listed as usize, n, "not all listed");
         let order = read_u32s(&device, &queue, &splats.sort.values, n);
+        // Looking down +Z, the view depth is z.
         let depths: Vec<f32> = order
             .iter()
             .map(|&i| cloud.positions[i as usize][2])
@@ -1951,6 +2075,64 @@ mod tests {
         let mut seen = order.clone();
         seen.sort_unstable();
         assert!(seen.iter().copied().eq(0..n as u32), "not a permutation");
+    }
+
+    /// Splats at the same depth are drawn in index order, whatever order the
+    /// GPU happened to shade them in, so they don't flicker between frames.
+    #[test]
+    fn equal_depths_keep_index_order() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // Enough splats for many workgroups, every other one hidden (so the
+        // list has gaps), all at one depth.
+        let n = 100_000;
+        let mut cloud = SplatCloud::with_capacity(n, 0);
+        for i in 0..n {
+            cloud.positions.push([(i % 300) as f32 * 0.001, 0.0, 5.0]);
+            cloud.scales.push([0.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut state = vec![SplatState::default(); n];
+        for s in state.iter_mut().step_by(2) {
+            s.set(SplatState::HIDDEN, true);
+        }
+        splats.write_state(&queue, &state, &vec![0; n], &[0..n]);
+        let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
+        let mut frame = FrameParams {
+            view,
+            proj: Mat4::IDENTITY,
+            viewport_px: [100.0, 100.0],
+            max_sh_degree: 0,
+            selection: None,
+            selection_preview: None,
+            tint_locked: true,
+            layers: vec![LayerParams::default()],
+            selection_transform: None,
+            selection_lattice: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            mesh_occlusion: false,
+            exposure: 1.0,
+            mip_filter: false,
+        };
+        for exposure in [1.0, 2.0] {
+            // A different exposure makes it shade again.
+            frame.exposure = exposure;
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
+            queue.submit([encoder.finish()]);
+            let order = read_u32s(&device, &queue, &splats.sort.values, n / 2);
+            let expected: Vec<u32> = (1..n as u32).step_by(2).collect();
+            assert!(order == expected, "not in index order");
+        }
     }
 
     #[test]

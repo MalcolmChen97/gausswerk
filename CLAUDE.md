@@ -266,15 +266,32 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   first frame is a sizing pass (buttons disabled), so step twice after opening one.
 - Rendering: GPU radix depth sort, SH ≤ 3, optional Mip-Splatting 2D filter. Per-splat state
   word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
-  matrix, opacity, visibility) is bound in the render, selection and depth-key shaders.
-  `project.wgsl` (projection, placement, layer table) is prepended to all three.
+  matrix, opacity, visibility) is bound in the render, selection, pick and sky shaders
+  (`splat.wgsl` binds it as a uniform, so at most 256 layers; the others as storage).
+  `project.wgsl` (projection, placement, layer table) is prepended to all of them.
+  Per frame (`SplatRenderer::prepare`, `splat.wgsl`): `cs_project` shades each splat once
+  (`shade`: placement, projection, culling, colour) into a per-splat record (view depth +
+  24 bytes: NDC center, f16 axes and colour) and counts each workgroup's visible ones;
+  `cs_offsets` (one workgroup) prefix-sums the counts and writes the sort length and draw
+  arguments; `cs_compact` lists the visible splats' depth keys (true view depth) and indices
+  in index order (no atomics, so equal depths always blend in the same order: atomics made
+  coplanar splats flicker); the radix sort reads its length from the GPU (`SortBuffers::len`,
+  indirect dispatches); `vs_projected` draws one non-instanced triangle around |local| = 2
+  per sorted splat. All of it is skipped while nothing changed (`ProjectKey`: uniform bytes,
+  layer table, generation; a selection this frame or a finished contact shadow run forces it).
+  The surface and sky occluder passes still shade in `vs_main` (quads). `cs_project` binds 8
+  storage buffers, WebGPU's guaranteed maximum. Timing (`gw-render/examples/render_bench.rs`,
+  a `.gwproj`'s saved camera, GPU timestamps; house project, 20.2M splats, 14.6M shown, RTX
+  4070 Ti SUPER, 2560×1440): orbiting 7.3 ms prepare (shading ~2.5, sort ~4.8) + 6.6 ms draw
+  (was 8 + 12 with a vertex shader shading 4× per splat, every splat, hidden ones included);
+  looking at part of the scene ~2 ms. The draw is limited by how fast the GPU takes in splats,
+  not pixels (same at 640×360): instanced quads 7.7 ms, a 6-vertex list 8.5, triangles 6.4.
 - GPU sync is incremental: commands mark changed splats in `Document::dirty`
   (`DirtyChunks`: one bit per 1024 splats, merged into ≤ 64 ranges), and the app writes only
   those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the
   count when splats are removed (undo of paste), grows by 25 % with a GPU-side copy when they
-  don't fit, and uploads everything only if the SH layout changes. The radix sort takes a
-  length below its capacity (`SortBuffers::set_len`). Layer settings need no dirty marks (the
-  layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.
+  don't fit, and uploads everything only if the SH layout changes. Layer settings need no
+  dirty marks (the layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
@@ -471,7 +488,11 @@ selections bump the revision, so a selection made while walking costs one); fast
 Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
-import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC. Fewer full CPU
+import/export. DX12 pipeline creation is slow with FXC (~5 s); switch to DXC.
+Splat frame time (see Rendering): the sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3
+of memory bandwidth): fewer key bits (24-bit log depth = 3 passes), fused count/scatter
+(onesweep), subgroups where available; the draw (~6.5 ms, input-limited) might go to a compute
+rasterizer like Brush's. Fewer full CPU
 passes per edit on huge scenes (incremental counts, selection bounds). Chunked buffers beyond
 the per-binding limit. Gizmo snapping and orientation. Lattice:
 view-aligned cages, soft falloff into unselected

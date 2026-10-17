@@ -1804,9 +1804,11 @@ dependencies = [
  "bytemuck",
  "glam 0.34.1",
  "gw-core",
+ "gw-io",
  "half",
  "log",
  "pollster 0.4.0",
+ "serde_json",
  "wgpu",
 ]
 
