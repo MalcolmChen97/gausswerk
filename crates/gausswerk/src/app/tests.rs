@@ -286,6 +286,19 @@ fn box_and_brush_selection_with_modes_and_undo() {
 }
 
 #[test]
+fn help_menu_shows_licenses() {
+    let Some(mut harness) = harness() else { return };
+    harness.get_by_label("Help").click();
+    harness.run_steps(2);
+    harness.get_by_label("Licenses").click();
+    harness.run_steps(2);
+    assert!(harness.state().show_licenses);
+    // The first line of Gausswerk's own license, at the top of the list.
+    harness.get_by_label("MIT License");
+    shot(&mut harness, "licenses");
+}
+
+#[test]
 fn right_drag_flies_with_wasd() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

@@ -2,6 +2,7 @@ mod capture;
 mod dock;
 mod edit;
 mod jobs;
+mod licenses;
 mod project;
 mod toolbar;
 
@@ -162,6 +163,8 @@ pub struct GausswerkApp {
     title: String,
     /// The Controls window (Help → Controls, F1) is open.
     show_controls: bool,
+    /// The Licenses window (Help → Licenses) is open.
+    show_licenses: bool,
     /// Copied splats, in world space.
     clipboard: Option<SplatCloud>,
     /// Numbers names of pasted layers.
@@ -313,6 +316,7 @@ impl GausswerkApp {
             close_confirmed: false,
             title: String::new(),
             show_controls: false,
+            show_licenses: false,
             clipboard: None,
             paste_count: 0,
             status,
@@ -1491,6 +1495,10 @@ impl GausswerkApp {
                     self.show_controls = true;
                     ui.close();
                 }
+                if ui.button("Licenses").clicked() {
+                    self.show_licenses = true;
+                    ui.close();
+                }
             });
         });
     }
@@ -1731,6 +1739,7 @@ impl eframe::App for GausswerkApp {
             });
 
         self.controls_window(&ctx);
+        self.licenses_window(&ctx);
         self.unsaved_prompt_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);

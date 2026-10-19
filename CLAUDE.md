@@ -56,10 +56,22 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 
+## License
+
+MIT (`LICENSE`, `license = "MIT"` in the workspace manifest). New dependencies must be
+permissive: `cargo deny check licenses` enforces the allowlist in `deny.toml` (keep
+`about.toml`'s `accepted` in step). Their notices are embedded in the app (Help → Licenses,
+`app/licenses.rs`, `include_str!` of `crates/gausswerk/THIRD_PARTY_LICENSES.txt`): regenerate
+that file with `cargo about` when dependencies change. No GPL/LGPL/AGPL crates, and never copy code from the
+original Inria 3DGS repos (graphdeco-inria/gaussian-splatting, diff-gaussian-rasterization)
+or their forks (e.g. Mip-Splatting): their license is non-commercial research only. Using
+their file layouts and published maths is fine. Code copied from permissive projects keeps
+its copyright notice in a comment.
+
 ## References
 
 - Brush (github.com/ArthurBrussee/brush): Rust + wgpu splat trainer/renderer with a GPU radix
-  sort. Check its license before reusing code.
+  sort. Apache-2.0: reusable with its notice kept.
 - SuperSplat (PlayCanvas): the benchmark for cleanup-editor features and UX.
 - bevy_gaussian_splatting: another Rust splat renderer to compare against.
 
@@ -70,6 +82,8 @@ cargo run                         # native app
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
 cargo clippy --workspace
 cargo fmt --all
+cargo deny check                  # dependency licenses, advisories, sources
+cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
 cd crates/gausswerk && trunk serve --open   # web app
 ```
 

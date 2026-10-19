@@ -1,0 +1,20 @@
+Third-party licenses
+====================
+
+Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
+{{#each overview}}
+  {{{name}}}: {{count}}
+{{/each}}
+
+{{#each licenses}}
+
+======================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

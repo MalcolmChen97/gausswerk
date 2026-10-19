@@ -1,0 +1,34 @@
+# cargo-about: generates the third-party notices that ship inside the app
+# (Help → Licenses embeds the file). Install with
+# `cargo install --locked cargo-about --features cli`, and regenerate whenever
+# the dependencies change:
+#
+#   cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt
+#
+# Keep `accepted` in step with `deny.toml`.
+
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+
+# What ships: the native targets and the web build. Tests aren't distributed.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "wasm32-unknown-unknown",
+]
+ignore-dev-dependencies = true
+ignore-build-dependencies = true

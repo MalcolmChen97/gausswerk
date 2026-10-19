@@ -30,3 +30,13 @@ Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown
 cd crates/gausswerk
 trunk serve --open
 ```
+
+## License
+
+Gausswerk is licensed under the [MIT License](LICENSE). Unless you state otherwise,
+any contribution you submit for inclusion is licensed under the same terms.
+
+Dependencies must stay MIT-compatible: `cargo deny check licenses` enforces the allowlist in
+[deny.toml](deny.toml). The dependencies' notices are shown in the app (Help → Licenses);
+regenerate them when dependencies change with
+`cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt`.
