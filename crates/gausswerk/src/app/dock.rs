@@ -301,6 +301,7 @@ impl GausswerkApp {
             target,
             camera,
             self.tool_preview,
+            self.histograms.as_ref(),
             &mut actions,
         );
         let mut ctx = ToolContext {
@@ -482,6 +483,7 @@ impl GausswerkApp {
             target,
             camera,
             self.tool_preview,
+            self.histograms.as_ref(),
             &mut self.frame_actions,
         );
         panel.ui(ui, &mut ctx);

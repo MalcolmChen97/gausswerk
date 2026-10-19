@@ -2,7 +2,7 @@
 //! viewport, the status bar's usage hint and the Controls window.
 
 use eframe::egui::{self, RichText};
-use gw_core::{DepthLimit, SelectionMode};
+use gw_core::DepthLimit;
 use gw_plugin_api::{SelectionSettings, ToolGroup, icons, widgets};
 use gw_render::Projection;
 
@@ -120,7 +120,8 @@ impl GausswerkApp {
         title(ui, tool.icon(), tool.name());
         if tool.uses_selection_settings() {
             ui.separator();
-            selection_mode_ui(ui, &mut self.selection_settings);
+            let whole = tool.uses_whole_gaussian();
+            selection_mode_ui(ui, &mut self.selection_settings, whole);
         }
         if tool.uses_depth_limit() {
             ui.separator();
@@ -329,21 +330,16 @@ fn separated(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     }
 }
 
-/// Set / Add / Subtract / Intersect and "Whole Gaussian".
-fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings) {
-    for mode in SelectionMode::ALL {
-        let (icon, keys) = match mode {
-            SelectionMode::Set => (icons::SQUARE, "Replaces the selection."),
-            SelectionMode::Add => (icons::UNITE_SQUARE, "Hold Shift to add."),
-            SelectionMode::Subtract => (icons::SUBTRACT_SQUARE, "Hold Ctrl to subtract."),
-            SelectionMode::Intersect => (icons::INTERSECT_SQUARE, "Hold Shift+Ctrl to intersect."),
-        };
-        widgets::icon_value(ui, &mut settings.mode, mode, icon, mode.label()).on_hover_text(keys);
+/// Set / Add / Subtract / Intersect, and "Whole Gaussian" for tools
+/// selecting with shapes.
+fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, whole_gaussian: bool) {
+    widgets::selection_mode(ui, &mut settings.mode, true);
+    if whole_gaussian {
+        ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
+            .on_hover_text(
+                "Select every splat the shape touches, not only those whose center is inside.",
+            );
     }
-    ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
-        .on_hover_text(
-            "Select every splat the shape touches, not only those whose center is inside.",
-        );
 }
 
 /// The selection depth limit: Off / Surface / Range and their settings.

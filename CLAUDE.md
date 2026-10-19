@@ -316,6 +316,42 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   During a Subtract or Intersect stroke, splats selected now that the stroke would drop are
   drawn muted (gray with a little of the selection tint; `LOOK_DROPPED` in `splat.wgsl`), so
   intersecting shows where the old selection is; Set mode doesn't show what it replaces.
+- Selecting by attributes (`gw_core::attributes`; GPU `gw_render::attributes` + `attributes.wgsl`,
+  whose `splat_values` mirrors `Evaluator::values`; GPU vs CPU tests in `attributes.rs`). 14
+  attributes as seen: display-color Hue/Saturation/Brightness/R/G/B, Color difference (Oklab,
+  from `References::color`, lightness weight 0 = ignore shading), Opacity (× layer), Size (largest
+  world σ), Area (σ1σ2), Elongation (σ1/σ2), Height (along `up`), Distance (from `center`),
+  View-dependent color (RMS of the SH rest bands). Only the two largest eigenvalues
+  (`top_eigenvalues`): the f32 covariance on the GPU can't resolve the thinnest axis, so no
+  thickness/volume. `AttributeFilter` = rules (range, hue may wrap, invert; all must pass, ≤ 16;
+  `OPEN` = 3e38 for "no limit", WGSL may assume no infinities) + references; it is a selection
+  shape (`SelectionShape::Attributes`), so it goes through the normal stroke path (preview, hits
+  readback, `SelectionChange`, modes): `cs_filter` ORs into the selection's hits
+  (`SelectionBuffers::begin/end`). Histograms (`EditorContext::request_histograms` →
+  `ToolAction::RequestHistograms` → viewport callback → `SplatRenderer::histograms` →
+  `GpuSplats::poll_histograms` → `EditorContext::histograms`, matched by `tag`): `cs_bounds`
+  (ordered-uint atomic min/max), `cs_histogram` (128 bins + below/above per attribute, all and
+  selected; workgroup bins pack both in one u32); log10 axes for Size/Area/Elongation; domains
+  fixed for 0..1 / hue, else the values' range, which the panel narrows to `bulk_domain`
+  (0.5–99.5 %) up to 3 times and resets when > 5 % fall outside. 4M splats: 1.1 ms for both
+  passes (`histogram_timing`, ignored). Amending: `SelectionStep::amend` (`SelectionKey`) — when a
+  keyed stroke begins and the last edit is the selection made with that key (`amendable`: key,
+  doc id, revision), the app undoes it first, so re-running with new settings replaces its undo
+  step and starts from the selection it started from (exact previews in every mode).
+  `SelectionStep::label` names the undo step. A tool switch drops a stroke that never finished
+  (`PendingSelection::finished`). Select by Attributes panel (`gw_tools::AttributePanel`, Edit
+  category, also Edit → Select by Attributes…): own mode, presets (Sky, Large, Faint, Needles,
+  Far away, Shiny; quantiles from the histograms), rules with a histogram each (log bar heights,
+  selected share in amber, passing bins brighter, color strip for color attributes; drag = new
+  range from the press origin, near an end = that end, past an edge = open, double-click =
+  reset), range fields, references (color picker / selection's average; orbit point for
+  Distance). Changes select live with the panel's key (previewed while dragging, applied on
+  release); "Select again" makes a new key. Select Similar (K, `gw_tools::SimilarSelect`): a
+  click samples the splat centers within `sample_radius` points (any depth, or the depth limit)
+  via a `StrokeUse::Tool` stroke; `Sample::seen` composites them front to back from the click's
+  view (the Surface limit only looks at the clicked pixel, often a gap); `Similarity` (color
+  tolerance, ignore brightness, optional size factor / opacity ± / radius) builds the filter;
+  tweaking the options bar amends the selection. `widgets::selection_mode`, `Tool::uses_whole_gaussian`.
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of
@@ -394,7 +430,8 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
-  Transform, Layers, Outliner, Primitives, Fill Holes, Decimate, Mesh to Splats and Splats to Mesh.
+  Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
+  Splats and Splats to Mesh.
   A tool gives the tool strip an `icon` (a Phosphor glyph from `gw_plugin_api::icons`, crate
   `egui-phosphor`, installed by `install_icons`) and a `ToolGroup`, the status bar a `hint`, and
   draws `options_ui` into the one-row options bar: compact widgets (`widgets::value_field`,
@@ -505,6 +542,10 @@ Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles
 (cluster removal is ~25 % of a tile); smoother voxel-staircase walls.
+Attribute selection: the user tries it on real scenes (sky, floaters); a "connected only" option
+for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /
+local density attribute for floaters (CPU job, grid neighbour counts); "Edit in panel" to hand the
+Similar tool's filter to the panel; saved user presets; rules combined with Any as well as All.
 Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`

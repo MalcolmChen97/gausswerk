@@ -2,6 +2,7 @@
 //! registers itself here instead of being wired into the app directly.
 
 use glam::{Mat4, Quat, Vec3};
+use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
@@ -64,6 +65,12 @@ pub trait Tool {
     /// Whether the shared selection options (mode, "whole Gaussian") apply.
     fn uses_selection_settings(&self) -> bool {
         false
+    }
+
+    /// Whether the shared "whole Gaussian" option applies (it does for
+    /// tools selecting with screen shapes).
+    fn uses_whole_gaussian(&self) -> bool {
+        self.uses_selection_settings()
     }
 
     /// Whether the shared depth limit applies (it does for selection tools).
@@ -245,6 +252,28 @@ pub struct SelectionStep {
     pub finish: bool,
     /// What the hits are for.
     pub purpose: StrokeUse,
+    /// The undo label; `None` uses the active tool's name.
+    pub label: Option<String>,
+    /// Lets a selection made again with other settings replace its earlier
+    /// result rather than pile up in the undo history ("adjust last
+    /// operation"): when a stroke with a key begins and the last edit is the
+    /// selection made with that key (nothing changed since), that edit is
+    /// undone first, so the new one starts from the selection it started from.
+    pub amend: Option<SelectionKey>,
+}
+
+/// Identifies one selection operation across re-runs; see
+/// [`SelectionStep::amend`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SelectionKey(u64);
+
+impl SelectionKey {
+    /// A key no other operation has.
+    #[expect(clippy::new_without_default)]
+    pub fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 /// What a stroke's hits are for.
@@ -371,6 +400,9 @@ pub enum ToolAction {
     BakeMesh(BakeRequest, JobHandle),
     /// Run a long edit in the background (see [`Job`]).
     RunJob(Job),
+    /// Count histograms of the splats' attributes; they arrive in
+    /// [`EditorContext::histograms`] a few frames later.
+    RequestHistograms(HistogramRequest),
 }
 
 /// What [`ToolAction::BakeMesh`] bakes, and how.
@@ -402,6 +434,9 @@ pub struct EditorContext<'a> {
     /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
     /// panels can show it live. `None` when no tool is mid-edit.
     pub tool_preview: Option<Mat4>,
+    /// The last histograms counted for anyone's request
+    /// ([`EditorContext::request_histograms`]); check their `tag`.
+    pub histograms: Option<&'a Histograms>,
     actions: &'a mut Vec<ToolAction>,
 }
 
@@ -417,6 +452,7 @@ impl<'a> EditorContext<'a> {
         target: TransformTarget,
         camera: CameraFocus,
         tool_preview: Option<Mat4>,
+        histograms: Option<&'a Histograms>,
         actions: &'a mut Vec<ToolAction>,
     ) -> Self {
         Self {
@@ -428,6 +464,7 @@ impl<'a> EditorContext<'a> {
             target,
             camera,
             tool_preview,
+            histograms,
             actions,
         }
     }
@@ -472,6 +509,15 @@ impl<'a> EditorContext<'a> {
         self.actions
             .retain(|a| !matches!(a, ToolAction::SetLocalAxes(_)));
         self.actions.push(ToolAction::SetLocalAxes(axes));
+    }
+
+    /// Asks for histograms of the splats' attributes (counted on the GPU);
+    /// they show up in [`EditorContext::histograms`] with the request's tag.
+    /// The last request in a frame wins; one is counted at a time.
+    pub fn request_histograms(&mut self, request: HistogramRequest) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::RequestHistograms(_)));
+        self.actions.push(ToolAction::RequestHistograms(request));
     }
 
     /// Makes `layer` the active layer.

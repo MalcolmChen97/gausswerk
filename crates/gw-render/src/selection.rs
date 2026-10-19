@@ -289,12 +289,6 @@ impl SelectionBuffers {
         count: u32,
         groups: (u32, u32),
     ) {
-        if self.busy() {
-            // The previous stroke is still being read back; the app waits for
-            // it before starting another, so this only drops stray requests.
-            log::warn!("selection request ignored: previous readback still pending");
-            return;
-        }
         let targets = self.targets(device, pipeline, frame.size());
         let (p0, p1, radius, kind) = match &request.shape {
             SelectionShape::Rect { min, max } => (*min, *max, 0.0, 0),
@@ -303,7 +297,12 @@ impl SelectionBuffers {
                 let (min, max) = fill_lasso(queue, targets, points);
                 (min, max, 0.0, 2)
             }
+            // Filters are evaluated by the attribute shader (see `begin`).
+            SelectionShape::Attributes(_) => return,
         };
+        if !self.begin(encoder, request) {
+            return;
+        }
         let (depth_mode, tolerance, near, far) = match request.depth {
             DepthLimit::Off => (0, 0.0, 0.0, 0.0),
             DepthLimit::Surface { tolerance } => (1, tolerance, 0.0, 0.0),
@@ -329,9 +328,6 @@ impl SelectionBuffers {
             lattice: *frame.lattice,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        if request.begin {
-            encoder.clear_buffer(&self.hits, 0, None);
-        }
         {
             let targets = self.targets.as_ref().expect("made above");
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -343,6 +339,32 @@ impl SelectionBuffers {
             pass.set_bind_group(1, &targets.bind_group, &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
         }
+        self.end(encoder, request);
+    }
+
+    /// Starts recording a selection step: clears the hits if it begins a
+    /// stroke. Returns `false` (record nothing) while the previous stroke
+    /// is still being read back.
+    pub fn begin(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        request: &SelectionRequest,
+    ) -> bool {
+        if self.busy() {
+            // The app waits for the readback before starting another stroke,
+            // so this only drops stray requests.
+            log::warn!("selection request ignored: previous readback still pending");
+            return false;
+        }
+        if request.begin {
+            encoder.clear_buffer(&self.hits, 0, None);
+        }
+        true
+    }
+
+    /// Ends recording a selection step whose hits were added after
+    /// [`SelectionBuffers::begin`]: copies them for readback if it finishes the stroke.
+    pub fn end(&mut self, encoder: &mut wgpu::CommandEncoder, request: &SelectionRequest) {
         if request.finish {
             self.readback.copy(encoder, &self.hits);
         }

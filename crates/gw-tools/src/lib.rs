@@ -1,5 +1,6 @@
 //! Built-in Gausswerk tools.
 
+mod attribute_panel;
 mod axes_editor;
 mod bake_panel;
 mod decimate_panel;
@@ -13,10 +14,12 @@ mod outliner_panel;
 mod paint_tool;
 mod primitives_panel;
 mod selection_tools;
+mod similar_tool;
 mod transform_tools;
 
 use gw_plugin_api::Registry;
 
+pub use attribute_panel::AttributePanel;
 pub use axes_editor::AxesEditor;
 pub use bake_panel::BakePanel;
 pub use decimate_panel::DecimatePanel;
@@ -28,12 +31,14 @@ pub use outliner_panel::OutlinerPanel;
 pub use paint_tool::PaintTool;
 pub use primitives_panel::PrimitivesPanel;
 pub use selection_tools::{BoxSelect, BrushSelect, LassoSelect};
+pub use similar_tool::SimilarSelect;
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
 
 pub fn register_all(registry: &mut Registry) {
     registry.register_tool(BoxSelect::default());
     registry.register_tool(BrushSelect::default());
     registry.register_tool(LassoSelect::default());
+    registry.register_tool(SimilarSelect::default());
     registry.register_tool(TransformTool::new(TransformKind::Move));
     registry.register_tool(TransformTool::new(TransformKind::Rotate));
     registry.register_tool(TransformTool::new(TransformKind::Scale));
@@ -41,6 +46,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_tool(PaintTool::default());
     registry.register_panel(TransformPanel::default());
     registry.register_panel(LayersPanel::default());
+    registry.register_panel(AttributePanel::default());
     registry.register_panel(OutlinerPanel);
     registry.register_panel(PrimitivesPanel::default());
     registry.register_panel(FillPanel::default());

@@ -100,6 +100,8 @@ impl PaintStroke {
             begin,
             finish,
             purpose: self.preview(),
+            label: None,
+            amend: None,
         }
     }
 

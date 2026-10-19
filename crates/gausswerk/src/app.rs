@@ -10,6 +10,7 @@ use std::sync::Arc;
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
+use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::mesh::Id;
 use gw_core::paint::PaintPreview;
@@ -19,8 +20,8 @@ use gw_core::{
     transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, PanelCategory, SelectionSettings, StrokeUse, ToolAction, TransformSettings,
-    TransformTarget,
+    JobOutcome, PanelCategory, SelectionKey, SelectionSettings, StrokeUse, ToolAction,
+    TransformSettings, TransformTarget,
 };
 use gw_render::{
     GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
@@ -108,6 +109,12 @@ pub struct GausswerkApp {
     active_tool: Option<usize>,
     /// The selection stroke being gathered on the GPU or read back from it.
     pending_selection: Option<PendingSelection>,
+    /// The last edit, if it is a selection made with a key (see
+    /// `SelectionStep::amend`): the key and the document state it made.
+    amendable: Option<(SelectionKey, Id, u64)>,
+    /// Histograms a panel asked for this frame, and the last ones counted.
+    histogram_request: Option<HistogramRequest>,
+    histograms: Option<Histograms>,
     /// Focusing on the point under the cursor: the pick to request this frame
     /// (viewport pixels), the one being read back, and the camera turning.
     focus_request: Option<[f32; 2]>,
@@ -208,6 +215,9 @@ struct PendingSelection {
     tool: Option<usize>,
     /// Shown on the hit splats meanwhile.
     paint: Option<PaintPreview>,
+    amend: Option<SelectionKey>,
+    /// Its last step was sent: the hits are being read back.
+    finished: bool,
 }
 
 impl GausswerkApp {
@@ -277,6 +287,9 @@ impl GausswerkApp {
             dock: dock::default_layout(&panels),
             active_tool: None,
             pending_selection: None,
+            amendable: None,
+            histogram_request: None,
+            histograms: None,
             focus_request: None,
             pending_focus: None,
             focus_anim: None,
@@ -461,6 +474,8 @@ impl GausswerkApp {
         self.document = Some(Arc::new(doc));
         self.history.clear();
         self.pending_selection = None;
+        self.amendable = None;
+        self.histograms = None;
         self.target_cache = None;
         self.frame_hint = None;
         self.frames.clear();
@@ -648,6 +663,11 @@ impl GausswerkApp {
             // Apply what the tool had pending rather than lose it; it can be undone.
             let pending = old.take_pending();
             old.deactivate();
+            // A stroke the tool won't finish now would keep the selection
+            // busy for good. (A finished one is still read back and applied.)
+            if self.pending_selection.as_ref().is_some_and(|p| !p.finished) {
+                self.pending_selection = None;
+            }
             if let Some(command) = pending
                 && self.can_edit()
             {
@@ -854,10 +874,51 @@ impl GausswerkApp {
             None => SelectionChange::from_hits(pending.label, doc, &hits, pending.mode)
                 .map(|c| Box::new(c) as Box<dyn Command>),
         };
+        self.amendable = None;
         if let Some(command) = command
             && self.can_edit()
         {
             self.execute(command);
+            if let (Some(key), Some(doc)) = (pending.amend, &self.document) {
+                self.amendable = Some((key, doc.id, doc.revision));
+            }
+        }
+    }
+
+    /// Takes histograms the GPU has read back, for panels to show.
+    fn receive_histograms(&mut self, ctx: &egui::Context) {
+        let Some((histograms, pending)) = self.with_gpu_splats(|splats, rs| {
+            (
+                splats.poll_histograms(&rs.device),
+                splats.histograms_pending(),
+            )
+        }) else {
+            return;
+        };
+        if histograms.is_some() {
+            self.histograms = histograms;
+        }
+        if pending {
+            // Keep polling the readback even if nothing else moves.
+            ctx.request_repaint();
+        }
+    }
+
+    /// Undoes the last edit if it is the selection made with `key` and
+    /// nothing changed since: a selection made again with other settings
+    /// replaces it (see `SelectionStep::amend`).
+    fn undo_amendable(&mut self, key: Option<SelectionKey>) {
+        let Some((last, id, revision)) = self.amendable.take() else {
+            return;
+        };
+        if !self.can_edit() || Some(last) != key {
+            return;
+        }
+        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
+            && doc.id == id
+            && doc.revision == revision
+        {
+            self.history.undo(doc);
         }
     }
 
@@ -925,14 +986,23 @@ impl GausswerkApp {
                             StrokeUse::Select => (None, None),
                             StrokeUse::Tool { preview } => (self.active_tool, preview),
                         };
+                        if step.amend.is_some() {
+                            self.undo_amendable(step.amend);
+                        }
                         self.pending_selection = Some(PendingSelection {
                             mode: step.mode,
-                            label: tool_name.clone().unwrap_or_else(|| "Select".into()),
+                            label: step
+                                .label
+                                .or_else(|| tool_name.clone())
+                                .unwrap_or_else(|| "Select".into()),
                             tool,
                             paint,
+                            amend: step.amend,
+                            finished: false,
                         });
                     }
-                    if self.pending_selection.is_some() {
+                    if let Some(pending) = &mut self.pending_selection {
+                        pending.finished |= step.finish;
                         request = Some(SelectionRequest {
                             shape: step.shape,
                             whole_gaussian: step.whole_gaussian,
@@ -983,6 +1053,7 @@ impl GausswerkApp {
                     }
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
                 },
+                ToolAction::RequestHistograms(request) => self.histogram_request = Some(request),
                 ToolAction::RunJob(job) => {
                     if self.document.is_some() {
                         self.jobs.start(ctx, job);
@@ -1047,6 +1118,7 @@ impl GausswerkApp {
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
             splat_exposure: self.lighting.splat_exposure(),
+            histograms: self.histogram_request.take(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
@@ -1302,6 +1374,16 @@ impl GausswerkApp {
                 }
                 if item(ui, "Invert Selection", "Ctrl+I", can_edit) {
                     self.invert_selection();
+                }
+                if ui
+                    .button("Select by Attributes…")
+                    .on_hover_text("Select splats by color, opacity, size, shape or position")
+                    .clicked()
+                {
+                    let panels = panel_infos(&mut self.registry);
+                    let tab = Tab::Panel("Select by Attributes".into());
+                    dock::show_tab(&mut self.dock, tab, &panels);
+                    ui.close();
                 }
                 ui.separator();
                 if item(ui, "Delete Selected", "Del", has_selection) {
@@ -1570,6 +1652,7 @@ impl eframe::App for GausswerkApp {
         self.loader.handle_dropped_files(&ctx, drop_mode);
         self.receive_files();
         self.receive_selection();
+        self.receive_histograms(&ctx);
         self.receive_focus();
         self.step_environment_capture(&ctx);
         self.animate_focus(&ctx);

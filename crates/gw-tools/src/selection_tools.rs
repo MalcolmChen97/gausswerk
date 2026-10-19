@@ -75,6 +75,8 @@ impl StrokeSettings {
             begin,
             finish,
             purpose: StrokeUse::Select,
+            label: None,
+            amend: None,
         }
     }
 }

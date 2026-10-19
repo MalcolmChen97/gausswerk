@@ -72,3 +72,40 @@ pub fn more_options<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> 
         .show(add_contents)
         .map(|r| r.inner)
 }
+
+/// Set / Add / Subtract / Intersect as icon toggles. `keys` adds the
+/// modifier keys of selection tools to the tooltips. Returns whether the
+/// mode was changed.
+pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool) -> bool {
+    use gw_core::SelectionMode as M;
+    let mut changed = false;
+    for option in M::ALL {
+        let (icon, what, key) = match option {
+            M::Set => (icons::SQUARE, "Replaces the selection.", ""),
+            M::Add => (
+                icons::UNITE_SQUARE,
+                "Adds to the selection.",
+                " Hold Shift.",
+            ),
+            M::Subtract => (
+                icons::SUBTRACT_SQUARE,
+                "Takes away from the selection.",
+                " Hold Ctrl.",
+            ),
+            M::Intersect => (
+                icons::INTERSECT_SQUARE,
+                "Keeps only what is selected already.",
+                " Hold Shift+Ctrl.",
+            ),
+        };
+        let tip = if keys {
+            format!("{what}{key}")
+        } else {
+            what.to_owned()
+        };
+        changed |= icon_value(ui, mode, option, icon, option.label())
+            .on_hover_text(tip)
+            .changed();
+    }
+    changed
+}

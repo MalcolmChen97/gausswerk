@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::attributes::AttributeFilter;
 use crate::{Command, Document, SplatState};
 
 /// Which splats under a selection shape can be hit, by their distance from
@@ -69,11 +70,15 @@ impl SelectionMode {
     }
 }
 
-/// A selection shape in viewport pixels: origin at the top-left, y pointing down.
+/// What a selection hits: a shape in viewport pixels (origin at the
+/// top-left, y pointing down), or splats by their attributes.
 ///
-/// Cloning is cheap: a lasso's points are shared (`Arc`), not copied.
+/// Cloning is cheap: a lasso's points and a filter are shared (`Arc`), not copied.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectionShape {
+    /// Every selectable splat that passes the filter, wherever it is: the
+    /// view, "whole Gaussian" and the depth limit don't matter.
+    Attributes(Arc<AttributeFilter>),
     /// The inside of a closed polygon (even-odd rule), e.g. a freehand lasso.
     Lasso(Arc<[[f32; 2]]>),
     Rect {

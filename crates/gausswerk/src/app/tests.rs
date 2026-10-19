@@ -9,7 +9,7 @@ use egui_kittest::kittest::Queryable as _;
 
 use super::*;
 use gw_core::DepthLimit;
-use gw_plugin_api::{Job, JobHandle, JobOutput};
+use gw_plugin_api::{Job, JobHandle, JobOutput, icons};
 use gw_render::wgpu;
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
@@ -3245,4 +3245,201 @@ fn quitting_with_unsaved_changes_asks_first() {
     harness.step();
     let app = harness.state();
     assert!(app.close_confirmed && app.unsaved_prompt.is_none());
+}
+
+/// Steps until a selection of `count` splats has been made (some take a
+/// pick, then a selection), or panics after a while.
+fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usize) -> bool) {
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().pending_selection.is_none() && what(selected(harness)) {
+            return;
+        }
+    }
+    panic!("no such selection: {} selected", selected(harness));
+}
+
+/// How many selected splats match `test` (by index).
+fn selected_where(harness: &Harness<'_, GausswerkApp>, test: impl Fn(usize) -> bool) -> usize {
+    let d = doc(harness);
+    (0..d.splats.len())
+        .filter(|&i| d.is_selected(i) && test(i))
+        .count()
+}
+
+#[test]
+fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
+    use gw_core::attributes::{lab_distance, oklab};
+    // The grid's left half in two close reds (bottom and top), the right
+    // half green.
+    let (red, orange) = (
+        glam::Vec3::new(0.8, 0.2, 0.2),
+        glam::Vec3::new(0.8, 0.3, 0.2),
+    );
+    let green = glam::Vec3::new(0.2, 0.7, 0.3);
+    let close = lab_distance(oklab(red), oklab(orange), 1.0);
+    assert!(close > 0.03 && close < 0.07, "{close}");
+    let mut cloud = grid_cloud();
+    for (p, dc) in cloud.positions.iter().zip(&mut cloud.sh_dc) {
+        let color = match (p[0] < 0.0, p[1] < 0.0) {
+            (false, _) => green,
+            (true, true) => red,
+            (true, false) => orange,
+        };
+        *dc = gw_core::primitive::rgb_to_sh_dc(color);
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let is_left = |i: usize| i % 100 < 50;
+    let is_bottom = |i: usize| i / 100 < 50;
+
+    harness.get_by_label("Select Similar (K)").click();
+    harness.step();
+    let at = screen_pos(&harness, glam::Vec3::new(-0.5, -0.5, 0.0));
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    // The default tolerance takes both reds, and no green.
+    wait_for_selection(&mut harness, |n| n > 0);
+    shot(&mut harness, "similar_1_reds");
+    assert_eq!(selected(&harness), 5000);
+    assert_eq!(selected_where(&harness, |i| !is_left(i)), 0);
+    assert_eq!(harness.state().history.undo_name(), Some("Select Similar"));
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    assert_eq!(steps(&harness), 1);
+
+    // A tighter tolerance (dragging the options bar's field left) keeps
+    // only the clicked red, replacing the selection rather than adding a step.
+    let field = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::SpinButton)
+        .label("Color");
+    let at = harness.get(field).rect().center();
+    // 0.5 per 300 points: 36 points take 0.08 to 0.02.
+    drag(&mut harness, at, at + egui::vec2(-36.0, 0.0));
+    wait_for_selection(&mut harness, |n| n < 5000);
+    shot(&mut harness, "similar_2_tighter");
+    assert_eq!(selected(&harness), 2500);
+    assert_eq!(
+        selected_where(&harness, |i| is_left(i) && is_bottom(i)),
+        2500
+    );
+    assert_eq!(steps(&harness), 1, "the selection was replaced");
+
+    // Shift + click adds what's like the green.
+    let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.0, 0.0));
+    harness.event(Event::PointerMoved(at));
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::SHIFT,
+        });
+        harness.step();
+    }
+    set_modifiers(&mut harness, Modifiers::NONE);
+    wait_for_selection(&mut harness, |n| n > 2500);
+    assert_eq!(selected(&harness), 7500);
+    assert_eq!(steps(&harness), 2);
+
+    // Each undo takes one selection back.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 2500);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
+}
+
+#[test]
+fn select_by_attributes_combines_rules_live() {
+    // Splats grow from left to right (by column).
+    let mut cloud = grid_cloud();
+    for (i, s) in cloud.scales.iter_mut().enumerate() {
+        let column = (i % 100) as f32 / 99.0;
+        *s = [(0.002 + 0.01 * column).ln(); 3];
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Select by Attributes".into()))
+        .expect("the panel's tab");
+    dock.set_active_tab(path).expect("tab exists");
+    // The histograms are counted on the GPU and narrowed in a few rounds.
+    for _ in 0..20 {
+        harness.step();
+    }
+    assert!(harness.state().histograms.is_some());
+
+    // The "Large splats" preset: the largest 5 %, the rightmost columns.
+    harness
+        .get_by_label(&format!("{} Presets", icons::FUNNEL))
+        .click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Large splats").click();
+    wait_for_selection(&mut harness, |n| n > 0);
+    let large = selected(&harness);
+    assert!((400..=600).contains(&large), "{large}");
+    assert_eq!(selected_where(&harness, |i| i % 100 < 90), 0);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    assert_eq!(steps(&harness), 1);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select by Attributes")
+    );
+
+    // And in the upper half: a Height rule, dragged on its histogram from
+    // the middle past the right edge (no upper limit). The panel is small in
+    // the test window: widgets are scrolled into view first (it animates).
+    let add = format!("{} Add rule", icons::PLUS);
+    harness.get_by_label(&add).scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label(&add).click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Height").click();
+    for _ in 0..5 {
+        harness.step();
+    }
+    harness.get_by_label("Height histogram").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    let histogram = harness.get_by_label("Height histogram").rect();
+    drag(
+        &mut harness,
+        histogram.center(),
+        histogram.right_center() + egui::vec2(20.0, 0.0),
+    );
+    wait_for_selection(&mut harness, |n| n < large);
+    shot(&mut harness, "attributes_1_large_and_high");
+    let upper = selected(&harness);
+    assert!(
+        upper.abs_diff(large / 2) <= large / 10,
+        "{upper} of {large}"
+    );
+    // Height is along the scene's up axis, whichever way that is.
+    let up = harness.state().camera.up.to_y_up().inverse() * glam::Vec3::Y;
+    let height = |i: usize| glam::Vec3::from(doc(&harness).splats.positions[i]).dot(up);
+    assert_eq!(selected_where(&harness, |i| height(i) < -0.1), 0);
+    assert_eq!(steps(&harness), 1, "each change replaced the selection");
+
+    // One undo takes it all back.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
 }

@@ -5,6 +5,7 @@ use crate::walk::{Walk, WalkInput, WalkSettings};
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
+use gw_core::attributes::HistogramRequest;
 use gw_render::{
     FrameParams, GpuSplats, LayerParams, Lighting, MeshDraw, OrbitCamera, SceneFrame,
     SceneRenderer, SelectionRequest, SplatRenderer, wgpu,
@@ -47,6 +48,7 @@ struct ViewportCallback {
     scene: SceneFrame,
     /// To ask for more frames while contact shadows are worked out.
     ctx: egui::Context,
+    histograms: Option<HistogramRequest>,
 }
 
 impl CallbackTrait for ViewportCallback {
@@ -86,6 +88,9 @@ impl CallbackTrait for ViewportCallback {
             );
             if let Some(splats) = splats {
                 renderer.prepare(device, queue, encoder, splats, &self.frame);
+                if let Some(request) = &self.histograms {
+                    renderer.histograms(queue, encoder, splats, request);
+                }
             }
         }
         Vec::new()
@@ -363,6 +368,8 @@ pub struct FrameExtras {
     pub lighting: Lighting,
     /// See [`FrameParams::exposure`].
     pub splat_exposure: f32,
+    /// Histograms of the splats' attributes to count this frame.
+    pub histograms: Option<HistogramRequest>,
 }
 
 /// The paint callback that renders the meshes, background and splats into `rect`.
@@ -385,6 +392,7 @@ pub fn viewport_shape(
         lighting: extras.lighting,
         pick: extras.pick,
     };
+    let histograms = extras.histograms;
     let frame = FrameParams {
         view,
         proj,
@@ -410,6 +418,7 @@ pub fn viewport_shape(
             frame,
             scene,
             ctx: ctx.clone(),
+            histograms,
         },
     )
     .into()

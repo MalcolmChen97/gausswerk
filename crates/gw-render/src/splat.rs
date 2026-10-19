@@ -1,10 +1,12 @@
 use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
+use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
-use gw_core::{DepthLimit, SelectionMode, SplatCloud, SplatState, apply_filter_3d};
+use gw_core::{DepthLimit, SelectionMode, SelectionShape, SplatCloud, SplatState, apply_filter_3d};
 
+use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
@@ -119,6 +121,7 @@ pub struct SplatRenderer {
     sorter: RadixSorter,
     select: SelectPipeline,
     pick: PickPipeline,
+    attributes: AttributePipelines,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -145,6 +148,8 @@ pub struct GpuSplats {
     state: wgpu::Buffer,
     selection: SelectionBuffers,
     pick: PickBuffers,
+    /// Selecting by attributes, and histograms of them.
+    attributes: AttributeBuffers,
     /// Sorts the drawn splats back to front (keys and indices from `cs_compact`).
     sort: SortBuffers,
     /// Shading and listing the drawn splats (`cs_project`, `cs_offsets`,
@@ -650,6 +655,7 @@ impl SplatRenderer {
             sorter: RadixSorter::new(device),
             select: SelectPipeline::new(device),
             pick: PickPipeline::new(device),
+            attributes: AttributePipelines::new(device),
         }
     }
 
@@ -791,6 +797,18 @@ impl SplatRenderer {
             capacity,
         );
         let pick = PickBuffers::new(device, &self.pick, &centers, &covs, &state, &layers);
+        let attributes = AttributeBuffers::new(
+            device,
+            &self.attributes,
+            AttributeInputs {
+                centers: &centers,
+                covs: &covs,
+                sh: &sh,
+                state: &state,
+                layers: &layers,
+                hits: &selection.hits,
+            },
+        );
         let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
         let projected = storage_buffer(device, "splat projected", n64 * PROJECTED_BYTES);
         let (groups_x, groups_y) = dispatch_size(capacity.div_ceil(256));
@@ -899,6 +917,7 @@ impl SplatRenderer {
             layers,
             selection,
             pick,
+            attributes,
         }
     }
 
@@ -964,6 +983,7 @@ impl SplatRenderer {
 
         splats.selection.start_readback();
         splats.pick.start_readback();
+        splats.attributes.start_readback();
         let select_frame = SelectFrame {
             view: &frame.view,
             proj: &frame.proj,
@@ -988,7 +1008,21 @@ impl SplatRenderer {
             }
         }
         if let Some(request) = &frame.selection {
-            if splats.count > 0 {
+            if splats.count > 0
+                && let SelectionShape::Attributes(filter) = &request.shape
+            {
+                if splats.selection.begin(encoder, request) {
+                    let layout = splats.layout();
+                    splats.attributes.encode_filter(
+                        queue,
+                        encoder,
+                        &self.attributes,
+                        filter,
+                        layout,
+                    );
+                    splats.selection.end(encoder, request);
+                }
+            } else if splats.count > 0 {
                 if matches!(request.depth, DepthLimit::Surface { .. }) {
                     let key = SurfaceKey {
                         view: frame.view,
@@ -1050,6 +1084,24 @@ impl SplatRenderer {
             pass.dispatch_workgroups(groups.0, groups.1, 1);
         }
         self.sorter.encode(encoder, &splats.sort);
+    }
+
+    /// Records counting histograms of every attribute over the selectable
+    /// splats (`gw_core::attributes`), to be read back with
+    /// [`GpuSplats::poll_histograms`]. Ignored while the last ones are still
+    /// being read back. Call after [`SplatRenderer::prepare`], which writes
+    /// the layer table this uses.
+    pub fn histograms(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        request: &HistogramRequest,
+    ) {
+        let layout = splats.layout();
+        splats
+            .attributes
+            .encode_histograms(queue, encoder, &self.attributes, request, layout);
     }
 
     /// Draws the surface image (see `selection.rs`) for depth-limited
@@ -1247,6 +1299,26 @@ impl GpuSplats {
     /// Whether a pick is still being read back.
     pub fn pick_pending(&self) -> bool {
         self.pick.busy()
+    }
+
+    /// The histograms asked for with [`SplatRenderer::histograms`], once
+    /// they have been read back. Call every frame.
+    pub fn poll_histograms(&mut self, device: &wgpu::Device) -> Option<Histograms> {
+        self.attributes.poll(device)
+    }
+
+    /// Whether histograms are still being counted or read back.
+    pub fn histograms_pending(&self) -> bool {
+        self.attributes.busy()
+    }
+
+    fn layout(&self) -> SplatLayout {
+        SplatLayout {
+            count: self.count,
+            groups: dispatch_size(self.count.div_ceil(256)),
+            sh_words: self.sh_words,
+            sh_degree: self.sh_degree,
+        }
     }
 }
 
