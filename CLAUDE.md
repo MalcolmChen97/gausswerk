@@ -517,6 +517,10 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
   errors and (in release) panics are shown in an `rfd` message box. Debug builds keep the console.
+- Icon (`gausswerk/src/icon.rs`): a bell curve over an orange splat, drawn procedurally at any
+  size (window icon rendered at startup). `cargo run -p gausswerk --example icon` writes
+  `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the
+  web favicon) and `assets/icon.png`; rerun it after changing the drawing.
 - Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving downloads via a Blob link.
 
 Testing:

@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[build-dependencies]
+winresource = "0.1"
+
 [dependencies]
 gw-core.workspace = true
 gw-io.workspace = true
@@ -40,3 +43,4 @@ js-sys = "0.3"
 [dev-dependencies]
 egui_kittest = { version = "0.36.2", features = ["eframe", "wgpu", "snapshot"] }
 pollster = "0.4.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "ico"] }

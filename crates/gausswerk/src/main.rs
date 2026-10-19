@@ -6,6 +6,7 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 mod app;
+mod icon;
 mod lighting;
 mod loader;
 mod theme;
@@ -58,7 +59,12 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Gausswerk")
             .with_inner_size([1280.0, 800.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(eframe::egui::IconData {
+                rgba: icon::rgba(icon::WINDOW_ICON_SIZE),
+                width: icon::WINDOW_ICON_SIZE,
+                height: icon::WINDOW_ICON_SIZE,
+            }),
         wgpu_options: wgpu_options(),
         ..Default::default()
     };
