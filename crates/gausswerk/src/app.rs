@@ -15,6 +15,7 @@ use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::mesh::Id;
 use gw_core::paint::PaintPreview;
+use gw_core::sh_bands::ShUsage;
 use gw_core::{
     ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
     SelectionMode, SelectionStats, SplatCloud, StateCounts, transform::rotation_part,
@@ -120,6 +121,8 @@ pub struct GausswerkApp {
     /// Histograms a panel asked for this frame, and the last ones counted.
     histogram_request: Option<HistogramRequest>,
     histograms: Option<Histograms>,
+    /// The SH bands each layer uses (Layers panel), counted a bit per frame.
+    sh_usage: ShUsage,
     /// Focusing on the point under the cursor: the pick to request this frame
     /// (viewport pixels), the one being read back, and the camera turning.
     focus_request: Option<[f32; 2]>,
@@ -300,6 +303,7 @@ impl GausswerkApp {
             amendable: None,
             histogram_request: None,
             histograms: None,
+            sh_usage: ShUsage::default(),
             focus_request: None,
             pending_focus: None,
             focus_anim: None,
@@ -939,6 +943,7 @@ impl GausswerkApp {
             return;
         };
         let dirty = std::mem::take(&mut doc.dirty);
+        self.sh_usage.mark(&dirty);
         // Every edit bumps the revision; some (like undoing a paste) change
         // the splat count without marking anything dirty.
         let edited = self.counted_revision != Some(doc.revision);
@@ -1685,6 +1690,11 @@ impl eframe::App for GausswerkApp {
         self.update_axes_editing(&ctx);
         let job_message = self.poll_job(&ctx);
         self.sync_gpu();
+        if let Some(doc) = self.document.as_deref()
+            && self.sh_usage.update(doc)
+        {
+            ctx.request_repaint();
+        }
         // After the sync, which shows the scene summary when splats change.
         if let Some(message) = job_message {
             self.status = message;

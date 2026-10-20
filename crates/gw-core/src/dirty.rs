@@ -75,6 +75,18 @@ impl DirtyChunks {
         }
     }
 
+    /// Indices of the marked chunks of a cloud of `len` splats, in order
+    /// (exact, unlike [`Self::ranges`], which merges them).
+    pub fn chunks(&self, len: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..len.div_ceil(Self::CHUNK)).filter(|&c| {
+            self.all
+                || self
+                    .bits
+                    .get(c / 64)
+                    .is_some_and(|w| w & (1 << (c % 64)) != 0)
+        })
+    }
+
     /// Splat ranges covering every marked chunk, clipped to `len` splats,
     /// sorted and non-overlapping. Neighbouring ranges are merged, and the
     /// closest ones too until at most [`Self::MAX_RANGES`] remain.

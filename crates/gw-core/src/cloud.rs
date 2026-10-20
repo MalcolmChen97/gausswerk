@@ -133,13 +133,19 @@ impl SplatCloud {
             return;
         }
         let old = self.sh_rest_count;
+        self.sh_rest_count = count;
+        if old == 0 || count == 0 {
+            // All zeros, or nothing: no need to go splat by splat (a zeroed
+            // allocation of gigabytes is nearly free).
+            self.sh_rest = vec![0.0; self.len() * count];
+            return;
+        }
         let rest = std::mem::take(&mut self.sh_rest);
         self.sh_rest = Vec::with_capacity(self.len() * count);
         for i in 0..self.len() {
             self.sh_rest
                 .extend(convert_sh_rest(&rest[i * old..(i + 1) * old], count));
         }
-        self.sh_rest_count = count;
     }
 }
 

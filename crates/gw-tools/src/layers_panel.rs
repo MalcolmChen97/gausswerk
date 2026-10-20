@@ -3,6 +3,7 @@
 //! a menu per layer, and the active layer's color adjustment.
 
 use gw_core::mesh::Id;
+use gw_core::sh_bands::{self, BandCounts, ReduceShBands};
 use gw_core::{
     AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder,
 };
@@ -34,6 +35,8 @@ enum Action {
     Duplicate(usize),
     Select(usize),
     Delete(usize),
+    /// Clear the layer's SH bands above the given one.
+    ReduceSh(usize, u8),
     MergeInto {
         src: usize,
         dst: usize,
@@ -155,6 +158,7 @@ impl LayersPanel {
                 }
             }
             Action::Delete(index) => ctx.execute(RemoveLayer::new(index)),
+            Action::ReduceSh(index, keep) => ctx.execute(ReduceShBands::new(index, keep)),
             Action::MergeInto { src, dst } => {
                 if let Some(merge) = MergeLayer::new(doc, src, dst) {
                     ctx.execute(merge);
@@ -206,6 +210,9 @@ impl LayersPanel {
             ui.close();
         }
         Self::merge_menu(ui, ctx, index, actions);
+        if !layer.is_mesh() {
+            Self::sh_menu(ui, ctx, index, actions);
+        }
         ui.separator();
         if ui
             .add_enabled(live_layers > 1, egui::Button::new("Delete"))
@@ -250,8 +257,58 @@ impl LayersPanel {
         });
     }
 
+    /// The highest SH band the document stores, for every splat.
+    fn stored_band(ctx: &EditorContext<'_>) -> u8 {
+        let per = ctx.document.splats.sh_rest_count / 3;
+        (0..=sh_bands::MAX_BAND)
+            .rev()
+            .find(|&b| sh_bands::coefficients(b) <= per)
+            .unwrap_or(0)
+    }
+
+    /// The SH bands splat layer `index` uses, once counted.
+    fn layer_bands(ctx: &EditorContext<'_>, index: usize) -> Option<BandCounts> {
+        ctx.sh_usage?.layer(index)
+    }
+
+    /// "Reduce SH": clear the layer's view-dependent color above a band.
+    fn sh_menu(
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        index: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let stored = Self::stored_band(ctx);
+        let uses = match Self::layer_bands(ctx, index) {
+            Some(bands) => format!("This layer uses SH {}", bands.highest()),
+            None => "This layer's SH bands are still being counted".to_owned(),
+        };
+        ui.add_enabled_ui(stored > 0, |ui| {
+            ui.menu_button("Reduce SH", |ui| {
+                for keep in (0..stored).rev() {
+                    let label = match keep {
+                        0 => "Keep SH 0 (no view-dependent color)".to_owned(),
+                        k => format!("Keep up to SH {k}"),
+                    };
+                    if ui.button(label).clicked() {
+                        actions.push(Action::ReduceSh(index, keep));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(format!(
+                "{uses}; the scene stores SH {stored} for every splat. Clearing the higher \
+                 bands (view-dependent color) of the layers that use them lets the scene \
+                 store fewer: less memory and smaller files."
+            ))
+            .on_disabled_hover_text("The scene has no view-dependent color (SH 0).");
+        });
+    }
+
     fn list(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>, actions: &mut Vec<Action>) {
         let counts = self.counts(ctx);
+        let stored_band = Self::stored_band(ctx);
         let doc = ctx.document;
         let active = doc.active_layer;
         let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
@@ -299,19 +356,36 @@ impl LayersPanel {
                 if !layer.visible {
                     name = name.weak();
                 }
+                // The SH bands used, when the scene stores any.
+                let bands = Self::layer_bands(ctx, index);
+                let (sh, sh_hint) = match bands {
+                    _ if layer.is_mesh() || stored_band == 0 => (String::new(), String::new()),
+                    None => ("SH… · ".to_owned(), String::new()),
+                    Some(b) => (
+                        format!("SH{} · ", b.highest()),
+                        format!(
+                            "\n\nSH {}: {} of {} splats ({:.1} %) have view-dependent color \
+                             (the scene stores SH {stored_band}).",
+                            b.highest(),
+                            b.view_dependent(),
+                            b.total(),
+                            100.0 * b.view_dependent() as f64 / b.total().max(1) as f64,
+                        ),
+                    ),
+                };
                 let response = ui
                     .add(
                         egui::Button::selectable(index == active, name)
                             .right_text(
-                                egui::RichText::new(format!("{}{unit}", counts[index])).weak(),
+                                egui::RichText::new(format!("{sh}{}{unit}", counts[index])).weak(),
                             )
                             .min_size(egui::vec2(ui.available_width(), 0.0))
                             .sense(egui::Sense::click_and_drag()),
                     )
-                    .on_hover_text(
+                    .on_hover_text(format!(
                         "Double-click to rename, right-click for more. Drag to reorder, or \
-                         onto another layer of the same kind to merge into it.",
-                    );
+                         onto another layer of the same kind to merge into it.{sh_hint}"
+                    ));
                 response.dnd_set_drag_payload(DraggedLayer(index));
                 if response.clicked() || response.drag_started() {
                     actions.push(Action::Activate(index));

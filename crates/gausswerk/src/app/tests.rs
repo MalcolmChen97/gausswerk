@@ -3627,3 +3627,64 @@ fn select_by_attributes_combines_rules_live() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 0);
 }
+
+#[test]
+fn layers_show_their_sh_bands_and_reduce_them() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // An SH-3 layer pads the SH-0 grid to SH 3; half its splats use band 3.
+    let mut sh3 = SplatCloud::with_capacity(100, 45);
+    for i in 0..100 {
+        sh3.positions.push([i as f32 * 0.01, 0.5, 0.0]);
+        sh3.scales.push([0.01f32.ln(); 3]);
+        sh3.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        sh3.opacities.push(3.0);
+        sh3.sh_dc.push([0.0; 3]);
+        sh3.sh_rest
+            .extend((0..45).map(|_| if i % 2 == 0 { 0.1 } else { 0.0 }));
+    }
+    harness.state_mut().execute(Box::new(gw_core::AddLayer::new(
+        "Paste",
+        sh3,
+        gw_core::Layer::new("sh3"),
+        false,
+    )));
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).splats.sh_rest_count, 45);
+    let usage = &harness.state().sh_usage;
+    assert_eq!(usage.layer(0).map(|b| b.highest()), Some(0));
+    let bands = usage.layer(1).expect("counted");
+    assert_eq!((bands.highest(), bands.view_dependent()), (3, 50));
+
+    // Layer ⏷ → Reduce SH → Keep SH 0 (menus measure themselves first).
+    harness.get_by_label("Layer ⏷").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Reduce SH ⏵").click();
+    harness.step();
+    harness.step();
+    harness
+        .get_by_label("Keep SH 0 (no view-dependent color)")
+        .click();
+    harness.step();
+    harness.step();
+    // No layer uses SH any more, so none is stored (or uploaded).
+    assert_eq!(doc(&harness).splats.sh_rest_count, 0);
+    assert_eq!(harness.state().sh_degree, 0);
+    assert_eq!(
+        harness.state().sh_usage.layer(1).map(|b| b.highest()),
+        Some(0)
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats.sh_rest_count, 45);
+    assert_eq!(harness.state().sh_degree, 3);
+    assert_eq!(
+        harness.state().sh_usage.layer(1).map(|b| b.highest()),
+        Some(3)
+    );
+}

@@ -6,6 +6,7 @@ use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
+use gw_core::sh_bands::ShUsage;
 use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
 
 mod job;
@@ -437,6 +438,9 @@ pub struct EditorContext<'a> {
     /// The last histograms counted for anyone's request
     /// ([`EditorContext::request_histograms`]); check their `tag`.
     pub histograms: Option<&'a Histograms>,
+    /// The SH bands each layer uses, counted in the background (set by
+    /// the app after [`EditorContext::new`]).
+    pub sh_usage: Option<&'a ShUsage>,
     actions: &'a mut Vec<ToolAction>,
 }
 
@@ -465,6 +469,7 @@ impl<'a> EditorContext<'a> {
             camera,
             tool_preview,
             histograms,
+            sh_usage: None,
             actions,
         }
     }

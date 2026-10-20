@@ -25,6 +25,7 @@ pub mod progress;
 pub mod relight;
 pub mod selection;
 pub mod sh;
+pub mod sh_bands;
 mod state;
 pub mod tint;
 pub mod transform;

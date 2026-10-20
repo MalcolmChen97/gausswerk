@@ -313,6 +313,16 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   Rename, Duplicate (splat layers copy their splats in layer space), Select contents, Merge into ▸,
   Delete. Panel actions are collected while drawing and run afterwards. Tests: a menu's
   first frame is a sizing pass (buttons disabled), so step twice after opening one.
+- SH bands per layer (`gw_core::sh_bands`): all splats share one SH layout, so one SH-3 layer
+  pads SH-0 ones with zeros (the house project: 6 GB, 1.5M of 23.5M splats really SH 3).
+  `ShUsage` (app-owned, `EditorContext::sh_usage`) keeps each splat's highest non-zero band
+  (1 byte) and per-chunk counts per layer; `sync_gpu` feeds it the dirty marks, `update` redoes
+  ≤ 512 chunks of SH reads / 4096 chunks of recounts per frame (state-only changes just recount).
+  House: full count 45 frames × ≤ 4 ms, select all 6 × ≤ 1.4 ms. Rows show "SH3 · count"
+  (hover: share view-dependent). Layer menu → Reduce SH → Keep up to SH k: `ReduceShBands`
+  clears the layer's bands above k (deleted splats too) and shrinks `sh_rest_count` to the
+  highest band a live splat keeps; undo restores every changed row (90–240 ms per layer, undo
+  36 ms on the house). `gw-io` example `sh_bands` times it on a file.
 - Rendering: GPU radix depth sort, SH ≤ 3, optional Mip-Splatting 2D filter. Per-splat state
   word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
   matrix, opacity, visibility) is bound in the render, selection, pick and sky shaders

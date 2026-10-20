@@ -292,7 +292,7 @@ impl GausswerkApp {
         let mut actions = Vec::new();
         // Disjoint field borrows: the tool comes from `registry` (or is the
         // axes editor) while the context borrows `document` and the settings.
-        let editor = EditorContext::new(
+        let mut editor = EditorContext::new(
             doc,
             &mut self.selection_settings,
             &mut self.transform_settings,
@@ -304,6 +304,7 @@ impl GausswerkApp {
             self.histograms.as_ref(),
             &mut actions,
         );
+        editor.sh_usage = Some(&self.sh_usage);
         let mut ctx = ToolContext {
             ui,
             response: &response,
@@ -491,6 +492,7 @@ impl GausswerkApp {
             self.histograms.as_ref(),
             &mut self.frame_actions,
         );
+        ctx.sh_usage = Some(&self.sh_usage);
         panel.ui(ui, &mut ctx);
     }
 }
