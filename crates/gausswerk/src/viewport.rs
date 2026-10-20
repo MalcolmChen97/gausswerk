@@ -79,6 +79,14 @@ impl CallbackTrait for ViewportCallback {
             if busy {
                 self.ctx.request_repaint();
             }
+            scene.update_sun_shadows(
+                device,
+                queue,
+                encoder,
+                &self.scene,
+                splats.as_mut().map(|s| (&*renderer, s)),
+                &self.frame,
+            );
             scene.prepare(
                 device,
                 queue,

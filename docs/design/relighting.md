@@ -67,10 +67,18 @@ lowering the exposure brings a sunny relight back into range.
    *Relit* setting (default on, saved in projects), the gain in `shade`
    (`splat.wgsl`), and the caveat reporting below. Every splat facing the sun is
    lit, so a strong sun looks flat; the default stays soft.
-2. **Sun shadows from splats.** A shadow map of the splats along the sun
-   (stochastic alpha like `fs_occluder`) plus the meshes' shadow map. Splats in
-   shadow lose the sun term. The same map can later let splats cast sun shadows
-   onto meshes.
+2. **Sun shadows from splats** (done). With *Hard shadows* on, a 4096² depth map
+   along the sun covers the scene's sphere (`edit::scene_sphere`, cached per
+   revision → `Relight::shadow_region`). Splats of casting layers (contact
+   shadow *Casts*) are drawn into it with the sky occluder pipeline
+   (stochastic alpha, `sky.z` = 3: every splat, no candidate list), only when
+   the splats or the sun change. Meshes are drawn on a copy of it, when they
+   move. Relit splats look their center up in `cs_project` (3 × 3 filtered
+   compares, bias 2 × their extent along the sun + 2 texels) and lose the sun
+   term in shadow. The mesh shader samples the same map in place of its own, so
+   splats shadow meshes too. On the house scan (57 units across, 1.4 cm texels)
+   the house, trees and fence cast clean shadows, and lit grass has no visible
+   acne.
 3. **Sky occlusion (AO / bent normal) per splat** from the contact-shadow
    machinery's 64 sky directions, so a directional sky (bright zenith, sunset
    side) darkens crevices and sides facing away. Under the overcast assumption
@@ -84,11 +92,13 @@ disclaimer:
 
 - **View-dependent splats** (reflections, shiny materials). Their SH rest holds
   highlights and sky reflections at fixed places, and relighting can't move
-  them. The Layers panel shows each relit splat layer's share of splats with
-  noticeable view-dependent colour (sampled; the same measure as the *View-dependent
-  color* attribute), e.g. "18 % view-dependent: relit as matte". Above a few
-  percent it's highlighted, and the Lighting tab points there. Select them with the
-  *Shiny* preset of Select by Attributes.
+  them. The Lighting tab lists relit splat layers whose opacity is more than
+  5 % in view-dependent splats (`gw_core::relight::layer_reports`: sampled; the
+  measure of the *View-dependent color* attribute above 0.15, which a matte
+  marble statue's 95th percentile stays under), e.g. "⚠ Car: 18 %
+  view-dependent: relit as matte, highlights stay". It's measured only while
+  relighting is on and the document changed, so other edits pay nothing. Select
+  them with the *Shiny* preset of Select by Attributes.
 - **Captures that weren't overcast.** Their baked sun shadows and shading stay and
   clash with the new sun. Not detected yet: a fit of luminance against normal
   direction would find a directional key light, but the normal's sign is

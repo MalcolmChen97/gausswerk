@@ -17,7 +17,9 @@ use crate::selection::{
 };
 
 pub(crate) mod sky;
+pub(crate) mod sun;
 pub(crate) use sky::{SkyBatch, SkyView};
+pub(crate) use sun::SUN_MAP_SIZE;
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -112,6 +114,11 @@ pub struct SplatRenderer {
     occluder_layout: wgpu::BindGroupLayout,
     /// Bound when there are no meshes.
     no_occluder: wgpu::BindGroup,
+    /// Group 2 without the sun's shadow map (`splat/sun.rs`): for the
+    /// render pipelines and for `cs_project`.
+    no_sun: wgpu::BindGroup,
+    no_sun_project: wgpu::BindGroup,
+    sun_sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     srgb_target: bool,
     /// The format of the targets [`SplatRenderer::paint`] draws into.
@@ -179,6 +186,10 @@ pub struct GpuSplats {
     pub(crate) sky_strength: f32,
     /// The sky occlusion's working buffers, made on first use.
     sky: Option<sky::SplatSky>,
+    /// The sun's shadow map for relighting, if there is one.
+    sun: Option<sun::SplatSun>,
+    /// Uniforms and bind group for drawing the splats into it.
+    sun_occluder: Option<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 #[derive(Debug)]
@@ -513,9 +524,15 @@ impl SplatRenderer {
             }],
         });
 
+        let sun_layout = sun::layout(device);
+
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("splat pipeline layout"),
-            bind_group_layouts: &[Some(&bind_group_layout), Some(&occluder_layout)],
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&occluder_layout),
+                Some(&sun_layout),
+            ],
             immediate_size: 0,
         });
 
@@ -641,6 +658,9 @@ impl SplatRenderer {
         let project_pipeline = compute("splat projection", "cs_project");
         let offsets_pipeline = compute("splat list offsets", "cs_offsets");
         let compact_pipeline = compute("splat list", "cs_compact");
+        let sun_sampler = sun::sampler(device);
+        let (no_sun, no_sun_project) =
+            sun::stand_ins(device, &sun_layout, &project_pipeline, &sun_sampler);
 
         Self {
             pipeline,
@@ -650,6 +670,9 @@ impl SplatRenderer {
             bind_group_layout,
             occluder_layout,
             no_occluder,
+            no_sun,
+            no_sun_project,
+            sun_sampler,
             uniforms,
             srgb_target: target_format.is_srgb(),
             target_format,
@@ -901,6 +924,8 @@ impl SplatRenderer {
             sky_shade,
             sky_strength: 0.0,
             sky: None,
+            sun: None,
+            sun_occluder: None,
             count: 0,
             capacity,
             sh_rest_count,
@@ -981,7 +1006,10 @@ impl SplatRenderer {
             }),
             sky: [splats.sky_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
-            relight: RelightGpu::new(frame.relight.as_ref()),
+            relight: RelightGpu::new(
+                frame.relight.as_ref(),
+                splats.sun.as_ref().map(|s| &s.params),
+            ),
             place,
             lattice,
         };
@@ -1081,6 +1109,11 @@ impl SplatRenderer {
             });
             pass.set_pipeline(&self.project_pipeline);
             pass.set_bind_group(0, &splats.project_bind_group, &[]);
+            let sun = splats
+                .sun
+                .as_ref()
+                .map_or(&self.no_sun_project, |s| &s.project_group);
+            pass.set_bind_group(2, sun, &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
             pass.set_pipeline(&self.offsets_pipeline);
             pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
@@ -1157,6 +1190,7 @@ impl SplatRenderer {
         pass.set_pipeline(&self.surface_pipeline);
         pass.set_bind_group(0, &splats.bind_group, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
+        pass.set_bind_group(2, &self.no_sun, &[]);
         pass.draw(0..4, 0..splats.count);
     }
 

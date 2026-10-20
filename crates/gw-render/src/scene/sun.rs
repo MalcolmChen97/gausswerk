@@ -1,0 +1,277 @@
+//! The sun's shadow map while splats are relit: splats and meshes in one
+//! depth map over the whole scene (`Relight::shadow_region`), seen along
+//! the sun. Relit splats look themselves up in it (`sun_visibility` in
+//! `splat.wgsl`), and the mesh shader uses it in place of its own map of
+//! meshes alone, so splats shade meshes too.
+//!
+//! Drawing millions of splats is slow, so they have a map of their own,
+//! drawn only when they or the sun change. The shown map is a copy of it
+//! with the (few) meshes drawn on top, made again when those move.
+
+use glam::{Mat4, Vec3};
+use gw_core::lattice::Lattice;
+use gw_core::mesh::Id;
+
+use super::occlusion::depth_pass;
+use super::{SceneFrame, SceneRenderer, ShadowMap, draw_buffer};
+use crate::placement::LayerParams;
+use crate::relight::SunShadowParams;
+use crate::splat::sun::SunView;
+use crate::splat::{FrameParams, GpuSplats, SUN_MAP_SIZE, SplatRenderer, sky::OCCLUDER_FORMAT};
+
+/// What the splats' map shows: when it changes, draw it again.
+#[derive(PartialEq)]
+struct SplatMapKey {
+    matrix: Mat4,
+    splats: Option<SplatKey>,
+}
+
+#[derive(PartialEq)]
+struct SplatKey {
+    id: u64,
+    generation: u64,
+    layers: Vec<LayerParams>,
+    transform: Option<Mat4>,
+    lattice: Option<Lattice>,
+    mip_filter: bool,
+}
+
+/// What the shown map shows on top of the splats' map.
+#[derive(PartialEq)]
+struct MapKey {
+    splat_version: u32,
+    casters: Vec<(Id, Mat4)>,
+}
+
+/// The GPU side, made on first use (two 4096² depth maps, 128 MB).
+struct SunGpu {
+    splat_map: wgpu::Texture,
+    map: wgpu::Texture,
+    map_view: wgpu::TextureView,
+    /// The light matrix (`shadow.wgsl`'s group 0).
+    light: wgpu::Buffer,
+    light_group: wgpu::BindGroup,
+    draws: wgpu::Buffer,
+    draw_group: wgpu::BindGroup,
+}
+
+/// State of the sun's shadow map for relighting; part of [`SceneRenderer`].
+#[derive(Default)]
+pub(super) struct SunShadows {
+    gpu: Option<SunGpu>,
+    splat_key: Option<SplatMapKey>,
+    splat_version: u32,
+    key: Option<MapKey>,
+    version: u32,
+    /// Where the shown map is, while there is one.
+    shown: Option<ShadowMap>,
+}
+
+impl SunShadows {
+    /// The shown map, if any, for the mesh shader.
+    pub(super) fn shown(&self) -> Option<(&wgpu::TextureView, &ShadowMap)> {
+        Some((&self.gpu.as_ref()?.map_view, self.shown.as_ref()?))
+    }
+}
+
+fn depth_map(device: &wgpu::Device, label: &str) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: SUN_MAP_SIZE,
+            height: SUN_MAP_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: OCCLUDER_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// The sun's view of the sphere `center`, `radius`, looking along `dir`
+/// (a unit vector towards the sun).
+fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> SunView {
+    let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+    let far = radius * 4.0;
+    SunView {
+        view: glam::camera::rh::view::look_to_mat4(center + dir * radius * 2.0, -dir, up),
+        proj: glam::camera::rh::proj::directx::orthographic(
+            -radius, radius, -radius, radius, 0.0, far,
+        ),
+        far,
+    }
+}
+
+impl SceneRenderer {
+    /// Keeps the sun's shadow map of splats and meshes up to date while
+    /// splats are relit with a sun that casts shadows
+    /// ([`crate::Relight::shadow_region`] set), and drops it otherwise.
+    /// Call once a frame before [`SceneRenderer::prepare`] and
+    /// [`SplatRenderer::prepare`].
+    pub fn update_sun_shadows(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &SceneFrame,
+        mut splats: Option<(&SplatRenderer, &mut GpuSplats)>,
+        splat_frame: &FrameParams,
+    ) {
+        let region = splat_frame.relight.and_then(|r| r.shadow_region);
+        let sun = frame.lighting.sun.filter(|s| s.shadows);
+        let (Some((center, radius)), Some(sun)) = (region, sun) else {
+            if let Some((renderer, gpu)) = splats {
+                renderer.set_sun_shadow(device, gpu, None);
+            }
+            if self.sun.gpu.is_some() {
+                self.sun = Default::default();
+                self.rebind_frame(device);
+            }
+            return;
+        };
+        if self.sun.gpu.is_none() {
+            let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
+            let light = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sun shadow light"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sun shadow light"),
+                layout: &self.shadow_frame_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: light.as_entire_binding(),
+                }],
+            });
+            let map = depth_map(device, "sun shadow map");
+            self.sun.gpu = Some(SunGpu {
+                splat_map: depth_map(device, "sun shadow map of splats"),
+                map_view: map.create_view(&Default::default()),
+                map,
+                light,
+                light_group,
+                draws,
+                draw_group,
+            });
+        }
+
+        let radius = radius.max(1e-3);
+        let view = sun_view(center, radius, sun.direction.normalize());
+        let matrix = view.proj * view.view;
+        let casters = self.sky_casters(&frame.draws);
+        let gpu = self.sun.gpu.as_mut().expect("made above");
+
+        // The splats alone, when they or the sun changed.
+        let splat_key = SplatMapKey {
+            matrix,
+            splats: splats.as_ref().map(|(_, gpu)| SplatKey {
+                id: gpu.id(),
+                generation: gpu.generation(),
+                layers: splat_frame.layers.clone(),
+                transform: splat_frame.selection_transform,
+                lattice: splat_frame.selection_lattice.clone(),
+                mip_filter: splat_frame.mip_filter,
+            }),
+        };
+        if self.sun.splat_key.as_ref() != Some(&splat_key) {
+            self.sun.splat_key = Some(splat_key);
+            self.sun.splat_version = self.sun.splat_version.wrapping_add(1);
+            let target = gpu.splat_map.create_view(&Default::default());
+            match &mut splats {
+                Some((renderer, splats)) => renderer.draw_sun_occluders(
+                    device,
+                    queue,
+                    encoder,
+                    splats,
+                    splat_frame,
+                    &view,
+                    &target,
+                ),
+                None => drop(depth_pass(encoder, "sun shadow splats", &target)),
+            }
+        }
+
+        // Then the meshes on a copy, when they moved or the splats did.
+        let key = MapKey {
+            splat_version: self.sun.splat_version,
+            casters: casters.key.clone(),
+        };
+        if self.sun.key.as_ref() != Some(&key) {
+            self.sun.key = Some(key);
+            self.sun.version = self.sun.version.wrapping_add(1);
+            encoder.copy_texture_to_texture(
+                gpu.splat_map.as_image_copy(),
+                gpu.map.as_image_copy(),
+                gpu.map.size(),
+            );
+            if casters.uniforms.len() as u64 > gpu.draws.size() {
+                let count = (casters.uniforms.len() as u64 / self.draw_stride).next_power_of_two();
+                (gpu.draws, gpu.draw_group) =
+                    draw_buffer(device, &self.draw_layout, self.draw_stride, count);
+            }
+            queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
+            queue.write_buffer(
+                &gpu.light,
+                0,
+                bytemuck::bytes_of(&matrix.to_cols_array_2d()),
+            );
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sun shadow meshes"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &gpu.map_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &gpu.light_group, &[]);
+            for &(primitive, offset) in &casters.items {
+                let p = &self.cache.primitives[&primitive];
+                pass.set_bind_group(1, &gpu.draw_group, &[offset]);
+                pass.set_vertex_buffer(0, p.vertices.slice(..));
+                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..p.index_count, 0, 0..1);
+            }
+        }
+
+        let texel = 2.0 * radius / SUN_MAP_SIZE as f32;
+        if let Some((renderer, splats)) = splats {
+            let params = SunShadowParams {
+                matrix,
+                texel,
+                depth_scale: 1.0 / view.far,
+                version: self.sun.version,
+            };
+            renderer.set_sun_shadow(device, splats, Some((&gpu.map_view, params)));
+        }
+        let first = self.sun.shown.is_none();
+        self.sun.shown = Some(ShadowMap {
+            matrix,
+            texel,
+            enabled: true,
+        });
+        if first {
+            self.rebind_frame(device);
+        }
+    }
+
+    /// The sun's shadow map the mesh shader samples.
+    pub(super) fn shown_shadow_view(&self) -> &wgpu::TextureView {
+        self.sun.shown().map_or(&self.shadow_view, |(view, _)| view)
+    }
+}

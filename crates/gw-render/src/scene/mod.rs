@@ -17,6 +17,7 @@ mod cache;
 pub(crate) mod environment;
 mod mipmap;
 mod occlusion;
+mod sun;
 
 use std::collections::HashMap;
 
@@ -348,6 +349,8 @@ pub struct SceneRenderer {
     /// The mesh-to-splat bake, made on first use.
     baker: Option<bake::Baker>,
     sky: SkyOcclusion,
+    /// The sun's shadow map of splats and meshes while splats are relit.
+    sun: sun::SunShadows,
 }
 
 impl SceneRenderer {
@@ -638,6 +641,7 @@ impl SceneRenderer {
             active: false,
             baker: None,
             sky,
+            sun: Default::default(),
         }
     }
 
@@ -670,7 +674,7 @@ impl SceneRenderer {
             &self.frame_buffer,
             &self.environment,
             &self.env_sampler,
-            &self.shadow_view,
+            self.shown_shadow_view(),
             &self.shadow_sampler,
             &self.sky.uniform,
             self.sky.shown_maps(),
@@ -721,8 +725,11 @@ impl SceneRenderer {
         }
         let items = draws.items.as_slice();
         let lighting = &frame.lighting;
-        let shadow =
-            self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow_view);
+        // While splats are relit, the sun's map of splats and meshes.
+        let shadow = match self.sun.shown() {
+            Some((_, shown)) => shown.clone(),
+            None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow_view),
+        };
 
         let proj = reverse_depth(frame.proj);
         let view_proj = proj * frame.view;
@@ -1182,6 +1189,7 @@ struct Draws {
 }
 
 /// Where the sun's shadow map is, for the frame uniform.
+#[derive(Clone)]
 struct ShadowMap {
     /// World to shadow-map space.
     matrix: Mat4,
@@ -1378,6 +1386,8 @@ mod tests {
         layer_of: Vec<u16>,
         /// [`FrameParams::exposure`] (1 if `None`).
         splat_exposure: Option<f32>,
+        /// [`FrameParams::relight`].
+        relight: Option<crate::Relight>,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1460,7 +1470,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: frame.is_active(),
             exposure: layers.splat_exposure.unwrap_or(1.0),
-            relight: None,
+            relight: layers.relight,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -1495,6 +1505,8 @@ mod tests {
             }
         }
         let mut encoder = device.create_command_encoder(&Default::default());
+        let splats = splat_renderer.as_ref().zip(gpu_splats.as_mut());
+        scene.update_sun_shadows(&device, &queue, &mut encoder, &frame, splats, &splat_frame);
         scene.prepare(&device, &queue, &mut encoder, &frame, occluder_layout);
         if let (Some(r), Some(gpu)) = (&splat_renderer, &mut gpu_splats) {
             r.prepare(&device, &queue, &mut encoder, gpu, &splat_frame);
@@ -1733,6 +1745,92 @@ mod tests {
         assert!(translucent > 0.7 * opaque, "{translucent} vs {opaque}");
     }
 
+    /// The sun straight above (casting shadows), and splats relit by it with
+    /// shadows over the test scenes.
+    fn relit_under_sun(shadows: bool) -> (Lighting, TestLayers) {
+        let lighting = Lighting {
+            sun: Some(Sun {
+                direction: Vec3::Y,
+                color: Vec3::ONE,
+                intensity: 3.0,
+                shadows,
+            }),
+            ..Default::default()
+        };
+        let mut relight = crate::Relight::new(&lighting, crate::relight::overcast_sh(), 1.0);
+        relight.shadow_region = Some((Vec3::new(0.0, -1.0, -8.0), 10.0));
+        let layers = TestLayers {
+            relight: Some(relight),
+            ..Default::default()
+        };
+        (lighting, layers)
+    }
+
+    /// A roof of splats floating over (0, -2, -7), out of the camera's way.
+    fn splat_roof(cloud: &mut SplatCloud) {
+        splat_sheet(cloud, 1, 0.0, [-1.5, 1.5], [-8.5, -5.5], 0.05);
+    }
+
+    #[test]
+    fn relit_splats_shadow_splats_from_the_sun() {
+        let mut cloud = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut cloud, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        splat_roof(&mut cloud);
+        let render = |shadows| {
+            let (lighting, layers) = relit_under_sun(shadows);
+            render_layers(&[], Some(&cloud), &layers, lighting, 1.2, 0)
+        };
+        let Some(on) = render(true) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(false).unwrap();
+        let (under, aside) = (luma(pixel(&on, 32, 45)), luma(pixel(&on, 12, 45)));
+        // The sun is three times the sky's light: in shadow, about half as
+        // bright in sRGB-encoded values.
+        assert!(under < aside * 0.7, "under the roof {under}, aside {aside}");
+        let (under_off, aside_off) = (luma(pixel(&off, 32, 45)), luma(pixel(&off, 12, 45)));
+        assert!(
+            (under_off - aside_off).abs() < 3.0,
+            "without shadows: {under_off} vs {aside_off}"
+        );
+        assert!((aside - aside_off).abs() < 3.0, "{aside} vs {aside_off}");
+    }
+
+    #[test]
+    fn relit_splats_shadow_meshes_from_the_sun() {
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let mut roof = SplatCloud::with_capacity(0, 0);
+        splat_roof(&mut roof);
+        let render = |shadows| {
+            let (lighting, layers) = relit_under_sun(shadows);
+            render_layers(&[&floor], Some(&roof), &layers, lighting, 1.2, 0)
+        };
+        let Some(on) = render(true) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (under, aside) = (luma(pixel(&on, 32, 45)), luma(pixel(&on, 12, 45)));
+        // The white floor is bright enough in the sun for tone mapping to
+        // compress it, and the shadow with it.
+        assert!(
+            under < aside - 15.0,
+            "under the roof {under}, aside {aside}"
+        );
+        // Without relighting, meshes keep their own map, of meshes alone.
+        let lighting = relit_under_sun(true).0;
+        let plain = render_layers(
+            &[&floor],
+            Some(&roof),
+            &TestLayers::default(),
+            lighting,
+            1.2,
+            0,
+        )
+        .unwrap();
+        let (under, aside) = (luma(pixel(&plain, 32, 45)), luma(pixel(&plain, 12, 45)));
+        assert!((under - aside).abs() < 3.0, "{under} vs {aside}");
+    }
     #[test]
     fn contact_shadows_darken_meshes_next_to_splats() {
         // A splat wall stands on a mesh floor: the floor in front of it is

@@ -360,7 +360,7 @@ impl SplatRenderer {
                 paint_opacity: [0.0; 4],
                 sky: [0.0, 1.0 / view.far, group, view.seed as f32],
                 prepass: [0; 4],
-                relight: RelightGpu::new(None),
+                relight: RelightGpu::new(None, None),
                 place,
                 lattice,
             };
@@ -383,6 +383,7 @@ impl SplatRenderer {
             pass.set_pipeline(&self.occluder_pipeline);
             pass.set_bind_group(0, bind_group, &[]);
             pass.set_bind_group(1, &self.no_occluder, &[]);
+            pass.set_bind_group(2, &self.no_sun, &[]);
             pass.draw_indirect(&sky.indirect, 0);
         }
     }

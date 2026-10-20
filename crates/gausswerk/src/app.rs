@@ -101,6 +101,7 @@ pub struct GausswerkApp {
     /// The environment map's irradiance, for relighting splats.
     environment_irradiance: crate::lighting::IrradianceCache,
     relight_warnings: crate::lighting::RelightWarnings,
+    shadow_region: crate::lighting::ShadowRegion,
     selection_settings: SelectionSettings,
     transform_settings: TransformSettings,
     /// What the active tool previewed last frame (shown live in panels), and
@@ -287,6 +288,7 @@ impl GausswerkApp {
             environment_capture: None,
             environment_irradiance: Default::default(),
             relight_warnings: Default::default(),
+            shadow_region: Default::default(),
             selection_settings: SelectionSettings::default(),
             transform_settings: TransformSettings::default(),
             tool_preview: None,
@@ -1110,6 +1112,12 @@ impl GausswerkApp {
                 gw_render::scene::collect_draws(scene, &layers[i], &mut mesh_draws);
             }
         }
+        let relight = self.lighting.relight(
+            self.camera.up,
+            self.environment_irradiance.get(self.environment.as_deref()),
+            self.shadow_region
+                .get(doc, || edit::scene_sphere(doc, None)),
+        );
         let extras = FrameExtras {
             selection: request,
             selection_preview: self
@@ -1127,10 +1135,7 @@ impl GausswerkApp {
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
             splat_exposure: self.lighting.splat_exposure(),
-            relight: self.lighting.relight(
-                self.camera.up,
-                self.environment_irradiance.get(self.environment.as_deref()),
-            ),
+            relight,
             histograms: self.histogram_request.take(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);

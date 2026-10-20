@@ -138,10 +138,18 @@ impl LightingSettings {
     }
 
     /// The light to relight splats with, if they are relit. `environment` is
-    /// the environment map's irradiance.
-    pub fn relight(&self, up: UpAxis, environment: &IrradianceSh) -> Option<Relight> {
-        self.relight
-            .then(|| Relight::new(&self.to_render(up), environment, self.captured_light))
+    /// the environment map's irradiance; `region` (center, radius) is where
+    /// the sun casts shadows, if it does.
+    pub fn relight(
+        &self,
+        up: UpAxis,
+        environment: &IrradianceSh,
+        region: Option<(Vec3, f32)>,
+    ) -> Option<Relight> {
+        self.relight.then(|| Relight {
+            shadow_region: region.filter(|_| self.sun && self.shadows),
+            ..Relight::new(&self.to_render(up), environment, self.captured_light)
+        })
     }
 
     /// Points the sun at the brightest part of `env` (usually its sun).
@@ -200,6 +208,30 @@ impl IrradianceCache {
         }
         // Just filled in if it was empty.
         &self.cached.as_ref().unwrap().1
+    }
+}
+
+/// Where the sun casts shadows on relit splats: a sphere around the bulk of
+/// the scene (`edit::scene_sphere`), found again only when the document
+/// changes.
+#[derive(Default)]
+pub struct ShadowRegion {
+    key: Option<(Id, u64)>,
+    sphere: Option<(Vec3, f32)>,
+}
+
+impl ShadowRegion {
+    pub fn get(
+        &mut self,
+        doc: &gw_core::Document,
+        sphere: impl FnOnce() -> Option<(Vec3, f32)>,
+    ) -> Option<(Vec3, f32)> {
+        let key = (doc.id, doc.revision);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.sphere = sphere();
+        }
+        self.sphere
     }
 }
 
@@ -288,7 +320,8 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
             egui::RichText::new(
                 "Works best on matte surfaces captured under an overcast sky. Reflections \
                  and highlights stay where they were captured, and shadows of a sunny \
-                 capture stay in. Splats don't shadow the sun yet.",
+                 capture stay in. Layers block the sun if they cast contact shadows \
+                 (Layers panel: Casts).",
             )
             .small()
             .weak(),
@@ -420,7 +453,10 @@ pub fn lighting_ui(
             ui.end_row();
         });
         ui.checkbox(&mut settings.shadows, "Hard shadows")
-            .on_hover_text("Meshes cast shadows in the sunlight.");
+            .on_hover_text(
+                "Meshes cast shadows in the sunlight. With relit splats, splats and meshes \
+                 shade each other.",
+            );
     });
 
     ui.separator();

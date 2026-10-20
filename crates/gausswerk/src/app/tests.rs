@@ -539,6 +539,105 @@ fn real_scene_walk() {
     harness.step();
 }
 
+/// Renders a real scene as captured and relit (sky only, then the sun from
+/// a few directions, with shadows) into `GAUSSWERK_TEST_SHOTS`:
+/// `GAUSSWERK_TEST_PLY=scene.ply [GAUSSWERK_TEST_UP=+z] GAUSSWERK_TEST_SHOTS=dir
+/// cargo test --release -p gausswerk -- --ignored --nocapture real_scene_relit`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn real_scene_relit() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
+        eprintln!("GAUSSWERK_TEST_PLY not set");
+        return;
+    };
+    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let Some(mut harness) = harness_with(cloud) else {
+        return;
+    };
+    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
+        let labels = ["+y", "-y", "+z", "-z"];
+        let i = labels
+            .iter()
+            .position(|l| *l == up)
+            .expect("+y, -y, +z or -z");
+        harness.state_mut().camera.up = UpAxis::ALL[i];
+    }
+    // From above at an angle, the whole scene in view.
+    let (middle, radius) = edit::scene_sphere(doc(&harness), None).unwrap();
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = -0.6;
+    camera.yaw = 0.6;
+    camera.frame_sphere(middle, radius * 0.7);
+    harness.step();
+    shot(&mut harness, "relit_0_captured");
+    eprintln!("captured: luma {:.1}", mean_luma(&mut harness));
+    let lighting = &mut harness.state_mut().lighting;
+    lighting.relight = true;
+    lighting.sun = false;
+    harness.step();
+    shot(&mut harness, "relit_1_sky");
+    eprintln!("sky: luma {:.1}", mean_luma(&mut harness));
+    for (k, azimuth) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
+        let lighting = &mut harness.state_mut().lighting;
+        lighting.sun = true;
+        lighting.shadows = true;
+        lighting.sun_azimuth = azimuth;
+        lighting.sun_elevation = 35.0;
+        let t = std::time::Instant::now();
+        harness.step();
+        eprintln!(
+            "sun at {azimuth}°: frame {:.0?}, luma {:.1}",
+            t.elapsed(),
+            mean_luma(&mut harness)
+        );
+        shot(&mut harness, &format!("relit_{}_sun_{azimuth}", k + 2));
+    }
+    harness.state_mut().lighting.shadows = false;
+    harness.step();
+    shot(&mut harness, "relit_5_no_shadows");
+    eprintln!("no shadows: luma {:.1}", mean_luma(&mut harness));
+    // Close up, without and with shadows, and as captured.
+    harness
+        .state_mut()
+        .camera
+        .frame_sphere(middle, radius * 0.2);
+    harness.step();
+    shot(&mut harness, "relit_6_close_no_shadows");
+    harness.state_mut().lighting.shadows = true;
+    harness.step();
+    shot(&mut harness, "relit_7_close_shadows");
+    harness.state_mut().lighting.relight = false;
+    harness.step();
+    shot(&mut harness, "relit_8_close_captured");
+    // The sun's light alone shows its shadows plainly.
+    let lighting = &mut harness.state_mut().lighting;
+    lighting.relight = true;
+    lighting.environment_intensity = 0.0;
+    harness.step();
+    shot(&mut harness, "relit_9_close_sun_only");
+    harness
+        .state_mut()
+        .camera
+        .frame_sphere(middle, radius * 0.7);
+    harness.step();
+    shot(&mut harness, "relit_10_sun_only");
+}
+
+/// Mean luma of the viewport.
+fn mean_luma(harness: &mut Harness<'_, GausswerkApp>) -> f32 {
+    let rect = harness.state().viewport_rect;
+    let image = harness.render().expect("render");
+    let ppp = harness.ctx.pixels_per_point();
+    let (mut sum, mut n) = (0.0f32, 0.0f32);
+    for y in (rect.top() * ppp) as u32..(rect.bottom() * ppp) as u32 {
+        for x in (rect.left() * ppp) as u32..(rect.right() * ppp) as u32 {
+            let [r, g, b, _] = image.get_pixel(x, y).0;
+            sum += 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+            n += 1.0;
+        }
+    }
+    sum / n.max(1.0)
+}
 /// Renders a real mesh file, lit by the default sky and a sun, into
 /// `GAUSSWERK_TEST_SHOTS`: `GAUSSWERK_TEST_MESH=model.glb
 /// GAUSSWERK_TEST_SHOTS=dir cargo test -p gausswerk -- --ignored real_mesh`

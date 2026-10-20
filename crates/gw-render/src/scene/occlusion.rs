@@ -217,11 +217,11 @@ impl SkyOcclusion {
 }
 
 /// The opaque mesh draws that block the sky, with their uniforms.
-struct Casters {
-    uniforms: Vec<u8>,
+pub(super) struct Casters {
+    pub(super) uniforms: Vec<u8>,
     /// Primitive and offset of its uniforms.
-    items: Vec<(Id, u32)>,
-    key: Vec<(Id, Mat4)>,
+    pub(super) items: Vec<(Id, u32)>,
+    pub(super) key: Vec<(Id, Mat4)>,
     lo: Vec3,
     hi: Vec3,
 }
@@ -369,14 +369,14 @@ impl SceneRenderer {
         }
     }
 
-    fn rebind_frame(&mut self, device: &wgpu::Device) {
+    pub(super) fn rebind_frame(&mut self, device: &wgpu::Device) {
         self.frame_bind_group = frame_bind_group(
             device,
             &self.frame_layout,
             &self.frame_buffer,
             &self.environment,
             &self.env_sampler,
-            &self.shadow_view,
+            self.shown_shadow_view(),
             &self.shadow_sampler,
             &self.sky.uniform,
             self.sky.shown_maps(),
@@ -500,7 +500,7 @@ impl SceneRenderer {
 
     /// The opaque draws of `draws` that cast contact shadows and whose
     /// meshes are uploaded.
-    fn sky_casters(&self, draws: &[MeshDraw]) -> Casters {
+    pub(super) fn sky_casters(&self, draws: &[MeshDraw]) -> Casters {
         let mut casters = Casters {
             uniforms: Vec::new(),
             items: Vec::new(),
@@ -624,7 +624,7 @@ impl SceneRenderer {
 }
 
 /// Begins a pass that clears depth `target` to the far plane.
-fn depth_pass<'a>(
+pub(super) fn depth_pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     label: &str,
     target: &wgpu::TextureView,

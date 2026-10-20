@@ -182,7 +182,15 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   `LightingSettings::relight`, env SH cached in `IrradianceCache`). Caveats measured, not just
   stated: `gw_core::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
   `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting
-  tab above 5 %. `render_bench` takes `RELIGHT=1`.
+  tab above 5 %. `render_bench` takes `RELIGHT=1`. Sun shadows (`scene/sun.rs`, `splat/sun.rs`;
+  with Hard shadows and `Relight::shadow_region` = the app's cached `scene_sphere`): a 4096²
+  Depth32 map of casting splat layers (occluder pipeline, `sky.z` = 3 draws every splat, redrawn
+  only on splat/sun changes), copied and the casting meshes drawn on top when they change
+  (version → `Relight.shadow.w`, so `cs_project` reruns). `cs_project` binds it as group 2
+  (`sun_map`; stand-ins `no_sun`/`no_sun_project`), relit splats test their center
+  (`sun_visibility`, 3 × 3 PCF). The mesh shader uses the same map then, so splats shadow
+  meshes. `real_scene_relit` (ignored, `GAUSSWERK_TEST_PLY`) shoots the scene captured / relit /
+  sun-only.
 - Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
   in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
   meshes and splats, for overcast captures. 64 directions over the upper hemisphere (scene up =

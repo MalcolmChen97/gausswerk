@@ -30,6 +30,10 @@ pub struct Relight {
     pub sun: Option<(Vec3, Vec3)>,
     /// The light at capture time: the reference overcast sky, scaled.
     pub captured: IrradianceSh,
+    /// Where the sun casts shadows (from splats and meshes) if it does: a
+    /// sphere (center, radius) around the scene. The sun's shadow map covers
+    /// it; what's outside is lit.
+    pub shadow_region: Option<(Vec3, f32)>,
 }
 
 impl Relight {
@@ -48,8 +52,23 @@ impl Relight {
                 .sun
                 .map(|s| (s.direction.normalize(), s.color * s.intensity / PI)),
             captured: scale(reference, level * captured_light.max(1e-3)),
+            shadow_region: None,
         }
     }
+}
+
+/// The sun's shadow map of the splats and meshes, as the splat shader
+/// samples it (`scene::sun` draws it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SunShadowParams {
+    /// World to the map: xy in NDC, z the depth (0–1).
+    pub matrix: glam::Mat4,
+    /// Texel size in world units.
+    pub texel: f32,
+    /// Depth units per world unit.
+    pub depth_scale: f32,
+    /// Bumped whenever the map changes, so the splats are shaded again.
+    pub version: u32,
 }
 
 /// Mirrors `Relight` in `splat.wgsl`.
@@ -62,11 +81,14 @@ pub(crate) struct RelightGpu {
     captured: IrradianceSh,
     sun_dir: [f32; 4],
     sun_color: [f32; 4],
+    sun_matrix: [[f32; 4]; 4],
+    shadow: [f32; 4],
     params: [f32; 4],
 }
 
 impl RelightGpu {
-    pub(crate) fn new(relight: Option<&Relight>) -> Self {
+    /// `shadow`: the sun's shadow map, if the splats have one.
+    pub(crate) fn new(relight: Option<&Relight>, shadow: Option<&SunShadowParams>) -> Self {
         let Some(r) = relight else {
             return bytemuck::Zeroable::zeroed();
         };
@@ -78,6 +100,10 @@ impl RelightGpu {
             captured: r.captured,
             sun_dir: dir.extend(r.sun.is_some() as u32 as f32).to_array(),
             sun_color: color.extend(0.0).to_array(),
+            sun_matrix: shadow.map_or([[0.0; 4]; 4], |s| s.matrix.to_cols_array_2d()),
+            shadow: shadow.map_or([0.0; 4], |s| {
+                [1.0, s.texel, s.depth_scale, s.version as f32]
+            }),
             params: [1.0, 0.0, 0.0, 0.0],
         }
     }

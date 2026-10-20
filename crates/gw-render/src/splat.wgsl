@@ -40,9 +40,9 @@ struct Uniforms {
     // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
     paint_opacity: vec4<f32>,
     // x: strength of the contact shadows in `sky_shade` (0 = off).
-    // y: in the sky occluder pass, depth-map units per world unit; z: which
-    //    casting layers it draws (1 = captured, 2 = added); w: the sky
-    //    direction's number (seeds its random choices).
+    // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
+    //    which casting layers it draws (1 = captured, 2 = added, 3 = all: the
+    //    sun's map); w: the sky direction's number (seeds its random choices).
     sky: vec4<f32>,
     // x: splat count; y: workgroups per row of a dispatch over them; z: where
     // `projected_out`'s records start; w: workgroups in that dispatch.
@@ -66,6 +66,11 @@ struct Relight {
     sun_dir: vec4<f32>,
     // rgb: the sun's irradiance / π on a surface facing it.
     sun_color: vec4<f32>,
+    // World to the sun's shadow map (`sun_map`): xy in NDC, z the depth (0–1).
+    sun_matrix: mat4x4<f32>,
+    // x: 1 if there is a shadow map, y: its texel size in world units, z:
+    // depth units per world unit, w: its version (changes when it does).
+    shadow: vec4<f32>,
     // x: 1 to relight the relit layers' splats.
     params: vec4<f32>,
 };
@@ -116,6 +121,11 @@ const RECORD_WORDS: u32 = 6u;
 
 // View depth of the meshes drawn under the splats, per viewport pixel.
 @group(1) @binding(0) var mesh_depth: texture_2d<f32>;
+
+// The sun's shadow map of the splats and meshes, for relighting (a 1 × 1
+// stand-in without one).
+@group(2) @binding(0) var sun_map: texture_depth_2d;
+@group(2) @binding(1) var sun_sampler: sampler_comparison;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -298,10 +308,40 @@ fn sh_irradiance(sh: array<vec4<f32>, 9>, d: vec3<f32>, flat: f32) -> vec3<f32> 
     return max(sh[0].rgb * 0.282095 + flat * directional, vec3<f32>(0.0));
 }
 
+// Fraction of the sun reaching a splat at world `center` with covariance
+// `cov`, from the sun's shadow map (1 without one, and outside it). The map
+// keeps each splat fragment with the chance of its opacity, so 3 × 3
+// filtered lookups average out its noise into partial shadow.
+fn sun_visibility(center: vec3<f32>, cov: mat3x3<f32>) -> f32 {
+    if u.relight.shadow.x == 0.0 {
+        return 1.0;
+    }
+    let p = u.relight.sun_matrix * vec4<f32>(center, 1.0);
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z < 0.0 || p.z > 1.0 {
+        return 1.0;
+    }
+    // The splat's own extent towards the sun, so neither it nor its
+    // neighbours on the same surface shadow it.
+    let l = u.relight.sun_dir.xyz;
+    let extent = sqrt(max(dot(l, cov * l), 0.0));
+    let texel = u.relight.shadow.y;
+    let z = p.z - (2.0 * extent + 2.0 * texel) * u.relight.shadow.z;
+    let step = 1.0 / vec2<f32>(textureDimensions(sun_map));
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let at = uv + vec2<f32>(f32(x), f32(y)) * step;
+            lit += textureSampleCompareLevel(sun_map, sun_sampler, at, z);
+        }
+    }
+    return lit / 9.0;
+}
+
 // How much relighting multiplies the linear light of a splat with world
 // covariance `cov`, seen along `view` (from the eye): the new light over the
 // captured light, for a surface facing its thinnest axis.
-fn relight_gain(cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
+fn relight_gain(center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
     let axis = thinnest_axis(cov);
     // Which side is the front isn't known: the one seen is lit.
     let n = select(axis.xyz, -axis.xyz, dot(axis.xyz, view) > 0.0);
@@ -310,7 +350,9 @@ fn relight_gain(cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
     if u.relight.sun_dir.w != 0.0 {
         // A round splat gets a quarter of the sun on average.
         let facing = mix(0.25, max(dot(n, u.relight.sun_dir.xyz), 0.0), axis.w);
-        light += u.relight.sun_color.rgb * facing;
+        if facing > 0.0 {
+            light += u.relight.sun_color.rgb * facing * sun_visibility(center, cov);
+        }
     }
     let captured = sh_irradiance(u.relight.captured, d, axis.w);
     return light / max(captured, vec3<f32>(1e-4));
@@ -343,10 +385,10 @@ fn shade(idx: u32) -> Shaded {
     }
     if u.sky.y > 0.0 {
         // A sky occluder pass draws the casting layers of one kind: captured
-        // (z = 1) or added (z = 2).
+        // (z = 1) or added (z = 2); the sun's (z = 3) all casting layers.
         let contact = layer_contact(layer);
         let captured = (contact & CONTACT_CAPTURED) != 0u;
-        if (contact & CONTACT_CASTS) == 0u || captured != (u.sky.z == 1.0) {
+        if (contact & CONTACT_CASTS) == 0u || (u.sky.z != 3.0 && captured != (u.sky.z == 1.0)) {
             return s;
         }
     }
@@ -380,7 +422,7 @@ fn shade(idx: u32) -> Shaded {
         // dependent rest stays as captured. Gains above 1 may pass white
         // until the exposure below.
         let base = clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0));
-        let gain = relight_gain(placed.cov, world_dir);
+        let gain = relight_gain(placed.center, placed.cov, world_dir);
         rgb = max(base * pow(gain, vec3<f32>(1.0 / 2.2)) + rgb - base, vec3<f32>(0.0));
     }
     if u.sky.x > 0.0 {
@@ -443,10 +485,10 @@ fn splat_vertex(corner: vec2<f32>, ndc: vec2<f32>, major: vec2<f32>, minor: vec2
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
     // The sky occluder pass draws the splats its maps see, listed in
-    // `order`; the surface pass draws them all, in any order (it's depth
-    // tested).
+    // `order`; the surface and sun passes draw them all, in any order
+    // (they're depth tested).
     var idx = ii;
-    if u.sky.y > 0.0 {
+    if u.sky.y > 0.0 && u.sky.z != 3.0 {
         idx = order[ii];
     }
     let s = shade(idx);
