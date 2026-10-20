@@ -108,9 +108,25 @@ highlights stayed brighter on splats than on meshes. Now a match made once with
    a word per splat after the last batch. That goes into an R32Uint texture
    (`cs_project` has no storage-buffer binding left) that `sky_open` reads.
    12 bytes per splat on the GPU. Any change to the splats (selection too)
-   starts a new run. On the house scan (8.7M splats) a run took 20 test frames
-   with the GPU shared with a training run. Close up, the sunlit lawn gets
-   a little lighter, without artifacts.
+   starts a new run. Close up on the house scan, the sunlit lawn gets a little
+   lighter, without artifacts.
+
+## Timing
+
+`render_bench RELIGHT=1` on the house project (23.5M splats on the GPU, 9.9M of
+them shown; RTX 4070 Ti SUPER at 2560×1440, quiet GPU):
+
+| | All on the GPU (as the app) | Only the shown uploaded |
+|---|---|---|
+| Shading per frame (orbiting) | 5.22 → 5.42 ms | 4.99 → 5.37 ms |
+| Draw per frame | unchanged (~6.6 ms) | unchanged |
+| Sun shadow map (after splat or sun changes) | 21.8 ms | 8.8 ms |
+| Sky occlusion run | 16 frames × 52 ms = 0.85 s | 16 × 23 ms = 0.37 s |
+
+Relighting costs almost nothing per frame. The maps are the cost, and they
+draw hidden splats too (culled one by one in the shader): listing the shown
+casting splats once per run, as contact shadows do, should bring the app to
+the right-hand column.
 
 ## Caveats and how the UI surfaces them
 

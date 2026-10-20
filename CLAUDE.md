@@ -198,7 +198,10 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   open share + octahedral bent normal in an R32Uint texture (4096 wide; group 2 binding 2,
   `sky_open`). Gain = (A·E_sky(bent) + sun) / (A·E_captured(bent)), A floored at 0.2: A cancels
   for the sky, so only the sun/sky balance changes. Restarts on any splat change (generation),
-  like contact shadows. `real_scene_relit` (ignored, `GAUSSWERK_TEST_PLY`) shoots the scene
+  like contact shadows. Timing (`render_bench RELIGHT=1`, house project, 23.5M splats on the GPU
+  / 9.9M shown, RTX 4070 Ti SUPER, quiet GPU): per frame +0.2–0.4 ms of shading (lookups), draw
+  unchanged; sun map 21.8 ms (8.8 ms with only the shown splats uploaded); sky occlusion 16
+  frames × 52 ms (23 ms), 0.85 s per run. `real_scene_relit` (ignored, `GAUSSWERK_TEST_PLY`) shoots the scene
   captured / relit / with and without sky occlusion / sun-only.
 - Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
   in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
@@ -586,8 +589,10 @@ captures blending several probes for big meshes. Contact shadows: map clusters f
 meshes, a high-quality stills mode, fewer restarts on selection-only changes. Layers: groups and
 multi-select (deferred).
 Relighting (`docs/design/relighting.md`): the user tries it on their overcast captures (is the
-"Captured light" calibration right? `MIN_OPEN_SKY` 0.2?); time `render_bench RELIGHT=1` and a
-sky occlusion run on a quiet GPU (the stage 1–3 numbers were taken during a training run); fewer
+"Captured light" calibration right? `MIN_OPEN_SKY` 0.2?); sky occlusion and the sun map draw
+every splat, hidden ones too (house project: 23.5M on the GPU, 9.9M shown: 52 ms per sky frame
+vs 23 ms with only the shown uploaded): list the shown casting splats once per run, like
+contact shadows' `cull`, and/or 2 directions per frame; fewer
 sky occlusion / sun map restarts on selection-only changes (key on placement, not `generation`);
 detect sunny captures (luminance vs normal needs the normal's sign: try orienting by the scene
 up / outward from local centroids); relit splats in "Capture from splats".

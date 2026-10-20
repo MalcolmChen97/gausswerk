@@ -103,20 +103,42 @@ fn main() {
         down.look(0.0, 1.4);
         let mut close = camera.clone();
         close.distance *= 0.1;
-        // RELIGHT=1: relight with the default sky and a sun.
+        // RELIGHT=1: relight with the default sky and a sun, with sun shadows
+        // and sky occlusion (made and timed first) over the shown splats.
         let relight = std::env::var_os("RELIGHT").map(|_| {
             let lighting = gw_render::Lighting {
                 sun: Some(gw_render::Sun {
                     direction: Vec3::new(0.3, 0.5, 0.8).normalize(),
                     color: Vec3::ONE,
                     intensity: 3.0,
-                    shadows: false,
+                    shadows: true,
                 }),
                 ..Default::default()
             };
             let sky = gw_render::relight::irradiance_sh(&gw_render::scene::default_sky());
-            gw_render::Relight::new(&lighting, &sky, 1.0)
+            let sample: Vec<[f32; 3]> = shown
+                .iter()
+                .step_by(100)
+                .map(|&i| {
+                    let i = i as usize;
+                    let m = doc.layers[doc.layer_of[i] as usize].transform.matrix();
+                    m.transform_point3(doc.splats.positions[i].into()).into()
+                })
+                .collect();
+            let relight = gw_render::Relight {
+                region: gw_core::bounds::robust_bounds(&sample),
+                sun_shadows: true,
+                sky_occlusion: true,
+                ..gw_render::Relight::new(&lighting, &sky, 1.0)
+            };
+            (lighting, relight)
         });
+        if let Some((lighting, relight)) = &relight {
+            time_relight_maps(
+                &device, &queue, &renderer, &mut gpu, &layers, lighting, relight,
+            );
+        }
+        let relight = relight.map(|(_, r)| r);
         for (label, start) in [
             ("saved view", &camera),
             ("close up (a tenth of the distance)", &close),
@@ -336,4 +358,98 @@ fn device() -> (wgpu::Device, wgpu::Queue) {
         ..Default::default()
     };
     pollster::block_on(adapter.request_device(&desc)).expect("device")
+}
+
+/// Times making the relit splats' sun shadow map and a full sky occlusion
+/// run (wall clock, waiting for the GPU after each frame's work), leaving
+/// both on `gpu` for the frames timed after.
+fn time_relight_maps(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &SplatRenderer,
+    gpu: &mut GpuSplats,
+    layers: &[LayerParams],
+    lighting: &gw_render::Lighting,
+    relight: &gw_render::Relight,
+) {
+    let mut scene = gw_render::SceneRenderer::new(device, queue, FORMAT);
+    let scene_frame = gw_render::SceneFrame {
+        view: glam::Mat4::IDENTITY,
+        proj: glam::Mat4::IDENTITY,
+        viewport_px: [1.0; 2],
+        draws: Vec::new(),
+        lighting: lighting.clone(),
+        pick: None,
+    };
+    let frame = FrameParams {
+        view: glam::Mat4::IDENTITY,
+        proj: glam::Mat4::IDENTITY,
+        viewport_px: [1.0; 2],
+        max_sh_degree: 0,
+        mip_filter: false,
+        selection: None,
+        selection_preview: None,
+        paint_preview: None,
+        tint_selected: true,
+        tint_locked: true,
+        layers: layers.to_vec(),
+        selection_transform: None,
+        selection_lattice: None,
+        pick: None,
+        depth_range: None,
+        mesh_occlusion: false,
+        exposure: 1.0,
+        relight: Some(*relight),
+    };
+    let wait = || {
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    wait();
+    let t = std::time::Instant::now();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    scene.update_sun_shadows(
+        device,
+        queue,
+        &mut encoder,
+        &scene_frame,
+        Some((renderer, gpu)),
+        &frame,
+    );
+    queue.submit([encoder.finish()]);
+    wait();
+    println!(
+        "  sun shadow map (splats, 4096²): {:.1} ms",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+
+    let mut batches = Vec::new();
+    let run = std::time::Instant::now();
+    loop {
+        let t = std::time::Instant::now();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let busy = scene.update_sky_light(
+            device,
+            queue,
+            &mut encoder,
+            &scene_frame,
+            Some((renderer, gpu)),
+            &frame,
+        );
+        queue.submit([encoder.finish()]);
+        wait();
+        batches.push(t.elapsed().as_secs_f64() * 1e3);
+        if !busy {
+            break;
+        }
+    }
+    let rest = &batches[1..];
+    println!(
+        "  sky occlusion: {} frames in {:.0} ms; first {:.1} ms (pipelines), then {:.1}–{:.1} ms, mean {:.1} ms",
+        batches.len(),
+        run.elapsed().as_secs_f64() * 1e3,
+        batches[0],
+        rest.iter().copied().fold(f64::INFINITY, f64::min),
+        rest.iter().copied().fold(0.0, f64::max),
+        rest.iter().sum::<f64>() / rest.len().max(1) as f64,
+    );
 }
