@@ -75,10 +75,12 @@ highlights stayed brighter on splats than on meshes. Now a match made once with
    lit, so a strong sun looks flat; the default stays soft.
 2. **Sun shadows from splats** (done). With *Hard shadows* on, a 4096² depth map
    along the sun covers the scene's sphere (`edit::scene_sphere`, cached per
-   revision → `Relight::region`). Splats of casting layers (contact
+   revision → `Relight::region`). Shown splats of casting layers (contact
    shadow *Casts*) are drawn into it with the sky occluder pipeline
-   (stochastic alpha, `sky.z` = 3: every splat, no candidate list), only when
-   the splats or the sun change. Meshes are drawn on a copy of it, when they
+   (stochastic alpha, `sky.z` = 3), only when the splats or the sun change.
+   They are listed once when the splats change (`list` in `sky_light.wgsl`:
+   shown splats of casting or relit layers), and the sun's and the sky
+   directions' maps draw that list indirectly. Meshes are drawn on a copy of it, when they
    move. Relit splats look their center up in `cs_project` (3 × 3 filtered
    compares, bias 2 × their extent along the sun + 2 texels) and lose the sun
    term in shadow. The mesh shader samples the same map in place of its own, so
@@ -101,9 +103,9 @@ highlights stayed brighter on splats than on meshes. Now a match made once with
    (`MIN_OPEN_SKY`), so splats deep in grass, with few or noisy open
    directions, don't glare. Worked out like contact shadows, but over the
    whole scene (`Relight::region`): 64 directions over the upper hemisphere,
-   4 per frame (`scene/sky_light.rs`), each a 1024² map of every casting
-   splat (stochastic alpha) and mesh. `sky_light.wgsl` adds them up per relit
-   splat (bias: 2 × extent + 2 texels + 2 texels × slope for flat splats seen
+   2 per frame (`scene/sky_light.rs`), each a 1024² map of every listed
+   casting splat (stochastic alpha) and mesh. `sky_light.wgsl` adds them up
+   per listed relit splat (bias: 2 × extent + 2 texels + 2 texels × slope for flat splats seen
    at a slant) into 16-bit sums, and packs share + octahedral bent normal into
    a word per splat after the last batch. That goes into an R32Uint texture
    (`cs_project` has no storage-buffer binding left) that `sky_open` reads.
@@ -120,13 +122,15 @@ them shown; RTX 4070 Ti SUPER at 2560×1440, quiet GPU):
 |---|---|---|
 | Shading per frame (orbiting) | 5.22 → 5.42 ms | 4.99 → 5.37 ms |
 | Draw per frame | unchanged (~6.6 ms) | unchanged |
-| Sun shadow map (after splat or sun changes) | 21.8 ms | 8.8 ms |
-| Sky occlusion run | 16 frames × 52 ms = 0.85 s | 16 × 23 ms = 0.37 s |
+| Sun shadow map (after splat or sun changes) | 15.5 ms | 9.3 ms |
+| Sky occlusion run | 32 frames × 12.4 ms = 0.41 s | 32 × 11.9 ms = 0.39 s |
 
-Relighting costs almost nothing per frame. The maps are the cost, and they
-draw hidden splats too (culled one by one in the shader): listing the shown
-casting splats once per run, as contact shadows do, should bring the app to
-the right-hand column.
+Relighting costs almost nothing per frame. The maps are the cost. They used
+to draw every uploaded splat, the hidden ones too (culled one by one in the
+shader): the sun map took 21.8 ms and a sky frame 52 ms (4 directions, 16
+frames, 0.85 s a run). Now the shown splats of casting or relit layers are
+listed once when the splats change, and both maps draw that list; sky frames
+do 2 directions each. The sun map's time includes that listing.
 
 ## Caveats and how the UI surfaces them
 

@@ -197,9 +197,8 @@ pub struct GpuSplats {
     sky_light: Option<sky_light::SplatSkyLight>,
     /// `cs_project`'s group 2 with the maps above (`None`: neither).
     relight_group: Option<wgpu::BindGroup>,
-    /// Uniforms and bind groups for drawing the splats into depth maps
-    /// (`sun::draw_casting_occluders`), one per map of a submission.
-    occluders: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    /// The splats relighting's maps draw, made on first use.
+    relight_list: Option<sky_light::RelightList>,
 }
 
 #[derive(Debug)]
@@ -944,7 +943,7 @@ impl SplatRenderer {
             sun: None,
             sky_light: None,
             relight_group: None,
-            occluders: Vec::new(),
+            relight_list: None,
             count: 0,
             capacity,
             sh_rest_count,

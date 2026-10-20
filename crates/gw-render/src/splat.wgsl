@@ -533,11 +533,11 @@ fn splat_vertex(corner: vec2<f32>, ndc: vec2<f32>, major: vec2<f32>, minor: vec2
 // The surface and sky occluder passes: shades in the vertex shader.
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
-    // The sky occluder pass draws the splats its maps see, listed in
-    // `order`; the surface and sun passes draw them all, in any order
-    // (they're depth tested).
+    // The occluder passes draw the splats listed in `order` (contact
+    // shadows: those their maps see; relighting: the shown ones); the
+    // surface pass draws them all, in any order (it's depth tested).
     var idx = ii;
-    if u.sky.y > 0.0 && u.sky.z != 3.0 {
+    if u.sky.y > 0.0 {
         idx = order[ii];
     }
     let s = shade(idx);

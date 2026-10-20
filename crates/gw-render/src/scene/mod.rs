@@ -354,6 +354,8 @@ pub struct SceneRenderer {
     sun: sun::SunShadows,
     /// The relit splats' sky occlusion.
     sky_light: sky_light::SkyLight,
+    /// What the splats relighting's maps draw were listed for.
+    relight_listed: Option<sun::SplatKey>,
 }
 
 impl SceneRenderer {
@@ -646,6 +648,7 @@ impl SceneRenderer {
             sky,
             sun: Default::default(),
             sky_light: Default::default(),
+            relight_listed: None,
         }
     }
 

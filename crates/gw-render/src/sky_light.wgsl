@@ -8,6 +8,11 @@
 // (pointing to where the open sky is: its bent normal). After the last
 // batch it packs both into one word per splat, which the splat shader reads
 // (`sky_open` in `splat.wgsl`).
+//
+// `list` (when the splats change) lists the shown splats of casting or relit
+// layers: only those are drawn into relighting's maps (the sun's too) and
+// worked out here, so hidden splats cost nothing. `args` turns their count
+// into indirect draw and dispatch arguments.
 
 struct SkyLightParams {
     // World to each direction's depth map (orthographic, depth 0–1).
@@ -17,8 +22,7 @@ struct SkyLightParams {
     // Each direction's texel size in world units.
     texels: vec4<f32>,
     // x: directions in this batch, y: bit 0 = first batch (start from
-    // zero), bit 1 = last batch (write the result), z: splat count, w:
-    // workgroups along x.
+    // zero), bit 1 = last batch (write the result).
     counts: vec4<u32>,
     // x: directions in the whole run.
     run: vec4<u32>,
@@ -37,15 +41,61 @@ struct SkyLightParams {
 // Σ open·y; Σ open·z, Σ open.
 @group(0) @binding(5) var<storage, read_write> sums: array<u32>;
 // Per splat: the open share × 255 (bits 0–7), the bent normal's octahedral
-// coordinates × 255 (8–15, 16–23), and 255 if worked out (24–31).
+// coordinates × 255 (8–15, 16–23), and 255 if worked out (24–31). Cleared
+// before the last batch, which writes the listed splats'.
 @group(0) @binding(6) var<storage, read_write> result: array<u32>;
 // This batch's depth maps of the splats and meshes.
 @group(0) @binding(7) var maps: texture_depth_2d_array;
 @group(0) @binding(8) var map_sampler: sampler_comparison;
+// The listed splats (in no particular order) and how many there are.
+@group(0) @binding(9) var<storage, read_write> listed: array<u32>;
+@group(0) @binding(10) var<storage, read_write> listed_count: atomic<u32>;
+
+// x: splat count, y: workgroups along x for a dispatch over all splats.
+struct ListParams {
+    counts: vec4<u32>,
+};
+
+@group(0) @binding(11) var<uniform> list_params: ListParams;
+// Indirect arguments: a draw (4 vertices, an instance per listed splat),
+// then a dispatch over the listed splats.
+@group(0) @binding(12) var<storage, read_write> indirect: array<u32>;
 
 const SELECTED: u32 = 1u;
 const HIDDEN: u32 = 2u;
 const DELETED: u32 = 8u;
+
+// Lists splat `i` if it's shown and its layer casts or is relit.
+@compute @workgroup_size(256)
+fn list(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x + gid.y * list_params.counts.y * 256u;
+    if i >= list_params.counts.x {
+        return;
+    }
+    let word = state[i];
+    let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+    if (state_flags(word) & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
+        return;
+    }
+    if (layer_contact(layer) & CONTACT_CASTS) != 0u || layer_relit(layer) {
+        listed[atomicAdd(&listed_count, 1u)] = i;
+    }
+}
+
+// The indirect arguments for the listed splats.
+@compute @workgroup_size(1)
+fn args() {
+    let n = atomicLoad(&listed_count);
+    indirect[0] = 4u;
+    indirect[1] = n;
+    indirect[2] = 0u;
+    indirect[3] = 0u;
+    let groups = (n + 255u) / 256u;
+    let x = min(groups, 65535u);
+    indirect[4] = x;
+    indirect[5] = select(1u, (groups + x - 1u) / max(x, 1u), x > 0u);
+    indirect[6] = 1u;
+}
 // Sums reach the run's direction count (64) at most: 16 bits hold 128.
 const SUM_SCALE: f32 = 256.0;
 
@@ -76,13 +126,14 @@ fn oct_encode(n: vec3<f32>) -> vec2<f32> {
     return (1.0 - abs(m.yx)) * sign;
 }
 
-// One splat per invocation.
+// One listed splat per invocation (dispatched indirectly).
 @compute @workgroup_size(256)
-fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x + gid.y * params.counts.w * 256u;
-    if i >= params.counts.z {
+fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let slot = gid.x + gid.y * groups.x * 256u;
+    if slot >= atomicLoad(&listed_count) {
         return;
     }
+    let i = listed[slot];
     var xy = vec2<f32>(0.0);
     var zn = vec2<f32>(0.0);
     if (params.counts.y & 1u) == 0u {

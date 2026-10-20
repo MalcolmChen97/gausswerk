@@ -141,6 +141,25 @@ pub(super) fn region_view(
 }
 
 impl SceneRenderer {
+    /// Lists the splats relighting's maps draw
+    /// ([`SplatRenderer::list_relight_splats`]) if they changed since they
+    /// were last listed. Both maps call it before drawing.
+    pub(super) fn list_relight_splats(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        renderer: &SplatRenderer,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+    ) {
+        let key = SplatKey::new(splats, frame);
+        if self.relight_listed.as_ref() != Some(&key) {
+            renderer.list_relight_splats(device, queue, encoder, splats, frame);
+            self.relight_listed = Some(key);
+        }
+    }
+
     /// Keeps the sun's shadow map of splats and meshes up to date while
     /// splats are relit with a sun that casts shadows
     /// ([`crate::Relight::region`] and `sun_shadows` set), and drops it
@@ -203,6 +222,9 @@ impl SceneRenderer {
         let view = sun_view(center, radius, sun.direction.normalize());
         let matrix = view.proj * view.view;
         let casters = self.sky_casters(&frame.draws);
+        if let Some((renderer, splats)) = &mut splats {
+            self.list_relight_splats(device, queue, encoder, renderer, splats, splat_frame);
+        }
         let gpu = self.sun.gpu.as_mut().expect("made above");
 
         // The splats alone, when they or the sun changed.

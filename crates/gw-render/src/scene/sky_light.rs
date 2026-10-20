@@ -4,8 +4,8 @@
 //! sky; under a new sky it still sees half, but the sun reaches it fully.
 //!
 //! The sky is sampled in [`DIRECTIONS`] directions over the upper
-//! hemisphere; for each, every casting splat and mesh is drawn into a depth
-//! map over the scene (`Relight::region`), and the splats add up the
+//! hemisphere; for each, every shown casting splat and mesh is drawn into a
+//! depth map over the scene (`Relight::region`), and the splats add up the
 //! directions open past everything (`sky_light.wgsl`). [`BATCH`] directions
 //! per frame; the result replaces the shown one when a run is done, and any
 //! change to what's drawn starts a new run.
@@ -21,8 +21,10 @@ use crate::splat::{FrameParams, GpuSplats, SkyView, SplatRenderer, sky::OCCLUDER
 
 /// Sky directions sampled.
 const DIRECTIONS: usize = 64;
-/// Directions worked out per frame.
-const BATCH: usize = MAX_BATCH;
+/// Directions worked out per frame: a run takes 32 frames, but each costs
+/// half as much (the house project: 23.5M splats on the GPU, 9.9M shown).
+const BATCH: usize = 2;
+const _: () = assert!(BATCH <= MAX_BATCH);
 /// Width and height of each direction's map. Over the house scan (57 units
 /// across) a texel is 5.6 cm: enough for eaves, trees and walls, which is
 /// what sky occlusion is about.
@@ -37,7 +39,7 @@ struct SkyLightKey {
     casters: Vec<(Id, Mat4)>,
 }
 
-/// The GPU side, made on first use (four 1024² depth maps, 16 MB).
+/// The GPU side, made on first use ([`BATCH`] 1024² depth maps, 4 MB each).
 struct SkyLightGpu {
     /// A view of each map, to draw into.
     layers: Vec<wgpu::TextureView>,
@@ -119,6 +121,7 @@ impl SceneRenderer {
         if self.sky_light.gpu.is_none() {
             self.sky_light.gpu = Some(self.sky_light_gpu(device));
         }
+        self.list_relight_splats(device, queue, encoder, renderer, splats, splat_frame);
 
         let first = self.sky_light.done;
         let n = BATCH.min(DIRECTIONS - first);

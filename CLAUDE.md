@@ -186,22 +186,25 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting
   tab above 5 %. `render_bench` takes `RELIGHT=1`. Sun shadows (`scene/sun.rs`, `splat/sun.rs`;
   with Hard shadows and `Relight::region` = the app's cached `scene_sphere`): a 4096²
-  Depth32 map of casting splat layers (occluder pipeline, `sky.z` = 3 draws every splat, redrawn
-  only on splat/sun changes), copied and the casting meshes drawn on top when they change
+  Depth32 map of casting splat layers (occluder pipeline, `sky.z` = 3, redrawn
+  only on splat/sun changes; both maps draw `GpuSplats::relight_list` indirectly: shown splats
+  of casting or relit layers, listed by `sky_light.wgsl`'s `list` when `SplatKey` changes,
+  `SceneRenderer::list_relight_splats`), copied and the casting meshes drawn on top when they change
   (version → `Relight.shadow.w`, so `cs_project` reruns). `cs_project` binds it as group 2
   (`sun_map`; stand-ins `no_sun`/`no_sun_project`), relit splats test their center
   (`sun_visibility`, 3 × 3 PCF). The mesh shader uses the same map then, so splats shadow
   meshes. Sky occlusion (`scene/sky_light.rs`, `splat/sky_light.rs`, `sky_light.wgsl`;
   Lighting tab, on by default, `Relight::sky_occlusion`): 64 hemisphere directions over
-  `Relight::region`, 4 per frame (viewport repaints while busy), 1024² maps of casting splats
-  (`draw_casting_occluders`, one uniform slot per map) + meshes; per relit splat 16-bit sums →
+  `Relight::region`, 2 per frame (32 frames a run; viewport repaints while busy), 1024² maps of casting splats
+  (`draw_casting_occluders`, one uniform slot per map) + meshes; per listed relit splat 16-bit sums →
   open share + octahedral bent normal in an R32Uint texture (4096 wide; group 2 binding 2,
   `sky_open`). Gain = (A·E_sky(bent) + sun) / (A·E_captured(bent)), A floored at 0.2: A cancels
   for the sky, so only the sun/sky balance changes. Restarts on any splat change (generation),
   like contact shadows. Timing (`render_bench RELIGHT=1`, house project, 23.5M splats on the GPU
   / 9.9M shown, RTX 4070 Ti SUPER, quiet GPU): per frame +0.2–0.4 ms of shading (lookups), draw
-  unchanged; sun map 21.8 ms (8.8 ms with only the shown splats uploaded); sky occlusion 16
-  frames × 52 ms (23 ms), 0.85 s per run. `real_scene_relit` (ignored, `GAUSSWERK_TEST_PLY`) shoots the scene
+  unchanged; sun map 15.5 ms incl. listing (9.3 ms with only the shown splats uploaded); sky
+  occlusion 32 frames × 12.4 ms (11.9 ms), 0.41 s per run (before the list and 2 directions per
+  frame: sun map 21.8 ms, 16 frames × 52 ms). `real_scene_relit` (ignored, `GAUSSWERK_TEST_PLY`) shoots the scene
   captured / relit / with and without sky occlusion / sun-only.
 - Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
   in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
@@ -589,10 +592,7 @@ captures blending several probes for big meshes. Contact shadows: map clusters f
 meshes, a high-quality stills mode, fewer restarts on selection-only changes. Layers: groups and
 multi-select (deferred).
 Relighting (`docs/design/relighting.md`): the user tries it on their overcast captures (is the
-"Captured light" calibration right? `MIN_OPEN_SKY` 0.2?); sky occlusion and the sun map draw
-every splat, hidden ones too (house project: 23.5M on the GPU, 9.9M shown: 52 ms per sky frame
-vs 23 ms with only the shown uploaded): list the shown casting splats once per run, like
-contact shadows' `cull`, and/or 2 directions per frame; fewer
+"Captured light" calibration right? `MIN_OPEN_SKY` 0.2?); fewer
 sky occlusion / sun map restarts on selection-only changes (key on placement, not `generation`);
 detect sunny captures (luminance vs normal needs the normal's sign: try orienting by the scene
 up / outward from local centroids); relit splats in "Capture from splats".

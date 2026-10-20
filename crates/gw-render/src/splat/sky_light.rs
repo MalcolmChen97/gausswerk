@@ -2,7 +2,8 @@
 //! `scene::sky_light` runs it): per splat, how much of the sky is open
 //! around it and in which direction, worked out over a run of sky
 //! directions and kept in a texture the splat shader reads (`cs_project`
-//! can't bind another storage buffer).
+//! can't bind another storage buffer). Also the list of splats relighting's
+//! maps draw ([`RelightList`]).
 
 use glam::Vec3;
 
@@ -28,9 +29,11 @@ struct SkyLightParams {
     lattice: LatticePoints,
 }
 
-/// `sky_light.wgsl`'s `accumulate`.
+/// The entry points of `sky_light.wgsl`.
 pub(super) struct SkyLightPipeline {
     pipeline: wgpu::ComputePipeline,
+    list: wgpu::ComputePipeline,
+    args: wgpu::ComputePipeline,
 }
 
 impl SkyLightPipeline {
@@ -43,15 +46,107 @@ impl SkyLightPipeline {
             label: Some("sky_light.wgsl"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("splat sky light"),
-            layout: None,
-            module: &module,
-            entry_point: Some("accumulate"),
-            compilation_options: Default::default(),
-            cache: None,
+        // Each gets a layout of just the bindings its entry point uses.
+        let pipeline = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            pipeline: pipeline("accumulate"),
+            list: pipeline("list"),
+            args: pipeline("args"),
+        }
+    }
+}
+
+/// The splats relighting's maps draw (the sun's and the sky directions'):
+/// the shown ones of casting or relit layers, listed by `sky_light.wgsl`'s
+/// `list`. Without it the maps drew every uploaded splat, hidden ones too.
+/// Made on first use (4 bytes per splat).
+pub(super) struct RelightList {
+    pub listed: wgpu::Buffer,
+    count: wgpu::Buffer,
+    params: wgpu::Buffer,
+    /// Indirect draw (bytes 0–15) and dispatch (16–27) arguments.
+    pub indirect: wgpu::Buffer,
+    /// Uniforms and bind group for drawing the listed splats into a depth
+    /// map (`sun::draw_casting_occluders`), one per map of a submission.
+    pub occluders: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl SplatRenderer {
+    /// Records listing the splats relighting's maps draw, as `frame` shows
+    /// them. Call it when the splats or their layers change, before drawing
+    /// the maps; the list is kept (in the same order) until the next call.
+    pub(crate) fn list_relight_splats(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+    ) {
+        super::write_layers(queue, splats, frame);
+        let capacity = u64::from(splats.capacity);
+        let list = splats.relight_list.get_or_insert_with(|| {
+            let buffer = |label, size, usage| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage,
+                    mapped_at_creation: false,
+                })
+            };
+            use wgpu::BufferUsages as U;
+            RelightList {
+                listed: super::storage_buffer(device, "splat relight list", capacity * 4),
+                count: buffer("splat relight list count", 16, U::STORAGE | U::COPY_DST),
+                params: buffer("splat relight list params", 16, U::UNIFORM | U::COPY_DST),
+                indirect: buffer("splat relight indirect", 32, U::STORAGE | U::INDIRECT),
+                occluders: Vec::new(),
+            }
         });
-        Self { pipeline }
+        let (groups_x, groups_y) = dispatch_size(splats.count.div_ceil(256));
+        queue.write_buffer(
+            &list.params,
+            0,
+            bytemuck::cast_slice(&[splats.count, groups_x, 0, 0]),
+        );
+        encoder.clear_buffer(&list.count, 0, None);
+        let list_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat relight list"),
+            layout: &self.sky_light.list.get_bind_group_layout(0),
+            entries: &[
+                buffer(3, &splats.state),
+                buffer(4, &splats.layers),
+                buffer(9, &list.listed),
+                buffer(10, &list.count),
+                buffer(11, &list.params),
+            ],
+        });
+        let args_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat relight args"),
+            layout: &self.sky_light.args.get_bind_group_layout(0),
+            entries: &[buffer(10, &list.count), buffer(12, &list.indirect)],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("splat relight list"),
+            timestamp_writes: None,
+        });
+        if splats.count > 0 {
+            pass.set_pipeline(&self.sky_light.list);
+            pass.set_bind_group(0, &list_group, &[]);
+            pass.dispatch_workgroups(groups_x, groups_y, 1);
+        }
+        pass.set_pipeline(&self.sky_light.args);
+        pass.set_bind_group(0, &args_group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 }
 
@@ -150,7 +245,6 @@ impl SplatRenderer {
 
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
-        let (groups_x, groups_y) = dispatch_size(splats.count.div_ceil(256));
         let n = batch.views.len().min(MAX_BATCH);
         let mut params = SkyLightParams {
             matrices: [[[0.0; 4]; 4]; MAX_BATCH],
@@ -159,8 +253,8 @@ impl SplatRenderer {
             counts: [
                 n as u32,
                 batch.first as u32 | (batch.last as u32) << 1,
-                splats.count,
-                groups_x,
+                0,
+                0,
             ],
             run: [batch.run, 0, 0, 0],
             up: batch.up.extend(0.0).to_array(),
@@ -173,6 +267,14 @@ impl SplatRenderer {
             params.texels[j] = view.texel;
         }
         queue.write_buffer(&gpu.params, 0, bytemuck::bytes_of(&params));
+        // Listed by `list_relight_splats`, which the scene runs first.
+        let Some(list) = &splats.relight_list else {
+            return true;
+        };
+        if batch.last {
+            // Splats no longer listed aren't worked out.
+            encoder.clear_buffer(&gpu.result, 0, None);
+        }
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat sky light"),
             layout: &self.sky_light.pipeline.get_bind_group_layout(0),
@@ -192,16 +294,18 @@ impl SplatRenderer {
                     binding: 8,
                     resource: wgpu::BindingResource::Sampler(batch.sampler),
                 },
+                buffer(9, &list.listed),
+                buffer(10, &list.count),
             ],
         });
-        if splats.count > 0 {
+        {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("splat sky light"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.sky_light.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_workgroups_indirect(&list.indirect, 16);
         }
         if batch.last {
             encoder.copy_buffer_to_texture(

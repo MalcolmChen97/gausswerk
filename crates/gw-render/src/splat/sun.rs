@@ -194,10 +194,11 @@ impl SplatRenderer {
         });
     }
 
-    /// Records the splats of casting layers, placed as `frame` places them,
-    /// into `target` (cleared first; `view.size`², `OCCLUDER_FORMAT`), as
-    /// `view` sees them. Each `slot` has its own uniforms: use a different
-    /// one for each map drawn in the same submission.
+    /// Records the listed splats (`list_relight_splats`) of casting layers,
+    /// placed as `frame` places them, into `target` (cleared first;
+    /// `view.size`², `OCCLUDER_FORMAT`), as `view` sees them. Each `slot`
+    /// has its own uniforms: use a different one for each map drawn in the
+    /// same submission.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_casting_occluders(
         &self,
@@ -212,12 +213,13 @@ impl SplatRenderer {
     ) {
         // Normally written by `prepare` later this frame, which may not run.
         super::write_layers(queue, splats, frame);
-        let (count, sh_words) = (splats.count, splats.sh_words);
+        let sh_words = splats.sh_words;
+        // (Destructured so the list can be borrowed mutably while the
+        // other buffers are bound.)
         let GpuSplats {
-            occluders,
+            relight_list,
             centers,
             covs,
-            sort,
             sh,
             state,
             selection,
@@ -225,35 +227,43 @@ impl SplatRenderer {
             sky_shade,
             ..
         } = splats;
-        // Its own uniforms: `prepare` writes the main ones later, and every
-        // pass of a submission sees the last write.
-        while occluders.len() <= slot {
-            let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("splat occluder uniforms"),
-                size: size_of::<Uniforms>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            // `order` is unused: these passes draw every splat.
-            let bind_group = make_bind_group(
-                device,
-                "splat occluders",
-                &self.bind_group_layout,
-                &[
-                    &uniforms,
-                    centers,
-                    covs,
-                    &sort.values,
-                    sh,
-                    state,
-                    &selection.hits,
-                    layers,
-                    sky_shade,
-                ],
-            );
-            occluders.push((uniforms, bind_group));
+        let mut list = relight_list.as_mut();
+        if let Some(list) = &mut list {
+            // Its own uniforms: `prepare` writes the main ones later, and
+            // every pass of a submission sees the last write.
+            while list.occluders.len() <= slot {
+                let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("splat occluder uniforms"),
+                    size: size_of::<Uniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                // The listed splats take the place of the depth order.
+                let bind_group = make_bind_group(
+                    device,
+                    "splat occluders",
+                    &self.bind_group_layout,
+                    &[
+                        &uniforms,
+                        centers,
+                        covs,
+                        &list.listed,
+                        sh,
+                        state,
+                        &selection.hits,
+                        layers,
+                        sky_shade,
+                    ],
+                );
+                list.occluders.push((uniforms, bind_group));
+            }
         }
-        let (uniforms_buffer, bind_group) = &occluders[slot];
+        let Some(list) = list else {
+            // Nothing listed: just clear the map.
+            drop(clear_pass(encoder, target));
+            return;
+        };
+        let (uniforms_buffer, bind_group) = &list.occluders[slot];
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
         let uniforms = Uniforms {
@@ -276,27 +286,33 @@ impl SplatRenderer {
             lattice,
         };
         queue.write_buffer(uniforms_buffer, 0, bytemuck::bytes_of(&uniforms));
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("splat occluders"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: target,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if count > 0 {
-            pass.set_pipeline(&self.occluder_pipeline);
-            pass.set_bind_group(0, bind_group, &[]);
-            pass.set_bind_group(1, &self.no_occluder, &[]);
-            pass.set_bind_group(2, &self.no_sun, &[]);
-            pass.draw(0..4, 0..count);
-        }
+        let mut pass = clear_pass(encoder, target);
+        pass.set_pipeline(&self.occluder_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_bind_group(1, &self.no_occluder, &[]);
+        pass.set_bind_group(2, &self.no_sun, &[]);
+        pass.draw_indirect(&list.indirect, 0);
     }
+}
+
+/// A render pass into the depth map `target`, cleared to the far plane.
+fn clear_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("splat occluders"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: target,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
 }
