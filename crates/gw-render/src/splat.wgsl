@@ -72,7 +72,8 @@ struct Relight {
     // depth units per world unit, w: its version (changes when it does).
     shadow: vec4<f32>,
     // x: 1 to relight the relit layers' splats; y: 1 if `sky_light` holds their
-    // sky occlusion; z: its version (changes when it does).
+    // sky occlusion; z: its version (changes when it does); w: tone mapping
+    // (`display_color`'s mode).
     params: vec4<f32>,
 };
 
@@ -460,26 +461,31 @@ fn shade(idx: u32) -> Shaded {
     let dir = normalize(placed.to_local * world_dir);
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
-    if u.relight.params.x != 0.0 && layer_relit(layer) {
-        // Only the diffuse (base) color takes the new light; the view-
-        // dependent rest stays as captured. Gains above 1 may pass white
-        // until the exposure below.
-        let base = clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0));
-        let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
-        rgb = max(base * pow(gain, vec3<f32>(1.0 / 2.2)) + rgb - base, vec3<f32>(0.0));
-    }
+    // Occlusion (contact shadows) takes light away: a factor of linear light.
+    var contact = 1.0;
     if u.sky.x > 0.0 {
         let dark = f32((sky_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
-        // Occlusion takes light away, so it scales linear color; 3DGS colors
-        // are sRGB-encoded.
-        rgb *= pow(1.0 - u.sky.x * dark, 1.0 / 2.2);
+        contact = 1.0 - u.sky.x * dark;
     }
-    if u.occlusion.y != 1.0 {
-        // Exposure, in linear light like the meshes'. Captured colors have
-        // nothing above white to bring down (relit ones may).
-        rgb *= pow(max(u.occlusion.y, 0.0), 1.0 / 2.2);
+    if u.relight.params.x != 0.0 && layer_relit(layer) {
+        // Relit splats are lit like meshes, in linear light, and shown like
+        // them (`display_color`: exposure, tone mapping, sRGB). Only the
+        // diffuse (base) color takes the new light; the view-dependent rest
+        // stays as captured.
+        let base = srgb_to_linear(clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0)));
+        let seen = srgb_to_linear(rgb);
+        let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
+        let linear = max(base * gain + seen - base, vec3<f32>(0.0)) * contact;
+        rgb = display_color(linear, max(u.occlusion.y, 0.0), u32(u.relight.params.w));
+    } else {
+        // 3DGS colors are sRGB-encoded (taken as gamma 2.2 here).
+        rgb *= pow(contact, 1.0 / 2.2);
+        if u.occlusion.y != 1.0 {
+            // Exposure, in linear light like the meshes'; captured colors
+            // have nothing above white to bring down.
+            rgb = min(rgb * pow(max(u.occlusion.y, 0.0), 1.0 / 2.2), vec3<f32>(1.0));
+        }
     }
-    rgb = min(rgb, vec3<f32>(1.0));
     let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (s.depth < u.range.x || s.depth > u.range.y) {

@@ -430,7 +430,11 @@ impl SplatRenderer {
     }
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let source = concat!(include_str!("project.wgsl"), include_str!("splat.wgsl"));
+        let source = concat!(
+            include_str!("project.wgsl"),
+            include_str!("scene/tonemap.wgsl"),
+            include_str!("splat.wgsl")
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("splat.wgsl"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -2079,25 +2083,37 @@ mod tests {
     #[test]
     fn relighting_scales_the_diffuse_color_by_the_new_light() {
         use crate::relight::{eval, overcast_sh};
+        use crate::scene::ToneMapping;
         use crate::scene::{Lighting, Sun};
-        let sun = |direction: Vec3| Lighting {
-            sun: Some(Sun {
+        // Tone mapping None unless said otherwise: then relit colors are
+        // just the light, sRGB-encoded.
+        let lighting = |sun_toward: Option<Vec3>, intensity: f32, tone_mapping| Lighting {
+            sun: sun_toward.map(|direction| Sun {
                 direction,
                 color: Vec3::ONE,
-                intensity: std::f32::consts::PI,
+                intensity,
                 shadows: false,
             }),
+            tone_mapping,
             ..Default::default()
         };
+        let sun =
+            |direction: Vec3| lighting(Some(direction), std::f32::consts::PI, ToneMapping::None);
         let relight = |l: &Lighting| Some(Relight::new(l, overcast_sh(), 1.0));
         let not_relit = LayerParams {
             relit: false,
             ..Default::default()
         };
         let front = sun(Vec3::Z);
+        // About 1.2 in linear light: past white, but not far.
+        let bright = lighting(Some(Vec3::Z), 6.5, ToneMapping::None);
+        let bright_neutral = lighting(Some(Vec3::Z), 6.5, ToneMapping::Neutral);
         let (Some(plain), Some(overcast), Some(lit), Some(behind), Some(opted_out)) = (
             render_relit(None, LayerParams::default()),
-            render_relit(relight(&Lighting::default()), LayerParams::default()),
+            render_relit(
+                relight(&lighting(None, 0.0, ToneMapping::None)),
+                LayerParams::default(),
+            ),
             render_relit(relight(&front), LayerParams::default()),
             render_relit(relight(&sun(-Vec3::Z)), LayerParams::default()),
             render_relit(relight(&front), not_relit),
@@ -2112,14 +2128,33 @@ mod tests {
         assert!(near(plain, behind), "{plain:?} vs {behind:?}");
         assert!(near(plain, opted_out), "{plain:?} vs {opted_out:?}");
         // The sun in front adds its light to the sky's, in linear light.
+        let decode = |c: f32| ((c + 0.055) / 1.055).powf(2.4);
+        let encode = |c: f32| 1.055 * c.min(1.0).powf(1.0 / 2.4) - 0.055;
         let r = relight(&front).unwrap();
         let gain = (eval(&r.sky, Vec3::Z).x + 1.0) / eval(&r.captured, Vec3::Z).x;
-        let expected = f32::from(plain[0]) * gain.powf(1.0 / 2.2);
         assert!(gain > 2.0, "{gain}");
+        // The splat is 99 % opaque over black: 0.5 shows as 0.495.
+        let expected = 0.99 * 255.0 * encode(decode(0.5) * gain);
         assert!(
-            (f32::from(lit[0]) - expected.min(255.0)).abs() < 4.0,
+            (f32::from(lit[0]) - expected).abs() < 3.0,
             "{lit:?}, expected {expected}"
         );
+        // Tone mapped as meshes are: PBR Neutral takes 0.04 off mid tones...
+        let neutral = render_relit(
+            relight(&lighting(None, 0.0, ToneMapping::Neutral)),
+            LayerParams::default(),
+        )
+        .unwrap();
+        let expected = 0.99 * 255.0 * encode(decode(0.5) - 0.04);
+        assert!(
+            (f32::from(neutral[0]) - expected).abs() < 3.0,
+            "{neutral:?}, expected {expected}"
+        );
+        // ... and rolls highlights off where None clips them.
+        let clipped = render_relit(relight(&bright), LayerParams::default()).unwrap();
+        let rolled = render_relit(relight(&bright_neutral), LayerParams::default()).unwrap();
+        assert!(clipped[0] >= 250, "{clipped:?}");
+        assert!(rolled[0] < clipped[0] - 5, "{rolled:?} vs {clipped:?}");
     }
     #[test]
     fn layer_visibility_and_color() {

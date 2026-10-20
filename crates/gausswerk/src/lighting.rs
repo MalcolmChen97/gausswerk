@@ -518,10 +518,10 @@ pub fn lighting_ui(
             })
             .response
             .on_hover_text(
-                "For meshes only: splats keep the look they were captured with. PBR Neutral \
-                 leaves all but the brightest colors unchanged, so meshes match splats best.",
+                "For meshes and relit splats; other splats keep the look they were captured \
+                 with. PBR Neutral leaves all but the brightest colors nearly unchanged, so \
+                 meshes match unrelit splats best.",
             );
-        ui.end_row();
     });
     ui.checkbox(
         &mut settings.exposure_splats,

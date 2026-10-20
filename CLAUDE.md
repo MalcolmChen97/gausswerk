@@ -178,7 +178,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   overcast reference SH9 × level); level makes up-facing irradiance match the environment map
   (before its intensity) × "Captured light". Normal = `thinnest_axis` (now in `project.wgsl`)
   turned to the viewer; round splats get the sphere average (DC, ¼ sun), blended by flatness.
-  SH rest is kept; colors clip at white only after exposure. `FrameParams::relight` (app:
+  SH rest is kept. Relit splats are lit and shown like meshes: exact sRGB decode, gain, contact
+  shadow and exposure in linear light, then `display_color` (`tonemap.wgsl`, prepended to
+  `splat.wgsl`) with `Relight::tone_mapping` (`params.w`); unrelit splats keep gamma 2.2 + clip. `FrameParams::relight` (app:
   `LightingSettings::relight`, env SH cached in `IrradianceCache`). Caveats measured, not just
   stated: `gw_core::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
   `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting

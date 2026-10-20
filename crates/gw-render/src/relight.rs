@@ -10,8 +10,8 @@ use std::sync::OnceLock;
 use glam::{Mat3, Vec3};
 use gw_core::environment::HdrImage;
 
-use crate::scene::Lighting;
 pub use crate::scene::environment::irradiance_sh;
+use crate::scene::{Lighting, ToneMapping};
 
 /// Irradiance / π as degree-2 spherical harmonics in environment-map
 /// directions (+Y up): rgb per coefficient, padded to vec4. See
@@ -39,6 +39,8 @@ pub struct Relight {
     /// Splats find how much of the sky is open around them (over `region`),
     /// so the new light reaches them as the captured light did.
     pub sky_occlusion: bool,
+    /// How relit splats are shown, as meshes are ([`Lighting::tone_mapping`]).
+    pub tone_mapping: ToneMapping,
 }
 
 impl Relight {
@@ -60,6 +62,7 @@ impl Relight {
             region: None,
             sun_shadows: false,
             sky_occlusion: false,
+            tone_mapping: lighting.tone_mapping,
         }
     }
 }
@@ -121,7 +124,7 @@ impl RelightGpu {
                 1.0,
                 sky_light.is_some() as u32 as f32,
                 sky_light.unwrap_or(0) as f32,
-                0.0,
+                r.tone_mapping.shader_mode() as f32,
             ],
         }
     }

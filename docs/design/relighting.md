@@ -58,8 +58,14 @@ environment map (before its intensity slider). So:
 - a **Captured light** multiplier (Lighting tab) corrects scenes captured in
   brighter or dimmer light than assumed.
 
-Relit colours may go above white. They are clipped only after exposure, so
-lowering the exposure brings a sunny relight back into range.
+Relit splats are lit and shown exactly like meshes: the captured colour is
+decoded to linear light (exact sRGB), multiplied by the gain, contact shadows
+and exposure, then goes through the meshes' `display_color` (tone mapping,
+sRGB encode). At first they were tone mapped by a plain gamma 2.2 and clipped at
+white while meshes got PBR Neutral, so mid tones could be matched but sunlit
+highlights stayed brighter on splats than on meshes. Now a match made once with
+*Captured light* holds into the highlights
+(`relit_splats_match_meshes_into_the_highlights`).
 
 ## Stages
 

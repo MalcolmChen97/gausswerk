@@ -1221,7 +1221,7 @@ struct FrameCamera {
 
 impl ToneMapping {
     /// The `mode` of `display_color` in `tonemap.wgsl`.
-    fn shader_mode(self) -> u32 {
+    pub(crate) fn shader_mode(self) -> u32 {
         match self {
             Self::Neutral => 0,
             Self::Aces => 1,
@@ -1843,6 +1843,51 @@ mod tests {
             (aside - aside_off).abs() < 6.0,
             "aside {aside}, without {aside_off}"
         );
+    }
+
+    #[test]
+    fn relit_splats_match_meshes_into_the_highlights() {
+        // A gray mesh quad (left) and a splat wall (right), both facing the
+        // camera. Matched once in linear light with "Captured light", they
+        // stay matched as the light gets brighter, highlights included:
+        // relit splats are tone mapped as meshes are.
+        let gray = Material {
+            roughness: 1.0,
+            base_color: [0.3, 0.3, 0.3, 1.0],
+            ..Default::default()
+        };
+        let quad = quad(-2.0, -0.2, -1.0, 1.0, -6.0, gray);
+        let mut cloud = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut cloud, 2, -6.0, [0.2, 2.0], [-1.0, 1.0], 0.05);
+        let sky = environment::irradiance_sh(&default_sky());
+        let render = |intensity, tone_mapping, captured_light| {
+            let lighting = Lighting {
+                environment_intensity: intensity,
+                tone_mapping,
+                ..Default::default()
+            };
+            let relight = crate::Relight::new(&lighting, &sky, captured_light);
+            let layers = TestLayers {
+                relight: Some(relight),
+                ..Default::default()
+            };
+            let px = render_layers(&[&quad], Some(&cloud), &layers, lighting, 1.2, 0)?;
+            Some((pixel(&px, 20, 32), pixel(&px, 44, 32)))
+        };
+        let decode = |c: u8| ((f32::from(c) / 255.0 + 0.055) / 1.055).powf(2.4);
+        let Some((mesh, splat)) = render(1.0, ToneMapping::None, 1.0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // The splat is 99 % opaque over black.
+        let captured_light = decode(splat[0]) / 0.99 / decode(mesh[0]);
+        for intensity in [1.0, 4.0, 8.0] {
+            let (mesh, splat) = render(intensity, ToneMapping::Neutral, captured_light).unwrap();
+            assert!(
+                (f32::from(mesh[0]) - f32::from(splat[0]) / 0.99).abs() < 4.0,
+                "intensity {intensity}: mesh {mesh:?}, splat {splat:?}"
+            );
+        }
     }
     #[test]
     fn relit_splats_shadow_meshes_from_the_sun() {
