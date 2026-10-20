@@ -56,6 +56,46 @@ pub fn highest_band(rest: &[f32]) -> u8 {
         .map_or(0, band_of)
 }
 
+/// The highest band any live (not deleted) splat of each layer uses, indexed
+/// like `doc.layers` (0 for layers without splats). Reads every live splat's
+/// SH coefficients, spread over threads, but stops looking at a layer's
+/// splats in a chunk once one uses the layout's highest band.
+pub fn layer_bands(doc: &Document) -> Vec<u8> {
+    let n = doc.splats.sh_rest_count;
+    let layers = doc.layers.len();
+    if n == 0 {
+        return vec![0; layers];
+    }
+    let top = band_of(n / 3 - 1);
+    let rest = &doc.splats.sh_rest;
+    let mut work: Vec<(usize, Vec<u8>)> = (0..doc.splats.len().div_ceil(CHUNK))
+        .map(|c| (c, vec![0; layers]))
+        .collect();
+    let read = |(c, bands): &mut (usize, Vec<u8>)| {
+        let start = *c * CHUNK;
+        for i in start..(start + CHUNK).min(doc.splats.len()) {
+            let Some(band) = bands.get_mut(usize::from(doc.layer_of[i])) else {
+                continue;
+            };
+            if *band < top && !doc.state[i].is_deleted() {
+                *band = (*band).max(highest_band(&rest[i * n..(i + 1) * n]));
+            }
+        }
+        Ok(())
+    };
+    let _ = if work.len() >= PARALLEL_CHUNKS {
+        parallel(&mut work, read)
+    } else {
+        work.iter_mut().try_for_each(read)
+    };
+    work.iter().fold(vec![0; layers], |mut all, (_, bands)| {
+        for (a, &b) in all.iter_mut().zip(bands) {
+            *a = (*a).max(b);
+        }
+        all
+    })
+}
+
 /// How many live (not deleted) splats have each band as the highest one
 /// they use: `0[b]` for band `b`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -445,6 +485,31 @@ mod tests {
         assert_eq!(highest_band(&[]), 0);
         // -0.0 is zero.
         assert_eq!(highest_band(&[-0.0; 9]), 0);
+    }
+
+    #[test]
+    fn layer_bands_skip_deleted_splats() {
+        // Layer 0: SH 0 and SH 1 splats, and a deleted SH 3 one; layer 1
+        // (added): SH 2; layer 2: empty.
+        let mut doc = Document::new(cloud(&[0, 1, 3, 0], 45), "a");
+        doc.state[2].set(SplatState::DELETED, true);
+        let mut history = History::default();
+        history.execute(
+            &mut doc,
+            Box::new(AddLayer::new(
+                "b",
+                cloud(&[0, 2], 45),
+                Layer::new("b"),
+                false,
+            )),
+        );
+        doc.layers.push(Layer::new("c"));
+        assert_eq!(layer_bands(&doc), [1, 2, 0]);
+        // Enough chunks to spread over threads.
+        let doc = Document::new(cloud(&vec![1; CHUNK * PARALLEL_CHUNKS + 7], 45), "big");
+        assert_eq!(layer_bands(&doc), [1]);
+        let doc = Document::new(cloud(&[0, 0], 0), "plain");
+        assert_eq!(layer_bands(&doc), [0]);
     }
 
     #[test]

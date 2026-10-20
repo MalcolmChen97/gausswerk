@@ -7,9 +7,12 @@
 //!
 //! - `project.json`: the manifest (format version, layers with their
 //!   transforms and colour adjustments, the app's own settings);
-//! - `splats.ply`: every splat layer's splats in one 3DGS PLY, unbaked, with
-//!   two extra properties: `gw_state` (selected/hidden/locked flags) and
-//!   `gw_layer` (index into the manifest's layers);
+//! - `splats/<n>.ply`: splat layer *n*'s splats as a 3DGS PLY, unbaked, with
+//!   only the SH bands the layer uses (all splats in a document share the
+//!   widest layer's layout, padded with zeros) and an extra property
+//!   `gw_state` (selected/hidden/locked flags). Format version 1 had one
+//!   `splats.ply` for all layers, padded, with `gw_layer` naming the layer;
+//!   it still reads;
 //! - `meshes/<n>.glb`: each mesh layer's scene ([`write_scene_glb`]);
 //! - `environment.hdr`: the environment map, if one is loaded.
 //!
@@ -24,6 +27,7 @@ use glam::{Quat, Vec3};
 use gw_core::environment::HdrImage;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, Layer, LayerContent, SplatCloud, SplatState, Trs,
+    sh_bands,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,18 +36,17 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::IoError;
 use crate::mesh::{no_files, write_scene_glb};
-use crate::ply::{read_splat_ply_extras, write_splat_ply_rows};
+use crate::ply::{SplatPly, write_splat_ply_rows};
 
 /// The file extension of projects.
 pub const EXTENSION: &str = "gwproj";
 
 const MANIFEST: &str = "project.json";
-const SPLATS: &str = "splats.ply";
 const ENVIRONMENT: &str = "environment.hdr";
 /// Identifies the manifest.
 const FORMAT: &str = "gausswerk-project";
 /// Raised when older versions could no longer read what's written.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The PLY properties holding the editor state.
 const STATE_PROPERTY: &str = "gw_state";
 const LAYER_PROPERTY: &str = "gw_layer";
@@ -84,10 +87,20 @@ impl ProjectSave {
         let mut zip = ZipWriter::new(out);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
+        // Each kept layer's kept splats, in index order.
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); doc.layers.len()];
+        for (i, (state, &layer)) in doc.state.iter().zip(&doc.layer_of).enumerate() {
+            let layer = usize::from(layer);
+            if !state.is_deleted() && !doc.layers[layer].removed {
+                rows[layer].push(i as u32);
+            }
+        }
+
         // Removed layers are dropped, so the others are renumbered; they're
         // written in the order they're shown, which is how they're read back.
         let mut new_index = vec![None; doc.layers.len()];
         let mut layers = Vec::new();
+        let mut splat_files = Vec::new();
         let mut meshes = Vec::new();
         for i in doc.layers_in_order() {
             let layer = &doc.layers[i];
@@ -97,7 +110,13 @@ impl ProjectSave {
             let index = layers.len();
             new_index[i] = Some(index as u16);
             let content = match &layer.content {
-                LayerContent::Splats => ContentEntry::Splats,
+                LayerContent::Splats => {
+                    let file = (!rows[i].is_empty()).then(|| format!("splats/{index}.ply"));
+                    if let Some(file) = &file {
+                        splat_files.push((file.clone(), i));
+                    }
+                    ContentEntry::Splats { file }
+                }
                 LayerContent::Mesh(scene) => {
                     let file = format!("meshes/{index}.glb");
                     meshes.push((file.clone(), scene));
@@ -106,24 +125,17 @@ impl ProjectSave {
             };
             layers.push(LayerEntry::new(layer, content));
         }
-        let kept: Vec<u32> = (0..doc.splats.len() as u32)
-            .filter(|&i| {
-                let i = i as usize;
-                !doc.state[i].is_deleted() && new_index[doc.layer_of[i] as usize].is_some()
-            })
-            .collect();
         let active_layer = new_index
             .get(doc.active_layer)
             .copied()
             .flatten()
             .map_or(0, usize::from);
 
-        let has_splats = !kept.is_empty();
         let manifest = Manifest {
             format: FORMAT.into(),
             version: VERSION,
             generator: format!("Gausswerk {}", env!("CARGO_PKG_VERSION")),
-            splats: has_splats.then(|| SPLATS.into()),
+            splats: None,
             layers,
             active_layer,
             environment: self.environment.as_ref().map(|env| EnvironmentEntry {
@@ -137,28 +149,29 @@ impl ProjectSave {
             .map_err(|e| IoError::Invalid(format!("project manifest: {e}")))?;
         zip.write_all(&json)?;
 
-        if has_splats {
+        // All splats share the widest layer's SH layout; each file keeps only
+        // the bands its layer uses.
+        let bands = if splat_files.is_empty() {
+            Vec::new()
+        } else {
+            sh_bands::layer_bands(doc)
+        };
+        let state = |i: usize| f32::from(doc.state[i].0 & KEPT_FLAGS);
+        for (file, layer) in splat_files {
+            let rows = &rows[layer];
+            let sh_rest_count = 3 * sh_bands::coefficients(bands[layer]);
+            let floats = 3 + 3 + 3 + sh_rest_count + 1 + 3 + 4 + 1;
+            let floats = floats + usize::from(doc.splats.filter_3d.is_some());
             // Zip entries over 4 GB need the zip64 format, which must be
             // asked for up front.
-            let floats = 3
-                + 3
-                + 3
-                + doc.splats.sh_rest_count
-                + 1
-                + 3
-                + 4
-                + 2
-                + usize::from(doc.splats.filter_3d.is_some());
-            let size = (kept.len() as u64) * (floats as u64) * 4 + 4096;
-            zip.start_file(SPLATS, stored.large_file(size >= u64::from(u32::MAX)))
+            let size = (rows.len() as u64) * (floats as u64) * 4 + 4096;
+            zip.start_file(file, stored.large_file(size >= u64::from(u32::MAX)))
                 .map_err(zip_error)?;
-            let state = |i: usize| f32::from(doc.state[i].0 & KEPT_FLAGS);
-            // Kept splats are all in kept layers.
-            let layer = |i: usize| f32::from(new_index[doc.layer_of[i] as usize].unwrap_or(0));
             write_splat_ply_rows(
                 &doc.splats,
-                kept.iter().map(|&i| i as usize),
-                &[(STATE_PROPERTY, &state), (LAYER_PROPERTY, &layer)],
+                rows.iter().map(|&i| i as usize),
+                sh_rest_count,
+                &[(STATE_PROPERTY, &state)],
                 &mut zip,
             )?;
         }
@@ -199,7 +212,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     let mut layers = Vec::with_capacity(manifest.layers.len());
     for saved in &manifest.layers {
         let mut layer = match &saved.content {
-            ContentEntry::Splats => Layer::new(saved.name.clone()),
+            ContentEntry::Splats { .. } => Layer::new(saved.name.clone()),
             ContentEntry::Mesh { file } => {
                 let bytes = entry(&mut zip, data, file)?;
                 let scene = crate::mesh::gltf::read_gltf(&bytes, &no_files)
@@ -218,35 +231,58 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layers.push(Layer::new("Layer"));
     }
 
-    let (splats, state, layer_of) = match &manifest.splats {
-        Some(file) => {
-            let bytes = entry(&mut zip, data, file)?;
-            let (cloud, mut extras) =
-                read_splat_ply_extras(&bytes, &[STATE_PROPERTY, LAYER_PROPERTY])?;
-            let n = cloud.len();
-            let layer_of: Vec<u16> = match extras.pop().flatten() {
-                Some(values) => values.into_iter().map(|v| v as u16).collect(),
-                None => vec![0; n],
-            };
-            let state: Vec<SplatState> = match extras.pop().flatten() {
-                Some(values) => values
-                    .into_iter()
-                    .map(|v| SplatState(v as u8 & KEPT_FLAGS))
-                    .collect(),
-                None => vec![SplatState::default(); n],
-            };
-            if let Some(&bad) = layer_of
-                .iter()
-                .find(|&&l| layers.get(l as usize).is_none_or(Layer::is_mesh))
-            {
-                return Err(IoError::Invalid(format!(
-                    "{file}: splats in layer {bad}, which isn't a splat layer"
-                )));
-            }
-            (cloud, state, layer_of)
+    // The splat files: each layer's own, or (format version 1) one shared
+    // file whose splats name their layer in `gw_layer`.
+    let mut files: Vec<(&str, Option<u16>)> = Vec::new();
+    if let Some(file) = &manifest.splats {
+        files.push((file, None));
+    }
+    for (index, saved) in manifest.layers.iter().enumerate() {
+        if let ContentEntry::Splats { file: Some(file) } = &saved.content {
+            files.push((file, Some(index as u16)));
         }
-        None => (SplatCloud::with_capacity(0, 0), Vec::new(), Vec::new()),
-    };
+    }
+    let bytes = files
+        .iter()
+        .map(|(file, _)| entry(&mut zip, data, file))
+        .collect::<Result<Vec<_>, _>>()?;
+    let plys = bytes
+        .iter()
+        .map(|b| SplatPly::parse(b))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // One cloud in the widest file's SH layout, read straight into.
+    let total = plys.iter().map(SplatPly::len).sum();
+    let sh_rest_count = plys.iter().map(SplatPly::sh_rest_count).max().unwrap_or(0);
+    let mut splats = SplatCloud::with_capacity(total, sh_rest_count);
+    if plys.iter().any(SplatPly::has_filter_3d) {
+        splats.filter_3d = Some(Vec::with_capacity(total));
+    }
+    let mut state = Vec::with_capacity(total);
+    let mut layer_of = Vec::with_capacity(total);
+    for (ply, &(file, layer)) in plys.iter().zip(&files) {
+        let mut extras = ply.read_into(&mut splats, &[STATE_PROPERTY, LAYER_PROPERTY])?;
+        let (start, n) = (layer_of.len(), ply.len());
+        match (layer, extras.pop().flatten()) {
+            (Some(layer), _) => layer_of.extend(std::iter::repeat_n(layer, n)),
+            (None, Some(values)) => layer_of.extend(values.into_iter().map(|v| v as u16)),
+            (None, None) => layer_of.extend(std::iter::repeat_n(0, n)),
+        }
+        match extras.pop().flatten() {
+            Some(values) => {
+                state.extend(values.into_iter().map(|v| SplatState(v as u8 & KEPT_FLAGS)));
+            }
+            None => state.extend(std::iter::repeat_n(SplatState::default(), n)),
+        }
+        if let Some(&bad) = layer_of[start..]
+            .iter()
+            .find(|&&l| layers.get(l as usize).is_none_or(Layer::is_mesh))
+        {
+            return Err(IoError::Invalid(format!(
+                "{file}: splats in layer {bad}, which isn't a splat layer"
+            )));
+        }
+    }
 
     let mut document = Document::new(splats, "");
     document.state = state;
@@ -312,8 +348,9 @@ struct Manifest {
     version: u32,
     #[serde(default)]
     generator: String,
-    /// The PLY holding every splat layer's splats; `None` if there are none.
-    #[serde(default)]
+    /// Format version 1's PLY holding every splat layer's splats (each with
+    /// `gw_layer`); later versions give each layer its own file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     splats: Option<String>,
     layers: Vec<LayerEntry>,
     #[serde(default)]
@@ -386,13 +423,19 @@ impl LayerEntry {
     }
 }
 
-/// What a layer holds: `"kind": "splats"` (its splats are those in the PLY
-/// with its index) or `"kind": "mesh"` with the scene's file.
+/// What a layer holds: `"kind": "splats"` with the PLY of its splats (none
+/// if it has none, or in format version 1, where they're in the shared file)
+/// or `"kind": "mesh"` with the scene's file.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ContentEntry {
-    Splats,
-    Mesh { file: String },
+    Splats {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
+    Mesh {
+        file: String,
+    },
 }
 
 /// [`ContactShadowSettings`]; projects from before them get the defaults.
@@ -630,8 +673,109 @@ mod tests {
         assert_eq!(names, ["last", "first", "mesh"]);
         assert_eq!(back.layers_in_order(), [0, 1, 2]);
         // Splats follow their layers, and the active one stays active.
-        assert_eq!(back.layer_of, [1, 1, 0, 0]);
+        assert_eq!(back.layer_of, [0, 0, 1, 1]);
         assert_eq!(back.layers[back.active_layer].name, "last");
+    }
+
+    fn written(doc: &Arc<Document>) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        let save = ProjectSave {
+            document: doc.clone(),
+            environment: None,
+            settings: Value::Null,
+        };
+        save.write(&mut bytes).unwrap();
+        bytes.into_inner()
+    }
+
+    /// The SH rest coefficients per splat of a project's splat file.
+    fn file_sh_rest_count(bytes: &[u8], file: &str) -> usize {
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let ply = entry(&mut zip, bytes, file).unwrap();
+        SplatPly::parse(&ply).unwrap().sh_rest_count()
+    }
+
+    #[test]
+    fn layers_keep_only_the_sh_bands_they_use() {
+        // Layer 0 is SH 1, but its splat with SH 3 is deleted; layer 1 is
+        // SH 0, layer 2 SH 3. They share an SH-3 layout.
+        let mut c = cloud(5);
+        c.set_sh_rest_count(45);
+        c.sh_rest[45 + 44] = 7.0;
+        for i in [2, 3] {
+            c.sh_rest[i * 45..(i + 1) * 45].fill(0.0);
+        }
+        c.sh_rest[4 * 45 + 14] = 5.0;
+        let mut doc = Document::new(c, "sh1");
+        doc.layers.push(Layer::new("sh0"));
+        doc.layers.push(Layer::new("sh3"));
+        doc.layer_of = vec![0, 0, 1, 1, 2];
+        doc.state[1].set(SplatState::DELETED, true);
+        let doc = Arc::new(doc);
+        let bytes = written(&doc);
+        assert_eq!(file_sh_rest_count(&bytes, "splats/0.ply"), 9);
+        assert_eq!(file_sh_rest_count(&bytes, "splats/1.ply"), 0);
+        assert_eq!(file_sh_rest_count(&bytes, "splats/2.ply"), 45);
+
+        // Read back into the widest layout, padded with zeros.
+        let back = read_project(&bytes).unwrap().document;
+        assert_eq!(back.splats.sh_rest_count, 45);
+        assert_eq!(back.layer_of, [0, 1, 1, 2]);
+        for (j, i) in [0, 2, 3, 4].into_iter().enumerate() {
+            assert_eq!(back.splats.positions[j], doc.splats.positions[i]);
+            assert_eq!(
+                back.splats.sh_rest[j * 45..(j + 1) * 45],
+                doc.splats.sh_rest[i * 45..(i + 1) * 45],
+                "splat {i}"
+            );
+        }
+
+        // Without the SH-3 layer, the layout shrinks to SH 1.
+        let mut doc = Arc::into_inner(doc).unwrap();
+        doc.layers[2].removed = true;
+        let back = read_project(&written(&Arc::new(doc))).unwrap().document;
+        assert_eq!(back.splats.sh_rest_count, 9);
+        let first: Vec<f32> = (0..9).map(|k| k as f32).collect();
+        assert_eq!(back.splats.sh_rest[..9], first[..]);
+    }
+
+    #[test]
+    fn version_1_projects_with_one_splat_file_still_read() {
+        // Splats 0 and 2 in layer 1, 1 in layer 0 (hidden).
+        let c = cloud(3);
+        let layer = |i: usize| [1.0, 0.0, 1.0][i];
+        let state = |i: usize| [0.0, f32::from(SplatState::HIDDEN), 0.0][i];
+        let mut bytes = Cursor::new(Vec::new());
+        let mut zip = ZipWriter::new(&mut bytes);
+        zip.start_file(MANIFEST, SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(
+            br#"{"format": "gausswerk-project", "version": 1, "splats": "splats.ply",
+                "layers": [{"name": "a", "kind": "splats"}, {"name": "b", "kind": "splats"}],
+                "active_layer": 1}"#,
+        )
+        .unwrap();
+        zip.start_file("splats.ply", SimpleFileOptions::default())
+            .unwrap();
+        write_splat_ply_rows(
+            &c,
+            0..3,
+            9,
+            &[(STATE_PROPERTY, &state), (LAYER_PROPERTY, &layer)],
+            &mut zip,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let back = read_project(&bytes.into_inner()).unwrap().document;
+        assert_eq!(back.layers.len(), 2);
+        assert_eq!(back.active_layer, 1);
+        assert_eq!(back.layer_of, [1, 0, 1]);
+        assert_eq!(
+            back.state.iter().map(|s| s.0).collect::<Vec<_>>(),
+            [0, SplatState::HIDDEN, 0]
+        );
+        assert_eq!(back.splats.sh_rest, c.sh_rest);
     }
 
     #[test]
@@ -646,7 +790,9 @@ mod tests {
         assert!(project.environment.is_none());
     }
 
-    /// Times saving and reopening a real scene as a project:
+    /// Times saving and reopening a real scene as a project. A `.gwproj`
+    /// (any version) is opened and saved again as it is; another splat file
+    /// becomes one layer with every tenth splat deleted, so saving compacts:
     /// `GAUSSWERK_TEST_SPLATS=scene.ply cargo test --release -p gw-io -- --ignored real_project --nocapture`
     #[test]
     #[ignore]
@@ -655,24 +801,45 @@ mod tests {
             return;
         };
         let data = std::fs::read(&path).unwrap();
-        let cloud = crate::read_any(&path, &data).unwrap().cloud;
+        let (doc, environment, settings) = if is_project(&data) {
+            let t = std::time::Instant::now();
+            let project = read_project(&data).unwrap();
+            eprintln!(
+                "opened {path} ({:.2} GB) in {:.2?}",
+                data.len() as f64 / 1e9,
+                t.elapsed()
+            );
+            let env = project.environment.map(Arc::new);
+            (project.document, env, project.settings)
+        } else {
+            let cloud = crate::read_any(&path, &data).unwrap().cloud;
+            let mut doc = Document::new(cloud, "scene");
+            for s in doc.state.iter_mut().step_by(10) {
+                s.set(SplatState::DELETED, true);
+            }
+            (doc, None, Value::Null)
+        };
         drop(data);
-        let mut doc = Document::new(cloud, "scene");
-        // Delete every tenth splat, so saving compacts.
-        for s in doc.state.iter_mut().step_by(10) {
-            s.set(SplatState::DELETED, true);
-        }
         let live = doc.live_count();
+        let t = std::time::Instant::now();
+        let bands = sh_bands::layer_bands(&doc);
+        eprintln!(
+            "{live} splats, SH rest {}, layer bands {bands:?} in {:.2?}",
+            doc.splats.sh_rest_count,
+            t.elapsed()
+        );
+
         let file = std::env::temp_dir().join("gausswerk_real_project.gwproj");
         let t = std::time::Instant::now();
         let save = ProjectSave {
             document: Arc::new(doc),
-            environment: None,
-            settings: Value::Null,
+            environment,
+            settings,
         };
         let out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
         save.write(out).unwrap();
         let saved = t.elapsed();
+        drop(save);
         let size = std::fs::metadata(&file).unwrap().len();
         let t = std::time::Instant::now();
         let bytes = std::fs::read(&file).unwrap();

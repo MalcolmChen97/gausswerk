@@ -1,6 +1,6 @@
 # Design note: project files (`.gwproj`)
 
-Status: version 1 is implemented (`gw_io::project`, app side `gausswerk/src/app/project.rs`).
+Status: version 2 is implemented (`gw_io::project`, app side `gausswerk/src/app/project.rs`).
 
 ## Goal
 
@@ -17,17 +17,30 @@ decompression and no copy:
 
 | Entry | Contents |
 |---|---|
-| `project.json` | Manifest: `format: "gausswerk-project"`, `version`, `generator`, `layers`, `active_layer`, `splats`, `environment`, `settings` |
-| `splats.ply` | All splat layers' splats in one binary 3DGS PLY, in layer-local space (unbaked), keeping `filter_3D`. Extra float properties: `gw_state` (selected/hidden/locked bits) and `gw_layer` (manifest layer index) |
+| `project.json` | Manifest: `format: "gausswerk-project"`, `version`, `generator`, `layers`, `active_layer`, `environment`, `settings` |
+| `splats/<n>.ply` | Splat layer *n*'s splats as a binary 3DGS PLY, in layer-local space (unbaked), keeping `filter_3D`, with only the SH bands the layer's live splats use. Extra float property: `gw_state` (selected/hidden/locked bits) |
 | `meshes/<n>.glb` | Mesh layer *n*'s scene, written by `gw_io::mesh::write_scene_glb` |
 | `environment.hdr` | The environment map as Radiance HDR, if one is loaded (its original name is in the manifest) |
 
-Each layer in the manifest has `name`, `kind` (`"splats"` or `"mesh"`, with `file`), `visible`,
-`transform` (translation, rotation as `[x, y, z, w]`, scale) and `adjust` (hue/saturation/
-brightness/opacity). `settings` is JSON owned by the app: camera, view settings and lighting.
-`gw-io` doesn't interpret it.
+Each layer in the manifest has `name`, `kind` (`"splats"` or `"mesh"`, with `file`; splat layers
+without splats have none), `visible`, `transform` (translation, rotation as `[x, y, z, w]`,
+scale) and `adjust` (hue/saturation/brightness/opacity). `settings` is JSON owned by the app:
+camera, view settings and lighting. `gw-io` doesn't interpret it.
 
-Zip64 is turned on for the PLY entry when it might pass 4 GB. The zip writer needs `Seek`, so
+### SH bands per layer (version 2)
+
+In memory all splats share one SH layout, so one SH-3 layer pads every other splat with zeros.
+Version 1 saved that padding: one `splats.ply` for all layers, with `gw_layer` naming each
+splat's layer. On the house project (23.5M splats, only 1.5M of them really SH 3), that made
+the file ~6 GB where ~2 GB would do. Version 2 writes one PLY per splat layer. Before writing,
+`gw_core::sh_bands::layer_bands` finds each layer's highest band among its live splats (one
+pass over the SH, spread over threads; a chunk stops reading a layer once it reaches the top
+band). Reading parses every layer file's header first. It then allocates one cloud in the
+widest file's layout and reads each file straight into it (`gw_io::ply::SplatPly::read_into`),
+padding as it goes. Splats come back grouped by layer, in the order layers are shown.
+Version 1 files still open.
+
+Zip64 is turned on for a PLY entry when it might pass 4 GB. The zip writer needs `Seek`, so
 saves write through `loader::WriteSeek`: a file natively, a `Cursor<Vec<u8>>` on the web (then
 downloaded).
 

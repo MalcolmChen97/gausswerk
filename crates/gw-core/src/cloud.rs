@@ -167,7 +167,7 @@ pub fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
 
 /// Converts one splat's SH rest coefficients (channel-major) to `count`
 /// floats, keeping the lowest degrees.
-fn convert_sh_rest(src: &[f32], count: usize) -> impl Iterator<Item = f32> + '_ {
+pub fn convert_sh_rest(src: &[f32], count: usize) -> impl Iterator<Item = f32> + '_ {
     let (from, to) = (src.len() / 3, count / 3);
     (0..3).flat_map(move |c| (0..to).map(move |k| if k < from { src[c * from + k] } else { 0.0 }))
 }

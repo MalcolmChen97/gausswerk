@@ -30,7 +30,7 @@ mod state;
 pub mod tint;
 pub mod transform;
 
-pub use cloud::{SplatCloud, apply_filter_3d};
+pub use cloud::{SplatCloud, apply_filter_3d, convert_sh_rest};
 pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{Document, SelectionStats, StateCounts};

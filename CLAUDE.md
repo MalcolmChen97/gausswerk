@@ -105,8 +105,11 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   opened from / saved as, `project_path`) / Save Project As… (Ctrl+Shift+S); opened like any
   file (always replaces the scene). A zip (crate `zip`) of stored entries: `project.json`
   (layers with unbaked transform/adjust, active layer, the app's camera/view/lighting as opaque
-  `settings` JSON), `splats.ply` (all splat layers, extra float properties `gw_state` =
-  selected/hidden/locked and `gw_layer`; `ply::write_splat_ply_rows` / `read_splat_ply_extras`),
+  `settings` JSON), `splats/<n>.ply` (format version 2: one per splat layer, with only the SH
+  bands its live splats use (`sh_bands::layer_bands`), extra float property `gw_state` =
+  selected/hidden/locked; `ply::write_splat_ply_rows` with an SH count; read by parsing every
+  header first (`ply::SplatPly`), then `read_into` one cloud in the widest layout; version 1's
+  single padded `splats.ply` with `gw_layer` still reads),
   `meshes/<n>.glb` (`write_scene_glb`; node visibility/tint/opacity in `extras.gausswerk`, read
   back by `read_gltf`), `environment.hdr`. Stored entries are read straight from the bytes.
   Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're

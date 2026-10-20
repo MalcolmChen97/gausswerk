@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use gw_core::SplatCloud;
+use gw_core::{SplatCloud, convert_sh_rest};
 
 #[derive(Debug)]
 pub enum PlyError {
@@ -299,113 +299,179 @@ pub fn read_splat_ply_extras(
     data: &[u8],
     extras: &[&str],
 ) -> Result<(SplatCloud, ExtraValues), PlyError> {
-    let header = parse_header(data)?;
-
-    let vertex_index = header
-        .elements
-        .iter()
-        .position(|e| e.name == "vertex")
-        .ok_or_else(|| {
-            if header.elements.iter().any(|e| e.name == "chunk") {
-                PlyError::UnsupportedFormat(
-                    "compressed (PlayCanvas) PLY is not supported yet".into(),
-                )
-            } else {
-                PlyError::BadHeader("no `vertex` element".into())
-            }
-        })?;
-    let vertex = &header.elements[vertex_index];
-
-    let mut names = Vec::new();
-    let mut types = Vec::new();
-    for p in &vertex.properties {
-        match p {
-            Property::Scalar { name, ty } => {
-                names.push(name.as_str());
-                types.push(*ty);
-            }
-            Property::List { .. } => {
-                return Err(PlyError::UnsupportedFormat(
-                    "list properties on vertices".into(),
-                ));
-            }
-        }
+    let ply = SplatPly::parse(data)?;
+    let mut cloud = SplatCloud::with_capacity(ply.len(), ply.sh_rest_count());
+    if ply.has_filter_3d() {
+        cloud.filter_3d = Some(Vec::with_capacity(ply.len()));
     }
-    let columns = Columns::find(&names)?;
-    let extra_columns: Vec<Option<usize>> = extras
-        .iter()
-        .map(|e| names.iter().position(|n| n == e))
-        .collect();
-    let mut extra_values: ExtraValues = extra_columns
-        .iter()
-        .map(|c| c.map(|_| Vec::with_capacity(vertex.count)))
-        .collect();
-    let mut push = |cloud: &mut SplatCloud, row: &[f32]| {
-        push_row(cloud, &columns, row);
-        for (values, col) in extra_values.iter_mut().zip(&extra_columns) {
-            if let (Some(values), Some(col)) = (values, col) {
-                values.push(row[*col]);
-            }
-        }
-    };
+    let extras = ply.read_into(&mut cloud, extras)?;
+    Ok((cloud, extras))
+}
 
-    let mut body = &data[header.body_offset..];
-    // Skip elements stored before `vertex` (rare in practice).
-    for element in &header.elements[..vertex_index] {
-        body = skip_element(body, element, header.format)?;
-    }
+/// A 3DGS PLY file whose header has been read, so its size and layout are
+/// known before its splats are: several files can be read into one cloud
+/// allocated for all of them ([`SplatPly::read_into`]).
+pub struct SplatPly<'a> {
+    /// The vertex records and whatever follows them.
+    body: &'a [u8],
+    format: Format,
+    count: usize,
+    names: Vec<String>,
+    types: Vec<ScalarType>,
+    columns: Columns,
+}
 
-    let count = vertex.count;
-    let mut row = vec![0f32; names.len()];
-    let mut cloud = SplatCloud::with_capacity(count, columns.sh_rest.len());
-    if columns.filter_3d.is_some() {
-        cloud.filter_3d = Some(Vec::with_capacity(count));
-    }
+impl<'a> SplatPly<'a> {
+    /// Reads the header of `data`.
+    pub fn parse(data: &'a [u8]) -> Result<Self, PlyError> {
+        let header = parse_header(data)?;
 
-    match header.format {
-        Format::Ascii => {
-            let text = std::str::from_utf8(body)
-                .map_err(|_| PlyError::BadHeader("ASCII body is not valid UTF-8".into()))?;
-            let mut tokens = text.split_ascii_whitespace();
-            for _ in 0..count {
-                for value in row.iter_mut() {
-                    let tok = tokens.next().ok_or(PlyError::UnexpectedEof)?;
-                    *value = tok
-                        .parse()
-                        .map_err(|_| PlyError::BadAsciiValue(tok.to_owned()))?;
-                }
-                push(&mut cloud, &row);
-            }
-        }
-        Format::BinaryLittleEndian | Format::BinaryBigEndian => {
-            let big_endian = header.format == Format::BinaryBigEndian;
-            let stride: usize = types.iter().map(|t| t.size()).sum();
-            let needed = stride.checked_mul(count).ok_or(PlyError::UnexpectedEof)?;
-            if body.len() < needed {
-                return Err(PlyError::UnexpectedEof);
-            }
-            let all_le_f32 = !big_endian && types.iter().all(|t| *t == ScalarType::F32);
-            for record in body[..needed].chunks_exact(stride) {
-                if all_le_f32 {
-                    // Fast path: the common case of all-float little-endian files.
-                    let (floats, _) = record.as_chunks::<4>();
-                    for (value, bytes) in row.iter_mut().zip(floats) {
-                        *value = f32::from_le_bytes(*bytes);
-                    }
+        let vertex_index = header
+            .elements
+            .iter()
+            .position(|e| e.name == "vertex")
+            .ok_or_else(|| {
+                if header.elements.iter().any(|e| e.name == "chunk") {
+                    PlyError::UnsupportedFormat(
+                        "compressed (PlayCanvas) PLY is not supported yet".into(),
+                    )
                 } else {
-                    let mut offset = 0;
-                    for (value, ty) in row.iter_mut().zip(&types) {
-                        let size = ty.size();
-                        *value = ty.read(&record[offset..offset + size], big_endian);
-                        offset += size;
-                    }
+                    PlyError::BadHeader("no `vertex` element".into())
                 }
-                push(&mut cloud, &row);
+            })?;
+        let vertex = &header.elements[vertex_index];
+
+        let mut names = Vec::new();
+        let mut types = Vec::new();
+        for p in &vertex.properties {
+            match p {
+                Property::Scalar { name, ty } => {
+                    names.push(name.clone());
+                    types.push(*ty);
+                }
+                Property::List { .. } => {
+                    return Err(PlyError::UnsupportedFormat(
+                        "list properties on vertices".into(),
+                    ));
+                }
             }
         }
+        let columns = Columns::find(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+
+        let mut body = &data[header.body_offset..];
+        // Skip elements stored before `vertex` (rare in practice).
+        for element in &header.elements[..vertex_index] {
+            body = skip_element(body, element, header.format)?;
+        }
+
+        Ok(Self {
+            body,
+            format: header.format,
+            count: vertex.count,
+            names,
+            types,
+            columns,
+        })
     }
 
-    Ok((cloud, extra_values))
+    /// The number of splats.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// SH rest coefficients per splat (all three channels).
+    pub fn sh_rest_count(&self) -> usize {
+        self.columns.sh_rest.len()
+    }
+
+    /// Whether the file has Mip-Splatting's `filter_3D`.
+    pub fn has_filter_3d(&self) -> bool {
+        self.columns.filter_3d.is_some()
+    }
+
+    /// Appends the splats to `cloud`, converting their SH coefficients to
+    /// its count (extra ones dropped, missing ones zero) as
+    /// [`SplatCloud::append`] does, and returns the per-splat values of the
+    /// vertex properties named in `extras` (`None` for those the file lacks).
+    pub fn read_into(
+        &self,
+        cloud: &mut SplatCloud,
+        extras: &[&str],
+    ) -> Result<ExtraValues, PlyError> {
+        let count = self.count;
+        let extra_columns: Vec<Option<usize>> = extras
+            .iter()
+            .map(|e| self.names.iter().position(|n| n == e))
+            .collect();
+        let mut extra_values: ExtraValues = extra_columns
+            .iter()
+            .map(|c| c.map(|_| Vec::with_capacity(count)))
+            .collect();
+        // A missing Mip-Splatting filter is the same as a zero-sized one.
+        if self.has_filter_3d() && cloud.filter_3d.is_none() {
+            cloud.filter_3d = Some(vec![0.0; cloud.len()]);
+        }
+        let columns = &self.columns;
+        let mut push = |cloud: &mut SplatCloud, row: &[f32]| {
+            push_row(cloud, columns, row);
+            for (values, col) in extra_values.iter_mut().zip(&extra_columns) {
+                if let (Some(values), Some(col)) = (values, col) {
+                    values.push(row[*col]);
+                }
+            }
+        };
+
+        let mut row = vec![0f32; self.names.len()];
+        match self.format {
+            Format::Ascii => {
+                let text = std::str::from_utf8(self.body)
+                    .map_err(|_| PlyError::BadHeader("ASCII body is not valid UTF-8".into()))?;
+                let mut tokens = text.split_ascii_whitespace();
+                for _ in 0..count {
+                    for value in row.iter_mut() {
+                        let tok = tokens.next().ok_or(PlyError::UnexpectedEof)?;
+                        *value = tok
+                            .parse()
+                            .map_err(|_| PlyError::BadAsciiValue(tok.to_owned()))?;
+                    }
+                    push(cloud, &row);
+                }
+            }
+            Format::BinaryLittleEndian | Format::BinaryBigEndian => {
+                let big_endian = self.format == Format::BinaryBigEndian;
+                let types = &self.types;
+                let stride: usize = types.iter().map(|t| t.size()).sum();
+                let needed = stride.checked_mul(count).ok_or(PlyError::UnexpectedEof)?;
+                if self.body.len() < needed {
+                    return Err(PlyError::UnexpectedEof);
+                }
+                let all_le_f32 = !big_endian && types.iter().all(|t| *t == ScalarType::F32);
+                for record in self.body[..needed].chunks_exact(stride) {
+                    if all_le_f32 {
+                        // Fast path: the common case of all-float little-endian files.
+                        let (floats, _) = record.as_chunks::<4>();
+                        for (value, bytes) in row.iter_mut().zip(floats) {
+                            *value = f32::from_le_bytes(*bytes);
+                        }
+                    } else {
+                        let mut offset = 0;
+                        for (value, ty) in row.iter_mut().zip(types) {
+                            let size = ty.size();
+                            *value = ty.read(&record[offset..offset + size], big_endian);
+                            offset += size;
+                        }
+                    }
+                    push(cloud, &row);
+                }
+            }
+        }
+
+        Ok(extra_values)
+    }
 }
 
 fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
@@ -420,10 +486,23 @@ fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
     ]);
     cloud.opacities.push(row[c.opacity]);
     cloud.sh_dc.push(get3(c.sh_dc));
-    cloud.sh_rest.extend(c.sh_rest.iter().map(|&i| row[i]));
-    // `zip` pairs the two `Option`s: both are `Some` exactly when the column exists.
-    if let Some((filter, col)) = cloud.filter_3d.as_mut().zip(c.filter_3d) {
-        filter.push(row[col]);
+    let (from, to) = (c.sh_rest.len() / 3, cloud.sh_rest_count / 3);
+    if from == to {
+        cloud.sh_rest.extend(c.sh_rest.iter().map(|&i| row[i]));
+    } else {
+        // Channel-major: each channel keeps its lowest coefficients.
+        cloud.sh_rest.extend((0..3).flat_map(|ch| {
+            (0..to).map(move |k| {
+                if k < from {
+                    row[c.sh_rest[ch * from + k]]
+                } else {
+                    0.0
+                }
+            })
+        }));
+    }
+    if let Some(filter) = cloud.filter_3d.as_mut() {
+        filter.push(c.filter_3d.map_or(0.0, |col| row[col]));
     }
 }
 
@@ -769,19 +848,21 @@ fn skip_element_values(body: &mut Body, element: &Element) -> Result<(), PlyErro
 /// Writes a standard binary 3DGS PLY file (the layout the reference trainer
 /// writes, readable by every splat tool). Keeps `filter_3D` if present.
 pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std::io::Result<()> {
-    write_splat_ply_rows(cloud, 0..cloud.len(), &[], out)
+    write_splat_ply_rows(cloud, 0..cloud.len(), cloud.sh_rest_count, &[], out)
 }
 
 /// An extra per-splat vertex property, written as a float after the
 /// standard ones: its name and its value for a splat index.
 pub type PlyExtra<'a> = (&'a str, &'a dyn Fn(usize) -> f32);
 
-/// Writes the splats at `rows` (indices into `cloud`, in that order), with
-/// `extras` as further properties. Other tools ignore properties they don't
-/// know, so the file stays a standard 3DGS PLY.
+/// Writes the splats at `rows` (indices into `cloud`, in that order) with
+/// `sh_rest_count` SH rest coefficients each (fewer than the cloud's drops
+/// the higher bands), and `extras` as further properties. Other tools
+/// ignore properties they don't know, so the file stays a standard 3DGS PLY.
 pub fn write_splat_ply_rows(
     cloud: &SplatCloud,
     rows: impl ExactSizeIterator<Item = usize>,
+    sh_rest_count: usize,
     extras: &[PlyExtra],
     out: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
@@ -794,7 +875,7 @@ pub fn write_splat_ply_rows(
     ]
     .map(String::from)
     .to_vec();
-    names.extend((0..cloud.sh_rest_count).map(|k| format!("f_rest_{k}")));
+    names.extend((0..sh_rest_count).map(|k| format!("f_rest_{k}")));
     names.extend(
         [
             "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
@@ -820,7 +901,12 @@ pub fn write_splat_ply_rows(
         row.extend(cloud.positions[i]);
         row.extend([0.0; 3]);
         row.extend(cloud.sh_dc[i]);
-        row.extend_from_slice(&cloud.sh_rest[i * n..(i + 1) * n]);
+        let rest = &cloud.sh_rest[i * n..(i + 1) * n];
+        if sh_rest_count == n {
+            row.extend_from_slice(rest);
+        } else {
+            row.extend(convert_sh_rest(rest, sh_rest_count));
+        }
         row.push(cloud.opacities[i]);
         row.extend(cloud.scales[i]);
         row.extend(cloud.rotations[i]);
@@ -942,6 +1028,54 @@ element vertex 1
         // Files without the column report `None`.
         let plain = header("ascii", 0);
         assert_eq!(read_splat_ply(plain.as_bytes()).unwrap().filter_3d, None);
+    }
+
+    #[test]
+    fn fewer_sh_bands_are_written_and_padded_when_read_into_a_wider_cloud() {
+        // Two SH-2 splats (8 coefficients per channel), the second with a
+        // Mip-Splatting filter.
+        let mut cloud = SplatCloud::with_capacity(2, 24);
+        for i in 0..2 {
+            cloud.positions.push([i as f32; 3]);
+            cloud.scales.push([0.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+            cloud.sh_rest.extend((0..24).map(|k| (i * 100 + k) as f32));
+        }
+        cloud.filter_3d = Some(vec![0.0, 0.5]);
+        // Keep band 1: the first 3 coefficients of each channel.
+        let mut bytes = Vec::new();
+        write_splat_ply_rows(&cloud, [1].into_iter(), 9, &[], &mut bytes).unwrap();
+        let ply = SplatPly::parse(&bytes).unwrap();
+        assert_eq!((ply.len(), ply.sh_rest_count()), (1, 9));
+        assert!(ply.has_filter_3d());
+
+        // Read after a splat without a filter into an SH-3 cloud.
+        let mut wide = SplatCloud::with_capacity(0, 45);
+        wide.positions.push([9.0; 3]);
+        wide.scales.push([0.0; 3]);
+        wide.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        wide.opacities.push(0.0);
+        wide.sh_dc.push([0.0; 3]);
+        wide.sh_rest.extend([0.0; 45]);
+        ply.read_into(&mut wide, &[]).unwrap();
+        assert_eq!(wide.len(), 2);
+        assert_eq!(wide.positions[1], [1.0; 3]);
+        let rest = &wide.sh_rest[45..];
+        for ch in 0..3 {
+            let expect: Vec<f32> = (0..15)
+                .map(|k| {
+                    if k < 3 {
+                        (100 + ch * 8 + k) as f32
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            assert_eq!(rest[ch * 15..(ch + 1) * 15], expect[..], "channel {ch}");
+        }
+        assert_eq!(wide.filter_3d, Some(vec![0.0, 0.5]));
     }
 
     #[test]
