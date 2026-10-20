@@ -69,7 +69,7 @@ lowering the exposure brings a sunny relight back into range.
    lit, so a strong sun looks flat; the default stays soft.
 2. **Sun shadows from splats** (done). With *Hard shadows* on, a 4096² depth map
    along the sun covers the scene's sphere (`edit::scene_sphere`, cached per
-   revision → `Relight::shadow_region`). Splats of casting layers (contact
+   revision → `Relight::region`). Splats of casting layers (contact
    shadow *Casts*) are drawn into it with the sky occluder pipeline
    (stochastic alpha, `sky.z` = 3: every splat, no candidate list), only when
    the splats or the sun change. Meshes are drawn on a copy of it, when they
@@ -79,10 +79,32 @@ lowering the exposure brings a sunny relight back into range.
    splats shadow meshes too. On the house scan (57 units across, 1.4 cm texels)
    the house, trees and fence cast clean shadows, and lit grass has no visible
    acne.
-3. **Sky occlusion (AO / bent normal) per splat** from the contact-shadow
-   machinery's 64 sky directions, so a directional sky (bright zenith, sunset
-   side) darkens crevices and sides facing away. Under the overcast assumption
-   this is a refinement: without it a uniform sky in gives the capture back.
+3. **Sky occlusion per splat** (done; Lighting tab *Sky occlusion*, on by
+   default). Without it, a splat that saw only part of the overcast sky
+   (under eaves, in grass, under trees) was captured dim, and the gain added the
+   sun only in proportion to that: such spots came out too dull in the sun.
+   With the open share A and the direction b of the open sky per splat:
+
+   ```
+   gain = (A · E_sky(n_b) + sun · visibility · N·L) / (A · E_captured(n_b))
+   ```
+
+   where n_b = normalize(n + b) is the normal bent towards the open sky. A
+   cancels for the sky (a uniform sky in still gives the capture back), so
+   it only changes the balance of sun and sky. It's floored at 0.2
+   (`MIN_OPEN_SKY`), so splats deep in grass, with few or noisy open
+   directions, don't glare. Worked out like contact shadows, but over the
+   whole scene (`Relight::region`): 64 directions over the upper hemisphere,
+   4 per frame (`scene/sky_light.rs`), each a 1024² map of every casting
+   splat (stochastic alpha) and mesh. `sky_light.wgsl` adds them up per relit
+   splat (bias: 2 × extent + 2 texels + 2 texels × slope for flat splats seen
+   at a slant) into 16-bit sums, and packs share + octahedral bent normal into
+   a word per splat after the last batch. That goes into an R32Uint texture
+   (`cs_project` has no storage-buffer binding left) that `sky_open` reads.
+   12 bytes per splat on the GPU. Any change to the splats (selection too)
+   starts a new run. On the house scan (8.7M splats) a run took 20 test frames
+   with the GPU shared with a training run. Close up, the sunlit lawn gets
+   a little lighter, without artifacts.
 
 ## Caveats and how the UI surfaces them
 

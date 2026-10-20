@@ -17,6 +17,7 @@ use crate::selection::{
 };
 
 pub(crate) mod sky;
+pub(crate) mod sky_light;
 pub(crate) mod sun;
 pub(crate) use sky::{SkyBatch, SkyView};
 pub(crate) use sun::SUN_MAP_SIZE;
@@ -119,6 +120,10 @@ pub struct SplatRenderer {
     no_sun: wgpu::BindGroup,
     no_sun_project: wgpu::BindGroup,
     sun_sampler: wgpu::Sampler,
+    /// Bound in group 2 for maps the splats don't have.
+    stand_ins: sun::StandIns,
+    /// Works out the splats' sky occlusion for relighting.
+    sky_light: sky_light::SkyLightPipeline,
     uniforms: wgpu::Buffer,
     srgb_target: bool,
     /// The format of the targets [`SplatRenderer::paint`] draws into.
@@ -188,8 +193,13 @@ pub struct GpuSplats {
     sky: Option<sky::SplatSky>,
     /// The sun's shadow map for relighting, if there is one.
     sun: Option<sun::SplatSun>,
-    /// Uniforms and bind group for drawing the splats into it.
-    sun_occluder: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+    /// Each relit splat's sky occlusion, if it was worked out.
+    sky_light: Option<sky_light::SplatSkyLight>,
+    /// `cs_project`'s group 2 with the maps above (`None`: neither).
+    relight_group: Option<wgpu::BindGroup>,
+    /// Uniforms and bind groups for drawing the splats into depth maps
+    /// (`sun::draw_casting_occluders`), one per map of a submission.
+    occluders: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 #[derive(Debug)]
@@ -659,8 +669,9 @@ impl SplatRenderer {
         let offsets_pipeline = compute("splat list offsets", "cs_offsets");
         let compact_pipeline = compute("splat list", "cs_compact");
         let sun_sampler = sun::sampler(device);
+        let stand_ins = sun::StandIns::new(device);
         let (no_sun, no_sun_project) =
-            sun::stand_ins(device, &sun_layout, &project_pipeline, &sun_sampler);
+            stand_ins.groups(device, &sun_layout, &project_pipeline, &sun_sampler);
 
         Self {
             pipeline,
@@ -673,6 +684,8 @@ impl SplatRenderer {
             no_sun,
             no_sun_project,
             sun_sampler,
+            stand_ins,
+            sky_light: sky_light::SkyLightPipeline::new(device),
             uniforms,
             srgb_target: target_format.is_srgb(),
             target_format,
@@ -925,7 +938,9 @@ impl SplatRenderer {
             sky_strength: 0.0,
             sky: None,
             sun: None,
-            sun_occluder: None,
+            sky_light: None,
+            relight_group: None,
+            occluders: Vec::new(),
             count: 0,
             capacity,
             sh_rest_count,
@@ -1009,6 +1024,7 @@ impl SplatRenderer {
             relight: RelightGpu::new(
                 frame.relight.as_ref(),
                 splats.sun.as_ref().map(|s| &s.params),
+                splats.sky_light.as_ref().and_then(|s| s.version),
             ),
             place,
             lattice,
@@ -1109,11 +1125,8 @@ impl SplatRenderer {
             });
             pass.set_pipeline(&self.project_pipeline);
             pass.set_bind_group(0, &splats.project_bind_group, &[]);
-            let sun = splats
-                .sun
-                .as_ref()
-                .map_or(&self.no_sun_project, |s| &s.project_group);
-            pass.set_bind_group(2, sun, &[]);
+            let relight = splats.relight_group.as_ref();
+            pass.set_bind_group(2, relight.unwrap_or(&self.no_sun_project), &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
             pass.set_pipeline(&self.offsets_pipeline);
             pass.set_bind_group(0, &splats.offsets_bind_group, &[]);

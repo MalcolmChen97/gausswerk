@@ -71,7 +71,8 @@ struct Relight {
     // x: 1 if there is a shadow map, y: its texel size in world units, z:
     // depth units per world unit, w: its version (changes when it does).
     shadow: vec4<f32>,
-    // x: 1 to relight the relit layers' splats.
+    // x: 1 to relight the relit layers' splats; y: 1 if `sky_light` holds their
+    // sky occlusion; z: its version (changes when it does).
     params: vec4<f32>,
 };
 
@@ -126,6 +127,9 @@ const RECORD_WORDS: u32 = 6u;
 // stand-in without one).
 @group(2) @binding(0) var sun_map: texture_depth_2d;
 @group(2) @binding(1) var sun_sampler: sampler_comparison;
+// Each splat's sky occlusion (`sky_light.wgsl`), a word per splat, row by
+// row; read if `u.relight.params.y` is 1.
+@group(2) @binding(2) var sky_light: texture_2d<u32>;
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -338,15 +342,54 @@ fn sun_visibility(center: vec3<f32>, cov: mat3x3<f32>) -> f32 {
     return lit / 9.0;
 }
 
-// How much relighting multiplies the linear light of a splat with world
-// covariance `cov`, seen along `view` (from the eye): the new light over the
-// captured light, for a surface facing its thinnest axis.
-fn relight_gain(center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
+// The least share of open sky relighting assumes. The share is in the
+// captured light and the new sky's (and cancels between them), but not in
+// the sun's, which it scales up: a splat that saw little sky gets the sun
+// relative to that little. Floored, so few or noisy open directions don't
+// make it glare.
+const MIN_OPEN_SKY: f32 = 0.2;
+
+// Splat `idx`'s sky occlusion (`sky_light.wgsl`): xyz the direction of its
+// open sky (unit), w the open share; w < 0 if it wasn't worked out.
+fn sky_open(idx: u32) -> vec4<f32> {
+    if u.relight.params.y == 0.0 {
+        return vec4<f32>(0.0, 0.0, 1.0, -1.0);
+    }
+    let width = textureDimensions(sky_light).x;
+    let word = textureLoad(sky_light, vec2<u32>(idx % width, idx / width), 0).r;
+    if (word >> 24u) == 0u {
+        return vec4<f32>(0.0, 0.0, 1.0, -1.0);
+    }
+    // Octahedral coordinates back to a unit vector.
+    let e = vec2<f32>(f32((word >> 8u) & 0xffu), f32((word >> 16u) & 0xffu)) / 255.0 * 2.0 - 1.0;
+    var b = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
+    if b.z < 0.0 {
+        let sign = select(vec2<f32>(-1.0), vec2<f32>(1.0), b.xy >= vec2<f32>(0.0));
+        b = vec3<f32>((1.0 - abs(b.yx)) * sign, b.z);
+    }
+    return vec4<f32>(normalize(b), f32(word & 0xffu) / 255.0);
+}
+
+// How much relighting multiplies the linear light of splat `idx` at world
+// `center` with covariance `cov`, seen along `view` (from the eye): the new
+// light over the captured light, for a surface facing its thinnest axis
+// (bent towards its open sky, if known).
+fn relight_gain(idx: u32, center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
     let axis = thinnest_axis(cov);
     // Which side is the front isn't known: the one seen is lit.
     let n = select(axis.xyz, -axis.xyz, dot(axis.xyz, view) > 0.0);
-    let d = normalize(u.relight.env_rotation * n);
-    var light = sh_irradiance(u.relight.sky, d, axis.w);
+    var open = 1.0;
+    var facing_sky = n;
+    let sky = sky_open(idx);
+    if sky.w >= 0.0 {
+        open = max(sky.w, MIN_OPEN_SKY);
+        let bent = n + sky.xyz;
+        if dot(bent, bent) > 1e-4 {
+            facing_sky = normalize(bent);
+        }
+    }
+    let d = normalize(u.relight.env_rotation * facing_sky);
+    var light = open * sh_irradiance(u.relight.sky, d, axis.w);
     if u.relight.sun_dir.w != 0.0 {
         // A round splat gets a quarter of the sun on average.
         let facing = mix(0.25, max(dot(n, u.relight.sun_dir.xyz), 0.0), axis.w);
@@ -354,7 +397,7 @@ fn relight_gain(center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f3
             light += u.relight.sun_color.rgb * facing * sun_visibility(center, cov);
         }
     }
-    let captured = sh_irradiance(u.relight.captured, d, axis.w);
+    let captured = open * sh_irradiance(u.relight.captured, d, axis.w);
     return light / max(captured, vec3<f32>(1e-4));
 }
 
@@ -422,7 +465,7 @@ fn shade(idx: u32) -> Shaded {
         // dependent rest stays as captured. Gains above 1 may pass white
         // until the exposure below.
         let base = clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0));
-        let gain = relight_gain(placed.center, placed.cov, world_dir);
+        let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
         rgb = max(base * pow(gain, vec3<f32>(1.0 / 2.2)) + rgb - base, vec3<f32>(0.0));
     }
     if u.sky.x > 0.0 {

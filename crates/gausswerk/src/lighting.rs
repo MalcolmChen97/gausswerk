@@ -48,6 +48,8 @@ pub struct LightingSettings {
     /// How bright the light was when the splats were captured, relative to
     /// the environment map (see [`Relight::new`]).
     pub captured_light: f32,
+    /// Relit splats find how much of the sky they see.
+    pub sky_occlusion: bool,
 }
 
 impl Default for LightingSettings {
@@ -71,6 +73,7 @@ impl Default for LightingSettings {
             contact_reach: ContactShadows::default().reach,
             relight: false,
             captured_light: 1.0,
+            sky_occlusion: true,
         }
     }
 }
@@ -139,7 +142,7 @@ impl LightingSettings {
 
     /// The light to relight splats with, if they are relit. `environment` is
     /// the environment map's irradiance; `region` (center, radius) is where
-    /// the sun casts shadows, if it does.
+    /// sun shadows and sky occlusion are worked out.
     pub fn relight(
         &self,
         up: UpAxis,
@@ -147,7 +150,9 @@ impl LightingSettings {
         region: Option<(Vec3, f32)>,
     ) -> Option<Relight> {
         self.relight.then(|| Relight {
-            shadow_region: region.filter(|_| self.sun && self.shadows),
+            region,
+            sun_shadows: self.sun && self.shadows,
+            sky_occlusion: self.sky_occlusion,
             ..Relight::new(&self.to_render(up), environment, self.captured_light)
         })
     }
@@ -316,6 +321,12 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
             );
             ui.end_row();
         });
+        ui.checkbox(&mut settings.sky_occlusion, "Sky occlusion")
+            .on_hover_text(
+                "Work out how much of the sky each splat sees (worked out over a few frames \
+                 after changes), so places that saw little of the captured sky, like under \
+                 eaves and trees, still get the sun's full light.",
+            );
         ui.label(
             egui::RichText::new(
                 "Works best on matte surfaces captured under an overcast sky. Reflections \

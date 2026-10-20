@@ -1,7 +1,9 @@
-//! The splats' part of the sun's shadow map for relighting (`scene::sun`
-//! runs it): drawing the splats into the map, and binding the finished map
-//! (splats and meshes) for `cs_project`, which looks each relit splat up in
-//! it (`sun_visibility` in `splat.wgsl`).
+//! The splats' part of relighting's maps (`scene::sun` and
+//! `scene::sky_light` run them): drawing every casting splat into a depth
+//! map seen from the sun or a sky direction, and binding what relit splats
+//! read while they're shaded (`cs_project`'s group 2): the sun's shadow map
+//! (`sun_visibility` in `splat.wgsl`) and their sky occlusion
+//! (`splat/sky_light.rs`).
 
 use glam::Mat4;
 
@@ -12,42 +14,50 @@ use crate::relight::{RelightGpu, SunShadowParams};
 /// Width and height of the sun's shadow map.
 pub(crate) const SUN_MAP_SIZE: u32 = 4096;
 
-/// The sun's shadow map as `cs_project` binds it.
+/// The sun's shadow map as `cs_project` reads it.
 pub(super) struct SplatSun {
     pub params: SunShadowParams,
-    pub project_group: wgpu::BindGroup,
+    pub view: wgpu::TextureView,
 }
 
-/// An orthographic view looking along the sun's light.
-pub(crate) struct SunView {
+/// An orthographic depth map's view of the splats, from the sun or a sky
+/// direction.
+pub(crate) struct OccluderView {
     pub view: Mat4,
     pub proj: Mat4,
     /// Depth 1 is this far from the eye.
     pub far: f32,
+    /// Width and height of the map in texels.
+    pub size: u32,
+    /// Seeds the random choices of which fragments are kept, so maps of
+    /// different directions make different ones.
+    pub seed: u32,
 }
 
-/// Group 2 of the splat render pipelines: the sun's shadow map and its
-/// comparison sampler.
+/// Group 2 of the splat render pipelines: the sun's shadow map, its
+/// comparison sampler and the splats' sky occlusion.
 pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("splat sun layout"),
+        label: Some("splat relight layout"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
+            texture(0, wgpu::TextureSampleType::Depth),
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 count: None,
             },
+            texture(2, wgpu::TextureSampleType::Uint),
         ],
     })
 }
@@ -63,53 +73,82 @@ pub(super) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
     })
 }
 
-/// Group 2 without a shadow map (`Relight::shadow` says not to use it):
-/// for the render pipelines and for `cs_project`, whose layout is its own.
-pub(super) fn stand_ins(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    project: &wgpu::ComputePipeline,
-    sampler: &wgpu::Sampler,
-) -> (wgpu::BindGroup, wgpu::BindGroup) {
-    let view = device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("no sun shadow"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: super::sky::OCCLUDER_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
-        .create_view(&Default::default());
-    (
-        sun_group(device, layout, &view, sampler),
-        sun_group(device, &project.get_bind_group_layout(2), &view, sampler),
-    )
+/// 1 × 1 textures bound in group 2 in place of maps the splats don't have.
+pub(super) struct StandIns {
+    pub sun: wgpu::TextureView,
+    pub sky: wgpu::TextureView,
 }
 
-fn sun_group(
+impl StandIns {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let view = |label, format| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        Self {
+            sun: view("no sun shadow", super::sky::OCCLUDER_FORMAT),
+            sky: view("no sky occlusion", wgpu::TextureFormat::R32Uint),
+        }
+    }
+
+    /// Group 2 with neither map: for the render pipelines and for
+    /// `cs_project`, whose layout is its own.
+    pub(super) fn groups(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        project: &wgpu::ComputePipeline,
+        sampler: &wgpu::Sampler,
+    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
+        (
+            relight_group(device, layout, &self.sun, sampler, &self.sky),
+            relight_group(
+                device,
+                &project.get_bind_group_layout(2),
+                &self.sun,
+                sampler,
+                &self.sky,
+            ),
+        )
+    }
+}
+
+fn relight_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    view: &wgpu::TextureView,
+    sun: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
+    sky: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("splat sun"),
+        label: Some("splat relight"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(view),
+                resource: wgpu::BindingResource::TextureView(sun),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(sky),
             },
         ],
     })
@@ -124,41 +163,58 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         map: Option<(&wgpu::TextureView, SunShadowParams)>,
     ) {
-        let Some((view, params)) = map else {
-            splats.sun = None;
-            return;
+        let same = match (&splats.sun, &map) {
+            (None, None) => true,
+            // The map's version is in the uniforms, so a new one shades
+            // the splats again.
+            (Some(s), Some((_, params))) => s.params == *params,
+            _ => false,
         };
-        // The map's version is in the uniforms, so a new one shades the
-        // splats again.
-        if splats.sun.as_ref().is_some_and(|s| s.params == params) {
+        if same {
             return;
         }
-        let project = self.project_pipeline.get_bind_group_layout(2);
-        splats.sun = Some(SplatSun {
+        splats.sun = map.map(|(view, params)| SplatSun {
             params,
-            project_group: sun_group(device, &project, view, &self.sun_sampler),
+            view: view.clone(),
+        });
+        self.rebind_relight(device, splats);
+    }
+
+    /// Makes `cs_project`'s group 2 again, with the maps `splats` has now.
+    pub(super) fn rebind_relight(&self, device: &wgpu::Device, splats: &mut GpuSplats) {
+        let sky = splats.sky_light.as_ref().and_then(|s| s.shown());
+        splats.relight_group = (splats.sun.is_some() || sky.is_some()).then(|| {
+            relight_group(
+                device,
+                &self.project_pipeline.get_bind_group_layout(2),
+                splats.sun.as_ref().map_or(&self.stand_ins.sun, |s| &s.view),
+                &self.sun_sampler,
+                sky.unwrap_or(&self.stand_ins.sky),
+            )
         });
     }
 
     /// Records the splats of casting layers, placed as `frame` places them,
-    /// into `target` (cleared first; [`SUN_MAP_SIZE`]², `OCCLUDER_FORMAT`),
-    /// seen along the sun as `view`.
+    /// into `target` (cleared first; `view.size`², `OCCLUDER_FORMAT`), as
+    /// `view` sees them. Each `slot` has its own uniforms: use a different
+    /// one for each map drawn in the same submission.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_sun_occluders(
+    pub(crate) fn draw_casting_occluders(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         splats: &mut GpuSplats,
         frame: &FrameParams,
-        view: &SunView,
+        slot: usize,
+        view: &OccluderView,
         target: &wgpu::TextureView,
     ) {
         // Normally written by `prepare` later this frame, which may not run.
         super::write_layers(queue, splats, frame);
         let (count, sh_words) = (splats.count, splats.sh_words);
         let GpuSplats {
-            sun_occluder,
+            occluders,
             centers,
             covs,
             sort,
@@ -171,17 +227,17 @@ impl SplatRenderer {
         } = splats;
         // Its own uniforms: `prepare` writes the main ones later, and every
         // pass of a submission sees the last write.
-        let (uniforms_buffer, bind_group) = sun_occluder.get_or_insert_with(|| {
+        while occluders.len() <= slot {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("splat sun occluder uniforms"),
+                label: Some("splat occluder uniforms"),
                 size: size_of::<Uniforms>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            // `order` is unused: the sun pass draws every splat.
+            // `order` is unused: these passes draw every splat.
             let bind_group = make_bind_group(
                 device,
-                "splat sun occluder",
+                "splat occluders",
                 &self.bind_group_layout,
                 &[
                     &uniforms,
@@ -195,15 +251,16 @@ impl SplatRenderer {
                     sky_shade,
                 ],
             );
-            (uniforms, bind_group)
-        });
+            occluders.push((uniforms, bind_group));
+        }
+        let (uniforms_buffer, bind_group) = &occluders[slot];
         let (place, lattice) =
             Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
         let uniforms = Uniforms {
             view: view.view.to_cols_array_2d(),
             proj: view.proj.to_cols_array_2d(),
             eye: view.view.inverse().w_axis.to_array(),
-            viewport: [SUN_MAP_SIZE as f32; 2],
+            viewport: [view.size as f32; 2],
             occlusion: [0.0; 2],
             // Linear output (none is written), SH degree 0 (only alpha matters).
             flags: [0, 0, sh_words, frame.mip_filter as u32],
@@ -211,16 +268,16 @@ impl SplatRenderer {
             range: [0.0; 4],
             paint: [0.0; 4],
             paint_opacity: [0.0; 4],
-            // All casting layers; the seed only has to differ from the sky's.
-            sky: [0.0, 1.0 / view.far, 3.0, 1000.0],
+            // All casting layers.
+            sky: [0.0, 1.0 / view.far, 3.0, view.seed as f32],
             prepass: [0; 4],
-            relight: RelightGpu::new(None, None),
+            relight: RelightGpu::new(None, None, None),
             place,
             lattice,
         };
         queue.write_buffer(uniforms_buffer, 0, bytemuck::bytes_of(&uniforms));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("splat sun occluders"),
+            label: Some("splat occluders"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: target,
@@ -236,7 +293,7 @@ impl SplatRenderer {
         });
         if count > 0 {
             pass.set_pipeline(&self.occluder_pipeline);
-            pass.set_bind_group(0, &*bind_group, &[]);
+            pass.set_bind_group(0, bind_group, &[]);
             pass.set_bind_group(1, &self.no_occluder, &[]);
             pass.set_bind_group(2, &self.no_sun, &[]);
             pass.draw(0..4, 0..count);

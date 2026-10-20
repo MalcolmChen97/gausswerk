@@ -228,7 +228,7 @@ pub(super) struct Casters {
 
 /// Direction `k` of `n`, spread evenly over the hemisphere around `up`
 /// (a Fibonacci spiral: equal heights cut equal areas of a sphere).
-fn hemisphere_direction(k: usize, n: usize, up: Vec3) -> Vec3 {
+pub(super) fn hemisphere_direction(k: usize, n: usize, up: Vec3) -> Vec3 {
     let (a, b) = up.any_orthonormal_pair();
     let z = (k as f32 + 0.5) / n as f32;
     let phi = k as f32 * 2.399_963;

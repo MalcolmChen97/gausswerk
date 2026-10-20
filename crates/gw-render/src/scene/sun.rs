@@ -1,5 +1,5 @@
 //! The sun's shadow map while splats are relit: splats and meshes in one
-//! depth map over the whole scene (`Relight::shadow_region`), seen along
+//! depth map over the whole scene (`Relight::region`), seen along
 //! the sun. Relit splats look themselves up in it (`sun_visibility` in
 //! `splat.wgsl`), and the mesh shader uses it in place of its own map of
 //! meshes alone, so splats shade meshes too.
@@ -16,7 +16,7 @@ use super::occlusion::depth_pass;
 use super::{SceneFrame, SceneRenderer, ShadowMap, draw_buffer};
 use crate::placement::LayerParams;
 use crate::relight::SunShadowParams;
-use crate::splat::sun::SunView;
+use crate::splat::sun::OccluderView;
 use crate::splat::{FrameParams, GpuSplats, SUN_MAP_SIZE, SplatRenderer, sky::OCCLUDER_FORMAT};
 
 /// What the splats' map shows: when it changes, draw it again.
@@ -26,8 +26,9 @@ struct SplatMapKey {
     splats: Option<SplatKey>,
 }
 
+/// Everything about the splats that a depth map of them depends on.
 #[derive(PartialEq)]
-struct SplatKey {
+pub(super) struct SplatKey {
     id: u64,
     generation: u64,
     layers: Vec<LayerParams>,
@@ -35,6 +36,23 @@ struct SplatKey {
     lattice: Option<Lattice>,
     mip_filter: bool,
 }
+
+impl SplatKey {
+    pub(super) fn new(splats: &GpuSplats, frame: &FrameParams) -> Self {
+        Self {
+            id: splats.id(),
+            generation: splats.generation(),
+            layers: frame.layers.clone(),
+            transform: frame.selection_transform,
+            lattice: frame.selection_lattice.clone(),
+            mip_filter: frame.mip_filter,
+        }
+    }
+}
+
+/// The occluder uniforms the sun's map uses
+/// ([`SplatRenderer::draw_casting_occluders`]); the sky light's come after.
+pub(super) const SUN_SLOT: usize = 0;
 
 /// What the shown map shows on top of the splats' map.
 #[derive(PartialEq)]
@@ -96,22 +114,37 @@ fn depth_map(device: &wgpu::Device, label: &str) -> wgpu::Texture {
 
 /// The sun's view of the sphere `center`, `radius`, looking along `dir`
 /// (a unit vector towards the sun).
-fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> SunView {
+fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> OccluderView {
+    region_view(center, radius, dir, SUN_MAP_SIZE, 1000)
+}
+
+/// An orthographic `size`² view of the sphere `center`, `radius`, from
+/// direction `dir` (a unit vector towards the viewer).
+pub(super) fn region_view(
+    center: Vec3,
+    radius: f32,
+    dir: Vec3,
+    size: u32,
+    seed: u32,
+) -> OccluderView {
     let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let far = radius * 4.0;
-    SunView {
+    OccluderView {
         view: glam::camera::rh::view::look_to_mat4(center + dir * radius * 2.0, -dir, up),
         proj: glam::camera::rh::proj::directx::orthographic(
             -radius, radius, -radius, radius, 0.0, far,
         ),
         far,
+        size,
+        seed,
     }
 }
 
 impl SceneRenderer {
     /// Keeps the sun's shadow map of splats and meshes up to date while
     /// splats are relit with a sun that casts shadows
-    /// ([`crate::Relight::shadow_region`] set), and drops it otherwise.
+    /// ([`crate::Relight::region`] and `sun_shadows` set), and drops it
+    /// otherwise.
     /// Call once a frame before [`SceneRenderer::prepare`] and
     /// [`SplatRenderer::prepare`].
     pub fn update_sun_shadows(
@@ -123,7 +156,10 @@ impl SceneRenderer {
         mut splats: Option<(&SplatRenderer, &mut GpuSplats)>,
         splat_frame: &FrameParams,
     ) {
-        let region = splat_frame.relight.and_then(|r| r.shadow_region);
+        let region = splat_frame
+            .relight
+            .filter(|r| r.sun_shadows)
+            .and_then(|r| r.region);
         let sun = frame.lighting.sun.filter(|s| s.shadows);
         let (Some((center, radius)), Some(sun)) = (region, sun) else {
             if let Some((renderer, gpu)) = splats {
@@ -172,26 +208,22 @@ impl SceneRenderer {
         // The splats alone, when they or the sun changed.
         let splat_key = SplatMapKey {
             matrix,
-            splats: splats.as_ref().map(|(_, gpu)| SplatKey {
-                id: gpu.id(),
-                generation: gpu.generation(),
-                layers: splat_frame.layers.clone(),
-                transform: splat_frame.selection_transform,
-                lattice: splat_frame.selection_lattice.clone(),
-                mip_filter: splat_frame.mip_filter,
-            }),
+            splats: splats
+                .as_ref()
+                .map(|(_, gpu)| SplatKey::new(gpu, splat_frame)),
         };
         if self.sun.splat_key.as_ref() != Some(&splat_key) {
             self.sun.splat_key = Some(splat_key);
             self.sun.splat_version = self.sun.splat_version.wrapping_add(1);
             let target = gpu.splat_map.create_view(&Default::default());
             match &mut splats {
-                Some((renderer, splats)) => renderer.draw_sun_occluders(
+                Some((renderer, splats)) => renderer.draw_casting_occluders(
                     device,
                     queue,
                     encoder,
                     splats,
                     splat_frame,
+                    SUN_SLOT,
                     &view,
                     &target,
                 ),

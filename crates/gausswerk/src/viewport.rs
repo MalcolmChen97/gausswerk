@@ -87,6 +87,17 @@ impl CallbackTrait for ViewportCallback {
                 splats.as_mut().map(|s| (&*renderer, s)),
                 &self.frame,
             );
+            let busy = scene.update_sky_light(
+                device,
+                queue,
+                encoder,
+                &self.scene,
+                splats.as_mut().map(|s| (&*renderer, s)),
+                &self.frame,
+            );
+            if busy {
+                self.ctx.request_repaint();
+            }
             scene.prepare(
                 device,
                 queue,

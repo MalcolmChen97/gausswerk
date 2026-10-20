@@ -17,6 +17,7 @@ mod cache;
 pub(crate) mod environment;
 mod mipmap;
 mod occlusion;
+mod sky_light;
 mod sun;
 
 use std::collections::HashMap;
@@ -351,6 +352,8 @@ pub struct SceneRenderer {
     sky: SkyOcclusion,
     /// The sun's shadow map of splats and meshes while splats are relit.
     sun: sun::SunShadows,
+    /// The relit splats' sky occlusion.
+    sky_light: sky_light::SkyLight,
 }
 
 impl SceneRenderer {
@@ -642,6 +645,7 @@ impl SceneRenderer {
             baker: None,
             sky,
             sun: Default::default(),
+            sky_light: Default::default(),
         }
     }
 
@@ -1487,11 +1491,11 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        // Contact shadows take a few frames to work out.
+        // Contact shadows and sky occlusion take a few frames to work out.
         loop {
             let mut encoder = device.create_command_encoder(&Default::default());
             let splats = splat_renderer.as_ref().zip(gpu_splats.as_mut());
-            let busy = scene.update_contact_shadows(
+            let mut busy = scene.update_contact_shadows(
                 &device,
                 &queue,
                 &mut encoder,
@@ -1499,6 +1503,9 @@ mod tests {
                 splats,
                 &splat_frame,
             );
+            let splats = splat_renderer.as_ref().zip(gpu_splats.as_mut());
+            busy |=
+                scene.update_sky_light(&device, &queue, &mut encoder, &frame, splats, &splat_frame);
             queue.submit([encoder.finish()]);
             if !busy {
                 break;
@@ -1748,9 +1755,15 @@ mod tests {
     /// The sun straight above (casting shadows), and splats relit by it with
     /// shadows over the test scenes.
     fn relit_under_sun(shadows: bool) -> (Lighting, TestLayers) {
+        relit_with(Vec3::Y, shadows, false)
+    }
+
+    /// The sun towards `sun` (casting shadows if `shadows`), and splats relit
+    /// by it over the test scenes, with sky occlusion if `sky_occlusion`.
+    fn relit_with(sun: Vec3, shadows: bool, sky_occlusion: bool) -> (Lighting, TestLayers) {
         let lighting = Lighting {
             sun: Some(Sun {
-                direction: Vec3::Y,
+                direction: sun.normalize(),
                 color: Vec3::ONE,
                 intensity: 3.0,
                 shadows,
@@ -1758,7 +1771,9 @@ mod tests {
             ..Default::default()
         };
         let mut relight = crate::Relight::new(&lighting, crate::relight::overcast_sh(), 1.0);
-        relight.shadow_region = Some((Vec3::new(0.0, -1.0, -8.0), 10.0));
+        relight.region = Some((Vec3::new(0.0, -1.0, -8.0), 10.0));
+        relight.sun_shadows = shadows;
+        relight.sky_occlusion = sky_occlusion;
         let layers = TestLayers {
             relight: Some(relight),
             ..Default::default()
@@ -1797,6 +1812,38 @@ mod tests {
         assert!((aside - aside_off).abs() < 3.0, "{aside} vs {aside_off}");
     }
 
+    #[test]
+    fn sky_occlusion_lets_the_sun_reach_what_saw_little_sky() {
+        // Ground under the roof saw little of the overcast sky, so it was
+        // captured dark; a low sun from the side still reaches it fully.
+        // Knowing how little sky it saw, relighting gives it the sun's whole
+        // light relative to that, instead of a share of it.
+        let mut cloud = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut cloud, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        // A low roof (0.8 above the ground, still above the camera's view of
+        // it): the ground under it sees about a third of the sky.
+        splat_sheet(&mut cloud, 1, -1.2, [-1.5, 1.5], [-8.5, -5.5], 0.05);
+        let sun = Vec3::new(1.0, 0.3, 0.0);
+        let render = |sky_occlusion| {
+            let (lighting, layers) = relit_with(sun, true, sky_occlusion);
+            render_layers(&[], Some(&cloud), &layers, lighting, 1.2, 0)
+        };
+        let Some(on) = render(true) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(false).unwrap();
+        let (under, under_off) = (luma(pixel(&on, 32, 45)), luma(pixel(&off, 32, 45)));
+        assert!(
+            under > under_off + 20.0,
+            "under the roof {under}, without {under_off}"
+        );
+        let (aside, aside_off) = (luma(pixel(&on, 12, 45)), luma(pixel(&off, 12, 45)));
+        assert!(
+            (aside - aside_off).abs() < 6.0,
+            "aside {aside}, without {aside_off}"
+        );
+    }
     #[test]
     fn relit_splats_shadow_meshes_from_the_sun() {
         let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);

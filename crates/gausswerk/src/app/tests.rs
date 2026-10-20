@@ -571,10 +571,15 @@ fn real_scene_relit() {
     harness.step();
     shot(&mut harness, "relit_0_captured");
     eprintln!("captured: luma {:.1}", mean_luma(&mut harness));
+    // Relit by the sky alone; sky occlusion takes a few frames.
     let lighting = &mut harness.state_mut().lighting;
     lighting.relight = true;
     lighting.sun = false;
-    harness.step();
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        harness.step();
+    }
+    eprintln!("sky occlusion: 20 frames in {:.0?}", t.elapsed());
     shot(&mut harness, "relit_1_sky");
     eprintln!("sky: luma {:.1}", mean_luma(&mut harness));
     for (k, azimuth) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
@@ -592,35 +597,34 @@ fn real_scene_relit() {
         );
         shot(&mut harness, &format!("relit_{}_sun_{azimuth}", k + 2));
     }
-    harness.state_mut().lighting.shadows = false;
-    harness.step();
-    shot(&mut harness, "relit_5_no_shadows");
-    eprintln!("no shadows: luma {:.1}", mean_luma(&mut harness));
-    // Close up, without and with shadows, and as captured.
+    // Close up: as captured, relit without and with sky occlusion.
     harness
         .state_mut()
         .camera
         .frame_sphere(middle, radius * 0.2);
-    harness.step();
-    shot(&mut harness, "relit_6_close_no_shadows");
-    harness.state_mut().lighting.shadows = true;
-    harness.step();
-    shot(&mut harness, "relit_7_close_shadows");
     harness.state_mut().lighting.relight = false;
     harness.step();
-    shot(&mut harness, "relit_8_close_captured");
-    // The sun's light alone shows its shadows plainly.
+    shot(&mut harness, "relit_5_close_captured");
     let lighting = &mut harness.state_mut().lighting;
     lighting.relight = true;
-    lighting.environment_intensity = 0.0;
+    lighting.sky_occlusion = false;
     harness.step();
-    shot(&mut harness, "relit_9_close_sun_only");
+    shot(&mut harness, "relit_6_close_no_sky_occlusion");
+    harness.state_mut().lighting.sky_occlusion = true;
+    for _ in 0..20 {
+        harness.step();
+    }
+    shot(&mut harness, "relit_7_close");
+    // The sun's light alone shows its shadows plainly.
+    harness.state_mut().lighting.environment_intensity = 0.0;
+    harness.step();
+    shot(&mut harness, "relit_8_close_sun_only");
     harness
         .state_mut()
         .camera
         .frame_sphere(middle, radius * 0.7);
     harness.step();
-    shot(&mut harness, "relit_10_sun_only");
+    shot(&mut harness, "relit_9_sun_only");
 }
 
 /// Mean luma of the viewport.

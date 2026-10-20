@@ -30,10 +30,15 @@ pub struct Relight {
     pub sun: Option<(Vec3, Vec3)>,
     /// The light at capture time: the reference overcast sky, scaled.
     pub captured: IrradianceSh,
-    /// Where the sun casts shadows (from splats and meshes) if it does: a
-    /// sphere (center, radius) around the scene. The sun's shadow map covers
-    /// it; what's outside is lit.
-    pub shadow_region: Option<(Vec3, f32)>,
+    /// The sphere (center, radius) around the scene that sun shadows and
+    /// sky occlusion are worked out over; `None`: neither. Splats outside
+    /// it are lit as if nothing were in the way.
+    pub region: Option<(Vec3, f32)>,
+    /// The sun casts shadows (from splats and meshes) over `region`.
+    pub sun_shadows: bool,
+    /// Splats find how much of the sky is open around them (over `region`),
+    /// so the new light reaches them as the captured light did.
+    pub sky_occlusion: bool,
 }
 
 impl Relight {
@@ -52,7 +57,9 @@ impl Relight {
                 .sun
                 .map(|s| (s.direction.normalize(), s.color * s.intensity / PI)),
             captured: scale(reference, level * captured_light.max(1e-3)),
-            shadow_region: None,
+            region: None,
+            sun_shadows: false,
+            sky_occlusion: false,
         }
     }
 }
@@ -87,8 +94,14 @@ pub(crate) struct RelightGpu {
 }
 
 impl RelightGpu {
-    /// `shadow`: the sun's shadow map, if the splats have one.
-    pub(crate) fn new(relight: Option<&Relight>, shadow: Option<&SunShadowParams>) -> Self {
+    /// `shadow`: the sun's shadow map, if the splats have one; `sky_light`:
+    /// the version of their sky occlusion, if they have it
+    /// (`splat/sky_light.rs`).
+    pub(crate) fn new(
+        relight: Option<&Relight>,
+        shadow: Option<&SunShadowParams>,
+        sky_light: Option<u32>,
+    ) -> Self {
         let Some(r) = relight else {
             return bytemuck::Zeroable::zeroed();
         };
@@ -104,7 +117,12 @@ impl RelightGpu {
             shadow: shadow.map_or([0.0; 4], |s| {
                 [1.0, s.texel, s.depth_scale, s.version as f32]
             }),
-            params: [1.0, 0.0, 0.0, 0.0],
+            params: [
+                1.0,
+                sky_light.is_some() as u32 as f32,
+                sky_light.unwrap_or(0) as f32,
+                0.0,
+            ],
         }
     }
 }
