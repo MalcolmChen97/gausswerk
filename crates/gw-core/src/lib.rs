@@ -22,6 +22,7 @@ pub mod meshing;
 pub mod paint;
 pub mod primitive;
 pub mod progress;
+pub mod relight;
 pub mod selection;
 pub mod sh;
 mod state;

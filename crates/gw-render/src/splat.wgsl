@@ -47,9 +47,27 @@ struct Uniforms {
     // x: splat count; y: workgroups per row of a dispatch over them; z: where
     // `projected_out`'s records start; w: workgroups in that dispatch.
     prepass: vec4<u32>,
+    relight: Relight,
     place: Placement,
     // Control points of the lattice in `place`.
     lattice: array<vec4<f32>, 256>,
+};
+
+// Relighting (`gw_render::relight`): the new light and the captured one.
+struct Relight {
+    // World to environment-map directions.
+    env_rotation: mat3x3<f32>,
+    // Irradiance / π as degree-2 spherical harmonics in environment-map
+    // directions: the environment's (× its intensity), and the light at
+    // capture time.
+    sky: array<vec4<f32>, 9>,
+    captured: array<vec4<f32>, 9>,
+    // xyz: unit direction towards the sun; w: 1 if there is one.
+    sun_dir: vec4<f32>,
+    // rgb: the sun's irradiance / π on a surface facing it.
+    sun_color: vec4<f32>,
+    // x: 1 to relight the relit layers' splats.
+    params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -265,6 +283,39 @@ fn eval_sh(idx: u32, dir: vec3<f32>) -> vec3<f32> {
     return color;
 }
 
+// Irradiance / π from `sh` on a splat facing environment direction `d`,
+// `flat` (0–1) flat: a round splat faces every way, which averages all but
+// the constant term away.
+fn sh_irradiance(sh: array<vec4<f32>, 9>, d: vec3<f32>, flat: f32) -> vec3<f32> {
+    let directional = sh[1].rgb * (0.488603 * d.y)
+        + sh[2].rgb * (0.488603 * d.z)
+        + sh[3].rgb * (0.488603 * d.x)
+        + sh[4].rgb * (1.092548 * d.x * d.y)
+        + sh[5].rgb * (1.092548 * d.y * d.z)
+        + sh[6].rgb * (0.315392 * (3.0 * d.z * d.z - 1.0))
+        + sh[7].rgb * (1.092548 * d.x * d.z)
+        + sh[8].rgb * (0.546274 * (d.x * d.x - d.y * d.y));
+    return max(sh[0].rgb * 0.282095 + flat * directional, vec3<f32>(0.0));
+}
+
+// How much relighting multiplies the linear light of a splat with world
+// covariance `cov`, seen along `view` (from the eye): the new light over the
+// captured light, for a surface facing its thinnest axis.
+fn relight_gain(cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
+    let axis = thinnest_axis(cov);
+    // Which side is the front isn't known: the one seen is lit.
+    let n = select(axis.xyz, -axis.xyz, dot(axis.xyz, view) > 0.0);
+    let d = normalize(u.relight.env_rotation * n);
+    var light = sh_irradiance(u.relight.sky, d, axis.w);
+    if u.relight.sun_dir.w != 0.0 {
+        // A round splat gets a quarter of the sun on average.
+        let facing = mix(0.25, max(dot(n, u.relight.sun_dir.xyz), 0.0), axis.w);
+        light += u.relight.sun_color.rgb * facing;
+    }
+    let captured = sh_irradiance(u.relight.captured, d, axis.w);
+    return light / max(captured, vec3<f32>(1e-4));
+}
+
 // A splat as drawn, before it's expanded into a triangle or quad.
 struct Shaded {
     // False if it isn't drawn (hidden, culled, or not in this sky pass).
@@ -320,9 +371,18 @@ fn shade(idx: u32) -> Shaded {
     s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
-    let dir = normalize(placed.to_local * view_dir(u.view, u.proj, u.eye.xyz, placed.center));
+    let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
+    let dir = normalize(placed.to_local * world_dir);
     // The layer's color adjustment is linear, so it applies before clamping.
     var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    if u.relight.params.x != 0.0 && layer_relit(layer) {
+        // Only the diffuse (base) color takes the new light; the view-
+        // dependent rest stays as captured. Gains above 1 may pass white
+        // until the exposure below.
+        let base = clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0));
+        let gain = relight_gain(placed.cov, world_dir);
+        rgb = max(base * pow(gain, vec3<f32>(1.0 / 2.2)) + rgb - base, vec3<f32>(0.0));
+    }
     if u.sky.x > 0.0 {
         let dark = f32((sky_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
         // Occlusion takes light away, so it scales linear color; 3DGS colors
@@ -330,10 +390,11 @@ fn shade(idx: u32) -> Shaded {
         rgb *= pow(1.0 - u.sky.x * dark, 1.0 / 2.2);
     }
     if u.occlusion.y != 1.0 {
-        // Exposure, in linear light like the meshes'; captured colors have
-        // nothing above white to bring down.
-        rgb = min(rgb * pow(max(u.occlusion.y, 0.0), 1.0 / 2.2), vec3<f32>(1.0));
+        // Exposure, in linear light like the meshes'. Captured colors have
+        // nothing above white to bring down (relit ones may).
+        rgb *= pow(max(u.occlusion.y, 0.0), 1.0 / 2.2);
     }
+    rgb = min(rgb, vec3<f32>(1.0));
     let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (s.depth < u.range.x || s.depth > u.range.y) {

@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 
 use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, dispatch_size, make_bind_group};
 use crate::placement::{LatticePoints, Placement};
+use crate::relight::RelightGpu;
 
 /// Format of the splats' depth maps.
 pub(crate) const OCCLUDER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -359,6 +360,7 @@ impl SplatRenderer {
                 paint_opacity: [0.0; 4],
                 sky: [0.0, 1.0 / view.far, group, view.seed as f32],
                 prepass: [0; 4],
+                relight: RelightGpu::new(None),
                 place,
                 lattice,
             };

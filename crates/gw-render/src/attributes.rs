@@ -420,6 +420,7 @@ mod tests {
                     opacity: l.adjust.opacity,
                     visible: l.is_shown(),
                     contact_shadows: l.contact_shadows,
+                    relit: l.relit,
                 })
                 .collect(),
             selection_transform: None,
@@ -430,6 +431,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: false,
             exposure: 1.0,
+            relight: None,
         }
     }
 

@@ -5,7 +5,7 @@
 //!
 //! Uses the project's saved camera and layer visibility. Runs each case twice:
 //! with every splat on the GPU (as the app does: hidden layers included) and
-//! with only the shown splats uploaded.
+//! with only the shown splats uploaded. `RELIGHT=1` relights the splats.
 
 use glam::Vec3;
 use gw_core::{Document, SplatState};
@@ -42,6 +42,7 @@ fn main() {
             opacity: l.adjust.opacity,
             visible: l.is_shown(),
             contact_shadows: l.contact_shadows,
+            relit: l.relit,
         })
         .collect();
 
@@ -102,6 +103,20 @@ fn main() {
         down.look(0.0, 1.4);
         let mut close = camera.clone();
         close.distance *= 0.1;
+        // RELIGHT=1: relight with the default sky and a sun.
+        let relight = std::env::var_os("RELIGHT").map(|_| {
+            let lighting = gw_render::Lighting {
+                sun: Some(gw_render::Sun {
+                    direction: Vec3::new(0.3, 0.5, 0.8).normalize(),
+                    color: Vec3::ONE,
+                    intensity: 3.0,
+                    shadows: false,
+                }),
+                ..Default::default()
+            };
+            let sky = gw_render::relight::irradiance_sh(&gw_render::scene::default_sky());
+            gw_render::Relight::new(&lighting, &sky, 1.0)
+        });
         for (label, start) in [
             ("saved view", &camera),
             ("close up (a tenth of the distance)", &close),
@@ -126,6 +141,7 @@ fn main() {
                 depth_range: None,
                 mesh_occlusion: false,
                 exposure: 1.0,
+                relight,
             };
             let mut cam = start.clone();
             // Warm up (pipelines, first sort). Orbiting turns the view a little

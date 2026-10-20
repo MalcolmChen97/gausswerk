@@ -530,9 +530,21 @@ impl LayersPanel {
                 "Contact Shadow Settings",
                 Layer {
                     contact_shadows: contact,
-                    ..layer
+                    ..layer.clone()
                 },
             );
+        }
+
+        if !layer.is_mesh() {
+            let mut relit = layer.relit;
+            ui.checkbox(&mut relit, "Relit").on_hover_text(
+                "Follows the environment and the sun when splats are relit (Lighting tab). \
+                 Turn it off for splats that aren't lit surfaces, like a sky, or that \
+                 already have the scene's light (like a mesh baked to splats).",
+            );
+            if relit != layer.relit {
+                Self::set_layer(ctx, index, "Relit", Layer { relit, ..layer });
+            }
         }
     }
 }

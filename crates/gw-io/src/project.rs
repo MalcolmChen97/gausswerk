@@ -211,6 +211,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.transform = saved.transform.to_trs();
         layer.adjust = saved.adjust.to_adjust();
         layer.contact_shadows = saved.contact_shadows.to_settings();
+        layer.relit = saved.relit;
         layers.push(layer);
     }
     if layers.is_empty() {
@@ -343,6 +344,8 @@ struct LayerEntry {
     adjust: AdjustEntry,
     #[serde(default)]
     contact_shadows: ContactShadowsEntry,
+    #[serde(default = "yes")]
+    relit: bool,
 }
 
 fn yes() -> bool {
@@ -378,6 +381,7 @@ impl LayerEntry {
                 opacity,
             },
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
+            relit: layer.relit,
         }
     }
 }
@@ -537,6 +541,7 @@ mod tests {
         doc.layers[0].adjust.hue_deg = 30.0;
         doc.layers[0].contact_shadows.captured = false;
         doc.layers[0].contact_shadows.receives = false;
+        doc.layers[0].relit = false;
         let mut mesh = Layer::mesh("mesh", mesh_scene());
         mesh.visible = false;
         mesh.transform.scale = Vec3::splat(2.0);

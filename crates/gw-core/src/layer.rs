@@ -108,6 +108,9 @@ pub struct Layer {
     pub visible: bool,
     pub adjust: ColorAdjust,
     pub contact_shadows: ContactShadowSettings,
+    /// Splat layers: follow the scene's lights when splats are relit
+    /// (Lighting tab). Off for layers that aren't lit surfaces, like a sky.
+    pub relit: bool,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
@@ -122,6 +125,7 @@ impl Layer {
             visible: true,
             adjust: ColorAdjust::IDENTITY,
             contact_shadows: ContactShadowSettings::default(),
+            relit: true,
             removed: false,
             content: LayerContent::Splats,
         }

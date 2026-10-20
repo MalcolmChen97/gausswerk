@@ -14,12 +14,14 @@ mod placement;
 pub mod probe;
 mod radix_sort;
 mod readback;
+pub mod relight;
 pub mod scene;
 mod selection;
 pub mod splat;
 
 pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
 pub use placement::LayerParams;
+pub use relight::Relight;
 pub use scene::{
     Background, BakeJob, BakeSettings, ContactShadows, Lighting, MeshDraw, SceneFrame,
     SceneRenderer, Sun, ToneMapping,

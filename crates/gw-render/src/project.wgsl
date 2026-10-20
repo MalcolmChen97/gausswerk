@@ -125,7 +125,8 @@ struct LayerGpu {
     // Color adjustment (hue, saturation, brightness) applied to linear RGB.
     color: mat3x3<f32>,
     // x: opacity multiplier, y: 1 if visible, z: contact shadow flags
-    // (CONTACT_CASTS | CONTACT_RECEIVES | CONTACT_CAPTURED).
+    // (CONTACT_CASTS | CONTACT_RECEIVES | CONTACT_CAPTURED), w: 1 if relit
+    // when splats are relit.
     params: vec4<f32>,
 };
 
@@ -135,6 +136,51 @@ const CONTACT_CAPTURED: u32 = 4u;
 
 fn layer_contact(layer: LayerGpu) -> u32 {
     return u32(layer.params.z);
+}
+
+fn layer_relit(layer: LayerGpu) -> bool {
+    return layer.params.w != 0.0;
+}
+
+// The axis a splat is thinnest along (xyz: its normal if it's flat) and how
+// flat it is (w: 0 for a ball or a needle, 1 for a disc). The smallest
+// eigenvalue of a symmetric 3×3 matrix in closed form (Smith 1961); its
+// eigenvector is perpendicular to the rows of (C − λI).
+fn thinnest_axis(cov: mat3x3<f32>) -> vec4<f32> {
+    let trace = cov[0][0] + cov[1][1] + cov[2][2];
+    if trace <= 0.0 {
+        return vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    }
+    // Scaled to trace 1, so tiny splats don't underflow.
+    let c = cov * (1.0 / trace);
+    let q = 1.0 / 3.0;
+    let off = c[0][1] * c[0][1] + c[0][2] * c[0][2] + c[1][2] * c[1][2];
+    let d = vec3<f32>(c[0][0] - q, c[1][1] - q, c[2][2] - q);
+    let p = sqrt((dot(d, d) + 2.0 * off) / 6.0);
+    if p < 1e-4 {
+        return vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    }
+    let identity = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let b = (c - q * identity) * (1.0 / p);
+    let phi = acos(clamp(determinant(b) * 0.5, -1.0, 1.0)) / 3.0;
+    let largest = q + 2.0 * p * cos(phi);
+    let smallest = q + 2.0 * p * cos(phi + 2.0943951);
+    let middle = 1.0 - largest - smallest;
+    let m = c - smallest * identity;
+    var n = cross(m[0], m[1]);
+    let n2 = cross(m[0], m[2]);
+    let n3 = cross(m[1], m[2]);
+    if dot(n2, n2) > dot(n, n) {
+        n = n2;
+    }
+    if dot(n3, n3) > dot(n, n) {
+        n = n3;
+    }
+    if dot(n, n) < 1e-12 {
+        return vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    }
+    let flatness = 1.0 - sqrt(max(smallest, 0.0) / max(middle, 1e-12));
+    return vec4<f32>(normalize(n), clamp(flatness, 0.0, 1.0));
 }
 
 // A transform or lattice being previewed on the selected splats (while a

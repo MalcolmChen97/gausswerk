@@ -46,7 +46,7 @@ pub fn default_sky() -> HdrImage {
 /// harmonics (rgb per coefficient, padded to vec4), so a diffuse surface's
 /// light is a dot product (Ramamoorthi & Hanrahan 2001). Uses the same
 /// basis and directions as `env_irradiance` in `frame.wgsl`.
-pub(crate) fn irradiance_sh(image: &HdrImage) -> [[f32; 4]; 9] {
+pub fn irradiance_sh(image: &HdrImage) -> [[f32; 4]; 9] {
     // A small copy is plenty for such low frequencies.
     let mut coeffs = [Vec3::ZERO; 9];
     let step = (image.width / 256).max(1);

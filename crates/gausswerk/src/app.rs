@@ -98,6 +98,9 @@ pub struct GausswerkApp {
     /// environment captured from the splats has no splats.
     environment_base: Option<Arc<HdrImage>>,
     environment_capture: Option<capture::EnvironmentCapture>,
+    /// The environment map's irradiance, for relighting splats.
+    environment_irradiance: crate::lighting::IrradianceCache,
+    relight_warnings: crate::lighting::RelightWarnings,
     selection_settings: SelectionSettings,
     transform_settings: TransformSettings,
     /// What the active tool previewed last frame (shown live in panels), and
@@ -282,6 +285,8 @@ impl GausswerkApp {
             environment: None,
             environment_base: None,
             environment_capture: None,
+            environment_irradiance: Default::default(),
+            relight_warnings: Default::default(),
             selection_settings: SelectionSettings::default(),
             transform_settings: TransformSettings::default(),
             tool_preview: None,
@@ -1122,6 +1127,10 @@ impl GausswerkApp {
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
             splat_exposure: self.lighting.splat_exposure(),
+            relight: self.lighting.relight(
+                self.camera.up,
+                self.environment_irradiance.get(self.environment.as_deref()),
+            ),
             histograms: self.histogram_request.take(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);

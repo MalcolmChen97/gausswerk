@@ -361,7 +361,11 @@ impl BakeTask {
                 Box::new(AddLayer::new(
                     "Add Baked Splats",
                     cloud,
-                    Layer::new(format!("{} splats", layer.name)),
+                    Layer {
+                        // Lit by the scene's lights already.
+                        relit: false,
+                        ..Layer::new(format!("{} splats", layer.name))
+                    },
                     false,
                 )),
             ],

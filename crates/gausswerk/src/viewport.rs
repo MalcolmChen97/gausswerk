@@ -368,6 +368,8 @@ pub struct FrameExtras {
     pub lighting: Lighting,
     /// See [`FrameParams::exposure`].
     pub splat_exposure: f32,
+    /// See [`FrameParams::relight`].
+    pub relight: Option<gw_render::Relight>,
     /// Histograms of the splats' attributes to count this frame.
     pub histograms: Option<HistogramRequest>,
 }
@@ -411,6 +413,7 @@ pub fn viewport_shape(
         depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),
         exposure: extras.splat_exposure,
+        relight: extras.relight,
     };
     egui_wgpu::Callback::new_paint_callback(
         rect,

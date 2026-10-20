@@ -7,7 +7,9 @@ use std::sync::Arc;
 use eframe::egui;
 use glam::{Mat3, Vec3};
 use gw_core::environment::HdrImage;
-use gw_render::{Background, ContactShadows, Lighting, Sun, ToneMapping, UpAxis};
+use gw_core::mesh::Id;
+use gw_render::relight::{IrradianceSh, irradiance_sh};
+use gw_render::{Background, ContactShadows, Lighting, Relight, Sun, ToneMapping, UpAxis};
 
 /// User-facing lighting settings, saved between sessions (except the
 /// environment map itself).
@@ -41,6 +43,11 @@ pub struct LightingSettings {
     /// See [`ContactShadows`].
     pub contact_strength: f32,
     pub contact_reach: f32,
+    /// Relight the splats of relit layers with the environment and sun.
+    pub relight: bool,
+    /// How bright the light was when the splats were captured, relative to
+    /// the environment map (see [`Relight::new`]).
+    pub captured_light: f32,
 }
 
 impl Default for LightingSettings {
@@ -62,6 +69,8 @@ impl Default for LightingSettings {
             contact_shadows: false,
             contact_strength: ContactShadows::default().strength,
             contact_reach: ContactShadows::default().reach,
+            relight: false,
+            captured_light: 1.0,
         }
     }
 }
@@ -128,6 +137,13 @@ impl LightingSettings {
         }
     }
 
+    /// The light to relight splats with, if they are relit. `environment` is
+    /// the environment map's irradiance.
+    pub fn relight(&self, up: UpAxis, environment: &IrradianceSh) -> Option<Relight> {
+        self.relight
+            .then(|| Relight::new(&self.to_render(up), environment, self.captured_light))
+    }
+
     /// Points the sun at the brightest part of `env` (usually its sun).
     pub fn match_sun_to(&mut self, env: &HdrImage) {
         let (azimuth, elevation) = brightest_direction(env);
@@ -163,6 +179,30 @@ fn brightest_direction(env: &HdrImage) -> (f32, f32) {
     ((u - 0.5) * 360.0, 90.0 - v * 180.0)
 }
 
+/// The environment map's irradiance, worked out again only when the map
+/// changes.
+#[derive(Default)]
+pub struct IrradianceCache {
+    /// For which map (`None`: the default sky), once worked out.
+    cached: Option<(Option<Id>, IrradianceSh)>,
+}
+
+impl IrradianceCache {
+    /// The irradiance of `env` (`None`: the default sky).
+    pub fn get(&mut self, env: Option<&HdrImage>) -> &IrradianceSh {
+        let id = env.map(|e| e.id);
+        if self.cached.as_ref().is_none_or(|(cached, _)| *cached != id) {
+            let sh = match env {
+                Some(env) => irradiance_sh(env),
+                None => irradiance_sh(&gw_render::scene::default_sky()),
+            };
+            self.cached = Some((id, sh));
+        }
+        // Just filled in if it was empty.
+        &self.cached.as_ref().unwrap().1
+    }
+}
+
 /// What the panel asks the app to do.
 #[derive(Default)]
 pub struct LightingActions {
@@ -179,17 +219,112 @@ pub enum CaptureState {
     Running(f32),
 }
 
+/// A relit splat layer that relighting won't suit well.
+pub struct RelightWarning {
+    pub layer: String,
+    /// Share of its opacity in view-dependent splats (0–1).
+    pub view_dependent: f32,
+}
+
+/// Measures the relit layers (`gw_core::relight`) again only when the
+/// document changes, and only while asked (relighting is on).
+#[derive(Default)]
+pub struct RelightWarnings {
+    /// Document id and revision measured.
+    key: Option<(Id, u64)>,
+    warnings: Vec<RelightWarning>,
+}
+
+impl RelightWarnings {
+    pub fn get(&mut self, doc: &gw_core::Document) -> &[RelightWarning] {
+        let key = (doc.id, doc.revision);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            let reports = gw_core::relight::layer_reports(doc);
+            self.warnings = doc
+                .layers
+                .iter()
+                .zip(reports)
+                .filter(|(layer, _)| layer.relit)
+                .filter_map(|(layer, report)| {
+                    let share = report?.view_dependent;
+                    (share > gw_core::relight::WARN_SHARE).then(|| RelightWarning {
+                        layer: layer.name.clone(),
+                        view_dependent: share,
+                    })
+                })
+                .collect();
+        }
+        &self.warnings
+    }
+}
+
+/// The relighting part of the Lighting panel.
+fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[RelightWarning]) {
+    ui.checkbox(
+        &mut settings.relight,
+        egui::RichText::new("Relight splats").strong(),
+    )
+    .on_hover_text(
+        "Splats follow the environment and the sun, like the meshes: each splat's color is \
+         scaled by the light a surface facing its flat side gets now, over the light it got \
+         from an overcast sky when captured. Layers can opt out (Layers panel: Relit).",
+    );
+    ui.add_enabled_ui(settings.relight, |ui| {
+        egui::Grid::new("relight").num_columns(2).show(ui, |ui| {
+            ui.label("Captured light").on_hover_text(
+                "How bright the sky was when the splats were captured, relative to the \
+                 environment map. Raise it if relit splats look too bright, lower it if \
+                 they look too dark.",
+            );
+            ui.add(
+                egui::Slider::new(&mut settings.captured_light, 0.25..=4.0)
+                    .logarithmic(true)
+                    .suffix("×"),
+            );
+            ui.end_row();
+        });
+        ui.label(
+            egui::RichText::new(
+                "Works best on matte surfaces captured under an overcast sky. Reflections \
+                 and highlights stay where they were captured, and shadows of a sunny \
+                 capture stay in. Splats don't shadow the sun yet.",
+            )
+            .small()
+            .weak(),
+        );
+        for w in warnings {
+            ui.label(
+                egui::RichText::new(format!(
+                    "⚠ {}: {:.0} % view-dependent (reflections, shiny surfaces): relit as \
+                     matte, highlights stay",
+                    w.layer,
+                    w.view_dependent * 100.0
+                ))
+                .small()
+                .color(ui.visuals().warn_fg_color),
+            )
+            .on_hover_text(
+                "Select these splats with Select by Attributes → Shiny to look at them, or \
+                 turn Relit off for the layer in the Layers panel.",
+            );
+        }
+    });
+}
+
 /// The Lighting panel. `environment` is the loaded map, if any.
 pub fn lighting_ui(
     ui: &mut egui::Ui,
     settings: &mut LightingSettings,
     environment: Option<&Arc<HdrImage>>,
     capture: CaptureState,
+    relight_warnings: &[RelightWarning],
 ) -> LightingActions {
     let mut actions = LightingActions::default();
     ui.label(
         egui::RichText::new(
-            "Lights meshes; splats keep their own baked lighting (but get contact shadows).",
+            "Lights meshes. Splats keep the light they were captured in unless relit \
+             (below); contact shadows darken them either way.",
         )
         .small()
         .weak(),
@@ -287,6 +422,9 @@ pub fn lighting_ui(
         ui.checkbox(&mut settings.shadows, "Hard shadows")
             .on_hover_text("Meshes cast shadows in the sunlight.");
     });
+
+    ui.separator();
+    relight_ui(ui, settings, relight_warnings);
 
     ui.separator();
     ui.checkbox(

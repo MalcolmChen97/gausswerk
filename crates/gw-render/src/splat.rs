@@ -10,6 +10,7 @@ use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, S
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
+use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
     SelectionBuffers, SelectionRequest, SurfaceKey,
@@ -65,6 +66,9 @@ pub struct FrameParams {
     /// Multiplies the splats' light (in linear light, clipped at white), as
     /// the exposure does the meshes'. 1 leaves them as captured.
     pub exposure: f32,
+    /// Relight the splats of relit layers with these lights (see
+    /// [`crate::relight`]); `None` shows them as captured.
+    pub relight: Option<Relight>,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -89,6 +93,7 @@ struct Uniforms {
     sky: [f32; 4],
     // `cs_project`: splat count, workgroups per row of its dispatch.
     prepass: [u32; 4],
+    relight: RelightGpu,
     place: Placement,
     lattice: LatticePoints,
 }
@@ -976,6 +981,7 @@ impl SplatRenderer {
             }),
             sky: [splats.sky_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
+            relight: RelightGpu::new(frame.relight.as_ref()),
             place,
             lattice,
         };
@@ -1446,6 +1452,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: false,
             exposure: 1.0,
+            relight: None,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1508,6 +1515,7 @@ mod tests {
                 tint_selected: true,
                 mesh_occlusion: false,
                 exposure: 1.0,
+                relight: None,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
@@ -1868,6 +1876,8 @@ mod tests {
         lattice: Option<Lattice>,
         /// A selection stroke in progress: its shape and mode.
         stroke: Option<(SelectionRequest, SelectionMode)>,
+        /// Relights the splats.
+        relight: Option<Relight>,
     }
 
     /// [`render_center`], with any of the [`Previews`].
@@ -1883,6 +1893,7 @@ mod tests {
             transform: selection_transform,
             lattice: selection_lattice,
             stroke,
+            relight,
         } = previews;
         let format = TEST_FORMAT;
         let size = 64;
@@ -1919,6 +1930,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: false,
             exposure: 1.0,
+            relight,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(device, queue, &mut encoder, splats, &frame);
@@ -1993,6 +2005,75 @@ mod tests {
         );
     }
 
+    /// The center pixel of a flat gray splat facing the camera, relit.
+    fn render_relit(relight: Option<Relight>, layer: LayerParams) -> Option<[u8; 4]> {
+        let (device, queue) = device()?;
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        // Thin along Z: it faces the camera.
+        cloud.scales[0] = [0.0, 0.0, -5.0];
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
+        let previews = Previews {
+            relight,
+            ..Default::default()
+        };
+        Some(render_center_with(
+            &device,
+            &queue,
+            &renderer,
+            &mut splats,
+            layer,
+            previews,
+        ))
+    }
+
+    #[test]
+    fn relighting_scales_the_diffuse_color_by_the_new_light() {
+        use crate::relight::{eval, overcast_sh};
+        use crate::scene::{Lighting, Sun};
+        let sun = |direction: Vec3| Lighting {
+            sun: Some(Sun {
+                direction,
+                color: Vec3::ONE,
+                intensity: std::f32::consts::PI,
+                shadows: false,
+            }),
+            ..Default::default()
+        };
+        let relight = |l: &Lighting| Some(Relight::new(l, overcast_sh(), 1.0));
+        let not_relit = LayerParams {
+            relit: false,
+            ..Default::default()
+        };
+        let front = sun(Vec3::Z);
+        let (Some(plain), Some(overcast), Some(lit), Some(behind), Some(opted_out)) = (
+            render_relit(None, LayerParams::default()),
+            render_relit(relight(&Lighting::default()), LayerParams::default()),
+            render_relit(relight(&front), LayerParams::default()),
+            render_relit(relight(&sun(-Vec3::Z)), LayerParams::default()),
+            render_relit(relight(&front), not_relit),
+        ) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 2);
+        // The capture's own light gives the capture back.
+        assert!(near(plain, overcast), "{plain:?} vs {overcast:?}");
+        // The sun behind it lights its back, which isn't seen.
+        assert!(near(plain, behind), "{plain:?} vs {behind:?}");
+        assert!(near(plain, opted_out), "{plain:?} vs {opted_out:?}");
+        // The sun in front adds its light to the sky's, in linear light.
+        let r = relight(&front).unwrap();
+        let gain = (eval(&r.sky, Vec3::Z).x + 1.0) / eval(&r.captured, Vec3::Z).x;
+        let expected = f32::from(plain[0]) * gain.powf(1.0 / 2.2);
+        assert!(gain > 2.0, "{gain}");
+        assert!(
+            (f32::from(lit[0]) - expected.min(255.0)).abs() < 4.0,
+            "{lit:?}, expected {expected}"
+        );
+    }
     #[test]
     fn layer_visibility_and_color() {
         let hidden = LayerParams {
@@ -2204,6 +2285,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: false,
             exposure: 1.0,
+            relight: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -2269,6 +2351,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: false,
             exposure: 1.0,
+            relight: None,
             mip_filter: false,
         };
         for exposure in [1.0, 2.0] {

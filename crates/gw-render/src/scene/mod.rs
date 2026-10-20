@@ -14,7 +14,7 @@
 
 mod bake;
 mod cache;
-mod environment;
+pub(crate) mod environment;
 mod mipmap;
 mod occlusion;
 
@@ -1460,6 +1460,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: frame.is_active(),
             exposure: layers.splat_exposure.unwrap_or(1.0),
+            relight: None,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -1946,6 +1947,7 @@ mod tests {
             tint_selected: true,
             mesh_occlusion: true,
             exposure: 1.0,
+            relight: None,
         };
         // Taking `scene` and `gpu` as arguments (not capturing them) leaves them
         // free to use between runs.

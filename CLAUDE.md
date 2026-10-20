@@ -171,6 +171,18 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   rotation (the map rotation setting is reset to 0), saved in projects like a loaded HDRI.
   `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
+- Relighting (Lighting tab "Relight splats", off by default; design + stages in
+  `docs/design/relighting.md`; `gw_render::relight`): relit splat layers (`Layer::relit`, default
+  on, off for baked mesh splats, Layers panel, saved in projects; `LayerGpu::params.w`) get their
+  SH DC color × gain in linear light, gain = (environment SH9 × intensity + sun·N·L/π) / (CIE
+  overcast reference SH9 × level); level makes up-facing irradiance match the environment map
+  (before its intensity) × "Captured light". Normal = `thinnest_axis` (now in `project.wgsl`)
+  turned to the viewer; round splats get the sphere average (DC, ¼ sun), blended by flatness.
+  SH rest is kept; colors clip at white only after exposure. `FrameParams::relight` (app:
+  `LightingSettings::relight`, env SH cached in `IrradianceCache`). Caveats measured, not just
+  stated: `gw_core::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
+  `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting
+  tab above 5 %. `render_bench` takes `RELIGHT=1`.
 - Contact shadows (Lighting tab, off by default; `Lighting::contact_shadows`, strength + reach
   in mesh sizes; `gw_render::scene::occlusion`, `splat/sky.rs`, `sky.wgsl`): sky occlusion between
   meshes and splats, for overcast captures. 64 directions over the upper hemisphere (scene up =

@@ -2236,6 +2236,74 @@ fn contact_shadows_darken_splats_around_meshes() {
 }
 
 #[test]
+fn relighting_follows_the_sun_and_the_layer_setting() {
+    // A gray splat wall seen face-on.
+    let n = 100;
+    let mut wall = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let s = |k: usize| k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            wall.positions.push([s(i), s(j), 0.0]);
+            wall.scales
+                .push([0.016f32.ln(), 0.016f32.ln(), 0.002f32.ln()]);
+            wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            wall.opacities.push(5.0);
+            wall.sh_dc.push([-0.5; 3]);
+        }
+    }
+    let Some(mut harness) = harness_with(wall) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let center = screen_pos(&harness, glam::Vec3::ZERO);
+    let captured = luma_around(&mut harness, center);
+
+    let lighting = &mut harness.state_mut().lighting;
+    lighting.relight = true;
+    lighting.sun = false;
+    harness.step();
+    let sky_only = luma_around(&mut harness, center);
+    // The sun on the horizon, from either side of the wall: the side seen
+    // gets brighter, the other changes nothing.
+    let mut with_sun = Vec::new();
+    for azimuth in [0.0, 180.0] {
+        let lighting = &mut harness.state_mut().lighting;
+        lighting.sun = true;
+        lighting.sun_elevation = 0.0;
+        lighting.sun_azimuth = azimuth;
+        harness.step();
+        with_sun.push(luma_around(&mut harness, center));
+    }
+    shot(&mut harness, "relit");
+    let (back, front) = (with_sun[0].min(with_sun[1]), with_sun[0].max(with_sun[1]));
+    assert!(front > sky_only + 20.0, "{front} vs sky {sky_only}");
+    // (Nearly: splats this flat still take 3 % of the sun as round ones.)
+    assert!((back - sky_only).abs() < 4.0, "{back} vs sky {sky_only}");
+    // Captured in a brighter light: darker (the sun is behind now).
+    harness.state_mut().lighting.captured_light = 2.0;
+    harness.step();
+    let dimmer = luma_around(&mut harness, center);
+    assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
+
+    // A layer that isn't relit shows as captured.
+    let layer = doc(&harness).layers[0].clone();
+    harness.state_mut().execute(Box::new(gw_core::SetLayer {
+        name: "Relit".into(),
+        index: 0,
+        old: layer.clone(),
+        new: gw_core::Layer {
+            relit: false,
+            ..layer
+        },
+    }));
+    harness.step();
+    let opted_out = luma_around(&mut harness, center);
+    assert!(
+        (opted_out - captured).abs() < 1.0,
+        "{opted_out} vs {captured}"
+    );
+}
+#[test]
 fn opening_a_mesh_file_replaces_the_scene() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

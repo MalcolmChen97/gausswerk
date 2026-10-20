@@ -13,6 +13,8 @@ pub struct LayerParams {
     pub opacity: f32,
     pub visible: bool,
     pub contact_shadows: ContactShadowSettings,
+    /// Follows the scene's lights when splats are relit.
+    pub relit: bool,
 }
 
 impl Default for LayerParams {
@@ -23,6 +25,7 @@ impl Default for LayerParams {
             opacity: 1.0,
             visible: true,
             contact_shadows: ContactShadowSettings::default(),
+            relit: true,
         }
     }
 }
@@ -49,7 +52,7 @@ impl From<&LayerParams> for LayerGpu {
                 l.opacity,
                 l.visible as u32 as f32,
                 contact_flags(l.contact_shadows) as f32,
-                0.0,
+                l.relit as u32 as f32,
             ],
         }
     }

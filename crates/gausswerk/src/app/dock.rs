@@ -411,11 +411,16 @@ impl GausswerkApp {
             }
             None => CaptureState::Unavailable,
         };
+        let warnings = match &self.document {
+            Some(doc) if self.lighting.relight => self.relight_warnings.get(doc),
+            _ => &[],
+        };
         let actions = crate::lighting::lighting_ui(
             ui,
             &mut self.lighting,
             self.environment.as_ref(),
             capture,
+            warnings,
         );
         if actions.capture_environment {
             self.start_environment_capture();
