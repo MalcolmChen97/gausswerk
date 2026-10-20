@@ -7,7 +7,10 @@
 //! Hierarchical 3D Gaussians). Once the groups are known, each merged
 //! splat is fitted to what its group covers seen face on
 //! ([`fit_to_coverage`]): moment matching alone leaves gaps between merged
-//! splats that tile a surface.
+//! splats that tile a surface. Then all merged splats are refined together
+//! ([`fit::refine`]) so that, composited with their neighbours, they cover
+//! what the originals did: fitted one by one, overlapping splats leave the
+//! surface thinner between their centers (polka dots).
 //!
 //! Which pairs merge first is decided by Runnalls' cost (2007), an upper
 //! bound on how far the merged Gaussian is from the two it replaces:
@@ -24,10 +27,12 @@
 //! of its splats (overwritten with the merged one) and flags the others
 //! deleted, so undo is cheap and saving drops them, like any deletion.
 
+mod fit;
 mod kdtree;
 
-use glam::{Mat3, Quat, Vec2, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
+use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
 use self::kdtree::{KdTree, Nearest};
 use crate::meshing::parallel::{for_each_chunk, parallel, thread_count};
 use crate::primitive::{logit, sigmoid};
@@ -316,7 +321,7 @@ impl DecimateSource {
         let mut used = vec![false; n];
         let threads = thread_count();
         // Progress by the share of the merges done.
-        let done = |left: usize| (n - left) as f32 / (n - target) as f32 * 0.95;
+        let done = |left: usize| (n - left) as f32 / (n - target) as f32 * 0.6;
         while active.len() > target {
             let excess = active.len() - target;
             let limit = excess.min(((active.len() as f32 * ROUND_SHARE) as usize).max(1));
@@ -389,9 +394,9 @@ impl DecimateSource {
             }
             active.retain(|&i| parent[i as usize] == i);
         }
-        progress.set(0.95)?;
+        progress.set(0.6)?;
         let kept = active.len();
-        self.command(&blobs, &mut parent, kept, progress.span(0.95, 1.0))
+        self.command(&blobs, &mut parent, kept, progress.span(0.6, 1.0))
     }
 
     /// The command that replaces each merged group by one splat.
@@ -438,21 +443,44 @@ impl DecimateSource {
             members[at] = k as u32;
         }
 
-        let mut fitted = vec![Fitted::default(); reps.len()];
-        for_each_chunk(&mut fitted, progress, |first, out| {
+        let frames: Vec<Frame> = reps
+            .iter()
+            .map(|&r| Frame::of(&blobs[r as usize]))
+            .collect();
+        let mut fitted = vec![Gaussian::default(); reps.len()];
+        for_each_chunk(&mut fitted, progress.span(0.0, 0.1), |first, out| {
             for (k, o) in out.iter_mut().enumerate() {
                 let s = first + k;
                 let group = &members[offsets[s] as usize..offsets[s + 1] as usize];
-                *o = fit_to_coverage(&blobs[reps[s] as usize], group, &self.blobs, &self.own);
+                let merged = &blobs[reps[s] as usize];
+                *o = fit_to_coverage(&frames[s], merged, group, &self.blobs, &self.own);
             }
         })?;
+        // Splats in no group stay as they are, but their merged neighbours
+        // fit around them.
+        let lone: Vec<u32> = (0..n as u32)
+            .filter(|&r| parent[r as usize] == r && count[r as usize] == 1)
+            .collect();
+        let colors: Vec<Vec3> = reps.iter().map(|&r| blobs[r as usize].dc).collect();
+        let kept_splats = Kept {
+            frames: &frames,
+            members: &members,
+            offsets: &offsets,
+            lone: &lone,
+            originals: &self.blobs,
+            own: &self.own,
+            colors: &colors,
+        };
+        refine(&kept_splats, &mut fitted, progress.span(0.1, 1.0))?;
         let mut merged = SplatCloud::with_capacity(reps.len(), 0);
-        for (f, &r) in fitted.iter().zip(&reps) {
-            let q = f.rotation;
-            merged.positions.push(f.mean.into());
-            merged.scales.push(f.scale.ln().into());
+        for (g, &r) in fitted.iter().zip(&reps) {
+            let (q, scale) = decompose_covariance(g.cov.to_mat3());
+            merged.positions.push(g.mean.into());
+            merged
+                .scales
+                .push(scale.max(Vec3::splat(MIN_SCALE)).ln().into());
             merged.rotations.push([q.w, q.x, q.y, q.z]);
-            merged.opacities.push(logit(f.alpha));
+            merged.opacities.push(logit(g.alpha.max(1e-4)));
             merged.sh_dc.push(blobs[r as usize].dc.into());
         }
         Ok(DecimateSplats {
@@ -465,131 +493,6 @@ impl DecimateSource {
             decimated: n,
             kept,
         })
-    }
-}
-
-/// Samples per side of the grid a merged splat is fitted on.
-const FIT_SAMPLES: usize = 13;
-/// The grid reaches this many standard deviations of the moment-matched
-/// splat out from its center.
-const FIT_EXTENT: f32 = 3.6;
-/// Merged splats are made at most this opaque, and wider instead.
-const MAX_ALPHA: f32 = 0.99;
-
-/// A merged splat's shape and opacity.
-#[derive(Clone, Copy, Debug, Default)]
-struct Fitted {
-    mean: Vec3,
-    rotation: Quat,
-    scale: Vec3,
-    alpha: f32,
-}
-
-/// Fits a splat to what the `group` of splats covers, seen face on to
-/// `merged` (their moment-matched blob).
-///
-/// Moment matching alone gives splats tiling a surface too small a
-/// footprint: a Gaussian is peaked where the patch they cover is flat, so
-/// at the same spread only its middle is opaque, and gaps open between
-/// merged splats. Instead, the members' footprints are composited
-/// (`1 − ∏(1 − αᵢ Gᵢ)`, so stacked layers don't count twice) on a grid in
-/// the merged splat's plane, and the splat takes that coverage's total
-/// and spread, made wider where it would need to be more than opaque.
-fn fit_to_coverage(merged: &Blob, group: &[u32], originals: &[Blob], own: &[Own]) -> Fitted {
-    let (rotation, s) = decompose_covariance(merged.cov.to_mat3());
-    let m = Mat3::from_quat(rotation);
-    // The plane through the two widest axes.
-    let mut axes = [(s.x, m.x_axis), (s.y, m.y_axis), (s.z, m.z_axis)];
-    axes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let [(s1, e1), (s2, e2), (thickness, normal)] = axes;
-    let half = Vec2::new(s1, s2).max(Vec2::splat(MIN_SCALE)) * FIT_EXTENT;
-    let step = half * (2.0 / (FIT_SAMPLES - 1) as f32);
-    // Members are widened by half a sample (like a pixel filter) so small
-    // ones fall on the grid, and dimmed to keep their total.
-    let widen = step * step * 0.25;
-
-    let mut clear = [1.0f32; FIT_SAMPLES * FIT_SAMPLES];
-    for &k in group {
-        let (b, alpha) = (&originals[k as usize], own[k as usize].alpha);
-        let d = b.mean - merged.mean;
-        let c = Vec2::new(d.dot(e1), d.dot(e2)) + half;
-        let cov = b.cov.to_mat3();
-        let (a11, a12, a22) = (e1.dot(cov * e1), e1.dot(cov * e2), e2.dot(cov * e2));
-        let (b11, b22) = (a11 + widen.x, a22 + widen.y);
-        let det = b11 * b22 - a12 * a12;
-        let alpha = alpha * ((a11 * a22 - a12 * a12).max(0.0) / det).sqrt();
-        let (i11, i12, i22) = (b22 / det, -a12 / det, b11 / det);
-        // Samples within 6 σ (where it blocks more than e^-18).
-        let reach = Vec2::new(b11, b22).sqrt() * 6.0;
-        let lo = ((c - reach) / step).ceil().max(Vec2::ZERO);
-        let hi = ((c + reach) / step)
-            .floor()
-            .min(Vec2::splat((FIT_SAMPLES - 1) as f32));
-        for v in lo.y as usize..=hi.y as usize {
-            for u in lo.x as usize..=hi.x as usize {
-                let p = Vec2::new(u as f32, v as f32) * step - c;
-                let q = i11 * p.x * p.x + 2.0 * i12 * p.x * p.y + i22 * p.y * p.y;
-                clear[v * FIT_SAMPLES + u] *= 1.0 - alpha * (-0.5 * q).exp();
-            }
-        }
-    }
-
-    // Total, center and spread of the coverage.
-    let (mut total, mut sum, mut sum_sq) = (0.0f32, Vec2::ZERO, [0.0f32; 3]);
-    for (k, t) in clear.iter().enumerate() {
-        let f = 1.0 - t;
-        let p = Vec2::new((k % FIT_SAMPLES) as f32, (k / FIT_SAMPLES) as f32) * step - half;
-        total += f;
-        sum += p * f;
-        sum_sq[0] += p.x * p.x * f;
-        sum_sq[1] += p.x * p.y * f;
-        sum_sq[2] += p.y * p.y * f;
-    }
-    let area = total * step.x * step.y;
-    let fallback = || {
-        // Nothing to see from this side: keep the moment-matched shape.
-        let alpha = (area / (std::f32::consts::TAU * s1 * s2).max(1e-30)).clamp(1e-4, MAX_ALPHA);
-        Fitted {
-            mean: merged.mean,
-            rotation,
-            scale: s.max(Vec3::splat(MIN_SCALE)),
-            alpha,
-        }
-    };
-    if total <= 1e-6 {
-        return fallback();
-    }
-    let mean = sum / total;
-    let mut c = [
-        sum_sq[0] / total - mean.x * mean.x,
-        sum_sq[1] / total - mean.x * mean.y,
-        sum_sq[2] / total - mean.y * mean.y,
-    ];
-    let det = c[0] * c[2] - c[1] * c[1];
-    if det <= 0.0 {
-        return fallback();
-    }
-    // A Gaussian with peak α and covariance C covers 2π √det C · α.
-    let mut alpha = area / (std::f32::consts::TAU * det.sqrt());
-    if alpha > MAX_ALPHA {
-        // Widen until it covers as much at the most opacity allowed.
-        let grow = alpha / MAX_ALPHA;
-        c = c.map(|x| x * grow);
-        alpha = MAX_ALPHA;
-    }
-    let cov = Mat3::from_cols(e1, e2, normal)
-        * Mat3::from_cols(
-            Vec3::new(c[0], c[1], 0.0),
-            Vec3::new(c[1], c[2], 0.0),
-            Vec3::new(0.0, 0.0, thickness * thickness),
-        )
-        * Mat3::from_cols(e1, e2, normal).transpose();
-    let (rotation, scale) = decompose_covariance(cov);
-    Fitted {
-        mean: merged.mean + e1 * mean.x + e2 * mean.y,
-        rotation,
-        scale: scale.max(Vec3::splat(MIN_SCALE)),
-        alpha: alpha.max(1e-4),
     }
 }
 

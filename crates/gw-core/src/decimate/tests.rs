@@ -1,5 +1,6 @@
 use super::*;
 use crate::{History, Layer};
+use glam::Vec2;
 
 /// A splat at `p` with scale `s`, opacity `alpha`, display color `rgb` and
 /// view-dependent SH coefficients all `rest`.
@@ -116,9 +117,10 @@ fn stacked_splats_merge_into_one_covering_what_both_did() {
     assert!(Vec3::from(doc.splats.positions[i]).abs_diff_eq(Vec3::ONE, 1e-5));
     // Two layers of 50 % let 25 % through in the middle and more around it:
     // together they cover ∫ 1 − (1 − ½G)² = 7/8 of one opaque splat, not
-    // twice one half-opaque one.
+    // twice one half-opaque one. (Within 5 %: refining matches the coverage
+    // point by point, which one Gaussian can't do exactly, not its total.)
     let c = coverage(&doc, i) / 0.01;
-    assert!((c - 0.875).abs() < 0.03, "{c}");
+    assert!((c - 0.875).abs() < 0.05, "{c}");
     assert!(alpha_at(&doc, i, Vec3::ONE) > 0.6);
     // SH rest averaged by mass (equal here).
     let splats = &doc.splats;
@@ -141,8 +143,9 @@ fn merged_splats_keep_center_spread_and_coverage() {
     // At least as wide as moment matching (σ² + d²/4) along X.
     assert!(cov.x_axis.x >= 0.05 * 0.97, "{cov}");
     assert!(cov.x_axis.x > 2.0 * cov.y_axis.y, "{cov}");
+    // Within 10 %: see `stacked_splats_merge_into_one_covering_what_both_did`.
     let c = coverage(&doc, i) / (2.0 * 0.5 * 0.01);
-    assert!((c - 1.0).abs() < 0.05, "{c}");
+    assert!((c - 1.0).abs() < 0.1, "{c}");
 }
 
 #[test]
@@ -309,4 +312,63 @@ fn cancelling_stops_the_work() {
     let progress = Progress::default();
     progress.cancel();
     assert!(source.decimate(&count(10), &progress).is_err());
+}
+
+/// How much the live splats of `doc` cover the point `(x, z)` seen along
+/// -Y, composited as rendered.
+fn seen_from_above(doc: &Document, x: f32, z: f32) -> f32 {
+    let mut clear = 1.0;
+    for i in live(doc) {
+        let c = covariance(doc, i);
+        let p = Vec3::from(doc.splats.positions[i]);
+        let d = Vec2::new(x - p.x, z - p.z);
+        let (a, b, cc) = (c.x_axis.x, c.x_axis.z, c.z_axis.z);
+        let det = a * cc - b * b;
+        let q = (cc * d.x * d.x - 2.0 * b * d.x * d.y + a * d.y * d.y) / det;
+        clear *= 1.0 - sigmoid(doc.splats.opacities[i]) * (-0.5 * q).exp();
+    }
+    1.0 - clear
+}
+
+/// Minimum and mean of [`seen_from_above`] over a square from `lo` to `hi`.
+fn seen_range(doc: &Document, lo: f32, hi: f32) -> (f32, f32) {
+    let n = 60;
+    let (mut min, mut sum) = (1.0f32, 0.0);
+    for k in 0..n * n {
+        let t = |i: usize| lo + (hi - lo) * i as f32 / (n - 1) as f32;
+        let c = seen_from_above(doc, t(k % n), t(k / n));
+        min = min.min(c);
+        sum += c;
+    }
+    (min, sum / (n * n) as f32)
+}
+
+#[test]
+fn a_decimated_wall_stays_solid() {
+    // Splats as a mesh bake makes them: flat discs 0.7 spacings wide, 95 %
+    // opaque. Merged ten to one, each merged splat must count on its
+    // neighbours to fill between them, or the wall turns into dots.
+    let splats: Vec<S> = grid(60, 0.1)
+        .into_iter()
+        .map(|s| S {
+            s: Vec3::new(0.07, 0.007, 0.07),
+            alpha: 0.95,
+            ..s
+        })
+        .collect();
+    let mut doc = doc_of(&splats);
+    let before = seen_range(&doc, 1.0, 5.0);
+    assert!(before.0 > 0.98, "{before:?}");
+    let settings = DecimateSettings {
+        budget: Budget::Share(0.1),
+        ..DecimateSettings::default()
+    };
+    decimate(&mut doc, &mut History::default(), settings);
+    let (min, mean) = seen_range(&doc, 1.0, 5.0);
+    println!("decimated wall: min {min:.3}, mean {mean:.3}");
+    assert!(mean > 0.97, "{mean}");
+    assert!(min > 0.93, "{min}");
+    // Not much spills over the wall's edge (the last splats are at 5.9).
+    let outside = seen_from_above(&doc, 3.0, 6.2);
+    assert!(outside < 0.05, "{outside}");
 }

@@ -474,9 +474,23 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   greedily, ≤ 25 % of groups per round. Then each group's splat is refit to its *coverage*
   (`fit_to_coverage`: members composited `1 − ∏(1 − αG)` on a 13² grid in the merged plane;
   moments of that, widened where α would pass 0.99): plain moment matching left a pockmarked
-  surface (a Gaussian is peaked where a tiled patch is flat). `DecimateSplats` overwrites one
+  surface (a Gaussian is peaked where a tiled patch is flat). That alone still made polka dots
+  on bakes (overlapping merged splats composite, so a wall of 10:1 merges dipped to 0.85
+  coverage between centers, 0.93 mean), so `decimate/fit.rs::refine` then fits them *together*:
+  per merged splat, the originals of it and its 24 nearest kept splats that `stands_in` (same
+  layer, display color within 0.1, center within 0.1 × grid half size of its plane; without
+  that gate the statue's reeds became bright smears, −4 dB) are composited on its grid (13²
+  over ±5σ, weighted by a 3σ window) as the target, the neighbours as they are now as the
+  model, and its offset, in-plane log-σ/angle and opacity solved by Levenberg–Marquardt
+  (analytic Jacobian, 6 steps, pull 0.05 per parameter back to the start, σ ≥ ½ sample, 2.5σ
+  stays on the grid: unbounded growth spilled over surface edges). 2 rounds of passes over a
+  greedy coloring of the neighbour graph (all at once = Jacobi oscillated: neighbours all grew
+  into a gap, then all shrank). Wall: 0.96 min / 0.98 mean (`a_decimated_wall_stays_solid`).
+  It keeps per-point coverage, not the total (a lone merge may be 5–10 % off).
+  `DecimateSplats` overwrites one
   splat per group and flags the rest DELETED; SH rest is averaged in `apply` (the job copies no
-  SH). Nymphs statue (600k, SH 3): 10 % in ~0.45 s, 35–37 dB PSNR full view / 31–34 dB close up
+  SH). Nymphs statue (600k, SH 3): 10 % in ~1.8 s (0.65 s before `refine`), 36.6–38.5 dB PSNR
+  full view / 32.6–34.0 dB close up (before `refine`: 36.3–37.9 / 32.8–34.4)
   (`real_splats_decimate`, ignored; `GAUSSWERK_TEST_SHARE`, `_COLOR`, `_ZOOM`); 2 % still
   recognizable, ~31 dB. `gw-io` example `decimate` (in out share|count).
 - Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
@@ -629,6 +643,11 @@ Attribute selection: the user tries it on real scenes (sky, floaters); a "connec
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /
 local density attribute for floaters (CPU job, grid neighbour counts); "Edit in panel" to hand the
 Similar tool's filter to the panel; saved user presets; rules combined with Any as well as All.
+Decimate (asked for after a 10M → 1M porch bake came out as polka dots): the user checks the
+refit on the porch; then a merge cost from the coverage/color error of the fitted merge instead
+of Runnalls (it grows with mass, so all groups end up the same size: flat areas should get big,
+stretched splats, detail small ones), refitting merged colors too, and bake dense → decimate to
+a final budget in one job (adaptive bake; ~2.5 GB for 10M SH-3 splats, so maybe per part).
 Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. SOG (PlayCanvas: zipped WebP images + meta.json) and glTF `KHR_gaussian_splatting`
