@@ -502,33 +502,7 @@ impl SceneRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("shadow"),
-            layout: Some(&shadow_layout),
-            vertex: wgpu::VertexState {
-                module: &shadow_module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(Vertex::layout())],
-            },
-            // Both sides cast shadows: open meshes would leak light otherwise.
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: 0,
-                    slope_scale: 1.5,
-                    clamp: 0.0,
-                },
-            }),
-            multisample: Default::default(),
-            fragment: None,
-            multiview_mask: None,
-            cache: None,
-        });
+        let shadow_pipeline = shadow_pipeline(device, &shadow_layout, &shadow_module, DEPTH_FORMAT);
         let post_pipeline = |label, entry, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -1260,6 +1234,43 @@ fn draw_buffer(
     (buffer, bind_group)
 }
 
+/// The depth-only mesh pipeline of `shadow.wgsl` (`module`, with `layout`:
+/// a light matrix, then the draw), drawing into `format`.
+fn shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("shadow"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(Vertex::layout())],
+        },
+        // Both sides cast shadows: open meshes would leak light otherwise.
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: wgpu::DepthBiasState {
+                constant: 0,
+                slope_scale: 1.5,
+                clamp: 0.0,
+            },
+        }),
+        multisample: Default::default(),
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// A depth texture for the sun's shadow map.
 fn shadow_map_view(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
     device
@@ -1395,6 +1406,8 @@ mod tests {
         splat_exposure: Option<f32>,
         /// [`FrameParams::relight`].
         relight: Option<crate::Relight>,
+        /// Instead of the default sky.
+        environment: Option<Arc<HdrImage>>,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1408,6 +1421,9 @@ mod tests {
     ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
         let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        if let Some(environment) = &layers.environment {
+            scene.set_environment(&device, &queue, Some(environment));
+        }
         scene.sync_meshes(&device, &queue, scenes.iter().copied());
         let splat_renderer = splats.map(|_| SplatRenderer::new(&device, FORMAT));
         let mut gpu_splats = splat_renderer.as_ref().zip(splats).map(|(r, cloud)| {
@@ -2275,8 +2291,30 @@ mod tests {
         lighting: &Lighting,
         spacing: f32,
     ) -> Option<SplatCloud> {
+        bake_with(
+            scene,
+            others,
+            lighting,
+            spacing,
+            &BakeSettings::default(),
+            None,
+        )
+    }
+
+    /// [`bake`] with `settings`, lit by `environment` instead of the default sky.
+    fn bake_with(
+        scene: &MeshScene,
+        others: &[&MeshScene],
+        lighting: &Lighting,
+        spacing: f32,
+        settings: &BakeSettings,
+        environment: Option<&HdrImage>,
+    ) -> Option<SplatCloud> {
         let (device, queue) = device()?;
         let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
+        if environment.is_some() {
+            renderer.set_environment(&device, &queue, environment);
+        }
         let all: Vec<&MeshScene> = std::iter::once(scene)
             .chain(others.iter().copied())
             .collect();
@@ -2288,13 +2326,7 @@ mod tests {
         }
         let placement = gw_core::bake::place(scene, layer.model, spacing);
         let cloud = renderer.bake(
-            &device,
-            &queue,
-            placement,
-            &layer,
-            &draws,
-            lighting,
-            &BakeSettings::default(),
+            &device, &queue, placement, &layer, &draws, lighting, settings,
         );
         Some(cloud.expect("bake"))
     }
@@ -2404,6 +2436,224 @@ mod tests {
         assert!(
             (unshadowed - lit).abs() < lit * 0.15,
             "{unshadowed} vs {lit}"
+        );
+    }
+
+    /// The contact shadow tests' wall, as a mesh standing on the ground.
+    fn small_wall() -> MeshScene {
+        let white = Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        quad(-1.0, 1.0, -2.0, 0.0, -8.0, white)
+    }
+
+    /// The share of the cosine-weighted sky light that `small_wall` leaves
+    /// to a point on the floor (y = -2) facing up, ray cast on the CPU.
+    fn small_wall_visibility(p: Vec3) -> f32 {
+        let n = 4096;
+        let (mut total, mut blocked) = (0.0, 0.0);
+        for k in 0..n {
+            let d = occlusion::hemisphere_direction(k, n, Vec3::Y);
+            total += d.y;
+            if d.z < 0.0 {
+                let hit = p + d * ((-8.0 - p.z) / d.z);
+                if hit.x.abs() <= 1.0 && hit.y <= 0.0 {
+                    blocked += d.y;
+                }
+            }
+        }
+        1.0 - blocked / total
+    }
+
+    fn srgb_to_linear(c: f32) -> f32 {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    #[test]
+    fn baked_splats_lose_the_sky_where_meshes_block_it() {
+        // The floor of `contact_shadows_darken_meshes_next_to_splats`, baked
+        // next to a mesh wall: in front of the wall it loses the sky the wall
+        // blocks, and off to the side nothing. Under an even white sky the
+        // bent normal changes nothing, so what's left is the share lost.
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let wall = small_wall();
+        let lighting = Lighting::default();
+        let white = split_sky(0.5, 0.5);
+        let bake = |sky_occlusion| {
+            let settings = BakeSettings {
+                sky_occlusion,
+                ..Default::default()
+            };
+            bake_with(&floor, &[&wall], &lighting, 0.05, &settings, Some(&white))
+        };
+        let Some(on) = bake(true) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = bake(false).unwrap();
+        // The baked display color (green) of the splat nearest `p`, in linear
+        // light: the floor's light is well below where tone mapping bends.
+        let color = |cloud: &SplatCloud, p: Vec3| {
+            let i = (0..cloud.len())
+                .min_by(|&a, &b| {
+                    let d = |i: usize| Vec3::from(cloud.positions[i]).distance(p);
+                    d(a).total_cmp(&d(b))
+                })
+                .unwrap();
+            srgb_to_linear(0.5 + 0.282_094_8 * cloud.sh_dc[i][1])
+        };
+        for z in [-7.8, -7.5, -7.0, -6.0, -4.0] {
+            let p = Vec3::new(0.0, -2.0, z);
+            let ratio = color(&on, p) / color(&off, p);
+            let expected = small_wall_visibility(p);
+            eprintln!("z {z}: baked {ratio:.3}, ray cast {expected:.3}");
+            // Within what the nearest splat being up to 0.035 off `p` makes
+            // of the steep change by the wall.
+            assert!(
+                (ratio - expected).abs() < 0.04,
+                "at z {z}: {ratio} vs {expected}"
+            );
+        }
+        let aside = Vec3::new(-5.0, -2.0, -7.0);
+        assert!((color(&on, aside) / color(&off, aside) - 1.0).abs() < 0.01);
+
+        // The viewport's contact shadows on the mesh floor agree. Pixel row
+        // 45's center sees the floor at z = -2 / (13.5 / 32 · tan 0.6).
+        let layers = TestLayers {
+            environment: Some(white.clone()),
+            ..Default::default()
+        };
+        let shown = render_layers(
+            &[&floor, &wall],
+            None,
+            &layers,
+            contact_lighting(true),
+            1.2,
+            0,
+        )
+        .unwrap();
+        let linear = |x| srgb_to_linear(luma(pixel(&shown, x, 45)) / 255.0);
+        let ratio = linear(32) / linear(12);
+        let z = -2.0 / (13.5 / 32.0 * 0.6f32.tan());
+        let expected = small_wall_visibility(Vec3::new(0.0, -2.0, z));
+        eprintln!("viewport at z {z}: {ratio:.3}, ray cast {expected:.3}");
+        assert!((ratio - expected).abs() < 0.03, "{ratio} vs {expected}");
+    }
+
+    #[test]
+    fn a_big_sun_softens_baked_shadow_edges() {
+        // `baked_splats_are_shadowed_by_other_meshes` with a point sun and
+        // one 10° across: the blocker's shadow edge (x = -2 on the wall, at
+        // pixel 20) goes from shadow to light within a pixel or two, or over
+        // several (the penumbra is ~1 wide there: ~6 pixels).
+        let white = || Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-20.0, 20.0, -20.0, 20.0, -6.0, white());
+        let blocker = quad(-1.0, 1.0, -1.0, 1.0, -3.0, white());
+        let lighting = Lighting {
+            environment_intensity: 0.1,
+            sun: Some(Sun {
+                direction: Vec3::new(1.0, 0.0, 1.0).normalize(),
+                color: Vec3::ONE,
+                intensity: 3.0,
+                shadows: true,
+            }),
+            ..Default::default()
+        };
+        // Pixels across the edge that are neither shadow nor light.
+        let between = |size: f32| -> Option<usize> {
+            let settings = BakeSettings {
+                sun_size: size,
+                ..Default::default()
+            };
+            let cloud = bake_with(&wall, &[&blocker], &lighting, 0.05, &settings, None)?;
+            let pixels = render_sh(&[], Some(&cloud), lighting.clone(), 1.5, 3).unwrap();
+            let (shadow, lit) = (luma(pixel(&pixels, 15, 32)), luma(pixel(&pixels, 28, 32)));
+            assert!(shadow < lit * 0.5, "shadow {shadow}, lit {lit}");
+            let (lo, hi) = (shadow + 0.15 * (lit - shadow), lit - 0.15 * (lit - shadow));
+            let row: Vec<f32> = (15..=28).map(|x| luma(pixel(&pixels, x, 32))).collect();
+            eprintln!("sun {size}°: {row:.0?}");
+            Some(row.iter().filter(|&&l| l > lo && l < hi).count())
+        };
+        let Some(hard) = between(0.0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let soft = between(10.0).unwrap();
+        assert!(hard <= 2, "{hard}");
+        assert!(soft >= 4, "{soft}");
+    }
+
+    /// An environment of `bright` towards +X and `dim` towards -X.
+    fn split_sky(bright: f32, dim: f32) -> Arc<HdrImage> {
+        let (w, h) = (64, 32);
+        let pixels = (0..h)
+            .flat_map(|_| (0..w).map(move |x| [if x >= w / 2 { bright } else { dim }; 3]))
+            .collect();
+        Arc::new(HdrImage::new("split", w, h, pixels))
+    }
+
+    #[test]
+    fn contact_shadows_light_meshes_from_the_open_sky() {
+        // A tall mesh wall along the floor's +X side blocks the sky there.
+        // Under a sky bright towards +X the floor next to it loses more than
+        // under the same sky turned around: the light it still gets comes
+        // from the open side (bent normals), not evenly from everywhere.
+        let floor = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let white = Material {
+            roughness: 1.0,
+            double_sided: true,
+            ..Default::default()
+        };
+        let p = Primitive::new(
+            vec![
+                [1.0, -2.0, -2.0],
+                [1.0, -2.0, -14.0],
+                [1.0, 4.0, -14.0],
+                [1.0, 4.0, -2.0],
+            ],
+            None,
+            vec![0, 1, 2, 0, 2, 3],
+            Arc::new(white),
+        );
+        let wall = MeshScene::single(Mesh::new("wall", vec![p]));
+        let shot = |environment, on| {
+            let layers = TestLayers {
+                environment: Some(environment),
+                ..Default::default()
+            };
+            render_layers(
+                &[&floor, &wall],
+                None,
+                &layers,
+                contact_lighting(on),
+                1.2,
+                0,
+            )
+        };
+        // At x = 0.4, by the wall.
+        let at = |pixels: &[[u8; 4]]| luma(pixel(pixels, 34, 45));
+        let Some(blocked_bright) = shot(split_sky(0.8, 0.08), true) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let open_bright = shot(split_sky(0.08, 0.8), true).unwrap();
+        let (blocked_bright, open_bright) = (at(&blocked_bright), at(&open_bright));
+        // Without contact shadows the floor can't tell the skies apart.
+        let a = at(&shot(split_sky(0.8, 0.08), false).unwrap());
+        let b = at(&shot(split_sky(0.08, 0.8), false).unwrap());
+        eprintln!("bright side blocked {blocked_bright}, open {open_bright}; off {a} / {b}");
+        assert!((a - b).abs() < 2.0, "{a} vs {b}");
+        assert!(
+            open_bright > blocked_bright * 1.15,
+            "{open_bright} vs {blocked_bright}"
         );
     }
 }

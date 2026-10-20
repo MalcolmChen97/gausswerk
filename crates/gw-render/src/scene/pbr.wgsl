@@ -1,7 +1,8 @@
 // Lighting a surface point with the glTF metallic-roughness BRDF: the
 // environment (split-sum image-based lighting) and an optional sun with a
-// shadow map. Output is linear HDR radiance. Shared by the mesh shader and the
-// mesh-to-splat bake; prepended after `frame.wgsl`.
+// shadow map, both blocked by what's around (`sky_occlusion`). Output is
+// linear HDR radiance. Shared by the mesh shader and the mesh-to-splat bake;
+// prepended after `frame.wgsl`.
 
 // Everything lighting needs to know about a surface point.
 struct Surface {
@@ -15,7 +16,13 @@ struct Surface {
     base_color: vec3<f32>,
     metallic: f32,
     roughness: f32,
+    // The material's ambient occlusion (its texture).
     occlusion: f32,
+    // The environment's light past what blocks the sky (`sky_occlusion`):
+    // xyz is the normal to light diffuse surfaces with, bent towards the open
+    // sky, w the share of the light that gets through. (`normal`, 1) when
+    // nothing is in the way.
+    sky: vec4<f32>,
     // Linear RGB.
     emissive: vec3<f32>,
     // Shown as base color + emissive, without lighting.
@@ -65,16 +72,21 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, p.z);
 }
 
-// Fraction of the sky's light reaching `world` past the meshes and splats
-// around it (contact shadows), for a surface facing `n`: 1 where nothing is in
-// the way. Light from below the horizon counts as unblocked.
-fn sky_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+// How the sky's light reaches `world` past the meshes and splats around it
+// (contact shadows, or the bake's own maps), for a surface facing `n`: xyz is
+// the bent normal, where the open sky is centered as diffuse lighting sees
+// it, and w the share of the cosine-weighted light that gets through; (n, 1)
+// where nothing is in the way. Light from below the horizon counts as
+// unblocked: the environment's lower half stands in for light bounced off
+// the ground.
+fn sky_visibility(world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let count = u32(sky.params.x);
     if count == 0u || sky.params.y == 0.0 {
-        return 1.0;
+        return vec4<f32>(n, 1.0);
     }
-    var open = 0.0;
     var total = 0.0;
+    var blocked = 0.0;
+    var blocked_dir = vec3<f32>(0.0);
     for (var k = 0u; k < count; k++) {
         let d = sky.dirs[k].xyz;
         let texel = sky.dirs[k].w;
@@ -90,17 +102,46 @@ fn sky_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
         if all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0)) && p.z >= 0.0 && p.z <= 1.0 {
             v = textureSampleCompareLevel(sky_maps, shadow_sampler, uv, k, p.z);
         }
-        open += w * v;
         total += w;
+        blocked += w * (1.0 - v);
+        blocked_dir += w * (1.0 - v) * d;
     }
     if total <= 0.0 {
-        return 1.0;
+        return vec4<f32>(n, 1.0);
     }
     // Of the cosine-weighted light a surface gets, (1 + n·up) / 2 comes
-    // from above the horizon.
-    let above = 0.5 * (1.0 + dot(n, sky.up.xyz));
-    let visible = above * open / total + 1.0 - above;
-    return mix(1.0, visible, sky.params.y);
+    // from above the horizon, which the directions share evenly.
+    let share = 0.5 * (1.0 + dot(n, sky.up.xyz)) / total;
+    let visible = 1.0 - share * blocked;
+    // The cosine-weighted mean direction of the whole hemisphere is n (the
+    // integral of cos θ · ω over it is 2π/3 · n), less what the blocked
+    // directions take away (each stands for π · share of it).
+    var bent = 2.0 / 3.0 * n - share * blocked_dir;
+    if dot(bent, bent) < 1e-8 {
+        bent = n;
+    }
+    let strength = sky.params.y;
+    return vec4<f32>(normalize(mix(n, normalize(bent), strength)), mix(1.0, visible, strength));
+}
+
+// `sky_visibility` for a surface with geometric normal `geometric` that is
+// shaded with `shading` (normal-mapped): the bend carries over to the
+// shading normal, so normal maps still show where the sky is blocked.
+fn sky_occlusion(world: vec3<f32>, geometric: vec3<f32>, shading: vec3<f32>) -> vec4<f32> {
+    let sky = sky_visibility(world, geometric);
+    var n = shading + sky.xyz - geometric;
+    if dot(n, n) < 1e-8 {
+        n = sky.xyz;
+    }
+    return vec4<f32>(normalize(n), sky.w);
+}
+
+// How much of the environment's reflection gets through where `visibility`
+// of its diffuse light does (Lagarde & de Rousiers 2014): rough surfaces lose
+// as much, smooth ones seen head-on less.
+fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 {
+    let e = exp2(-16.0 * roughness - 1.0);
+    return clamp(pow(n_dot_v + visibility, e) - 1.0 + visibility, 0.0, 1.0);
 }
 
 // Radiance leaving surface point `s` towards unit direction `v` (from the
@@ -117,8 +158,9 @@ fn light(s: Surface, v: vec3<f32>) -> vec3<f32> {
 
     // Image-based lighting.
     let r = reflect(-v, n);
-    let specular_env = env_specular_radiance(r, s.roughness) * env_brdf(f0, s.roughness, n_dot_v);
-    let diffuse_env = diffuse_color * env_irradiance(n);
+    let specular_env = env_specular_radiance(r, s.roughness) * env_brdf(f0, s.roughness, n_dot_v)
+        * specular_occlusion(n_dot_v, s.sky.w, s.roughness);
+    let diffuse_env = diffuse_color * env_irradiance(s.sky.xyz) * s.sky.w;
     var color = (diffuse_env + specular_env) * s.occlusion * frame.env.x;
 
     // The sun.

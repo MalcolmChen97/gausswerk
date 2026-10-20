@@ -234,8 +234,12 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   porch-sized mesh, RTX 4070 Ti SUPER, release: 0.6 ms for the first batch (with the cull),
   0.4–0.5 ms per batch after, 7 ms per run. Real scenes cost more where many splats are near the
   meshes (within reach): those are drawn into all 64 maps. Meshes: the merged maps (min, Depth16 array, `sky_merge.wgsl`) are
-  sampled 64× per fragment (`sky_visibility` in `pbr.wgsl`; below-horizon light counts as open)
-  and scale the environment light. Results are double-buffered and swap in when complete; any
+  sampled 64× per fragment (`sky_visibility` in `pbr.wgsl`; below-horizon light counts as open):
+  the visible share of the cosine-weighted sky light and a bent normal (hemisphere mean `n`
+  less the blocked directions; `sky_occlusion` carries the bend over to normal-mapped normals),
+  in `Surface::sky`: diffuse env = irradiance(bent) × visible, reflections × Lagarde's specular
+  occlusion (`contact_shadows_light_meshes_from_the_open_sky`; the `Sky` uniform holds up to
+  `MAX_DIRECTIONS` = 128 for the bake; viewport within 0.01 of a CPU ray cast). Results are double-buffered and swap in when complete; any
   change (`GpuSplats` id/generation, layers, previews, caster draws, up, reach) restarts.
   ~70 MB GPU while on. Per layer (`Layer::contact_shadows`: `ContactShadowSettings` casts /
   receives / captured, Layers panel, saved in projects; `LayerParams` → `LayerGpu::params.z`
@@ -248,7 +252,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest, JobHandle)`;
   a background job (`app/jobs.rs::BakeTask`) places samples on a worker thread, then runs
   `SceneRenderer::start_bake` → `BakeJob::step` once a frame (one 64k batch sent / read back
-  per step, no waiting, own shadow map; `SceneRenderer::bake` is the blocking wrapper for
+  per step, no waiting, own maps; `SceneRenderer::bake` is the blocking wrapper for
   tests), and makes a `Batch` (hide the mesh layer + `AddLayer` of world-space SH-3 splats). Mesh shading is
   split into `material.wgsl` (bindings, UV helpers), `pbr.wgsl` (`Surface` incl. precomputed
   `sun_visibility`, `light(s, v)`) and `tonemap.wgsl` (`display_color`, shared with
@@ -262,7 +266,14 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   exact LS fit, no SH rotation), back hemisphere mirrored (no horizon ringing), samples go
   through `display_color` before the fit; batches of 64k samples. Quality vs the mesh render
   (`scene::tests::baked_*`): ~42 dB diffuse; with a sun highlight 29/35/38/40 dB at roughness
-  0.5/0.6/0.7/0.8, hence `min_roughness` 0.5 by default.
+  0.5/0.6/0.7/0.8, hence `min_roughness` 0.5 by default. Lighting beyond the viewport's
+  (`BakeSettings`, panel): sky occlusion (on: 128 hemisphere depth maps, 1024² Depth16, of the
+  casting meshes over them and the samples, `bake_depth_maps` with a Depth16 `shadow_pipeline`,
+  bound as the frame's `sky`, so `sky_visibility` and bent normals as in the viewport; within
+  0.04 of a CPU ray cast, `baked_splats_lose_the_sky_where_meshes_block_it`) and a soft sun
+  (`sun_size` degrees, 0.53: 16 shadow maps from a Vogel spiral over the disc,
+  `soft_sun_visibility`; the frame's shadow map is off). 384 MB of maps during a bake. No
+  bounce light (one map layer per direction would leak through roofs).
 - Splats to mesh (Splats to Mesh panel, `gw_tools::MeshPanel`; `gw_core::meshing/`: `field`,
   `surface`, `color`, `decimate`, `parallel`): the selection or all visible splats (hidden ones
   never count, so hiding/selecting shrinks the bounds) → a lattice (`Cells::Count(n)` along the
@@ -636,5 +647,7 @@ the Outliner, alpha-masked shadow casters, soft shadows / cascades for large sce
 casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU
 batch in flight if the frame-paced bake is slow; spacing from the scene's splat size; two-sided
-shading for double-sided thin geometry (now mirrored); scene splats in the sun's shadow map;
-environment captured from the splat scene. Splats to mesh: textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
+shading for double-sided thin geometry (now mirrored); scene splats in the sun's (and sky)
+maps; environment captured from the splat scene; bounce light (depth-peeled sky maps for
+"outdoors with cover", or a BVH for interiors); sky map clusters for big scenes (a 30 m
+garden gets ~3 cm texels). Splats to mesh: textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.

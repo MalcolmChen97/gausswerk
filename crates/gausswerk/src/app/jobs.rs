@@ -281,6 +281,8 @@ impl BakeTask {
             lighting,
             settings: BakeSettings {
                 min_roughness: request.min_roughness,
+                sky_occlusion: request.sky_occlusion,
+                sun_size: request.sun_size,
                 style: request.style,
             },
         })

@@ -416,6 +416,10 @@ pub struct BakeRequest {
     /// Materials are lit at least this rough: degree-3 SH can't hold
     /// sharper highlights.
     pub min_roughness: f32,
+    /// The meshes around block the environment's light (ambient occlusion).
+    pub sky_occlusion: bool,
+    /// The sun's angular diameter in degrees, for soft shadow edges.
+    pub sun_size: f32,
     pub style: SplatStyle,
 }
 

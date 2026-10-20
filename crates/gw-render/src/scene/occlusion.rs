@@ -30,6 +30,9 @@ use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRendere
 
 /// Sky directions sampled.
 pub const DIRECTIONS: usize = 64;
+/// Sky directions the mesh shader's `sky_visibility` takes at most (the
+/// mesh-to-splat bake samples more than the viewport).
+pub(super) const MAX_DIRECTIONS: usize = 128;
 /// Directions worked out per frame.
 const BATCH: usize = splat::sky::MAX_BATCH;
 /// Width and height of each direction's depth map.
@@ -66,12 +69,27 @@ impl Default for ContactShadows {
 /// Mirrors `Sky` in `frame.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct SkyUniform {
-    matrices: [[[f32; 4]; 4]; DIRECTIONS],
-    dirs: [[f32; 4]; DIRECTIONS],
+pub(super) struct SkyUniform {
+    matrices: [[[f32; 4]; 4]; MAX_DIRECTIONS],
+    dirs: [[f32; 4]; MAX_DIRECTIONS],
     /// Directions (0 = off), strength, unused, unused.
     params: [f32; 4],
     up: [f32; 4],
+}
+
+impl SkyUniform {
+    /// The maps of `views` (at most [`MAX_DIRECTIONS`]) at full strength,
+    /// around the up axis `up`.
+    pub(super) fn new(views: &[SkyView], up: Vec3) -> Self {
+        let mut uniform = Self::zeroed();
+        for (k, view) in views.iter().take(MAX_DIRECTIONS).enumerate() {
+            uniform.matrices[k] = view.matrix().to_cols_array_2d();
+            uniform.dirs[k] = view.dir.extend(view.texel).to_array();
+        }
+        uniform.params = [views.len().min(MAX_DIRECTIONS) as f32, 1.0, 0.0, 0.0];
+        uniform.up = up.extend(0.0).to_array();
+        uniform
+    }
 }
 
 /// Everything a run's result depends on: when it changes, start over.
@@ -153,8 +171,6 @@ struct SkyGpu {
 pub(super) struct SkyOcclusion {
     /// Bound for the maps while none are shown.
     off_maps: wgpu::TextureView,
-    /// Always zero: for the mesh-to-splat bake.
-    pub(super) off_uniform: wgpu::Buffer,
     /// What the mesh shader reads; rewritten every frame.
     pub(super) uniform: wgpu::Buffer,
     gpu: Option<SkyGpu>,
@@ -197,7 +213,6 @@ impl SkyOcclusion {
             });
         Self {
             off_maps,
-            off_uniform: uniform("no contact shadows"),
             uniform: uniform("contact shadows"),
             gpu: None,
             key: None,
@@ -222,8 +237,9 @@ pub(super) struct Casters {
     /// Primitive and offset of its uniforms.
     pub(super) items: Vec<(Id, u32)>,
     pub(super) key: Vec<(Id, Mat4)>,
-    lo: Vec3,
-    hi: Vec3,
+    /// World bounds of the draws.
+    pub(super) lo: Vec3,
+    pub(super) hi: Vec3,
 }
 
 /// Direction `k` of `n`, spread evenly over the hemisphere around `up`
@@ -237,19 +253,29 @@ pub(super) fn hemisphere_direction(k: usize, n: usize, up: Vec3) -> Vec3 {
 }
 
 /// The views of a run over casters in the box `lo`..`hi`: that box grown
-/// on every side (so the ground around them gets their shadow), seen from
-/// each direction from far enough away to see what's within `reach` sizes.
-fn sky_views(lo: Vec3, hi: Vec3, up: Vec3, reach: f32) -> Vec<SkyView> {
+/// by `margin` times its size (the radius around it) on every side (so the
+/// ground around them gets their shadow), seen from each of `count`
+/// directions from far enough away to see what's within `reach` sizes, in
+/// maps `map_size` texels wide.
+pub(super) fn sky_views(
+    lo: Vec3,
+    hi: Vec3,
+    up: Vec3,
+    margin: f32,
+    reach: f32,
+    count: usize,
+    map_size: u32,
+) -> Vec<SkyView> {
     let size = ((hi - lo).length() * 0.5).max(1e-3);
-    let margin = Vec3::splat(size * REGION_MARGIN);
+    let margin = Vec3::splat(size * margin);
     let (lo, hi) = (lo - margin, hi + margin);
     let center = (lo + hi) * 0.5;
-    let radius = (hi - lo).length() * 0.5;
+    let radius = ((hi - lo).length() * 0.5).max(1e-3);
     let reach = size * reach.max(0.0);
     let far = reach + 2.0 * radius;
-    (0..DIRECTIONS)
+    (0..count)
         .map(|k| {
-            let dir = hemisphere_direction(k, DIRECTIONS, up);
+            let dir = hemisphere_direction(k, count, up);
             let hint = if dir.dot(up).abs() > 0.99 {
                 up.any_orthonormal_vector()
             } else {
@@ -278,7 +304,7 @@ fn sky_views(lo: Vec3, hi: Vec3, up: Vec3, reach: f32) -> Vec<SkyView> {
                 ),
                 dir,
                 far,
-                texel: (max - min).max_element() / MAP_SIZE as f32,
+                texel: (max - min).max_element() / map_size as f32,
                 seed: k as u32,
             }
         })
@@ -386,7 +412,15 @@ impl SceneRenderer {
     /// Sets up a run's views: a region around the casters, seen from each
     /// direction from far enough away to see what's within `reach` sizes.
     fn start_contact_shadows(&mut self, casters: &Casters, up: Vec3, reach: f32) {
-        self.sky.views = sky_views(casters.lo, casters.hi, up, reach);
+        self.sky.views = sky_views(
+            casters.lo,
+            casters.hi,
+            up,
+            REGION_MARGIN,
+            reach,
+            DIRECTIONS,
+            MAP_SIZE,
+        );
         self.sky.done = 0;
     }
 
@@ -484,14 +518,9 @@ impl SceneRenderer {
 
         if last {
             gpu.shown = 1 - gpu.shown;
-            let mut uniform = SkyUniform::zeroed();
-            for (k, view) in self.sky.views.iter().enumerate() {
-                uniform.matrices[k] = view.matrix().to_cols_array_2d();
-                uniform.dirs[k] = view.dir.extend(view.texel).to_array();
-            }
             let up = self.sky.key.as_ref().map_or(Vec3::Z, |k| k.up);
-            uniform.params = [DIRECTIONS as f32, 0.0, 0.0, 0.0];
-            uniform.up = up.extend(0.0).to_array();
+            // The strength is set each frame.
+            let uniform = SkyUniform::new(&self.sky.views, up);
             let splat_id = splats.as_ref().map(|(_, gpu)| gpu.id());
             self.sky.shown = Some((uniform, splat_id));
             self.rebind_frame(device);
@@ -671,7 +700,7 @@ mod tests {
         // around that would need maps 24.6 wide. From the top direction (7°
         // off vertical, so the box's height adds a little) ~18 is enough.
         let (lo, hi) = (Vec3::new(-5.0, -5.0, 0.0), Vec3::new(5.0, 5.0, 0.2));
-        let views = sky_views(lo, hi, Vec3::Z, 4.0);
+        let views = sky_views(lo, hi, Vec3::Z, REGION_MARGIN, 4.0, DIRECTIONS, MAP_SIZE);
         let top = &views[DIRECTIONS - 1];
         assert!(top.dir.z > 0.99);
         let width = top.texel * MAP_SIZE as f32;

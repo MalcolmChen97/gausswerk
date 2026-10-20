@@ -13,6 +13,11 @@
 // its mirror image (z → -z in the disc's frame), which a closed mesh never
 // shows and which keeps the function smooth across the horizon, so the fit
 // doesn't ring there.
+//
+// Lighting is the mesh pass's, with two things only a bake can afford: sky
+// occlusion from more directions than the viewport's contact shadows (the
+// frame's `sky` maps are the bake's own, of the meshes around), and a sun
+// with a disc rather than a point (`soft_sun_visibility`).
 
 struct BakeSample {
     // xyz: world position.
@@ -49,7 +54,41 @@ struct Bake {
 // Per sample: 16 RGB SH coefficients (coefficient-major), then opacity.
 @group(2) @binding(3) var<storage, read_write> baked: array<f32>;
 
+// The sun's shadow maps, seen from points spread over its disc, so shadows
+// get soft edges as wide as the sun makes them (`soft_sun_visibility`).
+struct BakeSun {
+    // World to each map: xy in NDC, z the depth (0–1).
+    matrices: array<mat4x4<f32>, 16>,
+    // x: maps (0 = no shadows), y: their texel size in world units.
+    params: vec4<f32>,
+};
+
+@group(2) @binding(4) var<uniform> bake_sun: BakeSun;
+@group(2) @binding(5) var sun_maps: texture_depth_2d_array;
+
 const FLOATS: u32 = 49u;
+
+// Fraction of the sun's disc seen from `world`, on a surface facing `n`;
+// `sun_visibility` with a map per point of the disc.
+fn soft_sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let count = u32(bake_sun.params.x);
+    if count == 0u {
+        return 1.0;
+    }
+    // Offsetting along the normal keeps surfaces from shadowing themselves.
+    let offset = world + n * bake_sun.params.y * 1.5;
+    var sum = 0.0;
+    for (var j = 0u; j < count; j++) {
+        let p = bake_sun.matrices[j] * vec4<f32>(offset, 1.0);
+        let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
+            sum += 1.0;
+        } else {
+            sum += textureSampleCompareLevel(sun_maps, shadow_sampler, uv, j, p.z);
+        }
+    }
+    return sum / f32(count);
+}
 
 fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     let t = 2.0 * cross(q.xyz, v);
@@ -154,8 +193,10 @@ fn bake_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mr = material_metallic_roughness(mr_tex);
     var s: Surface;
     s.world = p.position.xyz;
-    s.sun_visibility = sun_visibility(s.world, disc_normal);
+    s.sun_visibility = soft_sun_visibility(s.world, disc_normal);
     s.normal = material_normal(normal_tex_value, t, b, n0);
+    // The bake's own sky maps of the meshes around (off: none).
+    s.sky = sky_occlusion(s.world, disc_normal, s.normal);
     s.base_color = base.rgb;
     s.metallic = mr.x;
     // Highlights sharper than SH 3 can hold would ring; blur them instead.

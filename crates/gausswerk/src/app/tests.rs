@@ -2598,6 +2598,8 @@ fn mesh_layers_bake_into_splats() {
         layer: 0,
         spacing: 0.02,
         min_roughness: 0.5,
+        sky_occlusion: true,
+        sun_size: 0.53,
         style: gw_core::primitive::SplatStyle::default(),
     };
     harness

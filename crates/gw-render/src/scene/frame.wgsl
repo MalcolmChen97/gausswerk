@@ -36,13 +36,13 @@ struct Frame {
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
 @group(0) @binding(5) var shadow_sampler: sampler_comparison;
 
-// Contact shadows (`scene/occlusion.rs`): depth maps of the meshes and splats
-// seen from sky directions.
+// Contact shadows (`scene/occlusion.rs`) or the bake's sky maps: depth maps of
+// what blocks the sky, seen from sky directions (`MAX_DIRECTIONS` at most).
 struct Sky {
     // World to each direction's map: xy in NDC, z the depth (0–1).
-    matrices: array<mat4x4<f32>, 64>,
+    matrices: array<mat4x4<f32>, 128>,
     // xyz: unit direction towards the sky; w: its map's texel size in world units.
-    dirs: array<vec4<f32>, 64>,
+    dirs: array<vec4<f32>, 128>,
     // x: directions (0 = off), y: strength (0–1).
     params: vec4<f32>,
     // xyz: the scene's up axis.

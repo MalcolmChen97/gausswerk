@@ -14,6 +14,9 @@ pub struct BakePanel {
     /// About this many splats.
     budget: usize,
     min_roughness: f32,
+    sky_occlusion: bool,
+    /// Degrees across.
+    sun_size: f32,
     style: SplatStyle,
     /// The active mesh layer's surface area, for (document revision, layer).
     area: Option<((u64, usize), f32)>,
@@ -25,6 +28,8 @@ impl Default for BakePanel {
         Self {
             budget: 1_000_000,
             min_roughness: 0.5,
+            sky_occlusion: true,
+            sun_size: 0.53,
             style: SplatStyle {
                 opacity: 0.99,
                 ..SplatStyle::default()
@@ -96,6 +101,8 @@ impl Panel for BakePanel {
                     layer: index,
                     spacing,
                     min_roughness: self.min_roughness,
+                    sky_occlusion: self.sky_occlusion,
+                    sun_size: self.sun_size,
                     style: self.style,
                 });
                 self.job.start(handle);
@@ -132,6 +139,28 @@ impl Panel for BakePanel {
                          degree 3) can't hold sharp highlights: below about 0.5 they \
                          come out wrong rather than sharp.",
                     );
+                ui.end_row();
+                ui.label("Sky occlusion");
+                ui.checkbox(&mut self.sky_occlusion, "").on_hover_text(
+                    "The meshes around block the environment's light, as contact \
+                         shadows do in the viewport but from more directions: corners, \
+                         gaps and the ground under things get darker, and what light is \
+                         left comes from where the sky is open. Layers that don't cast \
+                         contact shadows don't block it.",
+                );
+                ui.end_row();
+                ui.label("Sun size");
+                ui.add(
+                    egui::Slider::new(&mut self.sun_size, 0.0..=10.0)
+                        .suffix("°")
+                        .max_decimals(2),
+                )
+                .on_hover_text(
+                    "How wide the sun looks: its shadows get soft edges as wide as a \
+                     disc that size makes them, wider the farther they fall from what \
+                     casts them. The real sun is 0.53°; haze makes it look bigger. \
+                     0 gives hard edges. Only with the sun's hard shadows on.",
+                );
                 ui.end_row();
                 ui.label("Splat size");
                 ui.add(egui::Slider::new(&mut self.style.size, 0.3..=1.5).suffix(" × spacing"))

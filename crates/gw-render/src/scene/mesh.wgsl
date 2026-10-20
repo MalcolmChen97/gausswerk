@@ -115,11 +115,11 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     s.base_color = base.rgb;
     s.metallic = mr.x;
     s.roughness = mr.y;
-    var sky_shade = 1.0;
+    s.occlusion = material_occlusion(occlusion_tex_value);
+    s.sky = vec4<f32>(n, 1.0);
     if draw.params.y != 0.0 {
-        sky_shade = sky_visibility(in.world, geometric_n);
+        s.sky = sky_occlusion(in.world, geometric_n, n);
     }
-    s.occlusion = material_occlusion(occlusion_tex_value) * sky_shade;
     s.emissive = draw.color * material.emissive.rgb * emissive_value;
     s.unlit = material.emissive.w != 0.0;
 

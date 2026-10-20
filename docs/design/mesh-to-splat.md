@@ -100,6 +100,34 @@ A shadow map from the sun's direction (not ray tracing):
 Shadows only darken the diffuse and specular contribution of the sun. They are mostly
 view-independent and end up in the DC term.
 
+The bake's sun has a disc (`BakeSettings::sun_size`, degrees across, 0.53 by default as the real
+sun): 16 shadow maps (2048², Depth16) from points spread over it (a Vogel spiral), averaged
+(`soft_sun_visibility` in `bake.wgsl`). Edges soften with the distance from the caster, as real
+penumbrae do. At the real sun's size that's mostly antialiasing of the map's texels, which a
+bake would otherwise keep for good; hazy light wants a few degrees.
+
+### Sky occlusion
+
+The environment light is blocked by the meshes around (`BakeSettings::sky_occlusion`, on by
+default): the viewport's contact-shadow maths (`sky_visibility` in `pbr.wgsl`) on the bake's own
+maps, 128 orthographic depth maps (1024², Depth16) of the casting meshes over the upper
+hemisphere, fitted to the casters and the samples. An orthographic map along a direction
+answers "is anything in the way along it?" for every point at once, interiors included. Each
+point gets the visible share of its cosine-weighted sky light and a bent normal (the
+cosine-weighted mean of the open directions: the hemisphere's mean `n` less what blocked
+directions take away). Diffuse environment light is `irradiance(bent) × visible`; reflections
+are darkened by Lagarde's specular occlusion. Light from below the horizon counts as open: with
+no bounce light, blocking the environment's lower half (which stands in for light off the
+ground) would make undersides too dark. Tested against a CPU ray cast (`baked_splats_lose_the_sky_where_meshes_block_it`):
+within 0.04 of the exact visible share next to a wall, within 0.01 away from it. The viewport's
+contact shadows on meshes use the same function (64 directions), bent normals included.
+
+Bounce light (interreflections) isn't baked: a single map per direction holds only the
+outermost surface, so its radiance would leak through roofs into interiors. That needs depth
+peeling or a BVH (see Later).
+
+Memory while baking: 256 MB of sky maps and 128 MB of sun maps, freed when the bake ends.
+
 ## Supporting features
 
 ### Scene calibration
@@ -181,8 +209,8 @@ Done:
   footprints across one spacing (for `textureSampleGrad`, which compute shaders can use).
 - **Bake pass** (`SceneRenderer::bake`, `bake.wgsl`): per splat, sample the material over its
   footprint, shade the 144 front directions, map them through `display_color`, project onto
-  SH 3 (see [Fitting](#fitting)). Batches of 64k samples; the sun's shadow map is rendered
-  from all shown meshes first.
+  SH 3 (see [Fitting](#fitting)). Batches of 64k samples; the sun's shadow maps (soft sun) and
+  the sky maps (sky occlusion) are rendered from the shown meshes first.
 - **Convert to splats** (Mesh to Splats panel → `ToolAction::BakeMesh` → app): a splat budget,
   minimum roughness and splat style; one undoable `Batch` that hides the mesh layer and adds
   the splats as a new layer. Mesh layers aren't saved yet, so re-baking works within a session
@@ -205,8 +233,11 @@ Next:
 
 ### Later, if needed
 
-- Ray-traced shadows/AO against a BVH (wgpu ray queries are experimental; a software BVH in a
-  compute shader is the realistic route), then path-traced interreflections.
+- Bounce light: depth-peeled sky maps (the first k layers per direction, so a point finds the
+  surface it really hits, e.g. a ceiling under a roof; fine for "outdoors with some cover"), or
+  ray tracing against a BVH (wgpu ray queries are experimental; a software BVH in a compute
+  shader is the realistic route) for true interiors and path-traced interreflections. Map
+  clusters for large scenes (a garden: ~3 cm texels over 30 m at 1024²).
 - A short training pass against reference renders of the mesh, starting from the bake. This
   corrects the blending between overlapping splats, which the per-splat fit ignores.
 - Shadows from the object onto the scene ("shadow catcher": darken nearby scene splats' DC by a

@@ -7,14 +7,17 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use bytemuck::Zeroable;
 use glam::Vec3;
 use gw_core::SplatCloud;
 use gw_core::bake::{BAKED_FLOATS, Placement, Sample, to_cloud};
 use gw_core::mesh::Id;
 use gw_core::primitive::SplatStyle;
 
+use super::occlusion::{SkyUniform, sky_views};
 use super::{
-    FrameCamera, Lighting, MeshDraw, SceneRenderer, frame_bind_group, lighting_source, mat3_padded,
+    FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer, frame_bind_group, lighting_source,
+    mat3_padded,
 };
 use crate::LayerParams;
 
@@ -29,12 +32,35 @@ const BATCH: usize = 1 << 16;
 /// Dispatches (parts) per batch.
 const MAX_JOBS: usize = 64;
 
+/// Sky directions of the bake's sky occlusion (the viewport's contact
+/// shadows take [`super::occlusion::DIRECTIONS`]): fewer leave steps in soft
+/// shadows, as each direction's shadow has a hard edge.
+const SKY_DIRECTIONS: usize = super::occlusion::MAX_DIRECTIONS;
+/// Width and height of each sky direction's map (2 MB each).
+const SKY_MAP_SIZE: u32 = 1024;
+/// Points of the sun's disc with a shadow map each (`BakeSun` in `bake.wgsl`).
+const SUN_SAMPLES: usize = 16;
+/// Width and height of each of the sun's maps (8 MB each).
+const SUN_MAP_SIZE: u32 = super::SHADOW_SIZE;
+/// The bake's maps: their range is the scene's size, which 16 bits resolve
+/// finely enough (1/16000 of it), at half the memory of 32.
+const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+
 /// How a bake turns light into splats.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BakeSettings {
     /// Materials are shaded at least this rough: sharper highlights than
     /// degree-3 SH can hold ring, so they're blurred instead.
     pub min_roughness: f32,
+    /// The environment's light is blocked by the meshes around (casting
+    /// layers'), as contact shadows block it in the viewport but from more
+    /// directions: corners, gaps and the ground under things get darker,
+    /// and diffuse light comes from where the sky is open (bent normals).
+    pub sky_occlusion: bool,
+    /// The sun's angular diameter in degrees: its shadows' edges get as soft
+    /// as a disc that size makes them (0 = a point, hard edges). The real
+    /// sun is 0.53°; haze makes it look bigger.
+    pub sun_size: f32,
     pub style: SplatStyle,
 }
 
@@ -42,6 +68,8 @@ impl Default for BakeSettings {
     fn default() -> Self {
         Self {
             min_roughness: 0.5,
+            sky_occlusion: true,
+            sun_size: 0.53,
             style: SplatStyle::default(),
         }
     }
@@ -86,6 +114,14 @@ struct BakeUniform {
     range: [u32; 4],
 }
 
+/// Mirrors `BakeSun` in `bake.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SunUniform {
+    matrices: [[[f32; 4]; 4]; SUN_SAMPLES],
+    params: [f32; 4],
+}
+
 /// The bake pipeline and its fixed buffers, made on the first bake.
 pub(super) struct Baker {
     pipeline: wgpu::ComputePipeline,
@@ -93,8 +129,11 @@ pub(super) struct Baker {
     frame_buffer: wgpu::Buffer,
     directions: wgpu::Buffer,
     direction_count: u32,
-    /// The bake's own shadow map.
-    shadow_view: wgpu::TextureView,
+    /// Draws meshes' depth into the bake's sun and sky maps.
+    map_pipeline: wgpu::RenderPipeline,
+    /// Bound as the frame's shadow map, which the bake doesn't use (its sun
+    /// has maps of its own).
+    no_shadow: wgpu::TextureView,
 }
 
 impl Baker {
@@ -132,6 +171,26 @@ impl Baker {
                 storage(1, true),
                 storage(2, true),
                 storage(3, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<SunUniform>() as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -166,14 +225,140 @@ impl Baker {
                 usage: wgpu::BufferUsages::STORAGE,
             },
         );
+        let map_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bake maps"),
+            bind_group_layouts: &[
+                Some(&renderer.shadow_frame_layout),
+                Some(&renderer.draw_layout),
+            ],
+            immediate_size: 0,
+        });
+        let map_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
+        });
+        let no_shadow = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("bake: no frame shadow map"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: super::DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         Self {
             pipeline,
             layout,
             frame_buffer,
             directions,
             direction_count: table.len() as u32,
-            shadow_view: super::shadow_map_view(device, "bake shadow map"),
+            map_pipeline: super::shadow_pipeline(device, &map_layout, &map_module, MAP_FORMAT),
+            no_shadow,
         }
+    }
+}
+
+/// Directions to [`SUN_SAMPLES`] points spread evenly over the sun's disc
+/// around `dir` (a Vogel spiral), `size` degrees across; just `dir` if it
+/// has no size.
+fn sun_directions(dir: Vec3, size: f32) -> Vec<Vec3> {
+    let dir = dir.normalize();
+    let radius = (size.max(0.0) * 0.5).to_radians();
+    if radius <= 0.0 {
+        return vec![dir];
+    }
+    let (a, b) = dir.any_orthonormal_pair();
+    (0..SUN_SAMPLES)
+        .map(|j| {
+            let r = radius * ((j as f32 + 0.5) / SUN_SAMPLES as f32).sqrt();
+            let phi = j as f32 * 2.399_963;
+            (dir * r.cos() + (a * phi.cos() + b * phi.sin()) * r.sin()).normalize()
+        })
+        .collect()
+}
+
+impl SceneRenderer {
+    /// Records the depth of the meshes `items` (primitive, offset of its
+    /// uniforms in `draws`) seen through each of `matrices` into a layer of a
+    /// new array of `size`² maps, and returns a view of the whole array
+    /// (one unused 1 × 1 layer if there are no matrices).
+    #[allow(clippy::too_many_arguments)]
+    fn bake_depth_maps(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::RenderPipeline,
+        draws: &wgpu::BindGroup,
+        items: &[(Id, u32)],
+        matrices: &[glam::Mat4],
+        size: u32,
+        label: &str,
+    ) -> wgpu::TextureView {
+        let (size, layers) = match matrices.len() {
+            0 => (1, 1),
+            n => (size, n as u32),
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: MAP_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        for (j, matrix) in matrices.iter().enumerate() {
+            let light = wgpu::util::DeviceExt::create_buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::bytes_of(&matrix.to_cols_array_2d()),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                },
+            );
+            let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.shadow_frame_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: light.as_entire_binding(),
+                }],
+            });
+            let layer = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: j as u32,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            // Command buffers keep what they use alive, so the buffer, bind
+            // group and view can go once recorded.
+            let mut pass = super::occlusion::depth_pass(encoder, label, &layer);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &light_group, &[]);
+            for &(primitive, offset) in items {
+                let p = &self.cache.primitives[&primitive];
+                pass.set_bind_group(1, draws, &[offset]);
+                pass.set_vertex_buffer(0, p.vertices.slice(..));
+                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..p.index_count, 0, 0..1);
+            }
+        }
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
     }
 }
 
@@ -334,25 +519,115 @@ impl SceneRenderer {
             self.baker = Some(Baker::new(device, self));
         }
 
-        // Lighting: the sun's shadow map (the bake's own: the viewport
-        // redraws the shared one every frame) and the frame uniform.
+        // Lighting: the bake's own maps (the viewport redraws its shared ones
+        // every frame), drawn and sent at once, as the draw uniforms are
+        // shared with the viewport too.
         let mut encoder = device.create_command_encoder(&Default::default());
         let draws = self.write_draws(device, queue, shadow_casters, Vec3::ZERO);
         let baker = self.baker.as_ref().expect("made above");
-        let shadow = self.render_shadow_map(
-            queue,
+
+        // The sun: a shadow map per point of its disc, of the opaque meshes.
+        let mut sun_uniform = SunUniform::zeroed();
+        let mut sun_matrices = Vec::new();
+        if let Some(sun) = lighting
+            .sun
+            .filter(|s| s.shadows && draws.lo.x <= draws.hi.x)
+        {
+            let center = (draws.lo + draws.hi) * 0.5;
+            let radius = ((draws.hi - draws.lo).length() * 0.5).max(1e-3);
+            for (j, dir) in sun_directions(sun.direction, settings.sun_size)
+                .into_iter()
+                .enumerate()
+            {
+                let v = super::sun::region_view(center, radius, dir, SUN_MAP_SIZE, j as u32);
+                let matrix = v.proj * v.view;
+                sun_uniform.matrices[j] = matrix.to_cols_array_2d();
+                sun_matrices.push(matrix);
+            }
+            sun_uniform.params = [
+                sun_matrices.len() as f32,
+                2.0 * radius / SUN_MAP_SIZE as f32,
+                0.0,
+                0.0,
+            ];
+        }
+        let opaque: Vec<(Id, u32)> = draws
+            .items
+            .iter()
+            .filter(|i| !i.key.blend)
+            .map(|i| (i.primitive, i.offset))
+            .collect();
+        let sun_maps = self.bake_depth_maps(
+            device,
             &mut encoder,
-            &draws,
-            lighting.sun,
-            &baker.shadow_view,
+            &baker.map_pipeline,
+            &self.draw_bind_group,
+            &opaque,
+            &sun_matrices,
+            SUN_MAP_SIZE,
+            "bake sun maps",
         );
+        let sun_buffer = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake sun"),
+                contents: bytemuck::bytes_of(&sun_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+
+        // The sky: maps of the meshes that block it (as contact shadows
+        // pick them) over them and the samples, from directions all over the
+        // upper hemisphere.
+        let casters = self.sky_casters(shadow_casters);
+        let mut sky_uniform = SkyUniform::zeroed();
+        let mut sky_matrices = Vec::new();
+        let caster_draws = draw_buffer(
+            device,
+            &self.draw_layout,
+            self.draw_stride,
+            (casters.uniforms.len() as u64 / self.draw_stride).max(1),
+        );
+        if settings.sky_occlusion && !casters.items.is_empty() {
+            queue.write_buffer(&caster_draws.0, 0, &casters.uniforms);
+            let (lo, hi) = placement
+                .samples
+                .iter()
+                .fold((casters.lo, casters.hi), |(lo, hi), s| {
+                    (lo.min(s.position), hi.max(s.position))
+                });
+            let up = (lighting.environment_rotation.transpose() * Vec3::Y).normalize();
+            let views = sky_views(lo, hi, up, 0.0, 0.0, SKY_DIRECTIONS, SKY_MAP_SIZE);
+            sky_uniform = SkyUniform::new(&views, up);
+            sky_matrices = views.iter().map(|v| v.matrix()).collect();
+        }
+        let sky_maps = self.bake_depth_maps(
+            device,
+            &mut encoder,
+            &baker.map_pipeline,
+            &caster_draws.1,
+            &casters.items,
+            &sky_matrices,
+            SKY_MAP_SIZE,
+            "bake sky maps",
+        );
+        let sky_buffer = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake sky"),
+                contents: bytemuck::bytes_of(&sky_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+
         let camera = FrameCamera {
             view_proj: glam::Mat4::IDENTITY,
             eye: Vec3::ZERO,
             forward: Vec3::NEG_Z,
             orthographic: false,
         };
-        let frame = self.frame_uniform(lighting, &shadow, &camera);
+        // The frame's shadow map is off: the sun's maps above stand in.
+        let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera);
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         queue.submit([encoder.finish()]);
         let frame_group = frame_bind_group(
@@ -361,10 +636,10 @@ impl SceneRenderer {
             &baker.frame_buffer,
             &self.environment,
             &self.env_sampler,
-            &baker.shadow_view,
+            &baker.no_shadow,
             &self.shadow_sampler,
-            &self.sky.off_uniform,
-            self.sky.shown_maps(),
+            &sky_buffer,
+            &sky_maps,
         );
 
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
@@ -414,6 +689,14 @@ impl SceneRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: output.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: sun_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&sun_maps),
                 },
             ],
         });
