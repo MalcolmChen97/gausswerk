@@ -116,7 +116,8 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   skipped while writing). No copy: the app holds the document as `Arc<Document>`, a
   `ProjectSave` shares it with the worker, and edits take it with `Arc::get_mut`, so while a
   save runs (`is_saving`: strong count > 1) `can_edit` is false and job results / selection
-  readbacks wait. House (13.3M splats, SH 0): save 0.5 s (1 GB), open 0.5 s.
+  readbacks wait. House (13.3M splats, SH 0): save 0.5 s (1 GB), open 0.5 s. House project
+  (23.5M splats, one SH-3 layer of 3.8M): 2.4 GB instead of 6.0 GB, save 1.3 s, open 2.6 s.
   Unsaved changes: `saved` = (doc id, revision) as opened or last saved as a project (exports
   don't count); "•" in the status bar and window title. Opening a file that replaces the scene,
   and (natively) quitting, ask Save / Don't save / Cancel first (`UnsavedPrompt`, an

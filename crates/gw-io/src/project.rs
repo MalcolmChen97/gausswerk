@@ -820,6 +820,19 @@ mod tests {
             (doc, None, Value::Null)
         };
         drop(data);
+        let mut doc = doc;
+        // `GAUSSWERK_TEST_SH3_LAYER=n`: layer n gets SH 3 and pads the rest.
+        if let Some(layer) = std::env::var("GAUSSWERK_TEST_SH3_LAYER")
+            .ok()
+            .and_then(|l| l.parse::<u16>().ok())
+        {
+            doc.splats.set_sh_rest_count(45);
+            for (i, &l) in doc.layer_of.iter().enumerate() {
+                if l == layer {
+                    doc.splats.sh_rest[i * 45..(i + 1) * 45].fill(0.01);
+                }
+            }
+        }
         let live = doc.live_count();
         let t = std::time::Instant::now();
         let bands = sh_bands::layer_bands(&doc);

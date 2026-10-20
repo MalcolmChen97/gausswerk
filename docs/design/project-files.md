@@ -101,6 +101,18 @@ The house scene (13.3M splats, SH 0): write 0.5 s (1.0 GB), read 0.5 s
 (`real_project_round_trip`, ignored test, release). No extra memory while saving beyond the
 list of kept splat indices (4 bytes per splat).
 
+SH bands per layer (same test on the house project, 23.5M splats in 4 layers, with
+`GAUSSWERK_TEST_SH3_LAYER` giving one layer SH 3 and so padding the others to it). Version 1
+would have written 6.0 GB either way:
+
+| SH-3 layer | Band scan | Save | File | Open |
+|---|---|---|---|---|
+| none (all SH 0) | – | 0.9 s | 1.71 GB | 0.9 s |
+| layer 0 (~3.8M splats) | 0.24 s | 1.3 s | 2.39 GB | 2.6 s |
+| layer 3 (~9.9M splats) | 0.17 s | 1.6 s | 3.49 GB | 2.6 s |
+
+Opening is bound by filling the padded 6 GB cloud, not by reading the file.
+
 ## Later
 
 - Per-plugin sections in the manifest (a `Plugin` hook to save tool state).
