@@ -1,0 +1,245 @@
+# Meshing with the capture: cameras, depth and normal priors
+
+Splats to Mesh works from the splats alone. Where training left a surface
+under-constrained (seen by few photos, at glancing angles, textureless), the
+splats there are thin and translucent: the opacity field drops below the level,
+the flood fill leaks through, and the mesh gets holes. The capture that trained
+the splats knows more than the splats do:
+
+- **Cameras** (COLMAP poses + intrinsics): every pixel of every photo looked
+  along a ray that passed through empty space until it hit something.
+- **Depth and normal priors** (monocular estimates per photo, here MoGe-2 via
+  LichtFeld): one view is enough for them to say "there's a wall here", so they
+  fill exactly the spots where multi-view training was weak. Training used them
+  only lightly (the house: depth weight 0.05, normal weight 0.01), so they still
+  carry geometry the splats don't.
+- **Sparse points**: anchor the priors' unknown scale.
+
+It's optional: a splat layer may have a capture attached, and Splats to Mesh
+then offers to use it. Nothing changes for splats without one.
+
+What the capture can't do: a spot no photo saw stays unknown. Priors add
+geometry per view, not views.
+
+## The data (as LichtFeld writes it)
+
+Inspected on the house dataset (1246 registered images, 1920×1280, ~2M sparse
+points) and in LichtFeld-Studio's source (GPL-3: we reimplement the formats and
+the maths, never copy code).
+
+- **COLMAP model** `sparse/0/{cameras,images,points3D}.bin` (or `.txt`). Poses
+  are world-to-camera, OpenCV axes (x right, y down, z forward). LichtFeld's PLY
+  keeps the COLMAP frame (the user's RealityScan meshes line up in Gausswerk).
+  1302 images on disk, 1246 registered: everything is keyed by image name.
+- **Depth** `depth/<image stem>.png`: 16-bit gray, MoGe's depth min–max
+  normalized *per image* to `0.02 + 0.98·(d − min)/(max − min)`, 0 = invalid
+  (MoGe's mask; removes the sky). `d` is camera z for PINHOLE cameras and the
+  distance along the ray for any other lens (`depth_loss.cu`: `PINHOLE ? z :
+  |p|`), on the image's own (distorted) pixel grid.
+- **Anchors** `depth/depth_anchors.json`: per image a robust fit (RANSAC +
+  trimmed refit) of the prior to the sparse points it sees; `model` 1:
+  `d = scale·(png/65535) + shift`, model 0: the same in disparity. The house's
+  fits are depth-space with correlation ~0.99 (MoGe is metric up to scale and
+  the normalization is affine, so this undoes it exactly).
+- **Normals** `normals/<image stem>.png`: 16-bit RGB, `n·0.5 + 0.5` linear,
+  camera space. LichtFeld doesn't trust the convention and resolves it from the
+  data (`resolve_normal_prior_convention`: sRGB vs linear by unit-norm error,
+  frame by "a visible surface faces its camera" over the 24 axis flips). We do
+  the same, so other tools' normals (OpenGL axes, world space, sRGB) work too.
+
+Other tools' priors (Depth Anything disparity, metric depth in mm, EXR) differ
+in encoding but fit the same model: per image an affine map to depth or
+disparity. So the anchors file is a shortcut, not a requirement: we fit our
+own when it's missing, and check it when it's there.
+
+## Cameras: pinhole and OPENCV from the start
+
+Everything downstream works on **rays**: a pixel becomes a unit ray in camera
+space and a distance along it. So a camera model is just two functions in
+`gw_core::capture::Lens`:
+
+- `project(p_cam) -> pixel`: forward distortion (closed form).
+- `ray(pixel) -> unit ray`: inverse distortion by Newton iteration on the
+  normalized coordinates (5–10 steps, converges for any lens that isn't
+  folding over; checked by projecting back).
+
+Models: SIMPLE_PINHOLE, PINHOLE, SIMPLE_RADIAL, RADIAL, OPENCV (k1 k2 p1 p2).
+FULL_OPENCV and the fisheyes are later: same two functions, but a fisheye's
+field of view can exceed what one pinhole render covers (see *Rendering view
+depth*).
+
+Prior depth becomes a ray distance: `z / ray.z` for PINHOLE, as stored
+otherwise. We don't depend on the rule, though: the anchor fit (ours or
+LichtFeld's, re-checked) tries both readings against the sparse points and
+keeps the better correlation.
+
+## Pipeline
+
+```
+per view:  render splat depth + alpha ─┐
+           prior depth (aligned) ──────┼─► depth samples (ray, distance, weight, kind)
+           prior normals (weights) ────┘
+lattice:   coarse free-space carving (rays)   → empty-space seeds, replacing `empty_space`
+tiles:     TSDF from the samples near the tile → field
+           blended with the opacity field where views saw nothing
+           → fill_inside → blur → Surface Nets → Taubin → [normal refinement] → colors → simplify
+```
+
+### Rendering view depth
+
+For each capture view, `SplatRenderer` draws the splats from that camera into a
+small target: expected depth and alpha (`(α·depth, α)` composited like colour,
+depth = sum / α). Resolution follows the lattice, not the photo: about one
+sample per cell at the view's median depth (house at 1024 cells: ~4 cm cells,
+a pixel at 10 m is ~0.5 cm, so 1/8 resolution, 240×160). Distorted lenses
+render a pinhole view wide enough to hold the lens's rays, then resample per
+pixel through `Lens::ray`. ~5 ms per view for the house (sort-bound) → ~6 s
+for 1246 views. Hidden, deleted and unselected (when meshing a selection)
+splats aren't drawn, as now.
+
+Expected depth mixes foreground and background at edges, so samples with
+α < 0.9 or a large depth gradient (relative to depth) get no splat weight.
+A median depth (where transmittance crosses ½, as in 2DGS/GOF) would be sharper;
+it needs a per-pixel walk, later if edges are visibly soft.
+
+### Depth samples
+
+Per view pixel, one of:
+
+- **splat**: rendered depth where α ≥ 0.9 (weight 1);
+- **prior**: aligned prior depth where α is low (weight `prior_weight`,
+  default ~0.3), only if it passes the gates below;
+- nothing.
+
+Both are weighted by `|n·ray|` from the prior normal (grazing views place
+surfaces badly) and by `1/d²`-ish footprint. Samples are binned by tile.
+Memory: 1246 views × 240×160 ≈ 48M samples × 12 bytes ≈ 0.6 GB for the house;
+estimate before running (see the guard-heavy-experiments rule) and lower the
+resolution if needed.
+
+**Per-view alignment check.** Where the view has splat samples, the aligned
+prior must agree with them (median relative error < a few %). Views that don't
+are refit to the splat depth (affine, robust), and dropped if that fails too.
+This also catches a wrong anchors file.
+
+**Gates against edits.** The priors still contain whatever the user deleted:
+floaters, background, a neighbour's car. A prior sample counts only if it lies
+inside the meshing bounds and within a few cells of splat mass (the coarse
+opacity field, dilated). Priors fill holes; they don't create geometry away from
+the splats. Prior pixels at depth discontinuities (MoGe smooths edges into
+"flying pixels" between foreground and background) are dropped by the same
+relative-gradient test, and so are grazing ones (`|n·ray|` < 0.15).
+
+### Free space
+
+Each sample's ray, from the camera to `distance − truncation`, passes through
+empty space. Walked (3D DDA) on the coarse carving lattice, those votes mark
+**observed-empty** samples; samples with enough votes become the flood fill's
+seeds, replacing `empty_space`'s guess from the padding or the eye
+(`EmptySpace::Outside` / `Around`). Floaters inside observed-empty space are
+carved too: an opaque sample there is set empty if several views saw through it
+(a vote ratio, so one view's grazing ray doesn't erase a surface). Rays stop at
+the meshing bounds, so deleted surroundings carve nothing they shouldn't.
+
+### TSDF field
+
+Per tile, every sample whose truncation band (± `truncation`, default 3 cells)
+touches the tile updates the voxels along its ray within the band: signed
+distance `distance − t` clamped to ±truncation, weighted running mean (scatter
+fusion, as Voxblox does; cheaper than projecting every voxel into every view).
+For Surface Nets it's turned into the opacity convention, `0.5 − sdf / (2 ·
+truncation)` clamped to 0..1, so `level` 0.5 is the zero crossing and the rest
+of the pipeline doesn't change.
+
+Where a voxel's TSDF weight is low (no view saw it), the opacity field takes
+over, blended by weight. Tiles stay independent: the samples are binned with
+the band as margin, so a seam's voxels see the same samples from both sides.
+
+The TSDF places the surface from the views' depth, not at the outermost splats +
+~1 cell, so `fit_to_splats` shouldn't be needed with it.
+
+Known TSDF weakness: thin structures seen from both sides (fences, leaves, a
+railing) get the front and back bands cancelling. Small truncation and the
+opacity-field fallback limit that; measure on the house's railings.
+
+### Normal refinement
+
+After Taubin, each vertex gets a prior normal: projected into the views that
+see it (vertex depth within a band of that view's rendered depth, the 240×160
+maps are kept, ~190 MB for the house), normals turned to world space, averaged
+with `|n·ray|` weights. Then a few steps move vertices so face normals follow
+those normals (Nehab et al. 2005, "Efficiently combining positions and normals
+for precise 3D geometry"), with boundary/seam vertices pinned like Taubin's.
+That sharpens the edges and bevels that smoothing rounds off. Optional, judged
+on its own.
+
+### Later: texturing from the photos
+
+The photos themselves can texture the mesh: per face the best view
+(angle, resolution, visibility against the view depth), seam levelling
+(Waechter et al. 2014, "Let there be color!"), exposure equalized across
+photos. Pairs with the planned splat-baked textures; its own design doc.
+
+## Data model and UI
+
+- `gw-io::colmap`: readers for `cameras/images/points3D` in `.bin` and `.txt`.
+  `gw-io::priors`: depth/normal PNG decode (16 and 8 bit, via `image`), the
+  anchors JSON, folder discovery (`depth/`, `depths/`, `normals/`; stems
+  matched to image names).
+- `gw_core::capture::Capture`: views (name, `Lens`, world-to-camera pose, size,
+  prior paths, anchor), sparse points. No pixels in memory: maps are read by
+  the meshing job, view by view.
+- Attached to a splat layer (`Layer::capture: Option<Arc<Capture>>`), in the
+  frame the layer's splats were trained in, so the layer's transform applies to
+  it like to its splats. Projects store the dataset path, not the data
+  (natively; the web would need a folder pick of thousands of files: later).
+- File → Attach capture… (pick the dataset folder, choose the layer). Status:
+  views, views with priors, anchored views, detected normal convention, and an
+  **alignment check** (median reprojection of sparse points into a few views
+  against the layer's rendered depth), shown as a warning if off.
+- Viewport: camera frustums of the active layer's capture (View toggle);
+  double-click a frustum to look through it.
+- Splats to Mesh panel, *Capture* section (only with a capture): Use views (TSDF
+  + free space), Use depth priors, prior weight, Normal refinement.
+
+## Stages
+
+1. **Capture data.** COLMAP + prior readers, `Lens` (project / ray, round-trip
+   tests per model incl. OPENCV), anchor fit (depth/disparity × z/ray), normal
+   convention detection, attach to a layer, frustums, alignment check. Test on
+   the house: our anchor fit agrees with LichtFeld's sidecar.
+2. **View depth.** Depth + alpha render from a capture view (pinhole, then
+   resampled for distorted lenses), readback; compare against prior depth.
+3. **Views → field.** Free-space seeds and the TSDF from splat depth only (no
+   priors yet), as a field option. Compare to the opacity field on the house.
+4. **Depth priors** filling low-alpha pixels, with alignment check and gates.
+5. **Normal priors**: sample weights, then vertex refinement.
+6. **Photo texturing** (separate doc).
+
+Stages 1–3 help every COLMAP-trained scene, priors or not.
+
+## Testing
+
+- Synthetic: splats on known surfaces (a box room, a slab with a window), views
+  around them, priors made from the true depth with a random affine per view
+  and MoGe-like edge smoothing; then thin out a patch of splats. The mesh must
+  close the patch and stay within a cell of the true surface; with the patch's
+  splats *deleted* (not just thinned) and priors off the gate keeps the hole
+  open, so priors don't resurrect deleted content.
+- OPENCV: the same scene with distorted views, rendered and resampled; the
+  field must match the pinhole run.
+- Real (ignored tests, `GAUSSWERK_TEST_SPLATS` + `GAUSSWERK_TEST_CAPTURE`): the
+  house, compared against the user's RealityScan/Metashape mesh of the same
+  photos, which already lines up: distance from mesh to reference (mean, 95th
+  percentile) and the area of holes, opacity field vs views vs views + priors.
+  Timing per stage; memory estimated before running.
+
+## Open questions
+
+- Is expected depth good enough at edges, or do we need median depth?
+- The prior weight against splat depth: one number, or from the anchor fit's
+  correlation per view?
+- Does free-space carving remove things the user wants kept, such as thin
+  translucent glass, net curtains? Possibly a per-layer opt-out.
+- Fisheye lenses: render several pinhole faces (as LichtFeld estimates them)
+  or a cube.

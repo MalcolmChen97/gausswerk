@@ -669,4 +669,6 @@ batch in flight if the frame-paced bake is slow; spacing from the scene's splat 
 shading for double-sided thin geometry (now mirrored); scene splats in the sun's (and sky)
 maps; environment captured from the splat scene; bounce light (depth-peeled sky maps for
 "outdoors with cover", or a BVH for interiors); sky map clusters for big scenes (a 30 m
-garden gets ~3 cm texels). Splats to mesh: textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
+garden gets ~3 cm texels). Splats to mesh: using the capture (COLMAP cameras, LichtFeld
+MoGe-2 depth/normal priors, pinhole + OPENCV) for free-space carving, a TSDF field and normal
+refinement, design + stages in `docs/design/capture-priors.md` (next up: stage 1); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
