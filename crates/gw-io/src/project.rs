@@ -138,6 +138,7 @@ impl ProjectSave {
             splats: None,
             layers,
             active_layer,
+            units_per_meter: doc.units_per_meter,
             environment: self.environment.as_ref().map(|env| EnvironmentEntry {
                 file: ENVIRONMENT.into(),
                 name: env.name.clone(),
@@ -291,6 +292,9 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     document.state = state;
     document.layer_of = layer_of;
     document.active_layer = manifest.active_layer.min(layers.len() - 1);
+    document.units_per_meter = manifest
+        .units_per_meter
+        .filter(|u| u.is_finite() && *u > 0.0);
     document.layers = layers;
     // Captures were read before the splats; check them against them now.
     for index in 0..document.layers.len() {
@@ -372,6 +376,9 @@ struct Manifest {
     layers: Vec<LayerEntry>,
     #[serde(default)]
     active_layer: usize,
+    /// World units per meter, if the user set the scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    units_per_meter: Option<f32>,
     #[serde(default)]
     environment: Option<EnvironmentEntry>,
     #[serde(default)]
@@ -636,6 +643,7 @@ mod tests {
         doc.state[1].set(SplatState::DELETED, true);
         doc.state[2].set(SplatState::HIDDEN | SplatState::SELECTED, true);
         doc.active_layer = 3;
+        doc.units_per_meter = Some(0.25);
         doc
     }
 
@@ -704,6 +712,7 @@ mod tests {
         assert_eq!(back.layers[0], doc.layers[0]);
         assert_eq!(back.layers[2], doc.layers[3]);
         assert_eq!(back.active_layer, 2);
+        assert_eq!(back.units_per_meter, Some(0.25));
         let mesh = &back.layers[1];
         assert_eq!((mesh.name.as_str(), mesh.visible), ("mesh", false));
         assert_eq!(mesh.transform, doc.layers[1].transform);

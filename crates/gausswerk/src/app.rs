@@ -23,7 +23,7 @@ use gw_core::{
     transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, PanelCategory, SelectionKey, SelectionSettings, StrokeUse, ToolAction,
+    JobOutcome, PanelCategory, PickHandle, SelectionKey, SelectionSettings, StrokeUse, ToolAction,
     TransformSettings, TransformTarget,
 };
 use gw_render::{
@@ -128,10 +128,13 @@ pub struct GausswerkApp {
     histograms: Option<Histograms>,
     /// The SH bands each layer uses (Layers panel), counted a bit per frame.
     sh_usage: ShUsage,
-    /// Focusing on the point under the cursor: the pick to request this frame
-    /// (viewport pixels), the one being read back, and the camera turning.
-    focus_request: Option<[f32; 2]>,
-    pending_focus: Option<FocusPick>,
+    /// Finding the surface point at a pixel, for focus or a tool: the pick to
+    /// request this frame (viewport pixels), the one being read back, and a
+    /// tool's pick waiting for that one to finish.
+    pick_request: Option<[f32; 2]>,
+    pending_pick: Option<Pick>,
+    queued_pick: Option<([f32; 2], PickHandle)>,
+    /// The camera turning to a focused point.
     focus_anim: Option<FocusAnim>,
     /// Actions from tools and panels, applied once all tabs have been drawn.
     frame_actions: Vec<ToolAction>,
@@ -188,16 +191,41 @@ pub struct GausswerkApp {
     sh_degree: u32,
 }
 
-/// A pick for focusing, with the camera it was made from.
-struct FocusPick {
+/// A pick, with the camera it was made from.
+struct Pick {
     view: Mat4,
     proj: Mat4,
-    /// The cursor in normalized device coordinates.
+    /// The pixel in normalized device coordinates.
     ndc: glam::Vec2,
     /// The view depth of what the splats and the meshes show there, once
     /// each has been read back (`Some(None)`: nothing).
     splat_depth: Option<Option<f32>>,
     mesh_depth: Option<Option<f32>>,
+    /// Who gets the point.
+    purpose: PickUse,
+}
+
+impl Pick {
+    /// The world point at view depth `depth` along the ray through the
+    /// pixel. In an orthographic view the ray doesn't start at the eye, so
+    /// measure from where it leaves the near plane.
+    fn point_at(&self, depth: f32) -> Vec3 {
+        let inv = (self.proj * self.view).inverse();
+        let near = inv.project_point3(self.ndc.extend(0.0));
+        let far = inv.project_point3(self.ndc.extend(1.0));
+        let dir = (far - near).normalize();
+        let eye = self.view.inverse().w_axis.truncate();
+        let forward = -self.view.row(2).truncate();
+        let near_depth = (near - eye).dot(forward);
+        near + dir * ((depth - near_depth) / dir.dot(forward).max(1e-6))
+    }
+}
+
+enum PickUse {
+    /// Turn the camera to it.
+    Focus,
+    /// A tool asked ([`ToolAction::Pick`]).
+    Tool(PickHandle),
 }
 
 /// The camera turning to look at a picked point (or, in an orthographic view,
@@ -311,8 +339,9 @@ impl GausswerkApp {
             histogram_request: None,
             histograms: None,
             sh_usage: ShUsage::default(),
-            focus_request: None,
-            pending_focus: None,
+            pick_request: None,
+            pending_pick: None,
+            queued_pick: None,
             focus_anim: None,
             frame_actions: Vec::new(),
             frame_target: None,
@@ -768,30 +797,47 @@ impl GausswerkApp {
     /// the camera to it once the answer is back.
     pub(super) fn request_focus(&mut self, pos: egui::Pos2, pixels_per_point: f32) {
         let rect = self.viewport_rect;
-        if self.pending_focus.is_some() || !rect.contains(pos) {
+        if self.pending_pick.is_some() || !rect.contains(pos) {
             return;
         }
         let px = (pos - rect.min) * pixels_per_point;
-        self.focus_request = Some([px.x, px.y]);
+        self.request_pick([px.x, px.y], pixels_per_point, PickUse::Focus);
+    }
+
+    /// A tool's pick: started now, or once the one being read back is done.
+    /// A newer one replaces one still waiting.
+    fn request_tool_pick(&mut self, px: [f32; 2], handle: PickHandle, pixels_per_point: f32) {
+        if self.pending_pick.is_some() {
+            self.queued_pick = Some((px, handle));
+        } else {
+            self.request_pick(px, pixels_per_point, PickUse::Tool(handle));
+        }
+    }
+
+    /// Asks for the surface point at `px` (viewport pixels) with the
+    /// current camera; [`Self::receive_pick`] hands it to `purpose`.
+    fn request_pick(&mut self, px: [f32; 2], pixels_per_point: f32, purpose: PickUse) {
+        let size = self.viewport_rect.size() * pixels_per_point;
+        self.pick_request = Some(px);
         let ndc = glam::Vec2::new(
-            (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
-            1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+            px[0] / size.x.max(1.0) * 2.0 - 1.0,
+            1.0 - px[1] / size.y.max(1.0) * 2.0,
         );
-        self.pending_focus = Some(FocusPick {
+        self.pending_pick = Some(Pick {
             view: self.camera.view_matrix(),
-            proj: self
-                .camera
-                .projection_matrix(rect.width() / rect.height().max(1.0)),
+            proj: self.camera.projection_matrix(size.x / size.y.max(1.0)),
             ndc,
             splat_depth: None,
             mesh_depth: None,
+            purpose,
         });
     }
 
-    /// Starts turning the camera once a focus pick has been read back, from
-    /// the splats and the meshes both.
-    fn receive_focus(&mut self) {
-        let Some(pick) = &mut self.pending_focus else {
+    /// Hands out a pick once it has been read back, from the splats and the
+    /// meshes both: starts turning the camera to it, or gives it to the tool
+    /// that asked. Then starts a queued pick, if any.
+    fn receive_pick(&mut self, pixels_per_point: f32) {
+        let Some(pick) = &mut self.pending_pick else {
             return;
         };
         if let Some(rs) = &self.render_state
@@ -814,7 +860,7 @@ impl GausswerkApp {
         let (Some(splat_depth), Some(mesh_depth)) = (pick.splat_depth, pick.mesh_depth) else {
             return;
         };
-        let Some(pick) = self.pending_focus.take() else {
+        let Some(pick) = self.pending_pick.take() else {
             return;
         };
         // Whichever is nearer.
@@ -822,26 +868,23 @@ impl GausswerkApp {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let Some(depth) = depth else {
-            self.status = "Nothing solid under the cursor to focus on".into();
-            return;
-        };
-        // Along the ray through the cursor, to the picked view depth. In an
-        // orthographic view the ray doesn't start at the eye, so measure from
-        // where it leaves the near plane.
-        let inv = (pick.proj * pick.view).inverse();
-        let near = inv.project_point3(pick.ndc.extend(0.0));
-        let far = inv.project_point3(pick.ndc.extend(1.0));
-        let dir = (far - near).normalize();
-        let eye = pick.view.inverse().w_axis.truncate();
-        let forward = -pick.view.row(2).truncate();
-        let near_depth = (near - eye).dot(forward);
-        let point = near + dir * ((depth - near_depth) / dir.dot(forward).max(1e-6));
-        self.focus_anim = Some(FocusAnim {
-            from: self.camera.target,
-            to: point,
-            start: f64::NAN,
-        });
+        let point = depth.map(|depth| pick.point_at(depth));
+        match (pick.purpose, point) {
+            (PickUse::Focus, Some(point)) => {
+                self.focus_anim = Some(FocusAnim {
+                    from: self.camera.target,
+                    to: point,
+                    start: f64::NAN,
+                });
+            }
+            (PickUse::Focus, None) => {
+                self.status = "Nothing solid under the cursor to focus on".into();
+            }
+            (PickUse::Tool(handle), point) => handle.finish(point),
+        }
+        if let Some((px, handle)) = self.queued_pick.take() {
+            self.request_pick(px, pixels_per_point, PickUse::Tool(handle));
+        }
     }
 
     /// Turns the camera a step towards the focused point.
@@ -1077,6 +1120,9 @@ impl GausswerkApp {
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
                 },
                 ToolAction::RequestHistograms(request) => self.histogram_request = Some(request),
+                ToolAction::Pick(px, handle) => {
+                    self.request_tool_pick(px, handle, ctx.pixels_per_point());
+                }
                 ToolAction::RunJob(job) => {
                     if self.document.is_some() {
                         self.jobs.start(ctx, job);
@@ -1106,7 +1152,7 @@ impl GausswerkApp {
             }
         }
         self.sync_gpu();
-        if self.pending_selection.is_some() || self.pending_focus.is_some() {
+        if self.pending_selection.is_some() || self.pending_pick.is_some() {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
         }
@@ -1160,7 +1206,7 @@ impl GausswerkApp {
             layers,
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
-            pick: self.focus_request.take(),
+            pick: self.pick_request.take(),
             depth_range: self.shown_depth_range(),
             mesh_draws,
             lighting: self.lighting.to_render(self.camera.up),
@@ -1718,7 +1764,7 @@ impl eframe::App for GausswerkApp {
         self.receive_files();
         self.receive_selection();
         self.receive_histograms(&ctx);
-        self.receive_focus();
+        self.receive_pick(ctx.pixels_per_point());
         self.step_environment_capture(&ctx);
         self.step_depth_check(&ctx);
         self.animate_focus(&ctx);

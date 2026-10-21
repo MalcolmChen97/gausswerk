@@ -1,6 +1,8 @@
 //! The extension surface of Gausswerk. Every feature, built-in or third-party,
 //! registers itself here instead of being wired into the app directly.
 
+use std::sync::{Arc, Mutex};
+
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::capture::depth::ViewMaps;
@@ -410,6 +412,28 @@ pub enum ToolAction {
     /// Count histograms of the splats' attributes; they arrive in
     /// [`EditorContext::histograms`] a few frames later.
     RequestHistograms(HistogramRequest),
+    /// Find the surface point seen at a viewport pixel (see
+    /// [`EditorContext::pick`]).
+    Pick([f32; 2], PickHandle),
+}
+
+/// The answer to [`EditorContext::pick`]: the world-space point on the
+/// surface seen at a pixel, splats or meshes, whichever is nearer. Clones
+/// share the same pick.
+#[derive(Clone, Debug, Default)]
+pub struct PickHandle(Arc<Mutex<Option<Option<Vec3>>>>);
+
+impl PickHandle {
+    /// `None` while the GPU is still working on it; `Some(None)` if nothing
+    /// solid is seen there.
+    pub fn result(&self) -> Option<Option<Vec3>> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Records the answer. Called by the app.
+    pub fn finish(&self, point: Option<Vec3>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(point);
+    }
 }
 
 /// What [`ToolAction::BakeMesh`] bakes, and how.
@@ -533,6 +557,18 @@ impl<'a> EditorContext<'a> {
         self.actions
             .retain(|a| !matches!(a, ToolAction::RequestHistograms(_)));
         self.actions.push(ToolAction::RequestHistograms(request));
+    }
+
+    /// Asks where the surface seen at `viewport_px` (viewport pixels, see
+    /// [`ToolContext::to_viewport_px`]) is; the answer arrives in the handle
+    /// a few frames later. One pick runs at a time: a newer request replaces
+    /// one still waiting its turn, whose handle then never gets an answer.
+    pub fn pick(&mut self, viewport_px: [f32; 2]) -> PickHandle {
+        let handle = PickHandle::default();
+        self.actions.retain(|a| !matches!(a, ToolAction::Pick(..)));
+        self.actions
+            .push(ToolAction::Pick(viewport_px, handle.clone()));
+        handle
     }
 
     /// Makes `layer` the active layer.

@@ -6,7 +6,7 @@
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
-use gw_core::level::{Levelling, SetLayerTransforms, flat_normal};
+use gw_core::scene_setup::{SceneMove, SetLayerTransforms, flat_normal};
 use gw_plugin_api::egui::{self, DragValue};
 use gw_plugin_api::{
     EditorContext, Orientation, Panel, PanelCategory, Tool, ToolContext, ToolGroup,
@@ -601,12 +601,12 @@ impl TransformPanel {
             return "The selection isn't flat: select a patch of floor".into();
         };
         let up = ctx.camera.up_frame * Vec3::Y;
-        let levelling = Levelling::new(normal, stats.mean, up, self.floor_at_zero);
+        let levelling = SceneMove::level(normal, stats.mean, up, self.floor_at_zero);
         let angle = levelling.angle_degrees();
         if angle < 1e-3 && levelling.translation.length() < 1e-6 {
             return "Already level".into();
         }
-        ctx.execute(SetLayerTransforms::levelling(
+        ctx.execute(SetLayerTransforms::moving(
             ctx.document,
             &levelling,
             "Level Scene",

@@ -1574,7 +1574,7 @@ fn double_click(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: M
     set_modifiers(harness, Modifiers::NONE);
     for _ in 0..200 {
         let app = harness.state();
-        if app.pending_focus.is_none() && app.focus_anim.is_none() && app.focus_request.is_none() {
+        if app.pending_pick.is_none() && app.focus_anim.is_none() && app.pick_request.is_none() {
             return;
         }
         harness.step();
@@ -3953,5 +3953,64 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
+    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}
+
+/// A primary click at `pos`, then frames until the picks it asked for have
+/// been answered.
+fn click_and_pick(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: Modifiers) {
+    harness.event(Event::PointerMoved(pos));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        });
+    }
+    for _ in 0..200 {
+        harness.step();
+        let app = harness.state();
+        if app.pending_pick.is_none() && app.queued_pick.is_none() && app.pick_request.is_none() {
+            // The tool reads the answer in its next frame.
+            harness.step();
+            return;
+        }
+    }
+    panic!("the pick never finished");
+}
+
+#[test]
+fn measure_and_set_length_scale_the_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::U, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Measure")
+    );
+    // Half a unit across the grid, which the user says is 1 m.
+    let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
+    click_and_pick(&mut harness, a, Modifiers::NONE);
+    click_and_pick(&mut harness, b, Modifiers::NONE);
+    harness.get_by_label("Set length").click();
+    harness.step();
+    harness.step();
+
+    let d = doc(&harness);
+    assert_eq!(d.units_per_meter, Some(1.0));
+    let t = d.layers[0].transform;
+    assert!((t.scale - glam::Vec3::splat(2.0)).abs().max_element() < 0.04, "{}", t.scale);
+    // About the measurement's middle, the origin.
+    assert!(t.translation.length() < 0.02, "{}", t.translation);
+    harness.get_by_label_contains("Scaled the scene by");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).units_per_meter, None);
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
 }

@@ -4,7 +4,8 @@ Three tools for the first minutes after importing a capture: set its scale, make
 it down to what matters. Walk, the sun/sky, contact shadows and the meshing grid all assume a
 sensible scale and up direction, and most captures have neither.
 
-Status: Level to selection done (`gw_core::level`, Transform panel); the rest is a sketch.
+Status: Level to selection, the pick API and Measure with Set length done (`gw_core::scene_setup`,
+Transform panel, `gw_tools::MeasureTool`); three-point level and crop are still a sketch.
 
 ## Shared prerequisite: picking a surface point from a tool
 
@@ -42,25 +43,25 @@ it can't pile up.
 
 ## 1. Measure / set scale
 
-**Tool** `MeasureTool` (`ToolGroup::Other`, icon `RULER`, key `M`):
+**Tool** `MeasureTool` (`ToolGroup::Other`, icon `RULER`, key `U`: `M` toggles the mip filter):
 
 - Click a point, then a second point: the tool draws a line with its length as a label at
   the midpoint. Shift+click starts a chain (a polyline with each segment's length and the
   total). Esc clears the measurement.
 - While hovering, the tool picks under the cursor and draws a dot on the surface, so it's
   clear what a click will hit. Points are world-space `Vec3`s; the overlay is drawn with
-  the usual `proj * view` projection (the `project` helper exists twice already, in
-  `lattice_tool.rs` and `transform_tools.rs`: move it to a shared `gw_tools::overlay`).
-- Options bar: units (scene units / m / cm), and **Set length…**. Clicking the length
-  label opens the same field.
+  `gw_tools::overlay::to_screen` (the lattice and transform tools still have their own
+  copies, `project`, which could move to it).
+- Options bar: **Real length** (meters) and **Set length**. Lengths show in m or cm once the
+  scale is known, else in scene units.
 
 **Set length rescales the document.** Type the real length of the measured segment (e.g.
 "2.10 m" for a door's height). The tool computes `s = typed / measured` and applies one
-undoable `Batch` of `SetLayer` commands that scales every layer's `Trs` by `s` (meshes
-included) about the segment's midpoint, so the measured spot stays in view. The measurement
+undoable `Batch` (a `SetLayerTransforms` and a `SetUnits`) that scales every layer's `Trs` by `s` (meshes
+included) about the measured points' centroid, so the measured spot stays in view. The measurement
 is rescaled too, so it then reads the typed value. Captures (`CaptureRef`) live in layer
 space, so COLMAP cameras and depth priors follow the layer transform and stay consistent.
-For a chain, the total or one chosen segment can be set.
+For a chain, the total is what gets set.
 
 The document also records the result: `units_per_meter: Option<f32>` on `Document`, saved in
 `.gwproj`, becomes `1` after Set length (the scene is now metric) and is part of the same

@@ -27,6 +27,12 @@
   the eye (`OrbitCamera::look_at_from_eye`, eased over 0.25 s); it becomes the orbit/zoom
   target. GPU readbacks share `readback::Readback`. Note: egui reports a double-click
   shortly after another click as a triple click, so both are accepted.
+- Picks for tools (`EditorContext::pick(viewport_px)` → `ToolAction::Pick` → a `PickHandle`
+  whose `result()` is `None` while pending, then the world point or `Some(None)`): the same
+  GPU pick as focus. App side one `Pick` at a time (`pending_pick`, with its camera and a
+  `PickUse`: `Focus` or `Tool(handle)`; `Pick::point_at` turns the view depth into a point);
+  a tool's pick asked for while one is out waits in `queued_pick`, and a newer one replaces
+  it (the replaced handle never answers). Focus doesn't queue: it's ignored while a pick is out.
 - Camera (`gw_render::OrbitCamera`): perspective or orthographic (`Projection`, key 5), FOV
   slider (perspective only), standard views (`StandardView`, Blender keys 1/3/7, Ctrl = opposite,
   relative to the up axis). The view matrix is built from yaw/pitch, so Top/Bottom are exact.

@@ -20,7 +20,8 @@ use gw_render::{OrbitCamera, UpAxis};
 #[serde(default)]
 pub struct WalkSettings {
     /// Scene units per meter. Scans have arbitrary units, so this scales the
-    /// body, speeds and gravity to the scene. It belongs to the scene: it is
+    /// body, speeds and gravity to the scene. It belongs to the scene: the
+    /// document's own (`Document::units_per_meter`, set by measuring) or else
     /// guessed when walking starts in a newly opened one (see
     /// [`guess_units_per_meter`]), and the wheel changes it while walking.
     #[serde(skip)]
@@ -264,8 +265,10 @@ pub struct Walk {
     pub crouching: bool,
     /// Ctrl was let go, but there's no room to stand up.
     no_headroom: bool,
-    /// The document `WalkSettings::units_per_meter` belongs to.
-    scaled: Option<Id>,
+    /// The document `WalkSettings::units_per_meter` belongs to, and its
+    /// own scale then (see `Document::units_per_meter`): when either changes,
+    /// the player is sized afresh.
+    scaled: Option<(Id, Option<f32>)>,
 }
 
 /// Movement keys while walking, read by `viewport::navigate`.
@@ -330,9 +333,16 @@ impl Walk {
         let Some(doc) = doc else {
             return;
         };
-        if self.scaled != Some(doc.id) {
-            settings.units_per_meter = guess_units_per_meter(doc);
-            self.scaled = Some(doc.id);
+        let scale = (doc.id, doc.units_per_meter);
+        if self.scaled != Some(scale) {
+            settings.units_per_meter = doc
+                .units_per_meter
+                .unwrap_or_else(|| guess_units_per_meter(doc))
+                .clamp(
+                    WalkSettings::MIN_UNITS_PER_METER,
+                    WalkSettings::MAX_UNITS_PER_METER,
+                );
+            self.scaled = Some(scale);
         }
         let key = GridKey {
             document: doc.id,

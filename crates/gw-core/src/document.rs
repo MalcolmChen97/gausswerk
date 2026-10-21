@@ -66,6 +66,9 @@ pub struct Document {
     /// The layer that whole-layer operations (like transforming with nothing
     /// selected) act on.
     pub active_layer: usize,
+    /// World units in one meter, once the user has said (measuring a known
+    /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
+    pub units_per_meter: Option<f32>,
     /// Set by commands; cleared by whoever mirrors the document (the renderer).
     pub dirty: Dirty,
     /// Incremented by [`crate::History`] on every change, so derived data (like
@@ -87,6 +90,7 @@ impl Document {
             layers: vec![Layer::new(layer_name)],
             layer_order: vec![0],
             active_layer: 0,
+            units_per_meter: None,
             dirty: Dirty::all(),
             revision: 0,
             id: Id::new(),

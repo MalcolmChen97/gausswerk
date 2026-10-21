@@ -71,15 +71,27 @@
   last 64) and carries them through committed transforms (`frame_hint`), so they survive
   undo/redo and unrelated edits. The lattice cage is fitted in that frame
   (`Lattice::rotation`, `selection_bounds_in`).
-- Level Scene (Transform panel, with a selection; `gw_core::level`, design in
+- Level Scene (Transform panel, with a selection; `gw_core::scene_setup`, design in
   `docs/design/scene-setup.md`): `flat_normal` of the selection's covariance (same flatness
-  test as the axes: mid > 2 × thin spread; refuses blobs and sticks), `Levelling` = the
+  test as the axes: mid > 2 × thin spread; refuses blobs and sticks), `SceneMove::level` = the
   shortest rotation taking it (flipped to agree) to the scene's up (`CameraFocus::up_frame`)
   about the selection's mean, plus, with "Floor at height 0", a slide along up. Applied to
   every layer's `Trs` (removed ones too, so undoing a removal still fits) by
   `SetLayerTransforms`, which stores only old/new `Trs` instead of cloning layers (mesh
-  scenes) like `SetLayer`. Rigid, so composed exactly on the `Trs`, not via a matrix.
-  Captures are in layer space and follow.
+  scenes) like `SetLayer`. The move is a `SceneMove` (rotation, uniform scale,
+  translation), so it composes exactly on the `Trs`, not via a matrix. Captures are in
+  layer space and follow.
+- Measure (U, `gw_tools::MeasureTool`): clicks pick surface points (`EditorContext::pick`,
+  see app.md); two make a segment, a further plain click starts over, Shift+click chains.
+  Hover picks show where a click lands, re-asked only when the cursor or the view moves,
+  and not while a click's pick is out (a newer pick would replace it). Lengths are painted
+  labels, in m/cm once `Document::units_per_meter` is known. Set length
+  (`scene_setup::set_length`): the chain's total is "Real length" meters, so every layer is
+  scaled by real / measured about the points' centroid (`SceneMove::scale_about`) and
+  `units_per_meter` becomes 1, one `Batch`; "Units only" records measured / real instead and
+  moves nothing. `units_per_meter` is saved in `.gwproj` (manifest field) and walk uses it
+  over its guess (`Walk::scaled` keys on it, so setting it while walking resizes the player).
+  The tool's `options_ui` can't edit (no context), so Set length is done in the next `update`.
 - Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
