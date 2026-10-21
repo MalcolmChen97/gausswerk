@@ -299,7 +299,8 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
      The synthetic sphere comes out rounder too (radius spread 0.005, was
      < 0.02). Cost: the tube is ~2× the old scatter; the lawn at 256 cells
      meshes with views in 370 ms against 290 ms without (325 ms before).
-     The house results below are from before these fixes.
+     The house results below are from before these fixes; the user checked
+     the house at 600 cells after them: no holes in the lawn.
    Results (house layer of the user's project, 9.9M splats cropped to the
    garden, against their RealityScan mesh of the same photos, turned to the
    capture's axes; distances from points on one mesh to the other's
