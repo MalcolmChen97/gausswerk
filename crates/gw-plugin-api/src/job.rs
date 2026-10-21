@@ -9,7 +9,8 @@
 use std::sync::{Arc, Mutex};
 
 use gw_core::Command;
-use gw_core::progress::{Cancelled, Progress};
+use gw_core::capture::depth::ViewMaps;
+use gw_core::progress::{Cancelled, Progress, Span};
 
 /// What a finished job hands back to the app.
 #[derive(Default)]
@@ -63,6 +64,34 @@ pub struct Job {
     pub name: String,
     pub handle: JobHandle,
     pub work: JobWork,
+}
+
+/// What [`ViewJob`] has the app render before its work runs: the splats'
+/// surface depth from the views of a splat layer's capture
+/// (`gw_core::capture`), as `gw_core::capture::depth::ViewMaps`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewDepthRequest {
+    /// The splat layer whose capture's views are rendered.
+    pub layer: usize,
+    /// Map pixels about this wide (world units) at each view's typical
+    /// depth, e.g. a meshing lattice's cell.
+    pub cell: f32,
+    /// Draw only the selected splats (else all visible ones).
+    pub only_selected: bool,
+}
+
+/// The work of a [`ViewJob`], given the rendered maps and the part of the
+/// job's progress left for it (rendering takes the first part).
+pub type ViewWork =
+    Box<dyn FnOnce(ViewMaps, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static>;
+
+/// A job whose work needs a capture's views rendered first, a GPU step the
+/// app runs ([`crate::ToolAction::RunViewJob`]).
+pub struct ViewJob {
+    pub name: String,
+    pub handle: JobHandle,
+    pub request: ViewDepthRequest,
+    pub work: ViewWork,
 }
 
 /// How a job ended, as its [`JobHandle`] reports it.

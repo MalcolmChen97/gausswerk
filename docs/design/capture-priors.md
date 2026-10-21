@@ -229,11 +229,47 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    splats close up, further away in the distance): the per-image affine
    anchor fitted to sparse points doesn't capture MoGe's depth distortion,
    so stage 4's per-view refit to the splat depth matters. Views of foliage
-   (a hedge close up) agree worst (median 13.7 %). Splats trained in another
-   frame are obvious: `house.ply` (31 % aligned) shows walls where the photo
-   has lawn.
+   (a hedge close up) agree worst (median 13.7 %). Splats trained from
+   another dataset are obvious: `house.ply` shows walls where the photo has
+   lawn.
 3. **Views → field.** Free-space seeds and the TSDF from splat depth only (no
    priors yet), as a field option. Compare to the opacity field on the house.
+   *Done.* `gw_core::meshing::views`; Splats to Mesh → "Use the capture's
+   views" (`ToolAction::RunViewJob`: the app renders the views' maps a few
+   per frame, then runs the meshing job with them as `ViewMaps`: per view,
+   the solid pixels' depth only, NaN elsewhere). Maps get 2 pixels per cell
+   at each view's typical depth (≤ 128M pixels in all). What changed from
+   the plan:
+   - Free space: 4096 rays per view, walked exactly (Amanatides–Woo) on the
+     coarse lattice to `max(truncation, 1.5 coarse cells)` before their
+     surface; samples crossed twice seed the flood fill (with the padding or
+     camera seed, so Room/Object still apply); opaque coarse samples crossed
+     ≥ 3 times and > 4 × the hits in their 3³ neighbourhood are floaters and
+     go (unless the TSDF saw a surface right there).
+   - TSDF: rays weighted by |cos| to the surface normal (from the map's
+     neighbouring pixels), grazing ones (< 0.2) dropped: along a grazing ray,
+     samples beside the surface counted as behind it and kept the opacity
+     field's puffed surface. Scatter at ½-cell steps, threads over bands of
+     z planes; then sums and weights averaged over 3 × 3 × 3, since rays
+     sample thin lines: samples they missed kept the opacity field, stayed
+     solid, and walled in the thin empty layer the TSDF opened, which the
+     inside fill then filled again. Blended into the opacity field by weight
+     (full at 4) with the zero crossing at the surface `level`.
+   - Alignment now counts only sparse points in the region the splats cover
+     (on a 4× coarser grid), so a layer cropped to part of the capture
+     isn't flagged; with hardly any points there (< 5 %), all count.
+   Results (house layer of the user's project, 9.9M splats cropped to the
+   garden, against their RealityScan mesh of the same photos, turned to the
+   capture's axes; distances from points on one mesh to the other's
+   vertices): at 512 cells (9.5 cm), reference → mesh median 12.0 → 3.6 cm,
+   beyond 10 cm 70 → 18 %; at 1024 cells (4.8 cm), 5.0 → 2.0 cm and 11 → 6 %.
+   Mesh → reference (where the reference has something within 0.5 m)
+   barely changes (8.8 → 8.4 cm at 1024): it's dominated by what the
+   reference lacks or smooths (vegetation). Shapes are visibly crisper
+   (bushes, branches, a thin pole). Cost at 1024: views rendered in 7.6 s
+   (1246 views, 159 px median side, 107M pixels, 76M surface), meshing
+   43.9 s instead of 31.4 s; ~6.4 GB peak for the whole test.
+   (`real_mesh_with_views`, ignored, in `gw-render`.)
 4. **Depth priors** filling low-alpha pixels, with alignment check and gates.
 5. **Normal priors**: sample weights, then vertex refinement.
 6. **Photo texturing** (separate doc).

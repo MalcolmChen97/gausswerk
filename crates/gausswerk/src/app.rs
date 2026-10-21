@@ -1085,6 +1085,20 @@ impl GausswerkApp {
                             .finish(JobOutcome::Failed("Open a scene first.".into()));
                     }
                 }
+                ToolAction::RunViewJob(job) => match &self.document {
+                    Some(doc) => {
+                        let frame = dataset::depth_frame(
+                            edit::layer_params(doc, None),
+                            self.view_settings.mip_filter,
+                            job.request.only_selected,
+                        );
+                        self.jobs
+                            .start_views(self.render_state.as_ref(), doc, job, frame);
+                    }
+                    None => job
+                        .handle
+                        .finish(JobOutcome::Failed("Open a scene first.".into())),
+                },
             }
         }
         self.sync_gpu();

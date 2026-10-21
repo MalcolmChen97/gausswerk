@@ -3,6 +3,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
+use gw_core::capture::depth::ViewMaps;
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
@@ -11,8 +12,10 @@ use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShap
 
 mod job;
 pub mod widgets;
-pub use gw_core::progress::{Cancelled, Progress};
-pub use job::{Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork};
+pub use gw_core::progress::{Cancelled, Progress, Span};
+pub use job::{
+    Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, ViewDepthRequest, ViewJob, ViewWork,
+};
 
 /// Re-exported so plugins build against exactly the egui version the app uses.
 pub use egui;
@@ -401,6 +404,9 @@ pub enum ToolAction {
     BakeMesh(BakeRequest, JobHandle),
     /// Run a long edit in the background (see [`Job`]).
     RunJob(Job),
+    /// Render a capture's views' depth, then run a job with the maps (see
+    /// [`ViewJob`]).
+    RunViewJob(ViewJob),
     /// Count histograms of the splats' attributes; they arrive in
     /// [`EditorContext::histograms`] a few frames later.
     RequestHistograms(HistogramRequest),
@@ -561,6 +567,25 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::RunJob(Job {
             name: name.into(),
             handle: handle.clone(),
+            work: Box::new(work),
+        }));
+        handle
+    }
+
+    /// Like [`EditorContext::run_job`], but the app first renders the
+    /// splats' depth from the views of a layer's capture ([`ViewJob`]), and
+    /// `work` gets the maps.
+    pub fn run_view_job(
+        &mut self,
+        name: impl Into<String>,
+        request: ViewDepthRequest,
+        work: impl FnOnce(ViewMaps, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions.push(ToolAction::RunViewJob(ViewJob {
+            name: name.into(),
+            handle: handle.clone(),
+            request,
             work: Box::new(work),
         }));
         handle

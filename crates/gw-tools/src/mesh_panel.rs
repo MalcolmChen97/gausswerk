@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
-use gw_core::{AddLayer, Batch, Command, FlagSelected, Layer, SetLayer, SplatState};
+use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
+use gw_plugin_api::{
+    EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewDepthRequest,
+};
 
 use crate::job_ui::PanelJob;
 
@@ -66,6 +68,8 @@ pub struct MeshPanel {
     hide_splats: bool,
     /// Show the splats' colors as they are, without the scene's lighting.
     unlit: bool,
+    /// Use the views of a meshed layer's capture, if one has a capture.
+    use_views: bool,
     job: PanelJob,
 }
 
@@ -80,6 +84,7 @@ impl Default for MeshPanel {
             subject: Subject::Object,
             hide_splats: true,
             unlit: true,
+            use_views: true,
             job: PanelJob::default(),
         }
     }
@@ -138,7 +143,18 @@ impl MeshPanel {
         };
         let (unlit, double_sided) = (self.unlit, self.subject == Subject::Open);
         let last_cell = self.last_cell.clone();
-        let handle = ctx.run_job("Splats to Mesh", move |progress| {
+        // The views of the chosen layer's capture, rendered at the lattice's
+        // detail, if they're used.
+        let views = self
+            .capture_layer(doc)
+            .filter(|_| self.use_views)
+            .zip(source.cell(&settings))
+            .map(|(layer, cell)| ViewDepthRequest {
+                layer,
+                cell,
+                only_selected: source.from_selection,
+            });
+        let work = move |source: MeshSource, progress: Span<'_>| -> Result<JobOutput, JobError> {
             let Some(mesh) = source.mesh(&settings, empty, progress)? else {
                 return Err("No surface found. Try a lower surface opacity.".into());
             };
@@ -157,6 +173,13 @@ impl MeshPanel {
                 message += &format!(", dropped {} small pieces", mesh.pieces_removed);
             }
             message += ".";
+            if mesh.views > 0 {
+                message += &format!(" Used {} capture views", mesh.views);
+                if mesh.floaters > 0 {
+                    message += &format!(", which saw through {} floater cells", mesh.floaters);
+                }
+                message += ".";
+            }
             if mesh.point_outside {
                 message += " The camera was outside the splats, so empty space was \
                             carved from outside.";
@@ -184,8 +207,34 @@ impl MeshPanel {
                 })),
                 message,
             })
-        });
+        };
+        let handle = match views {
+            Some(request) => {
+                let mut source = source;
+                ctx.run_view_job("Splats to Mesh", request, move |maps, progress| {
+                    source.views = Some(maps);
+                    work(source, progress)
+                })
+            }
+            None => ctx.run_job("Splats to Mesh", move |progress| {
+                work(source, progress.span(0.0, 1.0))
+            }),
+        };
         self.job.start(handle);
+    }
+
+    /// The splat layer whose capture's views can help: the active layer if
+    /// it's shown and has one, else the first shown layer that has one.
+    fn capture_layer(&self, doc: &Document) -> Option<usize> {
+        let usable = |i: usize| {
+            doc.layers
+                .get(i)
+                .is_some_and(|l| l.is_shown() && !l.is_mesh() && l.capture.is_some())
+        };
+        if usable(doc.active_layer) {
+            return Some(doc.active_layer);
+        }
+        (0..doc.layers.len()).find(|&i| usable(i))
     }
 }
 
@@ -230,6 +279,7 @@ impl Panel for MeshPanel {
         }
         ui.separator();
         self.settings_ui(ui);
+        self.capture_ui(ui, ctx.document);
     }
 }
 
@@ -383,5 +433,22 @@ impl MeshPanel {
             "Show the splats' colors as they are. Untick to light the mesh like other \
                  meshes, which shows its shape better.",
         );
+    }
+}
+
+impl MeshPanel {
+    /// The option to use a capture's views, if a shown layer has a capture.
+    fn capture_ui(&mut self, ui: &mut egui::Ui, doc: &Document) {
+        let Some(layer) = self.capture_layer(doc) else {
+            return;
+        };
+        let name = &doc.layers[layer].name;
+        ui.checkbox(&mut self.use_views, "Use the capture's views")
+            .on_hover_text(format!(
+                "Render the splats' depth from the cameras of “{name}”'s capture: the \
+                 surface goes where the photos see it (not around the outermost \
+                 splats), empty space they look through is carved, and floaters they \
+                 saw through go."
+            ));
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::SplatCloud;
 use crate::primitive::logit;
+use crate::progress::Progress;
 
 const C0: f32 = 0.282_094_8;
 
@@ -71,7 +72,7 @@ fn mesh_with(cloud: SplatCloud, empty: EmptySpace, settings: MeshSettings) -> Sp
     let doc = Document::new(cloud, "test");
     MeshSource::gather(&doc)
         .unwrap()
-        .mesh(&settings, empty, &Progress::default())
+        .mesh(&settings, empty, Progress::default().span(0.0, 1.0))
         .unwrap()
         .unwrap()
 }
@@ -453,4 +454,126 @@ mod layers {
             );
         }
     }
+}
+
+/// What 24 cameras 4 away from the origin, looking at it, see of a sphere
+/// of `radius` there: its depth in every pixel that shows it, as a perfect
+/// render of the splats would.
+fn sphere_views(radius: f64) -> ViewMaps {
+    use crate::capture::depth::ViewMap;
+    use crate::capture::{Lens, Pose};
+    use glam::{DMat3, DQuat, DVec2, DVec3};
+    // A pixel about a lattice cell wide at the sphere (64 cells over ~2.6).
+    let lens = Lens::pinhole(160, 120, DVec2::splat(150.0), DVec2::new(80.0, 60.0));
+    let count = 24;
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    let views = (0..count)
+        .map(|i| {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / count as f64;
+            let r = (1.0 - y * y).sqrt();
+            let phi = golden * i as f64;
+            let eye = DVec3::new(r * phi.cos(), y, r * phi.sin()) * 4.0;
+            // Rows of the world-to-camera rotation are the camera's axes.
+            let z = (-eye).normalize();
+            let x = z.cross(DVec3::Y).normalize();
+            let axes = DMat3::from_cols(x, z.cross(x), z);
+            let rotation = DQuat::from_mat3(&axes.transpose());
+            let pose = Pose {
+                rotation,
+                translation: -(rotation * eye),
+            };
+            let mut depth = vec![f32::NAN; 160 * 120];
+            for py in 0..120 {
+                for px in 0..160 {
+                    let pixel = DVec2::new(px as f64 + 0.5, py as f64 + 0.5);
+                    let ray = lens.ray(pixel).unwrap();
+                    let d = pose.to_world_direction(ray);
+                    // |eye + t d| = radius.
+                    let b = eye.dot(d);
+                    let disc = b * b - (eye.length_squared() - radius * radius);
+                    if disc > 0.0 {
+                        let t = -b - disc.sqrt();
+                        depth[py * 160 + px] = (t * ray.z) as f32;
+                    }
+                }
+            }
+            ViewMap {
+                pose,
+                lens: lens.clone(),
+                depth,
+            }
+        })
+        .collect();
+    ViewMaps {
+        world_from_layer: glam::Mat4::IDENTITY,
+        views,
+    }
+}
+
+fn mesh_seen(cloud: SplatCloud, views: Option<ViewMaps>, settings: MeshSettings) -> SplatMesh {
+    let doc = Document::new(cloud, "test");
+    let mut source = MeshSource::gather(&doc).unwrap();
+    source.views = views;
+    source
+        .mesh(
+            &settings,
+            EmptySpace::Outside,
+            Progress::default().span(0.0, 1.0),
+        )
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn views_put_the_surface_where_they_see_it() {
+    // Puffy splats around a sphere of radius 1: thick along the normal, so
+    // the opacity field's surface lies around their outermost parts.
+    let mut cloud = sphere_cloud(1.0, 20_000);
+    for s in &mut cloud.scales {
+        s[2] = 0.05f32.ln();
+    }
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let (_, puffed, _) = measure(&mesh_seen(cloud.clone(), None, settings));
+    assert!(puffed > 1.04, "without views: mean radius {puffed}");
+    let seen = mesh_seen(cloud, Some(sphere_views(1.0)), settings);
+    let (volume, mean, spread) = measure(&seen);
+    assert_eq!(seen.views, 24);
+    assert!(is_closed(&seen));
+    assert!((volume / SPHERE - 1.0).abs() < 0.1, "volume {volume}");
+    assert!((mean - 1.0).abs() < 0.01, "with views: mean radius {mean}");
+    assert!(spread < 0.02, "radius spread {spread}");
+}
+
+#[test]
+fn views_carve_floaters_they_saw_through() {
+    let mut cloud = sphere_cloud(1.0, 20_000);
+    let mut floater = sphere_cloud(0.15, 600);
+    for p in &mut floater.positions {
+        p[0] += 1.8;
+    }
+    cloud.append(&floater);
+    // Small pieces are kept, so only the views can take the floater away.
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        min_piece: 0.0,
+        ..MeshSettings::default()
+    };
+    let far = |m: &SplatMesh| {
+        m.positions
+            .iter()
+            .filter(|&&p| Vec3::from(p).length() > 1.4)
+            .count()
+    };
+    let blind = mesh_seen(cloud.clone(), None, settings);
+    assert!(far(&blind) > 50, "{}", far(&blind));
+    // The views see the sphere only: they saw through the floater.
+    let seen = mesh_seen(cloud, Some(sphere_views(1.0)), settings);
+    assert!(seen.floaters > 0);
+    assert_eq!(far(&seen), 0);
+    assert!(is_closed(&seen));
 }

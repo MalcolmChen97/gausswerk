@@ -16,6 +16,12 @@
 //!    few cells. Everything the flood doesn't reach is inside, so it's
 //!    filled: a scan's thin shell of splats becomes one closed surface
 //!    instead of a front and a back sheet, and small holes close.
+//!
+//!    With the views of the capture the splats were trained from
+//!    ([`MeshSource::views`], see [`views`]), the space the photos looked
+//!    through seeds the flood fill too, floaters they saw through go, and
+//!    where they saw a surface a TSDF from their depth replaces the
+//!    opacity field, so the surface lies where they saw it.
 //! 3. **Smoothing.** The field is blurred, which rounds off noise and lumps.
 //! 4. **Surface.** Surface Nets: one vertex per lattice cube the level
 //!    crosses, at the mean of the crossings on its edges, and a quad per
@@ -42,6 +48,7 @@ mod decimate;
 mod field;
 pub mod parallel;
 mod surface;
+mod views;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -50,8 +57,9 @@ use glam::{Mat3, Quat, Vec3};
 
 use self::decimate::Tolerance;
 use self::field::Grid;
+use crate::capture::depth::ViewMaps;
 use crate::primitive::{sh_dc_to_rgb, sigmoid};
-use crate::progress::{Cancelled, Progress, Span};
+use crate::progress::{Cancelled, Span};
 use crate::{Document, SplatState, apply_filter_3d};
 
 /// The coarse lattice for carving has at most this many samples.
@@ -156,6 +164,10 @@ pub struct SplatMesh {
     /// [`EmptySpace::Around`]'s point was outside the lattice, so empty
     /// space was carved from outside instead.
     pub point_outside: bool,
+    /// Views of a capture used ([`MeshSource::views`]).
+    pub views: usize,
+    /// Coarse samples carved as floaters the views saw through.
+    pub floaters: usize,
 }
 
 /// A splat as the mesher sees it, in world space.
@@ -175,6 +187,9 @@ pub struct MeshSource {
     blobs: Vec<Blob>,
     /// Whether the splats are the selection (else everything visible).
     pub from_selection: bool,
+    /// The splats' surface seen from a capture's views (rendered from these
+    /// splats): free space and a TSDF where they saw it (`views.rs`).
+    pub views: Option<ViewMaps>,
 }
 
 impl MeshSource {
@@ -235,7 +250,26 @@ impl MeshSource {
         Some(Self {
             blobs,
             from_selection,
+            views: None,
         })
+    }
+
+    /// The width of the lattice's cells for `cells`, as [`MeshSource::mesh`]
+    /// will make them (to render views' depth at a matching size first).
+    pub fn cell(&self, settings: &MeshSettings) -> Option<f32> {
+        let ids = self.ids(settings);
+        Grid::lattice(&self.blobs, &ids, settings.cells).map(|g| g.cell)
+    }
+
+    /// The blobs opaque enough to mesh.
+    fn ids(&self, settings: &MeshSettings) -> Vec<u32> {
+        let min_opacity = settings.min_opacity.max(2.0 / 255.0);
+        (0..self.blobs.len() as u32)
+            .filter(|&i| {
+                let b = &self.blobs[i as usize];
+                b.alpha >= min_opacity && b.center.is_finite()
+            })
+            .collect()
     }
 
     /// Number of splats gathered.
@@ -253,45 +287,71 @@ impl MeshSource {
         &self,
         settings: &MeshSettings,
         empty: EmptySpace,
-        progress: &Progress,
+        progress: Span<'_>,
     ) -> Result<Option<SplatMesh>, Cancelled> {
-        let min_opacity = settings.min_opacity.max(2.0 / 255.0);
-        let ids: Vec<u32> = (0..self.blobs.len() as u32)
-            .filter(|&i| {
-                let b = &self.blobs[i as usize];
-                b.alpha >= min_opacity && b.center.is_finite()
-            })
-            .collect();
+        let ids = self.ids(settings);
         let Some(lattice) = Grid::lattice(&self.blobs, &ids, settings.cells) else {
             return Ok(None);
         };
         let level = settings.level.clamp(0.01, 0.99);
+        let views = self.views.as_ref().filter(|v| !v.views.is_empty());
+        let truncation = views::TRUNCATION * lattice.cell;
         progress.set(0.02)?;
 
-        // Empty space on a coarse lattice.
+        // Empty space (and floaters the views saw through) on a coarse
+        // lattice.
         let mut point_outside = false;
-        let carving = match empty {
-            EmptySpace::Off => None,
-            EmptySpace::Outside | EmptySpace::Around(_) => {
-                let mut factor = 2;
-                while lattice.coarse(factor).len() > COARSE_SAMPLES {
-                    factor += 1;
-                }
-                let coarse = lattice.coarse(factor);
-                let field = field::density(&coarse, &self.blobs, &ids, progress.span(0.02, 0.08))?;
-                let seed = match empty {
-                    EmptySpace::Around(p) => Some(p),
-                    _ => None,
-                };
-                let gaps = settings.close_gaps.div_ceil(factor);
-                let (deep, outside) = field::empty_space(&field, &coarse, level, gaps, seed);
-                point_outside = outside;
-                Some(Carving {
-                    deep,
-                    coarse,
-                    factor,
-                })
+        let mut floaters = 0;
+        let carving = if empty == EmptySpace::Off && views.is_none() {
+            None
+        } else {
+            let mut factor = 2;
+            while lattice.coarse(factor).len() > COARSE_SAMPLES {
+                factor += 1;
             }
+            let coarse = lattice.coarse(factor);
+            let mut field = field::density(&coarse, &self.blobs, &ids, progress.span(0.02, 0.06))?;
+            let free = match views {
+                Some(maps) => Some(views::free_space(
+                    &coarse,
+                    &field,
+                    level,
+                    maps,
+                    // Rays stop short of the coarse cell their surface is in.
+                    truncation.max(1.5 * coarse.cell),
+                    progress.span(0.06, 0.08),
+                )?),
+                None => None,
+            };
+            if let Some(free) = &free {
+                for (v, &floater) in field.iter_mut().zip(&free.floaters) {
+                    if floater {
+                        *v = 0.0;
+                        floaters += 1;
+                    }
+                }
+            }
+            let deep = match empty {
+                EmptySpace::Off => None,
+                EmptySpace::Outside | EmptySpace::Around(_) => {
+                    let seed = match empty {
+                        EmptySpace::Around(p) => Some(p),
+                        _ => None,
+                    };
+                    let gaps = settings.close_gaps.div_ceil(factor);
+                    let seen = free.as_ref().map(|f| f.seen.as_slice());
+                    let (deep, outside) =
+                        field::empty_space(&field, &coarse, level, gaps, seed, seen);
+                    point_outside = outside;
+                    Some(deep)
+                }
+            };
+            Some(Carving {
+                deep,
+                floaters: free.map(|f| f.floaters),
+                coarse,
+                factor,
+            })
         };
         progress.set(0.1)?;
 
@@ -333,6 +393,8 @@ impl MeshSource {
                     margin,
                     border,
                     carving: carving.as_ref(),
+                    views,
+                    truncation,
                     settings,
                     level,
                 };
@@ -411,6 +473,8 @@ impl MeshSource {
             triangles_before,
             pieces_removed,
             point_outside,
+            views: views.map_or(0, |v| v.views.len()),
+            floaters,
         }))
     }
 }
@@ -425,20 +489,22 @@ fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {
 
 /// The coarse pass's result: where empty space surely is.
 struct Carving {
-    /// Per coarse sample: deep in empty space.
-    deep: Vec<bool>,
+    /// Per coarse sample: deep in empty space (`None`: nothing is filled).
+    deep: Option<Vec<bool>>,
+    /// Per coarse sample: a floater the views saw through.
+    floaters: Option<Vec<bool>>,
     coarse: Grid,
     /// Coarse cells are this many lattice cells.
     factor: usize,
 }
 
 impl Carving {
-    /// Whether lattice sample `g` is deep in empty space.
-    fn is_deep(&self, g: [usize; 3]) -> bool {
+    /// The coarse sample nearest lattice sample `g`.
+    fn coarse_of(&self, g: [usize; 3]) -> usize {
         let c: [usize; 3] = std::array::from_fn(|a| {
             ((g[a] + self.factor / 2) / self.factor).min(self.coarse.n[a] - 1)
         });
-        self.deep[self.coarse.index(c[0], c[1], c[2])]
+        self.coarse.index(c[0], c[1], c[2])
     }
 }
 
@@ -524,6 +590,9 @@ struct TileJob<'a> {
     margin: usize,
     border: usize,
     carving: Option<&'a Carving>,
+    views: Option<&'a ViewMaps>,
+    /// The TSDF's truncation distance.
+    truncation: f32,
     settings: &'a MeshSettings,
     level: f32,
 }
@@ -565,10 +634,42 @@ impl TileJob<'_> {
         let hi: [usize; 3] = std::array::from_fn(|a| own[a].end + 1 + self.border);
         let grid = self.lattice.tile(lo, hi);
 
-        let mut field = field::density(&grid, self.blobs, self.ids, progress.span(0.0, 0.45))?;
-        if let Some(carving) = self.carving {
+        let mut field = field::density(&grid, self.blobs, self.ids, progress.span(0.0, 0.35))?;
+        let tsdf = match self.views {
+            Some(maps) => Some(views::tsdf(
+                &grid,
+                maps,
+                self.truncation,
+                progress.span(0.35, 0.45),
+            )?),
+            None => None,
+        };
+        if let Some(carving) = self.carving
+            && let Some(floaters) = &carving.floaters
+        {
+            // Floaters go, unless the views saw a surface right there.
+            let [nx, ny, nz] = grid.n;
+            for z in 0..nz {
+                for y in 0..ny {
+                    for x in 0..nx {
+                        let i = grid.index(x, y, z);
+                        if floaters[carving.coarse_of(grid.global_of([x, y, z]))]
+                            && !tsdf.as_ref().is_some_and(|t| t.is_seen(i))
+                        {
+                            field[i] = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(tsdf) = tsdf {
+            tsdf.blend_into(&mut field, self.level, self.truncation);
+        }
+        if let Some(carving) = self.carving
+            && let Some(deep) = &carving.deep
+        {
             field::fill_inside(&mut field, &grid, self.level, settings.close_gaps, |p| {
-                carving.is_deep(grid.global_of(p))
+                deep[carving.coarse_of(grid.global_of(p))]
             });
         }
         progress.set(0.5)?;

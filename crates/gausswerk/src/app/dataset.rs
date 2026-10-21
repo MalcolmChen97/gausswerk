@@ -209,26 +209,7 @@ impl GausswerkApp {
         for (i, params) in layers.iter_mut().enumerate() {
             params.visible = i == check.layer;
         }
-        let frame = FrameParams {
-            view: glam::Mat4::IDENTITY,
-            proj: glam::Mat4::IDENTITY,
-            viewport_px: [1.0; 2],
-            max_sh_degree: 0,
-            mip_filter: self.view_settings.mip_filter,
-            selection: None,
-            selection_preview: None,
-            tint_locked: false,
-            layers,
-            selection_transform: None,
-            selection_lattice: None,
-            pick: None,
-            depth_range: None,
-            paint_preview: None,
-            tint_selected: false,
-            mesh_occlusion: false,
-            exposure: 1.0,
-            relight: None,
-        };
+        let frame = depth_frame(layers, self.view_settings.mip_filter, false);
         let done = {
             let mut renderer = rs.renderer.write();
             let Some(ViewportResources {
@@ -583,4 +564,35 @@ fn depth_report(summary: &DepthSummary, least_covered: Option<&str>) -> String {
         );
     }
     text
+}
+
+/// How capture views' depth maps draw the splats: placed and shown as in
+/// the viewport (`layers`), without previews or tints (the camera is set
+/// per view).
+pub(super) fn depth_frame(
+    layers: Vec<gw_render::LayerParams>,
+    mip_filter: bool,
+    only_selected: bool,
+) -> FrameParams {
+    FrameParams {
+        view: glam::Mat4::IDENTITY,
+        proj: glam::Mat4::IDENTITY,
+        viewport_px: [1.0; 2],
+        max_sh_degree: 0,
+        mip_filter,
+        selection: None,
+        selection_preview: None,
+        tint_locked: false,
+        layers,
+        selection_transform: None,
+        selection_lattice: None,
+        pick: None,
+        depth_range: None,
+        paint_preview: None,
+        tint_selected: false,
+        only_selected,
+        mesh_occlusion: false,
+        exposure: 1.0,
+        relight: None,
+    }
 }

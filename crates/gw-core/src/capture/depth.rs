@@ -8,7 +8,7 @@
 //! expected depth. At edges that mixes foreground and background, so only
 //! [`ViewDepth::solid`] pixels count as surface.
 
-use glam::{DVec2, DVec3};
+use glam::{DVec2, DVec3, Mat4};
 
 use super::{Capture, Lens, Pose, View};
 
@@ -312,6 +312,123 @@ pub fn summarize(comparisons: &[DepthComparison]) -> DepthSummary {
 pub fn ray_to_z(lens: &Lens, pixel: DVec2, distance: f32) -> Option<f32> {
     let ray: DVec3 = lens.ray(pixel)?;
     Some(distance * ray.z as f32)
+}
+
+/// Depth maps for meshing have at most this many pixels in all, ~0.5 GB.
+const MAX_MAP_PIXELS: f64 = 128e6;
+/// Map pixels across a lattice cell at a view's typical depth: a few rays
+/// per sample, so the TSDF isn't sparse.
+const PIXELS_PER_CELL: f64 = 2.0;
+/// Longer sides of maps for meshing.
+const MAP_SIDES: std::ops::RangeInclusive<u32> = 32..=1024;
+
+/// A view's surface for meshing: the depth (camera z, layer units) of its
+/// [`ViewDepth::solid`] pixels, NaN elsewhere, row by row in `lens`'s pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewMap {
+    pub pose: Pose,
+    /// The map's lens: the view's, scaled to the map.
+    pub lens: Lens,
+    pub depth: Vec<f32>,
+}
+
+impl ViewMap {
+    /// The map of a view drawn as `render` says, from the render.
+    pub fn new(render: &ViewRender, pose: Pose, rendered: ViewDepth) -> Self {
+        let map = render.finish(rendered);
+        let depth = (0..map.height)
+            .flat_map(|y| (0..map.width).map(move |x| (x, y)))
+            .map(|(x, y)| map.solid(x, y).unwrap_or(f32::NAN))
+            .collect();
+        Self {
+            pose,
+            lens: render.lens.clone(),
+            depth,
+        }
+    }
+
+    /// Pixels with a surface.
+    pub fn solid_pixels(&self) -> usize {
+        self.depth.iter().filter(|d| d.is_finite()).count()
+    }
+}
+
+/// A capture's views with the splats' surface depth, for meshing; the
+/// capture (and so the maps) is in the layer's space, placed in the world
+/// by `world_from_layer`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewMaps {
+    pub world_from_layer: Mat4,
+    pub views: Vec<ViewMap>,
+}
+
+/// Sizes (longer side, pixels) of the capture's views' depth maps for
+/// meshing with cells `cell` wide (layer units): [`PIXELS_PER_CELL`] pixels a cell
+/// at the view's typical depth (the median of the sparse points it sees),
+/// within [`MAP_SIDES`] and no larger than the photo, and fewer than
+/// [`MAX_MAP_PIXELS`] in all.
+pub fn map_sizes(capture: &Capture, cell: f32) -> Vec<u32> {
+    let depths: Vec<Option<f64>> = capture
+        .views
+        .iter()
+        .map(|v| typical_depth(capture, v))
+        .collect();
+    let mut known: Vec<f64> = depths.iter().flatten().copied().collect();
+    known.sort_by(f64::total_cmp);
+    let fallback = known.get(known.len() / 2).copied();
+    let mut sizes: Vec<(f64, f64)> = capture
+        .views
+        .iter()
+        .zip(&depths)
+        .map(|(view, depth)| {
+            let lens = capture.lens(view);
+            let side = lens.width.max(lens.height) as f64;
+            let aspect = lens.width.min(lens.height) as f64 / side;
+            // A pixel at depth z with focal f' is z / f' wide: f' = z · k / cell.
+            let want = match depth.or(fallback) {
+                Some(z) => side * z * PIXELS_PER_CELL / (lens.focal.max_element() * cell as f64),
+                None => 256.0,
+            };
+            let max = (*MAP_SIDES.end()).min(side as u32) as f64;
+            (want.clamp(*MAP_SIDES.start() as f64, max), aspect)
+        })
+        .collect();
+    let pixels: f64 = sizes.iter().map(|(s, a)| s * s * a).sum();
+    if pixels > MAX_MAP_PIXELS {
+        let shrink = (MAX_MAP_PIXELS / pixels).sqrt();
+        for (s, _) in &mut sizes {
+            *s = (*s * shrink).max(*MAP_SIDES.start() as f64);
+        }
+    }
+    sizes.into_iter().map(|(s, _)| s.round() as u32).collect()
+}
+
+/// The median camera z of (up to 101 of) the reliable sparse points a view
+/// sees.
+fn typical_depth(capture: &Capture, view: &View) -> Option<f64> {
+    let points = &capture.points;
+    let reliable: Vec<u32> = view
+        .observed
+        .iter()
+        .copied()
+        .filter(|&i| points.is_reliable(i as usize))
+        .collect();
+    let stride = (reliable.len() / 101).max(1);
+    let mut z: Vec<f64> = reliable
+        .iter()
+        .step_by(stride)
+        .map(|&i| {
+            view.pose
+                .to_camera(points.positions[i as usize].as_dvec3())
+                .z
+        })
+        .filter(|z| *z > 0.0)
+        .collect();
+    if z.is_empty() {
+        return None;
+    }
+    let mid = z.len() / 2;
+    Some(*z.select_nth_unstable_by(mid, f64::total_cmp).1)
 }
 
 #[cfg(test)]

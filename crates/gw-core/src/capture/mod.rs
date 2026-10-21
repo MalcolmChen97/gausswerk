@@ -139,10 +139,12 @@ impl Capture {
 
     /// Whether the capture lines up with splats at these (layer-space)
     /// centers: the share of reliable sparse points with a splat center
-    /// nearby, within 1/200 of the points' robust radius. Trained splats
-    /// cover what COLMAP reconstructed, so a well-aligned capture scores
-    /// near 1; a different frame (a trainer that recentred or rescaled the
-    /// scene) scores near 0. `None` without points or splats.
+    /// nearby, within 1/200 of the points' robust radius, of the points in
+    /// the region the splats cover (so a layer cropped to part of the
+    /// capture still scores by its part). Trained splats cover what COLMAP
+    /// reconstructed, so a well-aligned capture scores near 1; a different
+    /// frame (a trainer that recentred or rescaled the scene) scores near 0.
+    /// `None` without points or splats.
     pub fn alignment(&self, splat_centers: &[[f32; 3]]) -> Option<Alignment> {
         let reliable: Vec<Vec3> = (0..self.points.len())
             .filter(|&i| self.points.is_reliable(i))
@@ -164,16 +166,35 @@ impl Capture {
             .filter(|p| p.is_finite())
             .map(key)
             .collect();
+        // Where the splats are at all, on a 4× coarser grid: a layer cropped
+        // to part of the capture (a garden without the neighbourhood) has no
+        // splats near the points elsewhere, which says nothing about how
+        // well it lines up.
+        let coarse = |c: glam::IVec3| c.div_euclid(glam::IVec3::splat(4));
+        let region: HashSet<glam::IVec3> = occupied.iter().map(|&c| coarse(c)).collect();
+        let near_any = |set: &HashSet<glam::IVec3>, c: glam::IVec3| {
+            (-1..=1).any(|z| {
+                (-1..=1).any(|y| (-1..=1).any(|x| set.contains(&(c + glam::ivec3(x, y, z)))))
+            })
+        };
         let step = (reliable.len() / 20_000).max(1);
         let (mut checked, mut near) = (0usize, 0usize);
         for &p in reliable.iter().step_by(step) {
-            checked += 1;
             let c = key(p);
-            let hit = (-1..=1).any(|z| {
-                (-1..=1).any(|y| (-1..=1).any(|x| occupied.contains(&(c + glam::ivec3(x, y, z)))))
-            });
-            near += hit as usize;
+            if !near_any(&region, coarse(c)) {
+                continue;
+            }
+            checked += 1;
+            near += near_any(&occupied, c) as usize;
         }
+        // Hardly any points where the splats are: they're elsewhere, not
+        // cropped, so all the points count.
+        let sampled = reliable.len().div_ceil(step);
+        let checked = if checked * 20 < sampled {
+            sampled
+        } else {
+            checked
+        };
         (checked > 0).then(|| Alignment {
             share: near as f32 / checked as f32,
             checked,
@@ -279,6 +300,13 @@ mod tests {
         };
         let splats: Vec<[f32; 3]> = positions.iter().map(|p| p.to_array()).collect();
         assert!(capture.alignment(&splats).unwrap().share > 0.99);
+        // Cropped to a third of the capture: the points elsewhere don't count.
+        let cropped: Vec<[f32; 3]> = splats.iter().copied().filter(|p| p[0] < 3.3).collect();
+        // (The points just past its edge still count.)
+        assert!(capture.alignment(&cropped).unwrap().share > 0.85);
+        // A different scale, overlapping the points: few lie on splats.
+        let scaled: Vec<[f32; 3]> = positions.iter().map(|p| (*p * 0.7).to_array()).collect();
+        assert!(capture.alignment(&scaled).unwrap().share < 0.2);
         let shifted: Vec<[f32; 3]> = positions
             .iter()
             .map(|p| (*p * 0.5 + Vec3::new(30.0, 0.0, 0.0)).to_array())

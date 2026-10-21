@@ -348,15 +348,17 @@ pub(super) fn density(
 
 /// Where empty space is on a whole lattice: flood-filled from `seed` (or
 /// from the padding with `None`) through samples less opaque than `level`,
-/// not passing gaps narrower than about `2 × close_gaps` samples. Returns
-/// the samples deep in empty space (whose neighbours are all reached too),
-/// and whether `seed` was outside the lattice, so the padding was used.
+/// not passing gaps narrower than about `2 × close_gaps` samples, and from
+/// the samples `seen` empty (by a capture's views) too. Returns the samples
+/// deep in empty space (whose neighbours are all reached too), and whether
+/// `seed` was outside the lattice, so the padding was used.
 pub(super) fn empty_space(
     field: &[f32],
     grid: &Grid,
     level: f32,
     close_gaps: usize,
     seed: Option<Vec3>,
+    seen: Option<&[bool]>,
 ) -> (Vec<bool>, bool) {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
     let mut blocked = dilate(&solid, grid.n, close_gaps);
@@ -372,6 +374,13 @@ pub(super) fn empty_space(
             for_each_pad(grid, |i| stack.push(i as u32));
         }
         None => for_each_pad(grid, |i| stack.push(i as u32)),
+    }
+    if let Some(seen) = seen {
+        stack.extend(
+            (0..seen.len())
+                .filter(|&i| seen[i] && !blocked[i])
+                .map(|i| i as u32),
+        );
     }
     let reached = flood(&blocked, grid.n, stack);
     // Deep: not next to anything unreached.

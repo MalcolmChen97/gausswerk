@@ -31,7 +31,8 @@ struct Uniforms {
     // y: 1 = tint locked splats.
     // z: paint preview mode: 0 = none, else 1 + PaintMode (Paint, Tint),
     //    applied to the splats in `hits`.
-    // w: bit 0 = don't highlight selected splats; bit 1 = paint only selected ones.
+    // w: bit 0 = don't highlight selected splats; bit 1 = paint only selected ones;
+    //    bit 2 = draw only selected ones.
     selection: vec4<u32>,
     // Depth range to show: x = near, y = far, z = 1 if on.
     range: vec4<f32>,
@@ -424,7 +425,8 @@ fn shade(idx: u32) -> Shaded {
     let word = state[idx];
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), MAX_LAYERS - 1u)];
-    if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
+    let unselected = (u.selection.w & 4u) != 0u && (flags & SELECTED) == 0u;
+    if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 || unselected {
         return s;
     }
     if u.sky.y > 0.0 {

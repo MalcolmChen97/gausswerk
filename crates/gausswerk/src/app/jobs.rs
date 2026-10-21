@@ -5,9 +5,14 @@
 
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
+use gw_core::capture::Pose;
+use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
-use gw_plugin_api::{BakeRequest, Job, JobError, JobHandle, JobOutcome, JobOutput};
-use gw_render::{BakeJob, BakeSettings, Lighting, MeshDraw};
+use gw_plugin_api::{
+    BakeRequest, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob, ViewWork,
+};
+use gw_render::view_depth::ViewDepthRender;
+use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
 
 use super::edit::layer_params;
 use crate::viewport::ViewportResources;
@@ -74,6 +79,7 @@ impl<T: Send + 'static> Background<T> {
 enum Task {
     Work(Background<Result<JobOutput, JobError>>),
     Bake(Box<BakeTask>),
+    Views(Box<ViewTask>),
 }
 
 struct Running {
@@ -146,6 +152,31 @@ impl Jobs {
         }
     }
 
+    /// Starts `job`: its views rendered as `frame` draws the splats (a few
+    /// a frame), then its work in the background.
+    pub fn start_views(
+        &mut self,
+        render_state: Option<&egui_wgpu::RenderState>,
+        doc: &Document,
+        job: ViewJob,
+        frame: FrameParams,
+    ) {
+        if self.refuse(&job.handle) {
+            return;
+        }
+        let (name, handle) = (job.name.clone(), job.handle.clone());
+        match ViewTask::new(render_state, doc, job, frame) {
+            Ok(task) => {
+                self.running = Some(Running {
+                    name,
+                    handle,
+                    task: Task::Views(Box::new(task)),
+                })
+            }
+            Err(e) => handle.finish(JobOutcome::Failed(e)),
+        }
+    }
+
     /// Fails `handle` if a job is running already.
     fn refuse(&self, handle: &JobHandle) -> bool {
         let Some((name, _)) = self.running() else {
@@ -180,6 +211,7 @@ impl Jobs {
                     .poll()
                     .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
                 Task::Bake(bake) => bake.poll(render_state, &running.handle),
+                Task::Views(views) => views.poll(ctx, render_state, &running.handle),
             };
             let Some(result) = result else {
                 // Show the progress moving; the GPU needs polling anyway.
@@ -375,6 +407,147 @@ impl BakeTask {
         JobOutput {
             command: Some(Box::new(command)),
             message,
+        }
+    }
+}
+
+/// Rendering readbacks in flight for a view job.
+const VIEW_IN_FLIGHT: usize = 8;
+/// The share of a view job's progress that rendering counts for.
+const RENDERING: f32 = 0.25;
+
+/// Where a view job is.
+enum ViewPhase {
+    /// Rendering the views' depth, a few a frame.
+    Rendering(Box<ViewRendering>),
+    /// The job's work, with the maps.
+    Working(Background<Result<JobOutput, JobError>>),
+    /// Between the two (for `std::mem::replace`).
+    Done,
+}
+
+struct ViewRendering {
+    render: ViewDepthRender,
+    renders: Vec<ViewRender>,
+    poses: Vec<Pose>,
+    maps: Vec<Option<ViewMap>>,
+    world_from_layer: glam::Mat4,
+    frame: FrameParams,
+    work: ViewWork,
+}
+
+/// A [`ViewJob`]: its views rendered, then its work run with the maps.
+struct ViewTask {
+    phase: ViewPhase,
+}
+
+impl ViewTask {
+    fn new(
+        rs: Option<&egui_wgpu::RenderState>,
+        doc: &Document,
+        job: ViewJob,
+        frame: FrameParams,
+    ) -> Result<Self, String> {
+        let ViewJob { request, work, .. } = job;
+        let Some(layer) = doc.layers.get(request.layer).filter(|l| !l.removed) else {
+            return Err("That layer is gone.".into());
+        };
+        let Some(capture) = layer.capture.clone() else {
+            return Err("The layer has no capture attached.".into());
+        };
+        let Some(rs) = rs else {
+            return Err("Rendering the views needs the GPU renderer.".into());
+        };
+        let renderer = rs.renderer.read();
+        let Some(res) = renderer.callback_resources.get::<ViewportResources>() else {
+            return Err("The viewport isn't set up yet.".into());
+        };
+        // The capture is in the layer's units.
+        let scale = layer.transform.scale.abs().element_sum() / 3.0;
+        let sizes = depth::map_sizes(&capture, request.cell / scale.max(1e-9));
+        let renders: Vec<ViewRender> = capture
+            .views
+            .iter()
+            .zip(sizes)
+            .map(|(view, size)| depth::view_render(&capture, view, size))
+            .collect();
+        let world_from_layer = layer.transform.matrix();
+        let render = ViewDepthRender::new(
+            &rs.device,
+            &res.renderer,
+            renders.iter().map(|r| r.camera.clone()).collect(),
+            world_from_layer,
+            VIEW_IN_FLIGHT,
+        );
+        Ok(Self {
+            phase: ViewPhase::Rendering(Box::new(ViewRendering {
+                render,
+                poses: capture.views.iter().map(|v| v.pose).collect(),
+                maps: (0..renders.len()).map(|_| None).collect(),
+                renders,
+                world_from_layer,
+                frame,
+                work,
+            })),
+        })
+    }
+
+    fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        render_state: Option<&egui_wgpu::RenderState>,
+        handle: &JobHandle,
+    ) -> Option<Result<JobOutput, JobError>> {
+        match &mut self.phase {
+            ViewPhase::Rendering(r) => {
+                let Some(rs) = render_state else {
+                    return Some(Err("Rendering the views needs the GPU renderer.".into()));
+                };
+                let done = {
+                    let mut renderer = rs.renderer.write();
+                    let Some(ViewportResources {
+                        renderer, splats, ..
+                    }) = renderer.callback_resources.get_mut::<ViewportResources>()
+                    else {
+                        return Some(Err("The viewport isn't set up yet.".into()));
+                    };
+                    let Some(splats) = splats else {
+                        return Some(Err("There are no splats to render.".into()));
+                    };
+                    r.render
+                        .step(&rs.device, &rs.queue, renderer, splats, &r.frame)
+                };
+                // Each map is cut down to its surface as it arrives, so the
+                // full renders aren't all held at once.
+                for (i, rendered) in r.render.take_finished() {
+                    r.maps[i] = Some(ViewMap::new(&r.renders[i], r.poses[i], rendered));
+                }
+                let _ = handle
+                    .progress()
+                    .span(0.0, RENDERING)
+                    .set(r.render.progress());
+                if !done {
+                    return None;
+                }
+                let ViewPhase::Rendering(r) = std::mem::replace(&mut self.phase, ViewPhase::Done)
+                else {
+                    unreachable!("matched above");
+                };
+                let maps = ViewMaps {
+                    world_from_layer: r.world_from_layer,
+                    views: r.maps.into_iter().flatten().collect(),
+                };
+                let progress = handle.progress().clone();
+                let work = r.work;
+                self.phase = ViewPhase::Working(Background::spawn(ctx, move || {
+                    work(maps, progress.span(RENDERING, 1.0))
+                }));
+                None
+            }
+            ViewPhase::Working(work) => work
+                .poll()
+                .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
+            ViewPhase::Done => Some(Err(JobError::Cancelled)),
         }
     }
 }

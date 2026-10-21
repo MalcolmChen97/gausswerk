@@ -282,6 +282,17 @@ impl ViewDepthRender {
         map
     }
 
+    /// The maps read back since the last call, with their camera's index,
+    /// in the cameras' pixels (so they needn't all be held at once). Maps
+    /// taken here are gone for [`ViewDepthRender::into_maps`].
+    pub fn take_finished(&mut self) -> Vec<(usize, ViewDepth)> {
+        self.maps
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, m)| m.take().map(|m| (i, m)))
+            .collect()
+    }
+
     /// The finished maps, one per camera in order, in the cameras' pixels.
     /// Panics if [`ViewDepthRender::step`] hasn't returned `true` yet.
     pub fn into_maps(self) -> Vec<ViewDepth> {
@@ -341,6 +352,7 @@ mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: false,
+            only_selected: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -628,5 +640,374 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let stem = name.replace(['/', '\\'], "_");
         image.save(dir.join(format!("depth_{stem}.png"))).unwrap();
+    }
+
+    /// Meshes a real scene with and without its capture's views and compares
+    /// both with a reference mesh (e.g. photogrammetry from the same photos):
+    /// `GAUSSWERK_TEST_PROJECT=<.gwproj> [GAUSSWERK_TEST_LAYER=house]` (or
+    /// `GAUSSWERK_TEST_SPLATS=<file>`) `GAUSSWERK_TEST_CAPTURE=<dataset>
+    /// [GAUSSWERK_TEST_REFERENCE=<mesh>] [GAUSSWERK_TEST_CELLS=512]
+    /// [GAUSSWERK_TEST_OUT=<dir>] cargo test --release -p gw-render --
+    /// --ignored --nocapture real_mesh_with_views`. Distances are from each
+    /// mesh's vertices to the nearest reference vertex, and back (reference
+    /// vertices within the mesh's bounds), cut off at 0.5 scene units.
+    #[test]
+    #[ignore = "needs GAUSSWERK_TEST_PROJECT or _SPLATS, and GAUSSWERK_TEST_CAPTURE"]
+    fn real_mesh_with_views() {
+        use gw_core::Document;
+        use gw_core::capture::depth::{ViewMap, ViewMaps};
+        use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh};
+        use gw_core::progress::Progress;
+
+        let var = |name: &str| std::env::var(name).ok();
+        let capture_path = var("GAUSSWERK_TEST_CAPTURE").expect("set GAUSSWERK_TEST_CAPTURE");
+        let cells: usize = var("GAUSSWERK_TEST_CELLS").map_or(512, |v| v.parse().unwrap());
+        let Some((device, queue)) = device() else {
+            panic!("no GPU adapter");
+        };
+        let start = std::time::Instant::now();
+        let (mut doc, layer) = if let Some(path) = var("GAUSSWERK_TEST_PROJECT") {
+            let data = std::fs::read(&path).unwrap();
+            let project = gw_io::project::read_project(&data).unwrap();
+            let mut doc = project.document;
+            let name = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
+            let layer = doc
+                .layers
+                .iter()
+                .position(|l| l.name == name && !l.removed)
+                .unwrap_or_else(|| panic!("no layer {name}"));
+            for (i, l) in doc.layers.iter_mut().enumerate() {
+                l.visible = i == layer;
+            }
+            (doc, layer)
+        } else {
+            let path = var("GAUSSWERK_TEST_SPLATS").expect("set _PROJECT or _SPLATS");
+            let data = std::fs::read(&path).unwrap();
+            let cloud = match gw_io::read_file(&path, &data, &|_| None).unwrap() {
+                gw_io::Content::Splats(s) => s.cloud,
+                _ => panic!("not a splat file"),
+            };
+            (Document::new(cloud, "splats"), 0)
+        };
+        let progress = Progress::default();
+        let capture =
+            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let centers = gw_core::capture::layer_centers(&doc, layer, 4_000_000);
+        eprintln!(
+            "layer {:?}: {} splats; capture {} views, alignment {:?}; read in {:.1?}",
+            doc.layers[layer].name,
+            doc.layer_of
+                .iter()
+                .filter(|&&l| l as usize == layer)
+                .count(),
+            capture.views.len(),
+            capture.alignment(&centers),
+            start.elapsed()
+        );
+        drop(centers);
+        doc.layers[layer].capture = Some(gw_core::capture::CaptureRef::new(capture));
+        let capture = doc.layers[layer].capture.clone().unwrap();
+
+        let settings = MeshSettings {
+            cells: Cells::Count(cells),
+            ..MeshSettings::default()
+        };
+        let mut source = MeshSource::gather(&doc).unwrap();
+        let cell = source.cell(&settings).unwrap();
+        let mesh = |source: &MeshSource| -> (SplatMesh, std::time::Duration) {
+            let start = std::time::Instant::now();
+            let m = source
+                .mesh(
+                    &settings,
+                    EmptySpace::Outside,
+                    Progress::default().span(0.0, 1.0),
+                )
+                .unwrap()
+                .unwrap();
+            (m, start.elapsed())
+        };
+        let (plain, plain_time) = mesh(&source);
+        eprintln!(
+            "opacity field: {} triangles in {plain_time:.1?} (cell {cell:.4})",
+            plain.indices.len() / 3
+        );
+
+        // The views, as the app renders them for meshing.
+        let start = std::time::Instant::now();
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &doc.splats).unwrap();
+        let n = doc.splats.len();
+        splats.write_state(&queue, &doc.state, &doc.layer_of, &[0..n]);
+        let mut frame = frame();
+        frame.layers = doc
+            .layers
+            .iter()
+            .map(|l| LayerParams {
+                model: l.transform.matrix(),
+                visible: l.is_shown(),
+                ..Default::default()
+            })
+            .collect();
+        let world_from_layer = doc.layers[layer].transform.matrix();
+        let scale = doc.layers[layer].transform.scale.abs().element_sum() / 3.0;
+        let sizes = depth::map_sizes(&capture, cell / scale);
+        let renders: Vec<ViewRender> = capture
+            .views
+            .iter()
+            .zip(&sizes)
+            .map(|(v, &s)| depth::view_render(&capture, v, s))
+            .collect();
+        let cameras = renders.iter().map(|r| r.camera.clone()).collect();
+        let mut job = ViewDepthRender::new(&device, &renderer, cameras, world_from_layer, 8);
+        let mut maps: Vec<Option<ViewMap>> = vec![None; renders.len()];
+        loop {
+            let done = job.step(&device, &queue, &renderer, &mut splats, &frame);
+            for (i, rendered) in job.take_finished() {
+                maps[i] = Some(ViewMap::new(&renders[i], capture.views[i].pose, rendered));
+            }
+            if done {
+                break;
+            }
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        drop(splats);
+        let maps = ViewMaps {
+            world_from_layer,
+            views: maps.into_iter().flatten().collect(),
+        };
+        let pixels: usize = maps.views.iter().map(|m| m.depth.len()).sum();
+        let solid: usize = maps.views.iter().map(|m| m.solid_pixels()).sum();
+        let mut sorted = sizes.clone();
+        sorted.sort_unstable();
+        eprintln!(
+            "rendered {} views ({} px median side, {pixels} px, {solid} surface) in {:.1?}",
+            maps.views.len(),
+            sorted[sorted.len() / 2],
+            start.elapsed()
+        );
+        source.views = Some(maps);
+        let (seen, seen_time) = mesh(&source);
+        eprintln!(
+            "with views: {} triangles in {seen_time:.1?}, {} floater cells carved",
+            seen.indices.len() / 3,
+            seen.floaters
+        );
+        drop(source);
+
+        if let Some(path) = var("GAUSSWERK_TEST_REFERENCE") {
+            let data = std::fs::read(&path).unwrap();
+            let scene = match gw_io::read_file(&path, &data, &|_| None).unwrap() {
+                gw_io::Content::Mesh(scene) => scene,
+                _ => panic!("not a mesh"),
+            };
+            drop(data);
+            let flat = gw_core::layer::flatten_meshes(&Document::with_layer(gw_core::Layer::mesh(
+                "reference",
+                scene,
+            )));
+            let mut reference: Vec<Vec3> = flat.positions.iter().map(|&p| Vec3::from(p)).collect();
+            drop(flat);
+            // Photogrammetry exports often have other axes (Z up vs the
+            // capture's Y down): turn the reference by whichever of the 24
+            // axis rotations fits the mesh best.
+            {
+                let points: Vec<Vec3> = seen.positions.iter().map(|&p| Vec3::from(p)).collect();
+                let index = PointIndex::new(&points, 0.5);
+                let stride = (reference.len() / 20_000).max(1);
+                let sample: Vec<Vec3> = reference.iter().step_by(stride).copied().collect();
+                let best = axis_rotations()
+                    .into_iter()
+                    .map(|r| {
+                        let turned: Vec<Vec3> = sample.iter().map(|&p| r * p).collect();
+                        let mut d = index.distances(&turned);
+                        d.sort_by(f32::total_cmp);
+                        (d[d.len() / 2], r)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .unwrap();
+                eprintln!("reference turned by {:?} (median {:.4})", best.1, best.0);
+                for p in &mut reference {
+                    *p = best.1 * *p;
+                }
+            }
+            let index = PointIndex::new(&reference, 0.5);
+            for (name, m) in [("opacity field", &plain), ("with views", &seen)] {
+                // Points on the triangles (simplified meshes have big flat
+                // ones), every ~2 cm.
+                let points = surface_points(m, 0.02);
+                let to_ref = index.distances(&points);
+                // Where the reference has nothing near (it covers less than
+                // the garden), the mesh isn't judged.
+                let near: Vec<f32> = to_ref.iter().copied().filter(|&d| d < 0.5).collect();
+                let back = PointIndex::new(&points, 0.5).distances(&reference);
+                eprintln!(
+                    "{name}: mesh → reference {} ({:.0} % of the mesh is near it)",
+                    stats(near),
+                    100.0 * to_ref.iter().filter(|&&d| d < 0.5).count() as f32
+                        / to_ref.len() as f32
+                );
+                eprintln!("{name}: reference → mesh {}", stats(back));
+            }
+        }
+        if let Some(dir) = var("GAUSSWERK_TEST_OUT") {
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, m) in [("opacity", plain), ("views", seen)] {
+                let mut primitive = gw_core::mesh::Primitive::new(
+                    m.positions,
+                    None,
+                    m.indices,
+                    gw_core::mesh::Material::default().into(),
+                );
+                primitive.colors = Some(m.colors);
+                let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new(
+                    name,
+                    vec![primitive],
+                ));
+                let flat = gw_core::layer::flatten_meshes(&Document::with_layer(
+                    gw_core::Layer::mesh(name, scene),
+                ));
+                let path = std::path::Path::new(&dir).join(format!("mesh_{name}_{cells}.ply"));
+                let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+                gw_io::mesh::write_mesh(gw_io::mesh::MeshFormat::Ply, &flat, &mut out).unwrap();
+                eprintln!("wrote {}", path.display());
+            }
+        }
+    }
+
+    /// Points spread over a mesh's triangles, about `spacing` apart.
+    fn surface_points(m: &gw_core::meshing::SplatMesh, spacing: f32) -> Vec<Vec3> {
+        let p = |i: u32| Vec3::from(m.positions[i as usize]);
+        let mut out = Vec::new();
+        let mut seed = 0x9e37_79b9_u32;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        for t in m.indices.as_chunks::<3>().0 {
+            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+            let area = 0.5 * (b - a).cross(c - a).length();
+            let n = (area / (spacing * spacing)).ceil().max(1.0) as usize;
+            for _ in 0..n {
+                let (mut u, mut v) = (random(), random());
+                if u + v > 1.0 {
+                    (u, v) = (1.0 - u, 1.0 - v);
+                }
+                out.push(a + (b - a) * u + (c - a) * v);
+            }
+        }
+        out
+    }
+    /// The 24 rotations that map axes onto (signed) axes.
+    fn axis_rotations() -> Vec<glam::Mat3> {
+        let mut out = Vec::new();
+        for perm in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            for signs in 0..8 {
+                let col = |k: usize| {
+                    let mut v = Vec3::ZERO;
+                    v[perm[k]] = if signs & (1 << k) == 0 { 1.0 } else { -1.0 };
+                    v
+                };
+                let m = glam::Mat3::from_cols(col(0), col(1), col(2));
+                if m.determinant() > 0.0 {
+                    out.push(m);
+                }
+            }
+        }
+        out
+    }
+
+    /// Mean, median, 95th percentile and share over 0.1 of distances.
+    fn stats(mut d: Vec<f32>) -> String {
+        if d.is_empty() {
+            return "(none)".into();
+        }
+        d.sort_by(f32::total_cmp);
+        let mean = d.iter().sum::<f32>() / d.len() as f32;
+        let far = d.iter().filter(|&&v| v > 0.1).count() as f32 / d.len() as f32;
+        format!(
+            "mean {mean:.4}, median {:.4}, 95 % {:.4}, over 0.1: {:.1} % ({} points)",
+            d[d.len() / 2],
+            d[d.len() * 95 / 100],
+            far * 100.0,
+            d.len()
+        )
+    }
+
+    /// Points sorted by grid cell, for nearest-point queries within `reach`.
+    struct PointIndex<'a> {
+        points: &'a [Vec3],
+        cell: f32,
+        /// (cell key, point index), sorted.
+        keys: Vec<(u64, u32)>,
+    }
+
+    impl<'a> PointIndex<'a> {
+        fn key(c: glam::IVec3) -> u64 {
+            let k = |v: i32| (v + (1 << 20)) as u64 & 0x1f_ffff;
+            k(c.x) | k(c.y) << 21 | k(c.z) << 42
+        }
+
+        fn new(points: &'a [Vec3], reach: f32) -> Self {
+            let mut keys: Vec<(u64, u32)> = points
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| (Self::key((p / reach).floor().as_ivec3()), i as u32))
+                .collect();
+            keys.sort_unstable();
+            Self {
+                points,
+                cell: reach,
+                keys,
+            }
+        }
+
+        /// Each query's distance to the nearest point, at most the reach.
+        fn distances(&self, queries: &[Vec3]) -> Vec<f32> {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let chunk = queries.len().div_ceil(threads).max(1);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = queries
+                    .chunks(chunk)
+                    .map(|part| {
+                        scope.spawn(move || {
+                            part.iter().map(|&q| self.nearest(q)).collect::<Vec<f32>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap())
+                    .collect()
+            })
+        }
+
+        fn nearest(&self, q: Vec3) -> f32 {
+            let c = (q / self.cell).floor().as_ivec3();
+            let mut best = self.cell;
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let key = Self::key(c + glam::ivec3(dx, dy, dz));
+                        let from = self.keys.partition_point(|&(k, _)| k < key);
+                        for &(k, i) in &self.keys[from..] {
+                            if k != key {
+                                break;
+                            }
+                            best = best.min(self.points[i as usize].distance(q));
+                        }
+                    }
+                }
+            }
+            best
+        }
     }
 }

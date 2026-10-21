@@ -671,6 +671,26 @@ fn real_mesh_renders() {
     app.set_document(name.clone(), Document::with_layer(layer));
     app.camera.yaw = 0.6;
     app.camera.pitch = 0.3;
+    // Meshes made from splats keep the capture's axes: view them with its up
+    // (`GAUSSWERK_TEST_UP`), from `_YAW`/`_PITCH` (radians), `_ZOOM` × closer.
+    let env = |name: &str| std::env::var(name).ok();
+    if let Some(up) = env("GAUSSWERK_TEST_UP") {
+        let labels = ["+y", "-y", "+z", "-z"];
+        let i = labels
+            .iter()
+            .position(|l| *l == up)
+            .expect("+y, -y, +z or -z");
+        app.camera.up = UpAxis::ALL[i];
+    }
+    if let Some(yaw) = env("GAUSSWERK_TEST_YAW") {
+        app.camera.yaw = yaw.parse().unwrap();
+    }
+    if let Some(pitch) = env("GAUSSWERK_TEST_PITCH") {
+        app.camera.pitch = pitch.parse().unwrap();
+    }
+    if let Some(zoom) = env("GAUSSWERK_TEST_ZOOM") {
+        app.camera.distance /= zoom.parse::<f32>().unwrap();
+    }
     app.lighting.show_environment = true;
     app.lighting.sun = true;
     // Optionally an environment map too, with the sun matched to it.
@@ -2946,7 +2966,11 @@ fn real_splats_to_mesh() {
     let t = std::time::Instant::now();
     let source = gw_core::meshing::MeshSource::gather(doc(&harness)).unwrap();
     let mesh = source
-        .mesh(&settings, empty, &Default::default())
+        .mesh(
+            &settings,
+            empty,
+            gw_core::progress::Progress::default().span(0.0, 1.0),
+        )
         .unwrap()
         .unwrap();
     eprintln!(
@@ -3816,4 +3840,60 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     harness.step();
     assert!(doc(&harness).layers[0].capture.is_none());
     assert!(amber_pixels(&mut harness) <= before + 10);
+}
+
+#[test]
+fn view_jobs_render_the_capture_then_run_with_the_maps() {
+    use gw_plugin_api::{ViewDepthRequest, ViewJob};
+    // Opaque splats: the grid with splats as wide as their spacing.
+    let mut cloud = grid_cloud();
+    for s in &mut cloud.scales {
+        *s = [0.02f32.ln(); 3];
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("gw_app_view_job_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_grid_capture(&dir);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().attach_capture(&ctx, dir.clone());
+    finish_job(&mut harness);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let record = Arc::clone(&seen);
+    let job = ViewJob {
+        name: "Views".into(),
+        handle: JobHandle::default(),
+        request: ViewDepthRequest {
+            layer: 0,
+            cell: 0.02,
+            only_selected: false,
+        },
+        work: Box::new(move |maps, progress| {
+            progress.set(1.0)?;
+            let solid: Vec<usize> = maps.views.iter().map(|v| v.solid_pixels()).collect();
+            *record.lock().unwrap() = Some(solid);
+            Ok(JobOutput {
+                command: None,
+                message: "rendered".into(),
+            })
+        }),
+    };
+    {
+        // Split borrows: the job reads the document while `jobs` changes.
+        let app = harness.state_mut();
+        let doc = app.document.as_ref().unwrap();
+        let frame = dataset::depth_frame(edit::layer_params(doc, None), false, false);
+        app.jobs
+            .start_views(app.render_state.as_ref(), doc, job, frame);
+    }
+    finish_job(&mut harness);
+    assert_eq!(harness.state().status, "rendered");
+    let solid = seen.lock().unwrap().take().expect("the work ran");
+    assert_eq!(solid.len(), 8);
+    // Every camera looks at the grid from 0.8 away; it fills much of the view.
+    assert!(solid.iter().all(|&n| n > 100), "{solid:?}");
 }

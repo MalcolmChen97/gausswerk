@@ -52,7 +52,7 @@ fn main() {
     let doc = Document::new(imported.cloud, "splats");
     let source = MeshSource::gather(&doc).expect("no splats");
     let mesh = source
-        .mesh(&settings, empty, &Progress::default())
+        .mesh(&settings, empty, Progress::default().span(0.0, 1.0))
         .expect("not cancelled")
         .expect("no surface found");
     let [nx, ny, nz] = mesh.grid;

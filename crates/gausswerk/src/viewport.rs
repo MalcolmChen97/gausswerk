@@ -427,6 +427,7 @@ pub fn viewport_shape(
         selection_preview: extras.selection_preview,
         paint_preview: extras.paint_preview,
         tint_selected: !extras.hide_selection,
+        only_selected: false,
         tint_locked: settings.tint_locked,
         layers: extras.layers,
         selection_transform: extras.selection_transform,

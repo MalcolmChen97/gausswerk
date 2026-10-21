@@ -63,6 +63,8 @@ pub struct FrameParams {
     pub paint_preview: Option<PaintPreview>,
     /// Draw selected splats highlighted.
     pub tint_selected: bool,
+    /// Draw only the selected splats (depth maps of what's meshed).
+    pub only_selected: bool,
     /// Hide splats behind meshes, using the depth given to
     /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
     pub mesh_occlusion: bool,
@@ -1009,7 +1011,8 @@ impl SplatRenderer {
                 // 0 = no paint preview, else 1 + the mode.
                 frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
                 (!frame.tint_selected) as u32
-                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1,
+                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1
+                    | (frame.only_selected as u32) << 2,
             ],
             range: frame
                 .depth_range
@@ -1561,6 +1564,7 @@ mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: true,
+            only_selected: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -1624,6 +1628,7 @@ mod tests {
                 depth_range: None,
                 paint_preview: None,
                 tint_selected: true,
+                only_selected: false,
                 mesh_occlusion: false,
                 exposure: 1.0,
                 relight: None,
@@ -2039,6 +2044,7 @@ mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: true,
+            only_selected: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight,
@@ -2425,6 +2431,7 @@ mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: true,
+            only_selected: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -2491,6 +2498,7 @@ mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: true,
+            only_selected: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,

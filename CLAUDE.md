@@ -311,7 +311,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   splats vs mesh; `gw-io` example `splat_to_mesh` (cells: a count or a size; env `SIMPLIFY`). Why the fit exists: one opaque splat
   makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
   surface opacity and resolution is the users' preferred fix.
-- Captures (stages 1–2 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
+- Captures (stages 1–3 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
   `gw_io::capture`, app side `app/dataset.rs`): a splat layer can hold the COLMAP dataset it was
   trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
   layer's local space. Scene tab → Capture (Attach… / Replace… / Detach, Show cameras) or File →
@@ -331,7 +331,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   views it lacks are fitted. `normals::detect`: sRGB vs linear by unit length, frame (camera
   or world × 24 axis rotations) by mean cosine to normals from the anchored depth (else by
   facing the camera). `Capture::alignment`: share of reliable sparse points with a splat
-  center within 1/200 of their robust radius (checked on attach and on opening a project;
+  center within 1/200 of their robust radius, among the points in the region the splats cover
+  (4× coarser grid; all points if < 5 % are there), so cropped layers aren't flagged (checked on
+  attach and on opening a project;
   < 60 % warns). Frustums of the active layer's capture are drawn over the viewport (≤ 2000,
   amber, 1/30 of the camera spread ahead; `ViewSettings::capture_cameras`). House dataset
   (1246 PINHOLE views, 2M points, LichtFeld MoGe-2 priors): read in 1.2 s; depth reads as
@@ -354,6 +356,28 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   GAUSSWERK_TEST_CAPTURE=<dataset> [GAUSSWERK_TEST_SHOTS=<dir>] cargo test --release -p
   gw-render -- --ignored --nocapture real_view_depth` prints per view and saves splat | prior |
   difference images. gw-render's test `device()` now asks for the adapter's full buffer limits.
+  Meshing with the views (stage 3; `gw_core::meshing::views`): Splats to Mesh → "Use the
+  capture's views" (shown when a shown splat layer has a capture: the active one, else the
+  first) sends `ToolAction::RunViewJob` (`EditorContext::run_view_job`, `ViewDepthRequest`:
+  layer, cell, only selected): the app (`app/jobs.rs`, `ViewTask`) renders every view at
+  `depth::map_sizes` (2 pixels per cell at the view's typical depth, ≤ 128M pixels), 8
+  readbacks in flight, cuts each map to its solid pixels as it arrives (`ViewMap`), then runs
+  the work with `ViewMaps` on a worker (progress: rendering the first 25 %; the work gets a
+  `Span`, as `MeshSource::mesh` now does). `FrameParams::only_selected` (`selection.w` bit 2)
+  draws only selected splats when meshing a selection. In `mesh`: free space on the coarse
+  lattice (4096 rays per view, Amanatides–Woo, to the truncation before the surface; crossed
+  ≥ 2 = flood seeds, opaque and crossed ≥ 3 with > 4 × the hits around = floaters, zeroed);
+  per tile a TSDF (truncation 3 cells, rays weighted by |cos| to the map's normal, grazing
+  < 0.2 dropped, ½-cell steps over z bands on threads, then 3 × 3 × 3 averaged) blended into
+  the opacity field by weight (full at 4) with its zero crossing at `level`. House layer vs
+  the user's RealityScan mesh: reference → mesh median 5.0 → 2.0 cm at 1024 cells
+  (12.0 → 3.6 cm at 512); meshing 31 → 44 s plus 7.6 s rendering.
+  `GAUSSWERK_TEST_PROJECT=<gwproj> [GAUSSWERK_TEST_LAYER=house] GAUSSWERK_TEST_CAPTURE=<dataset>
+  [GAUSSWERK_TEST_REFERENCE=<mesh>] [GAUSSWERK_TEST_CELLS=512] [GAUSSWERK_TEST_OUT=<dir>] cargo
+  test --release -p gw-render -- --ignored --nocapture real_mesh_with_views` meshes with and
+  without views and compares with a reference (turned by the best of the 24 axis rotations).
+  `real_mesh_renders` takes `GAUSSWERK_TEST_UP`/`_YAW`/`_PITCH`/`_ZOOM` (meshes from COLMAP
+  splats keep the capture's axes, often −Y up).
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -559,7 +583,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   built against the document it started from); opening a scene cancels it. The status bar
   shows progress and Cancel.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
-  (commands, selection steps, transform/lattice/layer previews, active layer, jobs). Tools with a
+  (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
   Splats and Splats to Mesh.
@@ -714,4 +738,4 @@ maps; environment captured from the splat scene; bounce light (depth-peeled sky 
 "outdoors with cover", or a BVH for interiors); sky map clusters for big scenes (a 30 m
 garden gets ~3 cm texels). Splats to mesh: using the capture (COLMAP cameras, LichtFeld
 MoGe-2 depth/normal priors, pinhole + OPENCV) for free-space carving, a TSDF field and normal
-refinement, design + stages in `docs/design/capture-priors.md` (stages 1–2, the capture data and view depth renders, done; next up: stage 3, views → field: free-space seeds and a TSDF from splat depth); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
+refinement, design + stages in `docs/design/capture-priors.md` (stages 1–3, the capture data, view depth renders and the views in the field, done; next up: stage 4, depth priors filling where the splats are thin, with a per-view refit to the splat depth); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
