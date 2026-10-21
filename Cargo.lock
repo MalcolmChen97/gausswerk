@@ -1818,6 +1818,7 @@ dependencies = [
  "gw-core",
  "gw-io",
  "half",
+ "image",
  "log",
  "pollster 0.4.0",
  "serde_json",

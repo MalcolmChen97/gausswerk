@@ -311,7 +311,19 @@ pub(crate) mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&options)).ok()?;
         let info = adapter.get_info();
         eprintln!("test adapter: {} ({:?})", info.name, info.backend);
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+        // What the app asks for too: optional features where the adapter
+        // has them, and its full buffer sizes (real scenes in ignored tests).
+        let available = adapter.limits();
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: adapter.features() & wgpu::Features::FLOAT32_BLENDABLE,
+            required_limits: wgpu::Limits {
+                max_buffer_size: available.max_buffer_size,
+                max_storage_buffer_binding_size: available.max_storage_buffer_binding_size,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        pollster::block_on(adapter.request_device(&descriptor)).ok()
     }
 
     pub(crate) fn read_u32s(

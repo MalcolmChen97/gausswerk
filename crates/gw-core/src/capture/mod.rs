@@ -9,6 +9,7 @@
 //! when needed (`gw_io::capture`).
 
 pub mod anchor;
+pub mod depth;
 pub mod lens;
 pub mod normals;
 

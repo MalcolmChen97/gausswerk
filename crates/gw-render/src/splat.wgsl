@@ -725,6 +725,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color.rgb * alpha, alpha);
 }
 
+// Capture views' depth maps (`view_depth.rs`): the splats' view depth
+// blended like a color (premultiplied, back to front), so r / g is the
+// expected depth and g the coverage. Alpha repeats g for the blend.
+@fragment
+fn fs_depth(in: VsOut) -> @location(0) vec4<f32> {
+    let r2 = dot(in.local, in.local);
+    if r2 > 4.0 {
+        discard;
+    }
+    let alpha = min(exp(-r2) * in.color.a, 0.99);
+    if alpha < 1.0 / 255.0 {
+        discard;
+    }
+    return vec4<f32>(in.depth * alpha, alpha, 0.0, alpha);
+}
+
 struct SurfaceOut {
     @location(0) depth: f32,
     @builtin(frag_depth) order: f32,

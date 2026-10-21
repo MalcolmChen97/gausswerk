@@ -100,6 +100,10 @@ pub struct GausswerkApp {
     /// environment captured from the splats has no splats.
     environment_base: Option<Arc<HdrImage>>,
     environment_capture: Option<capture::EnvironmentCapture>,
+    /// Comparing the splats' depth with a capture's priors (`dataset.rs`).
+    depth_check: Option<dataset::DepthCheck>,
+    /// What the last one found (written by its background job).
+    depth_report: Arc<std::sync::Mutex<Option<dataset::DepthReport>>>,
     /// The environment map's irradiance, for relighting splats.
     environment_irradiance: crate::lighting::IrradianceCache,
     relight_warnings: crate::lighting::RelightWarnings,
@@ -290,6 +294,8 @@ impl GausswerkApp {
             environment: None,
             environment_base: None,
             environment_capture: None,
+            depth_check: None,
+            depth_report: Default::default(),
             environment_irradiance: Default::default(),
             relight_warnings: Default::default(),
             shadow_region: Default::default(),
@@ -1696,6 +1702,7 @@ impl eframe::App for GausswerkApp {
         self.receive_histograms(&ctx);
         self.receive_focus();
         self.step_environment_capture(&ctx);
+        self.step_depth_check(&ctx);
         self.animate_focus(&ctx);
         // The unsaved-changes dialog takes the keyboard (Escape, Enter).
         if self.unsaved_prompt.is_none() {

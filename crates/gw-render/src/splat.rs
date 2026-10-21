@@ -130,6 +130,9 @@ pub struct SplatRenderer {
     target_format: wgpu::TextureFormat,
     /// The main draw's group 0 (`vs_projected`).
     draw_layout: wgpu::BindGroupLayout,
+    /// Kept for pipelines made on demand ([`SplatRenderer::depth_pipeline`]).
+    shader: wgpu::ShaderModule,
+    draw_pipeline_layout: wgpu::PipelineLayout,
     /// Shade the splats and list the drawn ones (`cs_project`,
     /// `cs_offsets`, `cs_compact`).
     project_pipeline: wgpu::ComputePipeline,
@@ -693,6 +696,8 @@ impl SplatRenderer {
             srgb_target: target_format.is_srgb(),
             target_format,
             draw_layout,
+            shader,
+            draw_pipeline_layout,
             project_pipeline,
             offsets_pipeline,
             compact_pipeline,
@@ -1226,6 +1231,62 @@ impl SplatRenderer {
         pass.set_bind_group(0, &splats.draw_bind_group, &[]);
         pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
         // A triangle per splat `prepare` listed as visible.
+        pass.draw_indirect(&splats.draw_args, 0);
+    }
+
+    /// A pipeline drawing the splats' view depth and coverage into `format`
+    /// targets (`fs_depth`: premultiplied, r = α-weighted depth, g =
+    /// coverage), for [`SplatRenderer::paint_with`]. `format` must be
+    /// blendable.
+    pub(crate) fn depth_pipeline(
+        &self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("splat depth pipeline"),
+            layout: Some(&self.draw_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vs_projected"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some("fs_depth"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// [`SplatRenderer::paint`] with another pipeline made for the main
+    /// draw's layout (such as [`SplatRenderer::depth_pipeline`]).
+    pub(crate) fn paint_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        splats: &GpuSplats,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        if splats.count == 0 {
+            return;
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+        pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.draw_indirect(&splats.draw_args, 0);
     }
 

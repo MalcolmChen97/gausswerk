@@ -4,12 +4,16 @@
 
 use eframe::egui;
 use glam::{DVec2, Vec3};
+use gw_core::capture::depth::{self, DepthSummary, ViewRender};
 use gw_core::capture::{Capture, CaptureRef, Lens, layer_centers};
 use gw_core::{Layer, SetLayer};
-use gw_io::capture::{CaptureError, read_capture};
+use gw_io::capture::{CaptureError, prior_depth, read_capture};
 use gw_plugin_api::{Job, JobError, JobHandle, JobOutput};
+use gw_render::FrameParams;
+use gw_render::view_depth::ViewDepthRender;
 
-use super::GausswerkApp;
+use super::{GausswerkApp, edit};
+use crate::viewport::ViewportResources;
 
 /// Splat centers sampled to check a capture's alignment.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -17,6 +21,36 @@ const ALIGNMENT_CENTERS: usize = 4_000_000;
 
 /// At most this many camera frustums are drawn (evenly picked).
 const MAX_FRUSTUMS: usize = 2000;
+
+/// Views a depth check renders (evenly picked, anchored ones first).
+const CHECK_VIEWS: usize = 48;
+/// The longer side of a depth check's maps, in pixels.
+const CHECK_SIZE: u32 = 256;
+/// Depth maps read back at once.
+const CHECK_IN_FLIGHT: usize = 4;
+
+/// A depth check in progress: the splats' depth seen from some of the
+/// capture's views, rendered a few per frame, then compared with the views'
+/// depth priors in a background job.
+pub(super) struct DepthCheck {
+    capture: CaptureRef,
+    layer: usize,
+    views: Vec<usize>,
+    renders: Vec<ViewRender>,
+    render: ViewDepthRender,
+}
+
+impl DepthCheck {
+    pub(super) fn progress(&self) -> f32 {
+        self.render.progress()
+    }
+}
+
+/// The last depth check's findings, shown while its capture is attached.
+pub(super) struct DepthReport {
+    capture: CaptureRef,
+    text: String,
+}
 
 impl GausswerkApp {
     /// The active layer, if it's a splat layer a capture can go with.
@@ -113,6 +147,149 @@ impl GausswerkApp {
         }));
     }
 
+    /// Starts rendering the active layer's splats from its capture's views,
+    /// to compare with the views' depth priors.
+    pub(super) fn start_depth_check(&mut self) {
+        let Some(layer) = self.capture_layer() else {
+            return;
+        };
+        let (Some(doc), Some(rs)) = (&self.document, &self.render_state) else {
+            return;
+        };
+        let Some(capture) = doc.layers[layer].capture.clone() else {
+            return;
+        };
+        let views = check_views(&capture);
+        let renders: Vec<ViewRender> = views
+            .iter()
+            .map(|&v| depth::view_render(&capture, &capture.views[v], CHECK_SIZE))
+            .collect();
+        let renderer = rs.renderer.read();
+        let Some(res) = renderer.callback_resources.get::<ViewportResources>() else {
+            return;
+        };
+        let render = ViewDepthRender::new(
+            &rs.device,
+            &res.renderer,
+            renders.iter().map(|r| r.camera.clone()).collect(),
+            doc.layers[layer].transform.matrix(),
+            CHECK_IN_FLIGHT,
+        );
+        self.depth_check = Some(DepthCheck {
+            capture,
+            layer,
+            views,
+            renders,
+            render,
+        });
+        self.status = "Rendering depth from the capture's views…".into();
+    }
+
+    /// Advances a depth check in progress; once every view is in, compares
+    /// them with the priors in a background job.
+    pub(super) fn step_depth_check(&mut self, ctx: &egui::Context) {
+        let Some(check) = &mut self.depth_check else {
+            return;
+        };
+        let (Some(doc), Some(rs)) = (&self.document, &self.render_state) else {
+            self.depth_check = None;
+            return;
+        };
+        // Only the capture's layer, shown or not: the views saw its splats.
+        let layer_shown = doc
+            .layers
+            .get(check.layer)
+            .is_some_and(|l| l.capture.as_ref() == Some(&check.capture));
+        if !layer_shown {
+            self.depth_check = None;
+            self.status = "Depth check stopped: the capture was detached.".into();
+            return;
+        }
+        let mut layers = edit::layer_params(doc, None);
+        for (i, params) in layers.iter_mut().enumerate() {
+            params.visible = i == check.layer;
+        }
+        let frame = FrameParams {
+            view: glam::Mat4::IDENTITY,
+            proj: glam::Mat4::IDENTITY,
+            viewport_px: [1.0; 2],
+            max_sh_degree: 0,
+            mip_filter: self.view_settings.mip_filter,
+            selection: None,
+            selection_preview: None,
+            tint_locked: false,
+            layers,
+            selection_transform: None,
+            selection_lattice: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: false,
+            mesh_occlusion: false,
+            exposure: 1.0,
+            relight: None,
+        };
+        let done = {
+            let mut renderer = rs.renderer.write();
+            let Some(ViewportResources {
+                renderer, splats, ..
+            }) = renderer.callback_resources.get_mut::<ViewportResources>()
+            else {
+                return;
+            };
+            let Some(splats) = splats else {
+                self.depth_check = None;
+                return;
+            };
+            check
+                .render
+                .step(&rs.device, &rs.queue, renderer, splats, &frame)
+        };
+        ctx.request_repaint();
+        if !done {
+            return;
+        }
+        let check = self.depth_check.take().expect("checked above");
+        let maps = check.render.into_maps();
+        let capture = check.capture;
+        let (views, renders) = (check.views, check.renders);
+        let report = std::sync::Arc::clone(&self.depth_report);
+        let work = move |progress: &gw_core::progress::Progress| {
+            let mut comparisons = Vec::with_capacity(maps.len());
+            for (k, map) in maps.into_iter().enumerate() {
+                progress.set(k as f32 / views.len() as f32)?;
+                let view = &capture.views[views[k]];
+                let map = renders[k].finish(map);
+                // A prior that can't be read counts as none.
+                let prior = prior_depth(&capture, view, &renders[k].lens)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| vec![f32::NAN; map.alpha.len()]);
+                comparisons.push(depth::compare(&map, &prior));
+            }
+            let summary = depth::summarize(&comparisons);
+            let least = summary
+                .least_covered
+                .map(|(k, _)| capture.views[views[k]].name.clone());
+            let text = depth_report(&summary, least.as_deref());
+            *report.lock().unwrap_or_else(|e| e.into_inner()) = Some(DepthReport {
+                capture: capture.clone(),
+                text: text.clone(),
+            });
+            Ok(JobOutput {
+                command: None,
+                message: text,
+            })
+        };
+        self.jobs.start(
+            ctx,
+            Job {
+                name: "Compare Depth".into(),
+                handle: JobHandle::default(),
+                work: Box::new(work),
+            },
+        );
+    }
     /// The Scene tab's section on the active layer's capture.
     pub(super) fn capture_ui(&mut self, ui: &mut egui::Ui) {
         let Some(index) = self.capture_layer() else {
@@ -174,8 +351,44 @@ impl GausswerkApp {
                 self.detach_capture();
             }
         });
-        if capture.is_some() {
-            ui.checkbox(&mut self.view_settings.capture_cameras, "Show cameras");
+        let Some(capture) = capture else {
+            return;
+        };
+        ui.checkbox(&mut self.view_settings.capture_cameras, "Show cameras");
+        match self.depth_check.as_ref().map(DepthCheck::progress) {
+            Some(progress) => {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::ProgressBar::new(progress)
+                            .desired_width(120.0)
+                            .text("Rendering views"),
+                    );
+                    if ui.button("Cancel").clicked() {
+                        self.depth_check = None;
+                    }
+                });
+            }
+            None => {
+                let check = ui
+                    .add_enabled(
+                        self.jobs.running().is_none(),
+                        egui::Button::new("Compare depth"),
+                    )
+                    .on_hover_text(
+                        "Render the splats' depth from some of the capture's views: how \
+                         much of each view they cover as surface, and how well that \
+                         agrees with the depth priors",
+                    );
+                if check.clicked() {
+                    self.start_depth_check();
+                }
+            }
+        }
+        let report = self.depth_report.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(report) = report.as_ref()
+            && report.capture == capture
+        {
+            ui.label(&report.text);
         }
     }
 
@@ -330,6 +543,43 @@ pub(super) fn summary(capture: &Capture) -> String {
         text += &format!(
             " {:.0} % of sparse points lie on the splats.",
             a.share * 100.0
+        );
+    }
+    text
+}
+
+/// The views a depth check renders: up to [`CHECK_VIEWS`], evenly picked
+/// from those with anchored depth priors (or from all, without any).
+fn check_views(capture: &Capture) -> Vec<usize> {
+    let anchored: Vec<usize> = (0..capture.views.len())
+        .filter(|&i| capture.views[i].anchor.is_some())
+        .collect();
+    let pool = if anchored.is_empty() {
+        (0..capture.views.len()).collect()
+    } else {
+        anchored
+    };
+    let n = pool.len().min(CHECK_VIEWS);
+    (0..n).map(|k| pool[k * pool.len() / n]).collect()
+}
+
+/// A depth check's findings in a sentence or two.
+fn depth_report(summary: &DepthSummary, least_covered: Option<&str>) -> String {
+    let mut text = format!(
+        "Depth from {} views: the splats show surface in {:.0} % of the pixels",
+        summary.views,
+        summary.coverage * 100.0
+    );
+    if let (Some(name), Some((_, share))) = (least_covered, summary.least_covered) {
+        text += &format!(" (least: {name}, {:.0} %)", share * 100.0);
+    }
+    text += ".";
+    if summary.compared_views > 0 {
+        text += &format!(
+            " Where the depth priors have depth too, {:.0} % of them agree within 5 % \
+             (median error {:.1} %).",
+            summary.within * 100.0,
+            summary.median * 100.0
         );
     }
     text

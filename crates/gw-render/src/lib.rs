@@ -18,6 +18,7 @@ pub mod relight;
 pub mod scene;
 mod selection;
 pub mod splat;
+pub mod view_depth;
 
 pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
 pub use placement::LayerParams;

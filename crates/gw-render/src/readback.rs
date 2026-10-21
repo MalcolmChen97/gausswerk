@@ -85,17 +85,34 @@ impl Readback {
     /// Records copying all of a 4-byte-per-texel `texture` (mip 0, layer 0),
     /// whose rows must be a multiple of 256 bytes, to the staging buffer.
     pub fn copy_texture(&mut self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+        self.copy_texture_corner(encoder, texture, [texture.width(), texture.height()], 4);
+    }
+
+    /// Records copying the top-left `width` × `height` texels of `texture`
+    /// (mip 0, layer 0; `bytes_per_texel` each, rows a multiple of 256
+    /// bytes) to the staging buffer, rows packed.
+    pub fn copy_texture_corner(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        [width, height]: [u32; 2],
+        bytes_per_texel: u32,
+    ) {
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.staging,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(texture.width() * 4),
+                    bytes_per_row: Some(width * bytes_per_texel),
                     rows_per_image: None,
                 },
             },
-            texture.size(),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         self.state = State::Copied;
     }

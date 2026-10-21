@@ -311,7 +311,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   splats vs mesh; `gw-io` example `splat_to_mesh` (cells: a count or a size; env `SIMPLIFY`). Why the fit exists: one opaque splat
   makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
   surface opacity and resolution is the users' preferred fix.
-- Captures (stage 1 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
+- Captures (stages 1–2 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
   `gw_io::capture`, app side `app/dataset.rs`): a splat layer can hold the COLMAP dataset it was
   trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
   layer's local space. Scene tab → Capture (Attach… / Replace… / Detach, Show cameras) or File →
@@ -338,6 +338,22 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   depth/z at 1.7 % median error, the file's anchors accepted, normals OpenCV camera space
   (mean cosine 0.89 to the depth's). `GAUSSWERK_TEST_CAPTURE=<dataset> cargo test --release
   -p gw-io -- --ignored --nocapture real_capture` prints what a dataset holds.
+  View depth (stage 2; `gw_core::capture::depth`, `gw_render::view_depth`): each view is drawn
+  as a pinhole `RenderCamera` (the lens scaled to the map size; distorted lenses get a pinhole
+  holding every ray, ≤ 2× per side, then `ViewDepth::resample` through `Lens::ray`) with the
+  normal sort and `fs_depth` (premultiplied (α·z, α): expected camera z in layer units, the
+  layer's transform undone in the view matrix), several views a step, each submitted at once,
+  read back async. `Rg32Float` if the device has `FLOAT32_BLENDABLE` (the app and the test
+  device ask for it), else `Rgba16Float`. `ViewDepth::solid` = surface pixels (α ≥ 0.9, no
+  neighbour step > 5 %). Capture → Compare depth (`app/dataset.rs`, `DepthCheck` stepped per
+  frame like the environment capture, then a job: `gw_io::capture::prior_depth` (prior as
+  camera z at the map's pixels) + `depth::compare`/`summarize`): 48 anchored views at 256 px,
+  report shown under the capture. House (LichtFeld's `Model_80146.ply`, 10M): 5.2 ms per
+  view, 90 % surface, priors within 5 % for 71 % of pixels, median 2.4 % (errors systematic per
+  view: the affine anchor misses MoGe's depth distortion). `GAUSSWERK_TEST_SPLATS=<ply>
+  GAUSSWERK_TEST_CAPTURE=<dataset> [GAUSSWERK_TEST_SHOTS=<dir>] cargo test --release -p
+  gw-render -- --ignored --nocapture real_view_depth` prints per view and saves splat | prior |
+  difference images. gw-render's test `device()` now asks for the adapter's full buffer limits.
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
   correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
@@ -698,4 +714,4 @@ maps; environment captured from the splat scene; bounce light (depth-peeled sky 
 "outdoors with cover", or a BVH for interiors); sky map clusters for big scenes (a 30 m
 garden gets ~3 cm texels). Splats to mesh: using the capture (COLMAP cameras, LichtFeld
 MoGe-2 depth/normal priors, pinhole + OPENCV) for free-space carving, a TSDF field and normal
-refinement, design + stages in `docs/design/capture-priors.md` (stage 1, the capture data, done; next up: stage 2, view depth renders); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
+refinement, design + stages in `docs/design/capture-priors.md` (stages 1–2, the capture data and view depth renders, done; next up: stage 3, views → field: free-space seeds and a TSDF from splat depth); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.

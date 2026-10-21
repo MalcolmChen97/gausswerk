@@ -1,0 +1,479 @@
+//! Depth maps of the splats as a capture's views see them (stage 2 of
+//! `docs/design/capture-priors.md`): the pinhole camera each view is drawn
+//! with, resampling a distorted lens's pixels from that pinhole render, and
+//! comparing a map with the view's depth prior.
+//!
+//! The renderer composites each splat's center depth like a color, so a pixel
+//! holds `Σ αᵢ Tᵢ zᵢ` and the coverage `1 − ∏(1 − αᵢ)`; their ratio is the
+//! expected depth. At edges that mixes foreground and background, so only
+//! [`ViewDepth::solid`] pixels count as surface.
+
+use glam::{DVec2, DVec3};
+
+use super::{Capture, Lens, Pose, View};
+
+/// Pixels at least this covered can be surface ([`ViewDepth::solid`]).
+pub const SOLID_ALPHA: f32 = 0.9;
+
+/// A solid pixel's depth may differ from its neighbours' by at most this
+/// (relative): bigger steps are edges, where the expected depth is a blend
+/// of the two sides. At the map sizes used (a few hundred pixels across, a
+/// pixel ~0.25°), a surface tilted 80° away steps ~2.5 % per pixel.
+pub const EDGE_STEP: f32 = 0.05;
+
+/// The pinhole camera a view is drawn with: pixels as COLMAP has them
+/// (the image spans `0..width`, pixel centers at +0.5), OpenCV axes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderCamera {
+    pub width: u32,
+    pub height: u32,
+    pub focal: DVec2,
+    pub center: DVec2,
+    /// Capture (layer) space to camera space.
+    pub pose: Pose,
+}
+
+/// How to make a view's depth map: draw `camera`, then (for a distorted lens)
+/// resample it into `lens`'s pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewRender {
+    pub camera: RenderCamera,
+    /// The map's lens: the view's, scaled to the map size.
+    pub lens: Lens,
+}
+
+impl ViewRender {
+    /// Whether the render is the map itself (a pinhole lens).
+    pub fn is_direct(&self) -> bool {
+        self.lens.is_pinhole()
+    }
+
+    /// The depth map in [`ViewRender::lens`]'s pixels from the render of
+    /// [`ViewRender::camera`].
+    pub fn finish(&self, rendered: ViewDepth) -> ViewDepth {
+        if self.is_direct() {
+            rendered
+        } else {
+            rendered.resample(&self.camera, &self.lens)
+        }
+    }
+}
+
+/// Where and how big to draw `view`: its lens scaled so the longer side has
+/// `max_size` pixels. A distorted lens gets a pinhole as sharp at the center
+/// that holds every pixel's ray, at most twice the map's size per side (wider
+/// lenses get a shorter focal length instead).
+pub fn view_render(capture: &Capture, view: &View, max_size: u32) -> ViewRender {
+    let full = capture.lens(view);
+    let scale = max_size as f64 / full.width.max(full.height) as f64;
+    let width = ((full.width as f64 * scale).round() as u32).max(1);
+    let height = ((full.height as f64 * scale).round() as u32).max(1);
+    let lens = full.scaled(width, height);
+    let camera = if lens.is_pinhole() {
+        RenderCamera {
+            width,
+            height,
+            focal: lens.focal,
+            center: lens.center,
+            pose: view.pose,
+        }
+    } else {
+        pinhole_around(&lens, view.pose)
+    };
+    ViewRender { camera, lens }
+}
+
+/// A pinhole camera holding every ray of `lens` (see [`view_render`]).
+fn pinhole_around(lens: &Lens, pose: Pose) -> RenderCamera {
+    // Rays through the image's border, in normalized (z = 1) coordinates.
+    // Distortion is monotonic out to the fold radius, so the border bounds
+    // the inside.
+    let (w, h) = (lens.width as f64, lens.height as f64);
+    let border = (0..=lens.width)
+        .flat_map(|x| [DVec2::new(x as f64, 0.0), DVec2::new(x as f64, h)])
+        .chain(
+            (0..=lens.height).flat_map(|y| [DVec2::new(0.0, y as f64), DVec2::new(w, y as f64)]),
+        );
+    let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+    for pixel in border {
+        if let Some(ray) = lens.ray(pixel) {
+            let n = ray.truncate() / ray.z;
+            lo = lo.min(n);
+            hi = hi.max(n);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        // No ray through the border at all: draw the lens as if undistorted.
+        lo = -lens.center / lens.focal;
+        hi = (DVec2::new(w, h) - lens.center) / lens.focal;
+    }
+    let extent = (hi - lo) * lens.focal;
+    let shrink = (2.0 * w / extent.x).min(2.0 * h / extent.y).min(1.0);
+    let focal = lens.focal * shrink;
+    let size = ((hi - lo) * focal).ceil();
+    RenderCamera {
+        width: (size.x as u32).max(1),
+        height: (size.y as u32).max(1),
+        focal,
+        center: -lo * focal,
+        pose,
+    }
+}
+
+/// A depth map: per pixel the splats' coverage and their α-weighted camera z,
+/// premultiplied as rendered (so it resamples like a color does). Row by row,
+/// top first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewDepth {
+    pub width: u32,
+    pub height: u32,
+    /// `Σ αᵢ Tᵢ zᵢ` per pixel.
+    pub weighted: Vec<f32>,
+    /// Coverage, `1 − ∏(1 − αᵢ)`.
+    pub alpha: Vec<f32>,
+}
+
+impl ViewDepth {
+    /// The expected depth of a pixel with any coverage.
+    pub fn depth(&self, i: usize) -> Option<f32> {
+        let a = self.alpha[i];
+        (a > 1e-3).then(|| self.weighted[i] / a)
+    }
+
+    /// The depth of pixel `(x, y)` if it's surface: covered at least
+    /// [`SOLID_ALPHA`], as are its four neighbours, none of which is more
+    /// than [`EDGE_STEP`] nearer or further.
+    pub fn solid(&self, x: u32, y: u32) -> Option<f32> {
+        let (w, h) = (self.width, self.height);
+        let at = |x: u32, y: u32| {
+            let i = (y * w + x) as usize;
+            (self.alpha[i] >= SOLID_ALPHA).then(|| self.weighted[i] / self.alpha[i])
+        };
+        let d = at(x, y)?;
+        let neighbours = [
+            (x > 0).then(|| (x - 1, y)),
+            (x + 1 < w).then(|| (x + 1, y)),
+            (y > 0).then(|| (x, y - 1)),
+            (y + 1 < h).then(|| (x, y + 1)),
+        ];
+        for (nx, ny) in neighbours.into_iter().flatten() {
+            let n = at(nx, ny)?;
+            if (n - d).abs() > EDGE_STEP * d {
+                return None;
+            }
+        }
+        Some(d)
+    }
+
+    /// Bilinear lookup of the premultiplied values at a pixel position
+    /// (texel centers at +0.5); nothing outside the map.
+    fn sample(&self, p: DVec2) -> (f32, f32) {
+        let (w, h) = (self.width as f64, self.height as f64);
+        if !(p.x >= 0.0 && p.y >= 0.0 && p.x <= w && p.y <= h) {
+            return (0.0, 0.0);
+        }
+        let q = (p - 0.5).clamp(DVec2::ZERO, DVec2::new(w - 1.0, h - 1.0));
+        let (x0, y0) = (q.x.floor() as u32, q.y.floor() as u32);
+        let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
+        let (fx, fy) = ((q.x - x0 as f64) as f32, (q.y - y0 as f64) as f32);
+        let mut out = (0.0, 0.0);
+        for (x, y, k) in [
+            (x0, y0, (1.0 - fx) * (1.0 - fy)),
+            (x1, y0, fx * (1.0 - fy)),
+            (x0, y1, (1.0 - fx) * fy),
+            (x1, y1, fx * fy),
+        ] {
+            let i = (y * self.width + x) as usize;
+            out.0 += self.weighted[i] * k;
+            out.1 += self.alpha[i] * k;
+        }
+        out
+    }
+
+    /// This render of `camera` seen through `lens` (same pose): each of the
+    /// lens's pixels looks the render up where its ray lands.
+    pub fn resample(&self, camera: &RenderCamera, lens: &Lens) -> ViewDepth {
+        let n = (lens.width * lens.height) as usize;
+        let mut out = ViewDepth {
+            width: lens.width,
+            height: lens.height,
+            weighted: vec![0.0; n],
+            alpha: vec![0.0; n],
+        };
+        for y in 0..lens.height {
+            for x in 0..lens.width {
+                let pixel = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                let Some(ray) = lens.ray(pixel) else {
+                    continue;
+                };
+                let at = ray.truncate() / ray.z * camera.focal + camera.center;
+                let (weighted, alpha) = self.sample(at);
+                let i = (y * lens.width + x) as usize;
+                out.weighted[i] = weighted;
+                out.alpha[i] = alpha;
+            }
+        }
+        out
+    }
+}
+
+/// How a view's depth map and its depth prior compare.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DepthComparison {
+    pub pixels: u32,
+    /// Pixels that are surface ([`ViewDepth::solid`]).
+    pub solid: u32,
+    /// Solid pixels with a prior depth too.
+    pub compared: u32,
+    /// Of those, how many agree within 5 %.
+    pub within: u32,
+    /// The median of `|prior − splats| / splats` over the compared pixels.
+    pub median: f32,
+}
+
+/// Compares a depth map with prior depths (camera z, per map pixel, NaN for
+/// none).
+pub fn compare(map: &ViewDepth, prior: &[f32]) -> DepthComparison {
+    let mut errors = Vec::new();
+    let mut solid = 0;
+    for y in 0..map.height {
+        for x in 0..map.width {
+            let Some(d) = map.solid(x, y) else {
+                continue;
+            };
+            solid += 1;
+            let p = prior[(y * map.width + x) as usize];
+            if p.is_finite() && d > 0.0 {
+                errors.push((p - d).abs() / d);
+            }
+        }
+    }
+    let within = errors.iter().filter(|&&e| e <= 0.05).count() as u32;
+    let median = if errors.is_empty() {
+        0.0
+    } else {
+        let mid = errors.len() / 2;
+        *errors.select_nth_unstable_by(mid, f32::total_cmp).1
+    };
+    DepthComparison {
+        pixels: map.width * map.height,
+        solid,
+        compared: errors.len() as u32,
+        within,
+        median,
+    }
+}
+
+/// Several views' [`DepthComparison`]s together.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DepthSummary {
+    pub views: usize,
+    /// Share of all pixels that are surface.
+    pub coverage: f32,
+    /// The least covered view (index into the comparisons) and its coverage.
+    pub least_covered: Option<(usize, f32)>,
+    /// Views with prior depth to compare.
+    pub compared_views: usize,
+    /// Share of the compared pixels within 5 %.
+    pub within: f32,
+    /// The median of the compared views' median errors.
+    pub median: f32,
+}
+
+pub fn summarize(comparisons: &[DepthComparison]) -> DepthSummary {
+    let pixels: u64 = comparisons.iter().map(|c| u64::from(c.pixels)).sum();
+    let solid: u64 = comparisons.iter().map(|c| u64::from(c.solid)).sum();
+    let compared: u64 = comparisons.iter().map(|c| u64::from(c.compared)).sum();
+    let within: u64 = comparisons.iter().map(|c| u64::from(c.within)).sum();
+    let share = |c: &DepthComparison| c.solid as f32 / c.pixels.max(1) as f32;
+    let least_covered = comparisons
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| share(a).total_cmp(&share(b)))
+        .map(|(i, c)| (i, share(c)));
+    let mut medians: Vec<f32> = comparisons
+        .iter()
+        .filter(|c| c.compared > 0)
+        .map(|c| c.median)
+        .collect();
+    medians.sort_by(f32::total_cmp);
+    DepthSummary {
+        views: comparisons.len(),
+        coverage: solid as f32 / pixels.max(1) as f32,
+        least_covered,
+        compared_views: medians.len(),
+        within: within as f32 / compared.max(1) as f32,
+        median: medians.get(medians.len() / 2).copied().unwrap_or(0.0),
+    }
+}
+
+/// Camera z of a point at `distance` along `lens`'s ray through `pixel`
+/// (for priors that hold ray distances).
+pub fn ray_to_z(lens: &Lens, pixel: DVec2, distance: f32) -> Option<f32> {
+    let ray: DVec3 = lens.ray(pixel)?;
+    Some(distance * ray.z as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::{Distortion, LensModel};
+    use glam::DQuat;
+
+    fn capture_with(lens: Lens) -> (Capture, View) {
+        let view = View {
+            name: "a.jpg".into(),
+            lens: 0,
+            pose: Pose {
+                rotation: DQuat::IDENTITY,
+                translation: DVec3::ZERO,
+            },
+            observed: Vec::new(),
+            depth: None,
+            normal: None,
+            anchor: None,
+        };
+        let capture = Capture {
+            lenses: vec![lens],
+            views: vec![view.clone()],
+            ..Default::default()
+        };
+        (capture, view)
+    }
+
+    #[test]
+    fn pinhole_views_render_as_their_scaled_lens() {
+        let lens = Lens::pinhole(
+            4000,
+            3000,
+            DVec2::new(3000.0, 3000.0),
+            DVec2::new(2100.0, 1450.0),
+        );
+        let (capture, view) = capture_with(lens);
+        let r = view_render(&capture, &view, 400);
+        assert!(r.is_direct());
+        assert_eq!((r.camera.width, r.camera.height), (400, 300));
+        assert!((r.camera.focal - DVec2::splat(300.0)).length() < 1e-9);
+        assert!((r.camera.center - DVec2::new(210.0, 145.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn distorted_views_render_a_pinhole_holding_every_ray() {
+        let lens = Lens::new(
+            LensModel::OpenCv,
+            1600,
+            1200,
+            DVec2::new(1100.0, 1100.0),
+            DVec2::new(810.0, 590.0),
+            Distortion {
+                radial: [-0.2, 0.05, 0.0],
+                tangential: [0.001, -0.0005],
+                ..Default::default()
+            },
+        );
+        let (capture, view) = capture_with(lens);
+        let r = view_render(&capture, &view, 320);
+        assert!(!r.is_direct());
+        // Barrel distortion: the pinhole is wider than the photo.
+        assert!(
+            r.camera.width > 320 && r.camera.width <= 640,
+            "{}",
+            r.camera.width
+        );
+        // Every map pixel's ray lands inside it.
+        for y in (0..r.lens.height).step_by(7) {
+            for x in (0..r.lens.width).step_by(7) {
+                let ray = r
+                    .lens
+                    .ray(DVec2::new(x as f64 + 0.5, y as f64 + 0.5))
+                    .unwrap();
+                let at = ray.truncate() / ray.z * r.camera.focal + r.camera.center;
+                assert!(at.x >= 0.0 && at.y >= 0.0, "{at}");
+                assert!(
+                    at.x <= r.camera.width as f64 && at.y <= r.camera.height as f64,
+                    "{at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resampling_keeps_a_plane_at_its_depth() {
+        let lens = Lens::new(
+            LensModel::OpenCv,
+            160,
+            120,
+            DVec2::new(110.0, 110.0),
+            DVec2::new(81.0, 59.0),
+            Distortion {
+                radial: [-0.2, 0.05, 0.0],
+                ..Default::default()
+            },
+        );
+        let (capture, view) = capture_with(lens);
+        let r = view_render(&capture, &view, 160);
+        // A render of the plane z = 3 + 0.5 x (camera space) with full cover.
+        let cam = &r.camera;
+        let n = (cam.width * cam.height) as usize;
+        let mut rendered = ViewDepth {
+            width: cam.width,
+            height: cam.height,
+            weighted: vec![0.0; n],
+            alpha: vec![1.0; n],
+        };
+        let z_at = |nx: f64| 3.0 / (1.0 - 0.5 * nx);
+        for y in 0..cam.height {
+            for x in 0..cam.width {
+                let nx = (x as f64 + 0.5 - cam.center.x) / cam.focal.x;
+                rendered.weighted[(y * cam.width + x) as usize] = z_at(nx) as f32;
+            }
+        }
+        let map = r.finish(rendered);
+        assert_eq!((map.width, map.height), (160, 120));
+        for (x, y) in [(5, 5), (80, 60), (150, 110), (3, 100)] {
+            let ray = r
+                .lens
+                .ray(DVec2::new(x as f64 + 0.5, y as f64 + 0.5))
+                .unwrap();
+            let want = z_at(ray.x / ray.z) as f32;
+            let got = map.solid(x, y).unwrap();
+            assert!(
+                (got - want).abs() < 0.01 * want,
+                "({x}, {y}): {got} vs {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn solid_pixels_skip_edges_and_thin_cover() {
+        let (w, h) = (8, 4);
+        let mut map = ViewDepth {
+            width: w,
+            height: h,
+            weighted: vec![2.0; 32],
+            alpha: vec![1.0; 32],
+        };
+        // A step to 4 between columns 3 and 4; a faint pixel at (6, 1).
+        for y in 0..h {
+            for x in 4..w {
+                map.weighted[(y * w + x) as usize] = 4.0;
+            }
+        }
+        map.alpha[(w + 6) as usize] = 0.5;
+        map.weighted[(w + 6) as usize] = 2.0;
+        assert_eq!(map.solid(1, 1), Some(2.0));
+        assert_eq!(map.solid(3, 1), None);
+        assert_eq!(map.solid(4, 1), None);
+        assert_eq!(map.solid(5, 2), Some(4.0));
+        assert_eq!(map.solid(6, 1), None);
+        assert_eq!(map.solid(5, 1), None);
+
+        let mut prior = vec![2.05; 32];
+        prior[0] = f32::NAN;
+        let c = compare(&map, &prior);
+        assert_eq!(c.pixels, 32);
+        assert!(c.solid > 0 && c.compared == c.solid - 1);
+        // Left of the step the prior is 2.5 % off, right of it ~49 %.
+        assert!(c.within > 0 && c.within < c.compared);
+    }
+}

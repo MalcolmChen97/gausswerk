@@ -58,7 +58,7 @@ fn hardware_first_setup() -> eframe::egui_wgpu::WgpuSetup {
             .ok_or_else(|| "no adapter".to_owned())
     }));
     // Same limits as the real app, so large scenes fit.
-    crate::request_full_buffer_limits(&mut setup);
+    crate::request_device_capabilities(&mut setup);
     WgpuSetup::CreateNew(setup)
 }
 
@@ -3792,6 +3792,20 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     shot(&mut harness, "capture_cameras");
     let with = amber_pixels(&mut harness);
     assert!(with > before + 100, "{before} → {with}");
+
+    // The splats' depth seen from the capture's views (no priors to
+    // compare with): rendered over a few frames, then summed up in a job.
+    harness.state_mut().start_depth_check();
+    for _ in 0..100 {
+        harness.step();
+        if harness.state().depth_check.is_none() {
+            break;
+        }
+    }
+    finish_job(&mut harness);
+    let report = harness.state().status.clone();
+    assert!(report.starts_with("Depth from 8 views"), "{report}");
+    assert!(!report.contains("priors"), "{report}");
 
     // Hidden from the View settings, then the attach is undone.
     harness.state_mut().view_settings.capture_cameras = false;

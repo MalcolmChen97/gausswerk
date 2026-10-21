@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use glam::{DVec2, Vec3};
-use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, PriorSpace};
+use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, Distance, PriorSpace};
+use gw_core::capture::depth;
 use gw_core::capture::normals::{self, NormalSample};
 use gw_core::capture::{Capture, DepthReading, Lens, Priors, View};
 use gw_core::meshing::parallel::parallel;
@@ -204,6 +205,43 @@ pub fn read_prior(path: &Path, channels: usize) -> Result<PriorImage, IoError> {
         channels: if channels == 1 { 1 } else { 3 },
         data,
     })
+}
+
+/// A view's depth prior as camera z at the pixel centers of `lens` (the
+/// view's lens at a depth map's size), row by row, NaN where the prior has no
+/// estimate: read from its file and mapped through the view's anchor.
+/// `Ok(None)` if the view has no prior or no anchor.
+pub fn prior_depth(
+    capture: &Capture,
+    view: &View,
+    lens: &Lens,
+) -> Result<Option<Vec<f32>>, IoError> {
+    let (Some(file), Some(anchor), Some((reading, _))) =
+        (&view.depth, &view.anchor, capture.priors.depth)
+    else {
+        return Ok(None);
+    };
+    let image = read_prior(&Path::new(&capture.root).join(file), 1)?;
+    // Both are the photo's lens scaled, so pixels map by the size ratio.
+    let ratio = DVec2::new(
+        image.width as f64 / lens.width as f64,
+        image.height as f64 / lens.height as f64,
+    );
+    let mut out = Vec::with_capacity((lens.width * lens.height) as usize);
+    for y in 0..lens.height {
+        for x in 0..lens.width {
+            let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+            let z = image
+                .pixel(p * ratio)
+                .and_then(|(px, py)| anchor.depth(image.at(px, py, 0)))
+                .and_then(|d| match reading.distance {
+                    Distance::Z => Some(d),
+                    Distance::Ray => depth::ray_to_z(lens, p, d),
+                });
+            out.push(z.unwrap_or(f32::NAN));
+        }
+    }
+    Ok(Some(out))
 }
 
 /// The lens of a view for a prior image of a different size than the photo.
@@ -638,6 +676,31 @@ pub(crate) mod tests {
         write_dataset(&dir);
         let progress = gw_core::progress::Progress::default();
         let capture = read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        // The priors at a smaller map's pixels, as camera z: on the wall.
+        let n = DVec3::new(0.2, -0.1, 1.0).normalize();
+        for view in capture.views.iter().take(3) {
+            let lens = capture.lens(view).scaled(80, 60);
+            let z = prior_depth(&capture, view, &lens).unwrap().unwrap();
+            let n_c = view.pose.rotation * n;
+            let d_c = 8.0 + n_c.dot(view.pose.translation);
+            let mut checked = 0;
+            for y in 0..60 {
+                for x in 0..80 {
+                    let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                    let ray = lens.ray(p).unwrap();
+                    let want = (d_c / n_c.dot(ray) * ray.z) as f32;
+                    let got = z[y * 80 + x];
+                    if got.is_finite() {
+                        checked += 1;
+                        assert!(
+                            (got - want).abs() < 0.01 * want,
+                            "{x}, {y}: {got} vs {want}"
+                        );
+                    }
+                }
+            }
+            assert!(checked > 4000, "{checked}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(capture.views.len(), 12);

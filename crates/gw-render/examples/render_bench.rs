@@ -347,9 +347,10 @@ fn device() -> (wgpu::Device, wgpu::Queue) {
     println!("adapter: {} ({:?})", info.name, info.backend);
     let available = adapter.limits();
     let desc = wgpu::DeviceDescriptor {
-        required_features: wgpu::Features::TIMESTAMP_QUERY
+        required_features: (adapter.features() & wgpu::Features::FLOAT32_BLENDABLE)
+            | wgpu::Features::TIMESTAMP_QUERY
             | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
-        // As the app asks for (see its `request_full_buffer_limits`).
+        // As the app asks for (see its `request_device_capabilities`).
         required_limits: wgpu::Limits {
             max_buffer_size: available.max_buffer_size,
             max_storage_buffer_binding_size: available.max_storage_buffer_binding_size,

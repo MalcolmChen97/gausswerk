@@ -19,12 +19,15 @@ use app::GausswerkApp;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 
 /// Asks for the adapter's full buffer size limits: the defaults (128 MiB per
-/// storage binding) cap scenes at ~5M splats.
-fn request_full_buffer_limits(setup: &mut WgpuSetupCreateNew) {
+/// storage binding) cap scenes at ~5M splats. Also for blending into 32-bit
+/// float targets where the adapter can (capture views' depth maps,
+/// `gw_render::view_depth`, are more precise with it).
+fn request_device_capabilities(setup: &mut WgpuSetupCreateNew) {
     // Wrap the existing descriptor function and adjust its result.
     let default_descriptor = Arc::clone(&setup.device_descriptor);
     setup.device_descriptor = Arc::new(move |adapter| {
         let mut desc = default_descriptor(adapter);
+        desc.required_features |= adapter.features() & eframe::wgpu::Features::FLOAT32_BLENDABLE;
         let available = adapter.limits();
         desc.required_limits.max_buffer_size = available.max_buffer_size;
         desc.required_limits.max_storage_buffer_binding_size =
@@ -33,11 +36,11 @@ fn request_full_buffer_limits(setup: &mut WgpuSetupCreateNew) {
     });
 }
 
-/// eframe's wgpu setup with [`request_full_buffer_limits`].
+/// eframe's wgpu setup with [`request_device_capabilities`].
 fn wgpu_options() -> WgpuConfiguration {
     let mut config = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
-        request_full_buffer_limits(setup);
+        request_device_capabilities(setup);
     }
     config
 }
