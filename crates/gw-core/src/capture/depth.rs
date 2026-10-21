@@ -363,10 +363,10 @@ pub struct ViewMaps {
 }
 
 /// Sizes (longer side, pixels) of the capture's views' depth maps for
-/// meshing with cells `cell` wide (layer units): [`PIXELS_PER_CELL`] pixels a cell
+/// meshing with cells `cell` wide (layer units): `PIXELS_PER_CELL` pixels a cell
 /// at the view's typical depth (the median of the sparse points it sees),
-/// within [`MAP_SIDES`] and no larger than the photo, and fewer than
-/// [`MAX_MAP_PIXELS`] in all.
+/// within `MAP_SIDES` and no larger than the photo, and fewer than
+/// `MAX_MAP_PIXELS` in all.
 pub fn map_sizes(capture: &Capture, cell: f32) -> Vec<u32> {
     let depths: Vec<Option<f64>> = capture
         .views
