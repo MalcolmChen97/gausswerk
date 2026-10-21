@@ -6,6 +6,7 @@
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
+use gw_core::level::{Levelling, SetLayerTransforms, flat_normal};
 use gw_plugin_api::egui::{self, DragValue};
 use gw_plugin_api::{
     EditorContext, Orientation, Panel, PanelCategory, Tool, ToolContext, ToolGroup,
@@ -365,6 +366,10 @@ pub struct TransformPanel {
     cloud_edit: Option<(Trs, TrsFields)>,
     /// Pending relative transform for the selection.
     relative: TrsFields,
+    /// Level Scene also puts the selected floor at height 0.
+    floor_at_zero: bool,
+    /// What Level Scene did, for the selection of this many splats.
+    level_note: Option<(usize, String)>,
 }
 
 impl Default for TransformPanel {
@@ -372,6 +377,8 @@ impl Default for TransformPanel {
         Self {
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
+            floor_at_zero: false,
+            level_note: None,
         }
     }
 }
@@ -559,6 +566,53 @@ impl TransformPanel {
             }
         });
     }
+
+    /// Level Scene: turns every layer so the selection (a patch of floor)
+    /// lies square to the scene's up axis.
+    fn level_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, selected: usize) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            let clicked = ui
+                .button("Level Scene")
+                .on_hover_text(
+                    "Turn every layer so the selected flat patch (e.g. a floor) is level",
+                )
+                .clicked();
+            ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
+                .on_hover_text("Also move the scene so the selection is at height 0");
+            if clicked {
+                let note = self.level(ctx);
+                self.level_note = Some((selected, note));
+            }
+        });
+        if let Some((count, note)) = &self.level_note
+            && *count == selected
+        {
+            ui.label(egui::RichText::new(note).small().weak());
+        }
+    }
+
+    /// Levels the scene to the selection; returns what happened.
+    fn level(&self, ctx: &mut EditorContext<'_>) -> String {
+        let Some(stats) = ctx.document.selection_stats() else {
+            return "Nothing selected".into();
+        };
+        let Some(normal) = flat_normal(stats.covariance) else {
+            return "The selection isn't flat: select a patch of floor".into();
+        };
+        let up = ctx.camera.up_frame * Vec3::Y;
+        let levelling = Levelling::new(normal, stats.mean, up, self.floor_at_zero);
+        let angle = levelling.angle_degrees();
+        if angle < 1e-3 && levelling.translation.length() < 1e-6 {
+            return "Already level".into();
+        }
+        ctx.execute(SetLayerTransforms::levelling(
+            ctx.document,
+            &levelling,
+            "Level Scene",
+        ));
+        format!("Turned by {angle:.2}°")
+    }
 }
 
 impl Panel for TransformPanel {
@@ -589,6 +643,7 @@ impl Panel for TransformPanel {
                 ctx.set_local_axes(None);
             }
             self.selection_ui(ui, ctx, target);
+            self.level_ui(ui, ctx, target.selected);
         }
         let p = target.pivot;
         ui.label(

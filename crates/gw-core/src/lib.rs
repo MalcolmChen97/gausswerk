@@ -18,6 +18,7 @@ pub mod environment;
 pub mod fill;
 pub mod lattice;
 pub mod layer;
+pub mod level;
 pub mod mesh;
 pub mod meshing;
 pub mod paint;

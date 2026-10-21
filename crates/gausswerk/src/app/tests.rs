@@ -3903,3 +3903,55 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     // Every camera looks at the grid from 0.8 away; it fills much of the view.
     assert!(solid.iter().all(|&n| n > 100), "{solid:?}");
 }
+
+#[test]
+fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
+    // The grid, laid flat (square to −Y, the default up) and then tilted 10°.
+    let tilt = glam::Quat::from_rotation_x(10f32.to_radians())
+        * glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        *p = (tilt * glam::Vec3::from(*p)).to_array();
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // World heights of the splats along the up axis, and how much they vary.
+    let spread = |harness: &Harness<'_, GausswerkApp>| {
+        let d = doc(harness);
+        let m = d.layer_matrix(0);
+        let heights: Vec<f32> = d
+            .splats
+            .positions
+            .iter()
+            .map(|p| m.transform_point3((*p).into()).y)
+            .collect();
+        let (lo, hi) = heights
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &h| {
+                (lo.min(h), hi.max(h))
+            });
+        hi - lo
+    };
+    assert!(spread(&harness) > 0.3);
+
+    open_panel(&mut harness, "Transform");
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    harness.get_by_label("Level Scene").scroll_to_me();
+    harness.step();
+    harness.get_by_label("Floor at height 0").click();
+    harness.step();
+    harness.get_by_label("Level Scene").click();
+    harness.step();
+    harness.step();
+    assert!(spread(&harness) < 1e-3, "{}", spread(&harness));
+    let t = doc(&harness).layers[0].transform;
+    assert!(t.translation.y.abs() < 1e-4, "{}", t.translation);
+    harness.get_by_label("Turned by 10.00°");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}

@@ -71,6 +71,15 @@
   last 64) and carries them through committed transforms (`frame_hint`), so they survive
   undo/redo and unrelated edits. The lattice cage is fitted in that frame
   (`Lattice::rotation`, `selection_bounds_in`).
+- Level Scene (Transform panel, with a selection; `gw_core::level`, design in
+  `docs/design/scene-setup.md`): `flat_normal` of the selection's covariance (same flatness
+  test as the axes: mid > 2 × thin spread; refuses blobs and sticks), `Levelling` = the
+  shortest rotation taking it (flipped to agree) to the scene's up (`CameraFocus::up_frame`)
+  about the selection's mean, plus, with "Floor at height 0", a slide along up. Applied to
+  every layer's `Trs` (removed ones too, so undoing a removal still fits) by
+  `SetLayerTransforms`, which stores only old/new `Trs` instead of cloning layers (mesh
+  scenes) like `SetLayer`. Rigid, so composed exactly on the `Trs`, not via a matrix.
+  Captures are in layer space and follow.
 - Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian

@@ -4,7 +4,7 @@ Three tools for the first minutes after importing a capture: set its scale, make
 it down to what matters. Walk, the sun/sky, contact shadows and the meshing grid all assume a
 sensible scale and up direction, and most captures have neither.
 
-Status: design sketch, nothing implemented.
+Status: Level to selection done (`gw_core::level`, Transform panel); the rest is a sketch.
 
 ## Shared prerequisite: picking a surface point from a tool
 
