@@ -615,6 +615,29 @@ impl TransformPanel {
     }
 }
 
+/// The active layer's own transform, read only: with splats selected the
+/// fields are relative to the selection, and edits of the whole scene (Level
+/// Scene, Set length) change the layers' transforms.
+fn layer_summary(ui: &mut egui::Ui, doc: &gw_core::Document) {
+    let layer = &doc.layers[doc.active_layer];
+    let f = TrsFields::from_trs(layer.transform);
+    let (t, r, s) = (f.translation, f.rotation_deg, f.scale);
+    let scale = if s.x == s.y && s.y == s.z {
+        format!("{:.3}", s.x)
+    } else {
+        format!("{:.3}, {:.3}, {:.3}", s.x, s.y, s.z)
+    };
+    ui.label(
+        egui::RichText::new(format!(
+            "Layer “{}”: position {:.3}, {:.3}, {:.3} · rotation {:.1}°, {:.1}°, {:.1}° · \
+             scale {scale}",
+            layer.name, t.x, t.y, t.z, r.x, r.y, r.z
+        ))
+        .small()
+        .weak(),
+    );
+}
+
 impl Panel for TransformPanel {
     fn title(&self) -> &str {
         "Transform"
@@ -643,6 +666,7 @@ impl Panel for TransformPanel {
                 ctx.set_local_axes(None);
             }
             self.selection_ui(ui, ctx, target);
+            layer_summary(ui, ctx.document);
             self.level_ui(ui, ctx, target.selected);
         }
         let p = target.pivot;

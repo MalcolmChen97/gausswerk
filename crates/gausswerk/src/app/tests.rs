@@ -3950,6 +3950,8 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     let t = doc(&harness).layers[0].transform;
     assert!(t.translation.y.abs() < 1e-4, "{}", t.translation);
     harness.get_by_label("Turned by 10.00°");
+    // With the patch still selected, the layer's own transform shows too.
+    harness.get_by_label_contains("Layer “test”: position");
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
