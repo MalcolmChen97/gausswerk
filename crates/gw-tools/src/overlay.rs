@@ -1,8 +1,10 @@
 //! Helpers for drawing tool overlays over the viewport.
 
 use glam::{Vec3, Vec4Swizzles as _};
-use gw_plugin_api::ViewInfo;
-use gw_plugin_api::egui::{Pos2, Rect, pos2};
+use gw_plugin_api::egui::{self, Color32, Pos2, Rect, pos2};
+use gw_plugin_api::{ToolContext, ViewInfo};
+
+const LABEL_BG: Color32 = Color32::from_black_alpha(170);
 
 /// Where the world point `p` shows in the viewport `rect`; `None` behind
 /// the camera.
@@ -15,4 +17,16 @@ pub fn to_screen(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<Pos2> {
             rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
         )
     })
+}
+
+/// `text` on a dark backing, centered at `pos`.
+pub fn label(ctx: &ToolContext<'_>, pos: Pos2, text: &str) {
+    let galley = ctx.painter.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(13.0),
+        Color32::WHITE,
+    );
+    let rect = egui::Align2::CENTER_CENTER.anchor_size(pos, galley.size());
+    ctx.painter.rect_filled(rect.expand(3.0), 3.0, LABEL_BG);
+    ctx.painter.galley(rect.min, galley, Color32::WHITE);
 }

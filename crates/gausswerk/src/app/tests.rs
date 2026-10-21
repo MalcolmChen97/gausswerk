@@ -4105,3 +4105,47 @@ fn measure_hover_keeps_up_with_a_moving_cursor() {
     }
     assert!(started >= 5, "{started} picks during the sweep");
 }
+
+#[test]
+fn level_tool_levels_the_plane_through_clicked_points() {
+    // The grid, laid flat (square to −Y, the default up), then tilted 10°.
+    let tilt = glam::Quat::from_rotation_x(10f32.to_radians())
+        * glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        *p = (tilt * glam::Vec3::from(*p)).to_array();
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Level").click();
+    harness.step();
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Level")
+    );
+    for (x, z) in [(-0.5, -0.5), (0.5, -0.4), (0.0, 0.5)] {
+        let at = screen_pos(&harness, tilt * glam::Vec3::new(x, z, 0.0));
+        click_and_pick(&mut harness, at, Modifiers::NONE);
+    }
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    // Every splat is now at one height along up (−Y).
+    let d = doc(&harness);
+    let m = d.layer_matrix(0);
+    let heights: Vec<f32> = d
+        .splats
+        .positions
+        .iter()
+        .map(|p| m.transform_point3((*p).into()).y)
+        .collect();
+    let spread = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+        - heights.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(spread < 0.02, "{spread}");
+    harness.get_by_label_contains("Turned by 10.");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}

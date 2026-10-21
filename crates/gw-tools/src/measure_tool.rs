@@ -1,15 +1,15 @@
 //! Measuring distances on the surface, and giving the scene its real-world
 //! scale from one (Set length). See `docs/design/scene-setup.md`.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
-use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{PickHandle, Tool, ToolContext, icons, widgets};
+use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::{Tool, ToolContext, icons, widgets};
 
-use crate::overlay::to_screen;
+use crate::overlay::{label, to_screen};
+use crate::surface_picker::SurfacePicker;
 
 const LINE: Color32 = Color32::from_rgb(255, 210, 60);
-const LABEL_BG: Color32 = Color32::from_black_alpha(170);
 
 /// Click two points to measure between them; Shift+click goes on to a
 /// chain of segments. Set length scales the scene so the measurement is as
@@ -17,15 +17,7 @@ const LABEL_BG: Color32 = Color32::from_black_alpha(170);
 pub struct MeasureTool {
     /// The measured points, in world space.
     points: Vec<Vec3>,
-    /// The surface under the cursor, and the pick finding it now.
-    hover: Option<Vec3>,
-    hover_pick: Option<PickHandle>,
-    /// Where the cursor was, and the camera's view, at the last hover pick.
-    hover_at: Option<(Pos2, Mat4)>,
-    /// A click's pick, and whether it extends the chain (Shift).
-    click_pick: Option<(PickHandle, bool)>,
-    /// The last click hit nothing solid.
-    missed: bool,
+    picker: SurfacePicker,
     /// The real length typed in for Set length, in meters.
     meters: f32,
     /// Set length only records the scale; nothing moves.
@@ -41,11 +33,7 @@ impl Default for MeasureTool {
     fn default() -> Self {
         Self {
             points: Vec::new(),
-            hover: None,
-            hover_pick: None,
-            hover_at: None,
-            click_pick: None,
-            missed: false,
+            picker: SurfacePicker::default(),
             meters: 1.0,
             units_only: false,
             apply: false,
@@ -83,46 +71,14 @@ impl MeasureTool {
         for p in &mut self.points {
             *p = scene_move.point(*p);
         }
-        // The scene moved under the cursor.
-        self.hover = None;
-        self.hover_at = None;
+        self.picker.moved();
         self.note = Some(match how {
             SetLength::Rescale => format!("Scaled the scene by {factor:.4}"),
             SetLength::UnitsOnly => "Scale recorded; nothing moved".into(),
         });
     }
 
-    /// Starts or reads back the pick under the cursor, so the tool shows
-    /// where a click would land. One at a time, each asked once the last has
-    /// answered: the app runs one pick at a time and a newer request replaces
-    /// a waiting one, which then never answers, so asking on every move would
-    /// get no answers until the cursor stops. Also waits while a click's pick
-    /// is out, so as not to replace it.
-    fn track_hover(&mut self, ctx: &mut ToolContext<'_>, pointer: Option<Pos2>) {
-        if let Some(handle) = &self.hover_pick
-            && let Some(point) = handle.result()
-        {
-            self.hover = point;
-            self.hover_pick = None;
-        }
-        let Some(pos) = pointer.filter(|p| ctx.response.rect.contains(*p)) else {
-            self.hover = None;
-            self.hover_at = None;
-            return;
-        };
-        // Picked again only when the cursor or the camera moves.
-        let view = ctx.view.view;
-        let stale = self
-            .hover_at
-            .is_none_or(|(at, v)| at.distance(pos) > 0.5 || v != view);
-        if self.click_pick.is_none() && self.hover_pick.is_none() && stale {
-            let px = ctx.to_viewport_px(pos);
-            self.hover_pick = Some(ctx.pick(px));
-            self.hover_at = Some((pos, view));
-        }
-    }
-
-    fn draw(&self, ctx: &ToolContext<'_>, pointer: Option<Pos2>, chaining: bool) {
+    fn draw(&self, ctx: &ToolContext<'_>, chaining: bool) {
         let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
         let units = ctx.document.units_per_meter;
         for w in self.points.windows(2) {
@@ -140,7 +96,7 @@ impl MeasureTool {
         }
         // The segment a click would add.
         let open = self.points.len() == 1 || (chaining && !self.points.is_empty());
-        if let (true, Some(last), Some(hover)) = (open, self.points.last(), self.hover)
+        if let (true, Some(last), Some(hover)) = (open, self.points.last(), self.picker.hover())
             && let (Some(a), Some(b)) = (screen(*last), screen(hover))
         {
             ctx.painter
@@ -157,27 +113,8 @@ impl MeasureTool {
             let total = format!("Total {}", format_length(self.length(), units));
             label(ctx, end + egui::vec2(0.0, -18.0), &total);
         }
-        if let Some(dot) = self.hover.and_then(screen) {
-            ctx.painter.circle_stroke(dot, 5.0, Stroke::new(1.5, LINE));
-        }
-        if self.missed
-            && let Some(pos) = pointer
-        {
-            label(ctx, pos + egui::vec2(0.0, 20.0), "Nothing solid there");
-        }
+        self.picker.draw(ctx, LINE);
     }
-}
-
-/// `text` on a dark backing at `pos`.
-fn label(ctx: &ToolContext<'_>, pos: Pos2, text: &str) {
-    let galley = ctx.painter.layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::proportional(13.0),
-        Color32::WHITE,
-    );
-    let rect = egui::Align2::CENTER_CENTER.anchor_size(pos, galley.size());
-    ctx.painter.rect_filled(rect.expand(3.0), 3.0, LABEL_BG);
-    ctx.painter.galley(rect.min, galley, Color32::WHITE);
 }
 
 /// A length in world units, in meters (or centimeters) when the scene's
@@ -249,54 +186,28 @@ impl Tool for MeasureTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let (pointer, modifiers) = ctx.ui.input(|i| (i.pointer.latest_pos(), i.modifiers));
         if std::mem::take(&mut self.apply) {
             self.set_length(ctx);
         }
-
-        // A click's point came back.
-        if let Some((handle, extend)) = &self.click_pick
-            && let Some(point) = handle.result()
-        {
-            self.missed = point.is_none();
-            if let Some(point) = point {
-                if !extend && self.points.len() >= 2 {
-                    self.points.clear();
-                }
-                self.points.push(point);
-                self.note = None;
+        if let Some((point, keys)) = self.picker.update(ctx) {
+            if !keys.shift && self.points.len() >= 2 {
+                self.points.clear();
             }
-            self.click_pick = None;
+            self.points.push(point);
+            self.note = None;
         }
-
-        if ctx.response.clicked()
-            && !modifiers.alt
-            && self.click_pick.is_none()
-            && let Some(pos) = ctx.response.interact_pointer_pos()
-        {
-            let px = ctx.to_viewport_px(pos);
-            let handle = ctx.pick(px);
-            self.click_pick = Some((handle, modifiers.shift));
-            self.hover_pick = None;
-            self.hover_at = None;
-        } else {
-            self.track_hover(ctx, pointer);
-        }
-        self.draw(ctx, pointer, modifiers.shift);
+        let chaining = ctx.ui.input(|i| i.modifiers.shift);
+        self.draw(ctx, chaining);
     }
 
     fn deactivate(&mut self) {
-        self.hover = None;
-        self.hover_pick = None;
-        self.hover_at = None;
-        self.click_pick = None;
-        self.missed = false;
+        self.picker.reset();
     }
 
     fn cancel(&mut self) -> bool {
         let had = !self.points.is_empty();
         self.points.clear();
-        self.missed = false;
+        self.picker.reset();
         self.note = None;
         had
     }

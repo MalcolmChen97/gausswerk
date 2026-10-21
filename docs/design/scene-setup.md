@@ -4,8 +4,8 @@ Three tools for the first minutes after importing a capture: set its scale, make
 it down to what matters. Walk, the sun/sky, contact shadows and the meshing grid all assume a
 sensible scale and up direction, and most captures have neither.
 
-Status: Level to selection, the pick API and Measure with Set length done (`gw_core::scene_setup`,
-Transform panel, `gw_tools::MeasureTool`); three-point level and crop are still a sketch.
+Status: Level to selection, the pick API, Measure with Set length and the Level tool done
+(`gw_core::scene_setup`, Transform panel, `gw_tools::{MeasureTool, LevelTool}`); crop is in progress.
 
 ## Shared prerequisite: picking a surface point from a tool
 

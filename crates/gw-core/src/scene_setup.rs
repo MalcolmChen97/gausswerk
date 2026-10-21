@@ -23,6 +23,32 @@ pub fn flat_normal(covariance: Mat3) -> Option<Vec3> {
     (mid > thin * 2.0 + 1e-9).then(|| normal.normalize())
 }
 
+/// The plane through `points` (three or more, least squares): its centroid
+/// and normal (sign arbitrary). `None` for fewer than three points, points
+/// along a line (the plane would be anyone's guess), or a cloud too thick
+/// to call a plane.
+pub fn plane_through(points: &[Vec3]) -> Option<(Vec3, Vec3)> {
+    if points.len() < 3 {
+        return None;
+    }
+    let n = points.len() as f32;
+    let centroid = points.iter().sum::<Vec3>() / n;
+    let mut covariance = Mat3::ZERO;
+    for p in points {
+        let d = *p - centroid;
+        covariance += Mat3::from_cols(d * d.x, d * d.y, d * d.z);
+    }
+    covariance *= 1.0 / n;
+    let (_, spread) = decompose_covariance(covariance);
+    let mut s = spread.to_array();
+    s.sort_by(|a, b| b.total_cmp(a));
+    // Wide in two directions, not a line.
+    if s[1] < s[0] * 0.05 {
+        return None;
+    }
+    Some((centroid, flat_normal(covariance)?))
+}
+
 /// A world-space move of the whole scene: `p ↦ scale · rotation · p +
 /// translation`. Turning, uniform scaling and moving keep each layer's
 /// transform a [`Trs`], so it is applied exactly, not through a matrix
@@ -251,6 +277,27 @@ mod tests {
             flat_normal(Mat3::from_diagonal(Vec3::new(9.0, 1.0, 1.0))),
             None
         );
+    }
+
+    #[test]
+    fn three_points_or_more_give_a_plane() {
+        let tilt = Quat::from_rotation_z(0.2);
+        let floor = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.5),
+            Vec3::new(2.0, 0.01, 1.5),
+        ]
+        .map(|p| tilt * p + Vec3::new(5.0, 1.0, 0.0));
+        let (center, normal) = plane_through(&floor[..3]).unwrap();
+        assert!(normal.dot(tilt * Vec3::Y).abs() > 0.9999, "{normal}");
+        assert!(center.abs_diff_eq((floor[0] + floor[1] + floor[2]) / 3.0, 1e-5));
+        // A fourth, slightly off the plane, is fitted too.
+        let (_, normal) = plane_through(&floor).unwrap();
+        assert!(normal.dot(tilt * Vec3::Y).abs() > 0.999, "{normal}");
+        assert!(plane_through(&floor[..2]).is_none());
+        let line = [Vec3::ZERO, Vec3::X, Vec3::X * 2.0 + Vec3::Y * 1e-3];
+        assert!(plane_through(&line).is_none());
     }
 
     #[test]

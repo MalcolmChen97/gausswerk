@@ -81,10 +81,19 @@
   scenes) like `SetLayer`. The move is a `SceneMove` (rotation, uniform scale,
   translation), so it composes exactly on the `Trs`, not via a matrix. Captures are in
   layer space and follow.
-- Measure (U, `gw_tools::MeasureTool`): clicks pick surface points (`EditorContext::pick`,
-  see app.md); two make a segment, a further plain click starts over, Shift+click chains.
-  Hover picks show where a click lands, re-asked only when the cursor or the view moves,
-  and not while a click's pick is out (a newer pick would replace it). Lengths are painted
+- Clicking surface points (`gw_tools::surface_picker::SurfacePicker`, used by Measure and
+  Level): clicks pick world points (`EditorContext::pick`, see app.md), handed back with the
+  keys held; Alt + click is the camera's. Hover picks draw a ring where a click lands, one at
+  a time (each asked once the last answered: asking per move had picks replaced in the app's
+  queue and no answers until the cursor stopped, 1–2 s on the house), re-asked only when the
+  cursor or the view moves, and not while a click's pick is out.
+- Level tool (`gw_tools::LevelTool`, no key): three or more clicked floor points,
+  `scene_setup::plane_through` (least squares; refuses lines: middle spread < 5 % of the
+  longest), shows the tilt; Level (or Enter, unless a text field has focus) applies
+  `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
+  (while there are points, the tool's undo takes back the last one).
+- Measure (U, `gw_tools::MeasureTool`): two clicked points make a segment, a further plain
+  click starts over, Shift+click chains. Lengths are painted
   labels, in m/cm once `Document::units_per_meter` is known. Set length
   (`scene_setup::set_length`): the chain's total is "Real length" meters, so every layer is
   scaled by real / measured about the points' centroid (`SceneMove::scale_about`) and
