@@ -362,7 +362,7 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    a layer is cropped through an object (a transformer box at the garden's
    edge), priors add a slab about a coarse sample past the cut.
 5. **Normal priors**: sample weights, then vertex refinement.
-   *Implemented, synthetic tests only so far* (the house check is pending).
+   *Done.*
    Splats to Mesh → "Sharpen with normal priors" (`ViewDepthRequest::normals`,
    `MeshSettings::sharpen`). `gw_io::capture::prior_normals` decodes a
    view's normals (the detected convention) at its map's pixels;
@@ -393,6 +393,14 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    with ~10° of noise 0.03 / 0.06 / 0.13. A sphere stays round (radius
    1.0062 ± 0.0069 → 1.0010 ± 0.0026: vertices settle on the views'
    surface).
+   House layer at 1024 cells (4.8 cm), against the RealityScan mesh of the
+   same photos (`real_mesh_with_views`): 1228 views' normals used, 18
+   dropped (2.1 s to read). Reference → mesh median 2.38 → 2.05 cm, mean
+   3.59 → 3.26, 95th percentile 10.2 → 9.6, beyond 10 cm 5.2 → 4.6 %
+   (views + depth priors → + normal priors); mesh → reference 7.87 →
+   7.57 cm (vegetation the reference lacks dominates it). Meshing 49.5 →
+   58.5 s, 3 % more triangles after simplifying, 6.0 GB peak for the whole
+   test. Smaller than the cube's gain: MoGe's normals blur edges.
 6. **Photo texturing** (separate doc).
 
 Stages 1–3 help every COLMAP-trained scene, priors or not.

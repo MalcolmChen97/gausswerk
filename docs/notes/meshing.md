@@ -134,5 +134,5 @@
   core crop, boundary pinned) the least-squares meeting point of the planes of the samples
   within 1.5 cells (point from the depth, normal from the prior; same side only; weight = area
   × facing), held at 0.1 × weight, ≤ 1 cell: dual-contouring placement, so edges come back.
-  Synthetic cube: error 0.38 → 0.04 cells (95th percentile; 0.06 with ~10° noise). House: not
-  measured yet.
+  Synthetic cube: error 0.38 → 0.04 cells (95th percentile; 0.06 with ~10° noise). House at
+  1024: reference → mesh median 2.38 → 2.05 cm, 1228 views (18 dropped), meshing +9 s.
