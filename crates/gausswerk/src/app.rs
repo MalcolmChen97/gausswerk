@@ -1087,9 +1087,13 @@ impl GausswerkApp {
                 }
                 ToolAction::RunViewJob(job) => match &self.document {
                     Some(doc) => {
+                        // No Mip filter: the meshing field widens splats
+                        // without dimming them, and the views must see them
+                        // the same way. Dimmed, bars thinner than a pixel
+                        // (railings) looked see-through and were carved.
                         let frame = dataset::depth_frame(
                             edit::layer_params(doc, None),
-                            self.view_settings.mip_filter,
+                            false,
                             job.request.only_selected,
                         );
                         self.jobs

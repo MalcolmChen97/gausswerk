@@ -258,6 +258,12 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    - Alignment now counts only sparse points in the region the splats cover
      (on a 4× coarser grid), so a layer cropped to part of the capture
      isn't flagged; with hardly any points there (< 5 %), all count.
+   - Views are drawn without the Mip filter, whatever the viewport uses:
+     the field widens splats by ½ cell without dimming them, so the views
+     must see them the same way. With the filter, railing bars thinner than
+     a map pixel (~2.4 cm at the porch, 1024 cells) were dimmed to their
+     coverage, the views saw through them, and floater carving plus the TSDF
+     removed both porch railings (each alone took part of them).
    Results (house layer of the user's project, 9.9M splats cropped to the
    garden, against their RealityScan mesh of the same photos, turned to the
    capture's axes; distances from points on one mesh to the other's

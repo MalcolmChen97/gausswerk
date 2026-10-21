@@ -364,7 +364,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   readbacks in flight, cuts each map to its solid pixels as it arrives (`ViewMap`), then runs
   the work with `ViewMaps` on a worker (progress: rendering the first 25 %; the work gets a
   `Span`, as `MeshSource::mesh` now does). `FrameParams::only_selected` (`selection.w` bit 2)
-  draws only selected splats when meshing a selection. In `mesh`: free space on the coarse
+  draws only selected splats when meshing a selection. The views are always drawn without the
+  Mip filter: the field widens splats without dimming them, and dimmed views saw through
+  sub-pixel bars (the porch railings at 1024 cells), so floaters and the TSDF carved them. In `mesh`: free space on the coarse
   lattice (4096 rays per view, Amanatides–Woo, to the truncation before the surface; crossed
   ≥ 2 = flood seeds, opaque and crossed ≥ 3 with > 4 × the hits around = floaters, zeroed);
   per tile a TSDF (truncation 3 cells, rays weighted by |cos| to the map's normal, grazing
@@ -376,6 +378,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   [GAUSSWERK_TEST_REFERENCE=<mesh>] [GAUSSWERK_TEST_CELLS=512] [GAUSSWERK_TEST_OUT=<dir>] cargo
   test --release -p gw-render -- --ignored --nocapture real_mesh_with_views` meshes with and
   without views and compares with a reference (turned by the best of the 24 axis rotations).
+  `real_mesh_shots` (ignored; `GAUSSWERK_TEST_MESHES=<a.ply;b.ply>`, `_CAPTURE`, `_VIEW=<image>`,
+  `_BACK` (camera pulled back, layer units), `_PROJECT` for the layer transform, `_OUT`) draws
+  saved meshes on the CPU from a photo's camera, to compare a spot across runs.
   `real_mesh_renders` takes `GAUSSWERK_TEST_UP`/`_YAW`/`_PITCH`/`_ZOOM` (meshes from COLMAP
   splats keep the capture's axes, often −Y up).
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending

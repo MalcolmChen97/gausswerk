@@ -738,6 +738,7 @@ mod tests {
         let mut splats = renderer.upload(&device, &queue, &doc.splats).unwrap();
         let n = doc.splats.len();
         splats.write_state(&queue, &doc.state, &doc.layer_of, &[0..n]);
+        // No Mip filter, as the app renders views for meshing.
         let mut frame = frame();
         frame.layers = doc
             .layers
@@ -872,6 +873,141 @@ mod tests {
                 eprintln!("wrote {}", path.display());
             }
         }
+    }
+
+    /// Draws meshes (e.g. `real_mesh_with_views`'s) as a capture photo's
+    /// camera sees them, moved back: `GAUSSWERK_TEST_MESHES=<a.ply;b.ply>
+    /// GAUSSWERK_TEST_CAPTURE=<dataset> GAUSSWERK_TEST_VIEW=<image name>
+    /// [GAUSSWERK_TEST_BACK=0] [GAUSSWERK_TEST_PROJECT=<gwproj>
+    /// GAUSSWERK_TEST_LAYER=house] GAUSSWERK_TEST_OUT=<dir>`. The project's
+    /// layer gives the capture's transform.
+    #[test]
+    #[ignore = "needs GAUSSWERK_TEST_MESHES, _CAPTURE, _VIEW and _OUT"]
+    fn real_mesh_shots() {
+        let var = |name: &str| std::env::var(name).ok();
+        let meshes = var("GAUSSWERK_TEST_MESHES").expect("set GAUSSWERK_TEST_MESHES");
+        let capture_path = var("GAUSSWERK_TEST_CAPTURE").expect("set GAUSSWERK_TEST_CAPTURE");
+        let name = var("GAUSSWERK_TEST_VIEW").expect("set GAUSSWERK_TEST_VIEW");
+        let dir = var("GAUSSWERK_TEST_OUT").expect("set GAUSSWERK_TEST_OUT");
+        let back: f64 = var("GAUSSWERK_TEST_BACK").map_or(0.0, |v| v.parse().unwrap());
+        let world_from_layer = match var("GAUSSWERK_TEST_PROJECT") {
+            Some(path) => {
+                let project = gw_io::project::read_project(&std::fs::read(&path).unwrap()).unwrap();
+                let layer = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
+                let doc = project.document;
+                let l = doc
+                    .layers
+                    .iter()
+                    .find(|l| l.name == layer && !l.removed)
+                    .unwrap();
+                l.transform.matrix()
+            }
+            None => Mat4::IDENTITY,
+        };
+        let progress = gw_core::progress::Progress::default();
+        let capture =
+            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let view = capture
+            .views
+            .iter()
+            .find(|v| v.name.ends_with(&name))
+            .unwrap_or_else(|| panic!("no view {name}"));
+        let camera = depth::view_render(&capture, view, 960).camera;
+        std::fs::create_dir_all(&dir).unwrap();
+        for path in meshes.split(';') {
+            let data = std::fs::read(path).unwrap();
+            let gw_io::Content::Mesh(scene) = gw_io::read_file(path, &data, &|_| None).unwrap()
+            else {
+                panic!("not a mesh: {path}");
+            };
+            let flat = gw_core::layer::flatten_meshes(&gw_core::Document::with_layer(
+                gw_core::Layer::mesh("mesh", scene),
+            ));
+            let image = shade_mesh(&flat, &camera, world_from_layer.inverse(), back);
+            // Named after the mesh's folder and file.
+            let path = std::path::Path::new(path);
+            let folder = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .unwrap_or_default();
+            let stem = path.file_stem().unwrap();
+            let out = std::path::Path::new(&dir).join(format!(
+                "{}_{}_{name}_{back}.png",
+                folder.to_string_lossy(),
+                stem.to_string_lossy()
+            ));
+            image.save(&out).unwrap();
+            eprintln!("wrote {}", out.display());
+        }
+    }
+
+    /// A mesh drawn from `camera` on the CPU: vertex colors (sRGB), shaded by
+    /// how squarely each triangle faces the camera, which is moved `back`
+    /// (layer units) behind where it is.
+    fn shade_mesh(
+        m: &gw_core::mesh::FlatMesh,
+        camera: &RenderCamera,
+        layer_from_world: Mat4,
+        back: f64,
+    ) -> image::RgbImage {
+        let (w, h) = (camera.width as usize, camera.height as usize);
+        let to_camera = |p: [f32; 3]| {
+            let layer = layer_from_world.transform_point3(Vec3::from(p)).as_dvec3();
+            camera.pose.to_camera(layer) + DVec3::new(0.0, 0.0, back)
+        };
+        let projected: Vec<DVec3> = m
+            .positions
+            .iter()
+            .map(|&p| {
+                let c = to_camera(p);
+                let xy = camera.focal * c.truncate() / c.z + camera.center;
+                DVec3::new(xy.x, xy.y, c.z)
+            })
+            .collect();
+        let mut depth = vec![f64::INFINITY; w * h];
+        let mut image = image::RgbImage::from_pixel(w as u32, h as u32, image::Rgb([40, 40, 48]));
+        let to_srgb = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8;
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| projected[i as usize]);
+            if a.z < 0.05 || b.z < 0.05 || c.z < 0.05 {
+                continue;
+            }
+            let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if area.abs() < 1e-12 {
+                continue;
+            }
+            // Facing from the camera-space normal.
+            let world = t.map(|i| to_camera(m.positions[i as usize]));
+            let n = (world[1] - world[0])
+                .cross(world[2] - world[0])
+                .normalize_or_zero();
+            let facing = n.dot(world[0].normalize_or_zero()).abs() as f32;
+            let color = m.colors[t[0] as usize];
+            let shade = 0.35 + 0.65 * facing;
+            let rgb = image::Rgb([0, 1, 2].map(|k| to_srgb(color[k] * shade)));
+            let x0 = a.x.min(b.x).min(c.x).floor().max(0.0) as usize;
+            let y0 = a.y.min(b.y).min(c.y).floor().max(0.0) as usize;
+            let x1 = (a.x.max(b.x).max(c.x).ceil() as i64).clamp(0, w as i64) as usize;
+            let y1 = (a.y.max(b.y).max(c.y).ceil() as i64).clamp(0, h as i64) as usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                    let wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                    let wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                    let wc = 1.0 - wa - wb;
+                    if wa < 0.0 || wb < 0.0 || wc < 0.0 {
+                        continue;
+                    }
+                    let z = wa * a.z + wb * b.z + wc * c.z;
+                    let i = y * w + x;
+                    if z < depth[i] {
+                        depth[i] = z;
+                        image.put_pixel(x as u32, y as u32, rgb);
+                    }
+                }
+            }
+        }
+        image
     }
 
     /// Points spread over a mesh's triangles, about `spacing` apart.
