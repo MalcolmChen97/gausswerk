@@ -208,6 +208,12 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    tests per model incl. OPENCV), anchor fit (depth/disparity × z/ray), normal
    convention detection, attach to a layer, frustums, alignment check. Test on
    the house: our anchor fit agrees with LichtFeld's sidecar.
+   *Done.* On the house (1246 PINHOLE views, 2M points) it reads in 1.2 s:
+   depth/z at 1.7 % median error (the anchors file agrees and is used),
+   normals linear OpenCV camera space (mean cosine 0.89 to the depth's
+   normals). A synthetic OPENCV dataset whose priors hold ray distances reads
+   as depth/ray. Not done yet: looking through a camera (the orbit camera has
+   no roll) and picking frustums; frustums are drawn over everything.
 2. **View depth.** Depth + alpha render from a capture view (pinhole, then
    resampled for distorted lenses), readback; compare against prior depth.
 3. **Views → field.** Free-space seeds and the TSDF from splat depth only (no

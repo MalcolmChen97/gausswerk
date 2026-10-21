@@ -3690,3 +3690,116 @@ fn layers_show_their_sh_bands_and_reduce_them() {
         Some(3)
     );
 }
+
+/// A COLMAP model of the grid: 8 pinhole cameras on two rings in front of and
+/// behind it, looking at its middle, and sparse points on its splats.
+fn write_grid_capture(dir: &std::path::Path) {
+    use glam::{DMat3, DQuat, DVec2, DVec3};
+    use gw_core::capture::{Lens, Pose, SparsePoints, View};
+    let look_at_origin = |c: DVec3| {
+        let z = (-c).normalize();
+        let x = z.cross(DVec3::Y).normalize();
+        let y = z.cross(x);
+        // Rows of the world-to-camera rotation are the camera's axes.
+        let rotation = DQuat::from_mat3(&DMat3::from_cols(x, y, z).transpose());
+        Pose {
+            rotation,
+            translation: -(rotation * c),
+        }
+    };
+    let views = (0..8)
+        .map(|k| {
+            let a = k as f64 * std::f64::consts::FRAC_PI_2;
+            let side = if k < 4 { 0.6 } else { -0.6 };
+            View {
+                name: format!("{k}.jpg"),
+                lens: 0,
+                pose: look_at_origin(DVec3::new(0.8 * a.cos(), 0.8 * a.sin(), side)),
+                observed: (0..400).collect(),
+                depth: None,
+                normal: None,
+                anchor: None,
+            }
+        })
+        .collect();
+    let positions: Vec<Vec3> = grid_cloud()
+        .positions
+        .iter()
+        .step_by(25)
+        .map(|&p| Vec3::from(p))
+        .collect();
+    let n = positions.len();
+    let model = gw_io::colmap::Model {
+        lenses: vec![Lens::pinhole(
+            64,
+            48,
+            DVec2::splat(50.0),
+            DVec2::new(32.0, 24.0),
+        )],
+        views,
+        points: SparsePoints {
+            positions,
+            colors: vec![[200; 3]; n],
+            errors: vec![0.5; n],
+            tracks: vec![4; n],
+        },
+    };
+    let files = gw_io::colmap::write_model_txt(&model);
+    let sparse = dir.join("sparse").join("0");
+    std::fs::create_dir_all(&sparse).unwrap();
+    std::fs::write(sparse.join("cameras.txt"), files.cameras).unwrap();
+    std::fs::write(sparse.join("images.txt"), files.images).unwrap();
+    std::fs::write(sparse.join("points3D.txt"), files.points).unwrap();
+}
+
+/// Pixels in the frustums' amber.
+fn amber_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let image = harness.render().expect("render");
+    image
+        .pixels()
+        .filter(|p| p[0] > 150 && p[1] > 100 && p[0] as i32 - p[2] as i32 > 80)
+        .count()
+}
+
+#[test]
+fn a_capture_attaches_shows_its_cameras_and_undoes() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("gw_app_capture_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_grid_capture(&dir);
+    let before = amber_pixels(&mut harness);
+
+    let ctx = harness.ctx.clone();
+    harness.state_mut().attach_capture(&ctx, dir.clone());
+    finish_job(&mut harness);
+    let _ = std::fs::remove_dir_all(&dir);
+    let capture = doc(&harness).layers[0].capture.clone().expect("attached");
+    assert_eq!(capture.views.len(), 8);
+    assert!(
+        capture.alignment.is_some_and(|a| a.is_good()),
+        "{:?}",
+        capture.alignment
+    );
+    assert!(
+        harness.state().status.starts_with("8 cameras (PINHOLE)"),
+        "{}",
+        harness.state().status
+    );
+    harness.step();
+    shot(&mut harness, "capture_cameras");
+    let with = amber_pixels(&mut harness);
+    assert!(with > before + 100, "{before} → {with}");
+
+    // Hidden from the View settings, then the attach is undone.
+    harness.state_mut().view_settings.capture_cameras = false;
+    harness.step();
+    assert!(amber_pixels(&mut harness) <= before + 10);
+    harness.state_mut().view_settings.capture_cameras = true;
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(doc(&harness).layers[0].capture.is_none());
+    assert!(amber_pixels(&mut harness) <= before + 10);
+}

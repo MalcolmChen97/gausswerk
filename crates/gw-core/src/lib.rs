@@ -7,6 +7,7 @@
 pub mod attributes;
 pub mod bake;
 pub mod bounds;
+pub mod capture;
 mod cloud;
 pub mod collision;
 mod command;

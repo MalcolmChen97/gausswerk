@@ -225,6 +225,9 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.adjust = saved.adjust.to_adjust();
         layer.contact_shadows = saved.contact_shadows.to_settings();
         layer.relit = saved.relit;
+        if let Some(root) = &saved.capture {
+            layer.capture = read_capture(root);
+        }
         layers.push(layer);
     }
     if layers.is_empty() {
@@ -289,6 +292,20 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     document.layer_of = layer_of;
     document.active_layer = manifest.active_layer.min(layers.len() - 1);
     document.layers = layers;
+    // Captures were read before the splats; check them against them now.
+    for index in 0..document.layers.len() {
+        let Some(capture) = &document.layers[index].capture else {
+            continue;
+        };
+        let centers = gw_core::capture::layer_centers(&document, index, 4_000_000);
+        let alignment = capture.alignment(&centers);
+        // Just made, so not shared yet: `get_mut` gives the capture back.
+        if let Some(capture) = document.layers[index].capture.as_mut()
+            && let Some(capture) = Arc::get_mut(&mut capture.0)
+        {
+            capture.alignment = alignment;
+        }
+    }
 
     let environment = match &manifest.environment {
         Some(env) => {
@@ -383,10 +400,31 @@ struct LayerEntry {
     contact_shadows: ContactShadowsEntry,
     #[serde(default = "yes")]
     relit: bool,
+    /// The folder of the capture attached to the layer, re-read on opening
+    /// (natively; the data isn't saved in the project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture: Option<String>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// Re-reads a layer's capture from its folder. A capture that can't be read
+/// (moved, or on the web, where there are no folders) leaves the layer
+/// without one rather than failing the project.
+fn read_capture(root: &str) -> Option<gw_core::capture::CaptureRef> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    let progress = gw_core::progress::Progress::default();
+    match crate::capture::read_capture(std::path::Path::new(root), progress.span(0.0, 1.0)) {
+        Ok(capture) => Some(gw_core::capture::CaptureRef::new(capture)),
+        Err(e) => {
+            log::warn!("capture {root} not attached: {e}");
+            None
+        }
+    }
 }
 
 impl LayerEntry {
@@ -419,6 +457,7 @@ impl LayerEntry {
             },
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
             relit: layer.relit,
+            capture: layer.capture.as_ref().map(|c| c.root.clone()),
         }
     }
 }
@@ -612,6 +651,41 @@ mod tests {
         let bytes = bytes.into_inner();
         assert!(is_project(&bytes));
         read_project(&bytes).unwrap()
+    }
+
+    #[test]
+    fn captures_are_read_again_from_their_folder() {
+        let dir = std::env::temp_dir().join(format!("gw_project_capture_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::capture::tests::write_dataset(&dir);
+        let progress = gw_core::progress::Progress::default();
+        let capture = crate::capture::read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        let mut doc = document();
+        doc.layers[3].capture = Some(gw_core::capture::CaptureRef::new(capture));
+        let doc = Arc::new(doc);
+
+        // Removed layers aren't saved, so the layer comes back as index 2.
+        let last = |p: &Project| {
+            p.document
+                .layers
+                .iter()
+                .find(|l| l.name == "last")
+                .unwrap()
+                .clone()
+        };
+        let read = round_trip(&doc, None);
+        let layer = last(&read);
+        let capture = layer.capture.as_ref().expect("capture re-read");
+        assert_eq!(capture.root, dir.to_string_lossy());
+        assert_eq!(capture.views.len(), 12);
+        // Checked against the layer's splats, which aren't where its points are.
+        assert!(capture.alignment.is_some_and(|a| !a.is_good()));
+        assert!(read.document.layers[0].capture.is_none());
+
+        // A capture that's gone leaves the layer without one.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let read = round_trip(&doc, None);
+        assert!(last(&read).capture.is_none());
     }
 
     #[test]

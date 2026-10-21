@@ -30,6 +30,8 @@ pub struct ViewSettings {
     pub mip_filter: bool,
     /// Gray out and tint locked splats so they stand out.
     pub tint_locked: bool,
+    /// Draw the cameras of the active layer's capture.
+    pub capture_cameras: bool,
 }
 
 impl Default for ViewSettings {
@@ -38,6 +40,7 @@ impl Default for ViewSettings {
             max_sh_degree: 3,
             mip_filter: false,
             tint_locked: true,
+            capture_cameras: true,
         }
     }
 }

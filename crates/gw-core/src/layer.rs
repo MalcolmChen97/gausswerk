@@ -4,6 +4,7 @@
 
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::capture::CaptureRef;
 use crate::mesh::{FlatMesh, MeshNode, MeshScene};
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
@@ -111,6 +112,9 @@ pub struct Layer {
     /// Splat layers: follow the scene's lights when splats are relit
     /// (Lighting tab). Off for layers that aren't lit surfaces, like a sky.
     pub relit: bool,
+    /// Splat layers: the capture (COLMAP cameras, priors) the splats were
+    /// trained from, in the layer's local space, if one is attached.
+    pub capture: Option<CaptureRef>,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
@@ -126,6 +130,7 @@ impl Layer {
             adjust: ColorAdjust::IDENTITY,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            capture: None,
             removed: false,
             content: LayerContent::Splats,
         }

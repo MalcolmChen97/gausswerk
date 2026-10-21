@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::progress::{Cancelled, Span};
 
 /// Number of threads to spread work over (1 on the web, where there are none).
-pub(crate) fn thread_count() -> usize {
+pub fn thread_count() -> usize {
     if cfg!(target_arch = "wasm32") {
         return 1;
     }
@@ -14,7 +14,7 @@ pub(crate) fn thread_count() -> usize {
 }
 
 /// Runs `work` on each item, spread over threads where there are several.
-pub(crate) fn parallel<T: Send>(
+pub fn parallel<T: Send>(
     items: &mut [T],
     work: impl Fn(&mut T) -> Result<(), Cancelled> + Sync,
 ) -> Result<(), Cancelled> {
@@ -48,7 +48,7 @@ pub(crate) fn parallel<T: Send>(
 
 /// Runs `work(first_plane, samples)` on slabs of whole z planes of `data`,
 /// reporting the share of slabs done to `progress`.
-pub(crate) fn for_each_slab<T: Send>(
+pub fn for_each_slab<T: Send>(
     data: &mut [T],
     plane: usize,
     progress: Span,
@@ -73,7 +73,7 @@ pub(crate) fn for_each_slab<T: Send>(
 
 /// Runs `work(first_index, items)` on chunks of `data`, reporting the share
 /// done to `progress`.
-pub(crate) fn for_each_chunk<T: Send>(
+pub fn for_each_chunk<T: Send>(
     data: &mut [T],
     progress: Span,
     work: impl Fn(usize, &mut [T]) + Sync,

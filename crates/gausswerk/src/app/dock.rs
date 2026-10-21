@@ -229,6 +229,7 @@ impl GausswerkApp {
         // filled in once every tab has had its say this frame.
         let slot = ui.painter().add(egui::Shape::Noop);
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
+        self.draw_capture_cameras(ui.painter(), rect);
 
         let tool_active = self.active_tool.is_some() || self.editing_axes;
         viewport::navigate(
@@ -398,6 +399,7 @@ impl GausswerkApp {
                     ui.end_row();
                 }
             });
+            self.capture_ui(ui);
             ui.separator();
         }
         self.view_settings_ui(ui);

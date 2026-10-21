@@ -1,4 +1,5 @@
 mod capture;
+mod dataset;
 mod dock;
 mod edit;
 mod jobs;
@@ -1299,6 +1300,19 @@ impl GausswerkApp {
                 {
                     ui.close();
                     self.loader.open_dialog(ctx, LoadMode::Environment);
+                }
+                if ui
+                    .add_enabled(
+                        self.capture_layer().is_some() && self.can_edit(),
+                        egui::Button::new("Attach Capture (COLMAP)…"),
+                    )
+                    .on_hover_text(
+                        "Attach the dataset the active splat layer was trained from: \n                         cameras, sparse points, depth and normal priors",
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.attach_capture_dialog(ctx);
                 }
                 ui.separator();
                 ui.add_enabled_ui(has_doc, |ui| {

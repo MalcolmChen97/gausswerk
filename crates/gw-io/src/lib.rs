@@ -1,5 +1,7 @@
 //! Importers and exporters for splat formats (PLY, .splat, .spz, ...) and meshes (glTF, OBJ).
 
+pub mod capture;
+pub mod colmap;
 pub mod mesh;
 pub mod ply;
 pub mod project;
