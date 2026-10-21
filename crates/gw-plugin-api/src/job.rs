@@ -81,6 +81,9 @@ pub struct ViewDepthRequest {
     /// Add the views' depth priors where the splats show no surface
     /// (`ViewMap::prior`).
     pub priors: bool,
+    /// Add the views' normal priors where there's a surface
+    /// (`ViewMap::normals`).
+    pub normals: bool,
 }
 
 /// The work of a [`ViewJob`], given the rendered maps and the part of the

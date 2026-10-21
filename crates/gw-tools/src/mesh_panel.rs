@@ -73,6 +73,9 @@ pub struct MeshPanel {
     /// With the views, fill where the splats are thin from their depth
     /// priors, if the capture has any.
     use_priors: bool,
+    /// With the views, weigh their rays and sharpen the mesh by their
+    /// normal priors, if the capture has any.
+    use_normals: bool,
     job: PanelJob,
 }
 
@@ -89,6 +92,7 @@ impl Default for MeshPanel {
             unlit: true,
             use_views: true,
             use_priors: true,
+            use_normals: true,
             job: PanelJob::default(),
         }
     }
@@ -158,6 +162,7 @@ impl MeshPanel {
                 cell,
                 only_selected: source.from_selection,
                 priors: self.use_priors && has_priors(doc, layer),
+                normals: self.use_normals && has_normals(doc, layer),
             });
         let work = move |source: MeshSource, progress: Span<'_>| -> Result<JobOutput, JobError> {
             let Some(mesh) = source.mesh(&settings, empty, progress)? else {
@@ -192,6 +197,17 @@ impl MeshPanel {
                     if mesh.priors_dropped > 0 {
                         message +=
                             &format!(" ({} more disagreed with the splats)", mesh.priors_dropped);
+                    }
+                    message += ".";
+                }
+                if mesh.normal_views > 0 {
+                    message += &format!(
+                        " Normal priors of {} views sharpened the surface",
+                        mesh.normal_views
+                    );
+                    if mesh.normals_dropped > 0 {
+                        message +=
+                            &format!(" ({} more disagreed with the splats)", mesh.normals_dropped);
                     }
                     message += ".";
                 }
@@ -466,20 +482,43 @@ impl MeshPanel {
                  splats), empty space they look through is carved, and floaters they \
                  saw through go."
             ));
-        if has_priors(doc, layer) {
+        let (depth, normals) = (has_priors(doc, layer), has_normals(doc, layer));
+        if depth || normals {
             ui.add_enabled_ui(self.use_views, |ui| {
                 ui.indent("priors", |ui| {
-                    ui.checkbox(&mut self.use_priors, "Fill thin spots from depth priors")
-                        .on_hover_text(
-                            "Where the splats are too faint to show a surface from a view, \
-                             use that photo's depth estimate instead (refit to the splats' \
-                             depth; views that still disagree are left out). Only near \
-                             splats: what you deleted stays deleted.",
-                        );
+                    if depth {
+                        ui.checkbox(&mut self.use_priors, "Fill thin spots from depth priors")
+                            .on_hover_text(
+                                "Where the splats are too faint to show a surface from a \
+                                 view, use that photo's depth estimate instead (refit to \
+                                 the splats' depth; views that still disagree are left \
+                                 out). Only near splats: what you deleted stays deleted.",
+                            );
+                    }
+                    if normals {
+                        ui.checkbox(&mut self.use_normals, "Sharpen with normal priors")
+                            .on_hover_text(
+                                "Use the photos' normal estimates: rays they show grazing \
+                                 a surface count less, and the mesh's vertices move onto \
+                                 the surfaces the views see, which brings back edges and \
+                                 corners that smoothing rounds off (by up to a cell). \
+                                 Views whose normals disagree with the splats are left \
+                                 out.",
+                            );
+                    }
                 });
             });
         }
     }
+}
+
+/// Whether layer `layer`'s capture has normal priors whose convention is
+/// known.
+fn has_normals(doc: &Document, layer: usize) -> bool {
+    doc.layers
+        .get(layer)
+        .and_then(|l| l.capture.as_ref())
+        .is_some_and(|c| c.priors.normals.is_some() && c.views_with_normals() > 0)
 }
 
 /// Whether layer `layer`'s capture has depth priors to use.

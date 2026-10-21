@@ -115,6 +115,10 @@ pub struct MeshSettings {
     pub color_detail: f32,
     /// Cells per tile side; 0 picks the largest that fits in memory.
     pub tile: usize,
+    /// Move vertices onto the planes the views' normal priors show, which
+    /// brings back edges and corners the smoothing rounded (if the views
+    /// have normal priors; `views::sharpen`).
+    pub sharpen: bool,
 }
 
 impl Default for MeshSettings {
@@ -131,6 +135,7 @@ impl Default for MeshSettings {
             simplify: 0.3,
             color_detail: 3.0,
             tile: 0,
+            sharpen: true,
         }
     }
 }
@@ -173,6 +178,10 @@ pub struct SplatMesh {
     /// and views whose prior was dropped as it disagreed with the splats.
     pub prior_views: usize,
     pub priors_dropped: usize,
+    /// The same for normal priors: views whose normal prior weighed their
+    /// rays and sharpened the mesh, and views whose prior was dropped.
+    pub normal_views: usize,
+    pub normals_dropped: usize,
 }
 
 /// A splat as the mesher sees it, in world space.
@@ -496,6 +505,10 @@ impl MeshSource {
                 v.views.iter().filter(|m| !m.prior.is_empty()).count()
             }),
             priors_dropped: self.views.as_ref().map_or(0, |v| v.priors_dropped),
+            normal_views: views.map_or(0, |v| {
+                v.views.iter().filter(|m| !m.normals.is_empty()).count()
+            }),
+            normals_dropped: self.views.as_ref().map_or(0, |v| v.normals_dropped),
         }))
     }
 }
@@ -740,6 +753,20 @@ impl TileJob<'_> {
                 progress.span(0.6, 0.65),
             )?;
             surface::relax(&mut positions, &indices, settings.relax, &pinned);
+        }
+        if settings.sharpen
+            && let Some(maps) = self.views
+        {
+            views::sharpen(
+                &grid,
+                maps,
+                gate,
+                &mut positions,
+                &indices,
+                &cubes,
+                &pinned,
+                progress.span(0.6, 0.65),
+            )?;
         }
         let new_index = surface::compact(&mut indices, positions.len(), |k| core[k]);
         let positions = surface::remap(&positions, &new_index);

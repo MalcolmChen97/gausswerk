@@ -8,6 +8,7 @@ use gw_core::bake::Placement;
 use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
 use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
+use gw_io::capture::{PriorKinds, PriorsDropped};
 use gw_plugin_api::{
     BakeRequest, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob, ViewWork,
 };
@@ -435,8 +436,8 @@ struct ViewRendering {
     maps: Vec<Option<ViewMap>>,
     world_from_layer: glam::Mat4,
     frame: FrameParams,
-    /// The capture, if its depth priors are added to the maps.
-    priors: Option<CaptureRef>,
+    /// The capture and which of its priors are added to the maps, if any.
+    priors: Option<(CaptureRef, PriorKinds)>,
     work: ViewWork,
 }
 
@@ -491,7 +492,13 @@ impl ViewTask {
                 renders,
                 world_from_layer,
                 frame,
-                priors: request.priors.then(|| capture.clone()),
+                priors: (request.priors || request.normals).then(|| {
+                    let kinds = PriorKinds {
+                        depth: request.priors,
+                        normals: request.normals,
+                    };
+                    (capture.clone(), kinds)
+                }),
                 work,
             })),
         })
@@ -548,20 +555,22 @@ impl ViewTask {
                 } = *r;
                 self.phase = ViewPhase::Working(Background::spawn(ctx, move || {
                     let (dropped, start) = match &priors {
-                        Some(capture) => (
+                        Some((capture, kinds)) => (
                             gw_io::capture::add_priors(
                                 capture,
                                 &mut maps,
+                                *kinds,
                                 progress.span(RENDERING, PRIORS),
                             )?,
                             PRIORS,
                         ),
-                        None => (0, RENDERING),
+                        None => (PriorsDropped::default(), RENDERING),
                     };
                     let maps = ViewMaps {
                         world_from_layer,
                         views: maps.into_iter().flatten().collect(),
-                        priors_dropped: dropped,
+                        priors_dropped: dropped.depth,
+                        normals_dropped: dropped.normals,
                     };
                     work(maps, progress.span(start, 1.0))
                 }));

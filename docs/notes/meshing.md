@@ -126,3 +126,13 @@
   House at 1024: refit 0.87 % median, 568 views, +7 % surface (tree crowns), 1.1 s.
   `real_mesh_renders` takes `GAUSSWERK_TEST_UP`/`_YAW`/`_PITCH`/`_ZOOM` (meshes from COLMAP
   splats keep the capture's axes, often −Y up).
+  Normal priors (stage 5; `ViewMap::add_normals`, `gw_io::capture::prior_normals`,
+  `views::sharpen`): Splats to Mesh → "Sharpen with normal priors" (`ViewDepthRequest::normals`,
+  `MeshSettings::sharpen`). Normals packed per surface pixel (octahedral, 32 bits; view dropped
+  if median |cos| to its depth normals < 0.7); splat rays weigh min(|cos| depth normal, prior
+  normal), prior pixels take the prior normal. Sharpening: per vertex (after Taubin, before the
+  core crop, boundary pinned) the least-squares meeting point of the planes of the samples
+  within 1.5 cells (point from the depth, normal from the prior; same side only; weight = area
+  × facing), held at 0.1 × weight, ≤ 1 cell: dual-contouring placement, so edges come back.
+  Synthetic cube: error 0.38 → 0.04 cells (95th percentile; 0.06 with ~10° noise). House: not
+  measured yet.

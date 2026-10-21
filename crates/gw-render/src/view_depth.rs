@@ -777,6 +777,7 @@ mod tests {
             world_from_layer,
             views: maps.into_iter().flatten().collect(),
             priors_dropped: 0,
+            normals_dropped: 0,
         };
         let pixels: usize = maps.views.iter().map(|m| m.depth.len()).sum();
         let solid: usize = maps.views.iter().map(|m| m.solid_pixels()).sum();
@@ -806,13 +807,20 @@ mod tests {
             .map(Some)
             .collect();
         let start = std::time::Instant::now();
-        let dropped =
-            gw_io::capture::add_priors(&capture, &mut maps, Progress::default().span(0.0, 1.0))
-                .unwrap();
+        let kinds = |depth, normals| gw_io::capture::PriorKinds { depth, normals };
+        let dropped = gw_io::capture::add_priors(
+            &capture,
+            &mut maps,
+            kinds(true, false),
+            Progress::default().span(0.0, 1.0),
+        )
+        .unwrap()
+        .depth;
         let maps = ViewMaps {
             world_from_layer,
             views: maps.into_iter().flatten().collect(),
             priors_dropped: dropped,
+            normals_dropped: 0,
         };
         let prior_pixels: usize = maps.views.iter().map(|m| m.prior.len()).sum();
         let mut errors: Vec<f32> = maps
@@ -837,11 +845,38 @@ mod tests {
             prior.indices.len() / 3,
             prior.floaters
         );
+
+        // And with the normal priors too.
+        let mut views = source.views.take().unwrap();
+        let mut maps: Vec<Option<ViewMap>> = views.views.drain(..).map(Some).collect();
+        let start = std::time::Instant::now();
+        views.normals_dropped = gw_io::capture::add_priors(
+            &capture,
+            &mut maps,
+            kinds(false, true),
+            Progress::default().span(0.0, 1.0),
+        )
+        .unwrap()
+        .normals;
+        views.views = maps.into_iter().flatten().collect();
+        let with_normals = views.views.iter().filter(|m| !m.normals.is_empty()).count();
+        eprintln!(
+            "normal priors: {with_normals} views ({} dropped) in {:.1?}",
+            views.normals_dropped,
+            start.elapsed()
+        );
+        source.views = Some(views);
+        let (normals, normals_time) = mesh(&source);
+        eprintln!(
+            "with views, priors and normals: {} triangles in {normals_time:.1?}",
+            normals.indices.len() / 3,
+        );
         drop(source);
         let results = [
             ("opacity field", "opacity", plain),
             ("with views", "views", seen),
             ("views + priors", "priors", prior),
+            ("+ normals", "normals", normals),
         ];
 
         if let Some(path) = var("GAUSSWERK_TEST_REFERENCE") {

@@ -362,6 +362,37 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    a layer is cropped through an object (a transformer box at the garden's
    edge), priors add a slab about a coarse sample past the cut.
 5. **Normal priors**: sample weights, then vertex refinement.
+   *Implemented, synthetic tests only so far* (the house check is pending).
+   Splats to Mesh → "Sharpen with normal priors" (`ViewDepthRequest::normals`,
+   `MeshSettings::sharpen`). `gw_io::capture::prior_normals` decodes a
+   view's normals (the detected convention) at its map's pixels;
+   `ViewMap::add_normals` keeps them, packed octahedrally in 32 bits, at
+   pixels with a surface (the splats' or the depth prior's), and drops the
+   view if their median |cos| to the normals of the splats' depth is
+   under 0.7. What changed from the plan:
+   - Weights: a splat ray's weight is the smaller of its |cos| to the
+     depth's normal and to the prior's (rays the prior sees grazing go);
+     its distances and reach behind stay on the depth's normal. Prior
+     pixels take the normal prior's normal and facing instead of the
+     differences of the (blurry) prior depth.
+   - Refinement isn't a normal-only fit (Nehab, Sun et al.): a target
+     normal per vertex can't sharpen a rounded edge, as pixels of both
+     faces average to the bevel's normal. Instead each pixel is a point
+     *and* a normal (Hermite data), and each vertex moves to the
+     least-squares meeting point of the planes `n · (v − p) = 0` of the
+     samples within 1.5 cells of it (as dual contouring places vertices),
+     held where it was at 0.1 × their weight and moved ≤ 1 cell. Samples
+     facing away from the vertex's normal (a thin wall's back) don't
+     count; each view counts by surface area × facing, however fine its
+     pixels. Per tile after Taubin, before the crop to the core;
+     boundary vertices stay put. Samples are sorted by lattice cube
+     (counting sort), so a vertex reads its 3³ cubes.
+   Synthetic (`meshing::tests`, 64 cells, 24 views): a cube's vertices are
+   0.21 / 0.38 / 0.57 cells from its true surface (mean / 95th percentile
+   / max) after blur + Taubin; with exact normal priors 0.02 / 0.04 / 0.08,
+   with ~10° of noise 0.03 / 0.06 / 0.13. A sphere stays round (radius
+   1.0062 ± 0.0069 → 1.0010 ± 0.0026: vertices settle on the views'
+   surface).
 6. **Photo texturing** (separate doc).
 
 Stages 1–3 help every COLMAP-trained scene, priors or not.

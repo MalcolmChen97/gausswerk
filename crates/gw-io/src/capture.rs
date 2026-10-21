@@ -245,16 +245,63 @@ pub fn prior_depth(
     Ok(Some(out))
 }
 
-/// Adds each view's depth prior to its map where the splats show no surface,
-/// refit to the map's depth (`ViewMap::add_prior`); `maps[i]` is the map of
-/// `capture.views[i]`, if it was rendered. Returns how many views' priors
-/// were dropped: they disagreed with the splats even refit, or their file
-/// couldn't be read.
+/// A view's normal prior as camera-space (OpenCV) unit normals at the pixel
+/// centers of `lens` (the view's lens at a depth map's size), row by row,
+/// zero where the prior has none. `Ok(None)` if the view has no normal prior
+/// or the capture's normals have no known convention.
+pub fn prior_normals(
+    capture: &Capture,
+    view: &View,
+    lens: &Lens,
+) -> Result<Option<Vec<Vec3>>, IoError> {
+    let (Some(file), Some(detected)) = (&view.normal, capture.priors.normals) else {
+        return Ok(None);
+    };
+    let image = read_prior(&Path::new(&capture.root).join(file), 3)?;
+    let camera_from_world = view.pose.rotation.as_quat();
+    let ratio = DVec2::new(
+        image.width as f64 / lens.width as f64,
+        image.height as f64 / lens.height as f64,
+    );
+    let mut out = Vec::with_capacity((lens.width * lens.height) as usize);
+    for y in 0..lens.height {
+        for x in 0..lens.width {
+            let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+            let n = image.pixel(p * ratio).and_then(|(px, py)| {
+                let encoded = [0, 1, 2].map(|c| image.at(px, py, c));
+                detected.convention.decode(encoded, camera_from_world)
+            });
+            out.push(n.unwrap_or(Vec3::ZERO));
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Which priors [`add_priors`] adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PriorKinds {
+    pub depth: bool,
+    pub normals: bool,
+}
+
+/// How many views' priors [`add_priors`] dropped: they disagreed with the
+/// splats (depth even refit), or their file couldn't be read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PriorsDropped {
+    pub depth: usize,
+    pub normals: usize,
+}
+
+/// Adds each view's priors to its map: the depth prior where the splats
+/// show no surface, refit to the map's depth (`ViewMap::add_prior`), then
+/// the normal prior where there's a surface (`ViewMap::add_normals`).
+/// `maps[i]` is the map of `capture.views[i]`, if it was rendered.
 pub fn add_priors(
     capture: &Capture,
     maps: &mut [Option<ViewMap>],
+    kinds: PriorKinds,
     progress: Span,
-) -> Result<usize, Cancelled> {
+) -> Result<PriorsDropped, Cancelled> {
     let mut jobs: Vec<(&View, &mut ViewMap)> = capture
         .views
         .iter()
@@ -262,20 +309,37 @@ pub fn add_priors(
         .filter_map(|(view, map)| Some((view, map.as_mut()?)))
         .collect();
     let total = jobs.len().max(1);
-    let (done, dropped) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let done = AtomicUsize::new(0);
+    let (depth_dropped, normals_dropped) = (AtomicUsize::new(0), AtomicUsize::new(0));
     parallel(&mut jobs, |(view, map)| {
-        let added = match prior_depth(capture, view, &map.lens) {
-            Ok(Some(prior)) => map.add_prior(&prior),
-            Ok(None) => true,
-            Err(_) => false,
-        };
-        if !added {
-            dropped.fetch_add(1, Ordering::Relaxed);
+        let drop = |count: &AtomicUsize| count.fetch_add(1, Ordering::Relaxed);
+        if kinds.depth {
+            let added = match prior_depth(capture, view, &map.lens) {
+                Ok(Some(prior)) => map.add_prior(&prior),
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            if !added {
+                drop(&depth_dropped);
+            }
+        }
+        if kinds.normals {
+            let added = match prior_normals(capture, view, &map.lens) {
+                Ok(Some(normals)) => map.add_normals(&normals),
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            if !added {
+                drop(&normals_dropped);
+            }
         }
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
         progress.set(d as f32 / total as f32)
     })?;
-    Ok(dropped.into_inner())
+    Ok(PriorsDropped {
+        depth: depth_dropped.into_inner(),
+        normals: normals_dropped.into_inner(),
+    })
 }
 
 /// The lens of a view for a prior image of a different size than the photo.
@@ -734,7 +798,31 @@ pub(crate) mod tests {
                 }
             }
             assert!(checked > 4000, "{checked}");
+            // The normal priors: the wall's normal, in camera space.
+            let normals = prior_normals(&capture, view, &lens).unwrap().unwrap();
+            let known: Vec<&Vec3> = normals.iter().filter(|v| **v != Vec3::ZERO).collect();
+            assert!(known.len() > 4000, "{}", known.len());
+            for v in known {
+                assert!(v.as_dvec3().dot(n_c).abs() > 0.999, "{v}");
+            }
         }
+        // Maps whose splats show the wall take the normals.
+        let mut maps: Vec<Option<ViewMap>> = capture
+            .views
+            .iter()
+            .map(|view| {
+                let lens = capture.lens(view).scaled(80, 60);
+                let z = prior_depth(&capture, view, &lens).unwrap().unwrap();
+                Some(ViewMap::from_depth(view.pose, lens, z))
+            })
+            .collect();
+        let kinds = PriorKinds {
+            depth: false,
+            normals: true,
+        };
+        let dropped = add_priors(&capture, &mut maps, kinds, progress.span(0.0, 1.0)).unwrap();
+        assert_eq!(dropped, PriorsDropped::default());
+        assert!(maps.iter().flatten().all(|m| !m.normals.is_empty()));
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(capture.views.len(), 12);

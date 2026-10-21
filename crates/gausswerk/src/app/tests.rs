@@ -3873,11 +3873,13 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
             only_selected: false,
             // The capture has none: the maps come without.
             priors: true,
+            normals: true,
         },
         work: Box::new(move |maps, progress| {
             progress.set(1.0)?;
             assert!(maps.views.iter().all(|v| v.prior.is_empty()));
-            assert_eq!(maps.priors_dropped, 0);
+            assert!(maps.views.iter().all(|v| v.normals.is_empty()));
+            assert_eq!((maps.priors_dropped, maps.normals_dropped), (0, 0));
             let solid: Vec<usize> = maps.views.iter().map(|v| v.solid_pixels()).collect();
             *record.lock().unwrap() = Some(solid);
             Ok(JobOutput {

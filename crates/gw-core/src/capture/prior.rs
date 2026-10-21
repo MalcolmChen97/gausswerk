@@ -1,6 +1,7 @@
 //! Depth priors for meshing (stage 4 of `docs/design/capture-priors.md`): a
 //! view's prior where its splats show no surface, so meshing can fill spots
-//! the splats left thin.
+//! the splats left thin. And normal priors (stage 5), which weigh the views'
+//! rays and sharpen the mesh ([`ViewMap::add_normals`]).
 //!
 //! A prior anchored to the sparse points is a few percent off, and not
 //! evenly: MoGe bends depth (nearer than the splats close up, further in the
@@ -9,10 +10,10 @@
 //! smooth correction over the image, the median ratio left per region.
 //! Views whose prior still disagrees are dropped.
 
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 
 use super::anchor::{self, AnchorSample, DepthReading, Distance, PriorSpace};
-use super::depth::{EDGE_STEP, MIN_FACING, PriorPixel, ViewMap};
+use super::depth::{EDGE_STEP, MIN_FACING, NO_NORMAL, PriorPixel, ViewMap, pack_normal};
 
 /// Refit priors further off the splats' depth than this (median relative
 /// error) are dropped.
@@ -165,7 +166,92 @@ impl ViewMap {
         self.prior_error = error;
         true
     }
+
+    /// Adds the view's normal prior (`normals`: camera space per map pixel,
+    /// OpenCV axes, zero for none) at the pixels with a surface: the
+    /// splats' and, after [`ViewMap::add_prior`], the depth prior's, whose
+    /// normals it replaces (MoGe's normals are its own estimate, sharper
+    /// than its depth's differences). Prior pixels it shows grazing are
+    /// dropped. Returns `false`, adding nothing, if the normals disagree
+    /// with the splats' depth (median cosine to its normals under
+    /// [`MIN_NORMAL_AGREEMENT`]) or there's too little of it to tell.
+    pub fn add_normals(&mut self, normals: &[Vec3]) -> bool {
+        let (w, h) = (self.lens.width, self.lens.height);
+        let n = (w * h) as usize;
+        if normals.len() != n || self.depth.len() != n {
+            return false;
+        }
+        let rays: Vec<Option<DVec3>> = (0..n as u32).map(|i| self.ray(i % w, i / w)).collect();
+        // Turned to the camera.
+        let normal_at = |i: usize| -> Option<Vec3> {
+            let v = normals[i];
+            let ray = rays[i]?.as_vec3();
+            (v.length_squared() > 0.25).then(|| {
+                let v = v.normalize();
+                if v.dot(ray) > 0.0 { -v } else { v }
+            })
+        };
+
+        // Agreement with the normals of the splats' depth, from each solid
+        // pixel and its right and lower neighbours.
+        let point = |i: usize| -> Option<DVec3> {
+            let z = self.depth[i];
+            z.is_finite().then_some(())?;
+            Some(rays[i]? * z as f64)
+        };
+        let mut cosines = Vec::new();
+        for y in 0..h.saturating_sub(1) {
+            for x in 0..w.saturating_sub(1) {
+                let i = (y * w + x) as usize;
+                let (Some(p), Some(right), Some(down), Some(prior)) =
+                    (point(i), point(i + 1), point(i + w as usize), normal_at(i))
+                else {
+                    continue;
+                };
+                let d = (right - p).cross(down - p).normalize_or_zero().as_vec3();
+                if d.dot(p.normalize_or_zero().as_vec3()).abs() < MIN_FACING {
+                    continue;
+                }
+                cosines.push(prior.dot(d).abs());
+            }
+        }
+        if cosines.len() < MIN_SAMPLES {
+            return false;
+        }
+        let mid = cosines.len() / 2;
+        if *cosines.select_nth_unstable_by(mid, f32::total_cmp).1 < MIN_NORMAL_AGREEMENT {
+            return false;
+        }
+
+        let mut packed = vec![NO_NORMAL; n];
+        for (i, out) in packed.iter_mut().enumerate() {
+            if self.depth[i].is_finite()
+                && let Some(v) = normal_at(i)
+            {
+                *out = pack_normal(v);
+            }
+        }
+        self.prior.retain_mut(|p| {
+            let i = p.index as usize;
+            let (Some(v), Some(ray)) = (normal_at(i), rays[i]) else {
+                // Keeps the depth's normal.
+                return true;
+            };
+            let facing = -v.dot(ray.normalize().as_vec3());
+            packed[i] = pack_normal(v);
+            p.normal = v;
+            p.facing = facing;
+            facing >= MIN_FACING
+        });
+        self.normals = packed;
+        true
+    }
 }
+
+/// A view's normal prior is dropped if the median cosine of its normals to
+/// those of the splats' depth is lower than this. (On the house, MoGe's
+/// normals have a mean cosine of 0.89 to those of its own depth.)
+pub const MIN_NORMAL_AGREEMENT: f32 = 0.7;
 
 /// A smooth factor over an image: per region the median ratio of the
 /// splats' depth to the fitted prior, regions without enough samples filled
@@ -315,6 +401,62 @@ mod tests {
             );
             assert!(p.facing > 0.5);
         }
+    }
+
+    /// The wall's normal at pixel `(x, y)`, camera space, facing the camera
+    /// (from its points there and a pixel to the right and below).
+    fn wall_normal(x: u32, y: u32) -> Vec3 {
+        let point = |x: u32, y: u32| {
+            let r = Vec3::new(
+                (x as f32 + 0.5 - 80.0) / 150.0,
+                (y as f32 + 0.5 - 60.0) / 150.0,
+                1.0,
+            );
+            r * truth(x, y)
+        };
+        let p = point(x, y);
+        let n = (point(x + 1, y) - p).cross(point(x, y + 1) - p).normalize();
+        if n.dot(p) > 0.0 { -n } else { n }
+    }
+
+    #[test]
+    fn normal_priors_that_agree_with_the_splats_are_added() {
+        let mut map = holed_map();
+        let depth_prior: Vec<f32> = (0..W * H).map(|i| truth(i % W, i / W)).collect();
+        assert!(map.add_prior(&depth_prior));
+        let before = map.prior.len();
+        // Stored facing away from the camera, as some tools do: turned.
+        let normals: Vec<Vec3> = (0..W * H).map(|i| -wall_normal(i % W, i / W)).collect();
+        assert!(map.add_normals(&normals));
+        // At the splats' surface and the prior's pixels, not at edges.
+        for i in 0..(W * H) as usize {
+            let has = map.normal(i).is_some();
+            let prior = map.prior.iter().any(|p| p.index as usize == i);
+            assert_eq!(has, map.depth[i].is_finite() || prior, "pixel {i}");
+        }
+        let i = (30 * W + 20) as usize;
+        let want = wall_normal(20, 30);
+        assert!(map.normal(i).unwrap().angle_between(want) < 1e-3);
+        // The prior pixels take the normal prior's normal.
+        assert_eq!(map.prior.len(), before);
+        for p in &map.prior {
+            let packed = map.normal(p.index as usize).unwrap();
+            assert!(p.normal.angle_between(packed) < 1e-3);
+        }
+    }
+
+    #[test]
+    fn normal_priors_that_disagree_with_the_splats_are_dropped() {
+        let mut map = holed_map();
+        // Normals of some other view, scattered every which way.
+        let normals: Vec<Vec3> = (0..W * H)
+            .map(|i| {
+                let f = |k: f32| (i as f32 * k).fract() * 2.0 - 1.0;
+                Vec3::new(f(0.618), f(0.414), f(0.271))
+            })
+            .collect();
+        assert!(!map.add_normals(&normals));
+        assert!(map.normals.is_empty());
     }
 
     #[test]

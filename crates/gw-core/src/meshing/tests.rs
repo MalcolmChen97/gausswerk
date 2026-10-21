@@ -535,6 +535,7 @@ fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
         world_from_layer: glam::Mat4::IDENTITY,
         views,
         priors_dropped: 0,
+        normals_dropped: 0,
     }
 }
 
@@ -737,6 +738,7 @@ fn lawn_views(noise: f64) -> ViewMaps {
         world_from_layer: glam::Mat4::IDENTITY,
         views,
         priors_dropped: 0,
+        normals_dropped: 0,
     }
 }
 
@@ -887,6 +889,7 @@ fn railing_views() -> ViewMaps {
         world_from_layer: glam::Mat4::IDENTITY,
         views,
         priors_dropped: 0,
+        normals_dropped: 0,
     }
 }
 
@@ -941,4 +944,161 @@ fn views_keep_thin_bars_in_place() {
             "bar {k}: radius {radius}"
         );
     }
+}
+
+/// Half the side of the cube of [`cube_views`].
+const CUBE: f32 = 1.0;
+
+/// What [`sphere_views`]'s cameras see of a cube of half side [`CUBE`] at
+/// the origin, no normals.
+fn cube_views() -> ViewMaps {
+    let half = CUBE as f64;
+    let mut maps = sphere_views(1.0);
+    for map in &mut maps.views {
+        let (w, h) = (map.lens.width, map.lens.height);
+        let eye = map.pose.center();
+        for py in 0..h {
+            for px in 0..w {
+                let ray = map.ray(px, py).unwrap();
+                let d = map.pose.to_world_direction(ray);
+                // Slabs: the ray enters the cube at the latest entry.
+                let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
+                for a in 0..3 {
+                    let (ta, tb) = ((-half - eye[a]) / d[a], (half - eye[a]) / d[a]);
+                    t0 = t0.max(ta.min(tb));
+                    t1 = t1.min(ta.max(tb));
+                }
+                // `ray` has z = 1, so `t` along it is camera z.
+                map.depth[(py * w + px) as usize] = if t0 < t1 && t0 > 0.0 {
+                    t0 as f32
+                } else {
+                    f32::NAN
+                };
+            }
+        }
+    }
+    maps
+}
+
+/// Gives every surface pixel of `maps` the normal `normal_at` its point,
+/// turned by up to about `noise` radians (a hash per view and pixel), as
+/// its normal prior.
+fn with_normals(mut maps: ViewMaps, normal_at: impl Fn(Vec3) -> Vec3, noise: f32) -> ViewMaps {
+    use crate::capture::depth::{NO_NORMAL, pack_normal};
+    for (k, map) in maps.views.iter_mut().enumerate() {
+        let w = map.lens.width;
+        let mut normals = vec![NO_NORMAL; map.depth.len()];
+        for (i, out) in normals.iter_mut().enumerate() {
+            let z = map.depth[i];
+            if !z.is_finite() {
+                continue;
+            }
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            let camera = map.ray(x, y).unwrap() * z as f64;
+            let world = map.pose.rotation.inverse() * (camera - map.pose.translation);
+            let n = normal_at(world.as_vec3());
+            let hash = |s: u32| {
+                let v =
+                    (i as u32).wrapping_mul(2_654_435_761) ^ (k as u32 + s).wrapping_mul(40_503);
+                (v.wrapping_mul(2_246_822_519) >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
+            };
+            let n = (n + Vec3::new(hash(1), hash(2), hash(3)) * noise).normalize();
+            *out = pack_normal((map.pose.rotation.as_quat() * n).normalize());
+        }
+        map.normals = normals;
+    }
+    maps
+}
+
+/// The cube's face normal at `p` on it.
+fn cube_normal(p: Vec3) -> Vec3 {
+    let a = p.abs().max_position();
+    let mut n = Vec3::ZERO;
+    n[a] = p[a].signum();
+    n
+}
+
+/// Distances of a mesh's vertices from the surface of the cube of
+/// [`cube_views`]: mean, 95th percentile and largest.
+fn cube_errors(m: &SplatMesh) -> (f32, f32, f32) {
+    let mut d: Vec<f32> = m
+        .positions
+        .iter()
+        .map(|&p| {
+            let q = Vec3::from(p).abs() - Vec3::splat(CUBE);
+            (q.max(Vec3::ZERO).length() + q.max_element().min(0.0)).abs()
+        })
+        .collect();
+    d.sort_by(f32::total_cmp);
+    let mean = d.iter().sum::<f32>() / d.len() as f32;
+    (mean, d[d.len() * 95 / 100], d[d.len() - 1])
+}
+
+#[test]
+fn normal_priors_sharpen_edges_the_smoothing_rounded() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let cloud = cube_cloud(CUBE, 96);
+    let rounded = mesh_seen(cloud.clone(), Some(cube_views()), settings);
+    let exact = mesh_seen(
+        cloud.clone(),
+        Some(with_normals(cube_views(), cube_normal, 0.0)),
+        settings,
+    );
+    // MoGe-like: ~10° off.
+    let noisy = mesh_seen(
+        cloud,
+        Some(with_normals(cube_views(), cube_normal, 0.3)),
+        settings,
+    );
+    assert_eq!((rounded.normal_views, exact.normal_views), (0, 24));
+    let cell = exact.cell;
+    let errors = [&rounded, &exact, &noisy].map(cube_errors);
+    for (name, (mean, p95, max)) in ["rounded", "exact", "noisy"].iter().zip(errors) {
+        eprintln!(
+            "{name}: mean {:.3}, 95 % {:.3}, max {:.3} cells",
+            mean / cell,
+            p95 / cell,
+            max / cell
+        );
+    }
+    let [(_, r_95, r_max), (_, e_95, e_max), (n_mean, n_95, n_max)] = errors;
+    for m in [&exact, &noisy] {
+        assert!(is_closed(m));
+        let (volume, _, _) = measure(m);
+        let want = 8.0 * CUBE.powi(3);
+        assert!((volume / want - 1.0).abs() < 0.01, "volume {volume}");
+    }
+    // The corners and edges come back,
+    assert!(r_max > 0.4 * cell, "rounded: largest error {r_max}");
+    assert!(e_max < 0.25 * r_max, "exact: largest error {e_max}");
+    assert!(e_95 < 0.25 * r_95, "exact: 95th percentile {e_95}");
+    // and noisy normals still help.
+    assert!(
+        n_95 < 0.5 * r_95 && n_max < 0.5 * r_max,
+        "noisy: {n_95}, {n_max}"
+    );
+    assert!(n_mean < 0.1 * cell, "noisy: mean {n_mean}");
+}
+
+#[test]
+fn sharpening_keeps_curved_surfaces_round() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let cloud = sphere_cloud(1.0, 20_000);
+    let plain = mesh_seen(cloud.clone(), Some(sphere_views(1.0)), settings);
+    let views = with_normals(sphere_views(1.0), Vec3::normalize, 0.3);
+    let sharp = mesh_seen(cloud, Some(views), settings);
+    let ((_, p_mean, p_spread), (volume, mean, spread)) = (measure(&plain), measure(&sharp));
+    eprintln!("radius {p_mean:.4} ± {p_spread:.4} → {mean:.4} ± {spread:.4}");
+    assert!(is_closed(&sharp));
+    assert!((volume / SPHERE - 1.0).abs() < 0.02, "volume {volume}");
+    assert!((mean - 1.0).abs() < 0.005, "mean radius {mean}");
+    assert!(spread <= p_spread.max(0.01), "radius spread {spread}");
 }

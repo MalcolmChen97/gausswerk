@@ -343,6 +343,11 @@ pub struct ViewMap {
     pub prior: Vec<PriorPixel>,
     /// The refit prior's median relative error against the splats' depth.
     pub prior_error: f32,
+    /// The view's normal prior (`super::prior`) at the pixels with a surface
+    /// (the splats' or the depth prior's), packed by [`pack_normal`]: camera
+    /// space, turned to the camera; [`NO_NORMAL`] elsewhere. Empty without
+    /// one.
+    pub normals: Vec<u32>,
 }
 
 /// A pixel's surface from a depth prior.
@@ -386,7 +391,14 @@ impl ViewMap {
             depth,
             prior: Vec::new(),
             prior_error: 0.0,
+            normals: Vec::new(),
         }
+    }
+
+    /// The normal prior at pixel index `i` (camera space, unit length,
+    /// turned to the camera), if there is one.
+    pub fn normal(&self, i: usize) -> Option<Vec3> {
+        unpack_normal(*self.normals.get(i)?)
     }
 
     /// Pixels with a surface.
@@ -408,6 +420,41 @@ impl ViewMap {
     }
 }
 
+/// A packed normal that holds none.
+pub const NO_NORMAL: u32 = 0;
+
+/// Packs a unit vector into 32 bits: octahedral coordinates (Cigolle et al.
+/// 2014, "A survey of efficient representations for independent unit
+/// vectors") at 16 bits each, offset so that no vector packs to
+/// [`NO_NORMAL`]. Within ~0.005° of the vector.
+pub fn pack_normal(n: Vec3) -> u32 {
+    let n = n / (n.x.abs() + n.y.abs() + n.z.abs());
+    let (mut u, mut v) = (n.x, n.y);
+    if n.z < 0.0 {
+        // The lower half folds over onto the corners.
+        (u, v) = (
+            (1.0 - n.y.abs()) * n.x.signum(),
+            (1.0 - n.x.abs()) * n.y.signum(),
+        );
+    }
+    let q = |c: f32| ((c.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65534.0).round() as u32 + 1;
+    q(u) | q(v) << 16
+}
+
+/// The unit vector [`pack_normal`] packed, `None` for [`NO_NORMAL`].
+pub fn unpack_normal(packed: u32) -> Option<Vec3> {
+    if packed == NO_NORMAL {
+        return None;
+    }
+    let c = |q: u32| (q & 0xffff).saturating_sub(1) as f32 / 65534.0 * 2.0 - 1.0;
+    let (u, v) = (c(packed), c(packed >> 16));
+    let z = 1.0 - u.abs() - v.abs();
+    // Unfold the lower half.
+    let t = (-z).max(0.0);
+    let (x, y) = (u - t * u.signum(), v - t * v.signum());
+    Some(Vec3::new(x, y, z).normalize())
+}
+
 /// A capture's views with the splats' surface depth, for meshing; the
 /// capture (and so the maps) is in the layer's space, placed in the world
 /// by `world_from_layer`.
@@ -418,6 +465,9 @@ pub struct ViewMaps {
     /// Views whose depth prior was dropped: it didn't agree with the
     /// splats' depth even refit.
     pub priors_dropped: usize,
+    /// Views whose normal prior was dropped: it didn't agree with the
+    /// normals of the splats' depth.
+    pub normals_dropped: usize,
 }
 
 /// Sizes (longer side, pixels) of the capture's views' depth maps for
@@ -494,6 +544,30 @@ mod tests {
     use super::*;
     use crate::capture::{Distortion, LensModel};
     use glam::DQuat;
+
+    #[test]
+    fn normals_pack_closely() {
+        // Small angles by the cross product: acos is too coarse near 1 in f32.
+        let mut worst = 0.0f32;
+        for i in 0..2000 {
+            let f = |k: f32| (i as f32 * k).fract() * 2.0 - 1.0;
+            let n = Vec3::new(f(0.618), f(0.414), f(0.271)).normalize_or(Vec3::Z);
+            let packed = pack_normal(n);
+            assert_ne!(packed, NO_NORMAL);
+            worst = worst.max(unpack_normal(packed).unwrap().cross(n).length().asin());
+        }
+        for n in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
+            worst = worst.max(
+                unpack_normal(pack_normal(n))
+                    .unwrap()
+                    .cross(n)
+                    .length()
+                    .asin(),
+            );
+        }
+        assert!(worst.to_degrees() < 0.005, "{}°", worst.to_degrees());
+        assert_eq!(unpack_normal(NO_NORMAL), None);
+    }
 
     fn capture_with(lens: Lens) -> (Capture, View) {
         let view = View {
