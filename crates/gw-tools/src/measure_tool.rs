@@ -93,8 +93,11 @@ impl MeasureTool {
     }
 
     /// Starts or reads back the pick under the cursor, so the tool shows
-    /// where a click would land. Waits while a click's pick is out: the app
-    /// runs one pick at a time and a newer request replaces a waiting one.
+    /// where a click would land. One at a time, each asked once the last has
+    /// answered: the app runs one pick at a time and a newer request replaces
+    /// a waiting one, which then never answers, so asking on every move would
+    /// get no answers until the cursor stops. Also waits while a click's pick
+    /// is out, so as not to replace it.
     fn track_hover(&mut self, ctx: &mut ToolContext<'_>, pointer: Option<Pos2>) {
         if let Some(handle) = &self.hover_pick
             && let Some(point) = handle.result()
@@ -112,7 +115,7 @@ impl MeasureTool {
         let stale = self
             .hover_at
             .is_none_or(|(at, v)| at.distance(pos) > 0.5 || v != view);
-        if self.click_pick.is_none() && stale {
+        if self.click_pick.is_none() && self.hover_pick.is_none() && stale {
             let px = ctx.to_viewport_px(pos);
             self.hover_pick = Some(ctx.pick(px));
             self.hover_at = Some((pos, view));

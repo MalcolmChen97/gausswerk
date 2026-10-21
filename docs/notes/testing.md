@@ -17,6 +17,9 @@
   `GAUSSWERK_TEST_PLY=<file> [GAUSSWERK_TEST_UP=+z] [GAUSSWERK_TEST_UNITS=0.035]
   GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored --nocapture
   real_scene_walk` drops a walker above the scene's middle and walks (the house is +Z up).
+  `GAUSSWERK_TEST_PROJECT=<file.gwproj> cargo test --release -p gausswerk -- --ignored --nocapture
+  real_project_pick_latency` times the Measure tool's hover picks (house `splat.gwproj`, 1600×1000:
+  ~21 ms frames, a pick answered in 2 frames; ~5 GB peak memory).
 - The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
   the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other

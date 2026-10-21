@@ -563,6 +563,8 @@ impl<'a> EditorContext<'a> {
     /// [`ToolContext::to_viewport_px`]) is; the answer arrives in the handle
     /// a few frames later. One pick runs at a time: a newer request replaces
     /// one still waiting its turn, whose handle then never gets an answer.
+    /// So to follow the cursor, ask again only once the last handle has
+    /// answered; asking on every move gets no answers until it stops.
     pub fn pick(&mut self, viewport_px: [f32; 2]) -> PickHandle {
         let handle = PickHandle::default();
         self.actions.retain(|a| !matches!(a, ToolAction::Pick(..)));

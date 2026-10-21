@@ -4004,7 +4004,11 @@ fn measure_and_set_length_scale_the_scene() {
     let d = doc(&harness);
     assert_eq!(d.units_per_meter, Some(1.0));
     let t = d.layers[0].transform;
-    assert!((t.scale - glam::Vec3::splat(2.0)).abs().max_element() < 0.04, "{}", t.scale);
+    assert!(
+        (t.scale - glam::Vec3::splat(2.0)).abs().max_element() < 0.04,
+        "{}",
+        t.scale
+    );
     // About the measurement's middle, the origin.
     assert!(t.translation.length() < 0.02, "{}", t.translation);
     harness.get_by_label_contains("Scaled the scene by");
@@ -4013,4 +4017,89 @@ fn measure_and_set_length_scale_the_scene() {
     harness.step();
     assert_eq!(doc(&harness).units_per_meter, None);
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}
+
+/// How long the Measure tool's hover pick takes on a real project:
+/// `GAUSSWERK_TEST_PROJECT=scene.gwproj cargo test --release -p gausswerk -- --ignored real_project_pick_latency --nocapture`.
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PROJECT"]
+fn real_project_pick_latency() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PROJECT") else {
+        eprintln!("GAUSSWERK_TEST_PROJECT not set");
+        return;
+    };
+    let project = gw_io::project::read_project(&std::fs::read(&path).unwrap()).unwrap();
+    let Some(mut harness) = harness() else {
+        return;
+    };
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness
+        .state_mut()
+        .open_project("scene".into(), Some(path.into()), project);
+    for _ in 0..20 {
+        harness.step();
+    }
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        harness.step();
+    }
+    eprintln!("frame: {:.1} ms", t.elapsed().as_secs_f64() * 100.0);
+
+    key(&mut harness, Key::U, Modifiers::NONE);
+    let rect = harness.state().viewport_rect;
+    let idle = |h: &Harness<'_, GausswerkApp>| {
+        let app = h.state();
+        app.pending_pick.is_none() && app.queued_pick.is_none() && app.pick_request.is_none()
+    };
+    let wait = |h: &mut Harness<'_, GausswerkApp>| {
+        let t = std::time::Instant::now();
+        let mut frames = 0;
+        while !idle(h) && frames < 1000 {
+            h.step();
+            frames += 1;
+        }
+        (frames, t.elapsed().as_secs_f64() * 1000.0)
+    };
+    // One still hover at a time.
+    for (fx, fy) in [(0.3, 0.6), (0.5, 0.7), (0.7, 0.5)] {
+        let pos = rect.lerp_inside(egui::vec2(fx, fy));
+        harness.event(Event::PointerMoved(pos));
+        harness.step();
+        let (frames, ms) = wait(&mut harness);
+        eprintln!("hover at ({fx}, {fy}): {frames} frames, {ms:.0} ms");
+    }
+    // A sweep, one move per frame, then stop: how long until the last
+    // position is picked.
+    for k in 0..30 {
+        let pos = rect.lerp_inside(egui::vec2(0.2 + 0.02 * k as f32, 0.6));
+        harness.event(Event::PointerMoved(pos));
+        harness.step();
+    }
+    let (frames, ms) = wait(&mut harness);
+    eprintln!("after a sweep: {frames} frames, {ms:.0} ms");
+}
+
+#[test]
+fn measure_hover_keeps_up_with_a_moving_cursor() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::U, Modifiers::NONE);
+    // One move per frame: the tool asks again only once the last pick has
+    // answered, so picks keep finishing during the sweep and none waits
+    // (a waiting one would be replaced, and its answer lost).
+    let mut started = 0;
+    let mut last = None;
+    for k in 0..30 {
+        let world = glam::Vec3::new(-0.6 + 0.04 * k as f32, 0.1, 0.0);
+        harness.event(Event::PointerMoved(screen_pos(&harness, world)));
+        harness.step();
+        let app = harness.state();
+        assert!(app.queued_pick.is_none(), "frame {k}: a hover pick waits");
+        let ndc = app.pending_pick.as_ref().map(|p| p.ndc);
+        started += usize::from(ndc.is_some() && ndc != last);
+        last = ndc;
+    }
+    assert!(started >= 5, "{started} picks during the sweep");
 }
