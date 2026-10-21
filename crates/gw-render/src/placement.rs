@@ -1,6 +1,7 @@
 use glam::{Mat3, Mat4};
-use gw_core::ContactShadowSettings;
+use gw_core::crop::{Crop, CropShape};
 use gw_core::lattice::{Interpolation, Lattice};
+use gw_core::{ContactShadowSettings, Layer};
 
 /// How one layer is drawn this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +16,9 @@ pub struct LayerParams {
     pub contact_shadows: ContactShadowSettings,
     /// Follows the scene's lights when splats are relit.
     pub relit: bool,
+    /// Splats outside it aren't drawn (`gw_core::crop`); `None` (or one
+    /// turned off) cuts nothing.
+    pub crop: Option<Crop>,
 }
 
 impl Default for LayerParams {
@@ -26,11 +30,28 @@ impl Default for LayerParams {
             visible: true,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            crop: None,
         }
     }
 }
 
-/// Mirrors `LayerGpu` in `project.wgsl`.
+impl LayerParams {
+    /// How the document's `layer` is drawn.
+    pub fn from_layer(layer: &Layer) -> Self {
+        Self {
+            model: layer.transform.matrix(),
+            color: layer.adjust.matrix(),
+            opacity: layer.adjust.opacity,
+            visible: layer.is_shown(),
+            contact_shadows: layer.contact_shadows,
+            relit: layer.relit,
+            crop: layer.crop,
+        }
+    }
+}
+
+/// Mirrors `LayerGpu` in `project.wgsl`. 240 bytes: the splat pass binds
+/// 256 of them as a uniform, at most 64 KiB.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct LayerGpu {
@@ -39,21 +60,39 @@ pub(crate) struct LayerGpu {
     /// A WGSL `mat3x3` pads each column to 16 bytes.
     color: [[f32; 4]; 3],
     params: [f32; 4],
+    /// Layer space to the crop's unit volume, as the rows of an affine
+    /// transform (`crop_x/y/z` in WGSL).
+    crop: [[f32; 4]; 3],
 }
+
+/// `LayerGpu::params.z` bit: the layer is relit (next to the contact
+/// shadow bits, see [`contact_flags`]).
+const RELIT: u32 = 8;
 
 impl From<&LayerParams> for LayerGpu {
     fn from(l: &LayerParams) -> Self {
+        let (shape, crop) = match l.crop.filter(|c| c.enabled) {
+            Some(c) => {
+                let shape = match c.shape {
+                    CropShape::Box => 1.0,
+                    CropShape::Sphere => 2.0,
+                };
+                let sign = if c.invert { -1.0 } else { 1.0 };
+                // Rows of the layer-to-unit matrix.
+                let m = c.volume.matrix().inverse().transpose();
+                let rows = [m.x_axis, m.y_axis, m.z_axis].map(|r| r.to_array());
+                (shape * sign, rows)
+            }
+            None => (0.0, [[0.0; 4]; 3]),
+        };
+        let flags = contact_flags(l.contact_shadows) | if l.relit { RELIT } else { 0 };
         Self {
             model: l.model.to_cols_array_2d(),
             model_inv: l.model.inverse().to_cols_array_2d(),
             color: [l.color.x_axis, l.color.y_axis, l.color.z_axis]
                 .map(|c| c.extend(0.0).to_array()),
-            params: [
-                l.opacity,
-                l.visible as u32 as f32,
-                contact_flags(l.contact_shadows) as f32,
-                l.relit as u32 as f32,
-            ],
+            params: [l.opacity, l.visible as u32 as f32, flags as f32, shape],
+            crop,
         }
     }
 }

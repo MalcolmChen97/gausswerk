@@ -33,18 +33,7 @@ fn main() {
     let camera = camera_from(settings);
     let max_sh_degree = settings["view"]["max_sh_degree"].as_u64().unwrap_or(3) as u32;
     let mip_filter = settings["view"]["mip_filter"].as_bool().unwrap_or(false);
-    let layers: Vec<LayerParams> = doc
-        .layers
-        .iter()
-        .map(|l| LayerParams {
-            model: l.transform.matrix(),
-            color: l.adjust.matrix(),
-            opacity: l.adjust.opacity,
-            visible: l.is_shown(),
-            contact_shadows: l.contact_shadows,
-            relit: l.relit,
-        })
-        .collect();
+    let layers: Vec<LayerParams> = doc.layers.iter().map(LayerParams::from_layer).collect();
 
     let (device, queue) = device();
     let renderer = SplatRenderer::new(&device, FORMAT);

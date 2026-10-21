@@ -16,7 +16,9 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   header first (`ply::SplatPly`), then `read_into` one cloud in the widest layout; version 1's
   single padded `splats.ply` with `gw_layer` still reads),
   `meshes/<n>.glb` (`write_scene_glb`; node visibility/tint/opacity in `extras.gausswerk`, read
-  back by `read_gltf`), `environment.hdr`. Stored entries are read straight from the bytes.
+  back by `read_gltf`), `environment.hdr`. Layer records hold name, visibility, transform, colour, contact
+  shadows, relit, capture folder and `crop` (shape `"box"`/`"sphere"`, volume, invert, enabled;
+  an unknown shape or invalid volume reads as no crop). Stored entries are read straight from the bytes.
   Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're
   skipped while writing). No copy: the app holds the document as `Arc<Document>`, a
   `ProjectSave` shares it with the worker, and edits take it with `Arc::get_mut`, so while a

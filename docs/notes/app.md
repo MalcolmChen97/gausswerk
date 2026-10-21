@@ -77,8 +77,8 @@
   (`ALL=1`: every tile) and prints timing, memory and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
-  (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group; Frame,
-  Orthographic and Controls at the bottom) and an options bar on top: the tool's name, the
+  (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
+  window is too short; Frame, Orthographic and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
   shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
   camera options while navigating. The bar is one fixed-height row that scrolls sideways
   (wrapping changed its height per tool, which moved the viewport). The status bar's right

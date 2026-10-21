@@ -11,6 +11,7 @@ pub mod capture;
 mod cloud;
 pub mod collision;
 mod command;
+pub mod crop;
 pub mod decimate;
 mod dirty;
 mod document;

@@ -109,7 +109,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`); scene GPU
   tests can skip splats (`render(.., None, ..)`).
 - `cs_project` binds 8 storage buffers, WebGPU's guaranteed maximum; `splat.wgsl` binds the
-  layer table as a uniform, so at most 256 layers.
+  layer table as a uniform, so at most 256 layers (`LayerGpu` is 240 bytes: 16 left per layer).
 - egui_kittest: a menu's first frame is a sizing pass (buttons disabled), so step twice after
   opening one.
 - Don't drive the native app with OS-level input (SendInput/PostMessage).

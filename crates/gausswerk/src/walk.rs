@@ -490,7 +490,7 @@ pub fn guess_units_per_meter(doc: &Document) -> f32 {
     let stride = (doc.splats.len() / 100_000).max(1);
     let points: Vec<[f32; 3]> = (0..doc.splats.len())
         .step_by(stride)
-        .filter(|&i| !doc.state[i].is_deleted() && doc.layer(i).is_shown())
+        .filter(|&i| !doc.state[i].is_deleted() && doc.layer(i).is_shown() && doc.is_kept(i))
         .map(|i| {
             let model = doc.layer_matrix(doc.layer_of[i] as usize);
             model

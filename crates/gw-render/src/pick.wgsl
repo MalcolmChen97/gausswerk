@@ -45,7 +45,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     let word = state[i];
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    if (flags & NOT_DRAWN) != 0u || layer.params.y == 0.0 {
+    if (flags & NOT_DRAWN) != 0u || !layer_shows(layer, centers[i].xyz) {
         return;
     }
 

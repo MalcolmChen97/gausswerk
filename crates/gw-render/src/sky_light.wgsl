@@ -74,7 +74,7 @@ fn list(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let word = state[i];
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    if (state_flags(word) & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
+    if (state_flags(word) & (HIDDEN | DELETED)) != 0u || !layer_shows(layer, centers[i].xyz) {
         return;
     }
     if (layer_contact(layer) & CONTACT_CASTS) != 0u || layer_relit(layer) {
@@ -143,7 +143,8 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgr
     let word = state[i];
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    let relit = (flags & (HIDDEN | DELETED)) == 0u && layer.params.y != 0.0 && layer_relit(layer);
+    let relit = (flags & (HIDDEN | DELETED)) == 0u && layer_shows(layer, centers[i].xyz)
+        && layer_relit(layer);
     if relit {
         let b = i * 6u;
         let cov3d = mat3x3<f32>(

@@ -4119,6 +4119,12 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
+    // The strip scrolls when the window is too short for all the tools.
+    // (The scroll is animated over a few frames.)
+    harness.get_by_label("Level").scroll_to_me();
+    for _ in 0..4 {
+        harness.step();
+    }
     harness.get_by_label("Level").click();
     harness.step();
     assert_eq!(
@@ -4148,4 +4154,81 @@ fn level_tool_levels_the_plane_through_clicked_points() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}
+
+#[test]
+fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let all_lit = lit_pixels(&mut harness);
+    key(&mut harness, Key::C, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Crop")
+    );
+    harness.get_by_label("Add box").click();
+    harness.step();
+    harness.step();
+    let crop = doc(&harness).layers[0].crop.expect("a crop");
+    // Around the whole grid: nothing cut yet.
+    assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), 10_000);
+
+    // Drag the +X face to the middle: the half with x > 0 is cut.
+    let face = crop.volume.matrix().transform_point3(glam::Vec3::X);
+    let middle = glam::Vec3::new(0.0, face.y, face.z);
+    let (from, to) = (screen_pos(&harness, face), screen_pos(&harness, middle));
+    drag(&mut harness, from, to);
+    harness.step();
+    let crop = doc(&harness).layers[0].crop.expect("still a crop");
+    assert!(crop.keeps(glam::Vec3::new(-0.5, 0.0, 0.0)));
+    assert!(!crop.keeps(glam::Vec3::new(0.5, 0.0, 0.0)));
+    let kept = gw_core::layer::flatten(doc(&harness)).len();
+    assert!((4500..=5500).contains(&kept), "export keeps {kept}");
+
+    // Drawn: about half the pixels.
+    let lit = lit_pixels(&mut harness);
+    assert!(
+        lit * 10 > all_lit * 4 && lit * 10 < all_lit * 6,
+        "{lit} of {all_lit} lit"
+    );
+    // Select all (CPU) and a box over the whole view (GPU) both skip the cut.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(selected(&harness), kept);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        view.left_top() + egui::vec2(5.0, 5.0),
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    );
+    settle(&mut harness);
+    let boxed = selected(&harness);
+    assert!(boxed.abs_diff(kept) < 100, "box selected {boxed} of {kept}");
+    // Picking (focus) finds nothing on the cut half.
+    let cut = screen_pos(&harness, glam::Vec3::new(0.5, 0.2, 0.0));
+    double_click(&mut harness, cut, Modifiers::ALT);
+    assert!(
+        harness.state().status.contains("Nothing solid"),
+        "{}",
+        harness.state().status
+    );
+
+    // Apply: the cut splats are deleted, the crop is gone; undo restores both.
+    key(&mut harness, Key::C, Modifiers::NONE);
+    harness.get_by_label("Apply crop").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers[0].crop.is_none());
+    assert_eq!(d.live_count(), kept);
+    harness.get_by_label_contains("Deleted");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers[0].crop.is_some());
+    assert_eq!(d.live_count(), 10_000);
 }

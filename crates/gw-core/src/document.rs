@@ -127,10 +127,25 @@ impl Document {
         self.layers[layer].transform.matrix()
     }
 
+    /// Whether splat `i` is left by its layer's crop (or the layer has none).
+    pub fn is_kept(&self, i: usize) -> bool {
+        self.layer(i).keeps(Vec3::from(self.splats.positions[i]))
+    }
+
+    /// Whether splat `i` is drawn: not deleted or hidden, in a visible layer
+    /// and not cropped away. What is exported, meshed and walked on.
+    pub fn is_drawn(&self, i: usize) -> bool {
+        let state = self.state[i];
+        !state.is_deleted()
+            && state.0 & SplatState::HIDDEN == 0
+            && self.layer(i).is_shown()
+            && self.is_kept(i)
+    }
+
     /// Whether selection tools may change splat `i`'s selection: not hidden,
-    /// locked or deleted, and in a visible layer.
+    /// locked or deleted, in a visible layer and not cropped away.
     pub fn is_selectable(&self, i: usize) -> bool {
-        self.state[i].is_selectable() && self.layer(i).is_shown()
+        self.state[i].is_selectable() && self.layer(i).is_shown() && self.is_kept(i)
     }
 
     /// Whether splat `i` is selected (and still selectable: splats in hidden
@@ -170,8 +185,7 @@ impl Document {
             }
             counts.hidden += usize::from(s.0 & SplatState::HIDDEN != 0);
             counts.locked += usize::from(s.0 & SplatState::LOCKED != 0);
-            counts.selected +=
-                usize::from(s.is_selected() && s.is_selectable() && layer.is_shown());
+            counts.selected += usize::from(s.is_selected() && self.is_selectable(i));
         }
         counts
     }

@@ -5,6 +5,7 @@
 use glam::{Mat3, Mat4, Vec3};
 
 use crate::capture::CaptureRef;
+use crate::crop::Crop;
 use crate::mesh::{FlatMesh, MeshNode, MeshScene};
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
@@ -115,6 +116,9 @@ pub struct Layer {
     /// Splat layers: the capture (COLMAP cameras, priors) the splats were
     /// trained from, in the layer's local space, if one is attached.
     pub capture: Option<CaptureRef>,
+    /// Splat layers: a crop volume outside which the splats count as hidden
+    /// (see [`crate::crop`]).
+    pub crop: Option<Crop>,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
@@ -131,6 +135,7 @@ impl Layer {
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
             capture: None,
+            crop: None,
             removed: false,
             content: LayerContent::Splats,
         }
@@ -142,6 +147,12 @@ impl Layer {
             content: LayerContent::Mesh(scene),
             ..Self::new(name)
         }
+    }
+
+    /// Whether a splat of this layer centered at `local` (layer space) is
+    /// left by its crop, if it has one.
+    pub fn keeps(&self, local: glam::Vec3) -> bool {
+        self.crop.is_none_or(|c| c.keeps(local))
     }
 
     /// Exists and is visible.
@@ -231,15 +242,11 @@ pub fn extract_world(doc: &Document, indices: &[u32]) -> SplatCloud {
     out
 }
 
-/// Everything that is visible, flattened to one cloud for export: deleted
-/// splats and hidden or removed layers are left out.
+/// Everything that is visible, flattened to one cloud for export: deleted,
+/// hidden and cropped splats and hidden or removed layers are left out.
 pub fn flatten(doc: &Document) -> SplatCloud {
     let indices: Vec<u32> = (0..doc.state.len() as u32)
-        .filter(|&i| {
-            let i = i as usize;
-            let state = doc.state[i];
-            !state.is_deleted() && state.0 & SplatState::HIDDEN == 0 && doc.layer(i).is_shown()
-        })
+        .filter(|&i| doc.is_drawn(i as usize))
         .collect();
     extract_world(doc, &indices)
 }

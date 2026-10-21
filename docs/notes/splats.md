@@ -28,9 +28,13 @@
   highest band a live splat keeps; undo restores every changed row (90–240 ms per layer, undo
   36 ms on the house). `gw-io` example `sh_bands` times it on a file.
 - Rendering: GPU radix depth sort, SH ≤ 3, optional Mip-Splatting 2D filter. Per-splat state
-  word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
-  matrix, opacity, visibility) is bound in the render, selection, pick and sky shaders
-  (`splat.wgsl` binds it as a uniform, so at most 256 layers; the others as storage).
+  word = flags | layer << 8; a per-frame layer table (`LayerParams::from_layer` → `LayerGpu`, 240
+  bytes: model, colour matrix, opacity, visibility, flags (contact shadows | `LAYER_RELIT` 8),
+  crop shape in `params.w` and the layer-to-unit crop rows `crop_x/y/z`) is bound in the render,
+  selection, pick, attribute and sky shaders (`splat.wgsl` binds it as a uniform, so at most 256
+  layers: 61 440 of 65 536 bytes; the others as storage). Every per-splat visibility test goes
+  through `layer_shows(layer, local center)` (shown and `layer_keeps`: the crop, mirroring
+  `gw_core::crop::Crop::keeps`).
   `project.wgsl` (projection, placement, layer table) is prepended to all of them.
   Per frame (`SplatRenderer::prepare`, `splat.wgsl`): `cs_project` shades each splat once
   (`shade`: placement, projection, culling, colour) into a per-splat record (view depth +

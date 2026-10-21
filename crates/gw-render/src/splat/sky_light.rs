@@ -123,6 +123,7 @@ impl SplatRenderer {
             label: Some("splat relight list"),
             layout: &self.sky_light.list.get_bind_group_layout(0),
             entries: &[
+                buffer(1, &splats.centers),
                 buffer(3, &splats.state),
                 buffer(4, &splats.layers),
                 buffer(9, &list.listed),

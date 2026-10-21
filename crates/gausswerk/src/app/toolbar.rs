@@ -41,37 +41,12 @@ impl GausswerkApp {
             .show(ui, |ui| self.tool_strip(ui));
     }
 
-    /// Navigate, then the tools by group; view buttons at the bottom.
+    /// Navigate, then the tools by group; view buttons at the bottom. The
+    /// view buttons are laid out first so they keep their place; the tools
+    /// scroll in the space above them when the window is too short for all.
     fn tool_strip(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.vertical_centered(|ui| {
-            let navigate = self.active_tool.is_none();
-            if strip_button(ui, navigate, icons::HAND, "Navigate (Esc)").clicked() {
-                chosen = Some(None);
-            }
-            let tools = self.registry.tools_mut();
-            for group in ToolGroup::ALL {
-                let mut members = (0..tools.len())
-                    .filter(|&i| tools[i].group() == group)
-                    .peekable();
-                if members.peek().is_none() {
-                    continue;
-                }
-                ui.separator();
-                for i in members {
-                    let tool = &tools[i];
-                    let label = match tool.shortcut() {
-                        Some(key) => format!("{} ({})", tool.name(), key.name()),
-                        None => tool.name().to_owned(),
-                    };
-                    let active = self.active_tool == Some(i);
-                    if strip_button(ui, active, tool.icon(), &label).clicked() {
-                        chosen = Some(Some(i));
-                    }
-                }
-            }
-        });
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             if strip_button(ui, self.show_controls, icons::QUESTION, "Controls (F1)").clicked() {
                 self.show_controls ^= true;
@@ -83,10 +58,51 @@ impl GausswerkApp {
             if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
                 self.frame_scene();
             }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("tool strip")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        chosen = self.tool_buttons(ui);
+                    });
+                });
         });
         if let Some(tool) = chosen {
             self.set_tool(tool);
         }
+    }
+
+    /// Navigate and the tools by group; returns the one clicked, if any
+    /// (`Some(None)`: Navigate).
+    fn tool_buttons(&mut self, ui: &mut egui::Ui) -> Option<Option<usize>> {
+        let mut chosen = None;
+        let navigate = self.active_tool.is_none();
+        if strip_button(ui, navigate, icons::HAND, "Navigate (Esc)").clicked() {
+            chosen = Some(None);
+        }
+        let tools = self.registry.tools_mut();
+        for group in ToolGroup::ALL {
+            let mut members = (0..tools.len())
+                .filter(|&i| tools[i].group() == group)
+                .peekable();
+            if members.peek().is_none() {
+                continue;
+            }
+            ui.separator();
+            for i in members {
+                let tool = &tools[i];
+                let label = match tool.shortcut() {
+                    Some(key) => format!("{} ({})", tool.name(), key.name()),
+                    None => tool.name().to_owned(),
+                };
+                let active = self.active_tool == Some(i);
+                if strip_button(ui, active, tool.icon(), &label).clicked() {
+                    chosen = Some(Some(i));
+                }
+            }
+        }
+        chosen
     }
 
     /// The active tool's name and options: the shared ones it uses first,

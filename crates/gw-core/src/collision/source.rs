@@ -357,6 +357,9 @@ fn footprint(
         return None;
     }
     let (model, layer_opacity) = layers[doc.layer_of[i] as usize]?;
+    if !doc.is_kept(i) {
+        return None;
+    }
     let alpha = crate::primitive::sigmoid(splats.opacities[i]) * layer_opacity;
     if alpha < MIN_ALPHA {
         return None;

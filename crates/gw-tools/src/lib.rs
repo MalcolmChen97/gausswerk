@@ -3,6 +3,7 @@
 mod attribute_panel;
 mod axes_editor;
 mod bake_panel;
+mod crop_tool;
 mod decimate_panel;
 mod fill_panel;
 mod gizmo;
@@ -26,6 +27,7 @@ use gw_plugin_api::Registry;
 pub use attribute_panel::AttributePanel;
 pub use axes_editor::AxesEditor;
 pub use bake_panel::BakePanel;
+pub use crop_tool::CropTool;
 pub use decimate_panel::DecimatePanel;
 pub use fill_panel::FillPanel;
 pub use lattice_tool::LatticeTool;
@@ -48,6 +50,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_tool(TransformTool::new(TransformKind::Move));
     registry.register_tool(TransformTool::new(TransformKind::Rotate));
     registry.register_tool(TransformTool::new(TransformKind::Scale));
+    registry.register_tool(CropTool::default());
     registry.register_tool(LatticeTool::default());
     registry.register_tool(PaintTool::default());
     registry.register_tool(MeasureTool::default());

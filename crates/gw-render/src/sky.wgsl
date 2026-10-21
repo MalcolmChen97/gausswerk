@@ -76,7 +76,7 @@ fn placed_splat(i: u32, placed: ptr<function, Placed>, contact: ptr<function, u3
     let word = state[i];
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 {
+    if (flags & (HIDDEN | DELETED)) != 0u || !layer_shows(layer, centers[i].xyz) {
         return false;
     }
     *contact = layer_contact(layer);

@@ -124,22 +124,52 @@ struct LayerGpu {
     model_inv: mat4x4<f32>,
     // Color adjustment (hue, saturation, brightness) applied to linear RGB.
     color: mat3x3<f32>,
-    // x: opacity multiplier, y: 1 if visible, z: contact shadow flags
-    // (CONTACT_CASTS | CONTACT_RECEIVES | CONTACT_CAPTURED), w: 1 if relit
-    // when splats are relit.
+    // x: opacity multiplier, y: 1 if visible, z: flags (CONTACT_CASTS |
+    // CONTACT_RECEIVES | CONTACT_CAPTURED | LAYER_RELIT), w: crop shape (0:
+    // none, 1: box, 2: sphere; negative: inverted, keeping the outside).
     params: vec4<f32>,
+    // Layer space to the crop's unit volume: the rows of an affine transform.
+    crop_x: vec4<f32>,
+    crop_y: vec4<f32>,
+    crop_z: vec4<f32>,
 };
 
 const CONTACT_CASTS: u32 = 1u;
 const CONTACT_RECEIVES: u32 = 2u;
 const CONTACT_CAPTURED: u32 = 4u;
+// Follows the scene's lights when splats are relit.
+const LAYER_RELIT: u32 = 8u;
 
 fn layer_contact(layer: LayerGpu) -> u32 {
     return u32(layer.params.z);
 }
 
 fn layer_relit(layer: LayerGpu) -> bool {
-    return layer.params.w != 0.0;
+    return (u32(layer.params.z) & LAYER_RELIT) != 0u;
+}
+
+// Whether a splat centered at `local` (layer space) is left by the layer's
+// crop. Mirrors `gw_core::crop::Crop::keeps`.
+fn layer_keeps(layer: LayerGpu, local: vec3<f32>) -> bool {
+    let shape = layer.params.w;
+    if shape == 0.0 {
+        return true;
+    }
+    let p = vec4<f32>(local, 1.0);
+    let u = vec3<f32>(dot(layer.crop_x, p), dot(layer.crop_y, p), dot(layer.crop_z, p));
+    var inside: bool;
+    if abs(shape) == 2.0 {
+        inside = dot(u, u) <= 1.0;
+    } else {
+        inside = all(abs(u) <= vec3<f32>(1.0));
+    }
+    return inside != (shape < 0.0);
+}
+
+// Whether a splat of `layer` centered at `local` is drawn as far as its layer
+// goes: the layer is shown and doesn't crop it away.
+fn layer_shows(layer: LayerGpu, local: vec3<f32>) -> bool {
+    return layer.params.y != 0.0 && layer_keeps(layer, local);
 }
 
 // The axis a splat is thinnest along (xyz: its normal if it's flat) and how

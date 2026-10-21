@@ -8,7 +8,7 @@ use gw_core::{
     AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder,
 };
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, icons, widgets};
 
 #[derive(Default)]
 pub struct LayersPanel {
@@ -29,6 +29,8 @@ struct DraggedLayer(usize);
 enum Action {
     Activate(usize),
     SetVisible(usize, bool),
+    /// Turn the layer's crop on or off.
+    SetCropEnabled(usize, bool),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
@@ -117,6 +119,15 @@ impl LayersPanel {
                     visible,
                     ..doc.layers[index].clone()
                 };
+                Self::set_layer(ctx, index, name, layer);
+            }
+            Action::SetCropEnabled(index, enabled) => {
+                let old = &doc.layers[index];
+                let layer = Layer {
+                    crop: old.crop.map(|c| gw_core::crop::Crop { enabled, ..c }),
+                    ..old.clone()
+                };
+                let name = if enabled { "Crop On" } else { "Crop Off" };
                 Self::set_layer(ctx, index, name, layer);
             }
             Action::StartRename(index) => {
@@ -327,6 +338,13 @@ impl LayersPanel {
                     .changed()
                 {
                     actions.push(Action::SetVisible(index, visible));
+                }
+                if let Some(crop) = layer.crop
+                    && widgets::icon_toggle(ui, crop.enabled, icons::CROP, "Crop")
+                        .on_hover_text("Turn the layer's crop on or off (Crop tool, C)")
+                        .clicked()
+                {
+                    actions.push(Action::SetCropEnabled(index, !crop.enabled));
                 }
                 if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
                     let edit = ui.add(

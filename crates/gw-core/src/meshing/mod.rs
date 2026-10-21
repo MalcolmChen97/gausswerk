@@ -61,7 +61,7 @@ use self::views::MassGate;
 use crate::capture::depth::ViewMaps;
 use crate::primitive::{sh_dc_to_rgb, sigmoid};
 use crate::progress::{Cancelled, Span};
-use crate::{Document, SplatState, apply_filter_3d};
+use crate::{Document, apply_filter_3d};
 
 /// The coarse lattice for carving has at most this many samples.
 const COARSE_SAMPLES: usize = 16 << 20;
@@ -217,13 +217,7 @@ impl MeshSource {
             selected
         } else {
             (0..doc.state.len() as u32)
-                .filter(|&i| {
-                    let i = i as usize;
-                    let state = doc.state[i];
-                    !state.is_deleted()
-                        && state.0 & SplatState::HIDDEN == 0
-                        && doc.layer(i).is_shown()
-                })
+                .filter(|&i| doc.is_drawn(i as usize))
                 .collect()
         };
         if indices.is_empty() {

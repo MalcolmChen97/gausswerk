@@ -228,7 +228,7 @@ fn splat_at(i: u32) -> Splat {
     let word = state[i];
     let flags = state_flags(word);
     s.layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    s.ok = (flags & UNSELECTABLE) == 0u && s.layer.params.y != 0.0;
+    s.ok = (flags & UNSELECTABLE) == 0u && layer_shows(s.layer, centers[i].xyz);
     s.selected = (flags & SELECTED) != 0u;
     return s;
 }

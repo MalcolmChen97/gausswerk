@@ -411,18 +411,7 @@ mod tests {
             selection: None,
             selection_preview: None,
             tint_locked: true,
-            layers: doc
-                .layers
-                .iter()
-                .map(|l| LayerParams {
-                    model: l.transform.matrix(),
-                    color: l.adjust.matrix(),
-                    opacity: l.adjust.opacity,
-                    visible: l.is_shown(),
-                    contact_shadows: l.contact_shadows,
-                    relit: l.relit,
-                })
-                .collect(),
+            layers: doc.layers.iter().map(LayerParams::from_layer).collect(),
             selection_transform: None,
             selection_lattice: None,
             pick: None,

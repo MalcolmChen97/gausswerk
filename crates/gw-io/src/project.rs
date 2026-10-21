@@ -24,6 +24,7 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
+use gw_core::crop::{Crop, CropShape};
 use gw_core::environment::HdrImage;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, Layer, LayerContent, SplatCloud, SplatState, Trs,
@@ -226,6 +227,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.adjust = saved.adjust.to_adjust();
         layer.contact_shadows = saved.contact_shadows.to_settings();
         layer.relit = saved.relit;
+        layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
         if let Some(root) = &saved.capture {
             layer.capture = read_capture(root);
         }
@@ -411,6 +413,8 @@ struct LayerEntry {
     /// (natively; the data isn't saved in the project).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crop: Option<CropEntry>,
 }
 
 fn yes() -> bool {
@@ -436,11 +440,6 @@ fn read_capture(root: &str) -> Option<gw_core::capture::CaptureRef> {
 
 impl LayerEntry {
     fn new(layer: &Layer, content: ContentEntry) -> Self {
-        let Trs {
-            translation,
-            rotation,
-            scale,
-        } = layer.transform;
         let ColorAdjust {
             hue_deg,
             saturation,
@@ -451,11 +450,7 @@ impl LayerEntry {
             name: layer.name.clone(),
             content,
             visible: layer.visible,
-            transform: TrsEntry {
-                translation: translation.into(),
-                rotation: rotation.into(),
-                scale: scale.into(),
-            },
+            transform: layer.transform.into(),
             adjust: AdjustEntry {
                 hue_deg,
                 saturation,
@@ -465,6 +460,7 @@ impl LayerEntry {
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
             relit: layer.relit,
             capture: layer.capture.as_ref().map(|c| c.root.clone()),
+            crop: layer.crop.map(CropEntry::from),
         }
     }
 }
@@ -535,6 +531,56 @@ impl Default for TrsEntry {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: [1.0; 3],
         }
+    }
+}
+
+impl From<Trs> for TrsEntry {
+    fn from(t: Trs) -> Self {
+        Self {
+            translation: t.translation.into(),
+            rotation: t.rotation.into(),
+            scale: t.scale.into(),
+        }
+    }
+}
+
+/// A layer's crop volume (`gw_core::crop::Crop`).
+#[derive(Serialize, Deserialize)]
+struct CropEntry {
+    /// `"box"` or `"sphere"`.
+    shape: String,
+    volume: TrsEntry,
+    #[serde(default)]
+    invert: bool,
+    #[serde(default = "yes")]
+    enabled: bool,
+}
+
+impl From<Crop> for CropEntry {
+    fn from(c: Crop) -> Self {
+        Self {
+            shape: c.shape.label().to_lowercase(),
+            volume: c.volume.into(),
+            invert: c.invert,
+            enabled: c.enabled,
+        }
+    }
+}
+
+impl CropEntry {
+    /// `None` for a shape this version doesn't know or an unusable volume
+    /// (the layer then just isn't cropped).
+    fn to_crop(&self) -> Option<Crop> {
+        let shape = CropShape::ALL
+            .into_iter()
+            .find(|s| s.label().eq_ignore_ascii_case(&self.shape))?;
+        let volume = self.volume.to_trs();
+        volume.is_valid().then_some(Crop {
+            shape,
+            volume,
+            invert: self.invert,
+            enabled: self.enabled,
+        })
     }
 }
 
@@ -631,6 +677,10 @@ mod tests {
         doc.layers[0].contact_shadows.captured = false;
         doc.layers[0].contact_shadows.receives = false;
         doc.layers[0].relit = false;
+        doc.layers[0].crop = Some(Crop {
+            invert: true,
+            ..Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE)
+        });
         let mut mesh = Layer::mesh("mesh", mesh_scene());
         mesh.visible = false;
         mesh.transform.scale = Vec3::splat(2.0);

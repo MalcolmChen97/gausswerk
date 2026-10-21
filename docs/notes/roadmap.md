@@ -13,8 +13,9 @@ Relighting (`docs/design/relighting.md`): the user tries it on their overcast ca
 sky occlusion / sun map restarts on selection-only changes (key on placement, not `generation`);
 detect sunny captures (luminance vs normal needs the normal's sign: try orienting by the scene
 up / outward from local centroids); relit splats in "Capture from splats".
-Scene setup (`docs/design/scene-setup.md`): Level Scene, the pick API, Measure + Set length and
-the Level tool done (the user tries them on real captures); next the crop volume.
+Scene setup (`docs/design/scene-setup.md`): Level Scene, the pick API, Measure + Set length, the
+Level tool and crop volumes done (the user tries them on real captures); later: the cut part drawn
+ghosted while cropping, Align heading (two points along a wall), measurements saved in projects.
 Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles

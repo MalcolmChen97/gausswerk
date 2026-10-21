@@ -92,6 +92,21 @@
   longest), shows the tilt; Level (or Enter, unless a text field has focus) applies
   `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
   (while there are points, the tool's undo takes back the last one).
+- Crop (C, `gw_tools::CropTool`, data in `gw_core::crop`): a per-layer `Crop` (`Layer::crop`:
+  Box or Sphere (an ellipsoid when scaled unevenly), `volume` = unit volume → layer space as a
+  `Trs`, so it moves with the layer; `invert` keeps the outside; `enabled`). Cropped splats
+  count as hidden everywhere: `Document::is_kept` / `is_drawn` on the CPU (selection and
+  counts, export `flatten`, meshing, collision, framing, walk scale guess) and `layer_shows` in
+  every shader (draw, pick, select, attributes, sky maps, relighting). Changing it is a
+  `SetLayer`; the layer table is rewritten every frame, so no GPU resync. The tool: Add box /
+  sphere (`crop::fit_box`: 2nd–98th percentile box of the layer's splats, `even_range`), six
+  face dots dragged along their axis in screen space (`resized`: the opposite face stays),
+  a translate + rotate gizmo for the whole volume (world ↔ layer space through the layer's
+  `Trs`; exact for uniformly scaled layers), previews via `PreviewLayer`, one edit on release.
+  Options: shape, Invert, On, Fit to selection, Apply crop (`ApplyCrop`: the cut splats
+  become `DELETED`, the crop is removed; one undo step), Remove crop. The Layers panel shows a
+  crop toggle on cropped layers. Not done: drawing the cut part ghosted while the tool is
+  active (it's just hidden), crops on mesh layers.
 - Measure (U, `gw_tools::MeasureTool`): two clicked points make a segment, a further plain
   click starts over, Shift+click chains. Lengths are painted
   labels, in m/cm once `Document::units_per_meter` is known. Set length

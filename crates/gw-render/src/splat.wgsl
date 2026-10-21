@@ -426,7 +426,7 @@ fn shade(idx: u32) -> Shaded {
     let flags = state_flags(word);
     let layer = layers[min(state_layer(word), MAX_LAYERS - 1u)];
     let unselected = (u.selection.w & 4u) != 0u && (flags & SELECTED) == 0u;
-    if (flags & (HIDDEN | DELETED)) != 0u || layer.params.y == 0.0 || unselected {
+    if (flags & (HIDDEN | DELETED)) != 0u || !layer_shows(layer, centers[idx].xyz) || unselected {
         return s;
     }
     if u.sky.y > 0.0 {

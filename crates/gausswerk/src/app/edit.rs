@@ -89,14 +89,7 @@ pub fn layer_params(doc: &Document, preview: Option<(usize, Layer)>) -> Vec<Laye
                 Some((index, preview)) if *index == i => preview,
                 _ => layer,
             };
-            LayerParams {
-                model: layer.transform.matrix(),
-                color: layer.adjust.matrix(),
-                opacity: layer.adjust.opacity,
-                visible: layer.is_shown(),
-                contact_shadows: layer.contact_shadows,
-                relit: layer.relit,
-            }
+            LayerParams::from_layer(layer)
         })
         .collect()
 }
@@ -163,6 +156,7 @@ pub fn sample_world_positions(doc: &Document, layer: Option<usize>) -> Vec<[f32;
         .filter(|&i| {
             let l = doc.layer_of[i] as usize;
             !doc.state[i].is_deleted()
+                && doc.is_kept(i)
                 && match layer {
                     Some(only) => l == only,
                     None => doc.layers[l].is_shown(),
