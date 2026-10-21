@@ -70,6 +70,9 @@ pub struct MeshPanel {
     unlit: bool,
     /// Use the views of a meshed layer's capture, if one has a capture.
     use_views: bool,
+    /// With the views, fill where the splats are thin from their depth
+    /// priors, if the capture has any.
+    use_priors: bool,
     job: PanelJob,
 }
 
@@ -85,6 +88,7 @@ impl Default for MeshPanel {
             hide_splats: true,
             unlit: true,
             use_views: true,
+            use_priors: true,
             job: PanelJob::default(),
         }
     }
@@ -153,6 +157,7 @@ impl MeshPanel {
                 layer,
                 cell,
                 only_selected: source.from_selection,
+                priors: self.use_priors && has_priors(doc, layer),
             });
         let work = move |source: MeshSource, progress: Span<'_>| -> Result<JobOutput, JobError> {
             let Some(mesh) = source.mesh(&settings, empty, progress)? else {
@@ -179,6 +184,17 @@ impl MeshPanel {
                     message += &format!(", which saw through {} floater cells", mesh.floaters);
                 }
                 message += ".";
+                if mesh.prior_views > 0 {
+                    message += &format!(
+                        " Depth priors of {} views filled where the splats were thin",
+                        mesh.prior_views
+                    );
+                    if mesh.priors_dropped > 0 {
+                        message +=
+                            &format!(" ({} more disagreed with the splats)", mesh.priors_dropped);
+                    }
+                    message += ".";
+                }
             }
             if mesh.point_outside {
                 message += " The camera was outside the splats, so empty space was \
@@ -450,5 +466,26 @@ impl MeshPanel {
                  splats), empty space they look through is carved, and floaters they \
                  saw through go."
             ));
+        if has_priors(doc, layer) {
+            ui.add_enabled_ui(self.use_views, |ui| {
+                ui.indent("priors", |ui| {
+                    ui.checkbox(&mut self.use_priors, "Fill thin spots from depth priors")
+                        .on_hover_text(
+                            "Where the splats are too faint to show a surface from a view, \
+                             use that photo's depth estimate instead (refit to the splats' \
+                             depth; views that still disagree are left out). Only near \
+                             splats: what you deleted stays deleted.",
+                        );
+                });
+            });
+        }
     }
+}
+
+/// Whether layer `layer`'s capture has depth priors to use.
+fn has_priors(doc: &Document, layer: usize) -> bool {
+    doc.layers
+        .get(layer)
+        .and_then(|l| l.capture.as_ref())
+        .is_some_and(|c| c.anchored_views() > 0)
 }

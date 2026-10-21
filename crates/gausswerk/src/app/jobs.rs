@@ -5,8 +5,8 @@
 
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
-use gw_core::capture::Pose;
 use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
+use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
 use gw_plugin_api::{
     BakeRequest, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob, ViewWork,
@@ -413,8 +413,10 @@ impl BakeTask {
 
 /// Rendering readbacks in flight for a view job.
 const VIEW_IN_FLIGHT: usize = 8;
-/// The share of a view job's progress that rendering counts for.
+/// The share of a view job's progress that rendering counts for, and
+/// rendering and reading the priors.
 const RENDERING: f32 = 0.25;
+const PRIORS: f32 = 0.35;
 
 /// Where a view job is.
 enum ViewPhase {
@@ -433,6 +435,8 @@ struct ViewRendering {
     maps: Vec<Option<ViewMap>>,
     world_from_layer: glam::Mat4,
     frame: FrameParams,
+    /// The capture, if its depth priors are added to the maps.
+    priors: Option<CaptureRef>,
     work: ViewWork,
 }
 
@@ -487,6 +491,7 @@ impl ViewTask {
                 renders,
                 world_from_layer,
                 frame,
+                priors: request.priors.then(|| capture.clone()),
                 work,
             })),
         })
@@ -533,14 +538,32 @@ impl ViewTask {
                 else {
                     unreachable!("matched above");
                 };
-                let maps = ViewMaps {
-                    world_from_layer: r.world_from_layer,
-                    views: r.maps.into_iter().flatten().collect(),
-                };
                 let progress = handle.progress().clone();
-                let work = r.work;
+                let ViewRendering {
+                    mut maps,
+                    world_from_layer,
+                    priors,
+                    work,
+                    ..
+                } = *r;
                 self.phase = ViewPhase::Working(Background::spawn(ctx, move || {
-                    work(maps, progress.span(RENDERING, 1.0))
+                    let (dropped, start) = match &priors {
+                        Some(capture) => (
+                            gw_io::capture::add_priors(
+                                capture,
+                                &mut maps,
+                                progress.span(RENDERING, PRIORS),
+                            )?,
+                            PRIORS,
+                        ),
+                        None => (0, RENDERING),
+                    };
+                    let maps = ViewMaps {
+                        world_from_layer,
+                        views: maps.into_iter().flatten().collect(),
+                        priors_dropped: dropped,
+                    };
+                    work(maps, progress.span(start, 1.0))
                 }));
                 None
             }

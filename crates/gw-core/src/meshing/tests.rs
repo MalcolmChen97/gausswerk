@@ -460,7 +460,18 @@ mod layers {
 /// of `radius` there: its depth in every pixel that shows it, as a perfect
 /// render of the splats would.
 fn sphere_views(radius: f64) -> ViewMaps {
-    use crate::capture::depth::ViewMap;
+    sphere_views_with(radius, None)
+}
+
+/// A cap of the sphere around +X (|cos| to it above this) whose splats are
+/// too thin to show a surface.
+const THIN_CAP: f64 = 0.85;
+
+/// [`sphere_views`], but where the views see the cap of points `p` with
+/// `p.x > THIN_CAP · |p|` (if `thin`) they show no surface, and with
+/// `priors` their depth priors (exact, refit) do.
+fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
+    use crate::capture::depth::{PriorPixel, ViewMap};
     use crate::capture::{Lens, Pose};
     use glam::{DMat3, DQuat, DVec2, DVec3};
     // A pixel about a lattice cell wide at the sphere (64 cells over ~2.6).
@@ -483,6 +494,7 @@ fn sphere_views(radius: f64) -> ViewMaps {
                 translation: -(rotation * eye),
             };
             let mut depth = vec![f32::NAN; 160 * 120];
+            let mut prior = Vec::new();
             for py in 0..120 {
                 for px in 0..160 {
                     let pixel = DVec2::new(px as f64 + 0.5, py as f64 + 0.5);
@@ -491,22 +503,37 @@ fn sphere_views(radius: f64) -> ViewMaps {
                     // |eye + t d| = radius.
                     let b = eye.dot(d);
                     let disc = b * b - (eye.length_squared() - radius * radius);
-                    if disc > 0.0 {
-                        let t = -b - disc.sqrt();
-                        depth[py * 160 + px] = (t * ray.z) as f32;
+                    if disc <= 0.0 {
+                        continue;
+                    }
+                    let t = -b - disc.sqrt();
+                    let z = (t * ray.z) as f32;
+                    let hit = eye + d * t;
+                    let index = py * 160 + px;
+                    match thin {
+                        Some(priors) if hit.x > THIN_CAP * radius => {
+                            if priors {
+                                prior.push(PriorPixel {
+                                    index: index as u32,
+                                    depth: z,
+                                    facing: (hit / radius).dot(d).abs() as f32,
+                                });
+                            }
+                        }
+                        _ => depth[index] = z,
                     }
                 }
             }
-            ViewMap {
-                pose,
-                lens: lens.clone(),
-                depth,
-            }
+            let mut map = ViewMap::from_depth(pose, lens.clone(), depth);
+            map.prior = prior.into_iter().filter(|p| p.facing >= 0.2).collect();
+            map.prior_error = 0.01;
+            map
         })
         .collect();
     ViewMaps {
         world_from_layer: glam::Mat4::IDENTITY,
         views,
+        priors_dropped: 0,
     }
 }
 
@@ -576,4 +603,57 @@ fn views_carve_floaters_they_saw_through() {
     assert!(seen.floaters > 0);
     assert_eq!(far(&seen), 0);
     assert!(is_closed(&seen));
+}
+
+/// The sphere of [`views_put_the_surface_where_they_see_it`] with the
+/// splats on [`THIN_CAP`] too faint to make a surface, or gone (`deleted`).
+fn capped_sphere(deleted: bool) -> SplatCloud {
+    let cloud = sphere_cloud(1.0, 20_000);
+    let mut out = SplatCloud::with_capacity(cloud.len(), 0);
+    for i in 0..cloud.len() {
+        let on_cap = cloud.positions[i][0] > THIN_CAP as f32;
+        if on_cap && deleted {
+            continue;
+        }
+        out.positions.push(cloud.positions[i]);
+        out.scales.push(cloud.scales[i]);
+        out.rotations.push(cloud.rotations[i]);
+        let opacity = if on_cap {
+            logit(0.06)
+        } else {
+            cloud.opacities[i]
+        };
+        out.opacities.push(opacity);
+        out.sh_dc.push(cloud.sh_dc[i]);
+    }
+    out
+}
+
+#[test]
+fn priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    // The faint cap leaves a hole: empty space floods in, leaving a shell.
+    let views = sphere_views_with(1.0, Some(false));
+    let (volume, _, _) = measure(&mesh_seen(capped_sphere(false), Some(views), settings));
+    assert!(volume < 0.5 * SPHERE, "without priors: volume {volume}");
+    // The views' priors see the cap, so the sphere is whole.
+    let views = sphere_views_with(1.0, Some(true));
+    let filled = mesh_seen(capped_sphere(false), Some(views.clone()), settings);
+    let (volume, mean, spread) = measure(&filled);
+    assert!(filled.prior_views > 0);
+    assert!(is_closed(&filled));
+    assert!(
+        (volume / SPHERE - 1.0).abs() < 0.05,
+        "with priors: volume {volume}"
+    );
+    assert!((mean - 1.0).abs() < 0.01, "with priors: mean radius {mean}");
+    assert!(spread < 0.02, "with priors: radius spread {spread}");
+    // Deleted, the cap's splats are gone: the priors still show it, but
+    // they only fill near splats, so they don't bring it back.
+    let (volume, _, _) = measure(&mesh_seen(capped_sphere(true), Some(views), settings));
+    assert!(volume < 0.5 * SPHERE, "deleted: volume {volume}");
 }

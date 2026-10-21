@@ -19,10 +19,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{DVec2, Vec3};
 use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, Distance, PriorSpace};
-use gw_core::capture::depth;
+use gw_core::capture::depth::{self, ViewMap};
 use gw_core::capture::normals::{self, NormalSample};
 use gw_core::capture::{Capture, DepthReading, Lens, Priors, View};
 use gw_core::meshing::parallel::parallel;
@@ -242,6 +243,39 @@ pub fn prior_depth(
         }
     }
     Ok(Some(out))
+}
+
+/// Adds each view's depth prior to its map where the splats show no surface,
+/// refit to the map's depth (`ViewMap::add_prior`); `maps[i]` is the map of
+/// `capture.views[i]`, if it was rendered. Returns how many views' priors
+/// were dropped: they disagreed with the splats even refit, or their file
+/// couldn't be read.
+pub fn add_priors(
+    capture: &Capture,
+    maps: &mut [Option<ViewMap>],
+    progress: Span,
+) -> Result<usize, Cancelled> {
+    let mut jobs: Vec<(&View, &mut ViewMap)> = capture
+        .views
+        .iter()
+        .zip(maps.iter_mut())
+        .filter_map(|(view, map)| Some((view, map.as_mut()?)))
+        .collect();
+    let total = jobs.len().max(1);
+    let (done, dropped) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    parallel(&mut jobs, |(view, map)| {
+        let added = match prior_depth(capture, view, &map.lens) {
+            Ok(Some(prior)) => map.add_prior(&prior),
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        if !added {
+            dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+        progress.set(d as f32 / total as f32)
+    })?;
+    Ok(dropped.into_inner())
 }
 
 /// The lens of a view for a prior image of a different size than the photo.

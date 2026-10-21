@@ -12,6 +12,7 @@ pub mod anchor;
 pub mod depth;
 pub mod lens;
 pub mod normals;
+pub mod prior;
 
 use std::collections::HashSet;
 use std::fmt;

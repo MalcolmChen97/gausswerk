@@ -311,7 +311,7 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   splats vs mesh; `gw-io` example `splat_to_mesh` (cells: a count or a size; env `SIMPLIFY`). Why the fit exists: one opaque splat
   makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
   surface opacity and resolution is the users' preferred fix.
-- Captures (stages 1–3 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
+- Captures (stages 1–4 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
   `gw_io::capture`, app side `app/dataset.rs`): a splat layer can hold the COLMAP dataset it was
   trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
   layer's local space. Scene tab → Capture (Attach… / Replace… / Detach, Show cameras) or File →
@@ -381,6 +381,18 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   `real_mesh_shots` (ignored; `GAUSSWERK_TEST_MESHES=<a.ply;b.ply>`, `_CAPTURE`, `_VIEW=<image>`,
   `_BACK` (camera pulled back, layer units), `_PROJECT` for the layer transform, `_OUT`) draws
   saved meshes on the CPU from a photo's camera, to compare a spot across runs.
+  `real_mesh_diff` (ignored; `_MESHES=<a;b>`, `_CAPTURE`, `_PROJECT`, `_DIFF=0.15`) lists
+  where mesh b has surface a lacks, in clusters, with the photo that sees each best.
+  Depth priors (stage 4; `gw_core::capture::prior`, `gw_io::capture::add_priors`): Splats to
+  Mesh → "Fill thin spots from depth priors" (`ViewDepthRequest::priors`). `ViewMap` depth is
+  NaN where the splats are faint, +∞ where covered but at an edge; `add_prior` refits a view's
+  anchored prior to its solid depth (robust affine, then a per-region ratio, ≤ 8 regions a
+  side; > 5 % median error = dropped) and keeps `PriorPixel`s (index, depth, facing) only at
+  NaN pixels, not at the prior's own edges or grazing. Meshing gates them near coarse mass
+  (`MassGate`, ≥ 0.05 dilated one sample); prior rays seed free space (never floaters),
+  coarse samples with priors of ≥ 2 views are solid for the flood, and the TSDF adds a prior
+  TSDF where the splat views' weight is below full (distance mixed at 0.3, weight in full).
+  House at 1024: refit 0.87 % median, 568 views, +7 % surface (tree crowns), 1.1 s.
   `real_mesh_renders` takes `GAUSSWERK_TEST_UP`/`_YAW`/`_PITCH`/`_ZOOM` (meshes from COLMAP
   splats keep the capture's axes, often −Y up).
 - Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
@@ -743,4 +755,4 @@ maps; environment captured from the splat scene; bounce light (depth-peeled sky 
 "outdoors with cover", or a BVH for interiors); sky map clusters for big scenes (a 30 m
 garden gets ~3 cm texels). Splats to mesh: using the capture (COLMAP cameras, LichtFeld
 MoGe-2 depth/normal priors, pinhole + OPENCV) for free-space carving, a TSDF field and normal
-refinement, design + stages in `docs/design/capture-priors.md` (stages 1–3, the capture data, view depth renders and the views in the field, done; next up: stage 4, depth priors filling where the splats are thin, with a per-view refit to the splat depth); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.
+refinement, design + stages in `docs/design/capture-priors.md` (stages 1–4, the capture data, view depth renders, the views in the field and depth priors, done; next up: stage 5, normal priors (sample weights, then vertex refinement); the user checks priors on their own captures; priors past a crop cut; harsh color transitions in some meshes to look into (simplifier color weight? surfaces between differently colored splat layers?)); textures baked from the splats instead of vertex colors, a sparse field (only bricks near splats) so empty tiles cost nothing, the flood fill and Surface Nets multithreaded, optimal (solved) vertex placement when simplifying, a preview of the grid bounds.

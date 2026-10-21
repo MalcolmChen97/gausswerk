@@ -18,6 +18,13 @@
 //! Only views' *surface* pixels count (`ViewDepth::solid`): where the splats
 //! are thin or missing, a view says nothing, so holes in the splats don't
 //! let rays carve through walls.
+//!
+//! There, a view's depth prior can speak instead (stage 4; `ViewMap::prior`,
+//! refit to the splats' depth): its rays seed empty space in front of it, its
+//! surface makes coarse samples solid so empty space doesn't leak through,
+//! and it adds to the TSDF at a lower weight where the splats' views saw
+//! little. Only near splat mass ([`MassGate`]): priors still show what the
+//! user deleted, and they should fill holes, not make new geometry.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
@@ -25,7 +32,7 @@ use glam::{DQuat, DVec2, DVec3, Mat4, Vec3};
 
 use super::field::Grid;
 use super::parallel::{parallel, thread_count};
-use crate::capture::depth::{ViewMap, ViewMaps};
+use crate::capture::depth::{MIN_FACING, PriorPixel, ViewMap, ViewMaps};
 use crate::progress::{Cancelled, Span};
 
 /// Rays per view for free space, evenly picked from its surface pixels.
@@ -38,11 +45,22 @@ const FLOATER_THROUGH: u32 = 3;
 const FLOATER_RATIO: u32 = 4;
 /// The TSDF's truncation distance, in cells.
 pub(super) const TRUNCATION: f32 = 3.0;
-/// Rays meeting the surface at a smaller |cos| than this are left out.
-const MIN_FACING: f32 = 0.2;
 /// TSDF weight (about views × 2 steps per sample) at which it replaces
 /// the opacity field entirely.
 const FULL_WEIGHT: f32 = 4.0;
+/// A prior's weight in the TSDF's distance where the splats' views saw a
+/// little too, against theirs of 1.
+const PRIOR_WEIGHT: f32 = 0.3;
+/// Prior rays carve empty space up to this many times their view's prior
+/// error (× distance) before their surface, if that's more than the
+/// truncation.
+const PRIOR_MARGIN: f32 = 3.0;
+/// Coarse samples with prior surface from this many views are solid.
+const PRIOR_SOLID_VIEWS: u32 = 2;
+/// Coarse opacity that counts as splat mass ([`near_mass`]). At 0.01 the
+/// faint splats left past where a layer was cropped let priors grow
+/// slabs there.
+const MASS: f32 = 0.05;
 
 /// A view placed in the world.
 struct Placed<'a> {
@@ -71,21 +89,37 @@ impl<'a> Placed<'a> {
 
     /// The world position of the surface pixel `(x, y)` shows, if any.
     fn surface(&self, x: u32, y: u32) -> Option<Vec3> {
-        let lens = &self.map.lens;
-        let z = self.map.depth[(y * lens.width + x) as usize];
+        let z = self.map.depth[(y * self.map.lens.width + x) as usize];
         if !z.is_finite() {
             return None;
         }
-        let pixel = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-        // The ray scaled to z = 1, so `ray · z` is the point.
-        let ray = if lens.is_pinhole() {
-            ((pixel - lens.center) / lens.focal).extend(1.0)
-        } else {
-            let r = lens.ray(pixel)?;
-            r / r.z
-        };
+        self.point(x, y, z)
+    }
+
+    /// The world position at camera z `z` on pixel `(x, y)`'s ray.
+    fn point(&self, x: u32, y: u32, z: f32) -> Option<Vec3> {
+        let ray = self.map.ray(x, y)?;
         let layer = self.rotation * (ray * z as f64 - self.translation);
         Some(self.world_from_layer.transform_point3(layer.as_vec3()))
+    }
+
+    /// The world position of a prior pixel's surface.
+    fn prior_point(&self, p: &PriorPixel) -> Option<Vec3> {
+        let w = self.map.lens.width;
+        self.point(p.index % w, p.index / w, p.depth)
+    }
+
+    /// The prior pixels within the half-open pixel ranges `from..to`.
+    fn prior_in(&self, from: [u32; 2], to: [u32; 2]) -> impl Iterator<Item = &PriorPixel> {
+        let w = self.map.lens.width;
+        let prior = &self.map.prior;
+        (from[1]..to[1]).flat_map(move |y| {
+            // Sorted by index, so a row's run is found by bisection.
+            let (a, b) = (y * w + from[0], y * w + to[0]);
+            let start = prior.partition_point(|p| p.index < a);
+            let end = prior.partition_point(|p| p.index < b);
+            &prior[start..end]
+        })
     }
 
     /// How squarely the ray `dir` through pixel `(x, y)` meets the surface
@@ -162,27 +196,78 @@ fn placed(maps: &ViewMaps) -> Vec<Placed<'_>> {
         .collect()
 }
 
+/// Where depth priors may add surface: near splat mass on a coarse
+/// lattice, inside it.
+#[derive(Clone, Copy)]
+pub(super) struct MassGate<'a> {
+    pub grid: &'a Grid,
+    /// Per sample of `grid` ([`near_mass`]).
+    pub near: &'a [bool],
+}
+
+impl MassGate<'_> {
+    pub fn allows(&self, p: Vec3) -> bool {
+        sample_at(self.grid, p).is_some_and(|i| self.near[i])
+    }
+}
+
+/// The samples of a coarse opacity `field` on `grid` with some splat mass
+/// in or next to them (3 × 3 × 3).
+pub(super) fn near_mass(grid: &Grid, field: &[f32]) -> Vec<bool> {
+    let [nx, ny, nz] = grid.n;
+    let mut near = vec![false; grid.len()];
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                if field[grid.index(x, y, z)] < MASS {
+                    continue;
+                }
+                for dz in z.saturating_sub(1)..(z + 2).min(nz) {
+                    for dy in y.saturating_sub(1)..(y + 2).min(ny) {
+                        for dx in x.saturating_sub(1)..(x + 2).min(nx) {
+                            near[grid.index(dx, dy, dz)] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    near
+}
+
 /// What the views' rays say about a coarse lattice.
 pub(super) struct FreeSpace {
     /// Per sample: crossed by rays and not opaque.
     pub seen: Vec<bool>,
     /// Per sample: an opaque floater the views saw through.
     pub floaters: Vec<bool>,
+    /// Per sample: not opaque, but priors of several views show a surface
+    /// there.
+    pub prior_solid: Vec<bool>,
 }
 
 /// Casts up to [`CARVE_RAYS`] rays per view through `grid` (a coarse
 /// lattice whose opacity field is `field`), each from the camera to
-/// `truncation` before the surface it saw.
+/// `truncation` before the surface it saw, and as many through the views'
+/// priors that `gate` allows. Floaters are judged by the splats' views
+/// alone: prior rays don't count as seeing through them (a prior may miss
+/// what the splats have), nor prior surfaces as surfaces around them.
 pub(super) fn free_space(
     grid: &Grid,
     field: &[f32],
     level: f32,
     maps: &ViewMaps,
     truncation: f32,
+    gate: Option<MassGate>,
     progress: Span,
 ) -> Result<FreeSpace, Cancelled> {
-    let through: Vec<AtomicU32> = (0..grid.len()).map(|_| AtomicU32::new(0)).collect();
-    let hits: Vec<AtomicU32> = (0..grid.len()).map(|_| AtomicU32::new(0)).collect();
+    let counters = || -> Vec<AtomicU32> { (0..grid.len()).map(|_| AtomicU32::new(0)).collect() };
+    let (through, hits) = (counters(), counters());
+    // Only made if there are priors.
+    let has_prior = gate.is_some() && maps.views.iter().any(|v| !v.prior.is_empty());
+    let prior_counters = || if has_prior { counters() } else { Vec::new() };
+    let (prior_through, prior_hits, prior_views) =
+        (prior_counters(), prior_counters(), prior_counters());
     let mut views = placed(maps);
     let total = views.len().max(1);
     let done = AtomicUsize::new(0);
@@ -217,22 +302,70 @@ pub(super) fn free_space(
                 });
             }
         }
+        if let Some(gate) = gate.filter(|_| has_prior) {
+            let prior = &view.map.prior;
+            let stride = (prior.len() / CARVE_RAYS).max(1);
+            // The samples this view's prior shows a surface in, once each.
+            let mut touched = Vec::new();
+            for px in prior.iter().step_by(stride) {
+                let Some(p) = view.prior_point(px) else {
+                    continue;
+                };
+                if !gate.allows(p) {
+                    continue;
+                }
+                if let Some(i) = sample_at(grid, p) {
+                    prior_hits[i].fetch_add(1, Ordering::Relaxed);
+                    touched.push(i as u32);
+                }
+                let to = p - view.center;
+                let dist = to.length();
+                let margin = truncation.max(PRIOR_MARGIN * view.map.prior_error * dist);
+                if dist <= margin {
+                    continue;
+                }
+                let end = view.center + to * ((dist - margin) / dist);
+                walk(grid, view.center, end, |i| {
+                    prior_through[i].fetch_add(1, Ordering::Relaxed);
+                });
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            for i in touched {
+                prior_views[i as usize].fetch_add(1, Ordering::Relaxed);
+            }
+        }
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
         progress.set(d as f32 / total as f32)
     })?;
 
-    let through: Vec<u32> = through.into_iter().map(AtomicU32::into_inner).collect();
-    let hits: Vec<u32> = hits.into_iter().map(AtomicU32::into_inner).collect();
+    let take =
+        |c: Vec<AtomicU32>| -> Vec<u32> { c.into_iter().map(AtomicU32::into_inner).collect() };
+    let (through, hits) = (take(through), take(hits));
+    let (prior_through, prior_hits, prior_views) =
+        (take(prior_through), take(prior_hits), take(prior_views));
     let [nx, ny, nz] = grid.n;
     let mut seen = vec![false; grid.len()];
     let mut floaters = vec![false; grid.len()];
+    let mut prior_solid = vec![false; grid.len()];
     for z in 0..nz {
         for y in 0..ny {
             for x in 0..nx {
                 let i = grid.index(x, y, z);
                 let crossed = through[i];
                 if field[i] < level {
-                    seen[i] = crossed >= SEEN_EMPTY;
+                    // Priors of several views seeing a surface here, and
+                    // more of their rays than the splats' views' rays
+                    // through it.
+                    let surface = has_prior
+                        && prior_views[i] >= PRIOR_SOLID_VIEWS
+                        && prior_hits[i] >= crossed;
+                    let all = crossed + if has_prior { prior_through[i] } else { 0 };
+                    if surface {
+                        prior_solid[i] = true;
+                    } else {
+                        seen[i] = all >= SEEN_EMPTY;
+                    }
                     continue;
                 }
                 if crossed < FLOATER_THROUGH {
@@ -250,7 +383,11 @@ pub(super) fn free_space(
             }
         }
     }
-    Ok(FreeSpace { seen, floaters })
+    Ok(FreeSpace {
+        seen,
+        floaters,
+        prior_solid,
+    })
 }
 
 /// The sample of `grid` nearest `p`, if inside.
@@ -349,21 +486,26 @@ pub(super) struct Tsdf {
 }
 
 /// The TSDF of `grid` from every view's surface pixels within `truncation`
-/// of it.
+/// of it, and from the priors `gate` allows where those saw little.
 pub(super) fn tsdf(
     grid: &Grid,
     maps: &ViewMaps,
     truncation: f32,
+    gate: Option<MassGate>,
     progress: Span,
 ) -> Result<Tsdf, Cancelled> {
     let lo = grid.origin - Vec3::splat(truncation);
     let far = Vec3::new(grid.n[0] as f32, grid.n[1] as f32, grid.n[2] as f32) - Vec3::ONE;
     let hi = grid.origin + far * grid.cell + Vec3::splat(truncation);
+    let inside = |p: Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
 
-    // The rays reaching the tile, per view.
-    let mut per_view: Vec<(Placed, Vec<Ray>)> =
-        placed(maps).into_iter().map(|p| (p, Vec::new())).collect();
-    parallel(&mut per_view, |(view, rays)| {
+    // The rays reaching the tile, per view: the splats' and the prior's.
+    type Rays = (Vec<Ray>, Vec<Ray>);
+    let mut per_view: Vec<(Placed, Rays)> = placed(maps)
+        .into_iter()
+        .map(|p| (p, Default::default()))
+        .collect();
+    parallel(&mut per_view, |(view, (rays, prior))| {
         progress.check()?;
         let Some((from, to)) = view.pixels_of_box(lo, hi) else {
             return Ok(());
@@ -373,7 +515,7 @@ pub(super) fn tsdf(
                 let Some(p) = view.surface(x, y) else {
                     continue;
                 };
-                if !(p.cmpge(lo).all() && p.cmple(hi).all()) {
+                if !inside(p) {
                     continue;
                 }
                 let dir = (p - view.center).normalize_or_zero();
@@ -387,11 +529,38 @@ pub(super) fn tsdf(
                 });
             }
         }
+        if let Some(gate) = gate {
+            for px in view.prior_in(from, to) {
+                let Some(p) = view
+                    .prior_point(px)
+                    .filter(|&p| inside(p) && gate.allows(p))
+                else {
+                    continue;
+                };
+                prior.push(Ray {
+                    point: p,
+                    dir: (p - view.center).normalize_or_zero(),
+                    weight: px.facing,
+                });
+            }
+        }
         Ok(())
     })?;
-    let rays: Vec<Ray> = per_view.into_iter().flat_map(|(_, r)| r).collect();
+    let (rays, prior): (Vec<Vec<Ray>>, Vec<Vec<Ray>>) =
+        per_view.into_iter().map(|(_, r)| r).unzip();
+    let (rays, prior): (Vec<Ray>, Vec<Ray>) = (rays.concat(), prior.concat());
     progress.set(0.3)?;
+    let mut out = scatter(grid, &rays, truncation, progress.span(0.3, 0.7))?;
+    drop(rays);
+    if !prior.is_empty() {
+        let prior = scatter(grid, &prior, truncation, progress.span(0.7, 1.0))?;
+        out.add_where_unseen(&prior);
+    }
+    Ok(out)
+}
 
+/// The TSDF of `rays` on `grid`, averaged over 3 × 3 × 3.
+fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result<Tsdf, Cancelled> {
     // Bands of z planes, one thread each; each ray goes to the bands its
     // stretch of ±truncation reaches, so no two threads write a sample.
     let mut out = Tsdf {
@@ -476,7 +645,7 @@ pub(super) fn tsdf(
             }
         }
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-        band_span.set(0.3 + 0.7 * d as f32 / total as f32)
+        band_span.set(d as f32 / total as f32)
     })?;
     // Rays sample thin lines, so neighbouring samples get uneven weight;
     // averaged over 3 × 3 × 3 they show what the views saw around them.
@@ -544,6 +713,25 @@ fn box_average(values: &mut [f32], n: [usize; 3]) {
     }
 }
 impl Tsdf {
+    /// Adds `prior` (a TSDF from priors) where this one saw too little to
+    /// replace the opacity field: in full where it saw nothing, not at all
+    /// where it saw enough. Where both saw a little, the distance is their
+    /// mean with the prior's weighed down by [`PRIOR_WEIGHT`], but it counts
+    /// as seen by both: the prior's views are views of the spot too.
+    fn add_where_unseen(&mut self, prior: &Tsdf) {
+        for i in 0..self.sum.len() {
+            let share = (1.0 - self.weight[i] / FULL_WEIGHT).max(0.0);
+            let pw = prior.weight[i];
+            if share == 0.0 || pw <= 0.0 {
+                continue;
+            }
+            let (w, a) = (self.weight[i], share * PRIOR_WEIGHT);
+            let mean = (self.sum[i] + a * prior.sum[i]) / (w + a * pw);
+            self.weight[i] = w + share * pw;
+            self.sum[i] = mean * self.weight[i];
+        }
+    }
+
     /// Blends the TSDF into the opacity `field` where views saw it: the
     /// signed distance as an opacity whose `level` crossing is the zero
     /// crossing (0 at `truncation` in front, 1 at `truncation` behind),

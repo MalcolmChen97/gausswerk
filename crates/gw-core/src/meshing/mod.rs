@@ -57,6 +57,7 @@ use glam::{Mat3, Quat, Vec3};
 
 use self::decimate::Tolerance;
 use self::field::Grid;
+use self::views::MassGate;
 use crate::capture::depth::ViewMaps;
 use crate::primitive::{sh_dc_to_rgb, sigmoid};
 use crate::progress::{Cancelled, Span};
@@ -168,6 +169,10 @@ pub struct SplatMesh {
     pub views: usize,
     /// Coarse samples carved as floaters the views saw through.
     pub floaters: usize,
+    /// Views whose depth prior added surface where the splats were thin,
+    /// and views whose prior was dropped as it disagreed with the splats.
+    pub prior_views: usize,
+    pub priors_dropped: usize,
 }
 
 /// A splat as the mesher sees it, in world space.
@@ -311,6 +316,10 @@ impl MeshSource {
             }
             let coarse = lattice.coarse(factor);
             let mut field = field::density(&coarse, &self.blobs, &ids, progress.span(0.02, 0.06))?;
+            // Where depth priors may add surface.
+            let mass = views
+                .filter(|v| v.views.iter().any(|m| !m.prior.is_empty()))
+                .map(|_| views::near_mass(&coarse, &field));
             let free = match views {
                 Some(maps) => Some(views::free_space(
                     &coarse,
@@ -319,15 +328,23 @@ impl MeshSource {
                     maps,
                     // Rays stop short of the coarse cell their surface is in.
                     truncation.max(1.5 * coarse.cell),
+                    mass.as_deref().map(|near| MassGate {
+                        grid: &coarse,
+                        near,
+                    }),
                     progress.span(0.06, 0.08),
                 )?),
                 None => None,
             };
             if let Some(free) = &free {
-                for (v, &floater) in field.iter_mut().zip(&free.floaters) {
-                    if floater {
+                for (i, v) in field.iter_mut().enumerate() {
+                    if free.floaters[i] {
                         *v = 0.0;
                         floaters += 1;
+                    } else if free.prior_solid[i] {
+                        // So empty space doesn't leak through where the
+                        // splats are thin.
+                        *v = 1.0;
                     }
                 }
             }
@@ -349,6 +366,7 @@ impl MeshSource {
             Some(Carving {
                 deep,
                 floaters: free.map(|f| f.floaters),
+                mass,
                 coarse,
                 factor,
             })
@@ -475,6 +493,10 @@ impl MeshSource {
             point_outside,
             views: views.map_or(0, |v| v.views.len()),
             floaters,
+            prior_views: views.map_or(0, |v| {
+                v.views.iter().filter(|m| !m.prior.is_empty()).count()
+            }),
+            priors_dropped: self.views.as_ref().map_or(0, |v| v.priors_dropped),
         }))
     }
 }
@@ -493,6 +515,9 @@ struct Carving {
     deep: Option<Vec<bool>>,
     /// Per coarse sample: a floater the views saw through.
     floaters: Option<Vec<bool>>,
+    /// Per coarse sample: near splat mass, where priors may add surface
+    /// (`None` without priors).
+    mass: Option<Vec<bool>>,
     coarse: Grid,
     /// Coarse cells are this many lattice cells.
     factor: usize,
@@ -635,11 +660,19 @@ impl TileJob<'_> {
         let grid = self.lattice.tile(lo, hi);
 
         let mut field = field::density(&grid, self.blobs, self.ids, progress.span(0.0, 0.35))?;
+        let gate = self.carving.and_then(|c| {
+            let near = c.mass.as_deref()?;
+            Some(MassGate {
+                grid: &c.coarse,
+                near,
+            })
+        });
         let tsdf = match self.views {
             Some(maps) => Some(views::tsdf(
                 &grid,
                 maps,
                 self.truncation,
+                gate,
                 progress.span(0.35, 0.45),
             )?),
             None => None,

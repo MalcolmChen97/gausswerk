@@ -78,6 +78,9 @@ pub struct ViewDepthRequest {
     pub cell: f32,
     /// Draw only the selected splats (else all visible ones).
     pub only_selected: bool,
+    /// Add the views' depth priors where the splats show no surface
+    /// (`ViewMap::prior`).
+    pub priors: bool,
 }
 
 /// The work of a [`ViewJob`], given the rendered maps and the part of the

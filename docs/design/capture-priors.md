@@ -277,6 +277,53 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    43.9 s instead of 31.4 s; ~6.4 GB peak for the whole test.
    (`real_mesh_with_views`, ignored, in `gw-render`.)
 4. **Depth priors** filling low-alpha pixels, with alignment check and gates.
+   *Done.* Splats to Mesh → "Fill thin spots from depth priors" (under the
+   views option, shown when the capture has anchored priors;
+   `ViewDepthRequest::priors`): after rendering, the app reads each view's
+   prior at its map's pixels (`gw_io::capture::add_priors`, threads) and
+   `ViewMap::add_prior` (`gw_core::capture::prior`) refits it to the map's
+   solid depth: the anchor fit's robust affine (prior scaled to ~1), then a
+   smooth correction, the median ratio left in each of ~8 × 5 image regions
+   (regions with < 8 samples take their neighbours'; ±15 % at most),
+   bilinear. Refit priors further than 5 % (median) from the splats are
+   dropped. What changed from the plan:
+   - Prior pixels are only the *faint* ones (rendered α < 0.9). Map pixels
+     the splats cover but at an edge (a depth step) now hold +∞ instead of
+     NaN: through the gaps of a railing or a gate's lattice MoGe blurs the
+     slats and what's behind into a surface between them, and several
+     views agreed on it (a fin out of the gate, a bulge by the porch
+     railing). Prior pixels at their own edges (a neighbour > 5 % off, or
+     missing) and grazing ones are dropped, as planned.
+   - Gate: within one coarse sample of coarse opacity ≥ 0.05, inside the
+     lattice (`MassGate`).
+   - Free space: subsampled prior rays carve up to `max(truncation, 3 ×
+     view error × distance)` before their surface, but only seed empty
+     space. Floaters stay the splat views' call: counting prior hits as
+     surface around floaters cut the house's carved floaters from 1499 to
+     545.
+   - Coarse samples below the level where priors of ≥ 2 views show a
+     surface (with more prior hits than splat rays through them) are set
+     solid before the flood fill, else empty space leaks through a thin
+     patch into a closed object and leaves a shell.
+   - TSDF: prior rays (weight |cos| from the prior's own neighbours) go
+     into separate sums, merged where the splat views' weight is below
+     full: the distance mixes them with the prior at 0.3, but the prior's
+     weight counts in full towards replacing the opacity field. Weighing
+     the prior down there too meant a spot only priors saw never reached
+     the surface level.
+   Test (`priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted`):
+   a sphere with a cap of faint splats leaks into a shell (volume < ½); with
+   priors it's whole (volume within 5 %, radius within 1 %); with the cap's
+   splats deleted the priors leave the hole open. House layer, 1024 cells:
+   priors refit to 0.87 % median error (2.0 % at the 90th percentile; the
+   anchors alone were 2.4 %), 5.5M prior pixels from 568 views (3 dropped),
+   1.1 s; meshing 45 s as before. The mesh gains 7 % surface (175k
+   triangles), none of it more than 15 cm from the views-only mesh's in the
+   other direction (`real_mesh_diff`): mostly tree crowns that were loose
+   leaf blobs. Against the RealityScan reference nothing changes
+   (reference → mesh median 2.0 cm), as it has no vegetation. Known: where
+   a layer is cropped through an object (a transformer box at the garden's
+   edge), priors add a slab about a coarse sample past the cut.
 5. **Normal priors**: sample weights, then vertex refinement.
 6. **Photo texturing** (separate doc).
 

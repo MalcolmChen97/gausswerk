@@ -322,14 +322,38 @@ const PIXELS_PER_CELL: f64 = 2.0;
 /// Longer sides of maps for meshing.
 const MAP_SIDES: std::ops::RangeInclusive<u32> = 32..=1024;
 
+/// Rays meeting a surface at a smaller |cos| than this place it badly, so
+/// meshing leaves them out.
+pub const MIN_FACING: f32 = 0.2;
+
 /// A view's surface for meshing: the depth (camera z, layer units) of its
-/// [`ViewDepth::solid`] pixels, NaN elsewhere, row by row in `lens`'s pixels.
+/// [`ViewDepth::solid`] pixels, row by row in `lens`'s pixels. Other pixels
+/// hold +∞ where the splats cover them (at least [`SOLID_ALPHA`]) but at an
+/// edge, else NaN: only those faint ones may take a depth prior, as at an
+/// edge (gaps in a railing, a lattice against the sky) a prior blurs
+/// foreground and background into a surface between them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewMap {
     pub pose: Pose,
     /// The map's lens: the view's, scaled to the map.
     pub lens: Lens,
     pub depth: Vec<f32>,
+    /// Where the splats show no surface, the view's depth prior, refit to
+    /// the splats' depth (`super::prior`), by pixel index. Empty without one.
+    pub prior: Vec<PriorPixel>,
+    /// The refit prior's median relative error against the splats' depth.
+    pub prior_error: f32,
+}
+
+/// A pixel's surface from a depth prior.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PriorPixel {
+    /// `y · width + x`.
+    pub index: u32,
+    /// Camera z, layer units.
+    pub depth: f32,
+    /// |cos| of the ray to the prior surface's normal, ≥ [`MIN_FACING`].
+    pub facing: f32,
 }
 
 impl ViewMap {
@@ -338,18 +362,47 @@ impl ViewMap {
         let map = render.finish(rendered);
         let depth = (0..map.height)
             .flat_map(|y| (0..map.width).map(move |x| (x, y)))
-            .map(|(x, y)| map.solid(x, y).unwrap_or(f32::NAN))
+            .map(|(x, y)| {
+                map.solid(x, y).unwrap_or_else(|| {
+                    if map.alpha[(y * map.width + x) as usize] >= SOLID_ALPHA {
+                        f32::INFINITY
+                    } else {
+                        f32::NAN
+                    }
+                })
+            })
             .collect();
+        Self::from_depth(pose, render.lens.clone(), depth)
+    }
+
+    /// A map of `depth` (camera z per pixel; NaN for no surface, +∞ for an
+    /// edge), no prior.
+    pub fn from_depth(pose: Pose, lens: Lens, depth: Vec<f32>) -> Self {
         Self {
             pose,
-            lens: render.lens.clone(),
+            lens,
             depth,
+            prior: Vec::new(),
+            prior_error: 0.0,
         }
     }
 
     /// Pixels with a surface.
     pub fn solid_pixels(&self) -> usize {
         self.depth.iter().filter(|d| d.is_finite()).count()
+    }
+
+    /// The ray through the center of pixel `(x, y)` in camera space, scaled
+    /// to z = 1 (so `ray · z` is the point at camera z `z`).
+    pub fn ray(&self, x: u32, y: u32) -> Option<DVec3> {
+        let lens = &self.lens;
+        let pixel = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+        if lens.is_pinhole() {
+            Some(((pixel - lens.center) / lens.focal).extend(1.0))
+        } else {
+            let r = lens.ray(pixel)?;
+            (r.z > 1e-9).then(|| r / r.z)
+        }
     }
 }
 
@@ -360,6 +413,9 @@ impl ViewMap {
 pub struct ViewMaps {
     pub world_from_layer: Mat4,
     pub views: Vec<ViewMap>,
+    /// Views whose depth prior was dropped: it didn't agree with the
+    /// splats' depth even refit.
+    pub priors_dropped: usize,
 }
 
 /// Sizes (longer side, pixels) of the capture's views' depth maps for
