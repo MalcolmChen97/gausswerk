@@ -1,0 +1,42 @@
+# Files, formats and projects
+
+Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
+`gw_io::read_file` → `SplatCloud` or `MeshScene` → `Document` → `gw_render::SplatRenderer` /
+`SceneRenderer` → an egui-wgpu paint callback (`viewport.rs`: scene passes, then splats).
+
+- Projects (`.gwproj`, `gw_io::project`, app side `app/project.rs`; design in
+  `docs/design/project-files.md`): File → Save Project (Ctrl+S, natively back to the file it was
+  opened from / saved as, `project_path`) / Save Project As… (Ctrl+Shift+S); opened like any
+  file (always replaces the scene). A zip (crate `zip`) of stored entries: `project.json`
+  (layers with unbaked transform/adjust, active layer, the app's camera/view/lighting as opaque
+  `settings` JSON), `splats/<n>.ply` (format version 2: one per splat layer, with only the SH
+  bands its live splats use (`sh_bands::layer_bands`), extra float property `gw_state` =
+  selected/hidden/locked; `ply::write_splat_ply_rows` with an SH count; read by parsing every
+  header first (`ply::SplatPly`), then `read_into` one cloud in the widest layout; version 1's
+  single padded `splats.ply` with `gw_layer` still reads),
+  `meshes/<n>.glb` (`write_scene_glb`; node visibility/tint/opacity in `extras.gausswerk`, read
+  back by `read_gltf`), `environment.hdr`. Stored entries are read straight from the bytes.
+  Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're
+  skipped while writing). No copy: the app holds the document as `Arc<Document>`, a
+  `ProjectSave` shares it with the worker, and edits take it with `Arc::get_mut`, so while a
+  save runs (`is_saving`: strong count > 1) `can_edit` is false and job results / selection
+  readbacks wait. House (13.3M splats, SH 0): save 0.5 s (1 GB), open 0.5 s. House project
+  (23.5M splats, one SH-3 layer of 3.8M): 2.4 GB instead of 6.0 GB, save 1.3 s, open 2.6 s.
+  Unsaved changes: `saved` = (doc id, revision) as opened or last saved as a project (exports
+  don't count); "•" in the status bar and window title. Opening a file that replaces the scene,
+  and (natively) quitting, ask Save / Don't save / Cancel first (`UnsavedPrompt`, an
+  `egui::Modal`; Save runs the action once `JobResult::ProjectSaved` arrives; quitting during
+  a save waits for it). The web can't ask before a tab closes.
+- Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
+  (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
+  SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).
+  Meshes (`gw_io::mesh`; written as GLB by `write_scene_glb`, PLY flattened): glTF/GLB (`gltf` crate; external/data-URI buffers;
+  `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
+  *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/
+  `map_Pr`/`norm` used, `map_Bump` only if it looks like a normal map), PLY meshes (same
+  parser as splats: `is_splat_ply` decides; normals, colors, per-vertex or per-corner UVs,
+  `comment TextureFile`). Referenced files come through a `Resolver` callback: natively next
+  to the file, on the web from the files picked/dropped together. OBJ/PLY materials are
+  double-sided. Environment maps: `read_environment` (hdr/exr linear, png/jpg linearized).
+  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension; `examples/splat_to_mesh.rs` meshes a splat file.

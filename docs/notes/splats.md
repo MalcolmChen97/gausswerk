@@ -1,0 +1,57 @@
+# Layers, SH bands, splat rendering and GPU sync
+
+- Layers (`gw_core::layer`): one `SplatCloud` for all layers (one GPU sort keeps blending
+  correct); `Document::layer_of` maps splats to `layers` (stable indices: removed layers are
+  flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
+  brightness = a linear 3×3 colour matrix, plus opacity), all baked exactly into SH on merge,
+  copy and export. Commands: `AddLayer` (paste/duplicate/import; shown right above the active
+  layer), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
+  `SetLayerOrder`, `Batch`. `extract_world` / `flatten` give world-space copies. Display order
+  is separate from the indices: `Document::layer_order` (bottom to top; may be stale or
+  incomplete, read it through `layers_in_order`, which puts unlisted layers on top); only for
+  showing, saving (projects write layers in that order) and the fallback when the active layer
+  is deleted. Layers panel (`gw_tools::LayersPanel`): rows in that order (visibility, name,
+  count); drag a row to reorder, or onto the middle of a same-kind row to merge into it
+  (`egui::DragAndDrop` payload, drop line / outline + hint drawn on a foreground layer);
+  double-click renames in place; right-click (or the "Layer ⏷" menu for the active layer):
+  Rename, Duplicate (splat layers copy their splats in layer space), Select contents, Merge into ▸,
+  Delete. Panel actions are collected while drawing and run afterwards. Tests: a menu's
+  first frame is a sizing pass (buttons disabled), so step twice after opening one.
+- SH bands per layer (`gw_core::sh_bands`): all splats share one SH layout, so one SH-3 layer
+  pads SH-0 ones with zeros (the house project: 6 GB, 1.5M of 23.5M splats really SH 3).
+  `ShUsage` (app-owned, `EditorContext::sh_usage`) keeps each splat's highest non-zero band
+  (1 byte) and per-chunk counts per layer; `sync_gpu` feeds it the dirty marks, `update` redoes
+  ≤ 512 chunks of SH reads / 4096 chunks of recounts per frame (state-only changes just recount).
+  House: full count 45 frames × ≤ 4 ms, select all 6 × ≤ 1.4 ms. Rows show "SH3 · count"
+  (hover: share view-dependent). Layer menu → Reduce SH → Keep up to SH k: `ReduceShBands`
+  clears the layer's bands above k (deleted splats too) and shrinks `sh_rest_count` to the
+  highest band a live splat keeps; undo restores every changed row (90–240 ms per layer, undo
+  36 ms on the house). `gw-io` example `sh_bands` times it on a file.
+- Rendering: GPU radix depth sort, SH ≤ 3, optional Mip-Splatting 2D filter. Per-splat state
+  word = flags | layer << 8; a per-frame layer table (`LayerParams` → `LayerGpu`: model, colour
+  matrix, opacity, visibility) is bound in the render, selection, pick and sky shaders
+  (`splat.wgsl` binds it as a uniform, so at most 256 layers; the others as storage).
+  `project.wgsl` (projection, placement, layer table) is prepended to all of them.
+  Per frame (`SplatRenderer::prepare`, `splat.wgsl`): `cs_project` shades each splat once
+  (`shade`: placement, projection, culling, colour) into a per-splat record (view depth +
+  24 bytes: NDC center, f16 axes and colour) and counts each workgroup's visible ones;
+  `cs_offsets` (one workgroup) prefix-sums the counts and writes the sort length and draw
+  arguments; `cs_compact` lists the visible splats' depth keys (true view depth) and indices
+  in index order (no atomics, so equal depths always blend in the same order: atomics made
+  coplanar splats flicker); the radix sort reads its length from the GPU (`SortBuffers::len`,
+  indirect dispatches); `vs_projected` draws one non-instanced triangle around |local| = 2
+  per sorted splat. All of it is skipped while nothing changed (`ProjectKey`: uniform bytes,
+  layer table, generation; a selection this frame or a finished contact shadow run forces it).
+  The surface and sky occluder passes still shade in `vs_main` (quads). `cs_project` binds 8
+  storage buffers, WebGPU's guaranteed maximum. Timing (`gw-render/examples/render_bench.rs`,
+  a `.gwproj`'s saved camera, GPU timestamps; house project, 20.2M splats, 14.6M shown, RTX
+  4070 Ti SUPER, 2560×1440): orbiting 7.3 ms prepare (shading ~2.5, sort ~4.8) + 6.6 ms draw
+  (was 8 + 12 with a vertex shader shading 4× per splat, every splat, hidden ones included);
+  looking at part of the scene ~2 ms. The draw is limited by how fast the GPU takes in splats,
+  not pixels (same at 640×360): instanced quads 7.7 ms, a 6-vertex list 8.5, triangles 6.4.
+- GPU sync is incremental: commands mark changed splats in `Document::dirty`
+  (`DirtyChunks`: one bit per 1024 splats, merged into ≤ 64 ranges), and the app writes only
+  those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the
+  count when splats are removed (undo of paste), grows by 25 % with a GPU-side copy when they
+  don't fit, and uploads everything only if the SH layout changes. Layer settings need no
+  dirty marks (the layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.

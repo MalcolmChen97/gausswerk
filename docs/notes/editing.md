@@ -1,0 +1,96 @@
+# Editing, selection and edit tools
+
+- Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
+  Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
+  transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
+  layers. Copy puts a marker text on the system clipboard because egui only sends `Paste` events
+  for clipboard text; paste uses the internal clipboard only while that marker is there.
+  Delete (Del), Hide (H, Shift+H = unselected, Alt+H = unhide all) and Lock (L, Alt+L = unlock
+  all) are state flags (`FlagSelected`, `ClearFlag`). Hidden splats aren't drawn; locked ones are
+  drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
+  locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
+  ("visible layers"), like hidden layers.
+- Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
+  `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
+  by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared
+  selection setting, captured per stroke): Off, Range {near, far} (view depth), Surface
+  {tolerance}: `SplatRenderer::draw_surface` renders the nearest fragment with alpha ≥
+  `SURFACE_ALPHA` per pixel (depth-tested, `fs_surface`) into an R32Float view-depth image,
+  only when `SurfaceKey` (camera, placement, layers, `GpuSplats::generation`) changed; splats
+  more than tolerance × depth behind it are skipped, and the brush becomes a 3D capsule (radius
+  in world units at the surface) around the surface points under the stroke. While a
+  selection tool is active in Range mode, `FrameParams::depth_range` shows it: splats in front
+  of it are drawn cool gray, beyond it warm gray (under the selection tint, which stays).
+  During a Subtract or Intersect stroke, splats selected now that the stroke would drop are
+  drawn muted (gray with a little of the selection tint; `LOOK_DROPPED` in `splat.wgsl`), so
+  intersecting shows where the old selection is; Set mode doesn't show what it replaces.
+- Selecting by attributes (`gw_core::attributes`; GPU `gw_render::attributes` + `attributes.wgsl`,
+  whose `splat_values` mirrors `Evaluator::values`; GPU vs CPU tests in `attributes.rs`). 14
+  attributes as seen: display-color Hue/Saturation/Brightness/R/G/B, Color difference (Oklab,
+  from `References::color`, lightness weight 0 = ignore shading), Opacity (× layer), Size (largest
+  world σ), Area (σ1σ2), Elongation (σ1/σ2), Height (along `up`), Distance (from `center`),
+  View-dependent color (RMS of the SH rest bands). Only the two largest eigenvalues
+  (`top_eigenvalues`): the f32 covariance on the GPU can't resolve the thinnest axis, so no
+  thickness/volume. `AttributeFilter` = rules (range, hue may wrap, invert; all must pass, ≤ 16;
+  `OPEN` = 3e38 for "no limit", WGSL may assume no infinities) + references; it is a selection
+  shape (`SelectionShape::Attributes`), so it goes through the normal stroke path (preview, hits
+  readback, `SelectionChange`, modes): `cs_filter` ORs into the selection's hits
+  (`SelectionBuffers::begin/end`). Histograms (`EditorContext::request_histograms` →
+  `ToolAction::RequestHistograms` → viewport callback → `SplatRenderer::histograms` →
+  `GpuSplats::poll_histograms` → `EditorContext::histograms`, matched by `tag`): `cs_bounds`
+  (ordered-uint atomic min/max), `cs_histogram` (128 bins + below/above per attribute, all and
+  selected; workgroup bins pack both in one u32); log10 axes for Size/Area/Elongation; domains
+  fixed for 0..1 / hue, else the values' range, which the panel narrows to `bulk_domain`
+  (0.5–99.5 %) up to 3 times and resets when > 5 % fall outside. 4M splats: 1.1 ms for both
+  passes (`histogram_timing`, ignored). Amending: `SelectionStep::amend` (`SelectionKey`) — when a
+  keyed stroke begins and the last edit is the selection made with that key (`amendable`: key,
+  doc id, revision), the app undoes it first, so re-running with new settings replaces its undo
+  step and starts from the selection it started from (exact previews in every mode).
+  `SelectionStep::label` names the undo step. A tool switch drops a stroke that never finished
+  (`PendingSelection::finished`). Select by Attributes panel (`gw_tools::AttributePanel`, Edit
+  category, also Edit → Select by Attributes…): own mode, presets (Sky, Large, Faint, Needles,
+  Far away, Shiny; quantiles from the histograms), rules with a histogram each (log bar heights,
+  selected share in amber, passing bins brighter, color strip for color attributes; drag = new
+  range from the press origin, near an end = that end, past an edge = open, double-click =
+  reset), range fields, references (color picker / selection's average; orbit point for
+  Distance). Changes select live with the panel's key (previewed while dragging, applied on
+  release); "Select again" makes a new key. Select Similar (K, `gw_tools::SimilarSelect`): a
+  click samples the splat centers within `sample_radius` points (any depth, or the depth limit)
+  via a `StrokeUse::Tool` stroke; `Sample::seen` composites them front to back from the click's
+  view (the Surface limit only looks at the clicked pixel, often a gap); `Similarity` (color
+  tolerance, ignore brightness, optional size factor / opacity ± / radius) builds the filter;
+  tweaking the options bar amends the selection. `widgets::selection_mode`, `Tool::uses_whole_gaussian`.
+- Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
+  `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
+  scale locally), or a selection's axes (`bounds::principal_frame` of
+  `Document::selection_stats`: X along the longest extent, Y = scene up made square to X;
+  clearly flat selections (mid > 2 × thin spread) get Y = their normal instead). Users can
+  turn the axes: Edit toggle or hold D runs `gw_tools::AxesEditor` (rotate gizmo, Ctrl snaps
+  15°) instead of the active tool, emitting `ToolAction::SetLocalAxes` (`None` = Auto).
+  The app remembers frames per selection (`frames`, matched by `SelectionStats::same_as`,
+  last 64) and carries them through committed transforms (`frame_hint`), so they survive
+  undo/redo and unrelated edits. The lattice cage is fitted in that frame
+  (`Lattice::rotation`, `selection_bounds_in`).
+- Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
+  of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
+  (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
+  (`J Σ Jᵀ`), SH rotated by the Jacobian's polar rotation (cached, rounded to ~0.5°). Points:
+  click / Shift / Ctrl, box-pick on empty space, view-plane drag, or a gizmo on the picked
+  points. Preview runs in the shaders (`Placement` lattice header + a 256-point uniform array
+  read via each shader's `lattice_point`); Enter or switching tools applies a `DeformSplats`
+  command (stores the old subset for exact undo), Esc resets, Ctrl+Z/Y step inside the
+  pending edit (`Tool::undo/redo/cancel/take_pending`). Apply costs ~0.7 s per 1M SH-3 splats.
+- Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
+  that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's
+  luma), strength, hardness (smoothstep falloff), optional fading of SH rest ("Remove
+  view-dependent color", on by default: sky reflections live there), and/or opacity toward a
+  target (as seen, through the layer's opacity; target 0 = soft eraser, splats painted below
+  `MIN_OPACITY` 1/255 get the DELETED flag), only inside the selection
+  if there is one, "Paint Selection" button, Ctrl + click picks up the opacity-weighted average
+  color under the brush (Surface depth if the limit is Off). Colors are display colors through
+  the layer's `ColorAdjust` (inverted when writing). It reuses the GPU brush selection: steps
+  with `StrokeUse::Tool { preview }` send the hits to `Tool::receive_hits` instead of the
+  selection; the falloff is computed there on the CPU (screen distance to the stroke).
+  Meanwhile `splat.wgsl` draws the hit splats painted (`FrameParams::paint_preview`, at full
+  weight), and the selection highlight is off (`Tool::shows_selection`). Tools opt into the
+  shared depth limit with `Tool::uses_depth_limit`.

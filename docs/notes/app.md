@@ -1,0 +1,92 @@
+# App shell: jobs, plugin API, camera, walk, UI, platform
+
+- Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
+  work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
+  cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
+  message); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
+  shows it in a panel). Natively a worker thread (`Background`), on the web run on the UI
+  thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
+  built against the document it started from); opening a scene cancels it. The status bar
+  shows progress and Cancel.
+- Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
+  (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
+  pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
+  Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
+  Splats and Splats to Mesh.
+  A tool gives the tool strip an `icon` (a Phosphor glyph from `gw_plugin_api::icons`, crate
+  `egui-phosphor`, installed by `install_icons`) and a `ToolGroup`, the status bar a `hint`, and
+  draws `options_ui` into the one-row options bar: compact widgets (`widgets::value_field`,
+  `icon_toggle`/`icon_value`), rarely changed ones in `widgets::more_options` (a popup). A
+  panel's `PanelCategory` (Scene / Edit / Generate / Process / Other) groups the Window menu,
+  places it in the default layout, and Generate/Process panels are listed in the Splats menu.
+- Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
+  active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
+  pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
+  to back and takes the depth where the blend reaches half opacity (or half its total at
+  sparse spots; nothing below 25 %). The app turns the camera to that point without moving
+  the eye (`OrbitCamera::look_at_from_eye`, eased over 0.25 s); it becomes the orbit/zoom
+  target. GPU readbacks share `readback::Readback`. Note: egui reports a double-click
+  shortly after another click as a triple click, so both are accepted.
+- Camera (`gw_render::OrbitCamera`): perspective or orthographic (`Projection`, key 5), FOV
+  slider (perspective only), standard views (`StandardView`, Blender keys 1/3/7, Ctrl = opposite,
+  relative to the up axis). The view matrix is built from yaw/pitch, so Top/Bottom are exact.
+  Ortho height at the target = the perspective view's (`distance × tan(fov/2)`), so switching
+  keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
+  (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
+  ortho focus pans instead of turning.
+- Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging
+  toggles walk/fly (sticky across drags; `walk::intercept_tab` in `raw_input_hook` keeps egui
+  from using Tab for focus). Walking: WASD, Shift runs, Ctrl crouches (eye at 0.6×, half
+  speed; stands up only where the standing capsule `Walker::fits`), Space jumps, E takes off
+  into flight, the wheel scales the player (`WalkSettings::units_per_meter`, per scene, not
+  persisted: guessed as robust scene radius / 8 m, mesh-only = 1; off ~5× on the aerial house
+  scene, which is ~0.035). Physics runs only while right-dragging.
+  Mouse look (`viewport::Navigation`, both fly and walk): right-drag locks and hides the cursor
+  (`CursorGrab::Confined` then `Locked`; the web ignores it) and turns by egui's raw
+  `pointer.motion()` (unaccelerated counts; falls back to `delta()` × ppp), eased in over
+  `look_smoothing` (default 30 ms); fly/walk velocities ease in and out (`viewport::approach`,
+  ~0.1 s). `NavigationSettings` (persisted, Scene panel): look/orbit speed, smoothing, invert Y. `CollisionGrid::build`
+  (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)
+  over cells (0.1 m), coverage ≥ 0.5 = solid, 26-connected clusters < 64 cells dropped,
+  mesh triangles solid; 8³ bit bricks in a hash map, plus per cell the mean height of its
+  content (u8), so ground reads the real surface, not cell tops. Built in tiles (`TILE` = 64²
+  cell columns, full height) from a `CollisionSource`: a 28-byte copy per splat (center, two
+  axes fixed-point, alpha) in 16² cell bins with their max reach (~420 MB for 15M splats, ~0.3 s),
+  so tiles build on other threads while the document is edited. A tile builds with a one-brick
+  margin (clusters reaching it are kept) and keeps only its own bricks. The old whole-scene
+  build took 13 GB at 0.1 m and ~70 GB at 0.03 m on a 15M-splat scan (8 threads × 4 KB per
+  touched brick) and froze the machine; memory is now independent of the cell size. Splats
+  within ~a cell go to their center's cell, larger ones are sampled ~1σ apart (½–1 cell). `Walker`: capsule whose
+  bottom sphere starts at step height (0.35 m); ground = highest surface under a footprint of
+  ½ radius (bridges holes) within step range; walls push out horizontally, ceilings down;
+  moves split to ½ cell; nothing below at all = hover ("No ground below"). App side
+  (`walk.rs`, `Collision`): tiles within 16 cells of the walker must be built before it moves
+  (built at once on scoped threads when walking starts, after a frame showing "Building
+  collision…"), tiles within one tile are built ahead on background threads (≤ 4 at once,
+  sent back over a channel, tagged with a generation), tiles beyond two are dropped. A new
+  source is made when the document revision, up axis or scale (> 30 %) changes; walking goes
+  on over the old grid until the new one has the tiles around the walker. Densest tile of
+  the 15M-splat scan (2.5M splats reach it): ~0.4 s; app peak 3.7 GB walking it at 0.1 m.
+  `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
+  (`ALL=1`: every tile) and prints timing, memory and ground samples.
+- UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
+  helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
+  (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group; Frame,
+  Orthographic and Controls at the bottom) and an options bar on top: the tool's name, the
+  shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
+  camera options while navigating. The bar is one fixed-height row that scrolls sideways
+  (wrapping changed its height per tool, which moved the viewport). The status bar's right
+  end shows the active tool's hint. Help → Controls (F1) lists every control. Default layout:
+  viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
+  panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
+  the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by
+  their accessible label ("Box Select (Q)"); options in a `more_options` popup need the bar
+  scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
+- Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
+  errors and (in release) panics are shown in an `rfd` message box. Debug builds keep the console.
+- Icon (`gausswerk/src/icon.rs`): a bell curve over an orange splat, drawn procedurally at any
+  size (window icon rendered at startup). `cargo run -p gausswerk --example icon` writes
+  `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the
+  web favicon) and `assets/icon.png`; rerun it after changing the drawing.
+- Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving downloads via a Blob link.
+

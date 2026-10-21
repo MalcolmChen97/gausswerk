@@ -1,0 +1,25 @@
+# Testing
+
+- GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
+  when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
+  etc. picks a backend. Device creation is serialized by a mutex (gw-render's test `device()`,
+  `GPU_SETUP` in the app tests): creating Vulkan instances/devices from parallel test threads
+  intermittently deadlocks on NVIDIA. New GPU test helpers must take that lock.
+- `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
+  simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
+  hide/lock with rendered-pixel checks, GPU capacity across undo/redo).
+  `GAUSSWERK_TEST_SHOTS=<dir>` saves frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p
+  gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
+  real scene. On the 19.8M-splat house scene a small edit costs ~100–150 ms on top of a ~120 ms
+  test frame, mostly CPU passes over all splats (counts, selection center, command building).
+  `GAUSSWERK_TEST_MESH=<file> [GAUSSWERK_TEST_HDRI=<file>] GAUSSWERK_TEST_SHOTS=<dir> cargo
+  test -p gausswerk -- --ignored real_mesh` renders a real mesh (Khronos DamagedHelmet works).
+  `GAUSSWERK_TEST_PLY=<file> [GAUSSWERK_TEST_UP=+z] [GAUSSWERK_TEST_UNITS=0.035]
+  GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored --nocapture
+  real_scene_walk` drops a walker above the scene's middle and walks (the house is +Z up).
+- The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
+  the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
+- Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
+  windows, and posted messages don't work anyway (winit sees the real cursor leave).
+- When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
+  (perl treats it as alternation and edits the wrong place); use the editor tool instead.
