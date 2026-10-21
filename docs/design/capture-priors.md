@@ -400,7 +400,8 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    (views + depth priors → + normal priors); mesh → reference 7.87 →
    7.57 cm (vegetation the reference lacks dominates it). Meshing 49.5 →
    58.5 s, 3 % more triangles after simplifying, 6.0 GB peak for the whole
-   test. Smaller than the cube's gain: MoGe's normals blur edges.
+   test. Smaller than the cube's gain, probably as MoGe's normals blur
+   edges (not measured).
 6. **Photo texturing** (separate doc).
 
 Stages 1–3 help every COLMAP-trained scene, priors or not.
