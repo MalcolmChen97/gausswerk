@@ -8,7 +8,7 @@
 //! expected depth. At edges that mixes foreground and background, so only
 //! [`ViewDepth::solid`] pixels count as surface.
 
-use glam::{DVec2, DVec3, Mat4};
+use glam::{DVec2, DVec3, Mat4, Vec3};
 
 use super::{Capture, Lens, Pose, View};
 
@@ -354,6 +354,8 @@ pub struct PriorPixel {
     pub depth: f32,
     /// |cos| of the ray to the prior surface's normal, ≥ [`MIN_FACING`].
     pub facing: f32,
+    /// The prior surface's unit normal in camera space, turned to the camera.
+    pub normal: Vec3,
 }
 
 impl ViewMap {

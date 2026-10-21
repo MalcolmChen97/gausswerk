@@ -8,12 +8,19 @@
 //!   few rays seed the flood fill that carves empty space; opaque samples
 //!   several views saw through, with hardly a surface seen around them, are
 //!   floaters and are carved too.
-//! - **TSDF** (per tile): the samples along each ray within the truncation
-//!   distance of its surface get the signed distance to it (positive in
-//!   front), averaged over the views (Curless & Levoy 1996, "A volumetric
-//!   method for building complex models from range images"). Where enough
-//!   views saw a sample, that replaces the opacity field, so the surface lies
-//!   where the views see it rather than around the outermost splats.
+//! - **TSDF** (per tile): the samples in a thin tube around each ray, from
+//!   the truncation distance in front of its surface to a cell behind it,
+//!   get their signed distance to the surface's plane (positive in front;
+//!   the normal from the map's neighbouring pixels), averaged over the views
+//!   (Curless & Levoy 1996, "A volumetric method for building complex models
+//!   from range images"). Where enough views saw a sample, that replaces the
+//!   opacity field in front of the surface (behind it, it only adds), so the
+//!   surface lies where the views see it rather than around the outermost
+//!   splats.
+//!
+//! Distances are square to the surface, not along the ray: a ray meeting a
+//! lawn at 10° passes a cell above it 6 cells before reaching it, and taken
+//! along the ray, that cell would count as 6 cells in front, empty.
 //!
 //! Only views' *surface* pixels count (`ViewDepth::solid`): where the splats
 //! are thin or missing, a view says nothing, so holes in the splats don't
@@ -43,6 +50,16 @@ const SEEN_EMPTY: u32 = 2;
 /// [`FLOATER_RATIO`] × the surfaces seen in and around them, are floaters.
 const FLOATER_THROUGH: u32 = 3;
 const FLOATER_RATIO: u32 = 4;
+/// How deep (cells, square to the surface) a TSDF ray reaches behind its
+/// surface. Enough that a sheet seen from one side (a lawn) is solid under
+/// its surface, not just at it; little enough not to reach past the back
+/// of thin bars, which the views from behind then couldn't carve clean
+/// (with the truncation behind as well, a railing's bars grew from 0.10
+/// to 0.12 radius and moved by up to a cell).
+const BEHIND: f32 = 1.0;
+/// Pixels to either side a surface normal is taken across, at most and
+/// at least: as many as make a lattice cell, within these.
+const NORMAL_SPAN: std::ops::RangeInclusive<i32> = 2..=8;
 /// The TSDF's truncation distance, in cells.
 pub(super) const TRUNCATION: f32 = 3.0;
 /// TSDF weight (about views × 2 steps per sample) at which it replaces
@@ -103,6 +120,14 @@ impl<'a> Placed<'a> {
         Some(self.world_from_layer.transform_point3(layer.as_vec3()))
     }
 
+    /// A camera space direction in the world, unit length.
+    fn to_world(&self, v: Vec3) -> Vec3 {
+        let layer = self.rotation * v.as_dvec3();
+        self.world_from_layer
+            .transform_vector3(layer.as_vec3())
+            .normalize_or_zero()
+    }
+
     /// The world position of a prior pixel's surface.
     fn prior_point(&self, p: &PriorPixel) -> Option<Vec3> {
         let w = self.map.lens.width;
@@ -122,24 +147,40 @@ impl<'a> Placed<'a> {
         })
     }
 
-    /// How squarely the ray `dir` through pixel `(x, y)` meets the surface
-    /// `p` it shows: |cos| of the angle to the surface's normal, from the
-    /// neighbouring pixels' surface points. `None` at the map's edges and
-    /// the surface's, and where the ray grazes it (cos < [`MIN_FACING`]):
-    /// along a grazing ray, samples beside the surface would count as in
-    /// front of or behind it.
-    fn facing(&self, x: u32, y: u32, p: Vec3, dir: Vec3) -> Option<f32> {
+    /// The unit normal, turned to the camera, of the surface `p` that the
+    /// ray `dir` through pixel `(x, y)` shows: across the surface points
+    /// about a lattice `cell` to either side along each axis ([`NORMAL_SPAN`]
+    /// pixels; fewer, or one side, at the map's and the surface's edges),
+    /// so noise such as grass hardly tilts it, even close to the camera
+    /// where pixels are much smaller than a cell. `None` without a
+    /// neighbour along an axis, and where the ray grazes the surface (|cos|
+    /// < [`MIN_FACING`]): there, a little error in the normal is a lot of
+    /// error in the distance to it.
+    fn normal(&self, x: u32, y: u32, p: Vec3, dir: Vec3, cell: f32) -> Option<Vec3> {
         let lens = &self.map.lens;
-        let side = |a: Option<u32>, b: Option<u32>| -> Option<Vec3> {
-            let (ax, ay) = (a.unwrap_or(x), b.unwrap_or(y));
+        let pixel = (p - self.center).length() / lens.focal.x as f32;
+        let reach = ((cell / pixel).round() as i32).clamp(*NORMAL_SPAN.start(), *NORMAL_SPAN.end());
+        let at = |dx: i32, dy: i32| -> Option<Vec3> {
+            let (ax, ay) = (x.checked_add_signed(dx)?, y.checked_add_signed(dy)?);
             (ax < lens.width && ay < lens.height).then_some(())?;
-            Some(self.surface(ax, ay)? - p)
+            self.surface(ax, ay)
         };
-        // A neighbour on either side along each axis.
-        let u = side(Some(x + 1), None).or_else(|| side(x.checked_sub(1), None).map(|v| -v))?;
-        let v = side(None, Some(y + 1)).or_else(|| side(None, y.checked_sub(1)).map(|v| -v))?;
-        let cos = u.cross(v).normalize_or_zero().dot(dir).abs();
-        (cos >= MIN_FACING).then_some(cos)
+        // The widest span through (x, y) along an axis with surface all the
+        // way across.
+        let span = |ax: i32, ay: i32| -> Option<Vec3> {
+            let mut out = None;
+            for r in 1..=reach {
+                match (at(-r * ax, -r * ay), at(r * ax, r * ay)) {
+                    (Some(a), Some(b)) => out = Some(b - a),
+                    _ => break,
+                }
+            }
+            out.or_else(|| at(ax, ay).map(|b| b - p))
+                .or_else(|| at(-ax, -ay).map(|a| p - a))
+        };
+        let n = span(1, 0)?.cross(span(0, 1)?).normalize_or_zero();
+        let n = if n.dot(dir) > 0.0 { -n } else { n };
+        (-n.dot(dir) >= MIN_FACING).then_some(n)
     }
 
     /// The pixels whose surface may lie in the world box `lo..hi`: the box's
@@ -247,20 +288,23 @@ pub(super) struct FreeSpace {
 }
 
 /// Casts up to [`CARVE_RAYS`] rays per view through `grid` (a coarse
-/// lattice whose opacity field is `field`), each from the camera to
-/// `truncation` before the surface it saw, and as many through the views'
-/// priors that `gate` allows. Floaters are judged by the splats' views
-/// alone: prior rays don't count as seeing through them (a prior may miss
-/// what the splats have), nor prior surfaces as surfaces around them.
+/// lattice whose opacity field is `field`, of the lattice with cells `cell`
+/// wide), each from the camera to the truncation (square to the surface,
+/// and at least short of the coarse cell the surface is in) before the
+/// surface it saw, and as many through the views' priors that `gate`
+/// allows. Floaters are judged by the splats' views alone: prior rays don't
+/// count as seeing through them (a prior may miss what the splats have),
+/// nor prior surfaces as surfaces around them.
 pub(super) fn free_space(
     grid: &Grid,
     field: &[f32],
     level: f32,
     maps: &ViewMaps,
-    truncation: f32,
+    cell: f32,
     gate: Option<MassGate>,
     progress: Span,
 ) -> Result<FreeSpace, Cancelled> {
+    let truncation = (TRUNCATION * cell).max(1.5 * grid.cell);
     let counters = || -> Vec<AtomicU32> { (0..grid.len()).map(|_| AtomicU32::new(0)).collect() };
     let (through, hits) = (counters(), counters());
     // Only made if there are priors.
@@ -293,10 +337,18 @@ pub(super) fn free_space(
                 if let Some(i) = sample_at(grid, p) {
                     hits[i].fetch_add(1, Ordering::Relaxed);
                 }
-                if dist <= truncation {
+                // `truncation` from the surface, not along the ray: a ray
+                // meeting it at a slant ends that much further back, or a
+                // ray skimming a lawn would see through the samples it's in.
+                let dir = to / dist;
+                let Some(normal) = view.normal(x, y, p, dir, cell) else {
+                    continue;
+                };
+                let margin = truncation / -normal.dot(dir);
+                if dist <= margin {
                     continue;
                 }
-                let end = view.center + to * ((dist - truncation) / dist);
+                let end = view.center + to * ((dist - margin) / dist);
                 walk(grid, view.center, end, |i| {
                     through[i].fetch_add(1, Ordering::Relaxed);
                 });
@@ -469,12 +521,14 @@ fn walk(grid: &Grid, a: Vec3, b: Vec3, mut visit: impl FnMut(usize)) {
 }
 
 /// A view's ray to a surface it saw: the surface point, the unit direction
-/// from the camera, in the world.
+/// from the camera, the surface's unit normal turned to the camera
+/// ([`Placed::normal`]), in the world.
 #[derive(Clone, Copy)]
 struct Ray {
     point: Vec3,
     dir: Vec3,
-    /// How squarely the ray meets the surface ([`Placed::facing`]).
+    normal: Vec3,
+    /// How squarely the ray meets the surface: |cos| to the normal.
     weight: f32,
 }
 
@@ -519,13 +573,14 @@ pub(super) fn tsdf(
                     continue;
                 }
                 let dir = (p - view.center).normalize_or_zero();
-                let Some(facing) = view.facing(x, y, p, dir) else {
+                let Some(normal) = view.normal(x, y, p, dir, grid.cell) else {
                     continue;
                 };
                 rays.push(Ray {
                     point: p,
                     dir,
-                    weight: facing,
+                    normal,
+                    weight: -normal.dot(dir),
                 });
             }
         }
@@ -540,6 +595,7 @@ pub(super) fn tsdf(
                 prior.push(Ray {
                     point: p,
                     dir: (p - view.center).normalize_or_zero(),
+                    normal: view.to_world(px.normal),
                     weight: px.facing,
                 });
             }
@@ -559,7 +615,7 @@ pub(super) fn tsdf(
     Ok(out)
 }
 
-/// The TSDF of `rays` on `grid`, averaged over 3 × 3 × 3.
+/// The TSDF of `rays` on `grid`.
 fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result<Tsdf, Cancelled> {
     // Bands of z planes, one thread each; each ray goes to the bands its
     // stretch of ±truncation reaches, so no two threads write a sample.
@@ -572,13 +628,13 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
     let bands = nz.div_ceil(per);
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); bands];
     let plane_of = |z: f32| ((z - grid.origin.z) / grid.cell).round();
+    // How far along itself a ray reaches behind its surface.
+    let behind = |r: &Ray| BEHIND * grid.cell / r.weight;
     for (k, r) in rays.iter().enumerate() {
-        let (z0, z1) = (
-            plane_of(r.point.z - r.dir.z.abs() * truncation),
-            plane_of(r.point.z + r.dir.z.abs() * truncation),
-        );
-        let first = (z0.max(0.0) as usize / per).min(bands - 1);
-        let last = (z1.max(0.0) as usize / per).min(bands - 1);
+        let reach = r.dir.z.abs() * truncation.max(behind(r));
+        let (z0, z1) = (plane_of(r.point.z - reach), plane_of(r.point.z + reach));
+        let first = ((z0 - 1.0).max(0.0) as usize / per).min(bands - 1);
+        let last = ((z1 + 1.0).max(0.0) as usize / per).min(bands - 1);
         for list in &mut lists[first..=last] {
             list.push(k as u32);
         }
@@ -605,11 +661,10 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
             rays: list,
         })
         .collect();
-    let step = 0.5 * grid.cell;
-    let steps = (truncation / step).ceil() as i32;
     let total = work.len().max(1);
     let done = AtomicUsize::new(0);
     let band_span = progress;
+    let n = grid.n.map(|v| v as i64);
     parallel(&mut work, |band| {
         let Band {
             z0,
@@ -617,101 +672,79 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
             weight,
             rays: list,
         } = band;
-        let z1 = *z0 + sum.len() / plane;
+        let z1 = (*z0 + sum.len() / plane) as i64;
+        let z0 = *z0 as i64;
         for (k, &r) in list.iter().enumerate() {
             if k % 65536 == 0 {
                 band_span.check()?;
             }
             let r = rays[r as usize];
-            let mut last = usize::MAX;
-            for s in -steps..=steps {
-                let s = s as f32 * step;
-                let p = r.point + r.dir * s;
-                let u = ((p - grid.origin) / grid.cell).round();
-                if (0..3).any(|a| u[a] < 0.0 || u[a] >= grid.n[a] as f32) {
+            // A ray counts for a ninth in each sample of its tube, as it did
+            // averaged over 3 × 3 × 3 samples.
+            let w = r.weight / 9.0;
+            // A tube 3 samples wide around the ray, from `truncation` in
+            // front of its surface to `behind` it, one lattice plane at a
+            // time along the axis it runs most along: in each plane the
+            // 3 × 3 samples around where the ray crosses it (rays sample
+            // thin lines; this evens out what samples between them get).
+            // Each sample gets its own distance to the surface's plane, not
+            // the ray's: on a slanted ray, the ray may be a cell above the
+            // surface right over samples on it.
+            let main = r.dir.abs().max_position();
+            let [a, b] = [(main + 1) % 3, (main + 2) % 3];
+            let at = (r.point - grid.origin) / grid.cell;
+            let per_plane = grid.cell / r.dir[main];
+            let ends = [
+                at[main] - truncation / per_plane,
+                at[main] + behind(&r) / per_plane,
+            ];
+            let mut first = ends[0].min(ends[1]).round().max(0.0) as i64;
+            let mut last = (ends[0].max(ends[1]).round() as i64).min(n[main] - 1);
+            // Only the planes reaching this band.
+            if main == 2 {
+                (first, last) = (first.max(z0), last.min(z1 - 1));
+            } else if r.dir.z.abs() > 1e-6 {
+                // Where the ray's z is within a sample and a half of it.
+                let slope = r.dir.z / r.dir[main];
+                let m_of = |z: f32| at[main] + (z - at.z) / slope;
+                let (p, q) = (m_of(z0 as f32 - 1.5), m_of(z1 as f32 + 0.5));
+                first = first.max(p.min(q).floor() as i64);
+                last = last.min(p.max(q).ceil() as i64);
+            }
+            // Index strides per axis within the band, and how much the
+            // distance changes a sample along each.
+            let stride = [1, n[0], n[0] * n[1]];
+            let step_d = r.normal * grid.cell;
+            for m in first..=last {
+                let q = at + r.dir * ((m as f32 - at[main]) * per_plane / grid.cell);
+                let (ca, cb) = (q[a].round() as i64, q[b].round() as i64);
+                let (mut lo, mut hi) = ([0i64; 3], [0i64; 3]);
+                (lo[main], hi[main]) = (m, m + 1);
+                (lo[a], hi[a]) = ((ca - 1).max(0), (ca + 2).min(n[a]));
+                (lo[b], hi[b]) = ((cb - 1).max(0), (cb + 2).min(n[b]));
+                (lo[2], hi[2]) = (lo[2].max(z0), hi[2].min(z1));
+                if (0..3).any(|k| lo[k] >= hi[k]) {
                     continue;
                 }
-                let z = u.z as usize;
-                if z < *z0 || z >= z1 {
-                    continue;
+                let corner = Vec3::new(lo[0] as f32, lo[1] as f32, lo[2] as f32);
+                let d0 = (grid.origin + corner * grid.cell - r.point).dot(r.normal);
+                let i0 = lo[0] + lo[1] * stride[1] + (lo[2] - z0) * stride[2];
+                for ja in 0..hi[a] - lo[a] {
+                    for jb in 0..hi[b] - lo[b] {
+                        let d = d0 + ja as f32 * step_d[a] + jb as f32 * step_d[b];
+                        let i = (i0 + ja * stride[a] + jb * stride[b]) as usize;
+                        sum[i] += w * d.clamp(-truncation, truncation);
+                        weight[i] += w;
+                    }
                 }
-                let i = grid.index(u.x as usize, u.y as usize, z - *z0);
-                if i == last {
-                    continue;
-                }
-                last = i;
-                sum[i] -= r.weight * s.clamp(-truncation, truncation);
-                weight[i] += r.weight;
             }
         }
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
         band_span.set(d as f32 / total as f32)
     })?;
-    // Rays sample thin lines, so neighbouring samples get uneven weight;
-    // averaged over 3 × 3 × 3 they show what the views saw around them.
-    if !rays.is_empty() {
-        box_average(&mut out.sum, grid.n);
-        box_average(&mut out.weight, grid.n);
-    }
     Ok(out)
 }
 
-/// Replaces each value of a grid with the sum of the (up to) three along
-/// each axis around it, divided by three, one axis after another.
-fn box_average(values: &mut [f32], n: [usize; 3]) {
-    let [nx, ny, nz] = n;
-    let plane = nx * ny;
-    if plane == 0 {
-        return;
-    }
-    // Along a line of `len` values `stride` apart, starting at `first`.
-    fn line(values: &mut [f32], first: usize, stride: usize, len: usize, old: &mut Vec<f32>) {
-        old.clear();
-        old.extend((0..len).map(|k| values[first + k * stride]));
-        for k in 0..len {
-            let mut sum = old[k];
-            if k > 0 {
-                sum += old[k - 1];
-            }
-            if k + 1 < len {
-                sum += old[k + 1];
-            }
-            values[first + k * stride] = sum / 3.0;
-        }
-    }
-    // x and y within each z plane, planes on several threads.
-    let mut planes: Vec<&mut [f32]> = values.chunks_mut(plane).collect();
-    let _ = parallel(&mut planes, |p| {
-        let mut old = Vec::new();
-        for y in 0..ny {
-            line(p, y * nx, 1, nx, &mut old);
-        }
-        for x in 0..nx {
-            line(p, x, nx, ny, &mut old);
-        }
-        Ok(())
-    });
-    // z: each plane from the old planes around it.
-    let mut before = vec![0.0; plane];
-    let mut now = vec![0.0; plane];
-    for z in 0..nz {
-        now.copy_from_slice(&values[z * plane..(z + 1) * plane]);
-        let (head, tail) = values.split_at_mut((z + 1) * plane);
-        let out = &mut head[z * plane..];
-        let after = (z + 1 < nz).then(|| &tail[..plane]);
-        for i in 0..plane {
-            let mut sum = now[i];
-            if z > 0 {
-                sum += before[i];
-            }
-            if let Some(after) = after {
-                sum += after[i];
-            }
-            out[i] = sum / 3.0;
-        }
-        std::mem::swap(&mut before, &mut now);
-    }
-}
 impl Tsdf {
     /// Adds `prior` (a TSDF from priors) where this one saw too little to
     /// replace the opacity field: in full where it saw nothing, not at all
@@ -734,19 +767,26 @@ impl Tsdf {
 
     /// Blends the TSDF into the opacity `field` where views saw it: the
     /// signed distance as an opacity whose `level` crossing is the zero
-    /// crossing (0 at `truncation` in front, 1 at `truncation` behind),
-    /// weighted by how many views saw the sample.
-    pub fn blend_into(&self, field: &mut [f32], level: f32, truncation: f32) {
+    /// crossing, from 0 a `cell` in front to 1 a `cell` behind, weighted by
+    /// how many views saw the sample. Steeper than the truncation: as a
+    /// ramp over all of it, a thin sheet seen from one side (a lawn) came
+    /// out less solid than its splats under the surface, and the blur took
+    /// it away.
+    pub fn blend_into(&self, field: &mut [f32], level: f32, cell: f32) {
         for (i, v) in field.iter_mut().enumerate() {
             let w = self.weight[i];
             if w <= 0.0 {
                 continue;
             }
-            let d = (self.sum[i] / w / truncation).clamp(-1.0, 1.0);
+            let d = (self.sum[i] / w / cell).clamp(-1.0, 1.0);
             let seen = if d >= 0.0 {
                 level * (1.0 - d)
             } else {
-                level + (1.0 - level) * -d
+                // Behind their surface the views only say it's solid, not
+                // how much: they don't thin what the splats made more solid
+                // (a thin sheet the views reach only from above its surface
+                // would come out thinner still).
+                (level + (1.0 - level) * -d).max(*v)
             };
             let t = (w / FULL_WEIGHT).min(1.0);
             *v += (seen - *v) * t;
@@ -802,40 +842,5 @@ mod tests {
             |i| seen.push(i),
         );
         assert!(seen.is_empty());
-    }
-
-    #[test]
-    fn box_averages_match_a_plain_sum() {
-        let n = [5, 4, 3];
-        let len = n[0] * n[1] * n[2];
-        let values: Vec<f32> = (0..len).map(|i| ((i * 37) % 11) as f32).collect();
-        let mut fast = values.clone();
-        box_average(&mut fast, n);
-        let at = |x: i64, y: i64, z: i64| -> f32 {
-            if x < 0 || y < 0 || z < 0 || x >= n[0] as i64 || y >= n[1] as i64 || z >= n[2] as i64 {
-                return 0.0;
-            }
-            values[(z as usize * n[1] + y as usize) * n[0] + x as usize]
-        };
-        for z in 0..n[2] as i64 {
-            for y in 0..n[1] as i64 {
-                for x in 0..n[0] as i64 {
-                    let mut sum = 0.0;
-                    for dz in -1..=1 {
-                        for dy in -1..=1 {
-                            for dx in -1..=1 {
-                                sum += at(x + dx, y + dy, z + dz);
-                            }
-                        }
-                    }
-                    let got = fast[(z as usize * n[1] + y as usize) * n[0] + x as usize];
-                    assert!(
-                        (got - sum / 27.0).abs() < 1e-4,
-                        "{x} {y} {z}: {got} vs {}",
-                        sum / 27.0
-                    );
-                }
-            }
-        }
     }
 }

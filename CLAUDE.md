@@ -367,11 +367,16 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
   draws only selected splats when meshing a selection. The views are always drawn without the
   Mip filter: the field widens splats without dimming them, and dimmed views saw through
   sub-pixel bars (the porch railings at 1024 cells), so floaters and the TSDF carved them. In `mesh`: free space on the coarse
-  lattice (4096 rays per view, Amanatides–Woo, to the truncation before the surface; crossed
-  ≥ 2 = flood seeds, opaque and crossed ≥ 3 with > 4 × the hits around = floaters, zeroed);
-  per tile a TSDF (truncation 3 cells, rays weighted by |cos| to the map's normal, grazing
-  < 0.2 dropped, ½-cell steps over z bands on threads, then 3 × 3 × 3 averaged) blended into
-  the opacity field by weight (full at 4) with its zero crossing at `level`. House layer vs
+  lattice (4096 rays per view, Amanatides–Woo, to the truncation square to the surface
+  before it; crossed ≥ 2 = flood seeds, opaque and crossed ≥ 3 with > 4 × the hits around =
+  floaters, zeroed); per tile a TSDF (truncation 3 cells in front, 1 cell behind, square to
+  the surface; rays carry the map's normal across ~a cell of pixels (2–8), weighted by |cos|
+  to it, grazing < 0.2 dropped; each ray writes a tube of 3 × 3 samples per lattice plane
+  along its main axis, each sample with its own distance to the ray's surface plane, z bands
+  on threads) blended into the opacity field by weight (full at 4): ±1 cell ramp around the
+  zero crossing at `level`, only raising opacity behind the surface. Synthetic guards
+  (`meshing::tests`): a lawn seen nearly edge on (was 11–24 % holes) and a railing of thin
+  bars (moved by up to a cell, grew). House layer vs
   the user's RealityScan mesh: reference → mesh median 5.0 → 2.0 cm at 1024 cells
   (12.0 → 3.6 cm at 512); meshing 31 → 44 s plus 7.6 s rendering.
   `GAUSSWERK_TEST_PROJECT=<gwproj> [GAUSSWERK_TEST_LAYER=house] GAUSSWERK_TEST_CAPTURE=<dataset>

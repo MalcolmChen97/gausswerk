@@ -146,13 +146,17 @@ impl ViewMap {
                 else {
                     continue;
                 };
-                let normal = (right - p).cross(down - p).normalize_or_zero();
-                let facing = normal.dot(p.normalize_or_zero()).abs() as f32;
+                let mut normal = (right - p).cross(down - p).normalize_or_zero();
+                if normal.dot(p) > 0.0 {
+                    normal = -normal;
+                }
+                let facing = -normal.dot(p.normalize_or_zero()) as f32;
                 if facing >= MIN_FACING {
                     pixels.push(PriorPixel {
                         index: i,
                         depth: d,
                         facing,
+                        normal: normal.as_vec3(),
                     });
                 }
             }

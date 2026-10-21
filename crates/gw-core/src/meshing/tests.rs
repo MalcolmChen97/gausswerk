@@ -517,6 +517,7 @@ fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
                                     index: index as u32,
                                     depth: z,
                                     facing: (hit / radius).dot(d).abs() as f32,
+                                    normal: (pose.rotation * (hit / radius)).as_vec3(),
                                 });
                             }
                         }
@@ -656,4 +657,288 @@ fn priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted() {
     // they only fill near splats, so they don't bring it back.
     let (volume, _, _) = measure(&mesh_seen(capped_sphere(true), Some(views), settings));
     assert!(volume < 0.5 * SPHERE, "deleted: volume {volume}");
+}
+
+/// Half the side of the lawn of [`lawn_views`].
+const LAWN: f32 = 4.0;
+
+/// A lawn: flat splats on z = 0 over ±[`LAWN`]², 4 per cell at 64 cells.
+fn lawn_cloud() -> SplatCloud {
+    let per_side = 128;
+    let spacing = 2.0 * LAWN / per_side as f32;
+    let mut cloud = SplatCloud::with_capacity(per_side * per_side, 0);
+    for i in 0..per_side {
+        for j in 0..per_side {
+            let p = |k: usize| -LAWN + (k as f32 + 0.5) * spacing;
+            cloud.positions.push([p(i), p(j), 0.0]);
+            cloud
+                .scales
+                .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(logit(0.95));
+            cloud.sh_dc.push(dc(Vec3::new(0.2, 0.6, 0.3)));
+        }
+    }
+    cloud
+}
+
+/// What 24 cameras standing 0.4 above the lawn around its edge, looking
+/// in and a little down, see of it: its middle only at 4–6° from edge on.
+/// Each pixel's surface is `noise` (world units) above or below the
+/// lawn at random, as rendered grass is.
+fn lawn_views(noise: f64) -> ViewMaps {
+    use crate::capture::depth::ViewMap;
+    use crate::capture::{Lens, Pose};
+    use glam::{DMat3, DQuat, DVec2, DVec3};
+    // About 2 pixels per cell 4 away.
+    let lens = Lens::pinhole(240, 120, DVec2::splat(128.0), DVec2::new(120.0, 60.0));
+    let mut s = 7u64;
+    let mut rand = || {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((s >> 40) as f64) / (1u64 << 24) as f64
+    };
+    let count = 24;
+    let views = (0..count)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / count as f64;
+            let out = DVec3::new(a.cos(), a.sin(), 0.0);
+            let eye = out * (LAWN as f64 + 0.5) + DVec3::Z * 0.4;
+            let z = (-out - DVec3::Z * 0.15).normalize();
+            let x = z.cross(DVec3::Z).normalize();
+            let axes = DMat3::from_cols(x, z.cross(x), z);
+            let rotation = DQuat::from_mat3(&axes.transpose());
+            let pose = Pose {
+                rotation,
+                translation: -(rotation * eye),
+            };
+            let mut depth = vec![f32::NAN; (lens.width * lens.height) as usize];
+            for py in 0..lens.height {
+                for px in 0..lens.width {
+                    let pixel = DVec2::new(px as f64 + 0.5, py as f64 + 0.5);
+                    let ray = lens.ray(pixel).unwrap();
+                    let d = pose.to_world_direction(ray);
+                    let height = noise * (2.0 * rand() - 1.0);
+                    if d.z >= 0.0 {
+                        continue;
+                    }
+                    let t = (height - eye.z) / d.z;
+                    let hit = eye + d * t;
+                    if hit.x.abs().max(hit.y.abs()) < LAWN as f64 {
+                        depth[(py * lens.width + px) as usize] = (t * ray.z) as f32;
+                    }
+                }
+            }
+            ViewMap::from_depth(pose, lens.clone(), depth)
+        })
+        .collect();
+    ViewMaps {
+        world_from_layer: glam::Mat4::IDENTITY,
+        views,
+        priors_dropped: 0,
+    }
+}
+
+/// The share of the lawn's middle (inside ±0.9 [`LAWN`], in squares of
+/// two cells) without a vertex of the mesh near the lawn.
+fn lawn_holes(m: &SplatMesh) -> f32 {
+    let bin = 2.0 * m.cell;
+    let n = (1.8 * LAWN / bin) as usize;
+    let mut covered = vec![false; n * n];
+    for p in &m.positions {
+        let [x, y] = [p[0], p[1]].map(|v| ((v + 0.9 * LAWN) / bin).floor());
+        if p[2].abs() < 4.0 * m.cell && x >= 0.0 && y >= 0.0 && (x as usize) < n && (y as usize) < n
+        {
+            covered[y as usize * n + x as usize] = true;
+        }
+    }
+    covered.iter().filter(|&&c| !c).count() as f32 / covered.len() as f32
+}
+
+#[test]
+fn views_seeing_a_lawn_edge_on_dont_carve_holes_in_it() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let blind = mesh_seen(lawn_cloud(), None, settings);
+    assert_eq!(lawn_holes(&blind), 0.0);
+    // Exact depth: the views agree with the splats.
+    let seen = mesh_seen(lawn_cloud(), Some(lawn_views(0.0)), settings);
+    assert_eq!(lawn_holes(&seen), 0.0, "exact");
+    // Grassy depth, a third of a cell up and down: a pinhole or so close to
+    // a camera, where a third of a cell is many pixels. (Before the views
+    // measured distances square to the surface: 11 % exact, 24 % grassy.)
+    let seen = mesh_seen(lawn_cloud(), Some(lawn_views(0.04)), settings);
+    let holes = lawn_holes(&seen);
+    assert!(holes < 0.01, "grassy: {holes}");
+}
+
+/// Bars of [`railing_cloud`]: their x, radius, height (from z = 0).
+const BARS: [f32; 9] = [-1.6, -1.2, -0.8, -0.4, 0.0, 0.4, 0.8, 1.2, 1.6];
+const BAR_RADIUS: f32 = 0.06;
+const BAR_HEIGHT: f32 = 1.5;
+
+/// A railing's bars: vertical cylinders of flat splats at `BARS` along x.
+fn railing_cloud() -> SplatCloud {
+    let around = 16;
+    let spacing = std::f32::consts::TAU * BAR_RADIUS / around as f32;
+    let rows = (BAR_HEIGHT / spacing) as usize;
+    let mut cloud = SplatCloud::with_capacity(BARS.len() * around * rows, 0);
+    for &x in &BARS {
+        for k in 0..around {
+            let a = std::f32::consts::TAU * k as f32 / around as f32;
+            let n = Vec3::new(a.cos(), a.sin(), 0.0);
+            let rot = Quat::from_rotation_arc(Vec3::Z, n);
+            for j in 0..rows {
+                let p = Vec3::new(x, 0.0, (j as f32 + 0.5) * spacing) + n * BAR_RADIUS;
+                cloud.positions.push(p.into());
+                cloud
+                    .scales
+                    .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
+                cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
+                cloud.opacities.push(logit(0.95));
+                cloud.sh_dc.push(dc(Vec3::splat(0.8)));
+            }
+        }
+    }
+    cloud
+}
+
+/// What 24 cameras around the railing, 3 from its middle at heights from
+/// 0.3 to 1.2, see of its bars, with pixels at the bars' edges (a
+/// neighbour missing or over 5 % nearer or further) left out as the
+/// renders' solid pixels leave them out.
+fn railing_views() -> ViewMaps {
+    use crate::capture::depth::ViewMap;
+    use crate::capture::{Lens, Pose};
+    use glam::{DMat3, DQuat, DVec2, DVec3};
+    // About 2 pixels per cell (64 over 3.3) 3 away.
+    let (w, h) = (192u32, 144u32);
+    let lens = Lens::pinhole(w, h, DVec2::splat(110.0), DVec2::new(96.0, 72.0));
+    let target = DVec3::new(0.0, 0.0, 0.75);
+    let count = 24;
+    let views = (0..count)
+        .map(|i| {
+            let a = std::f64::consts::TAU * (i as f64 + 0.3) / count as f64;
+            let height = 0.3 + 0.9 * (i % 4) as f64 / 3.0;
+            let eye = DVec3::new(a.cos() * 3.0, a.sin() * 3.0, height);
+            let z = (target - eye).normalize();
+            let x = z.cross(DVec3::Z).normalize();
+            let axes = DMat3::from_cols(x, z.cross(x), z);
+            let rotation = DQuat::from_mat3(&axes.transpose());
+            let pose = Pose {
+                rotation,
+                translation: -(rotation * eye),
+            };
+            let mut depth = vec![f32::NAN; (w * h) as usize];
+            for py in 0..h {
+                for px in 0..w {
+                    let ray = lens
+                        .ray(DVec2::new(px as f64 + 0.5, py as f64 + 0.5))
+                        .unwrap();
+                    let d = pose.to_world_direction(ray);
+                    let mut nearest = f64::INFINITY;
+                    for &bx in &BARS {
+                        // |(eye + t d − bar)_xy| = radius.
+                        let o = DVec2::new(eye.x - bx as f64, eye.y);
+                        let dd = d.truncate();
+                        let (qa, qb) = (dd.length_squared(), o.dot(dd));
+                        let qc = o.length_squared() - (BAR_RADIUS as f64).powi(2);
+                        let disc = qb * qb - qa * qc;
+                        if disc <= 0.0 {
+                            continue;
+                        }
+                        let t = (-qb - disc.sqrt()) / qa;
+                        let z = eye.z + t * d.z;
+                        if t > 0.0 && (0.0..BAR_HEIGHT as f64).contains(&z) {
+                            nearest = nearest.min(t);
+                        }
+                    }
+                    if nearest.is_finite() {
+                        depth[(py * w + px) as usize] = (nearest * ray.z) as f32;
+                    }
+                }
+            }
+            let at = |x: u32, y: u32| depth[(y * w + x) as usize];
+            let solid: Vec<f32> = (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let d = at(x, y);
+                    if d.is_nan() {
+                        return d;
+                    }
+                    let edge = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 || {
+                            let e = at(nx as u32, ny as u32);
+                            e.is_nan() || (e - d).abs() > 0.05 * d
+                        }
+                    });
+                    if edge { f32::INFINITY } else { d }
+                })
+                .collect();
+            ViewMap::from_depth(pose, lens.clone(), solid)
+        })
+        .collect();
+    ViewMaps {
+        world_from_layer: glam::Mat4::IDENTITY,
+        views,
+        priors_dropped: 0,
+    }
+}
+
+/// Per bar of [`BARS`]: how far its mesh's middle (vertices between 0.3
+/// and 1.2 high) is from the bar's axis, and their mean distance from the
+/// axis, the bar's radius; `None` for a bar with no vertices there.
+fn bars_of(m: &SplatMesh) -> Vec<Option<(f32, f32)>> {
+    BARS.iter()
+        .map(|&bx| {
+            let near: Vec<Vec3> = m
+                .positions
+                .iter()
+                .map(|&p| Vec3::from(p))
+                .filter(|p| (0.3..1.2).contains(&p.z) && (p.x - bx).abs() < 0.2 && p.y.abs() < 0.2)
+                .collect();
+            if near.is_empty() {
+                return None;
+            }
+            let mid = near.iter().map(|p| p.truncate()).sum::<glam::Vec2>() / near.len() as f32;
+            let off = (mid - glam::Vec2::new(bx, 0.0)).length();
+            let radius = near
+                .iter()
+                .map(|p| (p.truncate() - glam::Vec2::new(bx, 0.0)).length())
+                .sum::<f32>()
+                / near.len() as f32;
+            Some((off, radius))
+        })
+        .collect()
+}
+
+#[test]
+fn views_keep_thin_bars_in_place() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let blind = mesh_seen(railing_cloud(), None, settings);
+    let seen = mesh_seen(railing_cloud(), Some(railing_views()), settings);
+    let cell = seen.cell;
+    for (k, (blind, seen)) in bars_of(&blind).into_iter().zip(bars_of(&seen)).enumerate() {
+        let ((_, puffed), (off, radius)) = (blind.unwrap(), seen.unwrap());
+        // Without views a bar is about a cell too thick all round; the
+        // views bring it in, in place.
+        assert!(
+            puffed > BAR_RADIUS + 0.6 * cell,
+            "bar {k} blind: radius {puffed}"
+        );
+        assert!(off < 0.4 * cell, "bar {k} moved by {off}");
+        assert!(
+            (radius - BAR_RADIUS).abs() < 0.4 * cell,
+            "bar {k}: radius {radius}"
+        );
+    }
 }

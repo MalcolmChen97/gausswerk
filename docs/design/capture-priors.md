@@ -264,6 +264,42 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
      a map pixel (~2.4 cm at the porch, 1024 cells) were dimmed to their
      coverage, the views saw through them, and floater carving plus the TSDF
      removed both porch railings (each alone took part of them).
+   - Grazing views and thin bars (found after stage 4: at 600 cells the
+     views left holes in the lawn, 217 m² missing against the opacity mesh,
+     and moved parts of the back porch's railing). Synthetic cases
+     reproduce both in a fraction of a second (`meshing::tests`: a lawn seen
+     from 0.4 above its edge, a railing of 2-cell bars seen from all round)
+     and guard the fixes:
+     - Distances were taken along the ray. On a ray meeting the lawn at a
+       slant, a step rounded onto a lawn sample counted as cells in front of
+       it, so the lawn was carved (11 % of the synthetic one with exact
+       depth). Each sample now gets its own distance to the surface's plane,
+       so rays carry the normal; the free-space rays stop the truncation
+       short of the surface square to it too (else rays skimming the lawn
+       made its coarse samples floaters).
+     - The 3³ average gave samples their neighbours' distances unchanged, a
+       cell off: next to the cameras, where rays' front stretch passed over
+       lawn no ray reached, the lawn's samples got "in front" and went. Rays
+       now write a tube 3 samples wide (one lattice plane at a time along
+       their main axis, 3 × 3 per plane, each with its own distance), which
+       evens out the weight as the average did.
+     - Normals from 1-pixel neighbours tilted wildly on noisy (grassy) depth
+       near the cameras, where pixels are far smaller than a cell: they're
+       now taken across about a cell (2–8 pixels each way).
+     - Blending: the opacity ramps over ±1 cell around the zero crossing
+       (not the whole truncation, which thinned a one-sided sheet until the
+       blur took it), and behind the surface the TSDF only raises opacity:
+       the views say it's solid there, not how much.
+     - Rays reach 1 cell (square to the surface) behind it, no more: with the
+       3-cell truncation behind as well, a front view's "solid" reached past
+       the back of thin bars and outvoted the back views, so bars grew
+       (radius 0.10 → 0.12 at a true 0.06 and 1-cell cells) and moved by up
+       to a cell; now they come out at 0.07 and stay within ⅓ cell. Without
+       views they're 0.10: the views now thin bars to their real size.
+     The synthetic sphere comes out rounder too (radius spread 0.005, was
+     < 0.02). Cost: the tube is ~2× the old scatter; the lawn at 256 cells
+     meshes with views in 370 ms against 290 ms without (325 ms before).
+     The house results below are from before these fixes.
    Results (house layer of the user's project, 9.9M splats cropped to the
    garden, against their RealityScan mesh of the same photos, turned to the
    capture's axes; distances from points on one mesh to the other's

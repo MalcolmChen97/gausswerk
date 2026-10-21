@@ -326,8 +326,7 @@ impl MeshSource {
                     &field,
                     level,
                     maps,
-                    // Rays stop short of the coarse cell their surface is in.
-                    truncation.max(1.5 * coarse.cell),
+                    lattice.cell,
                     mass.as_deref().map(|near| MassGate {
                         grid: &coarse,
                         near,
@@ -696,7 +695,7 @@ impl TileJob<'_> {
             }
         }
         if let Some(tsdf) = tsdf {
-            tsdf.blend_into(&mut field, self.level, self.truncation);
+            tsdf.blend_into(&mut field, self.level, grid.cell);
         }
         if let Some(carving) = self.carving
             && let Some(deep) = &carving.deep
