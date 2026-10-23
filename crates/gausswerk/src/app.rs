@@ -163,6 +163,9 @@ pub struct GausswerkApp {
     counts: StateCounts,
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
+    /// The document revision and previewed meshes (their primitives) the
+    /// GPU's mesh cache last held (synced in the viewport paint).
+    preview_meshes: Option<(u64, Vec<Id>)>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -361,6 +364,7 @@ impl GausswerkApp {
             viewport_rect: egui::Rect::NOTHING,
             counts: StateCounts::default(),
             counted_revision: None,
+            preview_meshes: None,
             file_name: String::new(),
             project_path: None,
             saved: None,
@@ -539,6 +543,7 @@ impl GausswerkApp {
         self.target_stats = None;
         self.counts = StateCounts::default();
         self.counted_revision = None;
+        self.preview_meshes = None;
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -1010,7 +1015,7 @@ impl GausswerkApp {
             self.counts = doc.state_counts();
             self.counted_revision = Some(doc.revision);
             // Mesh layers changed maybe: upload new meshes, free unused ones.
-            edit::sync_meshes(self.render_state.as_ref(), doc);
+            edit::sync_meshes(self.render_state.as_ref(), doc, std::iter::empty());
         }
         match edit::sync(self.render_state.as_ref(), doc, &dirty) {
             Ok(Some(sh_degree)) => {
@@ -1175,6 +1180,26 @@ impl GausswerkApp {
             .iter()
             .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())))
             .collect();
+        // A preview can show meshes the document doesn't have (like the
+        // Outer Shell panel's tinted faces): upload them, again after edits
+        // (syncing with the document alone drops them), and drop them after.
+        let ids: Vec<Id> = preview_scenes
+            .iter()
+            .flat_map(|(_, s)| s.nodes.iter().filter_map(|n| n.mesh.as_ref()))
+            .flat_map(|m| m.primitives.iter().map(|p| p.id))
+            .collect();
+        let had_previews = self
+            .preview_meshes
+            .as_ref()
+            .is_some_and(|(_, ids)| !ids.is_empty());
+        if !ids.is_empty() || had_previews {
+            let key = (doc.revision, ids);
+            if self.preview_meshes.as_ref() != Some(&key) {
+                let scenes = preview_scenes.iter().map(|(_, s)| s);
+                edit::sync_meshes(self.render_state.as_ref(), doc, scenes);
+                self.preview_meshes = Some(key);
+            }
+        }
         let mut layers = edit::layer_params(doc, &layer_previews);
         let mut selection_transform = None;
         if let Some(delta) = preview {

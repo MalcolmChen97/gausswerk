@@ -268,6 +268,59 @@ impl Primitive {
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
     }
+
+    /// The triangles `keep` marks (one entry per triangle) with only the
+    /// vertices they use, all their attributes kept; `None` if none are.
+    pub fn subset(&self, keep: &[bool]) -> Option<Primitive> {
+        const UNUSED: u32 = u32::MAX;
+        let mut remap = vec![UNUSED; self.positions.len()];
+        let mut used = Vec::new();
+        let mut indices = Vec::new();
+        for (t, _) in self
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(keep)
+            .filter(|(_, k)| **k)
+        {
+            for &i in t {
+                let new = &mut remap[i as usize];
+                if *new == UNUSED {
+                    *new = used.len() as u32;
+                    used.push(i as usize);
+                }
+                indices.push(*new);
+            }
+        }
+        if indices.is_empty() {
+            return None;
+        }
+        fn pick<T: Copy>(values: &[T], used: &[usize]) -> Vec<T> {
+            used.iter().map(|&i| values[i]).collect()
+        }
+        let positions = pick(&self.positions, &used);
+        let (min, max) = positions
+            .iter()
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), &p| {
+                (min.min(p.into()), max.max(p.into()))
+            });
+        Some(Primitive {
+            id: Id::new(),
+            positions,
+            normals: pick(&self.normals, &used),
+            uvs: self
+                .uvs
+                .each_ref()
+                .map(|uv| uv.as_ref().map(|uv| pick(uv, &used))),
+            colors: self.colors.as_ref().map(|c| pick(c, &used)),
+            tangents: self.tangents.as_ref().map(|t| pick(t, &used)),
+            indices,
+            material: self.material.clone(),
+            min,
+            max,
+        })
+    }
 }
 
 impl std::fmt::Debug for Primitive {
@@ -602,6 +655,27 @@ mod tests {
         let mesh = triangle();
         assert_eq!(mesh.primitives[0].normals, vec![[0.0, 0.0, 1.0]; 3]);
         assert_eq!(mesh.bounds(), Some((Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0))));
+    }
+
+    #[test]
+    fn subset_keeps_only_the_vertices_it_uses() {
+        let mut p = Primitive::new(
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [5.0, 5.0, 5.0]],
+            None,
+            vec![0, 1, 2, 3, 1, 2],
+            Arc::new(Material::default()),
+        );
+        p.colors = Some(vec![[0.0; 4], [1.0; 4], [2.0; 4], [3.0; 4]]);
+        let second = p.subset(&[false, true]).unwrap();
+        assert_eq!(
+            second.positions,
+            [[5.0, 5.0, 5.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        );
+        assert_eq!(second.indices, [0, 1, 2]);
+        assert_eq!(second.colors.unwrap(), [[3.0; 4], [1.0; 4], [2.0; 4]]);
+        assert_eq!(second.min, Vec3::ZERO);
+        assert_ne!(second.id, p.id);
+        assert!(p.subset(&[false, false]).is_none());
     }
 
     #[test]

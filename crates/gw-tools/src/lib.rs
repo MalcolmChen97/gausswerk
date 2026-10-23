@@ -19,6 +19,7 @@ mod overlay;
 mod paint_tool;
 mod primitives_panel;
 mod selection_tools;
+mod shell_panel;
 mod similar_tool;
 mod surface_picker;
 mod transform_tools;
@@ -41,6 +42,7 @@ pub use outliner_panel::OutlinerPanel;
 pub use paint_tool::PaintTool;
 pub use primitives_panel::PrimitivesPanel;
 pub use selection_tools::{BoxSelect, BrushSelect, LassoSelect};
+pub use shell_panel::ShellPanel;
 pub use similar_tool::SimilarSelect;
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
 
@@ -67,4 +69,5 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_panel(DecimatePanel::default());
     registry.register_panel(BakePanel::default());
     registry.register_panel(MeshPanel::default());
+    registry.register_panel(ShellPanel::default());
 }

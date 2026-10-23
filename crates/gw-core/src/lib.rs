@@ -33,6 +33,7 @@ pub mod sh_bands;
 mod state;
 pub mod tint;
 pub mod transform;
+pub mod visibility;
 
 pub use cloud::{SplatCloud, apply_filter_3d, convert_sh_rest};
 pub use command::{Command, History};

@@ -117,13 +117,21 @@ pub fn scene_sphere(doc: &Document, layer: Option<usize>) -> Option<(Vec3, f32)>
 
 /// Uploads the meshes of every layer (removed ones too, so undoing a
 /// removal is instant) and frees those no layer uses.
-pub fn sync_meshes(render_state: Option<&egui_wgpu::RenderState>, doc: &Document) {
+pub fn sync_meshes<'a>(
+    render_state: Option<&egui_wgpu::RenderState>,
+    doc: &'a Document,
+    previews: impl Iterator<Item = &'a MeshScene>,
+) {
     let Some(rs) = render_state else {
         return;
     };
     let mut renderer = rs.renderer.write();
     if let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() {
-        let scenes = doc.layers.iter().filter_map(|l| l.mesh_scene());
+        let scenes = doc
+            .layers
+            .iter()
+            .filter_map(|l| l.mesh_scene())
+            .chain(previews);
         res.scene.sync_meshes(&rs.device, &rs.queue, scenes);
     }
 }

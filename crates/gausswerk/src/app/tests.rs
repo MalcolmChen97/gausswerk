@@ -2948,6 +2948,105 @@ fn splats_convert_to_a_mesh_layer() {
     assert!(d.layers[0].visible);
 }
 
+/// The faces of the box `min..max`, without its bottom: a scanned house,
+/// open underneath.
+fn open_box(min: glam::Vec3, max: glam::Vec3) -> gw_core::mesh::Primitive {
+    use glam::Vec3;
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    let s = max - min;
+    let (x, y, z) = (Vec3::X * s.x, Vec3::Y * s.y, Vec3::Z * s.z);
+    for (p, u, v) in [
+        (min + y, x, z),
+        (min, x, y),
+        (min + z, x, y),
+        (min, y, z),
+        (min + x, y, z),
+    ] {
+        let base = positions.len() as u32;
+        positions.extend([p, p + u, p + u + v, p + v].map(|c| c.to_array()));
+        indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+    }
+    let material = gw_core::mesh::Material::default();
+    gw_core::mesh::Primitive::new(positions, None, indices, std::sync::Arc::new(material))
+}
+
+#[test]
+fn outer_shell_splits_off_the_inside() {
+    use glam::Vec3;
+    use gw_core::mesh::{Mesh, MeshScene};
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A house with a box inside, both open underneath (10 triangles each).
+    let house = open_box(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0));
+    let inside = open_box(Vec3::new(-0.3, 0.7, -0.3), Vec3::new(0.3, 1.3, 0.3));
+    let scene = MeshScene::single(Mesh::new("house", vec![house, inside]));
+    let layer = harness.state().mesh_layer("house.glb", scene);
+    harness
+        .state_mut()
+        .set_document("house.glb".into(), Document::with_layer(layer));
+    harness.step();
+    open_panel(&mut harness, "Outer Shell");
+    harness.get_by_label("Measure").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    harness.get_by_label_contains("10 of 20 faces hidden");
+
+    // The preview shows the hidden faces in red: look up into the house
+    // from below, at the box inside.
+    let target = doc(&harness).layer_matrix(0).transform_point3(Vec3::Y);
+    {
+        let camera = &mut harness.state_mut().camera;
+        camera.target = target;
+        camera.distance = 1.5;
+        camera.pitch = 1.3;
+        let up = camera.up.to_y_up().inverse() * Vec3::Y;
+        if (camera.eye() - target).dot(up) > 0.0 {
+            camera.pitch = -1.3;
+        }
+    }
+    harness.step();
+    let center = screen_pos(&harness, target);
+    shot(&mut harness, "outer_shell_preview");
+    assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
+    harness.get_by_label("Preview").click();
+    harness.step();
+    assert!(
+        !is_red(pixel_at(&mut harness, center)),
+        "the preview is off"
+    );
+    harness.get_by_label("Preview").click();
+    harness.step();
+
+    // The panel is small in the test window: scroll to the button (animated).
+    harness
+        .get_by_label("Split off hidden faces")
+        .scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Split off hidden faces").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    let triangles = |i: usize| d.layers[i].mesh_scene().unwrap().stats().triangles;
+    assert_eq!((triangles(0), triangles(1)), (10, 10));
+    assert!(d.layers[0].visible && !d.layers[1].visible);
+    assert_eq!(d.layers[1].name, "house inside");
+    assert_eq!(d.layers[1].transform, d.layers[0].transform);
+    assert_eq!(d.active_layer, 0, "the shell stays active");
+
+    // One undo puts the faces back.
+    harness.state_mut().undo_document();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 1);
+    assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 20);
+}
+
 /// Meshes a real splat scene and saves views of the splats and the mesh:
 /// Meshes a real splat scene and saves matching views of the splats and the
 /// (lit) mesh:

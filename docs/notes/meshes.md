@@ -48,3 +48,34 @@
   (`sun_size` degrees, 0.53: 16 shadow maps from a Vogel spiral over the disc,
   `soft_sun_visibility`; the frame's shadow map is off). 384 MB of maps during a bake. No
   bounce light (one map layer per direction would leak through roofs).
+- Outer Shell (Process panel, `gw_tools::ShellPanel`; `gw_core::visibility`): splits off the faces
+  of the active mesh layer that can't be seen from outside (a scan's interior, seen at most
+  through windows or its open underside). Measure (a `run_job`; the result goes to the panel
+  through an `Arc<Mutex<..>>`, keyed by document id, revision and layer): `view_directions`
+  spreads `directions` (256) evenly over the sphere (heights even along up, golden-angle
+  turns). Each is an orthographic CPU raster of the world-space bounding sphere (edge
+  functions, no culling; triangles covering no pixel center are drawn as their centroid, so
+  sub-pixel faces aren't taken for hidden). Sky pass (directions above the horizon, 1 layer at
+  `resolution`, 2048): the front fragment's side (by the face normal; not at grazing angles
+  < 3°, where slivers of a wall's inside show at the outline's edges) counts the view; a
+  512² ground map at the mesh's lowest point, 4 × the sphere's radius across, counts views
+  where no mesh is in front of a texel (nearest depth over 3 × 3 pixels: at grazing angles a
+  pixel row past a wall's foot spans a strip of ground behind it). Bounce pass (directions
+  below the horizon: a viewer there is underground, so a face only counts if what's in front
+  of it is outside): 4 nearest layers per pixel at half the resolution; the nearest layer sees
+  the ground map where the pixel's ray meets the ground plane (open beyond the map), each next
+  layer sees the previous one's side facing away from the viewer; fragments within a pixel's
+  depth are one surface. "Outside" = (sky share − 2 %) / (25 % − 2 %), clamped (an outer wall
+  sees ~50 % of the sky, open ground all); the ground map is eroded (min filter) by a bounce
+  pixel + 1 texel, as rays slip out under walls' feet between pixels. A face's share = (sky
+  views + Σ per view the best "outside" seen) / all directions: walls ~0.6, an eave's
+  underside 0.5 (from the open ground or meshed patio under it), an open-bottomed house's
+  inside 0. Workers (≤ 8) take every n-th direction: ~8 bytes per pixel and layer, 8–16 per
+  triangle each. Hidden nodes count as seen. The panel's "Hidden under" (5 %) counts from the
+  sorted shares live; the split (`FaceVisibility::split` → `Primitive::subset`, all attributes
+  kept; untouched meshes stay shared) is redone when the slider is let go, and previewed with
+  the hidden faces in unlit pure red (`preview_layer`; the app uploads meshes only previews
+  have to the GPU cache, keyed by revision and primitive ids: `App::preview_meshes`). "Split off hidden faces": one `Batch` of
+  `SetLayer` (the shell) and `AddLayer::mesh` ("<name> inside", same transform, hidden); the
+  shell stays active. Tests: `outer_shell_splits_off_the_inside`; `visibility::tests` (house
+  open underneath with a box inside and an eave slab, with and without a meshed patio).
