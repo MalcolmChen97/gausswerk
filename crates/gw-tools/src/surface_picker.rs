@@ -56,6 +56,12 @@ impl SurfacePicker {
         self.hover
     }
 
+    /// Whether [`Self::hover`] is up to date: no pick for a newer cursor
+    /// position is still out.
+    pub fn settled(&self) -> bool {
+        self.hover_pick.is_none() && self.click_pick.is_none()
+    }
+
     /// The scene moved under the cursor: find the hovered point again.
     pub fn moved(&mut self) {
         self.hover = None;

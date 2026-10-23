@@ -119,7 +119,7 @@ impl MeasureTool {
 
 /// A length in world units, in meters (or centimeters) when the scene's
 /// scale is known.
-fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
+pub(crate) fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
     match units_per_meter {
         Some(u) => {
             let meters = length / u;

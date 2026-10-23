@@ -103,6 +103,15 @@ impl SceneMove {
         self.scale * (self.rotation * p) + self.translation
     }
 
+    /// The move as a matrix.
+    pub fn matrix(&self) -> glam::Mat4 {
+        glam::Mat4::from_scale_rotation_translation(
+            Vec3::splat(self.scale),
+            self.rotation,
+            self.translation,
+        )
+    }
+
     /// A layer transform `trs` with this move applied after it.
     pub fn apply(&self, trs: &Trs) -> Trs {
         Trs {

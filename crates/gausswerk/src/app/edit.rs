@@ -79,16 +79,16 @@ pub fn sync(
     Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
 }
 
-/// How each layer is drawn, with `preview` (a layer being edited) applied.
-pub fn layer_params(doc: &Document, preview: Option<(usize, Layer)>) -> Vec<LayerParams> {
+/// How each layer is drawn, with `previews` (layers being edited) applied.
+pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerParams> {
     doc.layers
         .iter()
         .enumerate()
         .map(|(i, layer)| {
-            let layer = match &preview {
-                Some((index, preview)) if *index == i => preview,
-                _ => layer,
-            };
+            let layer = previews
+                .iter()
+                .find(|(index, _)| *index == i)
+                .map_or(layer, |(_, preview)| preview);
             LayerParams::from_layer(layer)
         })
         .collect()

@@ -67,7 +67,7 @@ impl GausswerkApp {
             return;
         };
         // Only the captured splat layers: not ones added to the scene.
-        let mut layers = edit::layer_params(doc, None);
+        let mut layers = edit::layer_params(doc, &[]);
         for (params, layer) in layers.iter_mut().zip(&doc.layers) {
             params.visible &= layer.contact_shadows.captured;
         }

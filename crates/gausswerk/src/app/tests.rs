@@ -3892,7 +3892,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
         // Split borrows: the job reads the document while `jobs` changes.
         let app = harness.state_mut();
         let doc = app.document.as_ref().unwrap();
-        let frame = dataset::depth_frame(edit::layer_params(doc, None), false, false);
+        let frame = dataset::depth_frame(edit::layer_params(doc, &[]), false, false);
         app.jobs
             .start_views(app.render_state.as_ref(), doc, job, frame);
     }
@@ -3971,6 +3971,11 @@ fn click_and_pick(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers:
             modifiers,
         });
     }
+    wait_for_picks(harness);
+}
+
+/// Steps until no pick is out, then once more for the tool to read it.
+fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
     for _ in 0..200 {
         harness.step();
         let app = harness.state();
@@ -4154,6 +4159,117 @@ fn level_tool_levels_the_plane_through_clicked_points() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}
+
+#[test]
+fn align_tool_fits_a_layer_to_point_pairs() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A copy of the grid, turned, shrunk and moved towards the camera, so
+    // it covers the middle of the original (the reference).
+    let misplaced = gw_core::Trs {
+        translation: glam::Vec3::new(0.1, 0.05, 0.3),
+        rotation: glam::Quat::from_rotation_z(20f32.to_radians()),
+        scale: glam::Vec3::splat(0.8),
+    };
+    let app = harness.state_mut();
+    app.execute(Box::new(gw_core::AddLayer::new(
+        "Add",
+        grid_cloud(),
+        gw_core::Layer::new("copy"),
+        false,
+    )));
+    let d = doc(&harness);
+    assert_eq!(d.active_layer, 1);
+    let mut moved = d.layers[1].clone();
+    moved.transform = misplaced;
+    let command = gw_core::SetLayer {
+        name: "Move".into(),
+        index: 1,
+        old: d.layers[1].clone(),
+        new: moved,
+    };
+    harness.state_mut().execute(Box::new(command));
+    harness.step();
+
+    harness.get_by_label("Align").scroll_to_me();
+    for _ in 0..4 {
+        harness.step();
+    }
+    harness.get_by_label("Align").click();
+    harness.step();
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Align")
+    );
+    // The copy hides the reference under it: show one side at a time.
+    // (The options bar shows the tool from the next frame.)
+    harness.step();
+    harness.get_by_label("Isolate").click();
+    harness.step();
+    let world = |p: glam::Vec3| misplaced.matrix().transform_point3(p);
+    let local = [(-0.5, -0.5), (0.5, -0.4), (0.0, 0.5), (0.4, 0.4)]
+        .map(|(x, y)| glam::Vec3::new(x, y, 0.0));
+    // The last reference point misses at first, and is dragged into place.
+    let off = glam::Vec3::new(0.15, -0.1, 0.0);
+    for (i, p) in local.into_iter().enumerate() {
+        let on_subject = screen_pos(&harness, world(p));
+        click_and_pick(&mut harness, on_subject, Modifiers::NONE);
+        let miss = if i == local.len() - 1 {
+            off
+        } else {
+            glam::Vec3::ZERO
+        };
+        let on_reference = screen_pos(&harness, p + miss);
+        click_and_pick(&mut harness, on_reference, Modifiers::NONE);
+    }
+    let (from, to) = (
+        screen_pos(&harness, local[3] + off),
+        screen_pos(&harness, local[3]),
+    );
+    press_and_move(&mut harness, from, to);
+    wait_for_picks(&mut harness);
+    release(&mut harness, to);
+    wait_for_picks(&mut harness);
+    // A pair that doesn't match, taken out again with Ctrl+click.
+    let wrong = screen_pos(&harness, glam::Vec3::new(-0.8, 0.8, 0.0));
+    let on_subject = screen_pos(&harness, world(glam::Vec3::new(0.2, -0.1, 0.0)));
+    click_and_pick(&mut harness, on_subject, Modifiers::NONE);
+    click_and_pick(&mut harness, wrong, Modifiers::NONE);
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    click_and_pick(&mut harness, wrong, Modifiers::COMMAND);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    shot(&mut harness, "align_pairs");
+    harness.get_by_label("Preview").click();
+    harness.step();
+    harness.step();
+    shot(&mut harness, "align_preview");
+    harness.get_by_label("Preview").click();
+    harness.step();
+
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    // The copy is back on the original.
+    let t = doc(&harness).layers[1].transform;
+    assert!(t.translation.length() < 0.02, "{}", t.translation);
+    assert!(
+        t.rotation.angle_between(glam::Quat::IDENTITY) < 1f32.to_radians(),
+        "{}",
+        t.rotation
+    );
+    assert!(
+        (t.scale - glam::Vec3::ONE).abs().max_element() < 0.02,
+        "{}",
+        t.scale
+    );
+    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+    harness.get_by_label_contains("Turned by 20.");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers[1].transform, misplaced);
 }
 
 #[test]

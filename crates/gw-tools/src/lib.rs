@@ -1,5 +1,6 @@
 //! Built-in Gausswerk tools.
 
+mod align_tool;
 mod attribute_panel;
 mod axes_editor;
 mod bake_panel;
@@ -24,6 +25,7 @@ mod transform_tools;
 
 use gw_plugin_api::Registry;
 
+pub use align_tool::AlignTool;
 pub use attribute_panel::AttributePanel;
 pub use axes_editor::AxesEditor;
 pub use bake_panel::BakePanel;
@@ -50,6 +52,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register_tool(TransformTool::new(TransformKind::Move));
     registry.register_tool(TransformTool::new(TransformKind::Rotate));
     registry.register_tool(TransformTool::new(TransformKind::Scale));
+    registry.register_tool(AlignTool::default());
     registry.register_tool(CropTool::default());
     registry.register_tool(LatticeTool::default());
     registry.register_tool(PaintTool::default());

@@ -290,7 +290,7 @@ impl BakeTask {
             .mesh_scene()
             .ok_or("Only mesh layers can be baked.")?
             .clone();
-        let mut all = layer_params(doc, None);
+        let mut all = layer_params(doc, &[]);
         // The baked layer casts shadows on itself even while it's hidden.
         all[request.layer].visible = true;
         let mut casters = Vec::new();

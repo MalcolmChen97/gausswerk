@@ -14,7 +14,9 @@ sky occlusion / sun map restarts on selection-only changes (key on placement, no
 detect sunny captures (luminance vs normal needs the normal's sign: try orienting by the scene
 up / outward from local centroids); relit splats in "Capture from splats".
 Scene setup (`docs/design/scene-setup.md`): Level Scene, the pick API, Measure + Set length, the
-Level tool and crop volumes done (the user tries them on real captures); later: the cut part drawn
+Level tool, crop volumes and the Align tool (point pairs) done (the user tries them on real
+captures); Align could later refine with ICP after the pairs, or isolate a selection subject;
+later: the cut part drawn
 ghosted while cropping, Align heading (two points along a wall), measurements saved in projects.
 Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;

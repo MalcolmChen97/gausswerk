@@ -578,7 +578,8 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::SetActiveLayer(layer));
     }
 
-    /// Draws layer `index` with `layer`'s settings this frame only.
+    /// Draws layer `index` with `layer`'s settings this frame only. Several
+    /// layers can be previewed in one frame.
     pub fn preview_layer(&mut self, index: usize, layer: Layer) {
         self.actions.push(ToolAction::PreviewLayer { index, layer });
     }

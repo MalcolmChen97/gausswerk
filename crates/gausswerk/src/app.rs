@@ -1037,7 +1037,7 @@ impl GausswerkApp {
                 .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
         let mut request = None;
         let mut preview = None;
-        let mut layer_preview = None;
+        let mut layer_previews = Vec::new();
         let mut lattice_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
@@ -1109,7 +1109,7 @@ impl GausswerkApp {
                         self.target_cache = None;
                     }
                 }
-                ToolAction::PreviewLayer { index, layer } => layer_preview = Some((index, layer)),
+                ToolAction::PreviewLayer { index, layer } => layer_previews.push((index, layer)),
                 ToolAction::PreviewLattice(lattice) => lattice_preview = Some(lattice),
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
                 ToolAction::BakeMesh(request, handle) => match &self.document {
@@ -1138,7 +1138,7 @@ impl GausswerkApp {
                         // the same way. Dimmed, bars thinner than a pixel
                         // (railings) looked see-through and were carved.
                         let frame = dataset::depth_frame(
-                            edit::layer_params(doc, None),
+                            edit::layer_params(doc, &[]),
                             false,
                             job.request.only_selected,
                         );
@@ -1165,10 +1165,11 @@ impl GausswerkApp {
         };
         // A layer being previewed with a different node tree (like hiding
         // a node in the outliner) shows that tree.
-        let preview_scene = layer_preview
-            .as_ref()
-            .and_then(|(i, l)| Some((*i, l.mesh_scene()?.clone())));
-        let mut layers = edit::layer_params(doc, layer_preview);
+        let preview_scenes: Vec<_> = layer_previews
+            .iter()
+            .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())))
+            .collect();
+        let mut layers = edit::layer_params(doc, &layer_previews);
         let mut selection_transform = None;
         if let Some(delta) = preview {
             if self.counts.selected > 0 {
@@ -1180,10 +1181,10 @@ impl GausswerkApp {
         }
         let mut mesh_draws = Vec::new();
         for (i, layer) in doc.layers.iter().enumerate() {
-            let scene = match &preview_scene {
-                Some((index, scene)) if *index == i => Some(scene),
-                _ => layer.mesh_scene(),
-            };
+            let scene = preview_scenes
+                .iter()
+                .find(|(index, _)| *index == i)
+                .map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
             if let Some(scene) = scene {
                 gw_render::scene::collect_draws(scene, &layers[i], &mut mesh_draws);
             }

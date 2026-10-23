@@ -81,8 +81,8 @@
   scenes) like `SetLayer`. The move is a `SceneMove` (rotation, uniform scale,
   translation), so it composes exactly on the `Trs`, not via a matrix. Captures are in
   layer space and follow.
-- Clicking surface points (`gw_tools::surface_picker::SurfacePicker`, used by Measure and
-  Level): clicks pick world points (`EditorContext::pick`, see app.md), handed back with the
+- Clicking surface points (`gw_tools::surface_picker::SurfacePicker`, used by Measure,
+  Level and Align): clicks pick world points (`EditorContext::pick`, see app.md), handed back with the
   keys held; Alt + click is the camera's. Hover picks draw a ring where a click lands, one at
   a time (each asked once the last answered: asking per move had picks replaced in the app's
   queue and no answers until the cursor stopped, 1–2 s on the house), re-asked only when the
@@ -92,6 +92,29 @@
   longest), shows the tilt; Level (or Enter, unless a text field has focus) applies
   `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
   (while there are points, the tool's undo takes back the last one).
+- Align tool (`gw_tools::AlignTool`, Transform group, no key; fit in `gw_core::align`): the
+  subject is the transform target (the selection, else the active layer), the reference is
+  whatever else is clicked. Clicks alternate: a point on the subject, then the same spot on
+  the reference (`Pair`, only the last can lack its reference point). `fit_pairs` (Umeyama):
+  both point sets centered and scaled to unit RMS radius, rotation from the SVD of
+  H = Σ bᵢ aᵢᵀ worked out from the eigen-decomposition of HᵀH (`decompose_covariance`), with
+  u₃ = u₁ × u₂ so it never mirrors (three pairs, always coplanar, are enough); least-squares
+  uniform scale (off: "Scale" in More options), translation from the centroids. Refuses
+  fewer than three complete pairs or either side along a line (`plane_through`'s 5 % test).
+  The result is a `SceneMove`, committed with `commit_transform` (so a layer gets its `Trs`
+  changed, a selection is baked, as with the gizmo) and the pairs are cleared, so undo
+  undoes the alignment; before that the tool's undo takes back the last point. Viewport:
+  numbered orange (subject) / cyan (reference) dots, a dashed line per pair, each pair's
+  residual by its reference point and a ring where the fit takes the subject point. Drag a
+  dot to move it (it follows the hover pick and lands once the pick after release is in,
+  `SurfacePicker::settled`); Ctrl+click or Backspace over a dot removes its pair (Delete is
+  the app's delete-selected, consumed before tools run), as do the pair buttons at the end
+  of the options bar (hovering one rings its dots). Preview draws the subject moved
+  (`preview_transform`) and pauses clicks, which would land on the moved subject. Isolate
+  (layer subjects only) hides, through `PreviewLayer`s, the other layers while a subject
+  point is being placed or dragged and the subject layer while a reference point is: picks
+  only see what's drawn, so overlapping scans can be paired. `ToolAction::PreviewLayer` can
+  now be sent for several layers per frame.
 - Crop (C, `gw_tools::CropTool`, data in `gw_core::crop`): a per-layer `Crop` (`Layer::crop`:
   Box or Sphere (an ellipsoid when scaled unevenly), `volume` = unit volume → layer space as a
   `Trs`, so it moves with the layer; `invert` keeps the outside; `enabled`). Cropped splats

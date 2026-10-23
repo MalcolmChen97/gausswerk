@@ -205,7 +205,7 @@ impl GausswerkApp {
             self.status = "Depth check stopped: the capture was detached.".into();
             return;
         }
-        let mut layers = edit::layer_params(doc, None);
+        let mut layers = edit::layer_params(doc, &[]);
         for (i, params) in layers.iter_mut().enumerate() {
             params.visible = i == check.layer;
         }

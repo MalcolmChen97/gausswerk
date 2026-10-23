@@ -4,6 +4,7 @@
 // everything), which this lint mistakes for a typo of `(0..n).collect()`.
 #![allow(clippy::single_range_in_vec_init)]
 
+pub mod align;
 pub mod attributes;
 pub mod bake;
 pub mod bounds;
