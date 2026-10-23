@@ -92,12 +92,12 @@
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
   helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
   (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
-  window is too short; Frame, Orthographic and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
+  window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
   shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
   camera options while navigating. The bar is one fixed-height row that scrolls sideways
   (wrapping changed its height per tool, which moved the viewport). Its right end holds
-  the view toggles (grid, origin axes, view cube, Mip-Splatting filter; also in the View
-  menu), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
+  the view toggles (orthographic, grid, origin axes, view cube, Mip-Splatting filter; the
+  View menu has them too), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
   rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
   which squeezed the scroll area so its floating bar covered the widgets). The status bar's right
   end shows the active tool's hint. Help → Controls (F1) lists every control. Default layout:

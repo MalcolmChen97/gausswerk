@@ -4,7 +4,7 @@
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
 use gw_plugin_api::{SelectionSettings, ToolGroup, icons, widgets};
-use gw_render::Projection;
+use gw_render::{OrbitCamera, Projection};
 
 use super::{GausswerkApp, STANDARD_VIEW_KEYS, shortcut_text};
 use crate::viewport::ViewSettings;
@@ -51,10 +51,6 @@ impl GausswerkApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             if strip_button(ui, self.show_controls, icons::QUESTION, "Controls (F1)").clicked() {
                 self.show_controls ^= true;
-            }
-            let ortho = self.camera.projection == Projection::Orthographic;
-            if strip_button(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)").clicked() {
-                self.camera.toggle_projection();
             }
             if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
                 self.frame_scene();
@@ -124,7 +120,7 @@ impl GausswerkApp {
                 .max_rect(row)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        view_toggles(&mut right, &mut self.view_settings);
+        view_toggles(&mut right, &mut self.view_settings, &mut self.camera);
         let toggles = right.min_rect();
         // The options in the rest, laid out as in the bar itself: a scroll
         // area squeezed to the row's height would put its scroll bar over
@@ -184,13 +180,7 @@ impl GausswerkApp {
     fn navigate_options(&mut self, ui: &mut egui::Ui) {
         title(ui, icons::HAND, "Navigate");
         ui.separator();
-        for (projection, label) in [
-            (Projection::Perspective, "Perspective"),
-            (Projection::Orthographic, "Orthographic"),
-        ] {
-            ui.selectable_value(&mut self.camera.projection, projection, label)
-                .on_hover_text("Toggle with 5");
-        }
+        // (Orthographic is a toggle at the bar's right end.)
         if self.camera.projection == Projection::Perspective {
             let mut fov = self.camera.fov_y.to_degrees();
             let slider =
@@ -355,8 +345,8 @@ fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> e
 }
 
 /// The viewport toggles at the options bar's right end, right to left:
-/// the Mip-Splatting filter, then the overlays.
-fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings) {
+/// the Mip-Splatting filter, the overlays, then the projection.
+fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCamera) {
     let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
         let response = widgets::icon_toggle(ui, *on, icon, label);
         if response.clicked() {
@@ -383,6 +373,14 @@ fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings) {
     .on_hover_text("The world X, Y and Z axes at the origin.");
     toggle(ui, &mut view.grid, icons::GRID_FOUR, "Grid")
         .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
+    ui.separator();
+    let ortho = camera.projection == Projection::Orthographic;
+    if widgets::icon_toggle(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)")
+        .on_hover_text("Off: perspective.")
+        .clicked()
+    {
+        camera.toggle_projection();
+    }
     ui.separator();
 }
 

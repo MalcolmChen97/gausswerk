@@ -4470,11 +4470,13 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
             key(&mut harness, k, Modifiers::NONE);
         }
         let before = harness.state().view_settings.clone();
+        let projection = harness.state().camera.projection;
         for label in [
             "Grid",
             "Origin axes",
             "View cube",
             "Mip-Splatting filter (M)",
+            "Orthographic (5)",
         ] {
             harness.get_by_label(label).click();
             harness.step();
@@ -4484,5 +4486,6 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
         assert_ne!(after.origin_axes, before.origin_axes);
         assert_ne!(after.view_cube, before.view_cube);
         assert_ne!(after.mip_filter, before.mip_filter);
+        assert_ne!(harness.state().camera.projection, projection);
     }
 }
