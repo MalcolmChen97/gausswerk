@@ -3536,10 +3536,17 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
 
     // A tighter tolerance (dragging the options bar's field left) keeps
     // only the clicked red, replacing the selection rather than adding a step.
-    let field = egui_kittest::kittest::By::new()
-        .role(egui::accesskit::Role::SpinButton)
-        .label("Color");
-    let at = harness.get(field).rect().center();
+    let field = || {
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::SpinButton)
+            .label("Color")
+    };
+    // The test window is narrow: scroll the bar to the field (animated).
+    harness.get(field()).scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    let at = harness.get(field()).rect().center();
     // 0.5 per 300 points: 36 points take 0.08 to 0.02.
     drag(&mut harness, at, at + egui::vec2(-36.0, 0.0));
     wait_for_selection(&mut harness, |n| n < 5000);
@@ -4449,4 +4456,33 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
     assert!(camera.yaw.abs() > 0.05, "yaw {}", camera.yaw);
     assert_eq!(camera.target, target);
     assert_eq!(selected(&harness), 0);
+}
+
+#[test]
+fn view_toggles_sit_in_the_options_bar_for_every_tool() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Shown while navigating and with a tool that has many options.
+    for tool_key in [None, Some(Key::Q)] {
+        if let Some(k) = tool_key {
+            key(&mut harness, k, Modifiers::NONE);
+        }
+        let before = harness.state().view_settings.clone();
+        for label in [
+            "Grid",
+            "Origin axes",
+            "View cube",
+            "Mip-Splatting filter (M)",
+        ] {
+            harness.get_by_label(label).click();
+            harness.step();
+        }
+        let after = &harness.state().view_settings;
+        assert_ne!(after.grid, before.grid);
+        assert_ne!(after.origin_axes, before.origin_axes);
+        assert_ne!(after.view_cube, before.view_cube);
+        assert_ne!(after.mip_filter, before.mip_filter);
+    }
 }

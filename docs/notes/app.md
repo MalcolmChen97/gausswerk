@@ -40,8 +40,8 @@
   keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
   (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
   ortho focus pans instead of turning.
-- Orientation overlays (View menu / Scene panel, `ViewSettings::{grid, origin_axes,
-  view_cube}`, on by default, off in the UI tests' harness). Grid (`gw_render::GridRenderer`,
+- Orientation overlays (`ViewSettings::{grid, origin_axes, view_cube}`, toggled at the options
+  bar's right end and in the View menu, on by default, off in the UI tests' harness). Grid (`gw_render::GridRenderer`,
   `grid.wgsl`): a fullscreen pass painted after the scene composite and before the splats
   (splats cover it; it tests the mesh linear depth like splats do, via the occluder bind
   group). Each pixel's ray (unprojected near/far points, so ortho works too) meets the plane
@@ -95,7 +95,11 @@
   window is too short; Frame, Orthographic and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
   shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
   camera options while navigating. The bar is one fixed-height row that scrolls sideways
-  (wrapping changed its height per tool, which moved the viewport). The status bar's right
+  (wrapping changed its height per tool, which moved the viewport). Its right end holds
+  the view toggles (grid, origin axes, view cube, Mip-Splatting filter; also in the View
+  menu), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
+  rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
+  which squeezed the scroll area so its floating bar covered the widgets). The status bar's right
   end shows the active tool's hint. Help → Controls (F1) lists every control. Default layout:
   viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
   panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by

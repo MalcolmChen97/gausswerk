@@ -7,6 +7,7 @@ use gw_plugin_api::{SelectionSettings, ToolGroup, icons, widgets};
 use gw_render::Projection;
 
 use super::{GausswerkApp, STANDARD_VIEW_KEYS, shortcut_text};
+use crate::viewport::ViewSettings;
 
 /// Tool strip buttons, in points.
 const STRIP_BUTTON: f32 = 28.0;
@@ -110,10 +111,35 @@ impl GausswerkApp {
     ///
     /// One row that scrolls sideways if it doesn't fit: wrapping would change
     /// the bar's height, and so move the viewport, when the tool changes.
+    ///
+    /// The view toggles keep the bar's right end; the options scroll in the
+    /// room left of them.
     fn options_bar(&mut self, ui: &mut egui::Ui) {
+        // The toggles first, right-aligned in one row's height (centered in
+        // it, as the options are).
+        let mut row = ui.available_rect_before_wrap();
+        row.max.y = row.min.y + BAR_HEIGHT;
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        view_toggles(&mut right, &mut self.view_settings);
+        let toggles = right.min_rect();
+        // The options in the rest, laid out as in the bar itself: a scroll
+        // area squeezed to the row's height would put its scroll bar over
+        // the widgets.
+        let mut rest = ui.available_rect_before_wrap();
+        rest.max.x = toggles.left() - ui.spacing().item_spacing.x;
+        let mut left = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rest)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
         egui::ScrollArea::horizontal()
             .id_salt("tool options")
-            .show(ui, |ui| ui.horizontal(|ui| self.options_row(ui)));
+            .show(&mut left, |ui| ui.horizontal(|ui| self.options_row(ui)));
+        ui.advance_cursor_after_rect(left.min_rect() | toggles);
     }
 
     fn options_row(&mut self, ui: &mut egui::Ui) {
@@ -326,6 +352,38 @@ fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> e
         )
     });
     response.on_hover_text(label)
+}
+
+/// The viewport toggles at the options bar's right end, right to left:
+/// the Mip-Splatting filter, then the overlays.
+fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings) {
+    let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
+        let response = widgets::icon_toggle(ui, *on, icon, label);
+        if response.clicked() {
+            *on ^= true;
+        }
+        response
+    };
+    toggle(
+        ui,
+        &mut view.mip_filter,
+        icons::WAVE_SINE,
+        "Mip-Splatting filter (M)",
+    )
+    .on_hover_text(super::MIP_FILTER_HELP);
+    ui.separator();
+    toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
+        .on_hover_text("Click a face to look from that side; drag to orbit.");
+    toggle(
+        ui,
+        &mut view.origin_axes,
+        icons::VECTOR_THREE,
+        "Origin axes",
+    )
+    .on_hover_text("The world X, Y and Z axes at the origin.");
+    toggle(ui, &mut view.grid, icons::GRID_FOUR, "Grid")
+        .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
+    ui.separator();
 }
 
 fn title(ui: &mut egui::Ui, icon: &str, name: &str) {

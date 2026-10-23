@@ -237,6 +237,9 @@ struct FocusAnim {
     start: f64,
 }
 
+const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's antialiased \
+                               mode. Standard 3DGS scenes look thin and faint with it on.";
+
 /// Range of the field-of-view setting, in degrees (vertical).
 const MIN_FOV_DEGREES: f32 = 10.0;
 const MAX_FOV_DEGREES: f32 = 120.0;
@@ -1536,6 +1539,13 @@ impl GausswerkApp {
                     self.frame_scene();
                     ui.close();
                 }
+                // Also at the right end of the viewport's options bar.
+                let view = &mut self.view_settings;
+                ui.checkbox(&mut view.grid, "Grid");
+                ui.checkbox(&mut view.origin_axes, "Origin axes");
+                ui.checkbox(&mut view.view_cube, "View cube");
+                ui.checkbox(&mut view.mip_filter, "Mip-Splatting filter (M)")
+                    .on_hover_text(MIP_FILTER_HELP);
                 ui.separator();
                 self.view_settings_ui(ui);
             });
@@ -1655,24 +1665,8 @@ impl GausswerkApp {
             });
         ui.add(egui::Slider::new(&mut self.view_settings.max_sh_degree, 0..=3).text("SH degree"))
             .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
-        ui.checkbox(
-            &mut self.view_settings.mip_filter,
-            "Mip-Splatting filter (M)",
-        )
-        .on_hover_text(
-            "For scenes trained with Mip-Splatting or gsplat's antialiased mode. \
-                 Standard 3DGS scenes look thin and faint with it on.",
-        );
         ui.checkbox(&mut self.view_settings.tint_locked, "Tint locked splats")
             .on_hover_text("Show locked splats grayed out and tinted blue.");
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.view_settings.grid, "Grid")
-                .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
-            ui.checkbox(&mut self.view_settings.origin_axes, "Origin axes")
-                .on_hover_text("The world X, Y and Z axes at the origin.");
-            ui.checkbox(&mut self.view_settings.view_cube, "View cube")
-                .on_hover_text("Click a face to look from that side; drag to orbit.");
-        });
         ui.add(
             egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
                 .logarithmic(true)
