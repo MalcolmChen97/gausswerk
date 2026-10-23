@@ -19,7 +19,10 @@
   stay, so undo brings the selection back (`Document::selected_faces` skips stale ones).
   `FaceStroke` (CPU, made when a `StrokeUse::Select` stroke begins, from the camera then; not
   for attribute filters, which leave faces alone): a face is hit if its centroid's pixel is in
-  the shape (Range: and its view depth in range); Surface: if the shape covers a pixel center
+  the shape, or with Whole Gaussian if the shape touches its projected triangle (box: separating
+  axes; brush: segment–triangle distance; lasso: a corner or a mask pixel center inside it;
+  faces reaching behind the camera fall back to the centroid) (Range: and its centroid's view
+  depth in range); Surface: if the shape covers a pixel center
   where it's the nearest face (`render_faces`: a z-buffer of face indices at viewport size, row
   bands in parallel, sub-pixel faces drawn at their centroid, faces reaching behind a
   perspective camera left out; made on first need); a click (box under 1 px²) takes the face

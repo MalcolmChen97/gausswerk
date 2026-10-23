@@ -413,7 +413,8 @@ fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, whole_
     if whole_gaussian {
         ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
             .on_hover_text(
-                "Select every splat the shape touches, not only those whose center is inside.",
+                "Select every splat (and mesh face) the shape touches, not only those whose \
+                 center is inside.",
             );
     }
 }

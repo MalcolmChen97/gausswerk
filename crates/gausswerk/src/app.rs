@@ -1141,6 +1141,7 @@ impl GausswerkApp {
                                     self.camera.view_matrix(),
                                     self.camera.projection_matrix(aspect),
                                     [size.x, size.y],
+                                    step.whole_gaussian,
                                 ))
                             }
                             _ => None,

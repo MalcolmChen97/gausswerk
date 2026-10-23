@@ -349,14 +349,16 @@ const NO_FACE: u32 = u32::MAX;
 /// Which faces a selection stroke hits, worked out on the CPU from the
 /// camera the stroke is made with:
 ///
-/// - A face is hit if its centroid is inside the shape (and, with the Range
-///   depth limit, in that range).
+/// - A face is hit if its centroid is inside the shape, or with `whole`, if
+///   the shape touches it anywhere (like whole Gaussians); and, with the
+///   Range depth limit, if its centroid is in that range.
 /// - With the Surface limit, only faces seen are: a face is hit if the shape
 ///   covers a pixel where it's the nearest face.
 /// - A click (a box of no size) hits the face seen under it.
 ///
 /// Attribute filters select splats only.
 pub struct FaceStroke {
+    whole: bool,
     view_proj: Mat4,
     size: [usize; 2],
     primitives: Vec<StrokePrimitive>,
@@ -371,6 +373,9 @@ struct StrokePrimitive {
     /// Each triangle's centroid in viewport pixels, and its view depth
     /// (`NAN` behind a perspective camera).
     centroids: Vec<Vec3>,
+    /// Each triangle's corners in viewport pixels (`NAN` behind a
+    /// perspective camera), for `whole`.
+    corners: Vec<[Vec2; 3]>,
     hits: Vec<u32>,
 }
 
@@ -392,8 +397,9 @@ enum Region {
 
 impl FaceStroke {
     /// For the faces `doc` places, seen through `view` and `proj` in a
-    /// viewport of `viewport_px` pixels.
-    pub fn new(doc: &Document, view: Mat4, proj: Mat4, viewport_px: [f32; 2]) -> Self {
+    /// viewport of `viewport_px` pixels; with `whole`, faces the shape
+    /// touches anywhere are hit.
+    pub fn new(doc: &Document, view: Mat4, proj: Mat4, viewport_px: [f32; 2], whole: bool) -> Self {
         let view_proj = proj * view;
         let size = viewport_px.map(|v| (v.round() as usize).max(1));
         let mut first = 0;
@@ -421,10 +427,26 @@ impl FaceStroke {
                     })
                     .collect::<Vec<_>>();
                 let triangles = centroids.len();
+                let corners = if whole {
+                    let pixels: Vec<Vec2> = p
+                        .positions
+                        .iter()
+                        .map(|&v| to_pixels(to_clip, v.into(), size).into())
+                        .collect();
+                    p.indices
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|t| t.map(|i| pixels[i as usize]))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let primitive = StrokePrimitive {
                     key: placed.key,
                     first,
                     centroids,
+                    corners,
                     hits: vec![0; triangles.div_ceil(32)],
                 };
                 first += triangles as u32;
@@ -432,6 +454,7 @@ impl FaceStroke {
             })
             .collect();
         Self {
+            whole,
             view_proj,
             size,
             primitives,
@@ -492,10 +515,21 @@ impl FaceStroke {
             DepthLimit::Range { near, far } => near..=far,
             _ => f32::NEG_INFINITY..=f32::INFINITY,
         };
+        let whole = self.whole;
         for p in &mut self.primitives {
             for (t, c) in p.centroids.iter().enumerate() {
                 // NAN (behind the camera) is in no range.
-                if range.contains(&c.z) && region.contains(c.truncate(), w) {
+                if !range.contains(&c.z) {
+                    continue;
+                }
+                let hit = match p.corners.get(t) {
+                    // Reaching behind the camera: by its centroid.
+                    Some(corners) if whole && corners.iter().all(|c| c.is_finite()) => {
+                        region.touches(*corners, w)
+                    }
+                    _ => region.contains(c.truncate(), w),
+                };
+                if hit {
                     p.hits[t / 32] |= 1 << (t % 32);
                 }
             }
@@ -603,6 +637,95 @@ impl Region {
             Self::Nothing => false,
         }
     }
+
+    /// Whether it touches the triangle with corners `t` (viewport pixels)
+    /// anywhere; `width`: the viewport's, for masks.
+    fn touches(&self, t: [Vec2; 3], width: usize) -> bool {
+        match self {
+            Self::Rect { min, max } => triangle_meets_box(t, *min, *max),
+            Self::Capsule { a, b, radius } => triangle_distance(t, *a, *b) <= *radius,
+            Self::Mask(mask) => {
+                if t.iter().any(|&c| self.contains(c, width)) {
+                    return true;
+                }
+                // A pixel center of the mask inside the triangle.
+                let height = mask.len() / width.max(1);
+                let lo = t[0].min(t[1]).min(t[2]);
+                let hi = t[0].max(t[1]).max(t[2]);
+                let x0 = (lo.x - 0.5).ceil().max(0.0) as usize;
+                let y0 = (lo.y - 0.5).ceil().max(0.0) as usize;
+                let x1 = ((hi.x - 0.5).floor().max(-1.0) + 1.0).min(width as f32) as usize;
+                let y1 = ((hi.y - 0.5).floor().max(-1.0) + 1.0).min(height as f32) as usize;
+                (y0..y1).any(|y| {
+                    (x0..x1).any(|x| {
+                        mask[y * width + x] != 0
+                            && inside_triangle(t, Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+                    })
+                })
+            }
+            Self::Nothing => false,
+        }
+    }
+}
+
+/// Whether point `p` is in triangle `t` (either winding, edges included).
+fn inside_triangle(t: [Vec2; 3], p: Vec2) -> bool {
+    let d = [0, 1, 2].map(|i| (t[(i + 1) % 3] - t[i]).perp_dot(p - t[i]));
+    d.iter().all(|&v| v >= 0.0) || d.iter().all(|&v| v <= 0.0)
+}
+
+/// Whether triangle `t` overlaps the box `min..max`: no axis separates them
+/// (the box's, or one square to an edge of the triangle).
+fn triangle_meets_box(t: [Vec2; 3], min: Vec2, max: Vec2) -> bool {
+    let lo = t[0].min(t[1]).min(t[2]);
+    let hi = t[0].max(t[1]).max(t[2]);
+    if lo.cmpgt(max).any() || hi.cmplt(min).any() {
+        return false;
+    }
+    let corners = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)];
+    (0..3).all(|i| {
+        let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+        let normal = (b - a).perp();
+        // The triangle is on the side of `c`; the box mustn't be all on
+        // the other.
+        let side = normal.dot(c - a);
+        side == 0.0 || corners.iter().any(|&q| normal.dot(q - a) * side >= 0.0)
+    })
+}
+
+/// The distance between triangle `t` and the segment `a`–`b` (0 where they
+/// overlap).
+fn triangle_distance(t: [Vec2; 3], a: Vec2, b: Vec2) -> f32 {
+    if inside_triangle(t, a) {
+        return 0.0;
+    }
+    (0..3)
+        .map(|i| segment_distance(a, b, t[i], t[(i + 1) % 3]))
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// The distance between the segments `a`–`b` and `c`–`d`.
+fn segment_distance(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
+    let (ab, cd) = (b - a, d - c);
+    let (o1, o2) = (ab.perp_dot(c - a), ab.perp_dot(d - a));
+    let (o3, o4) = (cd.perp_dot(a - c), cd.perp_dot(b - c));
+    // Crossing (collinear ones are left to the distances below).
+    if o1 * o2 <= 0.0 && o3 * o4 <= 0.0 && !(o1 == 0.0 && o2 == 0.0) {
+        return 0.0;
+    }
+    let to = |p: Vec2, s: Vec2, e: Vec2| {
+        let se = e - s;
+        let t = if se.length_squared() > 0.0 {
+            ((p - s).dot(se) / se.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        p.distance(s + se * t)
+    };
+    to(a, c, d)
+        .min(to(b, c, d))
+        .min(to(c, a, b))
+        .min(to(d, a, b))
 }
 
 /// `point` (in the space `to_clip` maps from) in viewport pixels; NAN if
@@ -801,7 +924,7 @@ mod tests {
 
     fn stroke(doc: &Document) -> FaceStroke {
         let (view, proj, size) = camera();
-        FaceStroke::new(doc, view, proj, size)
+        FaceStroke::new(doc, view, proj, size, false)
     }
 
     fn count(hits: &FaceHits) -> usize {
@@ -967,6 +1090,69 @@ mod tests {
         ));
         s.step(&doc, &lasso, DepthLimit::Off, true);
         assert_eq!(count(&s.hits()), 2 * 128);
+    }
+
+    #[test]
+    fn whole_faces_are_hit_where_the_shape_touches_them() {
+        // The 6 of the 8 triangles that meet at the middle vertex, which
+        // is at the viewport's center; no centroid is near it.
+        let doc = doc(vec![grid(2, 0.0)]);
+        let (view, proj, size) = camera();
+        let mut whole = FaceStroke::new(&doc, view, proj, size, true);
+        let mut centers = stroke(&doc);
+        let shapes = [
+            SelectionShape::Rect {
+                min: [49.0, 49.0],
+                max: [51.0, 51.0],
+            },
+            SelectionShape::Capsule {
+                a: [50.0, 50.0],
+                b: [50.0, 50.0],
+                radius: 1.0,
+            },
+            SelectionShape::Lasso(Arc::from(
+                [[49.0, 49.0], [51.0, 49.0], [51.0, 51.0], [49.0, 51.0]].as_slice(),
+            )),
+        ];
+        for shape in &shapes {
+            whole.step(&doc, shape, DepthLimit::Off, true);
+            centers.step(&doc, shape, DepthLimit::Off, true);
+            assert_eq!(count(&whole.hits()), 6, "{shape:?}");
+            assert_eq!(count(&centers.hits()), 0, "{shape:?}");
+        }
+        // Away from every triangle: nothing.
+        let outside = SelectionShape::Rect {
+            min: [0.0, 0.0],
+            max: [5.0, 5.0],
+        };
+        whole.step(&doc, &outside, DepthLimit::Off, true);
+        assert_eq!(count(&whole.hits()), 0);
+    }
+
+    #[test]
+    fn touching_tests() {
+        let t = [Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(0.0, 4.0)];
+        // A box past the hypotenuse, inside the triangle's bounds: apart.
+        assert!(!triangle_meets_box(
+            t,
+            Vec2::new(3.0, 3.0),
+            Vec2::new(4.0, 4.0)
+        ));
+        assert!(triangle_meets_box(
+            t,
+            Vec2::new(1.5, 1.5),
+            Vec2::new(4.0, 4.0)
+        ));
+        // A box inside the triangle, and one holding it.
+        assert!(triangle_meets_box(t, Vec2::splat(0.5), Vec2::splat(1.0)));
+        assert!(triangle_meets_box(t, Vec2::splat(-1.0), Vec2::splat(9.0)));
+        // A segment crossing the triangle, and one a bit away from it.
+        assert_eq!(
+            triangle_distance(t, Vec2::new(-1.0, 1.0), Vec2::new(5.0, 1.0)),
+            0.0
+        );
+        let d = triangle_distance(t, Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0));
+        assert!((d - 2f32.sqrt()).abs() < 1e-5, "{d}");
     }
 
     #[test]
