@@ -2790,7 +2790,12 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
     assert_eq!(depths.len(), 2, "{depths:?}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
 
-    // On the surface, only the grid in front, under the stroke.
+    // On the surface, only the grid in front, under the stroke. (The test
+    // window is narrow: scroll the options bar to the button first.)
+    harness.get_by_label("Surface").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
     harness.get_by_label("Surface").click();
     harness.step();
     assert!(matches!(
