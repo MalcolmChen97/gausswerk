@@ -97,9 +97,10 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 - GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend. Device creation is serialized by a mutex (gw-render's test `device()`,
-  `GPU_SETUP` in the app tests): creating Vulkan instances/devices from parallel test threads
-  intermittently deadlocks on NVIDIA. New GPU test helpers must take that lock.
+  etc. picks a backend. Each test binary shares one device (gw-render's test `device()`,
+  `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
+  threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
+  mutex. New GPU tests must use those helpers, never create their own device.
 - End-to-end UI tests live in `gausswerk/src/app/tests.rs` (`egui_kittest`, real app + wgpu).
   Real-scene tests are `#[ignore]`d and driven by `GAUSSWERK_TEST_*` variables; see
   `docs/notes/testing.md` and the area notes for each one.

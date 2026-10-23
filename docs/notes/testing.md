@@ -2,9 +2,10 @@
 
 - GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend. Device creation is serialized by a mutex (gw-render's test `device()`,
-  `GPU_SETUP` in the app tests): creating Vulkan instances/devices from parallel test threads
-  intermittently deadlocks on NVIDIA. New GPU test helpers must take that lock.
+  etc. picks a backend. Each test binary shares one device (gw-render's test `device()`,
+  `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
+  threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
+  mutex. New GPU tests must use those helpers, never create their own device.
 - `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo).

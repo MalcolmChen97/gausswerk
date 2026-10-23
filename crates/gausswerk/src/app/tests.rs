@@ -67,24 +67,42 @@ fn harness() -> Option<Harness<'static, GausswerkApp>> {
     harness_with(grid_cloud())
 }
 
-/// Tests run in parallel, and creating Vulkan instances and devices from
-/// several threads at once sometimes deadlocks (seen with NVIDIA's driver), so
-/// one test at a time creates them. Using them concurrently is fine.
-static GPU_SETUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The device every test's app renders with, made by the first test to ask
+/// (`None` on machines without a GPU). Tests run in parallel, and NVIDIA's
+/// Vulkan driver sometimes deadlocks when a device is created while other
+/// threads create or use theirs, so no test makes its own.
+fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupExisting};
+    // `OnceLock` runs the setup once; threads asking meanwhile wait for it.
+    static GPU: std::sync::OnceLock<Option<WgpuSetupExisting>> = std::sync::OnceLock::new();
+    let gpu = GPU.get_or_init(|| {
+        // What `hardware_first_setup` would have the harness create.
+        let WgpuSetup::CreateNew(setup) = hardware_first_setup() else {
+            unreachable!("it describes a new device");
+        };
+        let backends = setup.instance_descriptor.backends;
+        let instance = wgpu::Instance::new(setup.instance_descriptor);
+        let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+        let select = setup.native_adapter_selector.as_ref()?;
+        let adapter = select(&adapters, None).ok()?;
+        let descriptor = (setup.device_descriptor)(&adapter);
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).ok()?;
+        Some(WgpuSetupExisting {
+            instance,
+            adapter,
+            device,
+            queue,
+        })
+    });
+    // The clones are handles to the same device.
+    gpu.clone().map(WgpuSetup::Existing)
+}
 
 fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
-    // A test that panicked while holding the lock poisons it; the lock only
-    // orders setup, so carry on with the guard anyway.
-    let setup = GPU_SETUP.lock().unwrap_or_else(|e| e.into_inner());
-    // Probe for an adapter first: building the harness would panic without one.
-    let instance = wgpu::Instance::default();
-    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
-
     let mut harness = Harness::builder()
         .with_size([900.0, 600.0])
-        .wgpu_setup(hardware_first_setup())
+        .wgpu_setup(shared_gpu()?)
         .build_eframe(|cc| GausswerkApp::new(cc));
-    drop(setup);
     harness.set_render_every_step(true);
     harness.state_mut().set_cloud("test".into(), cloud);
     // The grid and orientation overlays would show up in pixel checks (and

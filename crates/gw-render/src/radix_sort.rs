@@ -294,14 +294,19 @@ pub(crate) mod tests {
     /// (WARP on Windows), which catches GPU code that only works by luck, and
     /// `WGPU_BACKEND` (e.g. `dx12`, `vulkan`) to pick a backend.
     ///
-    /// Tests run in parallel, and creating Vulkan instances and devices from
-    /// several threads at once sometimes deadlocks (seen with NVIDIA's driver),
-    /// so one test at a time creates them. Using them concurrently is fine.
+    /// Every test shares one device, made by the first to ask. Tests run in
+    /// parallel, and NVIDIA's Vulkan driver sometimes deadlocks when a device
+    /// is created while other threads create or use theirs (about one run in
+    /// ten when each test made its own, even with creation serialized). The
+    /// clones are handles to the same device.
     pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        static CREATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        // A panic while holding the lock poisons it; it only orders setup, so
-        // carry on with the guard anyway.
-        let _guard = CREATE.lock().unwrap_or_else(|e| e.into_inner());
+        // `OnceLock` runs the setup once; threads asking meanwhile wait for it.
+        static DEVICE: std::sync::OnceLock<Option<(wgpu::Device, wgpu::Queue)>> =
+            std::sync::OnceLock::new();
+        DEVICE.get_or_init(create_device).clone()
+    }
+
+    fn create_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let options = wgpu::RequestAdapterOptions {
