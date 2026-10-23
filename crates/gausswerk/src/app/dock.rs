@@ -230,6 +230,8 @@ impl GausswerkApp {
         let slot = ui.painter().add(egui::Shape::Noop);
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
         self.draw_capture_cameras(ui.painter(), rect);
+        self.draw_origin_axes(ui.painter(), rect);
+        self.view_cube(ui, rect);
 
         let tool_active = self.active_tool.is_some() || self.editing_axes;
         viewport::navigate(

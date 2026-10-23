@@ -9,6 +9,7 @@
 
 mod attributes;
 pub mod camera;
+pub mod grid;
 mod pick;
 mod placement;
 pub mod probe;
@@ -21,6 +22,7 @@ pub mod splat;
 pub mod view_depth;
 
 pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
+pub use grid::{GridFrame, GridRenderer};
 pub use placement::LayerParams;
 pub use relight::Relight;
 pub use scene::{

@@ -4,6 +4,7 @@ mod dock;
 mod edit;
 mod jobs;
 mod licenses;
+mod orientation;
 mod project;
 mod toolbar;
 
@@ -27,8 +28,8 @@ use gw_plugin_api::{
     TransformSettings, TransformTarget,
 };
 use gw_render::{
-    GpuSplats, OrbitCamera, Projection, SceneRenderer, SelectionRequest, SplatRenderer,
-    StandardView, UpAxis,
+    GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer, SelectionRequest,
+    SplatRenderer, StandardView, UpAxis,
 };
 
 use crate::lighting::LightingSettings;
@@ -284,6 +285,7 @@ impl GausswerkApp {
         if let Some(rs) = &render_state {
             let renderer = SplatRenderer::new(&rs.device, rs.target_format);
             let scene = SceneRenderer::new(&rs.device, &rs.queue, rs.target_format);
+            let grid = GridRenderer::new(&rs.device, rs.target_format, renderer.occluder_layout());
             rs.renderer
                 .write()
                 .callback_resources
@@ -291,6 +293,7 @@ impl GausswerkApp {
                     renderer,
                     splats: None,
                     scene,
+                    grid,
                 });
         }
 
@@ -1662,6 +1665,14 @@ impl GausswerkApp {
         );
         ui.checkbox(&mut self.view_settings.tint_locked, "Tint locked splats")
             .on_hover_text("Show locked splats grayed out and tinted blue.");
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.view_settings.grid, "Grid")
+                .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
+            ui.checkbox(&mut self.view_settings.origin_axes, "Origin axes")
+                .on_hover_text("The world X, Y and Z axes at the origin.");
+            ui.checkbox(&mut self.view_settings.view_cube, "View cube")
+                .on_hover_text("Click a face to look from that side; drag to orbit.");
+        });
         ui.add(
             egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
                 .logarithmic(true)

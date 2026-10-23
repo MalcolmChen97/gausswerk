@@ -69,6 +69,15 @@ impl StandardView {
         }
     }
 
+    /// The side this view looks from: the direction from the target to the
+    /// eye, in the canonical Y-up frame (Front is +Z, Right +X, Top +Y).
+    pub fn direction(self) -> Vec3 {
+        let (yaw, pitch) = self.angles();
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        Vec3::new(sy * cp, sp, cy * cp)
+    }
+
     /// Yaw and pitch of a camera looking from this side.
     fn angles(self) -> (f32, f32) {
         use std::f32::consts::{FRAC_PI_2, PI};
@@ -295,6 +304,23 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_view_direction_points_at_the_eye() {
+        for up in UpAxis::ALL {
+            for view in StandardView::ALL {
+                let mut cam = OrbitCamera {
+                    up,
+                    ..Default::default()
+                };
+                cam.set_standard_view(view);
+                let to_eye = up.to_y_up() * (cam.eye() - cam.target).normalize();
+                assert!(to_eye.abs_diff_eq(view.direction(), 1e-5), "{view:?}");
+            }
+        }
+        assert_eq!(StandardView::Front.direction().round(), Vec3::Z);
+        assert_eq!(StandardView::Right.direction().round(), Vec3::X);
+    }
 
     #[test]
     fn view_matrix_maps_target_in_front_of_eye() {

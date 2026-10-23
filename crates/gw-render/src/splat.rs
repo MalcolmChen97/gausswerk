@@ -1300,6 +1300,11 @@ impl SplatRenderer {
         &self.occluder_layout
     }
 
+    /// An `occluder` bind group with no meshes in it (a 1 × 1 stand-in).
+    pub fn no_occluder(&self) -> &wgpu::BindGroup {
+        &self.no_occluder
+    }
+
     /// The format of the targets [`SplatRenderer::paint`] draws into.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.target_format

@@ -40,6 +40,20 @@
   keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
   (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
   ortho focus pans instead of turning.
+- Orientation overlays (View menu / Scene panel, `ViewSettings::{grid, origin_axes,
+  view_cube}`, on by default, off in the UI tests' harness). Grid (`gw_render::GridRenderer`,
+  `grid.wgsl`): a fullscreen pass painted after the scene composite and before the splats
+  (splats cover it; it tests the mesh linear depth like splats do, via the occluder bind
+  group). Each pixel's ray (unprojected near/far points, so ortho works too) meets the plane
+  through the origin across the up axis; line spacing steps by powers of ten from the pixel's
+  footprint on the plane (`dpdx`/`dpdy`; finest lines ≥ 12 px apart, fading out over a
+  decade), so it suits any scene scale without settings; it fades towards the horizon. The
+  two horizontal world axes are drawn on it in `grid::AXIS_COLORS`. Origin axes and the view
+  cube are egui shapes (`app/orientation.rs`): the axes are 70 points long on screen; the
+  cube (top-right, hidden in small viewports) shows the faces of `StandardView` (`direction()`
+  in the canonical Y-up frame) plus the world axes along its edges. It's an `interact` widget
+  registered after the viewport, so it takes clicks (set the standard view, no easing, as
+  the 1/3/7 keys) and drags (orbit) from under the viewport and tools.
 - Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging
   toggles walk/fly (sticky across drags; `walk::intercept_tab` in `raw_input_hook` keeps egui
   from using Tab for focus). Walking: WASD, Shift runs, Ctrl crouches (eye at 0.6×, half

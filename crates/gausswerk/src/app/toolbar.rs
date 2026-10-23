@@ -272,6 +272,10 @@ impl GausswerkApp {
                             "Front / right / top view (Ctrl: opposite side)",
                         ),
                         ("5", "Perspective / orthographic"),
+                        (
+                            "View cube",
+                            "Click a face: look from that side; drag: orbit",
+                        ),
                     ],
                 );
                 let mut tool_rows = vec![("Esc", "Navigate (or cancel the tool's edit)")];

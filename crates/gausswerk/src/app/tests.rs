@@ -87,6 +87,12 @@ fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
     drop(setup);
     harness.set_render_every_step(true);
     harness.state_mut().set_cloud("test".into(), cloud);
+    // The grid and orientation overlays would show up in pixel checks (and
+    // the view cube take clicks); their own tests turn them on.
+    let view = &mut harness.state_mut().view_settings;
+    view.grid = false;
+    view.origin_axes = false;
+    view.view_cube = false;
     // Look at the grid face-on.
     let camera = &mut harness.state_mut().camera;
     camera.pitch = 0.0;
@@ -4347,4 +4353,100 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let d = doc(&harness);
     assert!(d.layers[0].crop.is_some());
     assert_eq!(d.live_count(), 10_000);
+}
+
+/// Viewport pixels whose color is close to `color` (sRGB).
+fn pixels_near(harness: &mut Harness<'_, GausswerkApp>, color: [f32; 3]) -> usize {
+    let image = harness.render().expect("render");
+    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    let target = color.map(|c| c * 255.0);
+    image
+        .enumerate_pixels()
+        .filter(|&(x, y, p)| {
+            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
+                && (0..3).all(|i| (f32::from(p.0[i]) - target[i]).abs() < 40.0)
+        })
+        .count()
+}
+
+#[test]
+fn grid_and_origin_axes_toggle() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    use gw_render::grid::AXIS_COLORS;
+    let [red, _, blue] = AXIS_COLORS;
+    // Looking down at the ground from the front, the grid fills the lower half.
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = 0.5;
+    camera.yaw = 0.3;
+    harness.step();
+    let plain = (lit_pixels(&mut harness), pixels_near(&mut harness, red));
+
+    harness.state_mut().view_settings.grid = true;
+    harness.step();
+    shot(&mut harness, "grid");
+    let lit = lit_pixels(&mut harness);
+    assert!(
+        lit > plain.0 + 2000,
+        "grid lit {lit} pixels, {} without",
+        plain.0
+    );
+    // The X axis runs along the ground in red.
+    let reds = pixels_near(&mut harness, red);
+    assert!(
+        reds > plain.1 + 50,
+        "{reds} red pixels, {} without",
+        plain.1
+    );
+
+    // The origin axes add Z in blue (the grid shows X and Z, so turn it off).
+    harness.state_mut().view_settings.grid = false;
+    harness.step();
+    let before = pixels_near(&mut harness, blue);
+    harness.state_mut().view_settings.origin_axes = true;
+    harness.step();
+    shot(&mut harness, "origin_axes");
+    let blues = pixels_near(&mut harness, blue);
+    assert!(blues > before + 40, "{blues} blue pixels, {before} without");
+}
+
+#[test]
+fn view_cube_click_picks_a_side_and_drag_orbits() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.state_mut().view_settings.view_cube = true;
+    let camera = &mut harness.state_mut().camera;
+    camera.yaw = 0.3;
+    camera.pitch = 0.3;
+    harness.step();
+    shot(&mut harness, "view_cube");
+    let area = orientation::view_cube_area(harness.state().viewport_rect);
+    // Seen mostly from the front, the cube's middle is on its Front face.
+    let middle = area.center();
+    harness.event(Event::PointerMoved(middle));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: middle,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    let camera = &harness.state().camera;
+    assert!(camera.yaw.abs() < 1e-5 && camera.pitch.abs() < 1e-5);
+
+    // Dragging the cube orbits without moving the target (as the viewport
+    // would with no tool), and selects nothing.
+    let target = camera.target;
+    drag(&mut harness, middle, middle + egui::vec2(30.0, 0.0));
+    let camera = &harness.state().camera;
+    assert!(camera.yaw.abs() > 0.05, "yaw {}", camera.yaw);
+    assert_eq!(camera.target, target);
+    assert_eq!(selected(&harness), 0);
 }

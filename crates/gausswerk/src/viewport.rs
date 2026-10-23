@@ -7,8 +7,8 @@ use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor
 use gw_core::SelectionMode;
 use gw_core::attributes::HistogramRequest;
 use gw_render::{
-    FrameParams, GpuSplats, LayerParams, Lighting, MeshDraw, OrbitCamera, SceneFrame,
-    SceneRenderer, SelectionRequest, SplatRenderer, wgpu,
+    FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
+    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, wgpu,
 };
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
@@ -18,6 +18,7 @@ pub struct ViewportResources {
     pub splats: Option<GpuSplats>,
     /// Meshes, environment lighting and the background.
     pub scene: SceneRenderer,
+    pub grid: GridRenderer,
 }
 
 /// User-facing render options, set from the View menu.
@@ -32,6 +33,12 @@ pub struct ViewSettings {
     pub tint_locked: bool,
     /// Draw the cameras of the active layer's capture.
     pub capture_cameras: bool,
+    /// Draw a grid on the ground plane.
+    pub grid: bool,
+    /// Draw the world axes at the origin.
+    pub origin_axes: bool,
+    /// Show the view cube in the viewport's corner.
+    pub view_cube: bool,
 }
 
 impl Default for ViewSettings {
@@ -41,6 +48,9 @@ impl Default for ViewSettings {
             mip_filter: false,
             tint_locked: true,
             capture_cameras: true,
+            grid: true,
+            origin_axes: true,
+            view_cube: true,
         }
     }
 }
@@ -49,6 +59,7 @@ impl Default for ViewSettings {
 struct ViewportCallback {
     frame: FrameParams,
     scene: SceneFrame,
+    grid: Option<GridFrame>,
     /// To ask for more frames while contact shadows are worked out.
     ctx: egui::Context,
     histograms: Option<HistogramRequest>,
@@ -70,6 +81,7 @@ impl CallbackTrait for ViewportCallback {
                 renderer,
                 splats,
                 scene,
+                grid,
             } = res;
             let busy = scene.update_contact_shadows(
                 device,
@@ -108,6 +120,9 @@ impl CallbackTrait for ViewportCallback {
                 &self.scene,
                 renderer.occluder_layout(),
             );
+            if let Some(frame) = &self.grid {
+                grid.prepare(queue, frame);
+            }
             if let Some(splats) = splats {
                 renderer.prepare(device, queue, encoder, splats, &self.frame);
                 if let Some(request) = &self.histograms {
@@ -126,6 +141,11 @@ impl CallbackTrait for ViewportCallback {
     ) {
         if let Some(res) = resources.get::<ViewportResources>() {
             res.scene.paint(pass);
+            if self.grid.is_some() {
+                let occluder = res.scene.occluder();
+                res.grid
+                    .paint(pass, occluder.unwrap_or(res.renderer.no_occluder()));
+            }
             if let Some(splats) = &res.splats {
                 res.renderer.paint(pass, splats, res.scene.occluder());
             }
@@ -417,6 +437,12 @@ pub fn viewport_shape(
         pick: extras.pick,
     };
     let histograms = extras.histograms;
+    let grid = settings.grid.then(|| GridFrame {
+        view,
+        proj,
+        up: camera.up,
+        mesh_occlusion: scene.is_active(),
+    });
     let frame = FrameParams {
         view,
         proj,
@@ -443,6 +469,7 @@ pub fn viewport_shape(
         ViewportCallback {
             frame,
             scene,
+            grid,
             ctx: ctx.clone(),
             histograms,
         },
