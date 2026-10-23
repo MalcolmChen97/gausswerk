@@ -371,6 +371,11 @@ impl GausswerkApp {
                 ui.label("Selected");
                 ui.label(format!("{}", self.counts.selected));
                 ui.end_row();
+                if self.selected_faces > 0 {
+                    ui.label("Selected faces");
+                    ui.label(format!("{}", self.selected_faces));
+                    ui.end_row();
+                }
                 ui.label("Hidden");
                 ui.label(format!("{}", self.counts.hidden));
                 ui.end_row();

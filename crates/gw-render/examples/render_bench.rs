@@ -372,6 +372,7 @@ fn time_relight_maps(
         draws: Vec::new(),
         lighting: lighting.clone(),
         pick: None,
+        highlights: Vec::new(),
     };
     let frame = FrameParams {
         view: glam::Mat4::IDENTITY,

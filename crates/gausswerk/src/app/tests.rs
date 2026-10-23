@@ -2970,8 +2970,13 @@ fn open_box(min: glam::Vec3, max: glam::Vec3) -> gw_core::mesh::Primitive {
     gw_core::mesh::Primitive::new(positions, None, indices, std::sync::Arc::new(material))
 }
 
+/// Whether a pixel shows the selection's amber over a mesh.
+fn is_amber(p: [u8; 4]) -> bool {
+    p[0] > 150 && p[0] as i32 > p[1] as i32 + 30 && p[1] as i32 > p[2] as i32 + 30
+}
+
 #[test]
-fn outer_shell_splits_off_the_inside() {
+fn outer_shell_selects_the_inside() {
     use glam::Vec3;
     use gw_core::mesh::{Mesh, MeshScene};
     let Some(mut harness) = harness() else {
@@ -3021,30 +3026,56 @@ fn outer_shell_splits_off_the_inside() {
     harness.step();
 
     // The panel is small in the test window: scroll to the button (animated).
+    harness.get_by_label("Select hidden faces").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Select hidden faces").click();
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).selected_face_count(), 10);
+    assert_eq!(harness.state().selected_faces, 10);
+    // The preview made way for the selection's highlight.
+    shot(&mut harness, "outer_shell_selected");
+    let p = pixel_at(&mut harness, center);
+    assert!(is_amber(p), "the selection shows: {p:?}");
+
+    // Ctrl + click with the box tool takes the face under the cursor away.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    drag(&mut harness, center, center);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert_eq!(doc(&harness).selected_face_count(), 9);
+
     harness
-        .get_by_label("Split off hidden faces")
+        .get_by_label("Split off selected faces")
         .scroll_to_me();
     for _ in 0..30 {
         harness.step();
     }
-    harness.get_by_label("Split off hidden faces").click();
+    harness.get_by_label("Split off selected faces").click();
     harness.step();
     harness.step();
     let d = doc(&harness);
     assert_eq!(d.layers.len(), 2);
     let triangles = |i: usize| d.layers[i].mesh_scene().unwrap().stats().triangles;
-    assert_eq!((triangles(0), triangles(1)), (10, 10));
-    assert!(d.layers[0].visible && !d.layers[1].visible);
-    assert_eq!(d.layers[1].name, "house inside");
+    assert_eq!((triangles(0), triangles(1)), (11, 9));
+    assert_eq!(d.layers[1].name, "house part");
     assert_eq!(d.layers[1].transform, d.layers[0].transform);
     assert_eq!(d.active_layer, 0, "the shell stays active");
+    assert_eq!(d.selected_face_count(), 0);
 
-    // One undo puts the faces back.
+    // One undo puts the faces back, selected; Delete removes them.
     harness.state_mut().undo_document();
     harness.step();
     let d = doc(&harness);
     assert_eq!(d.layers.len(), 1);
     assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 20);
+    assert_eq!(d.selected_face_count(), 9);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    let d = doc(&harness);
+    assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 11);
 }
 
 /// Meshes a real splat scene and saves views of the splats and the mesh:

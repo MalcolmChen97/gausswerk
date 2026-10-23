@@ -8,6 +8,7 @@ mod orientation;
 mod project;
 mod toolbar;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
@@ -15,21 +16,22 @@ use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
+use gw_core::faces::{self, FaceSelectionChange, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
-    SelectionMode, SelectionStats, SplatCloud, StateCounts, transform::rotation_part,
-    transform_command,
+    Batch, ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
+    SelectionMode, SelectionShape, SelectionStats, SplatCloud, StateCounts,
+    transform::rotation_part, transform_command,
 };
 use gw_plugin_api::{
     JobOutcome, PanelCategory, PickHandle, SelectionKey, SelectionSettings, StrokeUse, ToolAction,
     TransformSettings, TransformTarget,
 };
 use gw_render::{
-    GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer, SelectionRequest,
-    SplatRenderer, StandardView, UpAxis,
+    FaceHighlight, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer,
+    SelectionRequest, SplatRenderer, StandardView, UpAxis,
 };
 
 use crate::lighting::LightingSettings;
@@ -166,6 +168,11 @@ pub struct GausswerkApp {
     /// The document revision and previewed meshes (their primitives) the
     /// GPU's mesh cache last held (synced in the viewport paint).
     preview_meshes: Option<(u64, Vec<Id>)>,
+    /// Selected mesh faces, counted with `counts`.
+    selected_faces: usize,
+    /// The vertex indices of the selected faces, by `FaceBits::id`, to
+    /// highlight them.
+    face_highlights: HashMap<Id, Arc<[u32]>>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -268,7 +275,15 @@ struct PendingSelection {
     amend: Option<SelectionKey>,
     /// Its last step was sent: the hits are being read back.
     finished: bool,
+    /// The mesh faces it hits, for a selection (not a tool).
+    faces: Option<FaceStroke>,
+    /// The face selection it would make so far.
+    face_preview: Option<FacePreview>,
 }
+
+/// Faces to highlight: per placed primitive, a key for their vertex
+/// indices, and the indices.
+type FacePreview = Vec<(PlacedPrimitive, Id, Arc<[u32]>)>;
 
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -365,6 +380,8 @@ impl GausswerkApp {
             counts: StateCounts::default(),
             counted_revision: None,
             preview_meshes: None,
+            selected_faces: 0,
+            face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
             saved: None,
@@ -544,6 +561,7 @@ impl GausswerkApp {
         self.counts = StateCounts::default();
         self.counted_revision = None;
         self.preview_meshes = None;
+        self.selected_faces = 0;
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -674,19 +692,55 @@ impl GausswerkApp {
     }
 
     fn select_all(&mut self) {
-        self.run(|doc| Some(Box::new(SelectionChange::select_all(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Select All",
+                [
+                    boxed(SelectionChange::select_all(doc)),
+                    boxed(FaceSelectionChange::select_all(doc)),
+                ],
+            )
+        });
     }
 
     fn select_none(&mut self) {
-        self.run(|doc| Some(Box::new(SelectionChange::select_none(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Select None",
+                [
+                    boxed(SelectionChange::select_none(doc)),
+                    boxed(FaceSelectionChange::select_none(doc)),
+                ],
+            )
+        });
     }
 
     fn invert_selection(&mut self) {
-        self.run(|doc| Some(Box::new(SelectionChange::invert(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Invert Selection",
+                [
+                    boxed(SelectionChange::invert(doc)),
+                    boxed(FaceSelectionChange::invert(doc)),
+                ],
+            )
+        });
     }
 
     fn delete_selected(&mut self) {
-        self.run(|doc| Some(Box::new(FlagSelected::delete(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Delete",
+                [
+                    boxed(FlagSelected::delete(doc)),
+                    boxed(faces::delete_selected_faces(doc)),
+                ],
+            )
+        });
+    }
+
+    fn split_off_faces(&mut self) {
+        self.run(|doc| boxed(faces::split_off_selected_faces(doc)));
     }
 
     fn hide_selected(&mut self) {
@@ -947,8 +1001,13 @@ impl GausswerkApp {
                 .tools_mut()
                 .get_mut(tool)
                 .and_then(|t| t.receive_hits(&hits, doc)),
-            None => SelectionChange::from_hits(pending.label, doc, &hits, pending.mode)
-                .map(|c| Box::new(c) as Box<dyn Command>),
+            None => {
+                let faces = pending.faces.as_ref().and_then(|f| {
+                    FaceSelectionChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
+                });
+                let splats = SelectionChange::from_hits(&*pending.label, doc, &hits, pending.mode);
+                combined(&pending.label, [boxed(splats), boxed(faces)])
+            }
         };
         self.amendable = None;
         if let Some(command) = command
@@ -1013,6 +1072,7 @@ impl GausswerkApp {
         }
         if edited {
             self.counts = doc.state_counts();
+            self.selected_faces = doc.selected_face_count();
             self.counted_revision = Some(doc.revision);
             // Mesh layers changed maybe: upload new meshes, free unused ones.
             edit::sync_meshes(self.render_state.as_ref(), doc, std::iter::empty());
@@ -1066,6 +1126,25 @@ impl GausswerkApp {
                         if step.amend.is_some() {
                             self.undo_amendable(step.amend);
                         }
+                        // Attribute filters select splats only, and leave
+                        // the faces' selection as it is.
+                        let by_attributes = matches!(step.shape, SelectionShape::Attributes(_));
+                        let faces = match (&self.document, step.purpose) {
+                            (Some(doc), StrokeUse::Select)
+                                if !by_attributes && !doc.placed_primitives().is_empty() =>
+                            {
+                                let rect = self.viewport_rect;
+                                let size = rect.size() * ctx.pixels_per_point();
+                                let aspect = rect.width() / rect.height().max(1.0);
+                                Some(FaceStroke::new(
+                                    doc,
+                                    self.camera.view_matrix(),
+                                    self.camera.projection_matrix(aspect),
+                                    [size.x, size.y],
+                                ))
+                            }
+                            _ => None,
+                        };
                         self.pending_selection = Some(PendingSelection {
                             mode: step.mode,
                             label: step
@@ -1076,10 +1155,16 @@ impl GausswerkApp {
                             paint,
                             amend: step.amend,
                             finished: false,
+                            faces,
+                            face_preview: None,
                         });
                     }
                     if let Some(pending) = &mut self.pending_selection {
                         pending.finished |= step.finish;
+                        if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
+                            faces.step(doc, &step.shape, step.depth, step.begin);
+                            pending.face_preview = Some(face_preview(doc, faces, pending.mode));
+                        }
                         request = Some(SelectionRequest {
                             shape: step.shape,
                             whole_gaussian: step.whole_gaussian,
@@ -1211,15 +1296,44 @@ impl GausswerkApp {
             }
         }
         let mut mesh_draws = Vec::new();
+        // What each draw places, if it's the document's (not a preview's).
+        let mut placed = Vec::new();
         for (i, layer) in doc.layers.iter().enumerate() {
-            let scene = preview_scenes
-                .iter()
-                .find(|(index, _)| *index == i)
-                .map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
+            let preview = preview_scenes.iter().find(|(index, _)| *index == i);
+            let scene = preview.map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
             if let Some(scene) = scene {
+                let start = mesh_draws.len();
                 gw_render::scene::collect_draws(scene, &layers[i], &mut mesh_draws);
+                placed.extend(mesh_draws[start..].iter().map(|d| {
+                    preview.is_none().then_some(PlacedPrimitive {
+                        layer: i,
+                        node: d.node,
+                        primitive: d.primitive,
+                    })
+                }));
             }
         }
+        let highlights = if tint_selected {
+            let shown = shown_faces(
+                self.pending_selection.as_ref(),
+                doc,
+                &mut self.face_highlights,
+            );
+            placed
+                .iter()
+                .enumerate()
+                .filter_map(|(draw, key)| {
+                    let (id, indices) = shown.get(key.as_ref()?)?;
+                    Some(FaceHighlight {
+                        draw,
+                        indices: indices.clone(),
+                        key: *id,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let relight = self.lighting.relight(
             self.camera.up,
             self.environment_irradiance.get(self.environment.as_deref()),
@@ -1241,6 +1355,7 @@ impl GausswerkApp {
             pick: self.pick_request.take(),
             depth_range: self.shown_depth_range(),
             mesh_draws,
+            face_highlights: highlights,
             lighting: self.lighting.to_render(self.camera.up),
             splat_exposure: self.lighting.splat_exposure(),
             relight,
@@ -1525,8 +1640,18 @@ impl GausswerkApp {
                     ui.close();
                 }
                 ui.separator();
-                if item(ui, "Delete Selected", "Del", has_selection) {
+                let has_faces = can_edit && self.selected_faces > 0;
+                if item(ui, "Delete Selected", "Del", has_selection || has_faces) {
                     self.delete_selected();
+                }
+                if ui
+                    .add_enabled(has_faces, egui::Button::new("Split Off Selected Faces"))
+                    .on_hover_text("Moves the selected mesh faces to a new layer of their own")
+                    .on_disabled_hover_text("Select some mesh faces first.")
+                    .clicked()
+                {
+                    self.split_off_faces();
+                    ui.close();
                 }
                 ui.separator();
                 if item(ui, "Hide Selected", "H", has_selection) {
@@ -1841,8 +1966,12 @@ impl eframe::App for GausswerkApp {
                         "Loading…"
                     });
                 } else if self.document.is_some() {
+                    let selected = match self.selected_faces {
+                        0 => format!("{} selected", self.counts.selected),
+                        n => format!("{} splats and {n} faces selected", self.counts.selected),
+                    };
                     ui.label(format!(
-                        "{}{}: {} — {} selected",
+                        "{}{}: {} — {selected}",
                         self.file_name,
                         if self.has_unsaved_changes() {
                             " •"
@@ -1850,7 +1979,6 @@ impl eframe::App for GausswerkApp {
                             ""
                         },
                         self.status,
-                        self.counts.selected
                     ));
                 } else {
                     ui.label(&self.status);
@@ -1931,4 +2059,70 @@ fn remember_frame(frames: &mut Vec<(SelectionStats, Quat)>, stats: SelectionStat
     if frames.len() > REMEMBERED_FRAMES {
         frames.remove(0);
     }
+}
+
+/// A command as a boxed one, if there is one.
+fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
+    command.map(|c| Box::new(c) as Box<dyn Command>)
+}
+
+/// The commands there are as one undo step named `name`.
+fn combined(
+    name: &str,
+    commands: impl IntoIterator<Item = Option<Box<dyn Command>>>,
+) -> Option<Box<dyn Command>> {
+    let mut commands: Vec<Box<dyn Command>> = commands.into_iter().flatten().collect();
+    match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(Box::new(Batch {
+            name: name.into(),
+            commands,
+        })),
+    }
+}
+
+/// The face selection `stroke` would make with `mode`, for highlighting.
+fn face_preview(doc: &Document, stroke: &FaceStroke, mode: SelectionMode) -> FacePreview {
+    let preview = stroke.preview(doc, mode);
+    let placed = doc.placed_primitives();
+    preview
+        .iter()
+        .filter_map(|(key, words)| {
+            let p = placed.iter().find(|p| p.key == *key)?;
+            Some((
+                *key,
+                Id::new(),
+                faces::marked_indices(p.primitive, words).into(),
+            ))
+        })
+        .collect()
+}
+
+/// The faces to show selected: the selection a stroke would make while one
+/// is made, else the document's (their vertex indices cached in `cache`,
+/// by `FaceBits::id`). Per placed primitive, a key for the faces' vertex
+/// indices, and the indices.
+fn shown_faces(
+    pending: Option<&PendingSelection>,
+    doc: &Document,
+    cache: &mut HashMap<Id, Arc<[u32]>>,
+) -> HashMap<PlacedPrimitive, (Id, Arc<[u32]>)> {
+    if let Some(preview) = pending.and_then(|p| p.face_preview.as_ref()) {
+        return preview
+            .iter()
+            .map(|(key, id, indices)| (*key, (*id, indices.clone())))
+            .collect();
+    }
+    let selected = doc.selected_faces();
+    cache.retain(|id, _| selected.iter().any(|(_, bits)| bits.id == *id));
+    selected
+        .iter()
+        .map(|(placed, bits)| {
+            let indices = cache
+                .entry(bits.id)
+                .or_insert_with(|| faces::marked_indices(placed.primitive, &bits.words).into());
+            (placed.key, (bits.id, indices.clone()))
+        })
+        .collect()
 }

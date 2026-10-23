@@ -17,6 +17,7 @@ pub mod decimate;
 mod dirty;
 mod document;
 pub mod environment;
+pub mod faces;
 pub mod fill;
 pub mod lattice;
 pub mod layer;

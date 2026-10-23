@@ -10,6 +10,31 @@
   drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and
   locked ones aren't selectable (so no edit touches them). Saving leaves hidden splats out
   ("visible layers"), like hidden layers.
+- Mesh faces (`gw_core::faces`): Box, Brush and Lasso select triangles of shown mesh layers'
+  visible nodes too, with the same modes, in the same undo step as the splats (a `Batch` of
+  `SelectionChange` and `FaceSelectionChange`). Meshes are shared and immutable, so the
+  selection is `Document::faces`: a bitset (`FaceBits`, with an `Id` per content for caches)
+  per `PlacedPrimitive` (layer, node, primitive id: a mesh placed by two nodes is selected in
+  each on its own). Geometry edits make new primitives, which start unselected; old entries
+  stay, so undo brings the selection back (`Document::selected_faces` skips stale ones).
+  `FaceStroke` (CPU, made when a `StrokeUse::Select` stroke begins, from the camera then; not
+  for attribute filters, which leave faces alone): a face is hit if its centroid's pixel is in
+  the shape (Range: and its view depth in range); Surface: if the shape covers a pixel center
+  where it's the nearest face (`render_faces`: a z-buffer of face indices at viewport size, row
+  bands in parallel, sub-pixel faces drawn at their centroid, faces reaching behind a
+  perspective camera left out; made on first need); a click (box under 1 px²) takes the face
+  seen under it. Lassos use `selection::rasterize_polygon` (moved from gw-render). The app
+  steps it with the GPU steps and combines on readback (`receive_selection`); meanwhile
+  `FaceStroke::preview` (the mode applied) is highlighted. Highlight: `SceneFrame::highlights`
+  (`FaceHighlight`: a draw index, the selected triangles' indices from `faces::marked_indices`,
+  cached by `FaceBits::id` in `App::face_highlights`; previews get a new key per step) are drawn
+  after the meshes with the mesh vertex shader, `GreaterEqual` and no depth writes (the same
+  vertices land at the same depth), culled like their draw, in `fs_highlight`'s amber at 60 %.
+  Not on layers being previewed (`preview_layer`). Select All / None / Invert and Delete (Del:
+  `delete_selected_faces`, a `SetLayer` per layer with `Primitive::subset` of the rest) cover
+  faces; Edit → Split Off Selected Faces moves them to "<name> part" layers (same transform).
+  Hide, lock, cut/copy and transforms are splats only. Status line and Scene tab show the face
+  count. Tests: `faces::tests`, `outer_shell_selects_the_inside`.
 - Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
   `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
   by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared

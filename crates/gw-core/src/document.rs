@@ -1,5 +1,6 @@
 use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 
+use crate::faces::FaceSelection;
 use crate::mesh::Id;
 use crate::{Dirty, Layer, SplatCloud, SplatState};
 
@@ -63,6 +64,8 @@ pub struct Document {
     /// so `layers` itself never changes order. May be incomplete or stale;
     /// read it through [`Document::layers_in_order`].
     pub layer_order: Vec<usize>,
+    /// Selected triangles of the mesh layers (see [`crate::faces`]).
+    pub faces: FaceSelection,
     /// The layer that whole-layer operations (like transforming with nothing
     /// selected) act on.
     pub active_layer: usize,
@@ -89,6 +92,7 @@ impl Document {
             layer_of: vec![0; n],
             layers: vec![Layer::new(layer_name)],
             layer_order: vec![0],
+            faces: FaceSelection::default(),
             active_layer: 0,
             units_per_meter: None,
             dirty: Dirty::all(),

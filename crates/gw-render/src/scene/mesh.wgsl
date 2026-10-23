@@ -144,3 +144,14 @@ fn fs_blend(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     let s = shade(in, front);
     return vec4<f32>(s.color * s.alpha, s.alpha);
 }
+
+// The selection's color (the splats' highlight, in linear RGB) and how much
+// of it covers a selected face.
+const FACE_SELECTION_TINT = vec3<f32>(1.0, 0.58, 0.006);
+const FACE_SELECTION_COVER = 0.6;
+
+// Selected faces, drawn again over themselves (premultiplied alpha).
+@fragment
+fn fs_highlight(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(FACE_SELECTION_TINT * FACE_SELECTION_COVER, FACE_SELECTION_COVER);
+}

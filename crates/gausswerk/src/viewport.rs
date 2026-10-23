@@ -416,6 +416,8 @@ pub struct FrameExtras {
     /// See [`FrameParams::depth_range`].
     pub depth_range: Option<[f32; 2]>,
     pub mesh_draws: Vec<MeshDraw>,
+    /// See [`SceneFrame::highlights`].
+    pub face_highlights: Vec<gw_render::FaceHighlight>,
     pub lighting: Lighting,
     /// See [`FrameParams::exposure`].
     pub splat_exposure: f32,
@@ -444,6 +446,7 @@ pub fn viewport_shape(
         draws: extras.mesh_draws,
         lighting: extras.lighting,
         pick: extras.pick,
+        highlights: extras.face_highlights,
     };
     let histograms = extras.histograms;
     let grid = settings.grid.then(|| GridFrame {

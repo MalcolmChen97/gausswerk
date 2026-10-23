@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{Mat4, Vec2, Vec3};
 
+use crate::faces::{FaceHits, PlacedPrimitive};
 use crate::mesh::{Mesh, MeshScene};
 use crate::meshing::parallel::{parallel, thread_count};
 use crate::progress::{Cancelled, Span};
@@ -155,6 +156,32 @@ impl FaceVisibility {
     /// Every triangle's share, in no particular order.
     pub fn all(&self) -> impl Iterator<Item = f32> + '_ {
         self.nodes.iter().flatten().flatten().copied()
+    }
+
+    /// The faces of mesh layer `layer` (whose scene was measured) seen from
+    /// less than `threshold` of the directions, as selection hits.
+    pub fn hidden_faces(&self, scene: &MeshScene, layer: usize, threshold: f32) -> FaceHits {
+        let mut hits = FaceHits::new();
+        for (node, (n, shares)) in scene.nodes.iter().zip(&self.nodes).enumerate() {
+            let Some(mesh) = &n.mesh else {
+                continue;
+            };
+            for (p, shares) in mesh.primitives.iter().zip(shares) {
+                let mut words = vec![0u32; shares.len().div_ceil(32)];
+                for (t, _) in shares.iter().enumerate().filter(|(_, s)| **s < threshold) {
+                    words[t / 32] |= 1 << (t % 32);
+                }
+                if words.iter().any(|&w| w != 0) {
+                    let key = PlacedPrimitive {
+                        layer,
+                        node,
+                        primitive: p.id,
+                    };
+                    hits.insert(key, words);
+                }
+            }
+        }
+        hits
     }
 
     /// Splits `scene` (the one measured) into the faces seen from at least

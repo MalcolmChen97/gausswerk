@@ -1,22 +1,33 @@
-//! The Outer Shell panel: splits the faces of a mesh layer that can't be
+//! The Outer Shell panel: selects the faces of a mesh layer that can't be
 //! seen from outside (the inside of a scanned building, seen at most through
-//! a window) off into a layer of their own (see `gw_core::visibility`).
+//! a window; see `gw_core::visibility`), to be fixed up with the selection
+//! tools and then split off or deleted.
 
 use std::sync::{Arc, Mutex};
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
+use gw_core::faces::{FaceSelectionChange, split_off_selected_faces};
 use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
-use gw_core::{AddLayer, Batch, Command, Layer, SetLayer};
-use gw_plugin_api::egui;
+use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
+use gw_plugin_api::{egui, widgets};
 
 use crate::bake_panel::format_count;
 use crate::job_ui::PanelJob;
 
-/// What a measurement was made of: (document id, revision, layer index).
-type Key = (Id, u64, usize);
+/// What a measurement was made of: the document and layer, and the
+/// layer's meshes and placement then. (Other edits, like selecting faces,
+/// keep a measurement.)
+#[derive(Clone, PartialEq)]
+struct Key {
+    doc: Id,
+    layer: usize,
+    /// Compares meshes by identity, so quickly.
+    scene: MeshScene,
+    transform: Mat4,
+}
 
 struct Measured {
     key: Key,
@@ -26,11 +37,10 @@ struct Measured {
     sorted: Vec<f32>,
 }
 
-/// The split at a threshold, and the preview drawn from it.
+/// The preview of the split at a threshold.
 struct Shown {
     key: Key,
     threshold: f32,
-    split: Split,
     preview: MeshScene,
 }
 
@@ -39,6 +49,8 @@ pub struct ShellPanel {
     /// Faces seen from less than this share of the directions are hidden.
     threshold: f32,
     preview: bool,
+    /// How "Select hidden faces" combines with the selection.
+    mode: SelectionMode,
     /// Filled in by the measuring job.
     measured: Arc<Mutex<Option<Measured>>>,
     shown: Option<Shown>,
@@ -53,6 +65,7 @@ impl Default for ShellPanel {
             settings: VisibilitySettings::default(),
             threshold: 0.05,
             preview: true,
+            mode: SelectionMode::Set,
             measured: Arc::default(),
             shown: None,
             tint: Arc::new(Material {
@@ -95,7 +108,12 @@ impl Panel for ShellPanel {
             );
             return;
         };
-        let key = (doc.id, doc.revision, index);
+        let key = Key {
+            doc: doc.id,
+            layer: index,
+            scene: scene.clone(),
+            transform: layer.transform.matrix(),
+        };
 
         let running = self.job.ui(ui);
         ui.horizontal_wrapped(|ui| {
@@ -112,7 +130,7 @@ impl Panel for ShellPanel {
                 )
                 .clicked()
             {
-                self.measure(ctx, key, layer, scene);
+                self.measure(ctx, key.clone());
             }
             if !self.job.status.is_empty() {
                 ui.label(egui::RichText::new(&self.job.status).small().weak());
@@ -141,11 +159,44 @@ impl Panel for ShellPanel {
                 ui.end_row();
             });
 
-        let measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(measured) = measured.as_ref().filter(|m| m.key == key) else {
-            self.shown = None;
-            return;
-        };
+        let slot = self.measured.clone();
+        let measured = slot.lock().unwrap_or_else(|e| e.into_inner());
+        match measured.as_ref().filter(|m| m.key == key) {
+            Some(measured) => self.measured_ui(ui, ctx, &key, layer, measured),
+            None => self.shown = None,
+        }
+        drop(measured);
+
+        let selected = doc.selected_face_count();
+        if ui
+            .add_enabled(selected > 0, egui::Button::new("Split off selected faces"))
+            .on_hover_text(
+                "Moves the selected faces to a new mesh layer, so the outer shell and the \
+                 inside can be exported separately (also Edit → Split Off Selected \
+                 Faces). Undo puts them back.",
+            )
+            .on_disabled_hover_text("Select some faces first.")
+            .clicked()
+            && let Some(split) = split_off_selected_faces(doc)
+        {
+            ctx.execute(split);
+            // Adding the layer made it the active one; the shell stays active.
+            ctx.set_active_layer(index);
+        }
+    }
+}
+
+impl ShellPanel {
+    /// The threshold, preview and selecting, once the layer is measured.
+    fn measured_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        key: &Key,
+        layer: &Layer,
+        measured: &Measured,
+    ) {
+        let (doc, index, scene) = (ctx.document, key.layer, &key.scene);
         ui.separator();
         let mut dragging = false;
         egui::Grid::new("shell split")
@@ -187,18 +238,17 @@ impl Panel for ShellPanel {
         let stale = self
             .shown
             .as_ref()
-            .is_none_or(|s| s.key != key || s.threshold != self.threshold);
+            .is_none_or(|s| s.key != *key || s.threshold != self.threshold);
         if stale && !dragging {
             let split = measured.visibility.split(scene, self.threshold);
             let preview = preview_scene(&split, &self.tint);
             self.shown = Some(Shown {
-                key,
+                key: key.clone(),
                 threshold: self.threshold,
-                split,
                 preview,
             });
         }
-        let shown = self.shown.as_ref().filter(|s| s.key == key);
+        let shown = self.shown.as_ref().filter(|s| s.key == *key);
         if self.preview
             && let Some(shown) = shown
         {
@@ -206,50 +256,38 @@ impl Panel for ShellPanel {
             layer.content = LayerContent::Mesh(shown.preview.clone());
             ctx.preview_layer(index, layer);
         }
-        if ui
-            .add_enabled(
-                hidden > 0 && shown.is_some_and(|s| s.threshold == self.threshold),
-                egui::Button::new("Split off hidden faces"),
-            )
-            .on_hover_text(
-                "Moves the hidden faces to a new mesh layer, hidden, so the outer shell \
-                 and the inside can be exported separately. Undo puts them back.",
-            )
-            .clicked()
-            && let Some(shown) = shown
-        {
-            let mut shell = layer.clone();
-            shell.content = LayerContent::Mesh(shown.split.seen.clone());
-            let mut inside = layer.clone();
-            inside.name = format!("{} inside", layer.name);
-            inside.visible = false;
-            inside.content = LayerContent::Mesh(shown.split.hidden.clone());
-            let commands: Vec<Box<dyn Command>> = vec![
-                Box::new(SetLayer {
-                    name: "Split off".into(),
-                    index,
-                    old: layer.clone(),
-                    new: shell,
-                }),
-                Box::new(AddLayer::mesh("Split off", inside)),
-            ];
-            ctx.execute(Batch {
-                name: "Split Off Hidden Faces".into(),
-                commands,
-            });
-            // Adding the layer made it the active one; the shell stays active.
-            ctx.set_active_layer(index);
-        }
+        ui.horizontal_wrapped(|ui| {
+            widgets::selection_mode(ui, &mut self.mode, false);
+            let select = ui
+                .add_enabled(hidden > 0, egui::Button::new("Select hidden faces"))
+                .on_hover_text(
+                    "Selects the hidden faces. Fix the selection up with the selection \
+                     tools (a click picks a face), then split them off or delete them.",
+                )
+                .clicked();
+            if select
+                && let Some(change) = FaceSelectionChange::from_hits(
+                    "Select Hidden Faces",
+                    doc,
+                    &measured
+                        .visibility
+                        .hidden_faces(scene, index, self.threshold),
+                    self.mode,
+                )
+            {
+                ctx.execute(change);
+                // The preview would hide the selection.
+                self.preview = false;
+            }
+        });
     }
-}
 
-impl ShellPanel {
     /// Measures the layer's faces in a background job, which leaves the
     /// result in `self.measured`.
-    fn measure(&mut self, ctx: &mut EditorContext<'_>, key: Key, layer: &Layer, scene: &MeshScene) {
+    fn measure(&mut self, ctx: &mut EditorContext<'_>, key: Key) {
         // Cloning a scene copies only its node list; the meshes are shared.
-        let scene = scene.clone();
-        let to_world = layer.transform.matrix();
+        let scene = key.scene.clone();
+        let to_world = key.transform;
         let up = ctx.camera.up_frame * Vec3::Y;
         let settings = self.settings;
         let slot = self.measured.clone();

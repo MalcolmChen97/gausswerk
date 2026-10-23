@@ -68,6 +68,16 @@ impl SelectionMode {
             Self::Intersect => selected && hit,
         }
     }
+
+    /// [`SelectionMode::combine`] for 32 bits at once.
+    pub fn combine_bits(self, selected: u32, hit: u32) -> u32 {
+        match self {
+            Self::Set => hit,
+            Self::Add => selected | hit,
+            Self::Subtract => selected & !hit,
+            Self::Intersect => selected & hit,
+        }
+    }
 }
 
 /// What a selection hits: a shape in viewport pixels (origin at the
@@ -344,6 +354,46 @@ impl Command for ClearFlag {
     }
 }
 
+/// The first and last pixel (column, row) of a region.
+pub type PixelBounds = ([u32; 2], [u32; 2]);
+
+/// The pixels of a `w` × `h` image whose centers are inside the closed
+/// polygon `points` (even-odd rule): 1 inside, 0 outside, row by row. Also
+/// the first and last pixel (column, row) of their bounds, if any is inside.
+pub fn rasterize_polygon(points: &[[f32; 2]], w: u32, h: u32) -> (Vec<u8>, Option<PixelBounds>) {
+    let mut mask = vec![0u8; (w * h) as usize];
+    let (mut min, mut max) = ([u32::MAX; 2], [0u32; 2]);
+    let mut crossings = Vec::new();
+    for y in 0..h {
+        let cy = y as f32 + 0.5;
+        crossings.clear();
+        // Where each edge crosses the row's center line; half-open in y, so a
+        // vertex on the line counts once.
+        for (i, a) in points.iter().enumerate() {
+            let b = points[(i + 1) % points.len()];
+            if (a[1] <= cy) != (b[1] <= cy) {
+                let t = (cy - a[1]) / (b[1] - a[1]);
+                crossings.push(a[0] + t * (b[0] - a[0]));
+            }
+        }
+        crossings.sort_by(f32::total_cmp);
+        for &[lo, hi] in crossings.as_chunks::<2>().0 {
+            // Pixels whose center x + 0.5 lies in [lo, hi).
+            let x0 = ((lo - 0.5).ceil().max(0.0) as u32).min(w);
+            let x1 = ((hi - 0.5).ceil().max(0.0) as u32).min(w);
+            if x0 >= x1 {
+                continue;
+            }
+            let row = (y * w) as usize;
+            mask[row + x0 as usize..row + x1 as usize].fill(1);
+            min = [min[0].min(x0), min[1].min(y)];
+            max = [max[0].max(x1 - 1), max[1].max(y)];
+        }
+    }
+    let bounds = (min[0] != u32::MAX).then_some((min, max));
+    (mask, bounds)
+}
+
 /// Indices of the set bits in a bitset.
 fn iter_bits(mask: &[u32]) -> impl Iterator<Item = usize> + '_ {
     mask.iter().enumerate().flat_map(|(w, &word)| {
@@ -547,6 +597,27 @@ mod tests {
         doc.dirty = Default::default();
         run(h, &mut doc, FlagSelected::hide);
         assert_eq!(doc.dirty.state.ranges(n), [0..C, 7 * C..8 * C]);
+    }
+
+    #[test]
+    fn rasterizes_polygons_by_pixel_centers() {
+        // Pixels with centers inside [2, 6) × [1, 4).
+        let square = [[2.0, 1.0], [6.0, 1.0], [6.0, 4.0], [2.0, 4.0]];
+        let (mask, bounds) = rasterize_polygon(&square, 8, 6);
+        assert_eq!(bounds, Some(([2, 1], [5, 3])));
+        assert_eq!(mask.iter().filter(|&&m| m == 1).count(), 4 * 3);
+        assert_eq!((mask[2 * 8 + 2], mask[2 * 8 + 6]), (1, 0));
+
+        // A bow tie: by the even-odd rule, the two triangles left and right
+        // of the crossing are inside, the ones above and below aren't.
+        let bow = [[0.0, 0.0], [8.0, 8.0], [8.0, 0.0], [0.0, 8.0]];
+        let (mask, _) = rasterize_polygon(&bow, 8, 8);
+        assert_eq!(&mask[3 * 8..4 * 8], &[1, 1, 1, 0, 1, 1, 1, 1]);
+        assert_eq!(mask[4], 0);
+
+        // Too small to hold a pixel center.
+        let (_, bounds) = rasterize_polygon(&[[0.1, 0.1], [0.4, 0.1], [0.4, 0.4]], 4, 4);
+        assert_eq!(bounds, None);
     }
 
     #[test]

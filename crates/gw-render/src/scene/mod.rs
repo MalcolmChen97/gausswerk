@@ -21,6 +21,7 @@ mod sky_light;
 mod sun;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};
 use gw_core::environment::HdrImage;
@@ -122,6 +123,8 @@ impl Default for Lighting {
 #[derive(Clone, Copy, Debug)]
 pub struct MeshDraw {
     pub primitive: Id,
+    /// The node of the layer's scene that places it.
+    pub node: usize,
     /// Local-to-world transform.
     pub model: Mat4,
     /// Color adjustment (linear RGB) and opacity factor.
@@ -137,7 +140,7 @@ pub fn collect_draws(scene: &MeshScene, layer: &LayerParams, out: &mut Vec<MeshD
     if !layer.visible {
         return;
     }
-    for (node, r) in scene.nodes.iter().zip(scene.resolve()) {
+    for (index, (node, r)) in scene.nodes.iter().zip(scene.resolve()).enumerate() {
         let Some(mesh) = node.mesh.as_ref().filter(|_| r.visible) else {
             continue;
         };
@@ -145,6 +148,7 @@ pub fn collect_draws(scene: &MeshScene, layer: &LayerParams, out: &mut Vec<MeshD
         for p in &mesh.primitives {
             out.push(MeshDraw {
                 primitive: p.id,
+                node: index,
                 model,
                 color: layer.color * r.tint,
                 opacity: layer.opacity * r.opacity,
@@ -169,6 +173,19 @@ pub struct SceneFrame {
     /// Find the view depth of the mesh at this pixel (viewport pixels,
     /// origin top-left); read it back with [`SceneRenderer::poll_pick`].
     pub pick: Option<[f32; 2]>,
+    /// Faces drawn over in the selection's color.
+    pub highlights: Vec<FaceHighlight>,
+}
+
+/// Some triangles of a draw, highlighted as selected.
+#[derive(Clone, Debug)]
+pub struct FaceHighlight {
+    /// Index into [`SceneFrame::draws`].
+    pub draw: usize,
+    /// The triangles' vertex indices into the draw's primitive.
+    pub indices: Arc<[u32]>,
+    /// Identifies `indices`: they're uploaded again when it changes.
+    pub key: Id,
 }
 
 impl SceneFrame {
@@ -314,6 +331,11 @@ pub struct SceneRenderer {
     mesh_module: wgpu::ShaderModule,
     mesh_layout: wgpu::PipelineLayout,
     mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    /// Drawing selected faces over, by `PipelineKey::double_sided` and
+    /// `mirrored` (culled like the faces).
+    highlight_pipelines: HashMap<(bool, bool), wgpu::RenderPipeline>,
+    /// The index buffers of [`SceneFrame::highlights`], by their keys.
+    highlights: HashMap<Id, (wgpu::Buffer, u32)>,
     background_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     /// `shadow.wgsl`'s group 0: the light matrix.
@@ -590,6 +612,8 @@ impl SceneRenderer {
             mesh_module,
             mesh_layout,
             mesh_pipelines: HashMap::new(),
+            highlight_pipelines: HashMap::new(),
+            highlights: HashMap::new(),
             background_pipeline,
             shadow_pipeline,
             shadow_frame_layout,
@@ -704,6 +728,7 @@ impl SceneRenderer {
                 self.mesh_pipelines.insert(item.key, pipeline);
             }
         }
+        self.prepare_highlights(device, frame, &draws.items);
         let items = draws.items.as_slice();
         let lighting = &frame.lighting;
         // While splats are relit, the sun's map of splats and meshes.
@@ -783,6 +808,7 @@ impl SceneRenderer {
                 pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..p.index_count, 0, 0..1);
             }
+            self.draw_highlights(&mut pass, frame, items);
         }
         {
             let view = targets.linear_depth.create_view(&Default::default());
@@ -846,6 +872,112 @@ impl SceneRenderer {
         let bytes = self.pick.poll(device)?;
         let depth = f32::from_le_bytes(bytes[..4].try_into().ok()?);
         Some((depth.is_finite() && depth < 1e30).then_some(depth))
+    }
+
+    /// Uploads the index buffers of highlights that are new, drops those no
+    /// longer shown, and makes the pipelines they need.
+    fn prepare_highlights(&mut self, device: &wgpu::Device, frame: &SceneFrame, items: &[Item]) {
+        self.highlights
+            .retain(|key, _| frame.highlights.iter().any(|h| h.key == *key));
+        for h in &frame.highlights {
+            if h.indices.is_empty() || self.highlights.contains_key(&h.key) {
+                continue;
+            }
+            let buffer = wgpu::util::DeviceExt::create_buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("selected faces"),
+                    contents: bytemuck::cast_slice(&h.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                },
+            );
+            self.highlights
+                .insert(h.key, (buffer, h.indices.len() as u32));
+        }
+        for item in items {
+            let key = (item.key.double_sided, item.key.mirrored);
+            if !self.highlight_pipelines.contains_key(&key)
+                && frame.highlights.iter().any(|h| h.draw == item.draw)
+            {
+                let pipeline = self.create_highlight_pipeline(device, key);
+                self.highlight_pipelines.insert(key, pipeline);
+            }
+        }
+    }
+
+    /// Draws the selected faces over the meshes just drawn: the same
+    /// triangles again (so at the same depth) in the selection's color.
+    fn draw_highlights(&self, pass: &mut wgpu::RenderPass<'_>, frame: &SceneFrame, items: &[Item]) {
+        for h in &frame.highlights {
+            let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
+                continue;
+            };
+            let key = (item.key.double_sided, item.key.mirrored);
+            let (Some(pipeline), Some((indices, count))) = (
+                self.highlight_pipelines.get(&key),
+                self.highlights.get(&h.key),
+            ) else {
+                continue;
+            };
+            let p = &self.cache.primitives[&item.primitive];
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, &self.cache.materials[&p.material].bind_group, &[]);
+            pass.set_bind_group(2, &self.draw_bind_group, &[item.offset]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..*count, 0, 0..1);
+        }
+    }
+
+    fn create_highlight_pipeline(
+        &self,
+        device: &wgpu::Device,
+        (double_sided, mirrored): (bool, bool),
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("selected faces"),
+            layout: Some(&self.mesh_layout),
+            vertex: wgpu::VertexState {
+                module: &self.mesh_module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(Vertex::layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                front_face: if mirrored {
+                    wgpu::FrontFace::Cw
+                } else {
+                    wgpu::FrontFace::Ccw
+                },
+                cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                // The same vertices with the same shader land at the same
+                // depth, so faces that were drawn pass.
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.mesh_module,
+                entry_point: Some("fs_highlight"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 
     fn create_mesh_pipeline(
@@ -1003,7 +1135,7 @@ impl SceneRenderer {
         let mut items = Vec::with_capacity(draws.len());
         let mut uniforms: Vec<u8> = Vec::with_capacity(draws.len() * self.draw_stride as usize);
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for draw in draws {
+        for (index, draw) in draws.iter().enumerate() {
             let Some(p) = self.cache.primitives.get(&draw.primitive) else {
                 continue;
             };
@@ -1026,6 +1158,7 @@ impl SceneRenderer {
                     mirrored: model3.determinant() < 0.0,
                 },
                 primitive: draw.primitive,
+                draw: index,
                 offset,
                 distance: (center - eye).length(),
             });
@@ -1156,6 +1289,8 @@ impl SceneRenderer {
 struct Item {
     key: PipelineKey,
     primitive: Id,
+    /// Index into [`SceneFrame::draws`].
+    draw: usize,
     /// Of its uniforms in the draw buffer.
     offset: u32,
     /// Distance of the bounds' center from the eye, for sorting.
@@ -1474,6 +1609,7 @@ mod tests {
             draws,
             lighting,
             pick: None,
+            highlights: Vec::new(),
         };
         let splat_frame = FrameParams {
             view: Mat4::IDENTITY,
@@ -2139,6 +2275,7 @@ mod tests {
             draws,
             lighting: contact_lighting(true),
             pick: None,
+            highlights: Vec::new(),
         };
         let splat_frame = FrameParams {
             view: frame.view,

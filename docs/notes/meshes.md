@@ -75,7 +75,13 @@
   sorted shares live; the split (`FaceVisibility::split` → `Primitive::subset`, all attributes
   kept; untouched meshes stay shared) is redone when the slider is let go, and previewed with
   the hidden faces in unlit pure red (`preview_layer`; the app uploads meshes only previews
-  have to the GPU cache, keyed by revision and primitive ids: `App::preview_meshes`). "Split off hidden faces": one `Batch` of
-  `SetLayer` (the shell) and `AddLayer::mesh` ("<name> inside", same transform, hidden); the
-  shell stays active. Tests: `outer_shell_splits_off_the_inside`; `visibility::tests` (house
-  open underneath with a box inside and an eave slab, with and without a meshed patio).
+  have to the GPU cache, keyed by revision and primitive ids: `App::preview_meshes`). A
+  measurement is kept while the layer's scene (meshes by identity) and transform stay the same,
+  so selecting doesn't drop it. No threshold separates a pit open to the sky (a cellar stairway)
+  from a room seen through a window, so the panel doesn't split by itself: "Select hidden faces"
+  (`FaceVisibility::hidden_faces` → `FaceSelectionChange::from_hits`, in the panel's own mode;
+  turns the preview off, which would hide the highlight) makes a face selection to fix up with
+  the selection tools, then "Split off selected faces" (also in the Edit menu; the shell stays
+  active) or Del. Tests: `outer_shell_selects_the_inside` (measure, preview, select, Ctrl+click
+  a face away, split off, undo, delete); `visibility::tests` (house open underneath with a box
+  inside and an eave slab, with and without a meshed patio).
