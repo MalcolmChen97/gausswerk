@@ -42,8 +42,8 @@
   ortho focus pans instead of turning.
 - Orientation overlays (`ViewSettings::{grid, origin_axes, view_cube}`, toggled at the options
   bar's right end and in the View menu, on by default, off in the UI tests' harness). Grid (`gw_render::GridRenderer`,
-  `grid.wgsl`): a fullscreen pass painted after the scene composite and before the splats
-  (splats cover it; it tests the mesh linear depth like splats do, via the occluder bind
+  `grid.wgsl`): a fullscreen pass painted after the scene composite, between the splats
+  beyond the ground and those in front (`SplitPart`, see `splats.md`; it tests the mesh linear depth like splats do, via the occluder bind
   group). Each pixel's ray (unprojected near/far points, so ortho works too) meets the plane
   through the origin across the up axis; line spacing steps by powers of ten from the pixel's
   footprint on the plane (`dpdx`/`dpdy`; finest lines ≥ 12 px apart, fading out over a

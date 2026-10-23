@@ -1,9 +1,10 @@
 //! The ground grid: lines on the plane through the origin across the up axis,
 //! with the two horizontal world axes in color. It's drawn straight into the
-//! viewport after the meshes and background and before the splats, so splats
-//! cover it and meshes hide it where they're in front.
+//! viewport after the meshes and background, between the splats beyond the
+//! ground and those in front of it (`SplitPart`, splitting by each splat's
+//! center), and meshes hide it where they're in front.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::UpAxis;
 
@@ -23,6 +24,15 @@ pub struct GridFrame {
     pub up: UpAxis,
     /// Hide the grid behind the meshes (pass their depth to [`GridRenderer::paint`]).
     pub mesh_occlusion: bool,
+}
+
+impl GridFrame {
+    /// The ground plane (normal xyz, offset w), to split the splats at
+    /// ([`crate::FrameParams::split_plane`]).
+    pub fn plane(&self) -> Vec4 {
+        let [(_, u), (_, v)] = ground_axes(self.up);
+        u.cross(v).extend(0.0)
+    }
 }
 
 /// The world axes along the ground for `up`, as (index into [`AXIS_COLORS`],

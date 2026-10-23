@@ -154,6 +154,7 @@ fn main() {
                 mesh_occlusion: false,
                 exposure: 1.0,
                 relight,
+                split_plane: None,
             };
             let mut cam = start.clone();
             // Warm up (pipelines, first sort). Orbiting turns the view a little
@@ -392,6 +393,7 @@ fn time_relight_maps(
         mesh_occlusion: false,
         exposure: 1.0,
         relight: Some(*relight),
+        split_plane: None,
     };
     let wait = || {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

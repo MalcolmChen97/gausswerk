@@ -44,7 +44,13 @@
   in index order (no atomics, so equal depths always blend in the same order: atomics made
   coplanar splats flicker); the radix sort reads its length from the GPU (`SortBuffers::len`,
   indirect dispatches); `vs_projected` draws one non-instanced triangle around |local| = 2
-  per sorted splat. All of it is skipped while nothing changed (`ProjectKey`: uniform bytes,
+  per sorted splat. Split plane (`FrameParams::split_plane`, the ground grid's): `shade`
+  marks splats whose center is on the camera's side, stored in the depth's lowest bit;
+  `cs_project` counts them in the high 16 bits of its group count; `cs_compact` puts the side
+  above a 31-bit depth key, so the far side sorts first; `cs_offsets` writes two more draw
+  ranges (`draw_args` words 4..12) for `SplatRenderer::paint_part(SplitPart::{Beyond, Front})`.
+  The grid is painted between them; per splat, not per pixel, so a big splat crossing the
+  plane is wholly over or under it (per-pixel would need a second full draw). All of it is skipped while nothing changed (`ProjectKey`: uniform bytes,
   layer table, generation; a selection this frame or a finished contact shadow run forces it).
   The surface and sky occluder passes still shade in `vs_main` (quads). `cs_project` binds 8
   storage buffers, WebGPU's guaranteed maximum. Timing (`gw-render/examples/render_bench.rs`,

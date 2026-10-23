@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
@@ -74,6 +74,18 @@ pub struct FrameParams {
     /// Relight the splats of relit layers with these lights (see
     /// [`crate::relight`]); `None` shows them as captured.
     pub relight: Option<Relight>,
+    /// A world plane (normal xyz, offset w: `dot(n, p) + w = 0`) to split
+    /// the draw at, for [`SplatRenderer::paint_part`]: the ground grid's, so
+    /// it can be drawn between the splats beyond it and those in front.
+    pub split_plane: Option<Vec4>,
+}
+
+/// Which splats [`SplatRenderer::paint_part`] draws: by which side of
+/// [`FrameParams::split_plane`] their centers are on, seen from the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitPart {
+    Beyond,
+    Front,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -98,6 +110,8 @@ struct Uniforms {
     sky: [f32; 4],
     // `cs_project`: splat count, workgroups per row of its dispatch.
     prepass: [u32; 4],
+    // The plane to split the draw at, positive on the camera's side (or 0).
+    split: [f32; 4],
     relight: RelightGpu,
     place: Placement,
     lattice: LatticePoints,
@@ -870,8 +884,12 @@ impl SplatRenderer {
         );
         let draw_args = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat draw args"),
-            size: 16,
-            usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE,
+            // Three draws (`draw_args` in `splat.wgsl`).
+            size: 48,
+            // COPY_SRC: tests read it back.
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -1032,6 +1050,11 @@ impl SplatRenderer {
             }),
             sky: [splats.sky_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
+            split: frame.split_plane.map_or([0.0; 4], |plane| {
+                // Flipped to be positive on the camera's side.
+                let side = if plane.dot(eye) < 0.0 { -1.0 } else { 1.0 };
+                (plane * side).to_array()
+            }),
             relight: RelightGpu::new(
                 frame.relight.as_ref(),
                 splats.sun.as_ref().map(|s| &s.params),
@@ -1235,6 +1258,30 @@ impl SplatRenderer {
         pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
         // A triangle per splat `prepare` listed as visible.
         pass.draw_indirect(&splats.draw_args, 0);
+    }
+
+    /// [`SplatRenderer::paint`] of the splats on one side of
+    /// [`FrameParams::split_plane`] (all of them are beyond it without one).
+    /// Painting [`SplitPart::Beyond`], then whatever lies on the plane, then
+    /// [`SplitPart::Front`] layers that between the splats.
+    pub fn paint_part(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        splats: &GpuSplats,
+        occluder: Option<&wgpu::BindGroup>,
+        part: SplitPart,
+    ) {
+        if splats.count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+        pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
+        let offset = match part {
+            SplitPart::Beyond => 16,
+            SplitPart::Front => 32,
+        };
+        pass.draw_indirect(&splats.draw_args, offset);
     }
 
     /// A pipeline drawing the splats' view depth and coverage into `format`
@@ -1573,6 +1620,7 @@ mod tests {
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
+            split_plane: None,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1637,6 +1685,7 @@ mod tests {
                 mesh_occlusion: false,
                 exposure: 1.0,
                 relight: None,
+                split_plane: None,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
@@ -2053,6 +2102,7 @@ mod tests {
             mesh_occlusion: false,
             exposure: 1.0,
             relight,
+            split_plane: None,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(device, queue, &mut encoder, splats, &frame);
@@ -2440,6 +2490,7 @@ mod tests {
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
+            split_plane: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -2459,6 +2510,79 @@ mod tests {
         let mut seen = order.clone();
         seen.sort_unstable();
         assert!(seen.iter().copied().eq(0..n as u32), "not a permutation");
+    }
+
+    /// With a split plane, the splats beyond it are listed first and those on
+    /// the camera's side after, each back to front, and the draw arguments
+    /// cover the two runs.
+    #[test]
+    fn split_plane_lists_far_side_first() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let n = 5000;
+        let mut cloud = SplatCloud::with_capacity(n, 0);
+        for i in 0..n {
+            // Scrambled depths along +Z, including negative ones.
+            let z = ((i * 7919) % n) as f32 - 1000.0;
+            cloud.positions.push([0.0, 0.0, z]);
+            cloud.scales.push([0.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+
+        // Camera at the origin looking down +Z; the plane is z = 1500.5, its
+        // normal facing away from the camera (`prepare` flips it).
+        let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
+        let plane = 1500.5;
+        let frame = FrameParams {
+            view,
+            proj: Mat4::IDENTITY,
+            viewport_px: [100.0, 100.0],
+            max_sh_degree: 0,
+            selection: None,
+            selection_preview: None,
+            tint_locked: true,
+            layers: vec![LayerParams::default()],
+            selection_transform: None,
+            selection_lattice: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            only_selected: false,
+            mesh_occlusion: false,
+            exposure: 1.0,
+            relight: None,
+            split_plane: Some(Vec4::new(0.0, 0.0, 1.0, -plane)),
+            mip_filter: false,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
+        queue.submit([encoder.finish()]);
+
+        let order = read_u32s(&device, &queue, &splats.sort.values, n);
+        let depths: Vec<f32> = order
+            .iter()
+            .map(|&i| cloud.positions[i as usize][2])
+            .collect();
+        let beyond = depths.iter().filter(|&&z| z > plane).count();
+        let (far, near) = depths.split_at(beyond);
+        assert!(far.iter().all(|&z| z > plane), "near splats among the far");
+        assert!(near.iter().all(|&z| z < plane), "far splats among the near");
+        for run in [far, near] {
+            assert!(run.windows(2).all(|w| w[0] >= w[1]), "not back to front");
+        }
+
+        let args = read_u32s(&device, &queue, &splats.draw_args, 12);
+        let (n, beyond) = (n as u32, beyond as u32);
+        assert_eq!(args[..4], [3 * n, 1, 0, 0], "all");
+        assert_eq!(args[4..8], [3 * beyond, 1, 0, 0], "beyond");
+        assert_eq!(args[8..], [3 * (n - beyond), 1, 3 * beyond, 0], "front");
     }
 
     /// Splats at the same depth are drawn in index order, whatever order the
@@ -2507,6 +2631,7 @@ mod tests {
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
+            split_plane: None,
             mip_filter: false,
         };
         for exposure in [1.0, 2.0] {

@@ -8,7 +8,7 @@ use gw_core::SelectionMode;
 use gw_core::attributes::HistogramRequest;
 use gw_render::{
     FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
-    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, wgpu,
+    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, SplitPart, wgpu,
 };
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
@@ -141,13 +141,22 @@ impl CallbackTrait for ViewportCallback {
     ) {
         if let Some(res) = resources.get::<ViewportResources>() {
             res.scene.paint(pass);
+            let occluder = res.scene.occluder();
             if self.grid.is_some() {
-                let occluder = res.scene.occluder();
+                // The grid goes between the splats beyond the ground and
+                // those in front of it (`FrameParams::split_plane`).
+                if let Some(splats) = &res.splats {
+                    res.renderer
+                        .paint_part(pass, splats, occluder, SplitPart::Beyond);
+                }
                 res.grid
                     .paint(pass, occluder.unwrap_or(res.renderer.no_occluder()));
-            }
-            if let Some(splats) = &res.splats {
-                res.renderer.paint(pass, splats, res.scene.occluder());
+                if let Some(splats) = &res.splats {
+                    res.renderer
+                        .paint_part(pass, splats, occluder, SplitPart::Front);
+                }
+            } else if let Some(splats) = &res.splats {
+                res.renderer.paint(pass, splats, occluder);
             }
         }
     }
@@ -463,6 +472,7 @@ pub fn viewport_shape(
         mesh_occlusion: scene.is_active(),
         exposure: extras.splat_exposure,
         relight: extras.relight,
+        split_plane: grid.as_ref().map(GridFrame::plane),
     };
     egui_wgpu::Callback::new_paint_callback(
         rect,

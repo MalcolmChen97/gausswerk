@@ -1,6 +1,7 @@
-// The ground grid, drawn into the viewport under the splats. Each pixel's
-// view ray meets the ground plane (through the origin, across the up axis);
-// lines are anti-aliased by their size on screen, and the spacing steps by
+// The ground grid, drawn into the viewport between the splats beyond the
+// ground and those in front of it. Each pixel's view ray meets the ground
+// plane (through the origin, across the up axis); lines are anti-aliased by
+// their size on screen, and the spacing steps by
 // powers of ten with the pixel's footprint, so the grid stays evenly dense
 // at any scene scale and distance.
 

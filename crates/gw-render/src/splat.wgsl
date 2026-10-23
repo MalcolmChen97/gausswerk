@@ -48,6 +48,10 @@ struct Uniforms {
     // x: splat count; y: workgroups per row of a dispatch over them; z: where
     // `projected_out`'s records start; w: workgroups in that dispatch.
     prepass: vec4<u32>,
+    // The plane the main draw is split at (xyz normal, w offset; positive on
+    // the camera's side), or zero: `cs_compact` sorts the splats on the
+    // camera's side after the others, so the grid can be drawn between them.
+    split: vec4<f32>,
     relight: Relight,
     place: Placement,
     // Control points of the lattice in `place`.
@@ -102,12 +106,14 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(8) var<storage, read> sky_shade: array<u32>;
 
 // What `cs_project` writes per splat: words 0..capacity hold the view depth
-// (NOT_DRAWN for splats that aren't drawn), then from word `u.prepass.z` six
+// (NOT_DRAWN for splats that aren't drawn), its lowest bit (`FRONT`) set for
+// splats on the camera's side of `u.split`, then from word `u.prepass.z` six
 // words per splat: the center in NDC (2 × f32), the half axes in pixels
 // (`Shaded::major/minor`, f16 pairs) and the color (rg, ba as f16 pairs).
 // Depths come first so that `cs_compact` reads only them.
 @group(0) @binding(9) var<storage, read_write> projected_out: array<u32>;
-// Per workgroup of `cs_project`: how many splats it draws; then
+// Per workgroup of `cs_project`: how many splats it draws, plus 65536 times
+// how many of those are on the camera's side of `u.split`; then
 // (`cs_offsets`) where its entries of the list start.
 @group(0) @binding(10) var<storage, read_write> group_counts: array<u32>;
 // `projected_out`, read by `cs_compact` and `vs_projected`.
@@ -116,10 +122,13 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(12) var<storage, read_write> keys_out: array<u32>;
 @group(0) @binding(13) var<storage, read_write> values_out: array<u32>;
 @group(0) @binding(14) var<storage, read_write> sort_len: array<u32>;
-// The main draw's indirect arguments.
+// Indirect arguments of the main draw: all the splats, then those beyond
+// `u.split` and those on the camera's side (`SplitPart`).
 @group(0) @binding(15) var<storage, read_write> draw_args: array<u32>;
 
 const NOT_DRAWN: u32 = 0xffffffffu;
+// In `projected`'s depths: on the camera's side of `u.split`.
+const FRONT: u32 = 1u;
 const RECORD_WORDS: u32 = 6u;
 
 // View depth of the meshes drawn under the splats, per viewport pixel.
@@ -414,6 +423,8 @@ struct Shaded {
     minor: vec2<f32>,
     // View depth of the center.
     depth: f32,
+    // On the camera's side of `u.split`.
+    front: bool,
     // As output: rgb (linear for an sRGB target) and alpha.
     color: vec4<f32>,
 };
@@ -457,6 +468,7 @@ fn shade(idx: u32) -> Shaded {
     s.minor = min(sqrt(2.0 * axes.lambda2), 1024.0) * vec2<f32>(axes.major_dir.y, -axes.major_dir.x);
     s.ndc = f.ndc;
     s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
+    s.front = dot(u.split.xyz, placed.center) + u.split.w > 0.0;
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
@@ -563,6 +575,7 @@ fn depth_key(depth: f32) -> u32 {
 }
 
 var<workgroup> group_count: atomic<u32>;
+var<workgroup> group_front: atomic<u32>;
 
 // The workgroup number of a dispatch over all splats (`u.prepass.y` per row).
 fn group_index(wg: vec3<u32>) -> u32 {
@@ -574,6 +587,7 @@ fn group_index(wg: vec3<u32>) -> u32 {
 fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     if lid == 0u {
         atomicStore(&group_count, 0u);
+        atomicStore(&group_front, 0u);
     }
     workgroupBarrier();
     let i = group_index(wg) * 256u + lid;
@@ -587,34 +601,46 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             projected_out[base + 3u] = pack2x16float(s.minor);
             projected_out[base + 4u] = pack2x16float(s.color.rg);
             projected_out[base + 5u] = pack2x16float(s.color.ba);
-            projected_out[i] = bitcast<u32>(s.depth);
+            // The depth loses its last bit to the side (an ulp).
+            projected_out[i] = (bitcast<u32>(s.depth) & ~FRONT) | select(0u, FRONT, s.front);
             atomicAdd(&group_count, 1u);
+            if s.front {
+                atomicAdd(&group_front, 1u);
+            }
         } else {
             projected_out[i] = NOT_DRAWN;
         }
     }
     workgroupBarrier();
     if lid == 0u {
-        group_counts[group_index(wg)] = atomicLoad(&group_count);
+        group_counts[group_index(wg)] = atomicLoad(&group_count) | (atomicLoad(&group_front) << 16u);
     }
 }
 
 var<workgroup> partial: array<u32, 256>;
+var<workgroup> front_total: atomic<u32>;
 
 // One workgroup: turns `group_counts` into each workgroup's first entry
 // (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
-// to sort and draw. Each thread sums a run of counts, the runs' sums are
+// to sort and draw (in all, and on each side of `u.split`). Each thread sums a run of counts, the runs' sums are
 // scanned, and each thread then writes its run's offsets.
 @compute @workgroup_size(256)
 fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
+    if lid == 0u {
+        atomicStore(&front_total, 0u);
+    }
+    workgroupBarrier();
     let groups = u.prepass.w;
     let run = (groups + 255u) / 256u;
     let start = min(lid * run, groups);
     let end = min(start + run, groups);
     var sum = 0u;
+    var front = 0u;
     for (var g = start; g < end; g++) {
-        sum += group_counts[g];
+        sum += group_counts[g] & 0xffffu;
+        front += group_counts[g] >> 16u;
     }
+    atomicAdd(&front_total, front);
     partial[lid] = sum;
     workgroupBarrier();
     // Hillis-Steele inclusive scan of the runs' sums.
@@ -629,7 +655,7 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     }
     var next = partial[lid] - sum;
     for (var g = start; g < end; g++) {
-        let count = group_counts[g];
+        let count = group_counts[g] & 0xffffu;
         group_counts[g] = next;
         next += count;
     }
@@ -641,6 +667,16 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
         draw_args[1] = 1u;
         draw_args[2] = 0u;
         draw_args[3] = 0u;
+        // The sort puts the splats beyond `u.split` first.
+        let beyond = total - atomicLoad(&front_total);
+        draw_args[4] = 3u * beyond;
+        draw_args[5] = 1u;
+        draw_args[6] = 0u;
+        draw_args[7] = 0u;
+        draw_args[8] = 3u * (total - beyond);
+        draw_args[9] = 1u;
+        draw_args[10] = 3u * beyond;
+        draw_args[11] = 0u;
     }
 }
 
@@ -673,7 +709,9 @@ fn cs_compact(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             rank += countOneBits(atomicLoad(&listed[w]));
         }
         let slot = group_counts[group_index(wg)] + rank;
-        keys_out[slot] = depth_key(bitcast<f32>(depth));
+        // The side as the top bit, ahead of the depth's: the splats on the
+        // camera's side of `u.split` sort after all the others.
+        keys_out[slot] = (depth_key(bitcast<f32>(depth)) >> 1u) | ((depth & FRONT) << 31u);
         values_out[slot] = i;
     }
 }

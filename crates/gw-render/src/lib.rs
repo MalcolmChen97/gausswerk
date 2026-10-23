@@ -30,7 +30,7 @@ pub use scene::{
     SceneRenderer, Sun, ToneMapping,
 };
 pub use selection::SelectionRequest;
-pub use splat::{FrameParams, GpuSplats, SplatRenderer, UploadError};
+pub use splat::{FrameParams, GpuSplats, SplatRenderer, SplitPart, UploadError};
 
 /// Re-exported so dependents use exactly the wgpu version this crate was built against.
 pub use wgpu;

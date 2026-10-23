@@ -1495,6 +1495,7 @@ mod tests {
             mesh_occlusion: frame.is_active(),
             exposure: layers.splat_exposure.unwrap_or(1.0),
             relight: layers.relight,
+            split_plane: None,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -2159,6 +2160,7 @@ mod tests {
             mesh_occlusion: true,
             exposure: 1.0,
             relight: None,
+            split_plane: None,
         };
         // Taking `scene` and `gpu` as arguments (not capturing them) leaves them
         // free to use between runs.
