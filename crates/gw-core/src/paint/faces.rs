@@ -1,0 +1,366 @@
+//! Painting mesh faces: the brush recolors vertices, as it does splats.
+//!
+//! Meshes are shared and never changed in place, so a painted primitive is
+//! replaced by a copy with new vertex colors (its triangles in the same
+//! order, so the faces keep their flags). The first paint bakes the
+//! material's base color into the vertex colors and gives the primitive a
+//! white copy of the material, so paint can reach any color (textures still
+//! multiply it). Painting changes color only: opacity is the material's.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::{Mat3, Vec3};
+
+use super::Paint;
+use crate::faces::{FaceFlag, PlacedPrimitive, Replaced, carry_flags};
+use crate::mesh::{Id, Material, Mesh, Primitive};
+use crate::{Batch, Command, Document, LayerContent, SetLayer};
+
+/// Paint for one placed primitive.
+#[derive(Clone, Debug)]
+pub struct FacePaint {
+    pub key: PlacedPrimitive,
+    /// Brush weight per vertex, 0..1.
+    pub weights: Vec<f32>,
+    /// Only the vertices of these triangles get paint (bits as in
+    /// [`crate::faces::FaceBits::words`]); vertices they share with other
+    /// triangles are split off first, so paint stops sharply at their
+    /// edge. `None`: every vertex.
+    pub only: Option<Vec<u32>>,
+}
+
+/// The color matrix (linear RGB, stored → shown) of where `key` is placed:
+/// its layer's adjustment and its node's tint; `None` if no shown layer
+/// places it.
+fn shown_color(doc: &Document, key: &PlacedPrimitive) -> Option<Mat3> {
+    let layer = doc.layers.get(key.layer).filter(|l| l.is_shown())?;
+    let node = layer.mesh_scene()?.resolve().get(key.node)?.tint;
+    Some(layer.adjust.matrix() * node)
+}
+
+/// Paints placed primitives' vertices with `paint` as one undoable edit;
+/// `None` if nothing would change.
+pub fn paint_faces(
+    name: &str,
+    doc: &Document,
+    paint: &Paint,
+    faces: &[FacePaint],
+) -> Option<Batch> {
+    if !paint.is_active() || !paint.recolor {
+        return None;
+    }
+    let placed: HashMap<PlacedPrimitive, &Primitive> = doc
+        .placed_primitives()
+        .into_iter()
+        .map(|p| (p.key, p.primitive))
+        .collect();
+    let mut by_layer: HashMap<usize, Vec<&FacePaint>> = HashMap::new();
+    for f in faces.iter().filter(|f| f.weights.iter().any(|&w| w > 0.0)) {
+        by_layer.entry(f.key.layer).or_default().push(f);
+    }
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    let mut layers: Vec<_> = by_layer.into_iter().collect();
+    layers.sort_by_key(|(l, _)| *l);
+    for (index, paints) in layers {
+        let layer = &doc.layers[index];
+        let Some(scene) = layer.mesh_scene() else {
+            continue;
+        };
+        let mut scene = scene.clone();
+        let mut replaced = Vec::new();
+        for f in paints {
+            let (Some(&p), Some(color)) = (placed.get(&f.key), shown_color(doc, &f.key)) else {
+                continue;
+            };
+            let Some(mesh) = scene.nodes[f.key.node].mesh.clone() else {
+                continue;
+            };
+            let painted = paint_primitive(p, f, paint, color);
+            replaced.push(Replaced {
+                node: f.key.node,
+                old: p.id,
+                new: painted.id,
+                kept: None,
+            });
+            let primitives = mesh
+                .primitives
+                .iter()
+                .map(|q| {
+                    if q.id == p.id {
+                        painted.clone()
+                    } else {
+                        q.clone()
+                    }
+                })
+                .collect();
+            scene.nodes[f.key.node].mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
+        }
+        if replaced.is_empty() {
+            continue;
+        }
+        let mut new = layer.clone();
+        new.content = LayerContent::Mesh(scene);
+        commands.push(Box::new(SetLayer {
+            name: name.into(),
+            index,
+            old: layer.clone(),
+            new,
+        }));
+        let flags = [FaceFlag::Selected, FaceFlag::Hidden, FaceFlag::Locked];
+        commands.extend(carry_flags(name, doc, index, &replaced, &flags));
+    }
+    (!commands.is_empty()).then(|| Batch {
+        name: name.into(),
+        commands,
+    })
+}
+
+/// A copy of `p` painted as `f` says; `color` maps its stored colors to
+/// the shown ones.
+fn paint_primitive(p: &Primitive, f: &FacePaint, paint: &Paint, color: Mat3) -> Primitive {
+    let mut q = p.clone();
+    q.id = Id::new();
+    let mut weights = f.weights.clone();
+    weights.resize(p.positions.len(), 0.0);
+    if let Some(only) = &f.only {
+        weights = split_off(&mut q, only, weights);
+    }
+    // Bake the base color into the vertex colors, once.
+    let base = q.material.base_color;
+    let mut colors = q
+        .colors
+        .take()
+        .unwrap_or_else(|| vec![[1.0; 4]; q.positions.len()]);
+    if base[..3] != [1.0; 3] {
+        for c in &mut colors {
+            for k in 0..3 {
+                c[k] *= base[k];
+            }
+        }
+        q.material = Arc::new(Material {
+            id: Id::new(),
+            base_color: [1.0, 1.0, 1.0, base[3]],
+            ..(*q.material).clone()
+        });
+    }
+    let inverse = if color.determinant().abs() < 1e-6 {
+        // A fully desaturated layer can't be inverted: paint the stored
+        // colors as they are (as with splats).
+        None
+    } else {
+        Some(color.inverse())
+    };
+    let shown = |c: Vec3| match inverse {
+        Some(_) => color * c,
+        None => c,
+    };
+    for (c, &w) in colors.iter_mut().zip(&weights) {
+        if w <= 0.0 {
+            continue;
+        }
+        let display = linear_to_srgb(shown(Vec3::new(c[0], c[1], c[2])));
+        let painted = srgb_to_linear(paint.apply(display, w));
+        let stored = inverse.map_or(painted, |i| i * painted).max(Vec3::ZERO);
+        c[..3].copy_from_slice(&stored.to_array());
+    }
+    q.colors = Some(colors);
+    q
+}
+
+/// Gives the triangles `only` marks their own copies of the vertices they
+/// share with other triangles. Returns the weights for the new vertex
+/// list: the marked triangles' vertices keep theirs, the others get none.
+fn split_off(q: &mut Primitive, only: &[u32], weights: Vec<f32>) -> Vec<f32> {
+    let marked = |t: usize| only.get(t / 32).is_some_and(|w| w & (1 << (t % 32)) != 0);
+    let n = q.positions.len();
+    let (mut inside, mut outside) = (vec![false; n], vec![false; n]);
+    for (t, tri) in q.indices.as_chunks::<3>().0.iter().enumerate() {
+        let used = if marked(t) { &mut inside } else { &mut outside };
+        tri.iter().for_each(|&i| used[i as usize] = true);
+    }
+    // The copy of each shared vertex, for the marked triangles.
+    let mut copy = vec![u32::MAX; n];
+    for v in (0..n).filter(|&v| inside[v] && outside[v]) {
+        copy[v] = q.positions.len() as u32;
+        q.positions.push(q.positions[v]);
+        q.normals.push(q.normals[v]);
+        for uv in q.uvs.iter_mut().flatten() {
+            uv.push(uv[v]);
+        }
+        if let Some(c) = &mut q.colors {
+            c.push(c[v]);
+        }
+        if let Some(t) = &mut q.tangents {
+            t.push(t[v]);
+        }
+    }
+    for (t, tri) in q.indices.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        if marked(t) {
+            for i in tri.iter_mut().filter(|i| copy[**i as usize] != u32::MAX) {
+                *i = copy[*i as usize];
+            }
+        }
+    }
+    let mut out: Vec<f32> = (0..n)
+        .map(|v| {
+            if inside[v] && !outside[v] {
+                weights[v]
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    out.extend((0..n).filter(|&v| copy[v] != u32::MAX).map(|v| weights[v]));
+    out
+}
+
+/// The average shown color (display, 0..1) of placed primitives' vertices,
+/// weighted; `None` if they have no weight.
+pub fn average_face_color(doc: &Document, faces: &[FacePaint]) -> Option<(Vec3, f32)> {
+    let placed: HashMap<PlacedPrimitive, &Primitive> = doc
+        .placed_primitives()
+        .into_iter()
+        .map(|p| (p.key, p.primitive))
+        .collect();
+    let (mut sum, mut total) = (Vec3::ZERO, 0.0);
+    for f in faces {
+        let (Some(p), Some(color)) = (placed.get(&f.key), shown_color(doc, &f.key)) else {
+            continue;
+        };
+        let base = Vec3::from_slice(&p.material.base_color[..3]);
+        for (v, &w) in f.weights.iter().enumerate().filter(|(_, w)| **w > 0.0) {
+            let vertex = p
+                .colors
+                .as_ref()
+                .map_or(Vec3::ONE, |c| Vec3::from_slice(&c[v][..3]));
+            let shown = linear_to_srgb(color * (base * vertex));
+            sum += shown * w;
+            total += w;
+        }
+    }
+    (total > 1e-6).then(|| (sum / total, total))
+}
+
+fn srgb_to_linear(c: Vec3) -> Vec3 {
+    c.to_array()
+        .map(|c| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+        .into()
+}
+
+fn linear_to_srgb(c: Vec3) -> Vec3 {
+    c.clamp(Vec3::ZERO, Vec3::ONE)
+        .to_array()
+        .map(|c| {
+            if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
+        })
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::faces::FaceChange;
+    use crate::mesh::MeshScene;
+    use crate::{History, Layer, SelectionMode};
+
+    /// Two triangles sharing an edge (vertices 0 and 2), in a dark red
+    /// material.
+    fn doc() -> Document {
+        let material = Material {
+            base_color: [0.5, 0.0, 0.0, 1.0],
+            ..Material::default()
+        };
+        let p = Primitive::new(
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            None,
+            vec![0, 1, 2, 0, 2, 3],
+            Arc::new(material),
+        );
+        Document::with_layer(Layer::mesh("m", MeshScene::single(Mesh::new("m", vec![p]))))
+    }
+
+    fn primitive(doc: &Document) -> &Primitive {
+        doc.placed_primitives()[0].primitive
+    }
+
+    fn green() -> Paint {
+        Paint {
+            color: Vec3::new(0.0, 1.0, 0.0),
+            strength: 1.0,
+            ..Paint::default()
+        }
+    }
+
+    #[test]
+    fn painting_recolors_vertices_and_bakes_the_base_color() {
+        let mut doc = doc();
+        let key = doc.placed_primitives()[0].key;
+        let h = &mut History::default();
+        // Half strength on vertex 1 only.
+        let f = FacePaint {
+            key,
+            weights: vec![0.0, 0.5, 0.0, 0.0],
+            only: None,
+        };
+        let batch = paint_faces("Paint", &doc, &green(), &[f]).unwrap();
+        h.execute(&mut doc, Box::new(batch));
+        let p = primitive(&doc);
+        assert_eq!(p.material.base_color, [1.0; 4]);
+        let colors = p.colors.as_ref().unwrap();
+        // The others keep the material's color.
+        assert_eq!(colors[0], [0.5, 0.0, 0.0, 1.0]);
+        // Halfway, in display colors.
+        let shown = linear_to_srgb(Vec3::from_slice(&colors[1][..3]));
+        let expected = linear_to_srgb(Vec3::new(0.5, 0.0, 0.0)).lerp(Vec3::Y, 0.5);
+        assert!((shown - expected).length() < 1e-4, "{shown} vs {expected}");
+        let (average, _) = average_face_color(
+            &doc,
+            &[FacePaint {
+                key: doc.placed_primitives()[0].key,
+                weights: vec![0.0, 1.0, 0.0, 0.0],
+                only: None,
+            }],
+        )
+        .unwrap();
+        assert!((average - expected).length() < 1e-4);
+        h.undo(&mut doc);
+        assert!(primitive(&doc).colors.is_none());
+    }
+
+    #[test]
+    fn painting_selected_faces_stops_at_their_edge() {
+        let mut doc = doc();
+        let key = doc.placed_primitives()[0].key;
+        let h = &mut History::default();
+        let hits = crate::faces::FaceHits::from([(key, vec![0b01])]);
+        let select = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set).unwrap();
+        h.execute(&mut doc, Box::new(select));
+        let f = FacePaint {
+            key,
+            weights: vec![1.0; 4],
+            only: Some(vec![0b01]),
+        };
+        let batch = paint_faces("Paint", &doc, &green(), &[f]).unwrap();
+        h.execute(&mut doc, Box::new(batch));
+        let p = primitive(&doc);
+        // The shared edge's two vertices were split off for the first face.
+        assert_eq!(p.positions.len(), 6);
+        let colors = p.colors.as_ref().unwrap();
+        let green_at = |v: u32| colors[v as usize][1] > 0.9;
+        assert!(p.indices[..3].iter().all(|&v| green_at(v)));
+        assert!(p.indices[3..].iter().all(|&v| !green_at(v)));
+        // Still selected.
+        assert_eq!(doc.selected_face_count(), 1);
+    }
+}

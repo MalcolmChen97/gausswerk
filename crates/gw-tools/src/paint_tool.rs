@@ -1,14 +1,17 @@
 //! Color touch-ups with a brush: paint splats toward a color (or tint them),
-//! e.g. leaves or roof tiles that picked up the sky's color. Ctrl + click
-//! picks up the average color under the brush.
+//! e.g. leaves or roof tiles that picked up the sky's color. Mesh faces get
+//! painted too, through their vertex colors. Ctrl + click picks up the
+//! average color under the brush.
 //!
-//! The GPU finds the splats under the stroke, as for brush selection; when
-//! the stroke ends their hits come back to [`Tool::receive_hits`], which
-//! weighs each splat by the brush falloff and makes one undoable edit.
+//! The GPU finds the splats under the stroke, as for brush selection, and
+//! the app the faces it touches; when the stroke ends their hits come back
+//! to [`Tool::receive_hits`], which weighs each splat (and face corner) by
+//! the brush falloff and makes one undoable edit.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
-use gw_core::paint::{self, Paint, PaintMode, PaintPreview, PaintSplats};
-use gw_core::{Command, DepthLimit, Document, SelectionMode, SelectionShape};
+use gw_core::faces::{FaceFlag, FaceHits, triangle_distance};
+use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
+use gw_core::{Batch, Command, DepthLimit, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, widgets};
 
@@ -37,7 +40,7 @@ struct PaintStroke {
     sample: bool,
     paint: Paint,
     hardness: f32,
-    /// Only selected splats get paint.
+    /// Only selected splats (and faces) get paint.
     masked: bool,
     radius_px: f32,
     view_proj: Mat4,
@@ -75,6 +78,7 @@ impl PaintStroke {
                 paint: self.paint,
                 only_selected: self.masked,
             }),
+            faces: true,
         }
     }
 
@@ -105,21 +109,32 @@ impl PaintStroke {
         }
     }
 
+    /// World position `p` in viewport pixels; `None` behind the camera.
+    fn to_px(&self, p: Vec3) -> Option<Vec2> {
+        let clip = self.view_proj * Vec4::from((p, 1.0));
+        if clip.w <= 0.0 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        Some(Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * self.viewport_px)
+    }
+
+    /// The stroke's segments (a click is a stroke of one point).
+    fn segments(&self) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+        let first = self.points[0];
+        let segments = self.points.windows(2).map(|w| (w[0], w[1]));
+        std::iter::once((first, first)).chain(segments)
+    }
+
     /// Brush weight of a splat at world position `p`: the falloff at its
     /// distance from the stroke on screen.
     fn weight(&self, p: Vec3) -> f32 {
-        let clip = self.view_proj * Vec4::from((p, 1.0));
-        if clip.w <= 0.0 {
+        let Some(px) = self.to_px(p) else {
             return 0.0;
-        }
-        let ndc = clip.truncate() / clip.w;
-        let px = Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * self.viewport_px;
+        };
         let r = self.radius_px;
         let mut best = f32::INFINITY;
-        let first = self.points[0];
-        // A click is a stroke of one point.
-        let segments = self.points.windows(2).map(|w| (w[0], w[1]));
-        for (a, b) in std::iter::once((first, first)).chain(segments) {
+        for (a, b) in self.segments() {
             // Skip segments whose box, grown by the radius, misses the point.
             if px.cmplt(a.min(b) - r).any() || px.cmpgt(a.max(b) + r).any() {
                 continue;
@@ -127,6 +142,89 @@ impl PaintStroke {
             best = best.min(segment_distance(px, a, b));
         }
         paint::falloff(best / r.max(1e-3), self.hardness)
+    }
+
+    /// Brush weight of a face with world corners `corners`: the falloff at
+    /// its distance from the stroke on screen (0 where the stroke crosses
+    /// it), so faces bigger than the brush get paint too.
+    fn face_weight(&self, corners: [Vec3; 3]) -> f32 {
+        let [Some(a), Some(b), Some(c)] = corners.map(|p| self.to_px(p)) else {
+            // Reaching behind the camera: by its corners.
+            return corners
+                .map(|p| self.weight(p))
+                .into_iter()
+                .fold(0.0, f32::max);
+        };
+        let best = self
+            .segments()
+            .map(|(s, e)| triangle_distance([a, b, c], s, e))
+            .fold(f32::INFINITY, f32::min);
+        paint::falloff(best / self.radius_px.max(1e-3), self.hardness)
+    }
+}
+
+impl PaintStroke {
+    /// What the stroke paints of the faces it touched (selected ones only,
+    /// if masked): their corners, by the brush falloff.
+    fn face_paints(&self, hits: &FaceHits, doc: &Document) -> Vec<FacePaint> {
+        let mut out = Vec::new();
+        for placed in doc.placed_primitives() {
+            let Some(hit) = hits.get(&placed.key) else {
+                continue;
+            };
+            let selected = doc.faces.get(FaceFlag::Selected).get(&placed.key);
+            let painted: Vec<u32> = match (self.masked, selected) {
+                (false, _) => hit.clone(),
+                (true, Some(s)) => hit.iter().zip(&s.words).map(|(h, s)| h & s).collect(),
+                (true, None) => continue,
+            };
+            // Each corner gets the most paint of the faces it's on.
+            let p = placed.primitive;
+            let mut weights = vec![0.0f32; p.positions.len()];
+            for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
+                if painted
+                    .get(t / 32)
+                    .is_some_and(|w| w & (1 << (t % 32)) != 0)
+                {
+                    let corners = tri.map(|v| {
+                        placed
+                            .matrix
+                            .transform_point3(p.positions[v as usize].into())
+                    });
+                    let w = self.face_weight(corners);
+                    for &v in tri {
+                        weights[v as usize] = weights[v as usize].max(w);
+                    }
+                }
+            }
+            out.push(FacePaint {
+                key: placed.key,
+                weights,
+                // Masked: the paint stops at the selection's edge.
+                only: self
+                    .masked
+                    .then(|| selected.map(|s| s.words.clone()))
+                    .flatten(),
+            });
+        }
+        out
+    }
+}
+
+/// The splats' and the faces' edits as one undo step, if there are any.
+fn combined(
+    name: &str,
+    splats: Option<PaintSplats>,
+    faces: Option<Batch>,
+) -> Option<Box<dyn Command>> {
+    match (splats, faces) {
+        (Some(s), Some(f)) => Some(Box::new(Batch {
+            name: name.into(),
+            commands: vec![Box::new(s), Box::new(f)],
+        })),
+        (Some(s), None) => Some(Box::new(s)),
+        (None, Some(f)) => Some(Box::new(f)),
+        (None, None) => None,
     }
 }
 
@@ -203,7 +301,7 @@ impl Tool for PaintTool {
         ui.separator();
         if ui
             .add_enabled(self.paint.is_active(), egui::Button::new("Paint Selection"))
-            .on_hover_text("Paint every selected splat at the set strength.")
+            .on_hover_text("Paint every selected splat and mesh face at the set strength.")
             .clicked()
         {
             self.paint_selection = true;
@@ -213,7 +311,8 @@ impl Tool for PaintTool {
                 .on_hover_text(
                     "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
                      splats that fade out completely are deleted. Raising opacity can turn \
-                     soft, translucent splats into visible blobs.",
+                     soft, translucent splats into visible blobs. Splats only: mesh faces keep \
+                     their material's opacity.",
                 );
             ui.add_enabled(
                 self.paint.set_opacity,
@@ -255,11 +354,22 @@ impl Tool for PaintTool {
         }
         let can_edit = !ctx.selection_busy && ctx.running_job.is_none();
 
-        if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target.selected > 0 {
-            let indices = ctx.document.selected_indices();
+        if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target.is_selection() {
+            let doc = ctx.document;
+            let indices = doc.selected_indices();
             let weights = vec![1.0; indices.len()];
-            if let Some(command) = PaintSplats::new("Paint Selection", self.paint, indices, weights)
-            {
+            let splats = PaintSplats::new("Paint Selection", self.paint, indices, weights);
+            let faces: Vec<FacePaint> = doc
+                .selected_faces()
+                .into_iter()
+                .map(|(placed, bits)| FacePaint {
+                    key: placed.key,
+                    weights: vec![1.0; placed.primitive.positions.len()],
+                    only: Some(bits.words.clone()),
+                })
+                .collect();
+            let faces = paint::paint_faces("Paint Selection", doc, &self.paint, &faces);
+            if let Some(command) = combined("Paint Selection", splats, faces) {
                 ctx.execute(command);
             }
         }
@@ -310,7 +420,7 @@ impl Tool for PaintTool {
                 sample,
                 paint: self.paint,
                 hardness: self.hardness,
-                masked: self.only_selected && ctx.target.selected > 0 && !sample,
+                masked: self.only_selected && ctx.target.is_selection() && !sample,
                 radius_px,
                 view_proj: ctx.view.proj * ctx.view.view,
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
@@ -349,8 +459,14 @@ impl Tool for PaintTool {
         }
     }
 
-    fn receive_hits(&mut self, hits: &[u32], doc: &Document) -> Option<Box<dyn Command>> {
+    fn receive_hits(
+        &mut self,
+        hits: &[u32],
+        faces: &FaceHits,
+        doc: &Document,
+    ) -> Option<Box<dyn Command>> {
         let stroke = self.finished.take()?;
+        let faces = stroke.face_paints(faces, doc);
         let matrices: Vec<Mat4> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
         let (mut indices, mut weights) = (Vec::new(), Vec::new());
         for (w, &word) in hits.iter().enumerate() {
@@ -373,8 +489,16 @@ impl Tool for PaintTool {
             }
         }
         if stroke.sample {
-            if let Some(color) = paint::average_color(doc, &indices, &weights) {
-                self.paint.color = color;
+            // Splats and face corners, by their total weights.
+            let total: f32 = weights.iter().sum();
+            let splats = paint::average_color(doc, &indices, &weights).map(|c| (c, total));
+            let colors = [splats, paint::average_face_color(doc, &faces)];
+            let (sum, weight) = colors
+                .iter()
+                .flatten()
+                .fold((Vec3::ZERO, 0.0), |(s, t), (c, w)| (s + *c * *w, t + w));
+            if weight > 0.0 {
+                self.paint.color = sum / weight;
             }
             return None;
         }
@@ -383,8 +507,9 @@ impl Tool for PaintTool {
             Paint { opacity, .. } if opacity < paint::MIN_OPACITY => "Fade",
             _ => "Paint Opacity",
         };
-        PaintSplats::new(name, stroke.paint, indices, weights)
-            .map(|c| Box::new(c) as Box<dyn Command>)
+        let splats = PaintSplats::new(name, stroke.paint, indices, weights);
+        let faces = paint::paint_faces(name, doc, &stroke.paint, &faces);
+        combined(name, splats, faces)
     }
 
     fn deactivate(&mut self) {

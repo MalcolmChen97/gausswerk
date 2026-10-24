@@ -47,10 +47,11 @@ transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quan
 Draco/meshopt), picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
 casting shadows, persisting the HDRI path. Mesh editing (so simple stand-ins, like Outer
-Shell blockers, need no other app): mesh primitives (Primitives → Make Mesh) and hide/lock
-for faces, transforms of selected faces done; face flags (hidden, locked) saved in projects;
-a cheaper drag preview for faces of big meshes (index subsets moved by the draw matrix); painting faces (vertex colors or a
-per-face color attribute on a new `Primitive`; meshes stay shared and immutable). Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
+Shell blockers, need no other app): mesh primitives (Primitives → Make Mesh), hide/lock
+for faces, transforms of selected faces and painting faces done (the user tries them on
+stand-ins); open: face flags (hidden, locked) saved in projects; a cheaper drag preview for
+faces of big meshes (index subsets moved by the draw matrix); a live preview while painting
+faces; the bake leaving hidden faces out; more mesh tools (extrude, merge vertices). Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU
 batch in flight if the frame-paced bake is slow; spacing from the scene's splat size; two-sided
 shading for double-sided thin geometry (now mirrored); scene splats in the sun's (and sky)

@@ -178,7 +178,7 @@ pub struct GausswerkApp {
     drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
     /// The mesh layers with selected faces as a transform being previewed
     /// shows them, and the document revision and transform they're for.
-    face_preview: Option<((u64, Mat4), Vec<(usize, MeshScene)>)>,
+    moved_faces: Option<MovedFaces>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -291,6 +291,10 @@ struct PendingSelection {
 /// indices, and the indices.
 type FacePreview = Vec<(PlacedPrimitive, Id, Arc<[u32]>)>;
 
+/// The document revision and transform a preview of moved faces is for,
+/// and the mesh layers (by index) as it shows them.
+type MovedFaces = ((u64, Mat4), Vec<(usize, MeshScene)>);
+
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut status = String::from(
@@ -388,7 +392,7 @@ impl GausswerkApp {
             preview_meshes: None,
             face_counts: FaceCounts::default(),
             drawn_faces: HashMap::new(),
-            face_preview: None,
+            moved_faces: None,
             face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
@@ -571,7 +575,7 @@ impl GausswerkApp {
         self.preview_meshes = None;
         self.face_counts = FaceCounts::default();
         self.drawn_faces.clear();
-        self.face_preview = None;
+        self.moved_faces = None;
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -1049,11 +1053,10 @@ impl GausswerkApp {
             return;
         };
         let command: Option<Box<dyn Command>> = match pending.tool {
-            Some(tool) => self
-                .registry
-                .tools_mut()
-                .get_mut(tool)
-                .and_then(|t| t.receive_hits(&hits, doc)),
+            Some(tool) => self.registry.tools_mut().get_mut(tool).and_then(|t| {
+                let faces = pending.faces.as_ref().map(FaceStroke::hits);
+                t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
+            }),
             None => {
                 let faces = pending.faces.as_ref().and_then(|f| {
                     FaceChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
@@ -1192,7 +1195,7 @@ impl GausswerkApp {
                     if step.begin && self.pending_selection.is_none() {
                         let (tool, paint) = match step.purpose {
                             StrokeUse::Select => (None, None),
-                            StrokeUse::Tool { preview } => (self.active_tool, preview),
+                            StrokeUse::Tool { preview, .. } => (self.active_tool, preview),
                         };
                         if step.amend.is_some() {
                             self.undo_amendable(step.amend);
@@ -1200,8 +1203,13 @@ impl GausswerkApp {
                         // Attribute filters select splats only, and leave
                         // the faces' selection as it is.
                         let by_attributes = matches!(step.shape, SelectionShape::Attributes(_));
-                        let faces = match (&self.document, step.purpose) {
-                            (Some(doc), StrokeUse::Select)
+                        // Tools that take faces get every face touched.
+                        let whole = match step.purpose {
+                            StrokeUse::Select => Some(step.whole_gaussian),
+                            StrokeUse::Tool { faces, .. } => faces.then_some(true),
+                        };
+                        let faces = match (&self.document, whole) {
+                            (Some(doc), Some(whole))
                                 if !by_attributes && !doc.placed_primitives().is_empty() =>
                             {
                                 let rect = self.viewport_rect;
@@ -1212,7 +1220,7 @@ impl GausswerkApp {
                                     self.camera.view_matrix(),
                                     self.camera.projection_matrix(aspect),
                                     [size.x, size.y],
-                                    step.whole_gaussian,
+                                    whole,
                                 ))
                             }
                             _ => None,
@@ -1235,7 +1243,10 @@ impl GausswerkApp {
                         pending.finished |= step.finish;
                         if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
                             faces.step(doc, &step.shape, step.depth, step.begin);
-                            pending.face_preview = Some(face_preview(doc, faces, pending.mode));
+                            // (A tool's hits aren't a selection to show.)
+                            if pending.tool.is_none() {
+                                pending.face_preview = Some(face_preview(doc, faces, pending.mode));
+                            }
                         }
                         request = Some(SelectionRequest {
                             shape: step.shape,
@@ -1336,16 +1347,16 @@ impl GausswerkApp {
         let moved_faces = match preview {
             Some(delta) if self.face_counts.selected > 0 => {
                 let key = (doc.revision, delta);
-                if self.face_preview.as_ref().is_none_or(|(k, _)| *k != key) {
+                if self.moved_faces.as_ref().is_none_or(|(k, _)| *k != key) {
                     let scenes = faces::preview_transformed_faces(doc, delta);
-                    self.face_preview = Some((key, scenes));
+                    self.moved_faces = Some((key, scenes));
                 }
-                self.face_preview
+                self.moved_faces
                     .as_ref()
                     .map_or_else(Vec::new, |(_, scenes)| scenes.clone())
             }
             _ => {
-                self.face_preview = None;
+                self.moved_faces = None;
                 Vec::new()
             }
         };

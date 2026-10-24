@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::capture::depth::ViewMaps;
+use gw_core::faces::FaceHits;
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
@@ -92,8 +93,14 @@ pub trait Tool {
 
     /// The hits of a finished stroke this tool made with
     /// [`StrokeUse::Tool`]: bit `i % 32` of word `i / 32` is set if splat
-    /// `i` was hit. Returns the edit to make, if any.
-    fn receive_hits(&mut self, _hits: &[u32], _doc: &Document) -> Option<Box<dyn Command>> {
+    /// `i` was hit; `faces`: the mesh faces it touched, if the stroke asked
+    /// for them. Returns the edit to make, if any.
+    fn receive_hits(
+        &mut self,
+        _hits: &[u32],
+        _faces: &FaceHits,
+        _doc: &Document,
+    ) -> Option<Box<dyn Command>> {
         None
     }
 
@@ -290,7 +297,12 @@ pub enum StrokeUse {
     Select,
     /// Handed to the tool that made the stroke ([`Tool::receive_hits`]).
     /// Meanwhile the hit splats are drawn painted with `preview`, if given.
-    Tool { preview: Option<PaintPreview> },
+    /// With `faces`, the mesh faces the stroke touches anywhere are handed
+    /// over too (hidden and locked ones aren't).
+    Tool {
+        preview: Option<PaintPreview>,
+        faces: bool,
+    },
 }
 
 /// Options shared by transform tools and panels.

@@ -15,6 +15,23 @@ pub trait Command: Send {
     fn revert(&mut self, doc: &mut Document);
 }
 
+/// A boxed command is a command too, so code that builds one of several
+/// kinds (a `Box<dyn Command>`) can pass it on where any command goes.
+/// `?Sized` lets `C` be `dyn Command` itself.
+impl<C: Command + ?Sized> Command for Box<C> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        (**self).apply(doc);
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        (**self).revert(doc);
+    }
+}
+
 /// Undo/redo stacks.
 ///
 /// Commands are stored as `Box<dyn Command>`: a *trait object*, a pointer to some

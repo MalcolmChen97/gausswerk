@@ -5,12 +5,17 @@
 //! after the splat's layer color adjustment. An edit changes the
 //! view-independent color (SH DC) and can fade the view-dependent rest,
 //! which is often where stray sky reflections live. It can also fade splats
-//! out (a soft eraser) or make them more opaque.
+//! out (a soft eraser) or make them more opaque. Mesh faces are painted
+//! through their vertex colors ([`paint_faces`]).
 
 use glam::{Mat3, Vec3};
 
 use crate::primitive::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
 use crate::{Command, Document, SplatState};
+
+mod faces;
+
+pub use faces::{FacePaint, average_face_color, paint_faces};
 
 /// Rec. 709 luma weights.
 const LUMA: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);

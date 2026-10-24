@@ -221,3 +221,17 @@
   Meanwhile `splat.wgsl` draws the hit splats painted (`FrameParams::paint_preview`, at full
   weight), and the selection highlight is off (`Tool::shows_selection`). Tools opt into the
   shared depth limit with `Tool::uses_depth_limit`.
+  Mesh faces get painted too (`gw_core::paint::paint_faces`, `paint/faces.rs`): strokes ask for
+  face hits (`StrokeUse::Tool { faces: true }`: the app makes a `FaceStroke` with whole-face
+  hits for them, hidden/locked faces never hit) and `Tool::receive_hits` gets them as
+  `FaceHits`. A touched face's weight is the falloff at its projected triangle's distance from
+  the stroke (`faces::triangle_distance`, 0 where the stroke crosses it), so faces bigger than
+  the brush (stand-ins) paint whole; each corner takes the most of its touched faces. Paint is
+  vertex colors on a new primitive (same triangles, `carry_flags` of all flags): the first
+  paint bakes the material's base color into the vertex colors and gives the primitive a white
+  copy of the material (textures still multiply). Colors are display colors through the
+  layer's `ColorAdjust` and the node's tint (inverted when writing), as for splats. Masked
+  strokes and Paint Selection give `FacePaint::only` (the selected faces): their vertices
+  shared with other faces are split off first (`split_off`), so paint stops at the selection's
+  edge. Ctrl + click averages splats and face corners by weight. Color only (no opacity), and
+  no live preview: faces change when the stroke ends. Test: `paint_brush_paints_mesh_faces`.

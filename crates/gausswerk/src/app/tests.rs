@@ -3159,6 +3159,64 @@ fn mesh_faces_hide_and_lock() {
 }
 
 #[test]
+fn paint_brush_paints_mesh_faces() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let on_quad = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, z));
+    // Away from the brush cursor drawn there.
+    let beside = on_quad + egui::vec2(0.0, 60.0);
+    // Toward the paint color (0.25, 0.4, 0.2) from red.
+    let is_paint = |p: [u8; 4]| p[0] < 150 && p[1] > 50 && p[1] > p[2];
+
+    // A dab in the middle paints both triangles, which are bigger than the
+    // brush, toward the (green) paint color.
+    key(&mut harness, Key::P, Modifiers::NONE);
+    harness.step();
+    drag(&mut harness, on_quad, on_quad);
+    settle(&mut harness);
+    harness.step();
+    shot(&mut harness, "painted_faces");
+    let p = pixel_at(&mut harness, beside);
+    assert!(is_paint(p), "{p:?}");
+    let d = doc(&harness);
+    let primitive = &d.layers[1].mesh_scene().unwrap().nodes[0]
+        .mesh
+        .as_ref()
+        .unwrap()
+        .primitives[0];
+    assert!(primitive.colors.is_some());
+    assert_eq!(primitive.material.base_color, [1.0; 4]);
+
+    // One undo step; Paint Selection paints selected faces whole.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert!(is_red(pixel_at(&mut harness, beside)));
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    // The options bar is wider than the test window: scroll to the button.
+    harness.get_by_label("Paint Selection").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Paint Selection").click();
+    for _ in 0..3 {
+        harness.step();
+    }
+    let p = pixel_at(&mut harness, beside);
+    assert!(is_paint(p), "{p:?}");
+    assert_eq!(harness.state().face_counts.selected, 2);
+}
+
+#[test]
 fn gizmo_moves_selected_faces() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

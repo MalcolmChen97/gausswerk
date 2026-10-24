@@ -1275,7 +1275,7 @@ fn triangle_meets_box(t: [Vec2; 3], min: Vec2, max: Vec2) -> bool {
 
 /// The distance between triangle `t` and the segment `a`–`b` (0 where they
 /// overlap).
-fn triangle_distance(t: [Vec2; 3], a: Vec2, b: Vec2) -> f32 {
+pub fn triangle_distance(t: [Vec2; 3], a: Vec2, b: Vec2) -> f32 {
     if inside_triangle(t, a) {
         return 0.0;
     }
