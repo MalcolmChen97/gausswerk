@@ -27,6 +27,8 @@ struct Key {
     /// Compares meshes by identity, so quickly.
     scene: MeshScene,
     transform: Mat4,
+    /// The other shown mesh layers' scenes and transforms, if they block.
+    blockers: Vec<(MeshScene, Mat4)>,
 }
 
 struct Measured {
@@ -48,6 +50,8 @@ pub struct ShellPanel {
     settings: VisibilitySettings,
     /// Faces seen from less than this share of the directions are hidden.
     threshold: f32,
+    /// Other shown mesh layers block the views.
+    blockers: bool,
     preview: bool,
     /// How "Select hidden faces" combines with the selection.
     mode: SelectionMode,
@@ -64,6 +68,7 @@ impl Default for ShellPanel {
         Self {
             settings: VisibilitySettings::default(),
             threshold: 0.05,
+            blockers: true,
             preview: true,
             mode: SelectionMode::Set,
             measured: Arc::default(),
@@ -113,6 +118,16 @@ impl Panel for ShellPanel {
             layer: index,
             scene: scene.clone(),
             transform: layer.transform.matrix(),
+            blockers: if self.blockers {
+                doc.layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| *i != index && !l.removed && l.visible)
+                    .filter_map(|(_, l)| Some((l.mesh_scene()?.clone(), l.transform.matrix())))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         };
 
         let running = self.job.ui(ui);
@@ -158,6 +173,23 @@ impl Panel for ShellPanel {
                 );
                 ui.end_row();
             });
+        let others = key.blockers.len();
+        ui.checkbox(&mut self.blockers, "Other mesh layers block")
+            .on_hover_text(
+                "The other shown mesh layers block the views like the measured one, without \
+                 being measured: put stand-ins over windows or other openings that let the \
+                 sky in. Showing, hiding or changing them takes a new measurement.",
+            );
+        if self.blockers && others > 0 {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{others} blocking layer{}",
+                    if others == 1 { "" } else { "s" }
+                ))
+                .small()
+                .weak(),
+            );
+        }
 
         let slot = self.measured.clone();
         let measured = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -288,12 +320,13 @@ impl ShellPanel {
         // Cloning a scene copies only its node list; the meshes are shared.
         let scene = key.scene.clone();
         let to_world = key.transform;
+        let blockers = key.blockers.clone();
         let up = ctx.camera.up_frame * Vec3::Y;
         let settings = self.settings;
         let slot = self.measured.clone();
         let handle = ctx.run_job("Measure visibility", move |progress| {
-            let visibility =
-                face_visibility(&scene, to_world, up, &settings, progress.span(0.0, 1.0))?;
+            let span = progress.span(0.0, 1.0);
+            let visibility = face_visibility(&scene, to_world, &blockers, up, &settings, span)?;
             let mut sorted: Vec<f32> = visibility.all().collect();
             sorted.sort_unstable_by(f32::total_cmp);
             let message = format!(

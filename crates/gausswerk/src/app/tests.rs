@@ -3016,6 +3016,11 @@ fn outer_shell_selects_the_inside() {
     let center = screen_pos(&harness, target);
     shot(&mut harness, "outer_shell_preview");
     assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
+    // The panel is small in the test window: scroll to the checkbox (animated).
+    harness.get_by_label("Preview").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
     harness.get_by_label("Preview").click();
     harness.step();
     assert!(
@@ -3025,7 +3030,6 @@ fn outer_shell_selects_the_inside() {
     harness.get_by_label("Preview").click();
     harness.step();
 
-    // The panel is small in the test window: scroll to the button (animated).
     harness.get_by_label("Select hidden faces").scroll_to_me();
     for _ in 0..30 {
         harness.step();

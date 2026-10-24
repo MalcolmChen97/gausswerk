@@ -22,7 +22,8 @@
 //!   front of each.
 //!
 //! Triangles too small to cover a pixel center are drawn as a point at their
-//! centroid, so fine detail isn't taken for hidden.
+//! centroid, so fine detail isn't taken for hidden. Other meshes can take
+//! part as blockers: drawn in every view, but not measured.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,18 +95,58 @@ const GROUND_TEXELS: usize = 512;
 
 /// Measures how much of the outside each triangle of `scene` sees.
 /// `to_world` is the layer's transform, `up` the world's up direction.
+/// `blockers` (scenes and their transforms) block views like `scene` does,
+/// such as stand-ins closing a window, but aren't measured; the views and
+/// the ground are fitted to `scene` alone.
 pub fn face_visibility(
     scene: &MeshScene,
     to_world: Mat4,
+    blockers: &[(MeshScene, Mat4)],
     up: Vec3,
     settings: &VisibilitySettings,
     progress: Span<'_>,
 ) -> Result<FaceVisibility, Cancelled> {
     // Every shown triangle in world space, and where each primitive's start.
+    let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+    let starts = append_shown(scene, to_world, &mut positions, &mut triangles);
+    let measured = positions.len();
+    for (blocker, to_world) in blockers {
+        append_shown(blocker, *to_world, &mut positions, &mut triangles);
+    }
+    let mesh = Triangles::new(positions, triangles, measured);
+    let shares = measure(&mesh, up.normalize(), settings, progress)?;
+    let nodes = scene
+        .nodes
+        .iter()
+        .zip(&starts)
+        .map(|(node, prims)| {
+            let Some(mesh) = &node.mesh else {
+                return Vec::new();
+            };
+            mesh.primitives
+                .iter()
+                .zip(prims)
+                .map(|(p, start)| match start {
+                    Some(s) => shares[*s..*s + p.triangle_count()].to_vec(),
+                    None => vec![1.0; p.triangle_count()],
+                })
+                .collect()
+        })
+        .collect();
+    Ok(FaceVisibility { nodes })
+}
+
+/// Appends the shown triangles of `scene` in world space, and returns where
+/// each primitive's start in `triangles` (per node, per primitive; `None`
+/// for hidden ones).
+fn append_shown(
+    scene: &MeshScene,
+    to_world: Mat4,
+    positions: &mut Vec<Vec3>,
+    triangles: &mut Vec<[u32; 3]>,
+) -> Vec<Vec<Option<usize>>> {
     let resolved = scene.resolve();
-    let mut positions: Vec<Vec3> = Vec::new();
-    let mut triangles: Vec<[u32; 3]> = Vec::new();
-    let mut starts: Vec<Vec<Option<usize>>> = Vec::with_capacity(scene.nodes.len());
+    let mut starts = Vec::with_capacity(scene.nodes.len());
     for (node, r) in scene.nodes.iter().zip(&resolved) {
         let mut prims = Vec::new();
         if let Some(mesh) = &node.mesh {
@@ -129,27 +170,7 @@ pub fn face_visibility(
         }
         starts.push(prims);
     }
-    let mesh = Triangles::new(positions, triangles);
-    let shares = measure(&mesh, up.normalize(), settings, progress)?;
-    let nodes = scene
-        .nodes
-        .iter()
-        .zip(&starts)
-        .map(|(node, prims)| {
-            let Some(mesh) = &node.mesh else {
-                return Vec::new();
-            };
-            mesh.primitives
-                .iter()
-                .zip(prims)
-                .map(|(p, start)| match start {
-                    Some(s) => shares[*s..*s + p.triangle_count()].to_vec(),
-                    None => vec![1.0; p.triangle_count()],
-                })
-                .collect()
-        })
-        .collect();
-    Ok(FaceVisibility { nodes })
+    starts
 }
 
 impl FaceVisibility {
@@ -239,16 +260,18 @@ fn outside(sky: f32) -> f32 {
     ((sky - CLOSED_SKY) / (OPEN_SKY - CLOSED_SKY)).clamp(0.0, 1.0)
 }
 
-/// The triangles to measure, in world space.
+/// The triangles to measure, then the blockers', in world space.
 struct Triangles {
     positions: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
     /// Not normalized: only their sign along a direction matters.
     normals: Vec<Vec3>,
+    /// The first this many positions are the measured triangles'.
+    measured: usize,
 }
 
 impl Triangles {
-    fn new(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Self {
+    fn new(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>, measured: usize) -> Self {
         let normals = triangles
             .iter()
             .map(|t| {
@@ -260,7 +283,13 @@ impl Triangles {
             positions,
             triangles,
             normals,
+            measured,
         }
+    }
+
+    /// The measured triangles' corners.
+    fn measured_positions(&self) -> &[Vec3] {
+        &self.positions[..self.measured]
     }
 
     /// The side of triangle `id` a viewer in direction `dir` sees: 0 for
@@ -286,13 +315,15 @@ fn measure(
     progress: Span<'_>,
 ) -> Result<Vec<f32>, Cancelled> {
     let n = mesh.triangles.len();
-    if n == 0 {
-        return Ok(Vec::new());
+    if mesh.measured == 0 {
+        return Ok(vec![0.0; n]);
     }
     let directions = view_directions(up, settings.directions.clamp(2, 4096));
     let (sky, below): (Vec<Vec3>, Vec<Vec3>) = directions.iter().partition(|d| d.dot(up) > 0.0);
+    // Orthographic views have no near or far plane, so blockers beyond the
+    // frame still block the rays through it.
     let (min, max) = mesh
-        .positions
+        .measured_positions()
         .iter()
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
             (lo.min(p), hi.max(p))
@@ -514,7 +545,7 @@ struct Ground {
 impl Ground {
     fn new(mesh: &Triangles, frame: &Frame, up: Vec3) -> Self {
         let height = mesh
-            .positions
+            .measured_positions()
             .iter()
             .map(|p| p.dot(up))
             .fold(f32::INFINITY, f32::min);
@@ -734,6 +765,10 @@ mod tests {
     }
 
     fn measure(scene: &MeshScene) -> FaceVisibility {
+        measure_blocked(scene, &[])
+    }
+
+    fn measure_blocked(scene: &MeshScene, blockers: &[(MeshScene, Mat4)]) -> FaceVisibility {
         let settings = VisibilitySettings {
             directions: 256,
             resolution: 256,
@@ -742,6 +777,7 @@ mod tests {
         face_visibility(
             scene,
             Mat4::IDENTITY,
+            blockers,
             Vec3::Y,
             &settings,
             progress.span(0.0, 1.0),
@@ -801,6 +837,41 @@ mod tests {
             "{:?}",
             vis.nodes[1]
         );
+    }
+
+    #[test]
+    fn blockers_close_openings_without_being_measured() {
+        // Walls without a roof, with a box inside that sees the sky.
+        let (mut positions, mut indices) = (Vec::new(), Vec::new());
+        let (x, y, z) = (Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z * 2.0);
+        let min = Vec3::new(-1.0, 0.0, -1.0);
+        quad(&mut positions, &mut indices, min, x, y);
+        quad(&mut positions, &mut indices, min + z, x, y);
+        quad(&mut positions, &mut indices, min, y, z);
+        quad(&mut positions, &mut indices, min + x, y, z);
+        let walls = Primitive::new(positions, None, indices, Arc::new(Material::default()));
+        let inside = boxed(Vec3::new(-0.3, 0.7, -0.3), Vec3::new(0.3, 1.3, 0.3), false);
+        let scene = MeshScene::single(Mesh::new("ruin", vec![walls, inside]));
+        let open = measure(&scene);
+        assert!(
+            open.nodes[0][1].iter().any(|&s| s > 0.1),
+            "{:?}",
+            open.nodes
+        );
+
+        // A lid on another layer, turned and moved into place by its transform.
+        let (mut positions, mut indices) = (Vec::new(), Vec::new());
+        quad(&mut positions, &mut indices, Vec3::ZERO, x, z);
+        let lid = Primitive::new(positions, None, indices, Arc::new(Material::default()));
+        let lid = MeshScene::single(Mesh::new("lid", vec![lid]));
+        let place = Mat4::from_translation(Vec3::new(-1.0, 2.0, -1.0));
+        let closed = measure_blocked(&scene, &[(lid, place)]);
+        assert_eq!(closed.nodes.len(), 1, "blockers get no shares");
+        let [walls, inside] = &closed.nodes[0][..] else {
+            panic!()
+        };
+        assert!(inside.iter().all(|&s| s == 0.0), "{inside:?}");
+        assert!(walls.iter().all(|&s| s > 0.2), "{walls:?}");
     }
 
     #[test]

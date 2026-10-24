@@ -46,7 +46,13 @@ neighbours, multithreaded apply. Meshes: more glTF extensions (`KHR_materials_*`
 transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quantization`,
 Draco/meshopt), picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
-casting shadows, persisting the HDRI path. Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
+casting shadows, persisting the HDRI path. Mesh editing (so simple stand-ins, like Outer
+Shell blockers, need no other app): mesh primitives (plane/box/…, a new mesh layer whose
+transform holds the placement, as the splat Primitives do; `gw_core::primitive::Shape` could
+make triangles as well as surfels), then hide/lock for faces (per-`PlacedPrimitive` bitsets
+beside `Document::faces`, the same keys, so stale entries and undo behave alike), transforms
+of selected faces (new primitives via a `SetLayer`), painting faces (vertex colors or a
+per-face color attribute on a new `Primitive`; meshes stay shared and immutable). Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU
 batch in flight if the frame-paced bake is slow; spacing from the scene's splat size; two-sided
 shading for double-sided thin geometry (now mirrored); scene splats in the sun's (and sky)

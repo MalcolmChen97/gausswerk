@@ -51,7 +51,12 @@
 - Outer Shell (Process panel, `gw_tools::ShellPanel`; `gw_core::visibility`): splits off the faces
   of the active mesh layer that can't be seen from outside (a scan's interior, seen at most
   through windows or its open underside). Measure (a `run_job`; the result goes to the panel
-  through an `Arc<Mutex<..>>`, keyed by document id, revision and layer): `view_directions`
+  through an `Arc<Mutex<..>>`, keyed by document id, layer, and the scenes and transforms of it
+  and its blockers). Blockers ("Other mesh layers block", on: the other shown mesh layers, such
+  as stand-ins over windows) are appended after the measured triangles (`Triangles::measured`)
+  and drawn in every view, but get no shares; the frame and ground fit the measured layer alone
+  (orthographic views have no near/far planes, so blockers outside still block;
+  `blockers_close_openings_without_being_measured`). `view_directions`
   spreads `directions` (256) evenly over the sphere (heights even along up, golden-angle
   turns). Each is an orthographic CPU raster of the world-space bounding sphere (edge
   functions, no culling; triangles covering no pixel center are drawn as their centroid, so
