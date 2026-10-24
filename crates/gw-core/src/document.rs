@@ -30,6 +30,49 @@ impl SelectionStats {
     }
 }
 
+/// Sums of points for [`SelectionStats`], made in one pass.
+#[derive(Default)]
+struct StatsSum {
+    min: Vec3,
+    max: Vec3,
+    count: usize,
+    // Sums for the mean and second moments, in f64 (millions of terms),
+    // relative to the first point to avoid cancellation far from the origin.
+    origin: Option<Vec3>,
+    sum: DVec3,
+    sum_sq: DMat3,
+}
+
+impl StatsSum {
+    fn add(&mut self, p: Vec3) {
+        let origin = *self.origin.get_or_insert(p);
+        if self.count == 0 {
+            (self.min, self.max) = (p, p);
+        }
+        self.min = self.min.min(p);
+        self.max = self.max.max(p);
+        let d = (p - origin).as_dvec3();
+        self.count += 1;
+        self.sum += d;
+        self.sum_sq += DMat3::from_cols(d * d.x, d * d.y, d * d.z);
+    }
+
+    fn finish(self) -> Option<SelectionStats> {
+        let origin = self.origin?;
+        let n = self.count as f64;
+        let mean = self.sum / n;
+        let covariance =
+            self.sum_sq * (1.0 / n) - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
+        Some(SelectionStats {
+            count: self.count,
+            min: self.min,
+            max: self.max,
+            mean: origin + mean.as_vec3(),
+            covariance: covariance.as_mat3(),
+        })
+    }
+}
+
 /// Splat counts by state (see [`Document::state_counts`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StateCounts {
@@ -238,41 +281,43 @@ impl Document {
     /// Bounds, mean and covariance of the selected splats' centers in world
     /// space, in one pass; `None` if nothing is selected.
     pub fn selection_stats(&self) -> Option<SelectionStats> {
+        let mut stats = StatsSum::default();
+        self.add_selected_splats(&mut stats);
+        stats.finish()
+    }
+
+    /// Like [`Document::selection_stats`], of what transforms move: the
+    /// selected splats' centers and the selected faces' corners (`count`
+    /// counts both). Also returns how many of them are splats.
+    pub fn target_stats(&self) -> Option<(SelectionStats, usize)> {
+        let mut stats = StatsSum::default();
+        self.add_selected_splats(&mut stats);
+        let splats = stats.count;
+        for (placed, bits) in self.selected_faces() {
+            let p = placed.primitive;
+            let mut used = vec![false; p.positions.len()];
+            for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
+                if bits.contains(t) {
+                    tri.iter().for_each(|&i| used[i as usize] = true);
+                }
+            }
+            for (v, _) in p.positions.iter().zip(&used).filter(|(_, u)| **u) {
+                stats.add(placed.matrix.transform_point3((*v).into()));
+            }
+        }
+        Some((stats.finish()?, splats))
+    }
+
+    fn add_selected_splats(&self, stats: &mut StatsSum) {
         let matrices: Vec<Mat4> = (0..self.layers.len())
             .map(|l| self.layer_matrix(l))
             .collect();
-        let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        let mut count = 0usize;
-        // Sums for the mean and second moments, in f64 (millions of terms),
-        // relative to the first point to avoid cancellation far from the origin.
-        let mut origin = None;
-        let mut sum = DVec3::ZERO;
-        let mut sum_sq = DMat3::ZERO;
         for i in 0..self.state.len() {
-            if !self.is_selected(i) {
-                continue;
+            if self.is_selected(i) {
+                let m = &matrices[self.layer_of[i] as usize];
+                stats.add(m.transform_point3(self.splats.positions[i].into()));
             }
-            let m = &matrices[self.layer_of[i] as usize];
-            let p = m.transform_point3(self.splats.positions[i].into());
-            min = min.min(p);
-            max = max.max(p);
-            let d = (p - *origin.get_or_insert(p)).as_dvec3();
-            count += 1;
-            sum += d;
-            sum_sq += DMat3::from_cols(d * d.x, d * d.y, d * d.z);
         }
-        let origin = origin?;
-        let n = count as f64;
-        let mean = sum / n;
-        let covariance =
-            sum_sq * (1.0 / n) - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
-        Some(SelectionStats {
-            count,
-            min,
-            max,
-            mean: origin + mean.as_vec3(),
-            covariance: covariance.as_mat3(),
-        })
     }
 
     /// A layer to make active instead of `layer` (e.g. when it is removed):

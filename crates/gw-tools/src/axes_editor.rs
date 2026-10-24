@@ -32,12 +32,12 @@ impl Tool for AxesEditor {
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         let target = ctx.target;
         let rect = ctx.response.rect;
-        if target.selected == 0 {
+        if !target.is_selection() {
             self.drag = None;
             ctx.painter.text(
                 rect.center_top() + egui::vec2(0.0, 24.0),
                 egui::Align2::CENTER_TOP,
-                "Select splats to edit their axes (a layer's axes are its rotation)",
+                "Select splats or faces to edit their axes (a layer's axes are its rotation)",
                 egui::FontId::proportional(14.0),
                 Color32::from_gray(220),
             );

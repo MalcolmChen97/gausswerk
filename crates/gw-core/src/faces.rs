@@ -551,12 +551,11 @@ pub fn carry_flags(
                 None => bits.words.clone(),
                 Some(kept) => {
                     let mut words = vec![0u32; kept.iter().filter(|&&k| k).count().div_ceil(32)];
-                    let mut t = 0;
-                    for (old_t, _) in kept.iter().enumerate().filter(|(_, k)| **k) {
+                    let kept_triangles = (0..kept.len()).filter(|&old_t| kept[old_t]);
+                    for (t, old_t) in kept_triangles.enumerate() {
                         if bits.contains(old_t) {
                             words[t / 32] |= 1 << (t % 32);
                         }
-                        t += 1;
                     }
                     words
                 }
@@ -693,6 +692,206 @@ pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
         name: "Split Off Selected Faces".into(),
         commands,
     })
+}
+
+/// Mesh layer `layer`'s scene with its selected faces moved by
+/// `world_delta`, and the primitives that replace others for it (keeping
+/// all their triangles); `None` if it has no selected faces.
+fn move_layer_faces(
+    doc: &Document,
+    layer: usize,
+    world_delta: Mat4,
+) -> Option<(MeshScene, Vec<Replaced>)> {
+    let scene = doc.layers.get(layer)?.mesh_scene()?;
+    let selected: HashMap<(usize, Id), (&FaceBits, Mat4)> = doc
+        .selected_faces()
+        .into_iter()
+        .filter(|(p, _)| p.key.layer == layer)
+        .map(|(p, bits)| ((p.key.node, p.key.primitive), (bits.as_ref(), p.matrix)))
+        .collect();
+    if selected.is_empty() {
+        return None;
+    }
+    let mut out = scene.clone();
+    let mut replaced = Vec::new();
+    for (n, node) in scene.nodes.iter().enumerate() {
+        let Some(mesh) = &node.mesh else {
+            continue;
+        };
+        if !mesh
+            .primitives
+            .iter()
+            .any(|p| selected.contains_key(&(n, p.id)))
+        {
+            continue;
+        }
+        let primitives = mesh
+            .primitives
+            .iter()
+            .map(|p| match selected.get(&(n, p.id)) {
+                Some((bits, matrix)) => {
+                    // Vertices are in the primitive's space: world = M · local.
+                    let local = matrix.inverse() * world_delta * *matrix;
+                    let moved = move_faces(p, bits, local);
+                    replaced.push(Replaced {
+                        node: n,
+                        old: p.id,
+                        new: moved.id,
+                        kept: None,
+                    });
+                    moved
+                }
+                None => p.clone(),
+            })
+            .collect();
+        out.nodes[n].mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
+    }
+    Some((out, replaced))
+}
+
+/// A copy of `p` (with a new id) with the triangles `bits` marks moved by
+/// `m`. Every vertex where a moved one is moves too, so surfaces split
+/// there (a box's sharp edges, texture seams) stay closed and the faces
+/// beside the moved ones stretch. Moved vertices' normals and tangents turn
+/// along; stretched faces' vertices get normals from their faces.
+fn move_faces(p: &Primitive, bits: &FaceBits, m: Mat4) -> Primitive {
+    let triangles = p.indices.as_chunks::<3>().0;
+    // Positions by their bits (with -0 as 0, so they compare like floats).
+    let key = |v: [f32; 3]| v.map(|c| (c + 0.0).to_bits());
+    let mut at = std::collections::HashSet::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        if bits.contains(t) {
+            at.extend(tri.iter().map(|&i| key(p.positions[i as usize])));
+        }
+    }
+    let moved: Vec<bool> = p.positions.iter().map(|&v| at.contains(&key(v))).collect();
+
+    let mut q = p.clone();
+    q.id = Id::new();
+    let linear = glam::Mat3::from_mat4(m);
+    let normal_matrix = linear.inverse().transpose();
+    let mirrors = linear.determinant() < 0.0;
+    for (v, _) in q.positions.iter_mut().zip(&moved).filter(|(_, m)| **m) {
+        *v = m.transform_point3((*v).into()).into();
+    }
+    // Faces moved whole by a mirroring transform would turn inside out.
+    let mut stretched = vec![false; p.positions.len()];
+    for tri in q.indices.as_chunks_mut::<3>().0 {
+        let count = tri.iter().filter(|&&i| moved[i as usize]).count();
+        if count == 3 && mirrors {
+            tri.swap(1, 2);
+        } else if count > 0 && count < 3 {
+            tri.iter().for_each(|&i| stretched[i as usize] = true);
+        }
+    }
+    let mut sums = vec![Vec3::ZERO; p.positions.len()];
+    for tri in q.indices.as_chunks::<3>().0 {
+        if tri.iter().any(|&i| stretched[i as usize]) {
+            let [a, b, c] = tri.map(|i| Vec3::from(q.positions[i as usize]));
+            // Area-weighted: the cross product's length is twice the area.
+            let normal = (b - a).cross(c - a);
+            tri.iter().for_each(|&i| sums[i as usize] += normal);
+        }
+    }
+    for i in 0..q.positions.len() {
+        let n = &mut q.normals[i];
+        if stretched[i] {
+            *n = sums[i].try_normalize().map_or(*n, Vec3::into);
+        } else if moved[i] {
+            *n = (normal_matrix * Vec3::from(*n))
+                .normalize_or(Vec3::Y)
+                .into();
+        }
+    }
+    if let Some(tangents) = &mut q.tangents {
+        for (t, _) in tangents.iter_mut().zip(&moved).filter(|(_, m)| **m) {
+            let xyz = (linear * Vec3::new(t[0], t[1], t[2])).normalize_or(Vec3::X);
+            let w = if mirrors { -t[3] } else { t[3] };
+            *t = [xyz.x, xyz.y, xyz.z, w];
+        }
+    }
+    (q.min, q.max) = q
+        .positions
+        .iter()
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v.into()), hi.max(v.into()))
+        });
+    q
+}
+
+/// Moves the selected faces by `world_delta` (a world-space transform):
+/// per mesh layer with selected faces, a [`SetLayer`] with new primitives,
+/// which keep the old ones' flags (so the faces stay selected). Empty if
+/// no face is selected.
+pub fn transform_selected_faces(
+    doc: &Document,
+    world_delta: Mat4,
+    name: &str,
+) -> Vec<Box<dyn Command>> {
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    for (index, layer) in doc.layers.iter().enumerate() {
+        let Some((scene, replaced)) = move_layer_faces(doc, index, world_delta) else {
+            continue;
+        };
+        let mut new = layer.clone();
+        new.content = LayerContent::Mesh(scene);
+        commands.push(Box::new(SetLayer {
+            name: name.into(),
+            index,
+            old: layer.clone(),
+            new,
+        }));
+        let flags = [FaceFlag::Selected, FaceFlag::Hidden, FaceFlag::Locked];
+        commands.extend(carry_flags(name, doc, index, &replaced, &flags));
+    }
+    commands
+}
+
+/// The mesh layers with selected faces as they'd look with those moved by
+/// `world_delta` (hidden faces left out), for previewing a transform.
+pub fn preview_transformed_faces(doc: &Document, world_delta: Mat4) -> Vec<(usize, MeshScene)> {
+    let mut out = Vec::new();
+    for index in 0..doc.layers.len() {
+        let Some((mut scene, replaced)) = move_layer_faces(doc, index, world_delta) else {
+            continue;
+        };
+        for (n, node) in scene.nodes.iter_mut().enumerate() {
+            let Some(mesh) = &node.mesh else {
+                continue;
+            };
+            // Hidden faces, by the triangles of the primitive replaced.
+            let hidden = |p: &Primitive| {
+                let old = replaced
+                    .iter()
+                    .find(|r| r.node == n && r.new == p.id)
+                    .map_or(p.id, |r| r.old);
+                let key = PlacedPrimitive {
+                    layer: index,
+                    node: n,
+                    primitive: old,
+                };
+                doc.faces.hidden.get(&key)
+            };
+            if !mesh.primitives.iter().any(|p| hidden(p).is_some()) {
+                continue;
+            }
+            let primitives: Vec<Primitive> = mesh
+                .primitives
+                .iter()
+                .filter_map(|p| match hidden(p) {
+                    Some(bits) => {
+                        let shown: Vec<bool> =
+                            (0..p.triangle_count()).map(|t| !bits.contains(t)).collect();
+                        p.subset(&shown)
+                    }
+                    None => Some(p.clone()),
+                })
+                .collect();
+            node.mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
+        }
+        out.push((index, scene));
+    }
+    out
 }
 
 /// The vertex indices of the triangles of `primitive` that `words` marks
@@ -1625,6 +1824,74 @@ mod tests {
         h.undo(&mut doc);
         h.undo(&mut doc);
         assert_eq!(doc.face_counts().hidden, 64);
+    }
+
+    #[test]
+    fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
+        use crate::primitive::{MeshDetail, Shape};
+        use crate::transform::{Trs, transform_command};
+        let cube = Shape::Box { size: Vec3::ONE }
+            .triangles(MeshDetail::default(), Arc::new(Material::default()));
+        let mut doc = doc(vec![cube]);
+        // The layer is turned so its +Y (the box's top) points along world +Z.
+        doc.layers[0].transform = Trs {
+            translation: Vec3::new(3.0, 0.0, 0.0),
+            rotation: glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::ONE,
+        };
+        let key = doc.placed_primitives()[0].key;
+        let h = &mut History::default();
+        // The top face (+Y) is the third: triangles 4 and 5.
+        let top = FaceHits::from([(key, vec![0b11_0000])]);
+        apply(h, &mut doc, |d| {
+            FaceChange::from_hits("t", d, &top, SelectionMode::Set)
+        });
+        let (stats, _) = doc.target_stats().unwrap();
+        assert_eq!(stats.count, 4);
+        assert!(
+            (stats.mean - Vec3::new(3.0, 0.0, 0.5)).length() < 1e-5,
+            "{}",
+            stats.mean
+        );
+
+        let up = Mat4::from_translation(Vec3::Z);
+        let command = transform_command(&doc, up, "Move").expect("faces move");
+        h.execute(&mut doc, command);
+        let p = &doc.layers[0].mesh_scene().unwrap().nodes[0]
+            .mesh
+            .as_ref()
+            .unwrap()
+            .primitives[0];
+        // The top moved up one, the sides' top edges with it.
+        assert_eq!((p.min.y, p.max.y), (-0.5, 1.5));
+        assert_eq!(p.triangle_count(), 12);
+        let side_tops = p
+            .positions
+            .iter()
+            .zip(&p.normals)
+            .filter(|(v, n)| v[1] > 1.0 && n[1].abs() < 1e-5)
+            .count();
+        assert_eq!(side_tops, 8);
+        // Side faces stay flat and square to their plane.
+        for (v, n) in p.positions.iter().zip(&p.normals) {
+            if (v[0].abs() - 0.5).abs() < 1e-5 && n[0].abs() > 0.5 {
+                assert!((Vec3::from(*n).abs() - Vec3::X).length() < 1e-5, "{n:?}");
+            }
+        }
+        // Still selected, so it can be moved again.
+        assert_eq!(doc.selected_face_count(), 2);
+        let mean = doc.target_stats().unwrap().0.mean;
+        assert!((mean - Vec3::new(3.0, 0.0, 1.5)).length() < 1e-5, "{mean}");
+        // The preview is the same move, without changing the document.
+        let preview = preview_transformed_faces(&doc, up);
+        assert_eq!(preview.len(), 1);
+        let bounds = preview[0].1.bounds(doc.layer_matrix(0)).unwrap();
+        assert!((bounds.1.z - 2.5).abs() < 1e-5, "{bounds:?}");
+
+        h.undo(&mut doc);
+        let (_, max) = doc.mesh_bounds(Some(0)).unwrap();
+        assert!((max.z - 0.5).abs() < 1e-5, "{max}");
+        assert_eq!(doc.selected_face_count(), 2);
     }
 
     #[test]

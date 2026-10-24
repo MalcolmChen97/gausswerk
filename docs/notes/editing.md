@@ -53,7 +53,22 @@
   Locked faces are drawn over (with "Tint locked splats") by `fs_locked`: the surface shaded
   again, grayed and tinted like locked splats. Not saved in projects yet (nor is the
   selection). Cut/copy are splats only. Status line and Scene tab show the face count.
-  Tests: `faces::tests`, `outer_shell_selects_the_inside`, `mesh_faces_hide_and_lock`.
+  Transforms move selected faces too (with the selected splats, one undo step):
+  `transform_command` adds `faces::transform_selected_faces`, a `SetLayer` per mesh layer with
+  new primitives (`move_faces`, the delta conjugated into each placed primitive's space) and
+  `carry_flags` of all three flags (kept: all), so the faces stay selected for the next move.
+  Every vertex at the position of a moved one moves too (positions compared by bits), so split
+  vertices (box edges, UV seams) stay welded and neighbouring faces stretch; stretched faces'
+  vertices get area-weighted normals from their faces, rigidly moved ones turn theirs (and
+  tangents) by the normal matrix, and mirroring swaps moved triangles' winding.
+  `TransformTarget` has `faces` beside `selected` (splats; tools that only handle splats keep
+  using it) and `is_selection()`; pivot and axes come from `Document::target_stats` (splat
+  centers and the selected faces' corners). While a gizmo drags, the app shows
+  `faces::preview_transformed_faces` (the moved layers, hidden faces left out) as preview
+  scenes, made again only when the delta or revision changes (`App::face_preview`; every
+  change re-uploads the affected primitives, so dragging faces of a huge scan is slow).
+  Tests: `faces::tests`, `outer_shell_selects_the_inside`, `mesh_faces_hide_and_lock`,
+  `gizmo_moves_selected_faces`.
 - Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
   `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
   by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared

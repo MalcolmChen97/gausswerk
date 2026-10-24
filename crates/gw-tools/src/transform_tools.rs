@@ -230,7 +230,7 @@ impl Tool for TransformTool {
         let target = ctx.target;
         // A layer's transform can't hold the shear that scaling it along
         // other axes than its own would need, so a layer always scales locally.
-        let axes = if self.kind == TransformKind::Scale && target.selected == 0 {
+        let axes = if self.kind == TransformKind::Scale && !target.is_selection() {
             target.orientation
         } else {
             ctx.transform.axes(&target)
@@ -649,13 +649,13 @@ impl Panel for TransformPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let target = ctx.target;
-        if target.selected == 0 {
+        if !target.is_selection() {
             let layer = &ctx.document.layers[ctx.document.active_layer].name;
             ui.label(egui::RichText::new(format!("Layer: {layer}")).strong());
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);
         } else {
-            ui.label(egui::RichText::new(format!("{} selected splats", target.selected)).strong());
+            ui.label(egui::RichText::new(format!("{} selected", target.describe())).strong());
             ui.label(
                 egui::RichText::new("Relative to the selection's center; preview, then Apply.")
                     .small()

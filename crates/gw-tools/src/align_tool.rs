@@ -431,15 +431,15 @@ impl Tool for AlignTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        self.subject = if ctx.target.selected > 0 {
-            format!("selection ({} splats)", ctx.target.selected)
+        self.subject = if ctx.target.is_selection() {
+            format!("selection ({})", ctx.target.describe())
         } else {
             ctx.document
                 .layers
                 .get(ctx.document.active_layer)
                 .map_or_else(String::new, |l| l.name.clone())
         };
-        self.subject_is_layer = ctx.target.selected == 0;
+        self.subject_is_layer = !ctx.target.is_selection();
         self.units_per_meter = ctx.document.units_per_meter;
 
         // Not while typing into a field elsewhere.

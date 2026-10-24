@@ -355,8 +355,27 @@ pub struct TransformTarget {
     /// flat patch; see `gw_core::bounds::principal_frame`). The app carries
     /// a selection's axes along through the transforms it applies to it.
     pub orientation: Quat,
-    /// Number of selected splats; 0 means the whole cloud is transformed.
+    /// Number of selected splats.
     pub selected: usize,
+    /// Number of selected mesh faces. With neither splats nor faces
+    /// selected, the whole active layer is transformed.
+    pub faces: usize,
+}
+
+impl TransformTarget {
+    /// Whether the selection is transformed (rather than the active layer).
+    pub fn is_selection(&self) -> bool {
+        self.selected > 0 || self.faces > 0
+    }
+
+    /// "12 splats", "3 faces" or "12 splats and 3 faces".
+    pub fn describe(&self) -> String {
+        match (self.selected, self.faces) {
+            (s, 0) => format!("{s} splats"),
+            (0, f) => format!("{f} faces"),
+            (s, f) => format!("{s} splats and {f} faces"),
+        }
+    }
 }
 
 /// Where the camera looks, e.g. for placing new things in view.

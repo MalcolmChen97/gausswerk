@@ -3158,6 +3158,63 @@ fn mesh_faces_hide_and_lock() {
     assert_eq!(counts(&harness).locked, 2);
 }
 
+#[test]
+fn gizmo_moves_selected_faces() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let corners = |harness: &Harness<'_, GausswerkApp>| {
+        let scene = doc(harness).layers[1].mesh_scene().unwrap().clone();
+        scene.nodes[0].mesh.as_ref().unwrap().primitives[0]
+            .positions
+            .clone()
+    };
+    let before = corners(&harness);
+
+    // Everything selected: the splats and the quad's faces move together,
+    // the quad's layer stays where it is.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(harness.state().face_counts.selected, 2);
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    shot(&mut harness, "moved_faces");
+    let d = doc(&harness);
+    assert_eq!(d.layers[1].transform, gw_core::Trs::IDENTITY);
+    let after = corners(&harness);
+    let shift = after[0][0] - before[0][0];
+    assert!(shift > 0.05, "moved along +X: {shift}");
+    for (a, b) in after.iter().zip(&before) {
+        assert!((a[0] - b[0] - shift).abs() < 1e-4 && a[1] == b[1] && a[2] == b[2]);
+    }
+    let splat_shift = d.splats.positions[0][0] - grid_cloud().positions[0][0];
+    assert!(
+        (splat_shift - shift).abs() < 1e-4,
+        "{splat_shift} vs {shift}"
+    );
+    // Still selected, and the gizmo follows them.
+    assert_eq!(harness.state().face_counts.selected, 2);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(corners(&harness), before);
+    assert_eq!(harness.state().face_counts.selected, 2);
+}
+
 /// Meshes a real splat scene and saves views of the splats and the mesh:
 /// Meshes a real splat scene and saves matching views of the splats and the
 /// (lit) mesh:

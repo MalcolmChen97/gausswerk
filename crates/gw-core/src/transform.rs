@@ -98,7 +98,8 @@ impl Command for TransformSplats {
 }
 
 /// The command that applies `world_delta` (a world-space transform) to the
-/// selection, or to the active layer if nothing is selected.
+/// selection (splats and mesh faces), or to the active layer if nothing is
+/// selected.
 pub fn transform_command(
     doc: &Document,
     world_delta: Mat4,
@@ -109,6 +110,16 @@ pub fn transform_command(
         return None;
     }
     let indices = doc.selected_indices();
+    let mut faces = crate::faces::transform_selected_faces(doc, world_delta, &name);
+    if !faces.is_empty() {
+        if !indices.is_empty() {
+            faces.push(splats_command(doc, indices, world_delta, name.clone()));
+        }
+        return Some(Box::new(crate::Batch {
+            name,
+            commands: faces,
+        }));
+    }
     if indices.is_empty() {
         let index = doc.active_layer;
         let old = doc.layers[index].clone();
@@ -124,6 +135,16 @@ pub fn transform_command(
             new,
         }));
     }
+    Some(splats_command(doc, indices, world_delta, name))
+}
+
+/// Applies `world_delta` to the splats at `indices`.
+fn splats_command(
+    doc: &Document,
+    indices: Vec<u32>,
+    world_delta: Mat4,
+    name: String,
+) -> Box<dyn Command> {
     // Splat data is in each layer's local space: conjugate the world delta by
     // the layer's transform M, since world = M · local.
     let mut by_layer: Vec<Vec<u32>> = vec![Vec::new(); doc.layers.len()];
@@ -139,7 +160,7 @@ pub fn transform_command(
             (indices, m.inverse() * world_delta * m)
         })
         .collect();
-    Some(Box::new(TransformSplats { name, groups }))
+    Box::new(TransformSplats { name, groups })
 }
 
 /// Applies `m` to the splats at `indices`.

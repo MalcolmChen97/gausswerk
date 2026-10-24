@@ -17,7 +17,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::faces::{self, FaceChange, FaceCounts, FaceFlag, FaceStroke, PlacedPrimitive};
-use gw_core::mesh::Id;
+use gw_core::mesh::{Id, MeshScene};
 use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
@@ -176,6 +176,9 @@ pub struct GausswerkApp {
     /// The faces left to draw of placed primitives with hidden faces, as
     /// last synced to the GPU: their draws name the subset instead.
     drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
+    /// The mesh layers with selected faces as a transform being previewed
+    /// shows them, and the document revision and transform they're for.
+    face_preview: Option<((u64, Mat4), Vec<(usize, MeshScene)>)>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -385,6 +388,7 @@ impl GausswerkApp {
             preview_meshes: None,
             face_counts: FaceCounts::default(),
             drawn_faces: HashMap::new(),
+            face_preview: None,
             face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
@@ -567,6 +571,7 @@ impl GausswerkApp {
         self.preview_meshes = None;
         self.face_counts = FaceCounts::default();
         self.drawn_faces.clear();
+        self.face_preview = None;
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -645,7 +650,8 @@ impl GausswerkApp {
     /// Whether the selection's local axes are being edited this frame: the
     /// Edit toggle is on, or D is held. Only with a selection.
     fn update_axes_editing(&mut self, ctx: &egui::Context) {
-        if self.counts.selected == 0 {
+        let has_selection = self.counts.selected > 0 || self.face_counts.selected > 0;
+        if !has_selection {
             self.transform_settings.edit_axes = false;
         }
         let hold_d = !ctx.egui_wants_keyboard_input()
@@ -653,7 +659,7 @@ impl GausswerkApp {
                 i.key_down(egui::Key::D) && i.modifiers.is_none() && !i.pointer.secondary_down()
             });
         self.editing_axes = self.document.is_some()
-            && self.counts.selected > 0
+            && has_selection
             && (self.transform_settings.edit_axes || hold_d);
         if self.editing_axes {
             // Editing them only makes sense if they're used.
@@ -864,8 +870,8 @@ impl GausswerkApp {
         {
             return Some(target);
         }
-        let target = match doc.selection_stats() {
-            Some(stats) => {
+        let target = match doc.target_stats() {
+            Some((stats, splats)) => {
                 // Axes carried along by a transform just applied, or the ones
                 // this selection had before (also after undo or redo), else
                 // worked out from its shape.
@@ -885,7 +891,8 @@ impl GausswerkApp {
                 TransformTarget {
                     pivot: (stats.min + stats.max) * 0.5,
                     orientation,
-                    selected: stats.count,
+                    selected: splats,
+                    faces: doc.selected_face_count(),
                 }
             }
             None => {
@@ -896,6 +903,7 @@ impl GausswerkApp {
                     pivot,
                     orientation: doc.layers[layer].transform.rotation,
                     selected: 0,
+                    faces: 0,
                 }
             }
         };
@@ -1252,7 +1260,7 @@ impl GausswerkApp {
                         // A transformed selection keeps its axes, turned along.
                         let frame = self
                             .frame_target
-                            .filter(|t| t.selected > 0)
+                            .filter(|t| t.is_selection())
                             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
                         self.execute(command);
                         if let (Some(frame), Some(doc)) = (frame, &self.document) {
@@ -1323,11 +1331,30 @@ impl GausswerkApp {
         let Some(doc) = &self.document else {
             return;
         };
+        // Selected faces being transformed show moved (worked out again
+        // only when the move or the document changes).
+        let moved_faces = match preview {
+            Some(delta) if self.face_counts.selected > 0 => {
+                let key = (doc.revision, delta);
+                if self.face_preview.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let scenes = faces::preview_transformed_faces(doc, delta);
+                    self.face_preview = Some((key, scenes));
+                }
+                self.face_preview
+                    .as_ref()
+                    .map_or_else(Vec::new, |(_, scenes)| scenes.clone())
+            }
+            _ => {
+                self.face_preview = None;
+                Vec::new()
+            }
+        };
         // A layer being previewed with a different node tree (like hiding
         // a node in the outliner) shows that tree.
         let preview_scenes: Vec<_> = layer_previews
             .iter()
             .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())))
+            .chain(moved_faces)
             .collect();
         // A preview can show meshes the document doesn't have (like the
         // Outer Shell panel's tinted faces): upload them, again after edits
@@ -1355,6 +1382,8 @@ impl GausswerkApp {
         if let Some(delta) = preview {
             if self.counts.selected > 0 {
                 selection_transform = Some(delta);
+            } else if self.face_counts.selected > 0 {
+                // Only the faces move (shown above).
             } else if let Some(active) = layers.get_mut(doc.active_layer) {
                 // Nothing selected: the whole active layer moves.
                 active.model = delta * active.model;
