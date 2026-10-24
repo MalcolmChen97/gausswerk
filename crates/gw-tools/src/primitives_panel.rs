@@ -1,10 +1,14 @@
 //! The Primitives panel: creates planes, discs, boxes, spheres and cylinders
-//! made of splats, each as a new layer. Useful for patching holes, such as
-//! ground that no photo saw from above.
+//! made of splats or triangles, each as a new layer. Splats patch holes,
+//! such as ground that no photo saw from above; meshes make simple
+//! stand-ins, such as blockers over a scan's windows.
+
+use std::sync::Arc;
 
 use glam::Vec3;
-use gw_core::primitive::{self, ColorSource, SelectionSample, Shape, SplatStyle};
-use gw_core::{AddLayer, Batch, Command, Layer, SelectionChange, Trs};
+use gw_core::mesh::{Material, Mesh, MeshScene};
+use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
+use gw_core::{AddLayer, Batch, Command, Layer, LayerContent, SelectionChange, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 
@@ -14,6 +18,16 @@ const MAX_SPLATS: usize = 4_000_000;
 
 /// How many selected splats to sample for colors and sizes.
 const SAMPLE: usize = 4096;
+
+/// The most triangles a mesh primitive may have.
+const MAX_TRIANGLES: usize = 2_000_000;
+
+/// What a primitive is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    Splats,
+    Mesh,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -54,11 +68,13 @@ enum ColorMode {
 }
 
 pub struct PrimitivesPanel {
+    output: Output,
     kind: Kind,
     /// Full extents along the shape's X, Y and Z. Round shapes use X as their
     /// diameter; the cylinder's height is Y.
     size: Vec3,
     spacing: f32,
+    detail: MeshDetail,
     style: SplatStyle,
     jitter: f32,
     /// Place at (and fit to) the selection when there is one, else at the
@@ -79,9 +95,11 @@ pub struct PrimitivesPanel {
 impl Default for PrimitivesPanel {
     fn default() -> Self {
         Self {
+            output: Output::Splats,
             kind: Kind::Plane,
             size: Vec3::ONE,
             spacing: 0.02,
+            detail: MeshDetail::default(),
             style: SplatStyle::default(),
             jitter: 0.5,
             at_selection: true,
@@ -94,6 +112,14 @@ impl Default for PrimitivesPanel {
             sized: false,
             status: String::new(),
         }
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -119,6 +145,36 @@ impl PrimitivesPanel {
                 height: s.y,
             },
         }
+    }
+
+    /// A plain material of display color `color` (sRGB, 0..1). Planes and
+    /// discs are seen from both sides.
+    fn material(&self, color: Vec3) -> Material {
+        let [r, g, b] = color.to_array().map(srgb_to_linear);
+        Material {
+            name: self.kind.label().into(),
+            base_color: [r, g, b, 1.0],
+            roughness: 0.8,
+            double_sided: matches!(self.kind, Kind::Plane | Kind::Disc),
+            ..Material::default()
+        }
+    }
+
+    /// How finely a mesh primitive is divided.
+    fn detail_fields(&mut self, ui: &mut egui::Ui) {
+        match self.kind {
+            Kind::Plane | Kind::Box => {
+                ui.label("Subdivisions");
+                ui.add(egui::DragValue::new(&mut self.detail.subdivisions).range(1..=256))
+                    .on_hover_text("Quads along each edge of a face, so parts can be selected.");
+            }
+            Kind::Disc | Kind::Sphere | Kind::Cylinder => {
+                ui.label("Segments");
+                ui.add(egui::DragValue::new(&mut self.detail.segments).range(3..=512))
+                    .on_hover_text("Vertices around the shape.");
+            }
+        }
+        ui.end_row();
     }
 
     /// Sets the size fields from the extents of the selection in its own axes.
@@ -169,8 +225,18 @@ impl PrimitivesPanel {
     /// The Create button with the expected splat count (or, when fitted to
     /// the selection, which decides the count, what was made last).
     fn create_row(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, fitted: bool) {
-        let estimate = self.shape().estimate_count(self.spacing);
-        let too_many = !fitted && estimate > MAX_SPLATS;
+        let (estimate, too_many, count) = match self.output {
+            Output::Splats => {
+                let n = self.shape().estimate_count(self.spacing);
+                (n, !fitted && n > MAX_SPLATS, format!("≈ {n} splats"))
+            }
+            // The size doesn't change the count, so it's known when fitted too.
+            Output::Mesh => {
+                let n = self.shape().triangle_count(self.detail);
+                (n, n > MAX_TRIANGLES, format!("{n} triangles"))
+            }
+        };
+        let fitted = fitted && self.output == Output::Splats;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
@@ -184,10 +250,12 @@ impl PrimitivesPanel {
             }
             let note = if fitted {
                 self.status.clone()
+            } else if too_many && self.output == Output::Mesh {
+                format!("{estimate} triangles: too many, use fewer.")
             } else if too_many {
                 format!("≈ {estimate} splats: too many, increase the spacing.")
             } else {
-                format!("≈ {estimate} splats")
+                count
             };
             ui.label(egui::RichText::new(note).small().weak());
         });
@@ -196,6 +264,7 @@ impl PrimitivesPanel {
     fn create(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
         let use_selection = self.at_selection && ctx.target.selected > 0;
+        let match_spacing = self.match_spacing && self.output == Output::Splats;
         let sample = if use_selection || self.color_mode != ColorMode::Solid {
             SelectionSample::new(doc, SAMPLE, self.seed)
         } else {
@@ -211,7 +280,7 @@ impl PrimitivesPanel {
                 if self.fit_size {
                     self.fit(max - min);
                 }
-                if self.match_spacing {
+                if match_spacing {
                     self.spacing = sample.median_size / self.style.size.max(0.1);
                 }
                 let mut local = (min + max) * 0.5;
@@ -230,22 +299,7 @@ impl PrimitivesPanel {
         };
 
         let shape = self.shape();
-        // Too fine a spacing for the size (say, fitted to a huge selection
-        // of tiny splats): coarsen it rather than make millions of splats.
-        let min_spacing = (shape.area() / MAX_SPLATS as f32).sqrt();
-        self.spacing = self.spacing.max(min_spacing);
-
-        let source = match (self.color_mode, &sample) {
-            (ColorMode::Average, Some(s)) => ColorSource::Solid(s.mean_color),
-            (ColorMode::Texture, Some(s)) => ColorSource::Palette(s.colors.clone()),
-            _ => ColorSource::Solid(Vec3::from(self.solid.map(|c| c as f32 / 255.0))),
-        };
-        let surfels = shape.surfels(self.spacing, self.jitter, self.seed);
-        let colors = primitive::colors(&source, surfels.len(), self.variation, self.seed);
-        let cloud = primitive::surfels_to_cloud(&surfels, &colors, &self.style);
-        self.seed = self.seed.wrapping_add(1);
-        self.status = format!("{}: {} splats", self.kind.label(), cloud.len());
-
+        let solid = Vec3::from(self.solid.map(|c| c as f32 / 255.0));
         // The shape's own axes become the layer's, so moving the layer (with
         // nothing selected) and Local orientation follow the primitive.
         let layer = Layer {
@@ -256,12 +310,51 @@ impl PrimitivesPanel {
             },
             ..Layer::new(self.kind.label())
         };
+        let add = match self.output {
+            Output::Splats => {
+                // Too fine a spacing for the size (say, fitted to a huge
+                // selection of tiny splats): coarsen it rather than make
+                // millions of splats.
+                let min_spacing = (shape.area() / MAX_SPLATS as f32).sqrt();
+                self.spacing = self.spacing.max(min_spacing);
+
+                let source = match (self.color_mode, &sample) {
+                    (ColorMode::Average, Some(s)) => ColorSource::Solid(s.mean_color),
+                    (ColorMode::Texture, Some(s)) => ColorSource::Palette(s.colors.clone()),
+                    _ => ColorSource::Solid(solid),
+                };
+                let surfels = shape.surfels(self.spacing, self.jitter, self.seed);
+                let colors = primitive::colors(&source, surfels.len(), self.variation, self.seed);
+                let cloud = primitive::surfels_to_cloud(&surfels, &colors, &self.style);
+                self.seed = self.seed.wrapping_add(1);
+                self.status = format!("{}: {} splats", self.kind.label(), cloud.len());
+                AddLayer::new("Add", cloud, layer, false)
+            }
+            Output::Mesh => {
+                let color = match (self.color_mode, &sample) {
+                    (ColorMode::Solid, _) | (_, None) => solid,
+                    (_, Some(s)) => s.mean_color,
+                };
+                let primitive = shape.triangles(self.detail, Arc::new(self.material(color)));
+                self.status = format!(
+                    "{}: {} triangles",
+                    self.kind.label(),
+                    primitive.triangle_count()
+                );
+                let mesh = Mesh::new(self.kind.label(), vec![primitive]);
+                let layer = Layer {
+                    content: LayerContent::Mesh(MeshScene::single(mesh)),
+                    ..layer
+                };
+                AddLayer::mesh("Add", layer)
+            }
+        };
         let mut commands: Vec<Box<dyn Command>> = Vec::new();
         // Deselect, so transform tools act on the new layer as a whole.
         if let Some(none) = SelectionChange::select_none(doc) {
             commands.push(Box::new(none));
         }
-        commands.push(Box::new(AddLayer::new("Add", cloud, layer, false)));
+        commands.push(Box::new(add));
         ctx.execute(Batch {
             name: format!("Create {}", self.kind.label()),
             commands,
@@ -287,7 +380,15 @@ impl Panel for PrimitivesPanel {
             self.sized = true;
         }
         let has_selection = ctx.target.selected > 0;
+        let mesh = self.output == Output::Mesh;
 
+        ui.horizontal(|ui| {
+            ui.label("Make");
+            ui.selectable_value(&mut self.output, Output::Splats, "Splats")
+                .on_hover_text("Flat splats on the surface, for patching holes.");
+            ui.selectable_value(&mut self.output, Output::Mesh, "Mesh")
+                .on_hover_text("Triangles, for stand-ins such as blockers over windows.");
+        });
         ui.horizontal_wrapped(|ui| {
             for kind in Kind::ALL {
                 ui.selectable_value(&mut self.kind, kind, kind.label());
@@ -305,8 +406,10 @@ impl Panel for PrimitivesPanel {
         ui.add_enabled_ui(self.at_selection, |ui| {
             ui.indent("fit", |ui| {
                 ui.checkbox(&mut self.fit_size, "Fit size to it");
-                ui.checkbox(&mut self.match_spacing, "Match its splat size")
-                    .on_hover_text("Set the spacing from the size of the selected splats.");
+                if !mesh {
+                    ui.checkbox(&mut self.match_spacing, "Match its splat size")
+                        .on_hover_text("Set the spacing from the size of the selected splats.");
+                }
             });
         });
         let fitted = self.at_selection && has_selection;
@@ -315,6 +418,10 @@ impl Panel for PrimitivesPanel {
             .num_columns(2)
             .show(ui, |ui| {
                 self.size_fields(ui, !(fitted && self.fit_size));
+                if mesh {
+                    self.detail_fields(ui);
+                    return;
+                }
                 let speed = (self.spacing * 0.01).max(1e-5);
                 ui.label("Spacing");
                 ui.add_enabled(
@@ -329,19 +436,26 @@ impl Panel for PrimitivesPanel {
             });
         ui.separator();
 
-        splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
-        ui.separator();
+        if !mesh {
+            splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
+            ui.separator();
+        } else if self.color_mode == ColorMode::Texture {
+            // A mesh primitive has one color.
+            self.color_mode = ColorMode::Average;
+        }
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Color");
             ui.selectable_value(&mut self.color_mode, ColorMode::Solid, "Solid");
             ui.selectable_value(&mut self.color_mode, ColorMode::Average, "Average")
                 .on_hover_text("The average color of the selected splats.");
-            ui.selectable_value(&mut self.color_mode, ColorMode::Texture, "Texture")
-                .on_hover_text(
-                    "Each splat gets the color of a random selected splat, so the \
-                     primitive takes on the selection's texture.",
-                );
+            if !mesh {
+                ui.selectable_value(&mut self.color_mode, ColorMode::Texture, "Texture")
+                    .on_hover_text(
+                        "Each splat gets the color of a random selected splat, so the \
+                         primitive takes on the selection's texture.",
+                    );
+            }
         });
         if self.color_mode == ColorMode::Solid {
             ui.color_edit_button_srgb(&mut self.solid);
@@ -352,11 +466,13 @@ impl Panel for PrimitivesPanel {
                     .weak(),
             );
         }
-        ui.horizontal(|ui| {
-            ui.label("Variation");
-            ui.add(egui::Slider::new(&mut self.variation, 0.0..=0.5))
-                .on_hover_text("Random brightness changes per splat.");
-        });
+        if !mesh {
+            ui.horizontal(|ui| {
+                ui.label("Variation");
+                ui.add(egui::Slider::new(&mut self.variation, 0.0..=0.5))
+                    .on_hover_text("Random brightness changes per splat.");
+            });
+        }
     }
 }
 

@@ -9,6 +9,12 @@
   median height, sized to its 2–98 % percentile bounds (`SelectionSample::bounds_in`), spacing from its median splat size), else at the camera
   target (`EditorContext::camera`). It becomes a new layer whose transform holds the
   placement, and the selection is cleared so W/E/R move the layer in its own axes.
+  Make → Mesh makes the same shapes as triangles instead (`Shape::triangles`,
+  `primitive/mesh.rs`), as a mesh layer: one primitive with smooth normals on curved parts,
+  sharp box edges, UV set 0, `MeshDetail` (Subdivisions per plane/box face edge, Segments
+  around round shapes; discs in rings of `segments / 8`), winding fixed per triangle from the
+  vertex normals. One color (Solid or Average; sRGB → linear `base_color`), roughness 0.8,
+  planes and discs double-sided. For stand-ins such as Outer Shell blockers.
 - Fill Holes (panel `gw_tools::FillPanel`, algorithm `gw_core::fill::fill_holes`): treats the
   selection as a height field over its principal frame (Y = normal) and inpaints on a grid.
   Footprints (widened ½ cell, opacity compensated) give per-cell coverage, height and colour;

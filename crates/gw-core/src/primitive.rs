@@ -4,6 +4,7 @@
 //! Generation happens in two steps. A [`Shape`] is sampled into [`Surfel`]s
 //! (surface elements: a point, an orientation and a footprint), which
 //! [`surfels_to_cloud`] then turns into splats with the given colors.
+//! [`Shape::triangles`] makes the same shapes as triangle meshes instead.
 
 use std::f32::consts::{PI, TAU};
 
@@ -11,6 +12,10 @@ use glam::{Quat, Vec2, Vec3};
 
 use crate::bounds::even_range;
 use crate::{Document, SplatCloud, layer::extract_world};
+
+mod mesh;
+
+pub use mesh::MeshDetail;
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -446,7 +451,7 @@ impl Rng {
 mod tests {
     use super::*;
 
-    const SHAPES: [Shape; 5] = [
+    pub(super) const SHAPES: [Shape; 5] = [
         Shape::Plane {
             width: 2.0,
             depth: 1.0,
@@ -463,7 +468,7 @@ mod tests {
     ];
 
     /// Signed distance-like test: how far `p` is from the shape's surface.
-    fn off_surface(shape: &Shape, p: Vec3) -> f32 {
+    pub(super) fn off_surface(shape: &Shape, p: Vec3) -> f32 {
         match *shape {
             Shape::Plane { .. } | Shape::Disc { .. } => p.y.abs(),
             Shape::Box { size } => {

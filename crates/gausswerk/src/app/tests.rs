@@ -1785,6 +1785,26 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     assert_eq!(d.layers.len(), 1);
     // The selection the plane was fitted to is back.
     assert_eq!(selected(&harness), half);
+
+    // A mesh plane: a mesh layer of triangles, fitted to the selection too.
+    harness.get_by_label("Mesh").click();
+    harness.get_by_label("Plane").click();
+    harness.step();
+    harness.get_by_label("Create Plane").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    let scene = d.layers[1].mesh_scene().expect("a mesh layer");
+    assert_eq!(scene.stats().triangles, 2);
+    assert_eq!(d.splats.len(), 10_000);
+    let (lo, hi) = d.mesh_bounds(Some(1)).unwrap();
+    assert!(lo.z.abs() < 1e-3 && hi.z.abs() < 1e-3, "{lo} {hi}");
+    assert!(
+        hi.x - lo.x > (max.x - min.x) * 0.9 && hi.x < max.x + tolerance,
+        "{lo} {hi} vs {min} {max}"
+    );
+    shot(&mut harness, "42_mesh_plane");
 }
 
 /// A closed surface of flat splats in the z = 0 plane, x and y in [-1, 1],
