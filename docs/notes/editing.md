@@ -69,6 +69,21 @@
   change re-uploads the affected primitives, so dragging faces of a huge scan is slow).
   Tests: `faces::tests`, `outer_shell_selects_the_inside`, `mesh_faces_hide_and_lock`,
   `gizmo_moves_selected_faces`.
+  Heavy meshes (`face_selection_timing`, ignored: a 2M-triangle grid, release): a stroke's
+  projections and each step run in parallel (`par_map`; steps in chunks of 32k triangles,
+  whole words of hits), so a box step is ~1 ms (Whole Gaussian ~3 ms, lasso ~5 ms; were 4 / 13
+  / 25), `render_faces` bins triangles by row band first (Surface image 131 → 36 ms). The app
+  keeps the last stroke (`App::last_face_stroke`) and reuses it while `FaceStroke::reusable`
+  (camera, viewport, whole, placed primitives with their transforms and hidden/locked set ids
+  unchanged), so repeated strokes from one view skip the setup and the Surface image.
+  Highlights mark faces by bitset where the device has `Features::PRIMITIVE_INDEX` (requested
+  by the app; `SceneRenderer::masks_faces`): `HighlightFaces::Bits` draws the whole primitive
+  (`FaceHighlight::primitive`, the original, not a hidden-faces subset, so triangle numbers
+  match) with `highlight_mask.wgsl` (behind `enable primitive_index;`, group 3 = the bitset)
+  discarding unmarked faces, so a preview uploads N/32 words per step instead of building and
+  uploading an index list (~4.6 ms + 12 MB per step for 1M marked faces). Else
+  `HighlightFaces::Indices` as before (`highlights_by_index_list_and_by_bitset_match` checks
+  both draw the same).
 - Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
   `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
   by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared

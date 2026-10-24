@@ -21,13 +21,18 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 /// Asks for the adapter's full buffer size limits: the defaults (128 MiB per
 /// storage binding) cap scenes at ~5M splats. Also for blending into 32-bit
 /// float targets where the adapter can (capture views' depth maps,
-/// `gw_render::view_depth`, are more precise with it).
+/// `gw_render::view_depth`, are more precise with it), and for primitive
+/// indices in fragment shaders.
 fn request_device_capabilities(setup: &mut WgpuSetupCreateNew) {
     // Wrap the existing descriptor function and adjust its result.
     let default_descriptor = Arc::clone(&setup.device_descriptor);
     setup.device_descriptor = Arc::new(move |adapter| {
         let mut desc = default_descriptor(adapter);
-        desc.required_features |= adapter.features() & eframe::wgpu::Features::FLOAT32_BLENDABLE;
+        // Where the adapter has it, highlights mark faces by bitset
+        // (`gw_render::HighlightFaces::Bits`).
+        let wanted =
+            eframe::wgpu::Features::FLOAT32_BLENDABLE | eframe::wgpu::Features::PRIMITIVE_INDEX;
+        desc.required_features |= adapter.features() & wanted;
         let available = adapter.limits();
         desc.required_limits.max_buffer_size = available.max_buffer_size;
         desc.required_limits.max_storage_buffer_binding_size =

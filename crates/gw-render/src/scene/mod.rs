@@ -183,12 +183,51 @@ pub struct SceneFrame {
 pub struct FaceHighlight {
     /// Index into [`SceneFrame::draws`].
     pub draw: usize,
+    /// The primitive the triangles are of: the draw's, or the one a
+    /// [`FaceSubset`] the draw names is made from.
+    pub primitive: Id,
     /// Tinted as locked rather than selected.
     pub locked: bool,
-    /// The triangles' vertex indices into the draw's primitive.
-    pub indices: Arc<[u32]>,
-    /// Identifies `indices`: they're uploaded again when it changes.
+    pub faces: HighlightFaces,
+    /// Identifies `faces`: they're uploaded again when it changes.
     pub key: Id,
+}
+
+/// Which triangles of a primitive a [`FaceHighlight`] marks.
+#[derive(Clone, Debug)]
+pub enum HighlightFaces {
+    /// Their vertex indices.
+    Indices(Arc<[u32]>),
+    /// One bit per triangle (bit `t % 32` of word `t / 32`), for renderers
+    /// that [`SceneRenderer::masks_faces`]: much less to make and upload
+    /// for big selections, which change every frame while they're made.
+    Bits(Arc<[u32]>),
+}
+
+impl HighlightFaces {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Indices(i) => i.is_empty(),
+            Self::Bits(b) => b.iter().all(|&w| w == 0),
+        }
+    }
+}
+
+/// A highlight's faces on the GPU.
+enum GpuHighlight {
+    /// An index buffer of the faces, and its length.
+    Indices(wgpu::Buffer, u32),
+    /// The bitset, bound for `highlight_mask.wgsl`.
+    Mask(wgpu::BindGroup),
+}
+
+/// What highlighting by bitsets needs: the mesh shader with
+/// `highlight_mask.wgsl`, and the mesh pipeline layout with the bitset's
+/// group.
+struct MaskShading {
+    module: wgpu::ShaderModule,
+    mask_layout: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
 }
 
 impl SceneFrame {
@@ -335,10 +374,14 @@ pub struct SceneRenderer {
     mesh_layout: wgpu::PipelineLayout,
     mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// Drawing selected (or locked) faces over, by `PipelineKey::double_sided`
-    /// and `mirrored` (culled like the faces) and [`FaceHighlight::locked`].
-    highlight_pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
-    /// The index buffers of [`SceneFrame::highlights`], by their keys.
-    highlights: HashMap<Id, (wgpu::Buffer, u32)>,
+    /// and `mirrored` (culled like the faces), [`FaceHighlight::locked`] and
+    /// whether the faces are a bitset.
+    highlight_pipelines: HashMap<(bool, bool, bool, bool), wgpu::RenderPipeline>,
+    /// The faces of [`SceneFrame::highlights`] on the GPU, by their keys.
+    highlights: HashMap<Id, GpuHighlight>,
+    /// Set if the device has `Features::PRIMITIVE_INDEX`, which highlights
+    /// by bitset need.
+    mask_shading: Option<MaskShading>,
     background_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     /// `shadow.wgsl`'s group 0: the light matrix.
@@ -486,6 +529,45 @@ impl SceneRenderer {
             ],
             immediate_size: 0,
         });
+        let mask_shading = device
+            .features()
+            .contains(wgpu::Features::PRIMITIVE_INDEX)
+            .then(|| {
+                let source = format!(
+                    "enable primitive_index;\n{}{}",
+                    mesh_shader_source(),
+                    include_str!("highlight_mask.wgsl")
+                );
+                let mask_layout =
+                    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some("face mask"),
+                        entries: &[wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        }],
+                    });
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("masked faces"),
+                    bind_group_layouts: &[
+                        Some(&frame_layout),
+                        Some(&cache.material_layout),
+                        Some(&draw_layout),
+                        Some(&mask_layout),
+                    ],
+                    immediate_size: 0,
+                });
+                MaskShading {
+                    module: shader("highlight_mask.wgsl", &source),
+                    mask_layout,
+                    layout,
+                }
+            });
         let background_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("background"),
             bind_group_layouts: &[Some(&frame_layout)],
@@ -617,6 +699,7 @@ impl SceneRenderer {
             mesh_pipelines: HashMap::new(),
             highlight_pipelines: HashMap::new(),
             highlights: HashMap::new(),
+            mask_shading,
             background_pipeline,
             shadow_pipeline,
             shadow_frame_layout,
@@ -882,29 +965,56 @@ impl SceneRenderer {
 
     /// Uploads the index buffers of highlights that are new, drops those no
     /// longer shown, and makes the pipelines they need.
+    /// Whether highlights can mark faces by bitset
+    /// ([`HighlightFaces::Bits`]); else they need index lists.
+    pub fn masks_faces(&self) -> bool {
+        self.mask_shading.is_some()
+    }
+
     fn prepare_highlights(&mut self, device: &wgpu::Device, frame: &SceneFrame, items: &[Item]) {
         self.highlights
             .retain(|key, _| frame.highlights.iter().any(|h| h.key == *key));
         for h in &frame.highlights {
-            if h.indices.is_empty() || self.highlights.contains_key(&h.key) {
+            if h.faces.is_empty() || self.highlights.contains_key(&h.key) {
                 continue;
             }
-            let buffer = wgpu::util::DeviceExt::create_buffer_init(
-                device,
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("selected faces"),
-                    contents: bytemuck::cast_slice(&h.indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                },
-            );
-            self.highlights
-                .insert(h.key, (buffer, h.indices.len() as u32));
+            let buffer = |label, contents: &[u32], usage| {
+                wgpu::util::DeviceExt::create_buffer_init(
+                    device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some(label),
+                        contents: bytemuck::cast_slice(contents),
+                        usage,
+                    },
+                )
+            };
+            let gpu = match (&h.faces, &self.mask_shading) {
+                (HighlightFaces::Indices(indices), _) => GpuHighlight::Indices(
+                    buffer("selected faces", indices, wgpu::BufferUsages::INDEX),
+                    indices.len() as u32,
+                ),
+                (HighlightFaces::Bits(bits), Some(mask)) => {
+                    let bits = buffer("face mask", bits, wgpu::BufferUsages::STORAGE);
+                    GpuHighlight::Mask(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("face mask"),
+                        layout: &mask.mask_layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: bits.as_entire_binding(),
+                        }],
+                    }))
+                }
+                // Not drawn: the app asks `masks_faces` first.
+                (HighlightFaces::Bits(_), None) => continue,
+            };
+            self.highlights.insert(h.key, gpu);
         }
         for h in &frame.highlights {
             let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
                 continue;
             };
-            let key = (item.key.double_sided, item.key.mirrored, h.locked);
+            let masked = matches!(h.faces, HighlightFaces::Bits(_));
+            let key = (item.key.double_sided, item.key.mirrored, h.locked, masked);
             if !self.highlight_pipelines.contains_key(&key) {
                 let pipeline = self.create_highlight_pipeline(device, key);
                 self.highlight_pipelines.insert(key, pipeline);
@@ -914,38 +1024,65 @@ impl SceneRenderer {
 
     /// Draws the selected faces over the meshes just drawn: the same
     /// triangles again (so at the same depth) in the selection's color.
+    /// Bitsets draw the whole primitive, the unmarked faces discarded.
     fn draw_highlights(&self, pass: &mut wgpu::RenderPass<'_>, frame: &SceneFrame, items: &[Item]) {
         for h in &frame.highlights {
             let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
                 continue;
             };
-            let key = (item.key.double_sided, item.key.mirrored, h.locked);
-            let (Some(pipeline), Some((indices, count))) = (
+            let masked = matches!(h.faces, HighlightFaces::Bits(_));
+            let key = (item.key.double_sided, item.key.mirrored, h.locked, masked);
+            let (Some(pipeline), Some(gpu), Some(p)) = (
                 self.highlight_pipelines.get(&key),
                 self.highlights.get(&h.key),
+                self.cache.primitives.get(&h.primitive),
             ) else {
                 continue;
             };
-            let p = &self.cache.primitives[&item.primitive];
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &self.cache.materials[&p.material].bind_group, &[]);
             pass.set_bind_group(2, &self.draw_bind_group, &[item.offset]);
             pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
+            match gpu {
+                GpuHighlight::Indices(indices, count) => {
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                }
+                GpuHighlight::Mask(bind_group) => {
+                    pass.set_bind_group(3, bind_group, &[]);
+                    pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..p.index_count, 0, 0..1);
+                }
+            }
         }
     }
 
     fn create_highlight_pipeline(
         &self,
         device: &wgpu::Device,
-        (double_sided, mirrored, locked): (bool, bool, bool),
+        (double_sided, mirrored, locked, masked): (bool, bool, bool, bool),
     ) -> wgpu::RenderPipeline {
+        let (module, layout, entry) = match (&self.mask_shading, masked) {
+            (Some(mask), true) => (
+                &mask.module,
+                &mask.layout,
+                if locked {
+                    "fs_locked_mask"
+                } else {
+                    "fs_highlight_mask"
+                },
+            ),
+            _ => (
+                &self.mesh_module,
+                &self.mesh_layout,
+                if locked { "fs_locked" } else { "fs_highlight" },
+            ),
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("selected faces"),
-            layout: Some(&self.mesh_layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
-                module: &self.mesh_module,
+                module,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[Some(Vertex::layout())],
@@ -973,9 +1110,8 @@ impl SceneRenderer {
                 ..Default::default()
             },
             fragment: Some(wgpu::FragmentState {
-                module: &self.mesh_module,
-                entry_point: Some(if locked { "fs_locked" } else { "fs_highlight" }),
-
+                module,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
@@ -1551,6 +1687,10 @@ mod tests {
         relight: Option<crate::Relight>,
         /// Instead of the default sky.
         environment: Option<Arc<HdrImage>>,
+        /// [`SceneFrame::highlights`].
+        highlights: Vec<FaceHighlight>,
+        /// Leave out highlights by bitset if the device can't draw them.
+        needs_masks: bool,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1564,6 +1704,9 @@ mod tests {
     ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
         let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        if layers.needs_masks && !scene.masks_faces() {
+            return None;
+        }
         if let Some(environment) = &layers.environment {
             scene.set_environment(&device, &queue, Some(environment));
         }
@@ -1617,7 +1760,7 @@ mod tests {
             draws,
             lighting,
             pick: None,
-            highlights: Vec::new(),
+            highlights: layers.highlights.clone(),
         };
         let splat_frame = FrameParams {
             view: Mat4::IDENTITY,
@@ -1768,6 +1911,55 @@ mod tests {
         );
         // The background keeps its solid color where nothing is.
         assert_eq!(pixel(&pixels, 50, 2)[..3], [20, 20, 20]);
+    }
+
+    #[test]
+    fn highlights_by_index_list_and_by_bitset_match() {
+        let red = Material {
+            base_color: [1.0, 0.0, 0.0, 1.0],
+            unlit: true,
+            ..Default::default()
+        };
+        let wall = quad(-10.0, 0.0, -10.0, 10.0, -5.0, red);
+        let wall = MeshScene {
+            nodes: vec![{
+                let mut node = wall.nodes[0].clone();
+                node.local = Mat4::from_translation(Vec3::X * 5.0);
+                node
+            }],
+        };
+        let primitive = wall.nodes[0].mesh.as_ref().unwrap().primitives[0].id;
+        // Its first triangle: below the diagonal from bottom left to top right.
+        let shot = |faces: HighlightFaces, needs_masks: bool| {
+            let layers = TestLayers {
+                highlights: vec![FaceHighlight {
+                    draw: 0,
+                    primitive,
+                    locked: false,
+                    faces,
+                    key: Id::new(),
+                }],
+                needs_masks,
+                ..Default::default()
+            };
+            render_layers(&[&wall], None, &layers, Lighting::default(), 1.0, 0)
+        };
+        let Some(indices) = shot(HighlightFaces::Indices(Arc::from([0, 1, 2])), false) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (marked, unmarked) = (pixel(&indices, 50, 50), pixel(&indices, 14, 14));
+        assert!(
+            marked[1] > 60 && marked[0] > 200,
+            "amber over red: {marked:?}"
+        );
+        assert!(unmarked[0] > 200 && unmarked[1] < 50, "red: {unmarked:?}");
+        let Some(bits) = shot(HighlightFaces::Bits(Arc::from([0b01])), true) else {
+            eprintln!("no primitive indices; skipping the bitset");
+            return;
+        };
+        let differing = indices.iter().zip(&bits).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0);
     }
 
     #[test]

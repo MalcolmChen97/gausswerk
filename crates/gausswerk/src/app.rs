@@ -30,8 +30,8 @@ use gw_plugin_api::{
     TransformSettings, TransformTarget,
 };
 use gw_render::{
-    FaceHighlight, FaceSubset, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer,
-    SelectionRequest, SplatRenderer, StandardView, UpAxis,
+    FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
+    SceneRenderer, SelectionRequest, SplatRenderer, StandardView, UpAxis,
 };
 
 use crate::lighting::LightingSettings;
@@ -172,7 +172,9 @@ pub struct GausswerkApp {
     face_counts: FaceCounts,
     /// The vertex indices of the selected (and locked) faces, by
     /// `FaceBits::id`, to highlight them.
-    face_highlights: HashMap<Id, Arc<[u32]>>,
+    face_highlights: HashMap<Id, HighlightFaces>,
+    /// The faces of the last selection stroke, for the next one to reuse.
+    last_face_stroke: Option<FaceStroke>,
     /// The faces left to draw of placed primitives with hidden faces, as
     /// last synced to the GPU: their draws name the subset instead.
     drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
@@ -289,7 +291,7 @@ struct PendingSelection {
 
 /// Faces to highlight: per placed primitive, a key for their vertex
 /// indices, and the indices.
-type FacePreview = Vec<(PlacedPrimitive, Id, Arc<[u32]>)>;
+type FacePreview = Vec<(PlacedPrimitive, Id, HighlightFaces)>;
 
 /// The document revision and transform a preview of moved faces is for,
 /// and the mesh layers (by index) as it shows them.
@@ -392,6 +394,7 @@ impl GausswerkApp {
             preview_meshes: None,
             face_counts: FaceCounts::default(),
             drawn_faces: HashMap::new(),
+            last_face_stroke: None,
             moved_faces: None,
             face_highlights: HashMap::new(),
             file_name: String::new(),
@@ -575,6 +578,7 @@ impl GausswerkApp {
         self.preview_meshes = None;
         self.face_counts = FaceCounts::default();
         self.drawn_faces.clear();
+        self.last_face_stroke = None;
         self.moved_faces = None;
         self.file_name = name;
         self.project_path = None;
@@ -1074,6 +1078,8 @@ impl GausswerkApp {
                 self.amendable = Some((key, doc.id, doc.revision));
             }
         }
+        // The next stroke may take its geometry (see `FaceStroke::reusable`).
+        self.last_face_stroke = pending.faces;
     }
 
     /// Takes histograms the GPU has read back, for panels to show.
@@ -1215,13 +1221,20 @@ impl GausswerkApp {
                                 let rect = self.viewport_rect;
                                 let size = rect.size() * ctx.pixels_per_point();
                                 let aspect = rect.width() / rect.height().max(1.0);
-                                Some(FaceStroke::new(
-                                    doc,
-                                    self.camera.view_matrix(),
-                                    self.camera.projection_matrix(aspect),
-                                    [size.x, size.y],
-                                    whole,
-                                ))
+                                let view = self.camera.view_matrix();
+                                let proj = self.camera.projection_matrix(aspect);
+                                let size = [size.x, size.y];
+                                // The last stroke's, if nothing it was made
+                                // from changed: heavy meshes take a while.
+                                match self.last_face_stroke.take() {
+                                    Some(mut last)
+                                        if last.reusable(doc, view, proj, size, whole) =>
+                                    {
+                                        last.reset();
+                                        Some(last)
+                                    }
+                                    _ => Some(FaceStroke::new(doc, view, proj, size, whole)),
+                                }
                             }
                             _ => None,
                         };
@@ -1245,7 +1258,9 @@ impl GausswerkApp {
                             faces.step(doc, &step.shape, step.depth, step.begin);
                             // (A tool's hits aren't a selection to show.)
                             if pending.tool.is_none() {
-                                pending.face_preview = Some(face_preview(doc, faces, pending.mode));
+                                let masks = masks_faces(self.render_state.as_ref());
+                                let preview = face_preview(doc, faces, pending.mode, masks);
+                                pending.face_preview = Some(preview);
                             }
                         }
                         request = Some(SelectionRequest {
@@ -1431,18 +1446,20 @@ impl GausswerkApp {
             self.pending_selection.as_ref(),
             doc,
             &mut self.face_highlights,
-            tint_selected,
-            self.view_settings.tint_locked,
+            [tint_selected, self.view_settings.tint_locked],
+            masks_faces(self.render_state.as_ref()),
         );
         let highlights = placed
             .iter()
             .enumerate()
             .flat_map(|(draw, key)| {
-                let faces = key.as_ref().and_then(|k| shown.get(k));
+                let key = key.as_ref();
+                let faces = key.and_then(|k| shown.get(k));
                 faces.into_iter().flatten().map(move |f| FaceHighlight {
                     draw,
+                    primitive: key.map_or(Id(0), |k| k.primitive),
                     locked: f.locked,
-                    indices: f.indices.clone(),
+                    faces: f.faces.clone(),
                     key: f.key,
                 })
             })
@@ -2187,19 +2204,44 @@ fn combined(
     }
 }
 
+/// Whether the renderer highlights faces by bitset
+/// (`SceneRenderer::masks_faces`, which needs this feature).
+fn masks_faces(render_state: Option<&egui_wgpu::RenderState>) -> bool {
+    render_state.is_some_and(|rs| {
+        rs.device
+            .features()
+            .contains(eframe::wgpu::Features::PRIMITIVE_INDEX)
+    })
+}
+
+/// `primitive`'s triangles that `words` marks, as the renderer takes them:
+/// the bitset itself with `masks`, else their vertex indices.
+fn highlight_faces(
+    primitive: &gw_core::mesh::Primitive,
+    words: &[u32],
+    masks: bool,
+) -> HighlightFaces {
+    if masks {
+        HighlightFaces::Bits(words.into())
+    } else {
+        HighlightFaces::Indices(faces::marked_indices(primitive, words).into())
+    }
+}
+
 /// The face selection `stroke` would make with `mode`, for highlighting.
-fn face_preview(doc: &Document, stroke: &FaceStroke, mode: SelectionMode) -> FacePreview {
+fn face_preview(
+    doc: &Document,
+    stroke: &FaceStroke,
+    mode: SelectionMode,
+    masks: bool,
+) -> FacePreview {
     let preview = stroke.preview(doc, mode);
     let placed = doc.placed_primitives();
     preview
         .iter()
         .filter_map(|(key, words)| {
             let p = placed.iter().find(|p| p.key == *key)?;
-            Some((
-                *key,
-                Id::new(),
-                faces::marked_indices(p.primitive, words).into(),
-            ))
+            Some((*key, Id::new(), highlight_faces(p.primitive, words, masks)))
         })
         .collect()
 }
@@ -2208,31 +2250,30 @@ fn face_preview(doc: &Document, stroke: &FaceStroke, mode: SelectionMode) -> Fac
 struct ShownFaces {
     /// Tinted as locked rather than selected.
     locked: bool,
-    /// Identifies `indices`.
+    /// Identifies `faces`.
     key: Id,
-    /// Their vertex indices into the primitive.
-    indices: Arc<[u32]>,
+    faces: HighlightFaces,
 }
 
-/// The faces to highlight, per placed primitive: with `selected`, the
+/// The faces to highlight, per placed primitive: with `show[0]`, the
 /// selection a stroke would make while one is made, else the document's;
-/// with `locked`, the locked ones. Their vertex indices are cached in
-/// `cache`, by `FaceBits::id`.
+/// with `show[1]`, the locked ones. They're cached in `cache`, by
+/// `FaceBits::id`; `masks`: as bitsets (see [`highlight_faces`]).
 fn shown_faces(
     pending: Option<&PendingSelection>,
     doc: &Document,
-    cache: &mut HashMap<Id, Arc<[u32]>>,
-    selected: bool,
-    locked: bool,
+    cache: &mut HashMap<Id, HighlightFaces>,
+    [selected, locked]: [bool; 2],
+    masks: bool,
 ) -> HashMap<PlacedPrimitive, Vec<ShownFaces>> {
     let mut out: HashMap<PlacedPrimitive, Vec<ShownFaces>> = HashMap::new();
     let preview = pending.and_then(|p| p.face_preview.as_ref());
     if let (true, Some(preview)) = (selected, preview) {
-        for (key, id, indices) in preview {
+        for (key, id, faces) in preview {
             out.entry(*key).or_default().push(ShownFaces {
                 locked: false,
                 key: *id,
-                indices: indices.clone(),
+                faces: faces.clone(),
             });
         }
     }
@@ -2249,13 +2290,13 @@ fn shown_faces(
     }
     cache.retain(|id, _| flagged.iter().any(|((_, bits), _)| bits.id == *id));
     for ((placed, bits), locked) in flagged {
-        let indices = cache
+        let faces = cache
             .entry(bits.id)
-            .or_insert_with(|| faces::marked_indices(placed.primitive, &bits.words).into());
+            .or_insert_with(|| highlight_faces(placed.primitive, &bits.words, masks));
         out.entry(placed.key).or_default().push(ShownFaces {
             locked,
             key: bits.id,
-            indices: indices.clone(),
+            faces: faces.clone(),
         });
     }
     out

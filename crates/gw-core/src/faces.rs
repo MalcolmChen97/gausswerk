@@ -930,8 +930,75 @@ pub struct FaceStroke {
     view_proj: Mat4,
     size: [usize; 2],
     primitives: Vec<StrokePrimitive>,
+    /// What the stroke's geometry was made from, to tell whether another
+    /// stroke can reuse it ([`FaceStroke::reusable`]).
+    key: StrokeKey,
     /// The nearest face per pixel, made when first needed.
     seen: Option<Vec<u32>>,
+}
+
+/// The camera and placed geometry a [`FaceStroke`] was made for.
+#[derive(Clone, Debug, PartialEq)]
+struct StrokeKey {
+    view: Mat4,
+    proj: Mat4,
+    size: [usize; 2],
+    whole: bool,
+    /// Per placed primitive: its key, transform, and the ids of its hidden
+    /// and locked sets (hidden faces aren't seen, neither can be hit).
+    placed: Vec<(PlacedPrimitive, Mat4, Option<Id>, Option<Id>)>,
+}
+
+impl StrokeKey {
+    fn new(doc: &Document, view: Mat4, proj: Mat4, size: [usize; 2], whole: bool) -> Self {
+        let id = |set: &FaceSet, key| set.get(key).map(|b| b.id);
+        let placed = doc
+            .placed_primitives()
+            .iter()
+            .map(|p| {
+                let (hidden, locked) =
+                    (id(&doc.faces.hidden, &p.key), id(&doc.faces.locked, &p.key));
+                (p.key, p.matrix, hidden, locked)
+            })
+            .collect();
+        Self {
+            view,
+            proj,
+            size,
+            whole,
+            placed,
+        }
+    }
+}
+
+/// Triangles one worker of a [`FaceStroke::step`] tests: from `first`, as
+/// many as `hits` has bits for.
+struct StepChunk<'a> {
+    first: usize,
+    centroids: &'a [Vec3],
+    corners: &'a [[Vec2; 3]],
+    blocked: &'a [u32],
+    hits: &'a mut [u32],
+}
+
+/// Triangles per [`StepChunk`] (whole words of hits).
+const CHUNK_TRIANGLES: usize = 32 * 1024;
+
+/// `f(i)` for every `i` in `0..n`, worked out on several threads.
+fn par_map<T: Send + Clone + Default>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let mut out = vec![T::default(); n];
+    let mut chunks: Vec<(usize, &mut [T])> = out
+        .chunks_mut(CHUNK_TRIANGLES)
+        .enumerate()
+        .map(|(i, c)| (i * CHUNK_TRIANGLES, c))
+        .collect();
+    let _ = parallel(&mut chunks, |(start, chunk)| {
+        for (k, v) in chunk.iter_mut().enumerate() {
+            *v = f(*start + k);
+        }
+        Ok(())
+    });
+    out
 }
 
 struct StrokePrimitive {
@@ -988,38 +1055,28 @@ impl FaceStroke {
                 let p = placed.primitive;
                 let to_clip = view_proj * placed.matrix;
                 let to_view = view * placed.matrix;
-                let centroids = p
-                    .indices
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|t| {
-                        let c = t
-                            .iter()
-                            .map(|&i| Vec3::from(p.positions[i as usize]))
-                            .sum::<Vec3>()
-                            / 3.0;
-                        let [x, y] = to_pixels(to_clip, c, size);
-                        let depth = -to_view.transform_point3(c).z;
-                        Vec3::new(x, y, depth)
-                    })
-                    .collect::<Vec<_>>();
-                let triangles = centroids.len();
+                let triangles = p.indices.as_chunks::<3>().0;
+                let centroids = par_map(triangles.len(), |t| {
+                    let c = triangles[t]
+                        .iter()
+                        .map(|&i| Vec3::from(p.positions[i as usize]))
+                        .sum::<Vec3>()
+                        / 3.0;
+                    let [x, y] = to_pixels(to_clip, c, size);
+                    let depth = -to_view.transform_point3(c).z;
+                    Vec3::new(x, y, depth)
+                });
                 let corners = if whole {
-                    let pixels: Vec<Vec2> = p
-                        .positions
-                        .iter()
-                        .map(|&v| to_pixels(to_clip, v.into(), size).into())
-                        .collect();
-                    p.indices
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .map(|t| t.map(|i| pixels[i as usize]))
-                        .collect()
+                    let pixels: Vec<Vec2> = par_map(p.positions.len(), |v| {
+                        to_pixels(to_clip, p.positions[v].into(), size).into()
+                    });
+                    par_map(triangles.len(), |t| {
+                        triangles[t].map(|i| pixels[i as usize])
+                    })
                 } else {
                     Vec::new()
                 };
+                let triangles = triangles.len();
                 let primitive = StrokePrimitive {
                     key: placed.key,
                     first,
@@ -1037,8 +1094,26 @@ impl FaceStroke {
             view_proj,
             size,
             primitives,
+            key: StrokeKey::new(doc, view, proj, size, whole),
             seen: None,
         }
+    }
+
+    /// Whether this stroke's geometry serves a new stroke with these
+    /// arguments (as for [`FaceStroke::new`]): the camera, the placed meshes
+    /// and their hidden and locked faces are the same. Making it again
+    /// takes a while on heavy meshes, and the Surface depth limit's image
+    /// of faces even longer.
+    pub fn reusable(
+        &self,
+        doc: &Document,
+        view: Mat4,
+        proj: Mat4,
+        viewport_px: [f32; 2],
+        whole: bool,
+    ) -> bool {
+        let size = viewport_px.map(|v| (v.round() as usize).max(1));
+        self.key == StrokeKey::new(doc, view, proj, size, whole)
     }
 
     /// Adds the faces `shape` hits (after clearing earlier hits, with `begin`).
@@ -1095,14 +1170,36 @@ impl FaceStroke {
             _ => f32::NEG_INFINITY..=f32::INFINITY,
         };
         let whole = self.whole;
+        // Chunks of triangles (whole words of hits each) on several threads.
+        let mut chunks = Vec::new();
         for p in &mut self.primitives {
-            for t in 0..p.centroids.len() {
-                let c = p.centroids[t];
+            let StrokePrimitive {
+                centroids,
+                corners,
+                blocked,
+                hits,
+                ..
+            } = p;
+            for (c, hits) in hits.chunks_mut(CHUNK_TRIANGLES / 32).enumerate() {
+                chunks.push(StepChunk {
+                    first: c * CHUNK_TRIANGLES,
+                    centroids,
+                    corners,
+                    blocked,
+                    hits,
+                });
+            }
+        }
+        let region = &region;
+        let _ = parallel(&mut chunks, |chunk| {
+            let end = (chunk.first + chunk.hits.len() * 32).min(chunk.centroids.len());
+            for t in chunk.first..end {
+                let c = chunk.centroids[t];
                 // NAN (behind the camera) is in no range.
-                if !range.contains(&c.z) {
+                if !range.contains(&c.z) || bit(chunk.blocked, t) {
                     continue;
                 }
-                let hit = match p.corners.get(t) {
+                let hit = match chunk.corners.get(t) {
                     // Reaching behind the camera: by its centroid.
                     Some(corners) if whole && corners.iter().all(|c| c.is_finite()) => {
                         region.touches(*corners, w)
@@ -1110,9 +1207,18 @@ impl FaceStroke {
                     _ => region.contains(c.truncate(), w),
                 };
                 if hit {
-                    p.hit(t);
+                    let i = t - chunk.first;
+                    chunk.hits[i / 32] |= 1 << (i % 32);
                 }
             }
+            Ok(())
+        });
+    }
+
+    /// Clears the hits, for a new stroke made with the same geometry.
+    pub fn reset(&mut self) {
+        for p in &mut self.primitives {
+            p.hits.fill(0);
         }
     }
 
@@ -1337,8 +1443,8 @@ fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u32> {
         let p = placed.primitive;
         let to_clip = view_proj * placed.matrix;
         let base = vertices.len() as u32;
-        vertices.extend(p.positions.iter().map(|&v| {
-            let clip = to_clip * Vec3::from(v).extend(1.0);
+        vertices.extend(par_map(p.positions.len(), |v| {
+            let clip = to_clip * Vec3::from(p.positions[v]).extend(1.0);
             if clip.w <= 0.0 {
                 return Vec3::NAN;
             }
@@ -1350,26 +1456,30 @@ fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u32> {
             )
         }));
         let hidden = doc.faces.hidden.get(&placed.key);
-        triangles.extend(
-            p.indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .enumerate()
-                .map(|(t, tri)| {
-                    let shown = hidden.is_none_or(|h| !h.contains(t));
-                    shown.then(|| tri.map(|i| base + i))
-                }),
-        );
+        let tris = p.indices.as_chunks::<3>().0;
+        triangles.extend(par_map(tris.len(), |t| {
+            let shown = hidden.is_none_or(|h| !h.contains(t));
+            shown.then(|| tris[t].map(|i| base + i))
+        }));
     }
-    // Bands of rows, one worker each.
+    // Bands of rows, one worker each, each drawing only the triangles that
+    // reach into it: sorted into bands first, in chunks on several threads
+    // (keeping their order, so the nearer of two faces at the same depth is
+    // always the same one).
     let rows = h.div_ceil(thread_count() * 2).max(1);
     let mut bands: Vec<Band> = (0..h)
         .step_by(rows)
         .map(|y0| Band::new(y0, (y0 + rows).min(h), w))
         .collect();
-    let _ = parallel(&mut bands, |band| {
-        for (id, t) in triangles.iter().enumerate() {
+    let band_count = bands.len();
+    let mut binned: Vec<(usize, Vec<Vec<u32>>)> = (0..triangles.len())
+        .step_by(CHUNK_TRIANGLES)
+        .map(|first| (first, Vec::new()))
+        .collect();
+    let _ = parallel(&mut binned, |(first, lists)| {
+        *lists = vec![Vec::new(); band_count];
+        let end = (*first + CHUNK_TRIANGLES).min(triangles.len());
+        for (id, t) in triangles.iter().enumerate().take(end).skip(*first) {
             let Some(t) = t else {
                 continue;
             };
@@ -1377,7 +1487,25 @@ fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u32> {
             if !(a.is_finite() && b.is_finite() && c.is_finite()) {
                 continue;
             }
-            band.triangle(id as u32, a, b, c);
+            // A row past each end: `Band::triangle` looks that far.
+            let lo = (a.y.min(b.y).min(c.y) - 1.0).max(0.0) as usize / rows;
+            let hi = ((a.y.max(b.y).max(c.y) + 1.0).max(0.0) as usize / rows).min(band_count - 1);
+            for list in lists.iter_mut().take(hi + 1).skip(lo) {
+                list.push(id as u32);
+            }
+        }
+        Ok(())
+    });
+    let _ = parallel(&mut bands, |band| {
+        let index = band.y0 / rows;
+        for (_, lists) in &binned {
+            for &id in &lists[index] {
+                let Some(t) = triangles[id as usize] else {
+                    continue;
+                };
+                let [a, b, c] = t.map(|i| vertices[i as usize]);
+                band.triangle(id, a, b, c);
+            }
         }
         Ok(())
     });
@@ -1892,6 +2020,112 @@ mod tests {
         let (_, max) = doc.mesh_bounds(Some(0)).unwrap();
         assert!((max.z - 0.5).abs() < 1e-5, "{max}");
         assert_eq!(doc.selected_face_count(), 2);
+    }
+
+    #[test]
+    fn strokes_are_reused_while_nothing_they_depend_on_changes() {
+        let mut doc = doc(vec![grid(4, 0.0)]);
+        let (view, proj, size) = camera();
+        let mut s = FaceStroke::new(&doc, view, proj, size, false);
+        assert!(s.reusable(&doc, view, proj, size, false));
+        // Selecting changes nothing it depends on.
+        let key = doc.placed_primitives()[0].key;
+        let hits = FaceHits::from([(key, vec![0b1])]);
+        let h = &mut History::default();
+        apply(h, &mut doc, |d| {
+            FaceChange::from_hits("t", d, &hits, SelectionMode::Set)
+        });
+        assert!(s.reusable(&doc, view, proj, size, false));
+        // Another camera, whole faces, or hidden faces do.
+        let moved = Mat4::from_translation(Vec3::X) * view;
+        assert!(!s.reusable(&doc, moved, proj, size, false));
+        assert!(!s.reusable(&doc, view, proj, size, true));
+        apply(h, &mut doc, hide_selected_faces);
+        assert!(!s.reusable(&doc, view, proj, size, false));
+        // Reset, it starts with no hits.
+        s.step(
+            &doc,
+            &SelectionShape::Rect {
+                min: [0.0; 2],
+                max: [100.0; 2],
+            },
+            DepthLimit::Off,
+            true,
+        );
+        s.reset();
+        assert!(s.hits().is_empty());
+    }
+
+    /// Times the steps of selecting faces of a heavy mesh (2M triangles):
+    /// `cargo test --release -p gw-core -- --ignored face_selection_timing --nocapture`.
+    #[test]
+    #[ignore]
+    fn face_selection_timing() {
+        use std::time::Instant;
+        let mut doc = doc(vec![grid(1000, 0.0)]);
+        let (view, proj, _) = camera();
+        let size = [1600.0, 1000.0];
+        let half = SelectionShape::Rect {
+            min: [0.0, 0.0],
+            max: [800.0, 1000.0],
+        };
+        let lasso = SelectionShape::Lasso(Arc::from(
+            [[0.0, 0.0], [800.0, 0.0], [800.0, 1000.0], [0.0, 1000.0]].as_slice(),
+        ));
+        let time = |label: &str, f: &mut dyn FnMut()| {
+            let start = Instant::now();
+            f();
+            eprintln!("{label}: {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+        };
+        let mut s = None;
+        time("stroke new", &mut || {
+            s = Some(FaceStroke::new(&doc, view, proj, size, false))
+        });
+        let mut s = s.unwrap();
+        time("step box (Off)", &mut || {
+            s.step(&doc, &half, DepthLimit::Off, true)
+        });
+        time("step lasso (Off)", &mut || {
+            s.step(&doc, &lasso, DepthLimit::Off, true)
+        });
+        time("step box (Surface, first)", &mut || {
+            s.step(&doc, &half, DepthLimit::SURFACE, true)
+        });
+        time("step box (Surface, again)", &mut || {
+            s.step(&doc, &half, DepthLimit::SURFACE, true)
+        });
+        let mut w = None;
+        time("stroke new (whole)", &mut || {
+            w = Some(FaceStroke::new(&doc, view, proj, size, true))
+        });
+        let mut w = w.unwrap();
+        time("step box (whole)", &mut || {
+            w.step(&doc, &half, DepthLimit::Off, true)
+        });
+        time("step lasso (whole)", &mut || {
+            w.step(&doc, &lasso, DepthLimit::Off, true)
+        });
+        s.step(&doc, &half, DepthLimit::Off, true);
+        let mut preview = Vec::new();
+        time("preview", &mut || {
+            preview = s.preview(&doc, SelectionMode::Set)
+        });
+        let mut indices = Vec::new();
+        time("marked indices", &mut || {
+            indices = marked_indices(doc.placed_primitives()[0].primitive, &preview[0].1)
+        });
+        let mut change = None;
+        time("change from hits", &mut || {
+            change = FaceChange::from_hits("t", &doc, &s.hits(), SelectionMode::Set)
+        });
+        History::default().execute(&mut doc, Box::new(change.unwrap()));
+        time("counts", &mut || {
+            std::hint::black_box(doc.face_counts());
+        });
+        time("target stats", &mut || {
+            std::hint::black_box(doc.target_stats());
+        });
+        eprintln!("{} faces selected", doc.selected_face_count());
     }
 
     #[test]

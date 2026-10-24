@@ -320,7 +320,8 @@ pub(crate) mod tests {
         // has them, and its full buffer sizes (real scenes in ignored tests).
         let available = adapter.limits();
         let descriptor = wgpu::DeviceDescriptor {
-            required_features: adapter.features() & wgpu::Features::FLOAT32_BLENDABLE,
+            required_features: adapter.features()
+                & (wgpu::Features::FLOAT32_BLENDABLE | wgpu::Features::PRIMITIVE_INDEX),
             required_limits: wgpu::Limits {
                 max_buffer_size: available.max_buffer_size,
                 max_storage_buffer_binding_size: available.max_storage_buffer_binding_size,

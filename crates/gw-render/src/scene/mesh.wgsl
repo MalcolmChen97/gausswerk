@@ -151,20 +151,27 @@ const FACE_SELECTION_TINT = vec3<f32>(1.0, 0.58, 0.006);
 const FACE_SELECTION_COVER = 0.6;
 
 // Selected faces, drawn again over themselves (premultiplied alpha).
+fn highlight_color() -> vec4<f32> {
+    return vec4<f32>(FACE_SELECTION_TINT * FACE_SELECTION_COVER, FACE_SELECTION_COVER);
+}
+
 @fragment
 fn fs_highlight(in: VsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(FACE_SELECTION_TINT * FACE_SELECTION_COVER, FACE_SELECTION_COVER);
+    return highlight_color();
 }
 
 // Locked faces, drawn again over themselves grayed and tinted blue like
 // locked splats (their tint, sRGB 0.3, 0.5, 0.9, in linear RGB).
 const FACE_LOCKED_TINT = vec3<f32>(0.073, 0.214, 0.787);
 
-@fragment
-fn fs_locked(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn locked_color(in: VsOut, front: bool) -> vec4<f32> {
     let s = shade(in, front);
     let luma = dot(s.color, vec3<f32>(0.2126, 0.7152, 0.0722));
     let rgb = mix(vec3<f32>(luma), FACE_LOCKED_TINT, 0.45);
     return vec4<f32>(rgb * s.alpha, s.alpha);
 }
 
+@fragment
+fn fs_locked(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return locked_color(in, front);
+}
