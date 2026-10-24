@@ -252,11 +252,11 @@ pub fn flatten(doc: &Document) -> SplatCloud {
 }
 
 /// The visible mesh layers as one list of triangles, in world space, for
-/// export.
+/// export (hidden faces left out).
 pub fn flatten_meshes(doc: &Document) -> FlatMesh {
     let mut out = FlatMesh::default();
     for (i, layer) in doc.layers.iter().enumerate() {
-        if let (Some(scene), true) = (layer.mesh_scene(), layer.is_shown()) {
+        if let (Some(scene), true) = (doc.scene_as_shown(i), layer.is_shown()) {
             scene.flatten_into(
                 doc.layer_matrix(i),
                 layer.adjust.matrix(),
@@ -271,14 +271,16 @@ pub fn flatten_meshes(doc: &Document) -> FlatMesh {
 /// The visible mesh layers as one scene, for export: a root node per layer
 /// holding `root × ` its transform (`root` can turn the scene's up axis to
 /// +Y, say), under it the layer's visible nodes. Color adjustments and node
-/// tints are baked into the meshes (see [`crate::tint`]).
+/// tints are baked into the meshes (see [`crate::tint`]). Hidden faces are
+/// left out.
 pub fn export_meshes(doc: &Document, root: Mat4) -> MeshScene {
     let mut out = MeshScene::default();
     let mut baker = crate::tint::TintBaker::default();
     for (i, layer) in doc.layers.iter().enumerate() {
-        let (Some(scene), true) = (layer.mesh_scene(), layer.is_shown()) else {
+        let (Some(scene), true) = (doc.scene_as_shown(i), layer.is_shown()) else {
             continue;
         };
+
         let layer_node = out.nodes.len();
         out.nodes.push(MeshNode::new(
             layer.name.clone(),

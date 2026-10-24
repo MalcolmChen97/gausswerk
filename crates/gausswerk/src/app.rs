@@ -16,7 +16,7 @@ use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
-use gw_core::faces::{self, FaceSelectionChange, FaceStroke, PlacedPrimitive};
+use gw_core::faces::{self, FaceChange, FaceCounts, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
@@ -30,7 +30,7 @@ use gw_plugin_api::{
     TransformSettings, TransformTarget,
 };
 use gw_render::{
-    FaceHighlight, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer,
+    FaceHighlight, FaceSubset, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer,
     SelectionRequest, SplatRenderer, StandardView, UpAxis,
 };
 
@@ -168,11 +168,14 @@ pub struct GausswerkApp {
     /// The document revision and previewed meshes (their primitives) the
     /// GPU's mesh cache last held (synced in the viewport paint).
     preview_meshes: Option<(u64, Vec<Id>)>,
-    /// Selected mesh faces, counted with `counts`.
-    selected_faces: usize,
-    /// The vertex indices of the selected faces, by `FaceBits::id`, to
-    /// highlight them.
+    /// Selected, hidden and locked mesh faces, counted with `counts`.
+    face_counts: FaceCounts,
+    /// The vertex indices of the selected (and locked) faces, by
+    /// `FaceBits::id`, to highlight them.
     face_highlights: HashMap<Id, Arc<[u32]>>,
+    /// The faces left to draw of placed primitives with hidden faces, as
+    /// last synced to the GPU: their draws name the subset instead.
+    drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -380,7 +383,8 @@ impl GausswerkApp {
             counts: StateCounts::default(),
             counted_revision: None,
             preview_meshes: None,
-            selected_faces: 0,
+            face_counts: FaceCounts::default(),
+            drawn_faces: HashMap::new(),
             face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
@@ -561,7 +565,8 @@ impl GausswerkApp {
         self.counts = StateCounts::default();
         self.counted_revision = None;
         self.preview_meshes = None;
-        self.selected_faces = 0;
+        self.face_counts = FaceCounts::default();
+        self.drawn_faces.clear();
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -697,7 +702,7 @@ impl GausswerkApp {
                 "Select All",
                 [
                     boxed(SelectionChange::select_all(doc)),
-                    boxed(FaceSelectionChange::select_all(doc)),
+                    boxed(FaceChange::select_all(doc)),
                 ],
             )
         });
@@ -709,7 +714,7 @@ impl GausswerkApp {
                 "Select None",
                 [
                     boxed(SelectionChange::select_none(doc)),
-                    boxed(FaceSelectionChange::select_none(doc)),
+                    boxed(FaceChange::select_none(doc)),
                 ],
             )
         });
@@ -721,7 +726,7 @@ impl GausswerkApp {
                 "Invert Selection",
                 [
                     boxed(SelectionChange::invert(doc)),
-                    boxed(FaceSelectionChange::invert(doc)),
+                    boxed(FaceChange::invert(doc)),
                 ],
             )
         });
@@ -744,23 +749,63 @@ impl GausswerkApp {
     }
 
     fn hide_selected(&mut self) {
-        self.run(|doc| Some(Box::new(FlagSelected::hide(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Hide",
+                [
+                    boxed(FlagSelected::hide(doc)),
+                    boxed(faces::hide_selected_faces(doc)),
+                ],
+            )
+        });
     }
 
     fn hide_unselected(&mut self) {
-        self.run(|doc| Some(Box::new(FlagSelected::hide_unselected(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Hide Unselected",
+                [
+                    boxed(FlagSelected::hide_unselected(doc)),
+                    boxed(faces::hide_unselected_faces(doc)),
+                ],
+            )
+        });
     }
 
     fn unhide_all(&mut self) {
-        self.run(|doc| Some(Box::new(ClearFlag::unhide_all(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Unhide All",
+                [
+                    boxed(ClearFlag::unhide_all(doc)),
+                    boxed(faces::unhide_all_faces(doc)),
+                ],
+            )
+        });
     }
 
     fn lock_selected(&mut self) {
-        self.run(|doc| Some(Box::new(FlagSelected::lock(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Lock",
+                [
+                    boxed(FlagSelected::lock(doc)),
+                    boxed(faces::lock_selected_faces(doc)),
+                ],
+            )
+        });
     }
 
     fn unlock_all(&mut self) {
-        self.run(|doc| Some(Box::new(ClearFlag::unlock_all(doc)?)));
+        self.run(|doc| {
+            combined(
+                "Unlock All",
+                [
+                    boxed(ClearFlag::unlock_all(doc)),
+                    boxed(faces::unlock_all_faces(doc)),
+                ],
+            )
+        });
     }
 
     fn frame_scene(&mut self) {
@@ -1003,7 +1048,7 @@ impl GausswerkApp {
                 .and_then(|t| t.receive_hits(&hits, doc)),
             None => {
                 let faces = pending.faces.as_ref().and_then(|f| {
-                    FaceSelectionChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
+                    FaceChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
                 });
                 let splats = SelectionChange::from_hits(&*pending.label, doc, &hits, pending.mode);
                 combined(&pending.label, [boxed(splats), boxed(faces)])
@@ -1072,10 +1117,28 @@ impl GausswerkApp {
         }
         if edited {
             self.counts = doc.state_counts();
-            self.selected_faces = doc.selected_face_count();
+            self.face_counts = doc.face_counts();
             self.counted_revision = Some(doc.revision);
+            self.drawn_faces = doc
+                .drawn_faces()
+                .into_iter()
+                .map(|d| {
+                    let subset = FaceSubset {
+                        id: d.id,
+                        primitive: d.key.primitive,
+                        indices: d.indices.into(),
+                    };
+                    (d.key, subset)
+                })
+                .collect();
             // Mesh layers changed maybe: upload new meshes, free unused ones.
-            edit::sync_meshes(self.render_state.as_ref(), doc, std::iter::empty());
+            let subsets: Vec<FaceSubset> = self.drawn_faces.values().cloned().collect();
+            edit::sync_meshes(
+                self.render_state.as_ref(),
+                doc,
+                std::iter::empty(),
+                &subsets,
+            );
         }
         match edit::sync(self.render_state.as_ref(), doc, &dirty) {
             Ok(Some(sh_degree)) => {
@@ -1282,7 +1345,8 @@ impl GausswerkApp {
             let key = (doc.revision, ids);
             if self.preview_meshes.as_ref() != Some(&key) {
                 let scenes = preview_scenes.iter().map(|(_, s)| s);
-                edit::sync_meshes(self.render_state.as_ref(), doc, scenes);
+                let subsets: Vec<FaceSubset> = self.drawn_faces.values().cloned().collect();
+                edit::sync_meshes(self.render_state.as_ref(), doc, scenes, &subsets);
                 self.preview_meshes = Some(key);
             }
         }
@@ -1303,38 +1367,46 @@ impl GausswerkApp {
             let preview = preview_scenes.iter().find(|(index, _)| *index == i);
             let scene = preview.map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
             if let Some(scene) = scene {
-                let start = mesh_draws.len();
-                gw_render::scene::collect_draws(scene, &layers[i], &mut mesh_draws);
-                placed.extend(mesh_draws[start..].iter().map(|d| {
-                    preview.is_none().then_some(PlacedPrimitive {
+                let mut draws = Vec::new();
+                gw_render::scene::collect_draws(scene, &layers[i], &mut draws);
+                for mut draw in draws {
+                    let key = preview.is_none().then_some(PlacedPrimitive {
                         layer: i,
-                        node: d.node,
-                        primitive: d.primitive,
-                    })
-                }));
+                        node: draw.node,
+                        primitive: draw.primitive,
+                    });
+                    // With hidden faces, the rest (if any are left).
+                    if let Some(drawn) = key.and_then(|k| self.drawn_faces.get(&k)) {
+                        if drawn.indices.is_empty() {
+                            continue;
+                        }
+                        draw.primitive = drawn.id;
+                    }
+                    mesh_draws.push(draw);
+                    placed.push(key);
+                }
             }
         }
-        let highlights = if tint_selected {
-            let shown = shown_faces(
-                self.pending_selection.as_ref(),
-                doc,
-                &mut self.face_highlights,
-            );
-            placed
-                .iter()
-                .enumerate()
-                .filter_map(|(draw, key)| {
-                    let (id, indices) = shown.get(key.as_ref()?)?;
-                    Some(FaceHighlight {
-                        draw,
-                        indices: indices.clone(),
-                        key: *id,
-                    })
+        let shown = shown_faces(
+            self.pending_selection.as_ref(),
+            doc,
+            &mut self.face_highlights,
+            tint_selected,
+            self.view_settings.tint_locked,
+        );
+        let highlights = placed
+            .iter()
+            .enumerate()
+            .flat_map(|(draw, key)| {
+                let faces = key.as_ref().and_then(|k| shown.get(k));
+                faces.into_iter().flatten().map(move |f| FaceHighlight {
+                    draw,
+                    locked: f.locked,
+                    indices: f.indices.clone(),
+                    key: f.key,
                 })
-                .collect()
-        } else {
-            Vec::new()
-        };
+            })
+            .collect();
         let relight = self.lighting.relight(
             self.camera.up,
             self.environment_irradiance.get(self.environment.as_deref()),
@@ -1641,7 +1713,7 @@ impl GausswerkApp {
                     ui.close();
                 }
                 ui.separator();
-                let has_faces = can_edit && self.selected_faces > 0;
+                let has_faces = can_edit && self.face_counts.selected > 0;
                 if item(ui, "Delete Selected", "Del", has_selection || has_faces) {
                     self.delete_selected();
                 }
@@ -1655,30 +1727,22 @@ impl GausswerkApp {
                     ui.close();
                 }
                 ui.separator();
-                if item(ui, "Hide Selected", "H", has_selection) {
+                let hidden = self.counts.hidden + self.face_counts.hidden;
+                let locked = self.counts.locked + self.face_counts.locked;
+                if item(ui, "Hide Selected", "H", has_selection || has_faces) {
                     self.hide_selected();
                 }
                 if item(ui, "Hide Unselected", "Shift+H", can_edit) {
                     self.hide_unselected();
                 }
-                if item(
-                    ui,
-                    "Unhide All",
-                    "Alt+H",
-                    can_edit && self.counts.hidden > 0,
-                ) {
+                if item(ui, "Unhide All", "Alt+H", can_edit && hidden > 0) {
                     self.unhide_all();
                 }
                 ui.separator();
-                if item(ui, "Lock Selected", "L", has_selection) {
+                if item(ui, "Lock Selected", "L", has_selection || has_faces) {
                     self.lock_selected();
                 }
-                if item(
-                    ui,
-                    "Unlock All",
-                    "Alt+L",
-                    can_edit && self.counts.locked > 0,
-                ) {
+                if item(ui, "Unlock All", "Alt+L", can_edit && locked > 0) {
                     self.unlock_all();
                 }
             });
@@ -1967,7 +2031,7 @@ impl eframe::App for GausswerkApp {
                         "Loading…"
                     });
                 } else if self.document.is_some() {
-                    let selected = match self.selected_faces {
+                    let selected = match self.face_counts.selected {
                         0 => format!("{} selected", self.counts.selected),
                         n => format!("{} splats and {n} faces selected", self.counts.selected),
                     };
@@ -2100,30 +2164,59 @@ fn face_preview(doc: &Document, stroke: &FaceStroke, mode: SelectionMode) -> Fac
         .collect()
 }
 
-/// The faces to show selected: the selection a stroke would make while one
-/// is made, else the document's (their vertex indices cached in `cache`,
-/// by `FaceBits::id`). Per placed primitive, a key for the faces' vertex
-/// indices, and the indices.
+/// Faces of a placed primitive to highlight.
+struct ShownFaces {
+    /// Tinted as locked rather than selected.
+    locked: bool,
+    /// Identifies `indices`.
+    key: Id,
+    /// Their vertex indices into the primitive.
+    indices: Arc<[u32]>,
+}
+
+/// The faces to highlight, per placed primitive: with `selected`, the
+/// selection a stroke would make while one is made, else the document's;
+/// with `locked`, the locked ones. Their vertex indices are cached in
+/// `cache`, by `FaceBits::id`.
 fn shown_faces(
     pending: Option<&PendingSelection>,
     doc: &Document,
     cache: &mut HashMap<Id, Arc<[u32]>>,
-) -> HashMap<PlacedPrimitive, (Id, Arc<[u32]>)> {
-    if let Some(preview) = pending.and_then(|p| p.face_preview.as_ref()) {
-        return preview
-            .iter()
-            .map(|(key, id, indices)| (*key, (*id, indices.clone())))
-            .collect();
+    selected: bool,
+    locked: bool,
+) -> HashMap<PlacedPrimitive, Vec<ShownFaces>> {
+    let mut out: HashMap<PlacedPrimitive, Vec<ShownFaces>> = HashMap::new();
+    let preview = pending.and_then(|p| p.face_preview.as_ref());
+    if let (true, Some(preview)) = (selected, preview) {
+        for (key, id, indices) in preview {
+            out.entry(*key).or_default().push(ShownFaces {
+                locked: false,
+                key: *id,
+                indices: indices.clone(),
+            });
+        }
     }
-    let selected = doc.selected_faces();
-    cache.retain(|id, _| selected.iter().any(|(_, bits)| bits.id == *id));
-    selected
-        .iter()
-        .map(|(placed, bits)| {
-            let indices = cache
-                .entry(bits.id)
-                .or_insert_with(|| faces::marked_indices(placed.primitive, &bits.words).into());
-            (placed.key, (bits.id, indices.clone()))
-        })
-        .collect()
+    let mut flagged = Vec::new();
+    if selected && preview.is_none() {
+        flagged.extend(doc.selected_faces().into_iter().map(|f| (f, false)));
+    }
+    if locked {
+        flagged.extend(
+            doc.flagged_faces(FaceFlag::Locked)
+                .into_iter()
+                .map(|f| (f, true)),
+        );
+    }
+    cache.retain(|id, _| flagged.iter().any(|((_, bits), _)| bits.id == *id));
+    for ((placed, bits), locked) in flagged {
+        let indices = cache
+            .entry(bits.id)
+            .or_insert_with(|| faces::marked_indices(placed.primitive, &bits.words).into());
+        out.entry(placed.key).or_default().push(ShownFaces {
+            locked,
+            key: bits.id,
+            indices: indices.clone(),
+        });
+    }
+    out
 }

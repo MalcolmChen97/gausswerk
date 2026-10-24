@@ -30,6 +30,7 @@ use gw_core::mesh::{Id, MeshScene};
 use crate::placement::LayerParams;
 use crate::readback::Readback;
 pub use bake::{BakeJob, BakeSettings};
+pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
@@ -177,11 +178,13 @@ pub struct SceneFrame {
     pub highlights: Vec<FaceHighlight>,
 }
 
-/// Some triangles of a draw, highlighted as selected.
+/// Some triangles of a draw, highlighted as selected (or locked).
 #[derive(Clone, Debug)]
 pub struct FaceHighlight {
     /// Index into [`SceneFrame::draws`].
     pub draw: usize,
+    /// Tinted as locked rather than selected.
+    pub locked: bool,
     /// The triangles' vertex indices into the draw's primitive.
     pub indices: Arc<[u32]>,
     /// Identifies `indices`: they're uploaded again when it changes.
@@ -331,9 +334,9 @@ pub struct SceneRenderer {
     mesh_module: wgpu::ShaderModule,
     mesh_layout: wgpu::PipelineLayout,
     mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    /// Drawing selected faces over, by `PipelineKey::double_sided` and
-    /// `mirrored` (culled like the faces).
-    highlight_pipelines: HashMap<(bool, bool), wgpu::RenderPipeline>,
+    /// Drawing selected (or locked) faces over, by `PipelineKey::double_sided`
+    /// and `mirrored` (culled like the faces) and [`FaceHighlight::locked`].
+    highlight_pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
     /// The index buffers of [`SceneFrame::highlights`], by their keys.
     highlights: HashMap<Id, (wgpu::Buffer, u32)>,
     background_pipeline: wgpu::RenderPipeline,
@@ -687,14 +690,17 @@ impl SceneRenderer {
     }
 
     /// Uploads the meshes `scenes` use (and frees those no longer used).
-    /// Call after edits, before drawing their draws.
+    /// Call after edits, before drawing their draws. Draws may name the
+    /// `subsets` in place of their primitives.
     pub fn sync_meshes<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scenes: impl Iterator<Item = &'a MeshScene>,
+        subsets: &[FaceSubset],
     ) {
-        self.cache.sync(device, queue, &mut self.mips, scenes);
+        self.cache
+            .sync(device, queue, &mut self.mips, scenes, subsets);
     }
 
     /// Records the scene's passes into `encoder`. `occluder_layout` is the
@@ -894,11 +900,12 @@ impl SceneRenderer {
             self.highlights
                 .insert(h.key, (buffer, h.indices.len() as u32));
         }
-        for item in items {
-            let key = (item.key.double_sided, item.key.mirrored);
-            if !self.highlight_pipelines.contains_key(&key)
-                && frame.highlights.iter().any(|h| h.draw == item.draw)
-            {
+        for h in &frame.highlights {
+            let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
+                continue;
+            };
+            let key = (item.key.double_sided, item.key.mirrored, h.locked);
+            if !self.highlight_pipelines.contains_key(&key) {
                 let pipeline = self.create_highlight_pipeline(device, key);
                 self.highlight_pipelines.insert(key, pipeline);
             }
@@ -912,7 +919,7 @@ impl SceneRenderer {
             let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
                 continue;
             };
-            let key = (item.key.double_sided, item.key.mirrored);
+            let key = (item.key.double_sided, item.key.mirrored, h.locked);
             let (Some(pipeline), Some((indices, count))) = (
                 self.highlight_pipelines.get(&key),
                 self.highlights.get(&h.key),
@@ -932,7 +939,7 @@ impl SceneRenderer {
     fn create_highlight_pipeline(
         &self,
         device: &wgpu::Device,
-        (double_sided, mirrored): (bool, bool),
+        (double_sided, mirrored, locked): (bool, bool, bool),
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("selected faces"),
@@ -967,7 +974,8 @@ impl SceneRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.mesh_module,
-                entry_point: Some("fs_highlight"),
+                entry_point: Some(if locked { "fs_locked" } else { "fs_highlight" }),
+
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
@@ -1559,7 +1567,7 @@ mod tests {
         if let Some(environment) = &layers.environment {
             scene.set_environment(&device, &queue, Some(environment));
         }
-        scene.sync_meshes(&device, &queue, scenes.iter().copied());
+        scene.sync_meshes(&device, &queue, scenes.iter().copied(), &[]);
         let splat_renderer = splats.map(|_| SplatRenderer::new(&device, FORMAT));
         let mut gpu_splats = splat_renderer.as_ref().zip(splats).map(|(r, cloud)| {
             let mut gpu = r.upload(&device, &queue, cloud).unwrap();
@@ -2265,7 +2273,7 @@ mod tests {
             &[0..count],
         );
         let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
-        scene.sync_meshes(&device, &queue, [&porch].into_iter());
+        scene.sync_meshes(&device, &queue, [&porch].into_iter(), &[]);
         let mut draws = Vec::new();
         collect_draws(&porch, &LayerParams::default(), &mut draws);
         let frame = SceneFrame {
@@ -2459,7 +2467,7 @@ mod tests {
         let all: Vec<&MeshScene> = std::iter::once(scene)
             .chain(others.iter().copied())
             .collect();
-        renderer.sync_meshes(&device, &queue, all.iter().copied());
+        renderer.sync_meshes(&device, &queue, all.iter().copied(), &[]);
         let mut draws = Vec::new();
         let layer = LayerParams::default();
         for s in &all {

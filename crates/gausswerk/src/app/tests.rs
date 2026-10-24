@@ -3058,7 +3058,7 @@ fn outer_shell_selects_the_inside() {
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).selected_face_count(), 10);
-    assert_eq!(harness.state().selected_faces, 10);
+    assert_eq!(harness.state().face_counts.selected, 10);
     // The preview made way for the selection's highlight.
     shot(&mut harness, "outer_shell_selected");
     let p = pixel_at(&mut harness, center);
@@ -3100,6 +3100,62 @@ fn outer_shell_selects_the_inside() {
     key(&mut harness, Key::Delete, Modifiers::NONE);
     let d = doc(&harness);
     assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 11);
+}
+
+#[test]
+fn mesh_faces_hide_and_lock() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A red square between the camera and the left half of the grid.
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let behind = screen_pos(&harness, glam::Vec3::new(-0.5, 0.3, 0.0));
+    let counts = |harness: &Harness<'_, GausswerkApp>| harness.state().face_counts;
+
+    // Hide: its faces (with the splats) aren't drawn; unhide brings them back.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(counts(&harness).selected, 2);
+    key(&mut harness, Key::H, Modifiers::NONE);
+    assert_eq!((counts(&harness).selected, counts(&harness).hidden), (0, 2));
+    shot(&mut harness, "faces_hidden");
+    assert!(!is_red(pixel_at(&mut harness, behind)));
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(
+        counts(&harness).selected,
+        0,
+        "hidden faces can't be selected"
+    );
+    key(&mut harness, Key::H, Modifiers::ALT);
+    assert_eq!(counts(&harness).hidden, 0);
+    key(&mut harness, Key::A, Modifiers::SHIFT | Modifiers::COMMAND);
+    assert!(is_red(pixel_at(&mut harness, behind)));
+
+    // Lock: drawn tinted blue, and no longer selectable.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::L, Modifiers::NONE);
+    assert_eq!((counts(&harness).selected, counts(&harness).locked), (0, 2));
+    shot(&mut harness, "faces_locked");
+    let p = pixel_at(&mut harness, behind);
+    assert!(p[2] > 100 && p[2] > p[0], "grayed, tinted blue: {p:?}");
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(counts(&harness).selected, 0);
+    key(&mut harness, Key::L, Modifiers::ALT);
+    assert_eq!(counts(&harness).locked, 0);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(counts(&harness).selected, 2);
+    // Undo takes back the selection, then the unlock.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(counts(&harness).locked, 2);
 }
 
 /// Meshes a real splat scene and saves views of the splats and the mesh:

@@ -68,6 +68,17 @@ struct MaterialUniform {
     uv_transforms: [[f32; 4]; 10],
 }
 
+/// Some of a primitive's triangles, drawn in its place: the faces left to
+/// draw while some are hidden. [`super::MeshDraw::primitive`] names it by
+/// `id`; it shares the primitive's vertices.
+#[derive(Clone, Debug)]
+pub struct FaceSubset {
+    pub id: Id,
+    pub primitive: Id,
+    /// Vertex indices into the primitive, three per triangle (not empty).
+    pub indices: std::sync::Arc<[u32]>,
+}
+
 pub(crate) struct MeshCache {
     pub primitives: HashMap<Id, GpuPrimitive>,
     pub materials: HashMap<Id, GpuMaterial>,
@@ -148,14 +159,15 @@ impl MeshCache {
         }
     }
 
-    /// Uploads whatever `scenes` use that isn't on the GPU yet, and drops
-    /// what none of them uses any more.
+    /// Uploads whatever `scenes` and `subsets` use that isn't on the GPU
+    /// yet, and drops what none of them uses any more.
     pub fn sync<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         mips: &mut MipGenerator,
         scenes: impl Iterator<Item = &'a MeshScene>,
+        subsets: &[FaceSubset],
     ) {
         let mut used_primitives = HashSet::new();
         let mut used_materials = HashSet::new();
@@ -183,7 +195,31 @@ impl MeshCache {
             }
         }
         queue.submit([encoder.finish()]);
+        for s in subsets.iter().filter(|s| !s.indices.is_empty()) {
+            let Some(base) = self.primitives.get(&s.primitive) else {
+                continue;
+            };
+            used_primitives.insert(s.id);
+            if self.primitives.contains_key(&s.id) {
+                continue;
+            }
+            let subset = GpuPrimitive {
+                // A handle to the same buffer.
+                vertices: base.vertices.clone(),
+                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("shown faces"),
+                    contents: bytemuck::cast_slice(&s.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+                index_count: s.indices.len() as u32,
+                min: base.min,
+                max: base.max,
+                material: base.material,
+            };
+            self.primitives.insert(s.id, subset);
+        }
         self.primitives.retain(|id, _| used_primitives.contains(id));
+
         self.materials.retain(|id, _| used_materials.contains(id));
         self.textures.retain(|key, _| used_textures.contains(key));
     }

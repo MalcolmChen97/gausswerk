@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Vec3};
-use gw_core::faces::{FaceSelectionChange, split_off_selected_faces};
+use gw_core::faces::{FaceChange, split_off_selected_faces};
 use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
@@ -298,7 +298,7 @@ impl ShellPanel {
                 )
                 .clicked();
             if select
-                && let Some(change) = FaceSelectionChange::from_hits(
+                && let Some(change) = FaceChange::from_hits(
                     "Select Hidden Faces",
                     doc,
                     &measured

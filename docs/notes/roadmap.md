@@ -47,8 +47,8 @@ transmission/clearcoat/sheen/specular/ior, `KHR_lights_punctual`, `KHR_mesh_quan
 Draco/meshopt), picking/selecting nodes in the viewport and per-node transforms in
 the Outliner, alpha-masked shadow casters, soft shadows / cascades for large scenes, splats
 casting shadows, persisting the HDRI path. Mesh editing (so simple stand-ins, like Outer
-Shell blockers, need no other app): mesh primitives done (Primitives → Make Mesh), then hide/lock for faces (per-`PlacedPrimitive` bitsets
-beside `Document::faces`, the same keys, so stale entries and undo behave alike), transforms
+Shell blockers, need no other app): mesh primitives (Primitives → Make Mesh) and hide/lock
+for faces done; face flags (hidden, locked) saved in projects; transforms
 of selected faces (new primitives via a `SetLayer`), painting faces (vertex colors or a
 per-face color attribute on a new `Primitive`; meshes stay shared and immutable). Mesh-to-splat (see `docs/design/mesh-to-splat.md`):
 try it on real models (DamagedHelmet, an architectural glb) and time it; more than one GPU

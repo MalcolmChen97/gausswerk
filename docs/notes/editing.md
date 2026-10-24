@@ -36,8 +36,24 @@
   Not on layers being previewed (`preview_layer`). Select All / None / Invert and Delete (Del:
   `delete_selected_faces`, a `SetLayer` per layer with `Primitive::subset` of the rest) cover
   faces; Edit → Split Off Selected Faces moves them to "<name> part" layers (same transform).
-  Hide, lock, cut/copy and transforms are splats only. Status line and Scene tab show the face
-  count. Tests: `faces::tests`, `outer_shell_selects_the_inside`.
+  Hide (H, Shift+H, Alt+H) and Lock (L, Alt+L) cover faces too: `Document::faces` is
+  `FaceStates` (a `FaceSet` per `FaceFlag`: selected, hidden, locked; same keys), changed by one
+  command type, `FaceChange` (swaps per-key bits; `from_fn` for any flag; selection changes go
+  through `select`, which keeps hidden/locked faces' bits, and `FaceStroke` never hits them).
+  Hiding/locking deselects (`flag_faces`, a `Batch` of two `FaceChange`s). Geometry edits that
+  make new primitives carry flags over (`carry_flags` with `Replaced { old, new, kept }`; delete
+  and split keep hidden + locked, which can't be selected so always stay in the rest). Drawing:
+  `Document::drawn_faces` = the shown triangles' indices per placed primitive with hidden faces,
+  keyed by the hidden bits' id; the app keeps them (`App::drawn_faces`, on each edit), passes
+  them to `SceneRenderer::sync_meshes` as `FaceSubset`s (an index buffer sharing the
+  primitive's vertex buffer: `wgpu::Buffer` clones are handles) and makes the draw name the
+  subset (all hidden: no draw), so every pass (shadows, sky maps, contact shadows, picks)
+  skips them. `render_faces` (Surface/click) leaves them out. Exports use
+  `Document::scene_as_shown` (subsets without them); the mesh-to-splat bake still sees them.
+  Locked faces are drawn over (with "Tint locked splats") by `fs_locked`: the surface shaded
+  again, grayed and tinted like locked splats. Not saved in projects yet (nor is the
+  selection). Cut/copy are splats only. Status line and Scene tab show the face count.
+  Tests: `faces::tests`, `outer_shell_selects_the_inside`, `mesh_faces_hide_and_lock`.
 - Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
   `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
   by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared

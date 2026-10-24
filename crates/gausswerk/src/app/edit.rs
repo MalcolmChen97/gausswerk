@@ -121,6 +121,7 @@ pub fn sync_meshes<'a>(
     render_state: Option<&egui_wgpu::RenderState>,
     doc: &'a Document,
     previews: impl Iterator<Item = &'a MeshScene>,
+    subsets: &[gw_render::FaceSubset],
 ) {
     let Some(rs) = render_state else {
         return;
@@ -132,7 +133,8 @@ pub fn sync_meshes<'a>(
             .iter()
             .filter_map(|l| l.mesh_scene())
             .chain(previews);
-        res.scene.sync_meshes(&rs.device, &rs.queue, scenes);
+        res.scene
+            .sync_meshes(&rs.device, &rs.queue, scenes, subsets);
     }
 }
 
