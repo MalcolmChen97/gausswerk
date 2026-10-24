@@ -138,6 +138,40 @@ pub fn sync_meshes<'a>(
     }
 }
 
+/// The image of the faces seen that `stroke` tests against (see
+/// `FaceStroke::needs_seen`), drawn on the GPU: far faster than the stroke
+/// draws it itself on heavy meshes. `None` where it can't be (on the web,
+/// or before the meshes are synced).
+pub fn render_face_ids(
+    render_state: Option<&egui_wgpu::RenderState>,
+    doc: &Document,
+    stroke: &gw_core::faces::FaceStroke,
+) -> Option<Vec<u32>> {
+    let rs = render_state?;
+    let (view_proj, size) = stroke.seen_view();
+    let placed = doc.placed_primitives();
+    // Numbered as the stroke numbers them: in order, one after another.
+    let mut first = 0;
+    let draws: Vec<gw_render::FaceIdDraw> = placed
+        .iter()
+        .map(|p| {
+            let draw = gw_render::FaceIdDraw {
+                primitive: p.primitive,
+                matrix: p.matrix,
+                first,
+                hidden: doc.faces.hidden.get(&p.key).map(|b| &b.words[..]),
+            };
+            first += (p.primitive.indices.len() / 3) as u32;
+            draw
+        })
+        .collect();
+    let mut renderer = rs.renderer.write();
+    let res = renderer.callback_resources.get_mut::<ViewportResources>()?;
+    let size = size.map(|v| v as u32);
+    res.scene
+        .render_face_ids(&rs.device, &rs.queue, view_proj, size, &draws)
+}
+
 /// "N splats, M triangles in K layer(s)" for the status line.
 pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
     let live = doc.layers.iter().filter(|l| !l.removed);

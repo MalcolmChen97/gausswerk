@@ -3158,6 +3158,118 @@ fn mesh_faces_hide_and_lock() {
     assert_eq!(counts(&harness).locked, 2);
 }
 
+/// The faces seen per pixel of `harness`'s view (with `width` pixels, if
+/// given), drawn on the GPU and on the CPU, and how long each took. `None`
+/// if the GPU can't.
+fn face_images(
+    harness: &Harness<'_, GausswerkApp>,
+    width: Option<f32>,
+) -> Option<(Vec<u32>, Vec<u32>, std::time::Duration, std::time::Duration)> {
+    let app = harness.state();
+    let doc = app.document.as_ref().unwrap();
+    let rect = app.viewport_rect;
+    let size = match width {
+        Some(w) => rect.size() * (w / rect.width()),
+        None => rect.size() * harness.ctx.pixels_per_point(),
+    };
+    let (view, proj) = (
+        app.camera.view_matrix(),
+        app.camera.projection_matrix(rect.width() / rect.height()),
+    );
+    let stroke = faces::FaceStroke::new(doc, view, proj, [size.x, size.y], false);
+    let (view_proj, size) = stroke.seen_view();
+    let start = std::time::Instant::now();
+    let gpu = edit::render_face_ids(app.render_state.as_ref(), doc, &stroke)?;
+    let gpu_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let cpu = faces::render_faces(doc, view_proj, size);
+    Some((gpu, cpu, gpu_time, start.elapsed()))
+}
+
+/// Adds a mesh layer of `shape` (untransformed) with `detail`.
+fn add_shape(
+    harness: &mut Harness<'_, GausswerkApp>,
+    shape: gw_core::primitive::Shape,
+    detail: gw_core::primitive::MeshDetail,
+) {
+    use gw_core::mesh::{Material, Mesh, MeshScene};
+    let p = shape.triangles(detail, std::sync::Arc::new(Material::default()));
+    let scene = MeshScene::single(Mesh::new("shape", vec![p]));
+    let mut layer = harness.state().mesh_layer("shape.glb", scene);
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("shape.glb".into(), layer);
+    harness.step();
+}
+
+#[test]
+fn faces_seen_drawn_on_the_gpu_match_the_cpu() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A box partly hiding a sphere, both in view.
+    let detail = gw_core::primitive::MeshDetail {
+        subdivisions: 24,
+        segments: 64,
+    };
+    let sphere = gw_core::primitive::Shape::Sphere { radius: 0.6 };
+    add_shape(&mut harness, sphere, detail);
+    let cube = gw_core::primitive::Shape::Box {
+        size: glam::Vec3::splat(0.5),
+    };
+    add_shape(&mut harness, cube, detail);
+    let Some((gpu, cpu, ..)) = face_images(&harness, None) else {
+        eprintln!("no face images on this GPU; skipping");
+        return;
+    };
+    let seen = |image: &[u32]| image.iter().filter(|&&f| f != faces::NO_FACE).count();
+    let differing = gpu.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+    assert!(
+        seen(&cpu) > 10_000,
+        "the meshes are in view: {}",
+        seen(&cpu)
+    );
+    // Only where the CPU and GPU part ways on a pixel center right on an
+    // edge, or on which of two tiny faces a pixel gets.
+    assert!(
+        differing * 100 < seen(&cpu),
+        "{differing} of {} pixels differ",
+        seen(&cpu)
+    );
+    assert_eq!(gpu.len(), cpu.len());
+}
+
+#[test]
+#[ignore = "timing: cargo test --release -p gausswerk face_image_timing -- --ignored --nocapture"]
+fn face_image_timing() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // About 2M triangles.
+    let detail = gw_core::primitive::MeshDetail {
+        subdivisions: 400,
+        segments: 64,
+    };
+    let cube = gw_core::primitive::Shape::Box {
+        size: glam::Vec3::splat(1.0),
+    };
+    add_shape(&mut harness, cube, detail);
+    for _ in 0..6 {
+        let (gpu, cpu, gpu_time, cpu_time) = face_images(&harness, Some(1600.0)).unwrap();
+        let pairs = || gpu.iter().zip(&cpu);
+        let differing = pairs().filter(|(a, b)| a != b).count();
+        let seen = |f: u32| f != faces::NO_FACE;
+        let coverage = pairs().filter(|(a, b)| seen(**a) != seen(**b)).count();
+        eprintln!(
+            "{} px seen: GPU {gpu_time:.1?}, CPU {cpu_time:.1?}; another face at {differing}, seen by one only at {coverage}",
+            cpu.iter().filter(|&&f| seen(f)).count(),
+        );
+    }
+}
+
 #[test]
 fn primitives_fit_selected_faces() {
     let Some(mut harness) = harness() else {

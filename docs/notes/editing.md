@@ -84,6 +84,23 @@
   uploading an index list (~4.6 ms + 12 MB per step for 1M marked faces). Else
   `HighlightFaces::Indices` as before (`highlights_by_index_list_and_by_bitset_match` checks
   both draw the same).
+  The Surface/click image is drawn on the GPU where it can be: before a step that
+  `FaceStroke::needs_seen`, the app calls `edit::render_face_ids` →
+  `SceneRenderer::render_face_ids` (`scene/face_ids.rs`, `face_ids.wgsl`) and hands the result
+  over with `FaceStroke::set_seen`; on the web (it waits for the GPU) or if a primitive isn't
+  synced or its buffers exceed `max_storage_buffer_binding_size`, the stroke draws
+  `render_faces` itself. Vertices are pulled from storage buffers (the cache's index buffers,
+  now `INDEX | STORAGE`, and packed positions made on first use, kept while the cache keeps the
+  primitive; the cache's interleaved vertex buffers would hit the binding limit at ~1.6M
+  vertices), so a face's number (`first` + vertex index / 3) needs no `primitive_index`; hidden
+  faces go off screen in the vertex shader. A second draw (point list, one vertex per face)
+  puts faces that cover no pixel center (tested exactly when their box is within 4 px, else
+  by area < 1 px²) at their centroid, depth-tested after the faces like the CPU's points.
+  R32Uint + Depth32Float at viewport size, read back with padded rows. 2M triangles at
+  1600 × 1000 (`face_image_timing`, ignored): ~3–5 ms against ~37–51 ms on the CPU;
+  coverage matches pixel for pixel, the face differs only where many sub-pixel faces compete
+  for a pixel at nearly the same depth (`faces_seen_drawn_on_the_gpu_match_the_cpu`: under
+  1 % on a sphere and box; `face_ids_show_the_nearest_face_and_tiny_ones_as_points`).
 - Selection shapes and depth (`select.wgsl`, `selection.rs`): Rect, Capsule (brush steps) and
   `SelectionShape::Lasso(Arc<[[f32; 2]]>)` (filled on the CPU into an R8Uint mask, even-odd,
   by pixel centers; whole Gaussian = 8 points around the ellipse). `DepthLimit` (shared

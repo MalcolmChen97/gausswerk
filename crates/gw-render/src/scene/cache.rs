@@ -365,7 +365,8 @@ fn upload_primitive(device: &wgpu::Device, p: &Primitive) -> GpuPrimitive {
         indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh indices"),
             contents: bytemuck::cast_slice(&p.indices),
-            usage: wgpu::BufferUsages::INDEX,
+            // Also read by the face image (`face_ids.wgsl`).
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         }),
         index_count: p.indices.len() as u32,
         min: p.min,

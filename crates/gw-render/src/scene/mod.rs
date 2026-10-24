@@ -15,6 +15,7 @@
 mod bake;
 mod cache;
 pub(crate) mod environment;
+mod face_ids;
 mod mipmap;
 mod occlusion;
 mod sky_light;
@@ -34,6 +35,7 @@ pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
+pub use face_ids::FaceIdDraw;
 use mipmap::MipGenerator;
 pub use occlusion::ContactShadows;
 use occlusion::SkyOcclusion;
@@ -417,6 +419,8 @@ pub struct SceneRenderer {
     active: bool,
     /// The mesh-to-splat bake, made on first use.
     baker: Option<bake::Baker>,
+    /// Images of the face seen per pixel, made on first use.
+    face_ids: Option<face_ids::FaceIdRenderer>,
     sky: SkyOcclusion,
     /// The sun's shadow map of splats and meshes while splats are relit.
     sun: sun::SunShadows,
@@ -733,6 +737,7 @@ impl SceneRenderer {
             sun: Default::default(),
             sky_light: Default::default(),
             relight_listed: None,
+            face_ids: None,
         }
     }
 
@@ -963,14 +968,36 @@ impl SceneRenderer {
         Some((depth.is_finite() && depth < 1e30).then_some(depth))
     }
 
-    /// Uploads the index buffers of highlights that are new, drops those no
-    /// longer shown, and makes the pipelines they need.
     /// Whether highlights can mark faces by bitset
     /// ([`HighlightFaces::Bits`]); else they need index lists.
     pub fn masks_faces(&self) -> bool {
         self.mask_shading.is_some()
     }
 
+    /// The nearest face per pixel of `draws` (synced with
+    /// [`SceneRenderer::sync_meshes`]) seen through `view_proj`: an image
+    /// `size` pixels big, rows top to bottom, of [`FaceIdDraw::first`] plus
+    /// the face's index in its primitive, or `u32::MAX` where none is seen,
+    /// as `gw_core::faces::render_faces` makes it. Waits for the GPU, so
+    /// `None` on the web; also if a primitive isn't synced, or is too big.
+    pub fn render_face_ids(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        size: [u32; 2],
+        draws: &[FaceIdDraw],
+    ) -> Option<Vec<u32>> {
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        self.face_ids
+            .get_or_insert_with(|| face_ids::FaceIdRenderer::new(device))
+            .render(device, queue, &self.cache, view_proj, size, draws)
+    }
+
+    /// Uploads the index buffers of highlights that are new, drops those no
+    /// longer shown, and makes the pipelines they need.
     fn prepare_highlights(&mut self, device: &wgpu::Device, frame: &SceneFrame, items: &[Item]) {
         self.highlights
             .retain(|key, _| frame.highlights.iter().any(|h| h.key == *key));
@@ -1911,6 +1938,57 @@ mod tests {
         );
         // The background keeps its solid color where nothing is.
         assert_eq!(pixel(&pixels, 50, 2)[..3], [20, 20, 20]);
+    }
+
+    #[test]
+    fn face_ids_show_the_nearest_face_and_tiny_ones_as_points() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // Filling the view; a smaller one nearer, in the middle; and one far
+        // smaller than a pixel, at pixel (14.3, 14.3).
+        let far = quad(-10.0, 10.0, -10.0, 10.0, -10.0, Material::default());
+        let near = quad(-0.5, 0.5, -0.5, 0.5, -2.0, Material::default());
+        let tiny = quad(-0.304, -0.3005, 0.3005, 0.304, -1.0, Material::default());
+        let scenes = [&far, &near, &tiny];
+        let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        scene.sync_meshes(&device, &queue, scenes.iter().copied(), &[]);
+        let primitive = |s: &MeshScene| s.nodes[0].mesh.as_ref().unwrap().primitives[0].clone();
+        let primitives = scenes.map(primitive);
+        let proj = glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0);
+        let mut render = |hidden: Option<&[u32]>| {
+            let draws: Vec<FaceIdDraw> = primitives
+                .iter()
+                .enumerate()
+                .map(|(i, p)| FaceIdDraw {
+                    primitive: p,
+                    matrix: Mat4::IDENTITY,
+                    first: 2 * i as u32,
+                    hidden: hidden.filter(|_| i == 1),
+                })
+                .collect();
+            scene
+                .render_face_ids(&device, &queue, proj, [SIZE; 2], &draws)
+                .unwrap()
+        };
+        let ids = render(None);
+        let at = |ids: &[u32], x: u32, y: u32| ids[(y * SIZE + x) as usize];
+        assert!(
+            [2, 3].contains(&at(&ids, 32, 32)),
+            "near: {}",
+            at(&ids, 32, 32)
+        );
+        assert!([0, 1].contains(&at(&ids, 2, 2)));
+        assert!(
+            [4, 5].contains(&at(&ids, 14, 14)),
+            "tiny: {}",
+            at(&ids, 14, 14)
+        );
+        // Hidden faces are left out.
+        let ids = render(Some(&[0b11]));
+        assert!([0, 1].contains(&at(&ids, 32, 32)));
+        assert!(!ids.contains(&2) && !ids.contains(&3));
     }
 
     #[test]

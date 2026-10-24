@@ -912,7 +912,8 @@ pub fn marked_indices(primitive: &Primitive, words: &[u32]) -> Vec<u32> {
     out
 }
 
-const NO_FACE: u32 = u32::MAX;
+/// No face seen at a pixel of a [`render_faces`] image.
+pub const NO_FACE: u32 = u32::MAX;
 
 /// Which faces a selection stroke hits, worked out on the CPU from the
 /// camera the stroke is made with:
@@ -1215,6 +1216,34 @@ impl FaceStroke {
         });
     }
 
+    /// Whether a step with `shape` and `depth` needs the image of the faces
+    /// seen ([`render_faces`]) and it isn't made yet: one can then be made
+    /// faster elsewhere (on the GPU) and handed over with
+    /// [`FaceStroke::set_seen`].
+    pub fn needs_seen(&self, shape: &SelectionShape, depth: DepthLimit) -> bool {
+        let click = match shape {
+            SelectionShape::Rect { min, max } => (max[0] - min[0]) * (max[1] - min[1]) < 1.0,
+            SelectionShape::Attributes(_) => return false,
+            _ => false,
+        };
+        self.seen.is_none() && (click || matches!(depth, DepthLimit::Surface { .. }))
+    }
+
+    /// The camera (view-projection) and image size the stroke's image of
+    /// faces seen is drawn with.
+    pub fn seen_view(&self) -> (Mat4, [usize; 2]) {
+        (self.view_proj, self.size)
+    }
+
+    /// Takes `seen` as the image of the faces seen, as [`render_faces`]
+    /// would make it (from [`FaceStroke::seen_view`]); ignored if it's not
+    /// the size.
+    pub fn set_seen(&mut self, seen: Vec<u32>) {
+        if seen.len() == self.size[0] * self.size[1] {
+            self.seen = Some(seen);
+        }
+    }
+
     /// Clears the hits, for a new stroke made with the same geometry.
     pub fn reset(&mut self) {
         for p in &mut self.primitives {
@@ -1429,11 +1458,13 @@ fn to_pixels(to_clip: Mat4, point: Vec3, size: [usize; 2]) -> [f32; 2] {
 }
 
 /// Draws the faces `doc` places through `view_proj` into a `size` image of
-/// the nearest face's index (in [`Document::placed_primitives`] order) per
-/// pixel. Faces too small to cover a pixel center are drawn as a point at
-/// their centroid, so they can still be picked. Hidden faces, and faces
-/// reaching behind a perspective camera, are left out.
-fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u32> {
+/// the nearest face's index per pixel (rows top to bottom; [`NO_FACE`]
+/// where none is): numbered across [`Document::placed_primitives`] in
+/// order, each primitive's triangles after the last's. Faces too small to
+/// cover a pixel center are drawn as a point at their centroid, so they
+/// can still be picked. Hidden faces, and faces reaching behind a
+/// perspective camera, are left out.
+pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u32> {
     let [w, h] = size;
     // Every vertex in pixels, with its depth (0 at the near plane, 1 at the
     // far one: it's linear across a triangle on screen).

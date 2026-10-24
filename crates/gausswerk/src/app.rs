@@ -1255,6 +1255,12 @@ impl GausswerkApp {
                     if let Some(pending) = &mut self.pending_selection {
                         pending.finished |= step.finish;
                         if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
+                            if faces.needs_seen(&step.shape, step.depth)
+                                && let Some(seen) =
+                                    edit::render_face_ids(self.render_state.as_ref(), doc, faces)
+                            {
+                                faces.set_seen(seen);
+                            }
                             faces.step(doc, &step.shape, step.depth, step.begin);
                             // (A tool's hits aren't a selection to show.)
                             if pending.tool.is_none() {
