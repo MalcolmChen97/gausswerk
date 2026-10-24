@@ -15,7 +15,8 @@ use crate::{Command, Document, SplatState};
 
 mod faces;
 
-pub use faces::{FacePaint, average_face_color, paint_faces};
+pub(crate) use faces::selected_face_surface;
+pub use faces::{FacePaint, SurfaceTriangle, average_face_color, paint_faces};
 
 /// Rec. 709 luma weights.
 const LUMA: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);

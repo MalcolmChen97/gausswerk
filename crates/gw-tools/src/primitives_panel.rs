@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use glam::Vec3;
+use gw_core::faces::FaceChange;
 use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{AddLayer, Batch, Command, Layer, LayerContent, SelectionChange, Trs};
@@ -16,7 +17,8 @@ use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 /// the spacing, and would take a while to make.
 const MAX_SPLATS: usize = 4_000_000;
 
-/// How many selected splats to sample for colors and sizes.
+/// How many points of the selection (splats, points on faces) to sample
+/// for colors and sizes.
 const SAMPLE: usize = 4096;
 
 /// The most triangles a mesh primitive may have.
@@ -263,7 +265,7 @@ impl PrimitivesPanel {
 
     fn create(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
-        let use_selection = self.at_selection && ctx.target.selected > 0;
+        let use_selection = self.at_selection && ctx.target.is_selection();
         let match_spacing = self.match_spacing && self.output == Output::Splats;
         let sample = if use_selection || self.color_mode != ColorMode::Solid {
             SelectionSample::new(doc, SAMPLE, self.seed)
@@ -354,6 +356,9 @@ impl PrimitivesPanel {
         if let Some(none) = SelectionChange::select_none(doc) {
             commands.push(Box::new(none));
         }
+        if let Some(none) = FaceChange::select_none(doc) {
+            commands.push(Box::new(none));
+        }
         commands.push(Box::new(add));
         ctx.execute(Batch {
             name: format!("Create {}", self.kind.label()),
@@ -379,7 +384,7 @@ impl Panel for PrimitivesPanel {
             self.spacing = round_nicely(size / 50.0);
             self.sized = true;
         }
-        let has_selection = ctx.target.selected > 0;
+        let has_selection = ctx.target.is_selection();
         let mesh = self.output == Output::Mesh;
 
         ui.horizontal(|ui| {
@@ -448,7 +453,7 @@ impl Panel for PrimitivesPanel {
             ui.label("Color");
             ui.selectable_value(&mut self.color_mode, ColorMode::Solid, "Solid");
             ui.selectable_value(&mut self.color_mode, ColorMode::Average, "Average")
-                .on_hover_text("The average color of the selected splats.");
+                .on_hover_text("The average color of the selected splats and faces.");
             if !mesh {
                 ui.selectable_value(&mut self.color_mode, ColorMode::Texture, "Texture")
                     .on_hover_text(

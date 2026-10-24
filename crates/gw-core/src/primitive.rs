@@ -362,55 +362,100 @@ impl SelectionSample {
         (min, max)
     }
 
-    /// Samples up to `max` selected splats; `None` if nothing is selected.
+    /// Samples up to `max` points of the selection: selected splats, and
+    /// points spread evenly over the selected mesh faces (half each when
+    /// both are selected); `None` if nothing is selected.
     pub fn new(doc: &Document, max: usize, seed: u64) -> Option<Self> {
         let selected = doc.selected_indices();
-        if selected.is_empty() {
-            return None;
-        }
+        let faces = crate::paint::selected_face_surface(doc);
+        let face_max = match (selected.is_empty(), faces.is_empty()) {
+            (true, true) => return None,
+            (_, true) => 0,
+            (true, _) => max,
+            _ => max / 2,
+        };
         let mut rng = Rng::new(seed);
-        // Fainter splats are picked less often: they are mostly blur and
-        // floaters, and contribute less to what the surface looks like.
-        let mut picked = Vec::with_capacity(max.min(selected.len()));
-        let mut tries = 0;
-        while picked.len() < max.min(selected.len()) && tries < max * 20 {
-            tries += 1;
-            let i = selected[rng.below(selected.len())];
-            if rng.unit() < sigmoid(doc.splats.opacities[i as usize]) {
-                picked.push(i);
+        let mut out = Self {
+            colors: Vec::new(),
+            positions: Vec::new(),
+            mean_color: Vec3::ZERO,
+            median_size: 0.0,
+        };
+        let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
+        if !selected.is_empty() {
+            let max = max - face_max;
+            // Fainter splats are picked less often: they are mostly blur and
+            // floaters, and contribute less to what the surface looks like.
+            let mut picked = Vec::with_capacity(max.min(selected.len()));
+            let mut tries = 0;
+            while picked.len() < max.min(selected.len()) && tries < max * 20 {
+                tries += 1;
+                let i = selected[rng.below(selected.len())];
+                if rng.unit() < sigmoid(doc.splats.opacities[i as usize]) {
+                    picked.push(i);
+                }
+            }
+            if picked.is_empty() {
+                picked.push(selected[0]);
+            }
+            let world = extract_world(doc, &picked);
+            for (dc, &o) in world.sh_dc.iter().zip(&world.opacities) {
+                let c = sh_dc_to_rgb(*dc);
+                let w = sigmoid(o);
+                sum += c * w;
+                weight += w;
+                out.colors.push(c.clamp(Vec3::ZERO, Vec3::ONE));
+            }
+            out.positions
+                .extend(world.positions.iter().map(|&p| Vec3::from(p)));
+            let mut sizes: Vec<f32> = world
+                .scales
+                .iter()
+                .map(|s| {
+                    let mut s = Vec3::from(*s).exp().to_array();
+                    s.sort_by(f32::total_cmp);
+                    (s[1] * s[2]).sqrt()
+                })
+                .collect();
+            let mid = sizes.len() / 2;
+            out.median_size = *sizes.select_nth_unstable_by(mid, f32::total_cmp).1;
+        }
+        if !faces.is_empty() {
+            // Triangles picked in proportion to their area, points uniform
+            // in them: an even spread, as `bounds_in` expects.
+            let mut total = 0.0;
+            let cumulative: Vec<f32> = faces
+                .iter()
+                .map(|t| {
+                    total += t.area();
+                    total
+                })
+                .collect();
+            for _ in 0..face_max {
+                let r = rng.unit() * total;
+                let t = &faces[cumulative.partition_point(|&c| c < r).min(faces.len() - 1)];
+                let (u, v) = (rng.unit(), rng.unit());
+                // Folding the unit square onto the triangle keeps it uniform.
+                let (u, v) = if u + v > 1.0 {
+                    (1.0 - u, 1.0 - v)
+                } else {
+                    (u, v)
+                };
+                let w = [1.0 - u - v, u, v];
+                let at = |values: [Vec3; 3]| (0..3).map(|k| values[k] * w[k]).sum::<Vec3>();
+                let color = at(t.colors).clamp(Vec3::ZERO, Vec3::ONE);
+                out.positions.push(at(t.corners));
+                out.colors.push(color);
+                sum += color;
+                weight += 1.0;
+            }
+            if selected.is_empty() {
+                // No splats to match: about 20 000 splats over the faces.
+                out.median_size = (total / 20_000.0).sqrt() * SplatStyle::default().size;
             }
         }
-        if picked.is_empty() {
-            picked.push(selected[0]);
-        }
-        let world = extract_world(doc, &picked);
-        let colors: Vec<Vec3> = world.sh_dc.iter().map(|&dc| sh_dc_to_rgb(dc)).collect();
-        let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
-        for (c, &o) in colors.iter().zip(&world.opacities) {
-            let w = sigmoid(o);
-            sum += *c * w;
-            weight += w;
-        }
-        let mut sizes: Vec<f32> = world
-            .scales
-            .iter()
-            .map(|s| {
-                let mut s = Vec3::from(*s).exp().to_array();
-                s.sort_by(f32::total_cmp);
-                (s[1] * s[2]).sqrt()
-            })
-            .collect();
-        let mid = sizes.len() / 2;
-        let median_size = *sizes.select_nth_unstable_by(mid, f32::total_cmp).1;
-        Some(Self {
-            positions: world.positions.iter().map(|&p| Vec3::from(p)).collect(),
-            colors: colors
-                .iter()
-                .map(|c| c.clamp(Vec3::ZERO, Vec3::ONE))
-                .collect(),
-            mean_color: (sum / weight.max(1e-6)).clamp(Vec3::ZERO, Vec3::ONE),
-            median_size,
-        })
+        out.mean_color = (sum / weight.max(1e-6)).clamp(Vec3::ZERO, Vec3::ONE);
+        Some(out)
     }
 }
 
@@ -609,6 +654,56 @@ mod tests {
         };
         let (tmin, tmax) = turned.bounds_in(turn);
         assert!(tmin.abs_diff_eq(min, 1e-4) && tmax.abs_diff_eq(max, 1e-4));
+    }
+
+    #[test]
+    fn selection_sample_covers_selected_faces() {
+        use crate::faces::FaceChange;
+        use crate::mesh::{Material, Mesh, MeshScene};
+        use crate::{Layer, Trs};
+        use std::sync::Arc;
+        // A 4 × 2 plane in a dark orange, in a layer turned to stand upright.
+        let material = Material {
+            base_color: [0.5, 0.2, 0.0, 1.0],
+            ..Material::default()
+        };
+        let plane = Shape::Plane {
+            width: 4.0,
+            depth: 2.0,
+        }
+        .triangles(MeshDetail::default(), Arc::new(material));
+        let mut layer = Layer::mesh("m", MeshScene::single(Mesh::new("m", vec![plane])));
+        let turn = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        layer.transform = Trs {
+            translation: Vec3::new(0.0, 5.0, 0.0),
+            rotation: turn,
+            scale: Vec3::ONE,
+        };
+        let mut doc = Document::with_layer(layer);
+        assert!(SelectionSample::new(&doc, 1000, 0).is_none());
+        let mut all = FaceChange::select_all(&doc).unwrap();
+        crate::Command::apply(&mut all, &mut doc);
+        let sample = SelectionSample::new(&doc, 1000, 0).unwrap();
+        assert_eq!(sample.positions.len(), 1000);
+        // In the layer's frame: the plane's extent, flat in Y.
+        let (min, max) = sample.bounds_in(turn);
+        let center = turn.inverse() * Vec3::new(0.0, 5.0, 0.0);
+        assert!(
+            (min - center).abs_diff_eq(Vec3::new(-2.0, 0.0, -1.0), 0.1),
+            "{min}"
+        );
+        assert!(
+            (max - center).abs_diff_eq(Vec3::new(2.0, 0.0, 1.0), 0.1),
+            "{max}"
+        );
+        // The material's color as shown (display, sRGB).
+        let orange = Vec3::new(0.735, 0.485, 0.0);
+        assert!(
+            sample.mean_color.abs_diff_eq(orange, 0.01),
+            "{}",
+            sample.mean_color
+        );
+        assert!(sample.median_size > 0.0);
     }
 
     #[test]

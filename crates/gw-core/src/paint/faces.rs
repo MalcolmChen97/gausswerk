@@ -215,6 +215,54 @@ fn split_off(q: &mut Primitive, only: &[u32], weights: Vec<f32>) -> Vec<f32> {
     out
 }
 
+/// A selected face in world space, with its corners' shown colors.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceTriangle {
+    pub corners: [Vec3; 3],
+    /// Display colors (0..1) as shown: material, vertex colors, layer
+    /// adjustment and node tint (textures left out).
+    pub colors: [Vec3; 3],
+}
+
+impl SurfaceTriangle {
+    pub fn area(&self) -> f32 {
+        let [a, b, c] = self.corners;
+        (b - a).cross(c - a).length() * 0.5
+    }
+}
+
+/// The selected faces of shown mesh layers, in world space.
+pub(crate) fn selected_face_surface(doc: &Document) -> Vec<SurfaceTriangle> {
+    let mut out = Vec::new();
+    for (placed, bits) in doc.selected_faces() {
+        let Some(color) = shown_color(doc, &placed.key) else {
+            continue;
+        };
+        let p = placed.primitive;
+        let base = Vec3::from_slice(&p.material.base_color[..3]);
+        let shown = |v: u32| {
+            let vertex = p
+                .colors
+                .as_ref()
+                .map_or(Vec3::ONE, |c| Vec3::from_slice(&c[v as usize][..3]));
+            linear_to_srgb(color * (base * vertex))
+        };
+        for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
+            if bits.contains(t) {
+                out.push(SurfaceTriangle {
+                    corners: tri.map(|v| {
+                        placed
+                            .matrix
+                            .transform_point3(p.positions[v as usize].into())
+                    }),
+                    colors: tri.map(shown),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The average shown color (display, 0..1) of placed primitives' vertices,
 /// weighted; `None` if they have no weight.
 pub fn average_face_color(doc: &Document, faces: &[FacePaint]) -> Option<(Vec3, f32)> {

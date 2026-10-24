@@ -3159,6 +3159,46 @@ fn mesh_faces_hide_and_lock() {
 }
 
 #[test]
+fn primitives_fit_selected_faces() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Only a mesh: a quad in the z = 0.5 plane.
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.0, 1.0, 0.5));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .set_document("quad.glb".into(), Document::with_layer(layer));
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(harness.state().face_counts.selected, 2);
+
+    open_panel(&mut harness, "Primitives");
+    harness.get_by_label("Mesh").click();
+    harness.get_by_label("Plane").click();
+    harness.step();
+    harness.get_by_label("Create Plane").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), 2);
+    // Lying in the quad, covering it, and the faces deselected.
+    let normal = d.layers[1].transform.rotation * glam::Vec3::Y;
+    assert!(normal.z.abs() > 0.999, "{normal}");
+    let (lo, hi) = d.mesh_bounds(Some(1)).unwrap();
+    let expected = (
+        glam::Vec3::new(-1.2, -1.0, 0.5),
+        glam::Vec3::new(0.0, 1.0, 0.5),
+    );
+    assert!(lo.abs_diff_eq(expected.0, 0.05), "{lo}");
+    assert!(hi.abs_diff_eq(expected.1, 0.05), "{hi}");
+    assert_eq!(harness.state().face_counts.selected, 0);
+}
+
+#[test]
 fn paint_brush_paints_mesh_faces() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

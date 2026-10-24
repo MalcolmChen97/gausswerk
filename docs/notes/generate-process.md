@@ -7,7 +7,12 @@
   Colors: solid, the selection's average, or "Texture" = random opacity-weighted selected splats
   (`SelectionSample`). With a selection it's placed in its principal frame (planes at the
   median height, sized to its 2–98 % percentile bounds (`SelectionSample::bounds_in`), spacing from its median splat size), else at the camera
-  target (`EditorContext::camera`). It becomes a new layer whose transform holds the
+  target (`EditorContext::camera`). Selected mesh faces count as selection too:
+  `SelectionSample` then also takes points spread evenly over them (triangles by area,
+  uniform inside; half the sample each with splats too; colors as shown, textures left out;
+  without splats the spacing aims at ~20k splats over their area), and the frame is the
+  transform target's (`Document::target_stats`, face corners included); the face selection is
+  cleared with the splats'. It becomes a new layer whose transform holds the
   placement, and the selection is cleared so W/E/R move the layer in its own axes.
   Make → Mesh makes the same shapes as triangles instead (`Shape::triangles`,
   `primitive/mesh.rs`), as a mesh layer: one primitive with smooth normals on curved parts,
