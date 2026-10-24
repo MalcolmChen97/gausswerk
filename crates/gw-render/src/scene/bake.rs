@@ -627,7 +627,7 @@ impl SceneRenderer {
             orthographic: false,
         };
         // The frame's shadow map is off: the sun's maps above stand in.
-        let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera);
+        let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera, None);
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         queue.submit([encoder.finish()]);
         let frame_group = frame_bind_group(

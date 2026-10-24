@@ -112,6 +112,10 @@
   in world units at the surface) around the surface points under the stroke. While a
   selection tool is active in Range mode, `FrameParams::depth_range` shows it: splats in front
   of it are drawn cool gray, beyond it warm gray (under the selection tint, which stays).
+  Meshes too: `SceneFrame::depth_range` → `Frame::range` (`frame.wgsl`), and `ranged` in
+  `mesh.wgsl` grays each fragment by its view depth (opaque, blended and locked faces; the
+  grays in linear RGB). Per fragment, so a face straddling a limit shows split, though faces
+  are hit by their centroid's depth (`meshes_outside_a_depth_range_are_grayed`).
   During a Subtract or Intersect stroke, splats selected now that the stroke would drop are
   drawn muted (gray with a little of the selection tint; `LOOK_DROPPED` in `splat.wgsl`), so
   intersecting shows where the old selection is; Set mode doesn't show what it replaces.

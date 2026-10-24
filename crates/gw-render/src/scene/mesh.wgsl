@@ -132,17 +132,32 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     return Shaded(light(s, v), alpha);
 }
 
+// Outside a Range selection's depths (`frame.range`): flat gray, cool in
+// front of it and warm beyond it, like the splats there (their grays in
+// linear RGB). Under the selection's highlight, which stays.
+const NEAR_GRAY = vec3<f32>(0.70, 0.89, 1.36);
+const FAR_GRAY = vec3<f32>(1.23, 0.89, 0.61);
+
+fn ranged(rgb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
+    if frame.range.z == 0.0 || (depth >= frame.range.x && depth <= frame.range.y) {
+        return rgb;
+    }
+    let gray = 0.05 + 0.6 * dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return gray * select(FAR_GRAY, NEAR_GRAY, depth < frame.range.x);
+}
+
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(ranged(s.color, in.world), 1.0);
 }
 
 // Premultiplied alpha, for blending.
 @fragment
 fn fs_blend(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front);
-    return vec4<f32>(s.color * s.alpha, s.alpha);
+    return vec4<f32>(ranged(s.color, in.world) * s.alpha, s.alpha);
 }
 
 // The selection's color (the splats' highlight, in linear RGB) and how much
@@ -166,7 +181,7 @@ const FACE_LOCKED_TINT = vec3<f32>(0.073, 0.214, 0.787);
 
 fn locked_color(in: VsOut, front: bool) -> vec4<f32> {
     let s = shade(in, front);
-    let luma = dot(s.color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let luma = dot(ranged(s.color, in.world), vec3<f32>(0.2126, 0.7152, 0.0722));
     let rgb = mix(vec3<f32>(luma), FACE_LOCKED_TINT, 0.45);
     return vec4<f32>(rgb * s.alpha, s.alpha);
 }

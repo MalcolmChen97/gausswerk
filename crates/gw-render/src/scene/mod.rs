@@ -178,6 +178,10 @@ pub struct SceneFrame {
     pub pick: Option<[f32; 2]>,
     /// Faces drawn over in the selection's color.
     pub highlights: Vec<FaceHighlight>,
+    /// Show this view-depth range (near, far) of a Range selection: mesh
+    /// surfaces in front of it are drawn cool gray, those beyond it warm
+    /// gray (as `FrameParams::depth_range` does for splats).
+    pub depth_range: Option<[f32; 2]>,
 }
 
 /// Some triangles of a draw, highlighted as selected (or locked).
@@ -269,6 +273,7 @@ struct FrameUniform {
     sun_color: [f32; 4],
     env: [f32; 4],
     shadow: [f32; 4],
+    range: [f32; 4],
     sh: [[f32; 4]; 9],
 }
 
@@ -839,7 +844,7 @@ impl SceneRenderer {
             forward: -frame.view.row(2).truncate(),
             orthographic: frame.proj.w_axis.w == 1.0,
         };
-        let uniform = self.frame_uniform(lighting, &shadow, &camera);
+        let uniform = self.frame_uniform(lighting, &shadow, &camera, frame.depth_range);
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
         let post = PostUniform {
             inv_proj: proj.inverse().to_cols_array_2d(),
@@ -1423,6 +1428,7 @@ impl SceneRenderer {
         lighting: &Lighting,
         shadow: &ShadowMap,
         camera: &FrameCamera,
+        depth_range: Option<[f32; 2]>,
     ) -> FrameUniform {
         let sun = lighting
             .sun
@@ -1451,6 +1457,7 @@ impl SceneRenderer {
                 matches!(lighting.background, Background::Environment { .. }) as u32 as f32,
             ],
             shadow: [shadow.texel, SHADOW_SIZE as f32, 0.0, 0.0],
+            range: depth_range.map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
             sh: self.environment.sh,
         }
     }
@@ -1718,6 +1725,8 @@ mod tests {
         highlights: Vec<FaceHighlight>,
         /// Leave out highlights by bitset if the device can't draw them.
         needs_masks: bool,
+        /// [`SceneFrame::depth_range`].
+        depth_range: Option<[f32; 2]>,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1788,6 +1797,7 @@ mod tests {
             lighting,
             pick: None,
             highlights: layers.highlights.clone(),
+            depth_range: layers.depth_range,
         };
         let splat_frame = FrameParams {
             view: Mat4::IDENTITY,
@@ -1938,6 +1948,47 @@ mod tests {
         );
         // The background keeps its solid color where nothing is.
         assert_eq!(pixel(&pixels, 50, 2)[..3], [20, 20, 20]);
+    }
+
+    #[test]
+    fn meshes_outside_a_depth_range_are_grayed() {
+        let red = Material {
+            base_color: [1.0, 0.0, 0.0, 1.0],
+            unlit: true,
+            ..Default::default()
+        };
+        // Left half at depth 3, right half at depth 6.
+        let near = quad(-10.0, 0.0, -10.0, 10.0, -3.0, red.clone());
+        let far = quad(0.0, 20.0, -20.0, 20.0, -6.0, red);
+        let shot = |depth_range| {
+            let layers = TestLayers {
+                depth_range,
+                ..Default::default()
+            };
+            render_layers(&[&near, &far], None, &layers, Lighting::default(), 1.0, 0)
+        };
+        let Some(plain) = shot(None) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let red = |p: [u8; 4]| p[0] > 200 && p[1] < 60 && p[2] < 60;
+        assert!(red(pixel(&plain, 16, 32)) && red(pixel(&plain, 48, 32)));
+        // Range 2–4: the far half warm gray.
+        let ranged = shot(Some([2.0, 4.0])).unwrap();
+        let (inside, beyond) = (pixel(&ranged, 16, 32), pixel(&ranged, 48, 32));
+        assert!(red(inside), "in range: {inside:?}");
+        assert!(
+            beyond[1] > 60 && beyond[0] > beyond[2],
+            "warm gray: {beyond:?}"
+        );
+        // Range 5–7: the near half cool gray.
+        let ranged = shot(Some([5.0, 7.0])).unwrap();
+        let (before, inside) = (pixel(&ranged, 16, 32), pixel(&ranged, 48, 32));
+        assert!(red(inside), "in range: {inside:?}");
+        assert!(
+            before[1] > 60 && before[2] > before[0],
+            "cool gray: {before:?}"
+        );
     }
 
     #[test]
@@ -2554,6 +2605,7 @@ mod tests {
             lighting: contact_lighting(true),
             pick: None,
             highlights: Vec::new(),
+            depth_range: None,
         };
         let splat_frame = FrameParams {
             view: frame.view,

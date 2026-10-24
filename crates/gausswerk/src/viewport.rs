@@ -447,6 +447,7 @@ pub fn viewport_shape(
         lighting: extras.lighting,
         pick: extras.pick,
         highlights: extras.face_highlights,
+        depth_range: extras.depth_range,
     };
     let histograms = extras.histograms;
     let grid = settings.grid.then(|| GridFrame {
