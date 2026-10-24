@@ -591,6 +591,7 @@ pub(super) fn depth_frame(
         paint_preview: None,
         tint_selected: false,
         only_selected,
+        rings: false,
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,

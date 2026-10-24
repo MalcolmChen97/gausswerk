@@ -39,7 +39,8 @@ struct SelectParams {
     radius: f32,
     kind: u32,
     whole: u32,
-    mip: u32,
+    // Bit 0: Mip-Splatting filter; bit 1: rings view.
+    projection: u32,
     count: u32,
     groups_x: u32,
     depth_mode: u32,
@@ -185,6 +186,8 @@ pub(crate) struct SelectFrame<'a> {
     pub proj: &'a glam::Mat4,
     pub viewport_px: [f32; 2],
     pub mip: bool,
+    /// The rings view ([`crate::FrameParams::rings`]).
+    pub rings: bool,
     pub place: Placement,
     pub lattice: &'a LatticePoints,
 }
@@ -318,7 +321,7 @@ impl SelectionBuffers {
             radius,
             kind,
             whole: request.whole_gaussian as u32,
-            mip: frame.mip as u32,
+            projection: frame.mip as u32 | (frame.rings as u32) << 1,
             count,
             groups_x: groups.0,
             depth_mode,

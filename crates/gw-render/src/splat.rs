@@ -65,6 +65,9 @@ pub struct FrameParams {
     pub tint_selected: bool,
     /// Draw only the selected splats (depth maps of what's meshed).
     pub only_selected: bool,
+    /// Draw a ring at each splat's edge, opaque enough to see whatever the
+    /// splat's opacity: shows where faint splats reach (e.g. through a roof).
+    pub rings: bool,
     /// Hide splats behind meshes, using the depth given to
     /// [`SplatRenderer::paint`] (see `SceneRenderer::occluder`).
     pub mesh_occlusion: bool,
@@ -1030,7 +1033,8 @@ impl SplatRenderer {
                 frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
                 (!frame.tint_selected) as u32
                     | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1
-                    | (frame.only_selected as u32) << 2,
+                    | (frame.only_selected as u32) << 2
+                    | (frame.rings as u32) << 3,
             ],
             range: frame
                 .depth_range
@@ -1073,6 +1077,7 @@ impl SplatRenderer {
             proj: &frame.proj,
             viewport_px: frame.viewport_px,
             mip: frame.mip_filter,
+            rings: frame.rings,
             place,
             lattice: &lattice,
         };
@@ -1587,10 +1592,14 @@ mod tests {
             begin: true,
             finish: true,
         };
-        select_request(device, queue, renderer, splats, proj, request, mip_filter)
+        select_request(
+            device, queue, renderer, splats, proj, request, mip_filter, false,
+        )
     }
 
-    /// Runs `request` (which must finish) on the GPU and returns the hit indices.
+    /// Runs `request` (which must finish) on the GPU and returns the hit
+    /// indices, in the rings view if `rings`.
+    #[allow(clippy::too_many_arguments)]
     fn select_request(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1599,6 +1608,7 @@ mod tests {
         proj: Mat4,
         request: SelectionRequest,
         mip_filter: bool,
+        rings: bool,
     ) -> Vec<usize> {
         let mut frame = FrameParams {
             view: Mat4::IDENTITY,
@@ -1617,6 +1627,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -1682,6 +1693,7 @@ mod tests {
                 paint_preview: None,
                 tint_selected: true,
                 only_selected: false,
+                rings: false,
                 mesh_occlusion: false,
                 exposure: 1.0,
                 relight: None,
@@ -1828,6 +1840,7 @@ mod tests {
                 proj,
                 request,
                 false,
+                false,
             )
         };
         let all = SelectionShape::Rect {
@@ -1965,6 +1978,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rings_make_faint_splats_selectable_to_their_edge() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        // σ = 1 at 10 units: 5 px, so its ring is about 14 px from the center.
+        // Opacity 0.25 %: too faint to draw, except as a ring.
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        cloud.opacities[0] = -6.0;
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
+        let center = gw_core::SelectionShape::Rect {
+            min: [45.0, 45.0],
+            max: [55.0, 55.0],
+        };
+        // Over the ring, not the center.
+        let ring = gw_core::SelectionShape::Rect {
+            min: [60.0, 40.0],
+            max: [70.0, 60.0],
+        };
+        for (shape, whole, rings, hit) in [
+            (&center, false, false, false),
+            (&center, false, true, true),
+            (&ring, true, false, false),
+            (&ring, true, true, true),
+            (&ring, false, true, false),
+        ] {
+            let request = SelectionRequest {
+                shape: shape.clone(),
+                whole_gaussian: whole,
+                depth: DepthLimit::Off,
+                begin: true,
+                finish: true,
+            };
+            let proj = test_perspective();
+            let hits = select_request(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                proj,
+                request,
+                false,
+                rings,
+            );
+            assert_eq!(
+                !hits.is_empty(),
+                hit,
+                "whole {whole}, rings {rings}, {shape:?}"
+            );
+        }
+    }
+
     /// Draws one big splat at the center of a 64 px target and returns the
     /// center pixel, with the splat selected or not.
     fn render_center_pixel(selected: bool) -> Option<[u8; 4]> {
@@ -2048,7 +2117,12 @@ mod tests {
         stroke: Option<(SelectionRequest, SelectionMode)>,
         /// Relights the splats.
         relight: Option<Relight>,
+        /// Draws rings at the splats' edges.
+        rings: bool,
     }
+
+    /// Side of the image [`render_image`] draws, in pixels.
+    const TEST_SIZE: u32 = 64;
 
     /// [`render_center`], with any of the [`Previews`].
     fn render_center_with(
@@ -2059,14 +2133,30 @@ mod tests {
         layer: LayerParams,
         previews: Previews,
     ) -> [u8; 4] {
+        let pixels = render_image(device, queue, renderer, splats, layer, previews);
+        let i = ((TEST_SIZE / 2 * TEST_SIZE + TEST_SIZE / 2) * 4) as usize;
+        pixels[i..i + 4].try_into().unwrap()
+    }
+
+    /// Renders `splats` like [`render_center_with`], and returns the whole
+    /// `TEST_SIZE`² image (RGBA, row by row).
+    fn render_image(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SplatRenderer,
+        splats: &mut GpuSplats,
+        layer: LayerParams,
+        previews: Previews,
+    ) -> Vec<u8> {
         let Previews {
             transform: selection_transform,
             lattice: selection_lattice,
             stroke,
             relight,
+            rings,
         } = previews;
         let format = TEST_FORMAT;
-        let size = 64;
+        let size = TEST_SIZE;
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -2099,6 +2189,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings,
             mesh_occlusion: false,
             exposure: 1.0,
             relight,
@@ -2144,9 +2235,53 @@ mod tests {
         queue.submit([encoder.finish()]);
         readback.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let pixels = readback.get_mapped_range(..).unwrap();
-        let i = ((size / 2 * size + size / 2) * 4) as usize;
-        pixels[i..i + 4].try_into().unwrap()
+        readback.get_mapped_range(..).unwrap().to_vec()
+    }
+
+    #[test]
+    fn rings_show_the_edges_of_faint_splats() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        // Opacity 0.25 %: below what a pixel can show anywhere.
+        cloud.opacities[0] = -6.0;
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        // The red channel of the middle row.
+        let mut middle_row = |rings| {
+            let previews = Previews {
+                rings,
+                ..Default::default()
+            };
+            let image = render_image(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                LayerParams::default(),
+                previews,
+            );
+            let row = (TEST_SIZE / 2 * TEST_SIZE * 4) as usize;
+            (0..TEST_SIZE as usize)
+                .map(|x| image[row + 4 * x])
+                .collect::<Vec<_>>()
+        };
+        let plain = middle_row(false);
+        assert!(plain.iter().all(|&r| r == 0), "{plain:?}");
+        let ringed = middle_row(true);
+        let mid = TEST_SIZE as usize / 2;
+        // σ = 1 at 10 units with a 1 rad field of view is about 5.9 px, so
+        // the edge (|local| = 2, 2√2 σ) is about 16.6 px from the center.
+        assert_eq!(ringed[mid], 0, "{ringed:?}");
+        let (x, &peak) = ringed.iter().enumerate().max_by_key(|&(_, r)| *r).unwrap();
+        assert!(peak > 40, "{ringed:?}");
+        assert!(
+            (13..=18).contains(&x.abs_diff(mid)),
+            "ring at {x}: {ringed:?}"
+        );
     }
 
     #[test]
@@ -2487,6 +2622,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -2555,6 +2691,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
@@ -2628,6 +2765,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,

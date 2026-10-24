@@ -18,8 +18,9 @@ struct SelectParams {
     // 1 = hit if any visible part of the splat touches the shape ("whole
     // Gaussian"); 0 = only the center counts.
     whole: u32,
-    // 1 = Mip-Splatting 2D filter, as in rendering.
-    mip: u32,
+    // As in rendering: bit 0 = the Mip-Splatting 2D filter; bit 1 = the rings
+    // view (faint splats are drawn to their edge, so they're hit there).
+    projection: u32,
     count: u32,
     // Workgroups per row of the 2D dispatch.
     groups_x: u32,
@@ -51,6 +52,9 @@ fn lattice_point(i: u32) -> vec3<f32> {
 
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;
+// Bits of `params.projection`.
+const PROJECT_MIP: u32 = 1u;
+const PROJECT_RINGS: u32 = 2u;
 
 // Squared distance of `v` in the metric where the ellipse with semi-axes s1
 // (along e1) and s2 (perpendicular) is the unit circle.
@@ -189,13 +193,15 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     );
     let center = centers[i];
     let placed = place_splat(params.place, layer, (flags & 1u) != 0u, center.xyz, cov3d);
+    let rings = (params.projection & PROJECT_RINGS) != 0u;
     let f = project_splat(
         params.view,
         params.proj,
         params.viewport,
         vec4<f32>(placed.center, center.w),
         placed.cov,
-        params.mip != 0u,
+        (params.projection & PROJECT_MIP) != 0u,
+        select(MIN_OPACITY, 0.0, rings),
     );
     if !f.visible {
         return;
@@ -217,8 +223,12 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     }
 
     // The visible extent: where alpha * exp(-m²/2) drops below 1/255, capped at
-    // the rendered quad (m² = 8). Faint splats are touched only near their core.
-    let m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
+    // the rendered quad (m² = 8). Faint splats are touched only near their core;
+    // in the rings view, every splat at its ring.
+    var m2 = min(8.0, 2.0 * log(255.0 * f.alpha));
+    if rings {
+        m2 = 8.0;
+    }
 
     if params.depth_mode == 1u && params.kind == 1u {
         var reach = 0.0;

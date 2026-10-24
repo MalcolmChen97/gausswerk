@@ -32,7 +32,7 @@ struct Uniforms {
     // z: paint preview mode: 0 = none, else 1 + PaintMode (Paint, Tint),
     //    applied to the splats in `hits`.
     // w: bit 0 = don't highlight selected splats; bit 1 = paint only selected ones;
-    //    bit 2 = draw only selected ones.
+    //    bit 2 = draw only selected ones; bit 3 = draw rings at their edges (`RINGS`).
     selection: vec4<u32>,
     // Depth range to show: x = near, y = far, z = 1 if on.
     range: vec4<f32>,
@@ -458,7 +458,7 @@ fn shade(idx: u32) -> Shaded {
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
     let placed = place_splat(u.place, layer, (flags & SELECTED) != 0u, center.xyz, cov3d);
-    let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u);
+    let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u, select(MIN_OPACITY, 0.0, (u.selection.w & RINGS) != 0u));
     if !f.visible {
         return s;
     }
@@ -745,13 +745,29 @@ fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
     );
 }
 
+// The rings view (`u.selection.w` bit 3): each splat's edge, where it's cut
+// off (|local| = 2), is drawn as a line RING_PX pixels wide at RING_ALPHA,
+// whatever the splat's opacity, so faint splats show how far they reach.
+const RINGS: u32 = 8u;
+const RING_PX: f32 = 2.0;
+const RING_ALPHA: f32 = 0.6;
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let r2 = dot(in.local, in.local);
+    var ring = 0.0;
+    // Before any discard: derivatives (`fwidth`) need uniform control flow,
+    // which a branch on a uniform keeps.
+    if (u.selection.w & RINGS) != 0u {
+        let r = sqrt(r2);
+        // Pixels in from the edge; |local| changes by `fwidth(r)` per pixel.
+        let inside = (2.0 - r) / max(fwidth(r), 1e-6);
+        ring = clamp(inside, 0.0, 1.0) * clamp(RING_PX + 1.0 - inside, 0.0, 1.0);
+    }
     if r2 > 4.0 {
         discard;
     }
-    let alpha = min(exp(-r2) * in.color.a, 0.99);
+    let alpha = max(min(exp(-r2) * in.color.a, 0.99), RING_ALPHA * ring);
     if alpha < 1.0 / 255.0 {
         discard;
     }

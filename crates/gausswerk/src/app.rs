@@ -258,6 +258,9 @@ struct FocusAnim {
 const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's antialiased \
                                mode. Standard 3DGS scenes look thin and faint with it on.";
 
+const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too: shows \
+                          where splats reach, e.g. those poking through a roof.";
+
 /// Range of the field-of-view setting, in degrees (vertical).
 const MIN_FOV_DEGREES: f32 = 10.0;
 const MAX_FOV_DEGREES: f32 = 120.0;
@@ -1621,6 +1624,9 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::M)) {
             self.view_settings.mip_filter ^= true;
         }
+        if pressed(S::new(M::NONE, Key::O)) {
+            self.view_settings.rings ^= true;
+        }
         if pressed(S::new(M::NONE, Key::Num5)) {
             self.camera.toggle_projection();
         }
@@ -1824,6 +1830,8 @@ impl GausswerkApp {
                 ui.checkbox(&mut view.view_cube, "View cube");
                 ui.checkbox(&mut view.mip_filter, "Mip-Splatting filter (M)")
                     .on_hover_text(MIP_FILTER_HELP);
+                ui.checkbox(&mut view.rings, "Splat rings (O)")
+                    .on_hover_text(RINGS_HELP);
                 ui.separator();
                 self.view_settings_ui(ui);
             });

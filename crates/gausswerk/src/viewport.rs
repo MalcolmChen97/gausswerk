@@ -29,6 +29,10 @@ pub struct ViewSettings {
     pub max_sh_degree: u32,
     /// Mip-Splatting 2D filter; see [`FrameParams::mip_filter`].
     pub mip_filter: bool,
+    /// Rings at the splats' edges; see [`FrameParams::rings`]. A diagnostic
+    /// view, so not saved: the app always starts without it.
+    #[serde(skip)]
+    pub rings: bool,
     /// Gray out and tint locked splats so they stand out.
     pub tint_locked: bool,
     /// Draw the cameras of the active layer's capture.
@@ -46,6 +50,7 @@ impl Default for ViewSettings {
         Self {
             max_sh_degree: 3,
             mip_filter: false,
+            rings: false,
             tint_locked: true,
             capture_cameras: true,
             grid: true,
@@ -467,6 +472,7 @@ pub fn viewport_shape(
         paint_preview: extras.paint_preview,
         tint_selected: !extras.hide_selection,
         only_selected: false,
+        rings: settings.rings,
         tint_locked: settings.tint_locked,
         layers: extras.layers,
         selection_transform: extras.selection_transform,

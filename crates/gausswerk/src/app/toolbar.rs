@@ -321,6 +321,7 @@ impl GausswerkApp {
                         ),
                         ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
                         ("M", "Mip-Splatting filter on/off"),
+                        ("O", "Splat rings on/off"),
                     ],
                 );
             });
@@ -345,7 +346,7 @@ fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> e
 }
 
 /// The viewport toggles at the options bar's right end, right to left:
-/// the Mip-Splatting filter, the overlays, then the projection.
+/// the splat rings and Mip-Splatting filter, the overlays, then the projection.
 fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCamera) {
     let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
         let response = widgets::icon_toggle(ui, *on, icon, label);
@@ -354,6 +355,8 @@ fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCa
         }
         response
     };
+    toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
+        .on_hover_text(super::RINGS_HELP);
     toggle(
         ui,
         &mut view.mip_filter,

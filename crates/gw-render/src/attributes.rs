@@ -419,6 +419,7 @@ mod tests {
             paint_preview: None,
             tint_selected: true,
             only_selected: false,
+            rings: false,
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,

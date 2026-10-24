@@ -96,7 +96,7 @@
   shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
   camera options while navigating. The bar is one fixed-height row that scrolls sideways
   (wrapping changed its height per tool, which moved the viewport). Its right end holds
-  the view toggles (orthographic, grid, origin axes, view cube, Mip-Splatting filter; the
+  the view toggles (orthographic, grid, origin axes, view cube, Mip-Splatting filter, splat rings; the
   View menu has them too), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
   rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
   which squeezed the scroll area so its floating bar covered the widgets). The status bar's right

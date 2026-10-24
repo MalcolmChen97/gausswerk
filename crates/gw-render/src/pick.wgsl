@@ -64,6 +64,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
         vec4<f32>(placed.center, center.w),
         placed.cov,
         params.flags.y != 0u,
+        MIN_OPACITY,
     );
     if !f.visible {
         return;

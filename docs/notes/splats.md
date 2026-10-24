@@ -59,6 +59,15 @@
   (was 8 + 12 with a vertex shader shading 4× per splat, every splat, hidden ones included);
   looking at part of the scene ~2 ms. The draw is limited by how fast the GPU takes in splats,
   not pixels (same at 640×360): instanced quads 7.7 ms, a 6-vertex list 8.5, triangles 6.4.
+- Rings view (View → Splat rings, O, `FrameParams::rings`, `ViewSettings::rings`, not
+  saved): for finding faint splats, e.g. poking through a roof. `fs_main` draws a line
+  `RING_PX` (2) pixels wide at `RING_ALPHA` (0.6), in the splat's color, inside its edge
+  (|local| = 2, where it's cut off), over its usual Gaussian; the width in local units is
+  `fwidth(|local|)`, taken in a branch on the uniform flag before any `discard` (derivatives
+  need uniform control flow). `project_splat` normally culls splats below `MIN_OPACITY`
+  (1/255); with rings its `min_opacity` is 0, in drawing and in selection (`SelectParams::
+  projection` bit 1), so what shows only as a ring can still be selected: by its center, or
+  with Whole Gaussian anywhere up to its ring (m² = 8). Pick (depth of what's seen) ignores it.
 - GPU sync is incremental: commands mark changed splats in `Document::dirty`
   (`DirtyChunks`: one bit per 1024 splats, merged into ≤ 64 ranges), and the app writes only
   those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the

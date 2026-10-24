@@ -4976,6 +4976,7 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
             "Origin axes",
             "View cube",
             "Mip-Splatting filter (M)",
+            "Splat rings (O)",
             "Orthographic (5)",
         ] {
             harness.get_by_label(label).click();
@@ -4986,6 +4987,10 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
         assert_ne!(after.origin_axes, before.origin_axes);
         assert_ne!(after.view_cube, before.view_cube);
         assert_ne!(after.mip_filter, before.mip_filter);
+        assert_ne!(after.rings, before.rings);
         assert_ne!(harness.state().camera.projection, projection);
+        let rings = after.rings;
+        key(&mut harness, Key::O, Modifiers::NONE);
+        assert_ne!(harness.state().view_settings.rings, rings);
     }
 }

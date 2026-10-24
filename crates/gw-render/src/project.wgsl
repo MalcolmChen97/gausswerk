@@ -29,7 +29,12 @@ fn view_dir(view: mat4x4<f32>, proj: mat4x4<f32>, eye: vec3<f32>, p: vec3<f32>) 
     return normalize(p - eye);
 }
 
+// The least opacity a splat is drawn with: below it, no pixel of it shows.
+// The rings view draws (and selects) fainter ones too, down to 0.
+const MIN_OPACITY: f32 = 1.0 / 255.0;
+
 // `center.w` is the opacity after the sigmoid; `viewport` is in pixels.
+// Splats below `min_opacity` are culled.
 fn project_splat(
     view: mat4x4<f32>,
     proj: mat4x4<f32>,
@@ -37,11 +42,12 @@ fn project_splat(
     center: vec4<f32>,
     cov3d: mat3x3<f32>,
     mip: bool,
+    min_opacity: f32,
 ) -> Footprint {
     var f: Footprint;
     f.visible = false;
     let opacity = center.w;
-    if opacity < 1.0 / 255.0 {
+    if opacity < min_opacity || opacity <= 0.0 {
         return f;
     }
 
