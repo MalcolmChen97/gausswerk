@@ -2,6 +2,9 @@
 //! bitset, which is read back once per stroke so the app can turn it into an
 //! undoable command.
 //!
+//! A click (`SelectionShape::Click`) lists the splats under its pixel instead,
+//! and a second pass (`choose`, one workgroup) marks the one seen there.
+//!
 //! Two viewport-sized images help: the surface (view depth of the nearest
 //! fairly opaque splat per pixel, drawn by `SplatRenderer::prepare` for the
 //! Surface depth limit) and the lasso's mask (filled on the CPU).
@@ -47,9 +50,15 @@ struct SelectParams {
     tolerance: f32,
     near: f32,
     far: f32,
+    behind: u32,
+    _pad: [u32; 3],
     place: Placement,
     lattice: LatticePoints,
 }
+
+/// Most splats a click weighs up at its pixel; beyond them, further ones
+/// may be missed. Must match `MAX_CANDIDATES` in `select.wgsl`.
+const MAX_CANDIDATES: u64 = 4096;
 
 /// Format of the surface image: view depths.
 pub(crate) const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -60,6 +69,8 @@ pub(crate) const NO_SURFACE: f64 = 3.0e38;
 
 pub(crate) struct SelectPipeline {
     pipeline: wgpu::ComputePipeline,
+    /// Picks a click's splat from the candidates `pipeline` listed.
+    choose: wgpu::ComputePipeline,
 }
 
 impl SelectPipeline {
@@ -69,15 +80,20 @@ impl SelectPipeline {
             label: Some("select.wgsl"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("splat selection"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        Self { pipeline }
+        let entry = |label, entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            pipeline: entry("splat selection", "main"),
+            choose: entry("splat click choice", "choose"),
+        }
     }
 }
 
@@ -172,7 +188,11 @@ pub(crate) struct SelectionBuffers {
     /// Bitset of hit splats; also read by the render shader for the live preview.
     pub hits: wgpu::Buffer,
     params: wgpu::Buffer,
+    /// A click's candidates (`candidates` in `select.wgsl`).
+    candidates: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// For `choose`, whose (derived) layout has only the bindings it uses.
+    choose_bind_group: wgpu::BindGroup,
     /// Made for the viewport size of the first selection, remade when it changes.
     targets: Option<SelectTargets>,
     readback: Readback,
@@ -224,7 +244,14 @@ impl SelectionBuffers {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let entries = [&params, centers, covs, state, &hits, layers]
+        // Count, three words per candidate, then a key per candidate.
+        let candidates = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("click candidates"),
+            size: (1 + 4 * MAX_CANDIDATES) * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let entries = [&params, centers, covs, state, &hits, layers, &candidates]
             .into_iter()
             .enumerate()
             .map(|(binding, buffer)| wgpu::BindGroupEntry {
@@ -237,10 +264,17 @@ impl SelectionBuffers {
             layout: &pipeline.pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
+        let choose_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat click choice"),
+            layout: &pipeline.choose.get_bind_group_layout(0),
+            entries: &[0, 4, 6].map(|i| entries[i].clone()),
+        });
         Self {
             hits,
             params,
+            candidates,
             bind_group,
+            choose_bind_group,
             targets: None,
             readback: Readback::new(device, "selection readback", size),
             empty: false,
@@ -296,6 +330,7 @@ impl SelectionBuffers {
         let targets = self.targets(device, pipeline, frame.size());
         let (p0, p1, radius, kind) = match &request.shape {
             SelectionShape::Rect { min, max } => (*min, *max, 0.0, 0),
+            SelectionShape::Click { at, .. } => (*at, *at, 0.0, 3),
             SelectionShape::Capsule { a, b, radius } => (*a, *b, *radius, 1),
             SelectionShape::Lasso(points) => {
                 let (min, max) = fill_lasso(queue, targets, points);
@@ -328,10 +363,20 @@ impl SelectionBuffers {
             tolerance,
             near,
             far,
+            behind: match request.shape {
+                SelectionShape::Click { behind, .. } => behind,
+                _ => 0,
+            },
+            _pad: [0; 3],
             place: frame.place,
             lattice: *frame.lattice,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let click = kind == 3;
+        if click {
+            // Only the counter: entries past it are ignored.
+            encoder.clear_buffer(&self.candidates, 0, Some(4));
+        }
         {
             let targets = self.targets.as_ref().expect("made above");
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -342,6 +387,11 @@ impl SelectionBuffers {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &targets.bind_group, &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
+            if click {
+                pass.set_pipeline(&pipeline.choose);
+                pass.set_bind_group(0, &self.choose_bind_group, &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
         }
         self.end(encoder, request);
     }

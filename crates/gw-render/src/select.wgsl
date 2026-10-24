@@ -8,12 +8,12 @@ struct SelectParams {
     viewport: vec2<f32>,
     // Rect: p0 = min corner, p1 = max corner. Capsule: segment p0-p1. Lasso:
     // p0 = min corner, p1 = max corner of its bounds; the shape is in `mask`.
-    // Viewport pixels, origin top-left, y down.
+    // Click: p0 = the pixel. Viewport pixels, origin top-left, y down.
     p0: vec2<f32>,
     p1: vec2<f32>,
     // Capsule radius in pixels.
     radius: f32,
-    // 0 = rect, 1 = capsule, 2 = lasso.
+    // 0 = rect, 1 = capsule, 2 = lasso, 3 = click (`CLICK`).
     kind: u32,
     // 1 = hit if any visible part of the splat touches the shape ("whole
     // Gaussian"); 0 = only the center counts.
@@ -31,6 +31,12 @@ struct SelectParams {
     // Range: view depths.
     near: f32,
     far: f32,
+    // Click: how many of the splats there to skip, in `choose`'s order.
+    behind: u32,
+    // (Scalars: a vec3 would be aligned to 16 bytes.)
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -41,6 +47,10 @@ struct SelectParams {
 @group(0) @binding(3) var<storage, read> state: array<u32>;
 @group(0) @binding(4) var<storage, read_write> hits: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
+// A click's candidates: [0] how many were found (may exceed the room), then
+// per candidate (up to MAX_CANDIDATES) its view depth, opacity at the pixel
+// and splat index; from word KEYS, each one's `choose` key.
+@group(0) @binding(6) var<storage, read_write> candidates: array<atomic<u32>>;
 // View depth of the surface seen at each viewport pixel (NO_SURFACE: none).
 @group(1) @binding(0) var surface: texture_2d<f32>;
 // 1 inside the lasso, per viewport pixel.
@@ -52,6 +62,11 @@ fn lattice_point(i: u32) -> vec3<f32> {
 
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;
+const CLICK: u32 = 3u;
+// Must match MAX_CANDIDATES in selection.rs.
+const MAX_CANDIDATES: u32 = 4096u;
+const KEYS: u32 = 1u + 3u * MAX_CANDIDATES;
+
 // Bits of `params.projection`.
 const PROJECT_MIP: u32 = 1u;
 const PROJECT_RINGS: u32 = 2u;
@@ -213,6 +228,10 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     if params.depth_mode == 2u && (depth < params.near || depth > params.far) {
         return;
     }
+    if params.kind == CLICK {
+        add_candidate(i, f, c, depth, layer.params.x, rings);
+        return;
+    }
     // Splats further behind the surface seen at their pixel than the
     // tolerance can't be hit. Where nothing is opaque, anything can.
     if params.depth_mode == 1u {
@@ -290,5 +309,95 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     }
     if hit {
         atomicOr(&hits[i / 32u], 1u << (i % 32u));
+    }
+}
+
+// A click: lists splat `i` if it's drawn at the clicked pixel, with its
+// opacity there (`f`: its footprint, centered at pixel `c`; `opacity`: its
+// layer's). In the rings view every splat counts as opaque out to its ring,
+// so the nearest ring around the pixel is the one seen.
+fn add_candidate(i: u32, f: Footprint, c: vec2<f32>, depth: f32, opacity: f32, rings: bool) {
+    let d = params.p0 - c;
+    // Squared Mahalanobis distance, as in `pick.wgsl`; drawn up to 8.
+    let off = -f.cov.y;
+    let det = max(f.cov.x * f.cov.z - off * off, 1e-12);
+    let m2 = (f.cov.z * d.x * d.x - 2.0 * off * d.x * d.y + f.cov.x * d.y * d.y) / det;
+    if m2 > 8.0 {
+        return;
+    }
+    var alpha = MAX_ALPHA;
+    if !rings {
+        alpha = min(exp(-0.5 * m2) * f.alpha * opacity, MAX_ALPHA);
+        if alpha < MIN_OPACITY {
+            return;
+        }
+    }
+    let k = atomicAdd(&candidates[0], 1u);
+    if k < MAX_CANDIDATES {
+        atomicStore(&candidates[1u + 3u * k], bitcast<u32>(depth));
+        atomicStore(&candidates[2u + 3u * k], bitcast<u32>(alpha));
+        atomicStore(&candidates[3u + 3u * k], i);
+    }
+}
+
+// As the rasterizer caps a fragment's opacity.
+const MAX_ALPHA: f32 = 0.99;
+
+fn candidate_depth(e: u32) -> f32 {
+    return bitcast<f32>(atomicLoad(&candidates[1u + 3u * e]));
+}
+
+fn candidate_alpha(e: u32) -> f32 {
+    return bitcast<f32>(atomicLoad(&candidates[2u + 3u * e]));
+}
+
+fn candidate_index(e: u32) -> u32 {
+    return atomicLoad(&candidates[3u + 3u * e]);
+}
+
+// Drawn after (over) candidate `e`: nearer, or as near and later in the
+// list the sort keeps in index order.
+fn in_front(j: u32, e: u32) -> bool {
+    let dj = candidate_depth(j);
+    let de = candidate_depth(e);
+    return dj < de || (dj == de && candidate_index(j) > candidate_index(e));
+}
+
+// After `main` listed a click's candidates (one workgroup): ranks them by how
+// much each shows at the pixel, blended front to back as drawn, and marks the
+// one ranked `params.behind` (wrapping around). Its share is its opacity times
+// what the ones in front let through; kept as a logarithm, so the ones far
+// back (all but nothing) still rank in order.
+@compute @workgroup_size(256)
+fn choose(@builtin(local_invocation_index) lid: u32) {
+    let n = min(atomicLoad(&candidates[0]), MAX_CANDIDATES);
+    for (var e = lid; e < n; e += 256u) {
+        var log_share = log(candidate_alpha(e));
+        for (var j = 0u; j < n; j++) {
+            if in_front(j, e) {
+                log_share += log(1.0 - candidate_alpha(j));
+            }
+        }
+        atomicStore(&candidates[KEYS + e], bitcast<u32>(log_share));
+    }
+    storageBarrier();
+    if n == 0u {
+        return;
+    }
+    let wanted = params.behind % n;
+    for (var e = lid; e < n; e += 256u) {
+        let key = bitcast<f32>(atomicLoad(&candidates[KEYS + e]));
+        let idx = candidate_index(e);
+        // How many show more (ties: the lower index first).
+        var rank = 0u;
+        for (var j = 0u; j < n && rank <= wanted; j++) {
+            let other = bitcast<f32>(atomicLoad(&candidates[KEYS + j]));
+            if other > key || (other == key && candidate_index(j) < idx) {
+                rank++;
+            }
+        }
+        if rank == wanted {
+            atomicOr(&hits[idx / 32u], 1u << (idx % 32u));
+        }
     }
 }

@@ -1112,7 +1112,9 @@ impl SplatRenderer {
                     splats.selection.end(encoder, request);
                 }
             } else if splats.count > 0 {
-                if matches!(request.depth, DepthLimit::Surface { .. }) {
+                // A click takes what's seen anyway.
+                let click = matches!(request.shape, SelectionShape::Click { .. });
+                if matches!(request.depth, DepthLimit::Surface { .. }) && !click {
                     let key = SurfaceKey {
                         view: frame.view,
                         proj: frame.proj,
@@ -2032,6 +2034,88 @@ mod tests {
                 "whole {whole}, rings {rings}, {shape:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_click_selects_the_splat_seen_or_the_one_behind() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // Along the view axis: a faint splat (5 %) in front of two opaque ones.
+        let mut cloud = SplatCloud::with_capacity(3, 0);
+        for z in [-5.0, -10.0, -15.0] {
+            push_gray_splat(&mut cloud, [0.0, 0.0, z]);
+        }
+        cloud.opacities[0] = (0.05f32 / 0.95).ln();
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let states = [SplatState::default(); 3];
+        splats.write_state(&queue, &states, &[0; 3], &[0..3]);
+        let mut click = |behind, rings, depth| {
+            let request = SelectionRequest {
+                shape: SelectionShape::Click {
+                    at: [50.0, 50.0],
+                    behind,
+                },
+                whole_gaussian: false,
+                depth,
+                begin: true,
+                finish: true,
+            };
+            let proj = test_perspective();
+            select_request(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                proj,
+                request,
+                false,
+                rings,
+            )
+        };
+        let surface = DepthLimit::Surface { tolerance: 0.0 };
+        // As drawn: the first opaque splat shows most, then the faint one in
+        // front of it; the last is hidden behind both.
+        assert_eq!(click(0, false, DepthLimit::Off), [1]);
+        assert_eq!(click(0, false, surface), [1]);
+        assert_eq!(click(1, false, DepthLimit::Off), [0]);
+        assert_eq!(click(2, false, DepthLimit::Off), [2]);
+        // Rings: front to back, wrapping around.
+        assert_eq!(click(0, true, DepthLimit::Off), [0]);
+        assert_eq!(click(1, true, DepthLimit::Off), [1]);
+        assert_eq!(click(2, true, DepthLimit::Off), [2]);
+        assert_eq!(click(3, true, DepthLimit::Off), [0]);
+        // A range keeps the others out.
+        let range = DepthLimit::Range {
+            near: 12.0,
+            far: 20.0,
+        };
+        assert_eq!(click(0, false, range), [2]);
+        // Nothing there: nothing selected.
+        let request = SelectionRequest {
+            shape: SelectionShape::Click {
+                at: [2.0, 2.0],
+                behind: 0,
+            },
+            whole_gaussian: false,
+            depth: DepthLimit::Off,
+            begin: true,
+            finish: true,
+        };
+        let proj = test_perspective();
+        let hits = select_request(
+            &device,
+            &queue,
+            &renderer,
+            &mut splats,
+            proj,
+            request,
+            false,
+            false,
+        );
+        assert!(hits.is_empty(), "{hits:?}");
     }
 
     /// Draws one big splat at the center of a 64 px target and returns the

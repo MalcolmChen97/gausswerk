@@ -102,6 +102,16 @@ pub enum SelectionShape {
         b: [f32; 2],
         radius: f32,
     },
+    /// A click: the one splat seen most at pixel `at` (or, in the rings
+    /// view, the nearest whose ring is around it), and the mesh face seen
+    /// there. `behind` skips that many splats before it, in the same order
+    /// (clicking again at the same spot takes the next one back); faces are
+    /// only hit with `behind` 0. "Whole Gaussian" and a Surface depth limit
+    /// don't matter; a Range limit does.
+    Click {
+        at: [f32; 2],
+        behind: u32,
+    },
 }
 
 /// Which splats a selection command flips, stored as whichever is smaller:

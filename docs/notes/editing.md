@@ -116,6 +116,20 @@
   `mesh.wgsl` grays each fragment by its view depth (opaque, blended and locked faces; the
   grays in linear RGB). Per fragment, so a face straddling a limit shows split, though faces
   are hit by their centroid's depth (`meshes_outside_a_depth_range_are_grayed`).
+  A click (Box or Lasso: released within `CLICK_SLOP`, 4 points, of the press; Brush still
+  dabs) is `SelectionShape::Click { at, behind }`: `select.wgsl`'s `main` lists the splats
+  drawn at that pixel (`add_candidate`: depth, opacity there, index; ≤ `MAX_CANDIDATES`
+  4096; Range applies, Surface and Whole Gaussian don't, and no surface image is drawn), then
+  `choose` (one workgroup, same pass) gives each its log share of the pixel as blended front
+  to back (its opacity × what the ones in front let through; equal depths in index order, as
+  the sort draws them), ranks them by it (O(n²), fine for a pixel's worth) and marks the one
+  ranked `behind % n`. In the rings view every candidate counts as opaque (0.99) out to its
+  ring, so the ranking is nearest first. `Clicks` in `selection_tools.rs` counts `behind` up
+  while clicks land within 4 points of the last with the same camera. Faces: a click takes
+  the face seen there only with `behind` 0; a click on a mesh still also takes the splat
+  seen at that pixel, even one hidden behind the mesh (the selection pass doesn't see the
+  meshes' depth). Tests: `a_click_selects_the_splat_seen_or_the_one_behind`,
+  `clicking_selects_the_splat_seen_then_the_ones_behind`.
   During a Subtract or Intersect stroke, splats selected now that the stroke would drop are
   drawn muted (gray with a little of the selection tint; `LOOK_DROPPED` in `splat.wgsl`), so
   intersecting shows where the old selection is; Set mode doesn't show what it replaces.

@@ -309,6 +309,10 @@ impl GausswerkApp {
                             "Shift / Ctrl",
                             "While selecting: add / subtract (both: intersect)",
                         ),
+                        (
+                            "Click (Box, Lasso)",
+                            "Select the splat seen there; again: the one behind",
+                        ),
                         ("Del", "Delete the selection"),
                         (
                             "H / Shift+H / Alt+H",

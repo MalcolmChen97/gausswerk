@@ -4994,3 +4994,80 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
         assert_ne!(harness.state().view_settings.rings, rings);
     }
 }
+
+/// Presses and releases the left button at `at`, without moving.
+fn click_at(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    harness.event(press(true));
+    harness.step();
+    harness.event(press(false));
+    harness.step();
+    settle(harness);
+}
+
+#[test]
+fn clicking_selects_the_splat_seen_then_the_ones_behind() {
+    // Three splats on the view axis (the camera looks at the XY plane): a
+    // faint one nearest the camera, then two opaque ones.
+    let mut cloud = SplatCloud::with_capacity(3, 0);
+    for z in [-0.5f32, 0.0, 0.5] {
+        cloud.positions.push([0.0, 0.0, z]);
+        cloud.scales.push([0.05f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(6.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    let Some(mut harness) = harness_with(cloud.clone()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Nearest first.
+    let eye_z = harness.state().camera.eye().z;
+    let order: Vec<usize> = if eye_z > 0.0 {
+        vec![2, 1, 0]
+    } else {
+        vec![0, 1, 2]
+    };
+    cloud.opacities[order[0]] = (0.05f32 / 0.95).ln();
+    harness.state_mut().set_cloud("test".into(), cloud);
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = 0.0;
+    camera.yaw = std::f32::consts::PI;
+    harness.step();
+    assert_eq!(harness.state().camera.eye().z.signum(), eye_z.signum());
+
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    let at = screen_pos(&harness, glam::Vec3::ZERO);
+    let only = |harness: &Harness<'_, GausswerkApp>, i: usize| {
+        selected(harness) == 1 && doc(harness).is_selected(i)
+    };
+    // The first opaque splat is what's seen; clicking again goes back.
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[1]), "{} selected", selected(&harness));
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[0]));
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[2]));
+    // Somewhere else: nothing there, so Set clears the selection.
+    let corner = at + egui::vec2(200.0, 100.0);
+    click_at(&mut harness, corner);
+    assert_eq!(selected(&harness), 0);
+    // With rings, the nearest ring around the click comes first.
+    key(&mut harness, Key::O, Modifiers::NONE);
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[0]));
+    // A drag is a box again: all three.
+    drag(
+        &mut harness,
+        at - egui::vec2(20.0, 20.0),
+        at + egui::vec2(20.0, 20.0),
+    );
+    assert_eq!(selected(&harness), 3);
+}

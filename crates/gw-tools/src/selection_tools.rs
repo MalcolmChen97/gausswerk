@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, widgets};
@@ -48,6 +49,37 @@ fn starts_selection(ctx: &ToolContext<'_>) -> bool {
             .input(|i| i.pointer.primary_pressed() && !i.modifiers.alt)
 }
 
+/// A press that moves less than this (in points) before it's released is a
+/// click, not a drag.
+const CLICK_SLOP: f32 = 4.0;
+
+/// Turns clicks into [`SelectionShape::Click`]: clicking again at about the
+/// same spot, with the camera where it was, takes the next splat back.
+#[derive(Default)]
+struct Clicks {
+    /// Where the last click was, the camera then, and how far back it went.
+    last: Option<(Pos2, Mat4, u32)>,
+}
+
+impl Clicks {
+    fn shape(&mut self, ctx: &ToolContext<'_>, pos: Pos2) -> SelectionShape {
+        let camera = ctx.view.proj * ctx.view.view;
+        let behind = match self.last {
+            Some((at, seen_from, behind))
+                if at.distance(pos) <= CLICK_SLOP && seen_from == camera =>
+            {
+                behind + 1
+            }
+            _ => 0,
+        };
+        self.last = Some((pos, camera, behind));
+        SelectionShape::Click {
+            at: ctx.to_viewport_px(pos),
+            behind,
+        }
+    }
+}
+
 /// The shared selection settings as they were when a stroke started: they
 /// stay the same for the whole stroke.
 #[derive(Clone, Copy)]
@@ -83,8 +115,10 @@ impl StrokeSettings {
 
 #[derive(Default)]
 pub struct BoxSelect {
-    /// Start corner and settings of the drag in progress.
-    drag: Option<(Pos2, StrokeSettings)>,
+    /// Start corner and settings of the press in progress, and whether it
+    /// has moved far enough to be a drag.
+    drag: Option<(Pos2, StrokeSettings, bool)>,
+    clicks: Clicks,
 }
 
 impl Tool for BoxSelect {
@@ -101,7 +135,9 @@ impl Tool for BoxSelect {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(format!("Drag a box · Click: pick · {MODE_KEYS}"))
+        Some(format!(
+            "Drag a box · Click: the splat seen there, again: the one behind · {MODE_KEYS}"
+        ))
     }
 
     fn uses_selection_settings(&self) -> bool {
@@ -126,15 +162,27 @@ impl Tool for BoxSelect {
             && starts_selection(ctx)
             && let Some(start) = pointer
         {
-            self.drag = Some((start, StrokeSettings::new(ctx, modifiers)));
+            self.drag = Some((start, StrokeSettings::new(ctx, modifiers), false));
         }
-        let Some((start, settings)) = self.drag else {
+        let Some((start, settings, dragging)) = &mut self.drag else {
             if let Some(pos) = ctx.response.hover_pos() {
                 draw_badge(ctx, pos, ctx.selection.mode_with(modifiers));
             }
             return;
         };
+        let (start, settings) = (*start, *settings);
         let current = pointer.unwrap_or(start);
+        *dragging |= current.distance(start) > CLICK_SLOP;
+        let finish = !primary_down;
+        if !*dragging {
+            draw_badge(ctx, current, settings.mode);
+            if finish {
+                let shape = self.clicks.shape(ctx, start);
+                ctx.select(settings.step(shape, true, true));
+                self.drag = None;
+            }
+            return;
+        }
         let rect = Rect::from_two_pos(start, current).intersect(ctx.response.rect);
         ctx.painter
             .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 200, 30, 20));
@@ -147,9 +195,6 @@ impl Tool for BoxSelect {
         draw_badge(ctx, current, settings.mode);
 
         // Re-evaluated every frame (with `begin`) so the preview follows the box.
-        // A click without dragging is a zero-size box: with "whole Gaussian" it
-        // picks what is under the cursor, and in Set mode it clears the selection.
-        let finish = !primary_down;
         // Built before `ctx.select`: that call borrows `ctx` mutably (through
         // `DerefMut`) before its arguments are evaluated.
         let shape = SelectionShape::Rect {
@@ -292,6 +337,7 @@ impl Tool for BrushSelect {
 #[derive(Default)]
 pub struct LassoSelect {
     stroke: Option<LassoStroke>,
+    clicks: Clicks,
 }
 
 struct LassoStroke {
@@ -317,7 +363,9 @@ impl Tool for LassoSelect {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(format!("Drag around what to select · {MODE_KEYS}"))
+        Some(format!(
+            "Drag around what to select · Click: the splat seen there, again: the one behind ·              {MODE_KEYS}"
+        ))
     }
 
     fn uses_selection_settings(&self) -> bool {
@@ -372,12 +420,17 @@ impl Tool for LassoSelect {
             return;
         }
 
-        // Released: select what's inside, in one step. A click (too few
-        // points to enclose anything) acts like a click of the box tool.
+        // Released: select what's inside, in one step. A click (it never
+        // got far from where it started) acts like a click of the box tool.
         let Some(stroke) = self.stroke.take() else {
             return;
         };
-        let shape = if stroke.points.len() >= 3 {
+        let start = stroke.points[0];
+        let click = stroke
+            .points
+            .iter()
+            .all(|p| p.distance(start) <= CLICK_SLOP);
+        let shape = if !click {
             let points: Vec<[f32; 2]> = stroke
                 .points
                 .iter()
@@ -385,8 +438,7 @@ impl Tool for LassoSelect {
                 .collect();
             SelectionShape::Lasso(Arc::from(points))
         } else {
-            let p = ctx.to_viewport_px(stroke.points[0]);
-            SelectionShape::Rect { min: p, max: p }
+            self.clicks.shape(ctx, start)
         };
         ctx.select(stroke.settings.step(shape, true, true));
     }

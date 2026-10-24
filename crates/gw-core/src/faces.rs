@@ -1146,6 +1146,14 @@ impl FaceStroke {
             SelectionShape::Lasso(points) => {
                 Region::Mask(rasterize_polygon(points, w as u32, h as u32).0)
             }
+            SelectionShape::Click { at, behind } => {
+                if *behind == 0
+                    && let Some(face) = self.seen_at(doc, Vec2::from(*at))
+                {
+                    self.hit(face);
+                }
+                return;
+            }
             SelectionShape::Attributes(_) => Region::Nothing,
         };
         if matches!(region, Region::Nothing) {
@@ -1223,6 +1231,7 @@ impl FaceStroke {
     pub fn needs_seen(&self, shape: &SelectionShape, depth: DepthLimit) -> bool {
         let click = match shape {
             SelectionShape::Rect { min, max } => (max[0] - min[0]) * (max[1] - min[1]) < 1.0,
+            SelectionShape::Click { .. } => true,
             SelectionShape::Attributes(_) => return false,
             _ => false,
         };
