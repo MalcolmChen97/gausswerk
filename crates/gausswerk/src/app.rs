@@ -634,6 +634,21 @@ impl GausswerkApp {
         }
     }
 
+    /// Records the walk scale (the slider's or the wheel's) as the document's
+    /// `units_per_meter`, so it's saved with the project and isn't guessed
+    /// again. Returns `false` if it has to wait (see [`Self::can_edit`]).
+    fn commit_units_per_meter(&mut self) -> bool {
+        if !self.can_edit() {
+            return false;
+        }
+        let new = Some(self.walk_settings.units_per_meter);
+        let old = self.document.as_ref().and_then(|doc| doc.units_per_meter);
+        if old != new {
+            self.execute(Box::new(gw_core::scene_setup::SetUnits { old, new }));
+        }
+        true
+    }
+
     /// Edits wait for an in-flight selection, which was computed against the
     /// current state, and for a background job, whose edit will be made
     /// against the document it started from.
@@ -1864,20 +1879,27 @@ impl GausswerkApp {
                 .logarithmic(true)
                 .text("Fly speed"),
         );
-        let walk = &mut self.walk_settings;
-        ui.add(
-            egui::Slider::new(
-                &mut walk.units_per_meter,
-                WalkSettings::MIN_UNITS_PER_METER..=WalkSettings::MAX_UNITS_PER_METER,
+        let units = ui
+            .add(
+                egui::Slider::new(
+                    &mut self.walk_settings.units_per_meter,
+                    WalkSettings::MIN_UNITS_PER_METER..=WalkSettings::MAX_UNITS_PER_METER,
+                )
+                .logarithmic(true)
+                .text("Units per meter"),
             )
-            .logarithmic(true)
-            .text("Units per meter"),
-        )
-        .on_hover_text(
-            "Scene units in one meter, for walking (Tab while right-dragging): it sizes \
-             the player, speeds and gravity. Scans have arbitrary units; the wheel changes \
-             it while walking.",
-        );
+            .on_hover_text(
+                "How many scene units make one meter, for walking (Tab while right-dragging): \
+                 it sizes the player, speeds and gravity. Scans have arbitrary units. A larger \
+                 value means the scene is smaller in meters, so the player is bigger in it. \
+                 Saved with the project; the wheel changes it while walking.",
+            );
+        // Dragging resizes the player live; the document gets the value
+        // (one undo step) once it's let go.
+        if units.drag_stopped() || (units.changed() && !units.dragged()) {
+            self.commit_units_per_meter();
+        }
+        let walk = &mut self.walk_settings;
         ui.add(
             egui::Slider::new(&mut walk.eye_height, 0.3..=3.0)
                 .suffix(" m")

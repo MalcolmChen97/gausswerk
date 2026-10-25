@@ -99,9 +99,12 @@
   toggles walk/fly (sticky across drags; `walk::intercept_tab` in `raw_input_hook` keeps egui
   from using Tab for focus). Walking: WASD, Shift runs, Ctrl crouches (eye at 0.6×, half
   speed; stands up only where the standing capsule `Walker::fits`), Space jumps, E takes off
-  into flight, the wheel scales the player (`WalkSettings::units_per_meter`, per scene, not
-  persisted: guessed as robust scene radius / 8 m, mesh-only = 1; off ~5× on the aerial house
-  scene, which is ~0.035). Physics runs only while right-dragging.
+  into flight, the wheel scales the player (`WalkSettings::units_per_meter`, per scene:
+  `Document::units_per_meter` if set, else guessed as robust scene radius / 8 m, mesh-only = 1;
+  off ~5× on the aerial house scene, which is ~0.035). The Scene panel's slider (on release) and
+  the wheel (when the right-drag ends, `Walk::rescaled`) record it in the document with
+  `SetUnits` (`GausswerkApp::commit_units_per_meter`), so it's undoable and saved in the project.
+  Larger = more units per meter = a bigger player. Physics runs only while right-dragging.
   Mouse look (`viewport::Navigation`, both fly and walk): right-drag locks and hides the cursor
   (`CursorGrab::Confined` then `Locked`; the web ignores it) and turns by egui's raw
   `pointer.motion()` (unaccelerated counts; falls back to `delta()` × ppp), eased in over

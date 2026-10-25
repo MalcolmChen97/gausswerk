@@ -262,6 +262,8 @@ impl GausswerkApp {
         );
         if self.walk.navigating {
             self.navigation_hint(ui, rect);
+        } else if self.walk.rescaled && self.commit_units_per_meter() {
+            self.walk.rescaled = false;
         }
         // Double-click focuses on what's under the cursor. With a tool active,
         // plain clicks are the tool's, so Alt is needed, as for orbiting.

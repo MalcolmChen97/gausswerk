@@ -21,9 +21,9 @@ use gw_render::{OrbitCamera, UpAxis};
 pub struct WalkSettings {
     /// Scene units per meter. Scans have arbitrary units, so this scales the
     /// body, speeds and gravity to the scene. It belongs to the scene: the
-    /// document's own (`Document::units_per_meter`, set by measuring) or else
-    /// guessed when walking starts in a newly opened one (see
-    /// [`guess_units_per_meter`]), and the wheel changes it while walking.
+    /// document's own (`Document::units_per_meter`, set by measuring, the
+    /// slider or the wheel while walking) or else guessed when walking starts
+    /// in a newly opened one (see [`guess_units_per_meter`]).
     #[serde(skip)]
     pub units_per_meter: f32,
     /// Eye height above the feet, in meters.
@@ -269,6 +269,9 @@ pub struct Walk {
     /// own scale then (see `Document::units_per_meter`): when either changes,
     /// the player is sized afresh.
     scaled: Option<(Id, Option<f32>)>,
+    /// The wheel changed the scale: the app records it in the document once
+    /// the right-drag ends (one undo step for the whole walk).
+    pub rescaled: bool,
 }
 
 /// Movement keys while walking, read by `viewport::navigate`.

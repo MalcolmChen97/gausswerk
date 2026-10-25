@@ -357,6 +357,7 @@ pub fn navigate(
             walk.update(ui.ctx(), camera, doc, walk_settings, &input);
             if scroll != 0.0 {
                 walk_settings.scale((scroll * 0.002).exp());
+                walk.rescaled = true;
             }
             ui.ctx().request_repaint();
             return;

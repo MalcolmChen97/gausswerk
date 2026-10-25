@@ -4881,6 +4881,24 @@ fn measure_and_set_length_scale_the_scene() {
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
 }
 
+#[test]
+fn walk_scale_is_recorded_in_the_document() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // As if the wheel had scaled the player during a walk that has ended.
+    harness.state_mut().walk_settings.units_per_meter = 0.5;
+    harness.state_mut().walk.rescaled = true;
+    harness.step();
+    assert_eq!(doc(&harness).units_per_meter, Some(0.5));
+    assert!(!harness.state().walk.rescaled);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).units_per_meter, None);
+}
+
 /// How long the Measure tool's hover pick takes on a real project:
 /// `GAUSSWERK_TEST_PROJECT=scene.gwproj cargo test --release -p gausswerk -- --ignored real_project_pick_latency --nocapture`.
 #[test]
