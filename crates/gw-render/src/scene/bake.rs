@@ -709,7 +709,7 @@ impl SceneRenderer {
             layer: *layer,
             settings: *settings,
             exposure: lighting.exposure.exp2(),
-            tone: lighting.tone_mapping.shader_mode() as f32,
+            tone: crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
             batches,
             next: 0,
             in_flight: None,

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use glam::Mat3;
+use gw_plugin_api::{JobHandle, JobOutcome};
 use gw_render::FrameParams;
 use gw_render::probe::ProbeCapture;
 
@@ -16,56 +17,75 @@ const FACE_SIZE: u32 = 256;
 /// Width of the equirectangular result.
 const IMAGE_WIDTH: u32 = 1024;
 
-/// A capture in progress.
+/// A capture in progress ([`gw_plugin_api::ToolAction::CaptureEnvironment`]).
 pub(super) struct EnvironmentCapture {
     probe: ProbeCapture,
     /// How the base environment was turned when the capture started.
     base_rotation: Mat3,
-}
-
-impl EnvironmentCapture {
-    pub(super) fn progress(&self) -> f32 {
-        self.probe.progress()
-    }
+    /// Follows it for whoever asked.
+    handle: JobHandle,
 }
 
 impl GausswerkApp {
     /// Starts capturing the environment from the middle of the visible
     /// meshes (or the camera's target without any).
-    pub(super) fn start_environment_capture(&mut self) {
+    pub(super) fn start_environment_capture(&mut self, handle: JobHandle) {
         let (Some(doc), Some(rs)) = (&self.document, &self.render_state) else {
+            handle.finish(JobOutcome::Failed("Nothing to capture.".into()));
             return;
         };
+        if self.environment_capture.is_some() {
+            handle.finish(JobOutcome::Failed("A capture is running already.".into()));
+            return;
+        }
         let center = doc
             .mesh_bounds(None)
             .map_or(self.camera.target, |(lo, hi)| (lo + hi) * 0.5);
         let renderer = rs.renderer.read();
         let Some(res) = renderer.callback_resources.get::<ViewportResources>() else {
+            handle.finish(JobOutcome::Failed("The viewport isn't set up yet.".into()));
             return;
         };
         match ProbeCapture::new(&rs.device, &res.renderer, center, FACE_SIZE) {
             Ok(probe) => {
+                let lighting = crate::lighting::to_render(&self.lighting, self.camera.up);
                 self.environment_capture = Some(EnvironmentCapture {
                     probe,
-                    base_rotation: self.lighting.to_render(self.camera.up).environment_rotation,
+                    base_rotation: lighting.environment_rotation,
+                    handle,
                 });
                 self.status = "Capturing the environment…".into();
             }
-            Err(e) => self.status = format!("Can't capture the environment: {e}"),
+            Err(e) => {
+                let message = format!("Can't capture the environment: {e}");
+                self.status = message.clone();
+                handle.finish(JobOutcome::Failed(message));
+            }
         }
     }
 
     /// Advances a capture in progress; once all of it is in, it becomes the
     /// environment map.
     pub(super) fn step_environment_capture(&mut self, ctx: &egui::Context) {
+        let cancelled = self
+            .environment_capture
+            .as_ref()
+            .is_some_and(|c| c.handle.progress().is_cancelled());
+        if cancelled && let Some(capture) = self.environment_capture.take() {
+            capture.handle.finish(JobOutcome::Cancelled);
+            return;
+        }
         let (Some(capture), Some(doc), Some(rs)) = (
             &mut self.environment_capture,
             &self.document,
             &self.render_state,
         ) else {
-            self.environment_capture = None;
+            if let Some(capture) = self.environment_capture.take() {
+                capture.handle.finish(JobOutcome::Cancelled);
+            }
             return;
         };
+
         // Only the captured splat layers: not ones added to the scene.
         let mut layers = edit::layer_params(doc, &[]);
         for (params, layer) in layers.iter_mut().zip(&doc.layers) {
@@ -103,13 +123,17 @@ impl GausswerkApp {
                 return;
             };
             let Some(splats) = splats else {
+                let message = "Nothing to capture: there are no splats.";
+                capture.handle.finish(JobOutcome::Failed(message.into()));
                 self.environment_capture = None;
-                self.status = "Nothing to capture: there are no splats.".into();
+                self.status = message.into();
                 return;
             };
-            capture
+            let done = capture
                 .probe
-                .step(&rs.device, &rs.queue, renderer, splats, &frame)
+                .step(&rs.device, &rs.queue, renderer, splats, &frame);
+            let _ = capture.handle.progress().set(capture.probe.progress());
+            done
         };
         ctx.request_repaint();
         if !done {
@@ -132,5 +156,8 @@ impl GausswerkApp {
         );
         self.lighting.environment_rotation = 0.0;
         self.use_environment(Some(Arc::new(image)));
+        capture.handle.finish(JobOutcome::Done(
+            "Captured the environment from the splats.".into(),
+        ));
     }
 }

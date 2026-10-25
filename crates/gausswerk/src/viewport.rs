@@ -35,8 +35,6 @@ pub struct ViewSettings {
     pub rings: bool,
     /// Gray out and tint locked splats so they stand out.
     pub tint_locked: bool,
-    /// Draw the cameras of the active layer's capture.
-    pub capture_cameras: bool,
     /// Draw a grid on the ground plane.
     pub grid: bool,
     /// Draw the world axes at the origin.
@@ -52,7 +50,6 @@ impl Default for ViewSettings {
             mip_filter: false,
             rings: false,
             tint_locked: true,
-            capture_cameras: true,
             grid: true,
             origin_axes: true,
             view_cube: true,

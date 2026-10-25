@@ -234,18 +234,34 @@ pub struct DepthComparison {
 /// Compares a depth map with prior depths (camera z, per map pixel, NaN for
 /// none).
 pub fn compare(map: &ViewDepth, prior: &[f32]) -> DepthComparison {
+    let (w, h) = (map.width, map.height);
+    let solid = (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+    compare_depths(solid.map(|(x, y)| map.solid(x, y)), prior, w * h)
+}
+
+/// [`compare`] for a [`ViewMap`]: its surface is where its depth is finite.
+pub fn compare_map(map: &ViewMap, prior: &[f32]) -> DepthComparison {
+    let solid = map.depth.iter().map(|d| d.is_finite().then_some(*d));
+    compare_depths(solid, prior, map.depth.len() as u32)
+}
+
+/// Compares the depth of a map's solid pixels (`None` elsewhere, in pixel
+/// order) with `prior`.
+fn compare_depths(
+    depths: impl Iterator<Item = Option<f32>>,
+    prior: &[f32],
+    pixels: u32,
+) -> DepthComparison {
     let mut errors = Vec::new();
     let mut solid = 0;
-    for y in 0..map.height {
-        for x in 0..map.width {
-            let Some(d) = map.solid(x, y) else {
-                continue;
-            };
-            solid += 1;
-            let p = prior[(y * map.width + x) as usize];
-            if p.is_finite() && d > 0.0 {
-                errors.push((p - d).abs() / d);
-            }
+    for (i, d) in depths.enumerate() {
+        let Some(d) = d else {
+            continue;
+        };
+        solid += 1;
+        let p = prior[i];
+        if p.is_finite() && d > 0.0 {
+            errors.push((p - d).abs() / d);
         }
     }
     let within = errors.iter().filter(|&&e| e <= 0.05).count() as u32;
@@ -256,7 +272,7 @@ pub fn compare(map: &ViewDepth, prior: &[f32]) -> DepthComparison {
         *errors.select_nth_unstable_by(mid, f32::total_cmp).1
     };
     DepthComparison {
-        pixels: map.width * map.height,
+        pixels,
         solid,
         compared: errors.len() as u32,
         within,
@@ -468,6 +484,31 @@ pub struct ViewMaps {
     /// Views whose normal prior was dropped: it didn't agree with the
     /// normals of the splats' depth.
     pub normals_dropped: usize,
+    /// Which of the capture's views each map in `views` is of, when only
+    /// some were rendered; empty: all of them, in order. See [`Self::view`].
+    pub view_indices: Vec<usize>,
+}
+
+impl ViewMaps {
+    /// The index in the capture's views of map `k` in `views`.
+    pub fn view(&self, k: usize) -> usize {
+        self.view_indices.get(k).copied().unwrap_or(k)
+    }
+}
+
+/// Up to `n` of the capture's views, evenly picked from those with anchored
+/// depth priors (or from all, without any): indices into its views.
+pub fn spread_views(capture: &Capture, n: usize) -> Vec<usize> {
+    let anchored: Vec<usize> = (0..capture.views.len())
+        .filter(|&i| capture.views[i].anchor.is_some())
+        .collect();
+    let pool = if anchored.is_empty() {
+        (0..capture.views.len()).collect()
+    } else {
+        anchored
+    };
+    let n = pool.len().min(n);
+    (0..n).map(|k| pool[k * pool.len() / n]).collect()
 }
 
 /// Sizes (longer side, pixels) of the capture's views' depth maps for

@@ -2467,7 +2467,9 @@ fn environment_captured_from_the_splats_lights_meshes() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.state_mut().lighting.environment_rotation = 30.0;
     harness.step();
-    harness.state_mut().start_environment_capture();
+    harness
+        .state_mut()
+        .start_environment_capture(JobHandle::default());
     for _ in 0..60 {
         harness.step();
         if harness.state().environment_capture.is_none() {
@@ -4464,6 +4466,69 @@ fn write_grid_capture(dir: &std::path::Path) {
     std::fs::write(sparse.join("points3D.txt"), files.points).unwrap();
 }
 
+/// Attaches the capture in `dir` to the active layer as File → Attach
+/// Capture does, answering its folder dialog with `dir`.
+fn attach_capture(harness: &mut Harness<'_, GausswerkApp>, dir: &std::path::Path) {
+    let dir = dir.to_owned();
+    harness.state_mut().pick_folder = Box::new(move |_| Some(dir.clone()));
+    harness
+        .state_mut()
+        .run_menu_item("Attach Capture (COLMAP)…");
+    harness.step();
+    finish_job(harness);
+}
+
+#[test]
+fn the_lighting_panel_captures_from_the_splats() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Lighting".into()))
+        .expect("Lighting tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    shot(&mut harness, "lighting_panel");
+    harness.get_by_label("Capture from splats").click();
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().environment_capture.is_none() {
+            break;
+        }
+    }
+    harness.step();
+    let env = harness.state().environment.clone().expect("captured");
+    assert_eq!(env.name, "Captured from the splats");
+    harness.get_by_label("Captured the environment from the splats.");
+    // Back to the default sky, from the panel too.
+    harness.get_by_label("Default sky").click();
+    harness.run_steps(2);
+    assert!(harness.state().environment.is_none());
+}
+
+/// Layouts saved before lighting became a panel get the panel where their
+/// Lighting tab was.
+#[test]
+fn an_old_lighting_tab_becomes_the_panel_in_place() {
+    let mut registry = plugins::registry();
+    let panels = panel_infos(&mut registry);
+    let mut old = DockState::new(vec![dock::Tab::Viewport]);
+    old.main_surface_mut().split_right(
+        egui_dock::NodeIndex::root(),
+        0.7,
+        vec![dock::Tab::History, dock::Tab::Lighting],
+    );
+    let dock = dock::with_panels(old, &panels);
+    assert!(dock.find_tab(&dock::Tab::Lighting).is_none());
+    let lighting = dock
+        .find_tab(&dock::Tab::Panel("Lighting".into()))
+        .expect("panel");
+    let history = dock.find_tab(&dock::Tab::History).expect("history");
+    assert_eq!(lighting.node_path(), history.node_path());
+}
+
 /// Pixels in the frustums' amber.
 fn amber_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
@@ -4484,9 +4549,7 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     write_grid_capture(&dir);
     let before = amber_pixels(&mut harness);
 
-    let ctx = harness.ctx.clone();
-    harness.state_mut().attach_capture(&ctx, dir.clone());
-    finish_job(&mut harness);
+    attach_capture(&mut harness, &dir);
     let _ = std::fs::remove_dir_all(&dir);
     let capture = doc(&harness).layers[0].capture.clone().expect("attached");
     assert_eq!(capture.views.len(), 8);
@@ -4506,24 +4569,31 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     assert!(with > before + 100, "{before} → {with}");
 
     // The splats' depth seen from the capture's views (no priors to
-    // compare with): rendered over a few frames, then summed up in a job.
-    harness.state_mut().start_depth_check();
-    for _ in 0..100 {
-        harness.step();
-        if harness.state().depth_check.is_none() {
-            break;
-        }
-    }
+    // compare with), from the Capture panel: a view job, then summed up.
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Capture".into()))
+        .expect("Capture tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    harness.get_by_label("Compare depth").click();
+    harness.run_steps(2);
     finish_job(&mut harness);
     let report = harness.state().status.clone();
     assert!(report.starts_with("Depth from 8 views"), "{report}");
     assert!(!report.contains("priors"), "{report}");
-
-    // Hidden from the View settings, then the attach is undone.
-    harness.state_mut().view_settings.capture_cameras = false;
     harness.step();
+    // In the panel and the status bar.
+    let shown = harness.query_all_by_label_contains("Depth from 8 views");
+    assert_eq!(shown.count(), 2);
+
+    shot(&mut harness, "capture_panel");
+    // Hidden from the panel, then the attach is undone.
+    harness.get_by_label("Show cameras").click();
+    harness.run_steps(2);
     assert!(amber_pixels(&mut harness) <= before + 10);
-    harness.state_mut().view_settings.capture_cameras = true;
+    harness.get_by_label("Show cameras").click();
+    harness.run_steps(2);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert!(doc(&harness).layers[0].capture.is_none());
@@ -4532,7 +4602,7 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
 
 #[test]
 fn view_jobs_render_the_capture_then_run_with_the_maps() {
-    use gw_plugin_api::{ViewDepthRequest, ViewJob};
+    use gw_plugin_api::{MapSize, ViewDepthRequest, ViewJob, ViewPick};
     // Opaque splats: the grid with splats as wide as their spacing.
     let mut cloud = grid_cloud();
     for s in &mut cloud.scales {
@@ -4545,9 +4615,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     let dir = std::env::temp_dir().join(format!("gw_app_view_job_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_grid_capture(&dir);
-    let ctx = harness.ctx.clone();
-    harness.state_mut().attach_capture(&ctx, dir.clone());
-    finish_job(&mut harness);
+    attach_capture(&mut harness, &dir);
     let _ = std::fs::remove_dir_all(&dir);
 
     let seen = Arc::new(std::sync::Mutex::new(None));
@@ -4557,8 +4625,10 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
         handle: JobHandle::default(),
         request: ViewDepthRequest {
             layer: 0,
-            cell: 0.02,
+            size: MapSize::Cell(0.02),
+            views: ViewPick::All,
             only_selected: false,
+            alone: false,
             // The capture has none: the maps come without.
             priors: true,
             normals: true,
@@ -4580,7 +4650,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
         // Split borrows: the job reads the document while `jobs` changes.
         let app = harness.state_mut();
         let doc = app.document.as_ref().unwrap();
-        let frame = dataset::depth_frame(edit::layer_params(doc, &[]), false, false);
+        let frame = jobs::depth_frame(edit::layer_params(doc, &[]), false, false);
         app.jobs
             .start_views(app.render_state.as_ref(), doc, job, frame);
     }

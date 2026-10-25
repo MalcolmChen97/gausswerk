@@ -2,7 +2,9 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_plugin_api::{CameraFocus, PanelCategory, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{
+    CameraFocus, OverlayContext, PanelCategory, ToolAction, ToolContext, ViewInfo,
+};
 
 use super::GausswerkApp;
 use crate::viewport;
@@ -15,7 +17,9 @@ pub enum Tab {
     Tools,
     Scene,
     History,
-    /// Environment, sun and exposure.
+    /// No longer shown: lighting is a plugin panel now ("Lighting"), which
+    /// [`with_panels`] puts in its place. Kept so layouts saved with it
+    /// still load.
     Lighting,
     /// A plugin panel, by title.
     Panel(String),
@@ -44,7 +48,8 @@ impl Tab {
     pub fn category(&self, panels: &[PanelInfo]) -> Option<PanelCategory> {
         Some(match self {
             Self::Viewport | Self::Tools => return None,
-            Self::Scene | Self::Lighting => PanelCategory::Scene,
+            Self::Scene => PanelCategory::Scene,
+            Self::Lighting => PanelCategory::Setup,
             Self::History => PanelCategory::Edit,
             Self::Panel(title) => panels
                 .iter()
@@ -56,14 +61,14 @@ impl Tab {
 
 /// Every tab that can be closed and opened again, panels in registration order.
 pub fn closable_tabs(panels: &[PanelInfo]) -> Vec<Tab> {
-    let mut tabs = vec![Tab::Scene, Tab::Lighting, Tab::History];
+    let mut tabs = vec![Tab::Scene, Tab::History];
     tabs.extend(panels.iter().map(|p| Tab::Panel(p.title.clone())));
     tabs
 }
 
 /// The viewport on the left; on the right the scene panels (layers,
-/// outliner), then exact edits, lighting and info, then the panels that
-/// make or process splats.
+/// outliner), then exact edits and setup (lighting, captures) with info and
+/// history, then the panels that make or process splats.
 pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     let tabs_of = |categories: &[PanelCategory]| -> Vec<Tab> {
         panels
@@ -73,8 +78,8 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
             .collect()
     };
     let scene = tabs_of(&[PanelCategory::Scene]);
-    let mut edit = tabs_of(&[PanelCategory::Edit]);
-    edit.extend([Tab::Lighting, Tab::Scene, Tab::History]);
+    let mut edit = tabs_of(&[PanelCategory::Edit, PanelCategory::Setup]);
+    edit.extend([Tab::Scene, Tab::History]);
     let operations = tabs_of(&[
         PanelCategory::Generate,
         PanelCategory::Process,
@@ -101,6 +106,18 @@ pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<
         return default_layout(panels);
     }
     if let Some(path) = dock.find_tab(&Tab::Tools) {
+        dock.remove_tab(path);
+    }
+    // The Lighting tab became the Lighting panel: where it was.
+    let lighting = Tab::Panel("Lighting".into());
+    if dock.find_tab(&lighting).is_none() {
+        for (_, tab) in dock.iter_all_tabs_mut() {
+            if *tab == Tab::Lighting {
+                *tab = lighting.clone();
+            }
+        }
+    }
+    if let Some(path) = dock.find_tab(&Tab::Lighting) {
         dock.remove_tab(path);
     }
     for tab in closable_tabs(panels) {
@@ -167,10 +184,9 @@ impl TabViewer for GausswerkApp {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
         match tab {
             Tab::Viewport => self.viewport_tab(ui),
-            Tab::Tools => {}
+            Tab::Tools | Tab::Lighting => {}
             Tab::Scene => self.scene_tab(ui),
             Tab::History => self.history_tab(ui),
-            Tab::Lighting => self.lighting_tab(ui),
             Tab::Panel(title) => self.plugin_panel_tab(ui, title),
         }
     }
@@ -229,7 +245,7 @@ impl GausswerkApp {
         // filled in once every tab has had its say this frame.
         let slot = ui.painter().add(egui::Shape::Noop);
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
-        self.draw_capture_cameras(ui.painter(), rect);
+        self.panel_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect);
 
@@ -312,6 +328,29 @@ impl GausswerkApp {
             _ => None,
         });
         self.frame_actions.extend(actions);
+    }
+
+    /// Lets every panel draw over the viewport
+    /// ([`gw_plugin_api::Panel::viewport_overlay`]).
+    fn panel_overlays(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let painter = ui.painter_at(rect);
+        let ctx = OverlayContext {
+            document: doc,
+            painter: &painter,
+            rect,
+            view: ViewInfo {
+                view: self.camera.view_matrix(),
+                proj: self
+                    .camera
+                    .projection_matrix(rect.width() / rect.height().max(1.0)),
+            },
+        };
+        for panel in self.registry.panels_mut() {
+            panel.viewport_overlay(&ctx);
+        }
     }
 
     /// Which way right-drag moves, and how to switch, in the viewport's corner.
@@ -397,42 +436,9 @@ impl GausswerkApp {
                     ui.end_row();
                 }
             });
-            self.capture_ui(ui);
             ui.separator();
         }
         self.view_settings_ui(ui);
-    }
-
-    fn lighting_tab(&mut self, ui: &mut egui::Ui) {
-        use crate::lighting::CaptureState;
-        let capture = match &self.environment_capture {
-            Some(capture) => CaptureState::Running(capture.progress()),
-            None if self.document.as_ref().is_some_and(|d| !d.splats.is_empty()) => {
-                CaptureState::Ready
-            }
-            None => CaptureState::Unavailable,
-        };
-        let warnings = match &self.document {
-            Some(doc) if self.lighting.relight => self.relight_warnings.get(doc),
-            _ => &[],
-        };
-        let actions = crate::lighting::lighting_ui(
-            ui,
-            &mut self.lighting,
-            self.environment.as_ref(),
-            capture,
-            warnings,
-        );
-        if actions.capture_environment {
-            self.start_environment_capture();
-        }
-        if actions.load_environment {
-            self.loader
-                .open_dialog(ui.ctx(), crate::loader::LoadMode::Environment);
-        }
-        if actions.default_environment {
-            self.set_environment(None);
-        }
     }
 
     fn history_tab(&mut self, ui: &mut egui::Ui) {

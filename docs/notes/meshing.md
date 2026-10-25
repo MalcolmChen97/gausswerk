@@ -38,11 +38,13 @@
   makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
   surface opacity and resolution is the users' preferred fix.
 - Captures (stages 1–4 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
-  `gw_io::capture`, app side `app/dataset.rs`): a splat layer can hold the COLMAP dataset it was
-  trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
-  layer's local space. Scene tab → Capture (Attach… / Replace… / Detach, Show cameras) or File →
-  Attach Capture (COLMAP)… (desktop only: picks the dataset folder or its `sparse/0`), a
-  background job ending in an undoable `SetLayer`. Projects save the folder (`capture` in the
+  `gw_io::capture`; UI in `gw_tools::CapturePanel`): a splat layer can hold the COLMAP dataset it
+  was trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
+  layer's local space. Capture panel (category Setup: Attach… / Replace… / Detach, Show cameras)
+  or File → Attach Capture (COLMAP)… (a `Menu::File` item; desktop only: picks the dataset folder
+  or its `sparse/0`): `ctx.run_folder_job` (`ToolAction::RunFolderJob`: the app asks for the
+  folder with `GausswerkApp::pick_folder`, which tests replace, then runs the job), ending in an
+  undoable `SetLayer`. Projects save the folder (`capture` in the
   layer entry) and re-read it on opening (a missing one is dropped with a warning). `Lens`:
   SIMPLE_PINHOLE / PINHOLE / SIMPLE_RADIAL / RADIAL / OPENCV / FULL_OPENCV as one rational
   distortion model; `project` (closed form, refuses points past the radius where the
@@ -61,7 +63,8 @@
   (4× coarser grid; all points if < 5 % are there), so cropped layers aren't flagged (checked on
   attach and on opening a project;
   < 60 % warns). Frustums of the active layer's capture are drawn over the viewport (≤ 2000,
-  amber, 1/30 of the camera spread ahead; `ViewSettings::capture_cameras`). House dataset
+  amber, 1/30 of the camera spread ahead; the panel's `viewport_overlay`, its Show cameras
+  saved with `save_settings`). House dataset
   (1246 PINHOLE views, 2M points, LichtFeld MoGe-2 priors): read in 1.2 s; depth reads as
   depth/z at 1.7 % median error, the file's anchors accepted, normals OpenCV camera space
   (mean cosine 0.89 to the depth's). `GAUSSWERK_TEST_CAPTURE=<dataset> cargo test --release
@@ -73,10 +76,12 @@
   layer's transform undone in the view matrix), several views a step, each submitted at once,
   read back async. `Rg32Float` if the device has `FLOAT32_BLENDABLE` (the app and the test
   device ask for it), else `Rgba16Float`. `ViewDepth::solid` = surface pixels (α ≥ 0.9, no
-  neighbour step > 5 %). Capture → Compare depth (`app/dataset.rs`, `DepthCheck` stepped per
-  frame like the environment capture, then a job: `gw_io::capture::prior_depth` (prior as
-  camera z at the map's pixels) + `depth::compare`/`summarize`): 48 anchored views at 256 px,
-  report shown under the capture. House (LichtFeld's `Model_80146.ply`, 10M): 5.2 ms per
+  neighbour step > 5 %). Capture → Compare depth (a view job: `ViewDepthRequest` with
+  `MapSize::Pixels(256)`, `ViewPick::Spread(48)` (`depth::spread_views`, anchored first) and
+  `alone` (only the capture's layer, shown or not); then `gw_io::capture::prior_depth` (prior as
+  camera z at the map's pixels) + `depth::compare_map`/`summarize`, `ViewMaps::view(k)` naming
+  each map's view): report shown under the capture and in the status bar. Drawn without the Mip
+  filter, as all view jobs (before it moved to the panel it followed the viewport's setting). House (LichtFeld's `Model_80146.ply`, 10M): 5.2 ms per
   view, 90 % surface, priors within 5 % for 71 % of pixels, median 2.4 % (errors systematic per
   view: the affine anchor misses MoGe's depth distortion). `GAUSSWERK_TEST_SPLATS=<ply>
   GAUSSWERK_TEST_CAPTURE=<dataset> [GAUSSWERK_TEST_SHOTS=<dir>] cargo test --release -p
@@ -85,7 +90,8 @@
   Meshing with the views (stage 3; `gw_core::meshing::views`): Splats to Mesh → "Use the
   capture's views" (shown when a shown splat layer has a capture: the active one, else the
   first) sends `ToolAction::RunViewJob` (`EditorContext::run_view_job`, `ViewDepthRequest`:
-  layer, cell, only selected): the app (`app/jobs.rs`, `ViewTask`) renders every view at
+  layer, `MapSize::Cell(cell)`, `ViewPick::All`, only selected): the app (`app/jobs.rs`,
+  `ViewTask`; maps kept by view index so priors line up) renders every view at
   `depth::map_sizes` (2 pixels per cell at the view's typical depth, ≤ 128M pixels), 8
   readbacks in flight, cuts each map to its solid pixels as it arrives (`ViewMap`), then runs
   the work with `ViewMaps` on a worker (progress: rendering the first 25 %; the work gets a

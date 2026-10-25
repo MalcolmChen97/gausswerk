@@ -66,6 +66,39 @@ pub struct Job {
     pub work: JobWork,
 }
 
+/// A job on a folder the user picks ([`crate::ToolAction::RunFolderJob`]).
+pub struct FolderJob {
+    /// What is being done, e.g. "Attach Capture"; shown with the progress.
+    pub name: String,
+    /// The folder dialog's title: what to pick.
+    pub title: String,
+    pub handle: JobHandle,
+    pub work: FolderWork,
+}
+
+/// The work of a [`FolderJob`]: [`JobWork`] with the folder picked.
+pub type FolderWork =
+    Box<dyn FnOnce(std::path::PathBuf, &Progress) -> Result<JobOutput, JobError> + Send + 'static>;
+
+/// How big a [`ViewDepthRequest`]'s maps are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MapSize {
+    /// Map pixels about this wide (world units) at each view's typical
+    /// depth, e.g. a meshing lattice's cell.
+    Cell(f32),
+    /// This many pixels along each map's longer side.
+    Pixels(u32),
+}
+
+/// Which of a capture's views a [`ViewDepthRequest`] renders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewPick {
+    All,
+    /// Up to this many, evenly picked, anchored ones first
+    /// (`gw_core::capture::depth::spread_views`).
+    Spread(usize),
+}
+
 /// What [`ViewJob`] has the app render before its work runs: the splats'
 /// surface depth from the views of a splat layer's capture
 /// (`gw_core::capture`), as `gw_core::capture::depth::ViewMaps`.
@@ -73,11 +106,13 @@ pub struct Job {
 pub struct ViewDepthRequest {
     /// The splat layer whose capture's views are rendered.
     pub layer: usize,
-    /// Map pixels about this wide (world units) at each view's typical
-    /// depth, e.g. a meshing lattice's cell.
-    pub cell: f32,
+    pub size: MapSize,
+    pub views: ViewPick,
     /// Draw only the selected splats (else all visible ones).
     pub only_selected: bool,
+    /// Draw only this layer's splats, shown or not, as its capture saw them
+    /// (else every visible layer's).
+    pub alone: bool,
     /// Add the views' depth priors where the splats show no surface
     /// (`ViewMap::prior`).
     pub priors: bool,

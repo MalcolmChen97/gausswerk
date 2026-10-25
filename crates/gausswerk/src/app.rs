@@ -11,6 +11,8 @@ macro_rules! editor_context {
             $document,
             &mut $app.selection_settings,
             &mut $app.transform_settings,
+            &mut $app.lighting,
+            $app.environment.as_deref(),
             $selection_busy,
             $app.jobs.running().map(|(name, _)| name),
             $target,
@@ -28,7 +30,6 @@ macro_rules! editor_context {
 }
 
 mod capture;
-mod dataset;
 mod dock;
 mod edit;
 mod jobs;
@@ -56,15 +57,15 @@ use gw_core::{
     SelectionStats, SplatCloud, StateCounts, boxed, transform::rotation_part, transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, Menu, PanelCategory, PickHandle, SelectionKey, SelectionSettings, StrokeUse,
-    ToolAction, TransformSettings, TransformTarget,
+    JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle, SelectionKey,
+    SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
 };
 use gw_render::{
     FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
     SceneRenderer, SelectionRequest, SplatRenderer, StandardView, UpAxis,
 };
 
-use crate::lighting::LightingSettings;
+use crate::lighting;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{
@@ -138,13 +139,8 @@ pub struct GausswerkApp {
     /// environment captured from the splats has no splats.
     environment_base: Option<Arc<HdrImage>>,
     environment_capture: Option<capture::EnvironmentCapture>,
-    /// Comparing the splats' depth with a capture's priors (`dataset.rs`).
-    depth_check: Option<dataset::DepthCheck>,
-    /// What the last one found (written by its background job).
-    depth_report: Arc<std::sync::Mutex<Option<dataset::DepthReport>>>,
     /// The environment map's irradiance, for relighting splats.
     environment_irradiance: crate::lighting::IrradianceCache,
-    relight_warnings: crate::lighting::RelightWarnings,
     shadow_region: crate::lighting::ShadowRegion,
     selection_settings: SelectionSettings,
     transform_settings: TransformSettings,
@@ -236,6 +232,9 @@ pub struct GausswerkApp {
     show_licenses: bool,
     /// The Plugins window (Help → Plugins) is open.
     show_plugins: bool,
+    /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
+    /// given; tests answer it themselves.
+    pick_folder: FolderPicker,
     /// Copied splats, in world space.
     clipboard: Option<SplatCloud>,
     /// Numbers names of pasted layers.
@@ -398,10 +397,7 @@ impl GausswerkApp {
             environment: None,
             environment_base: None,
             environment_capture: None,
-            depth_check: None,
-            depth_report: Default::default(),
             environment_irradiance: Default::default(),
-            relight_warnings: Default::default(),
             shadow_region: Default::default(),
             selection_settings: SelectionSettings::default(),
             transform_settings: TransformSettings::default(),
@@ -447,6 +443,7 @@ impl GausswerkApp {
             show_controls: false,
             show_licenses: false,
             show_plugins: false,
+            pick_folder: Box::new(pick_folder),
             clipboard: None,
             paste_count: 0,
             status,
@@ -1235,7 +1232,7 @@ impl GausswerkApp {
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
                 ToolAction::BakeMesh(request, handle) => match &self.document {
                     Some(doc) => {
-                        let lighting = self.lighting.to_render(self.camera.up);
+                        let lighting = lighting::to_render(&self.lighting, self.camera.up);
                         self.jobs.start_bake(ctx, doc, &request, lighting, handle);
                     }
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
@@ -1248,6 +1245,29 @@ impl GausswerkApp {
                     let panels = panel_infos(&mut self.registry);
                     dock::show_tab(&mut self.dock, Tab::Panel(title), &panels);
                 }
+                ToolAction::OpenDialog(mode) => {
+                    let mode = match mode {
+                        OpenMode::Open => LoadMode::Open,
+                        OpenMode::Import => LoadMode::Import,
+                        OpenMode::Environment => LoadMode::Environment,
+                    };
+                    self.loader.open_dialog(ctx, mode);
+                }
+                ToolAction::SetEnvironment(image) => {
+                    self.environment_base = image.clone();
+                    self.use_environment(image);
+                }
+                ToolAction::CaptureEnvironment(handle) => self.start_environment_capture(handle),
+                ToolAction::RunFolderJob(job) => {
+                    if self.document.is_some() {
+                        let folder = (self.pick_folder)(&job.title);
+                        self.jobs.start_folder(ctx, job, folder);
+                    } else {
+                        job.handle
+                            .finish(JobOutcome::Failed("Open a scene first.".into()));
+                    }
+                }
+                ToolAction::Status(message) => self.status = message,
                 ToolAction::RunJob(job) => {
                     if self.document.is_some() {
                         self.jobs.start(ctx, job);
@@ -1262,11 +1282,13 @@ impl GausswerkApp {
                         // without dimming them, and the views must see them
                         // the same way. Dimmed, bars thinner than a pixel
                         // (railings) looked see-through and were carved.
-                        let frame = dataset::depth_frame(
-                            edit::layer_params(doc, &[]),
-                            false,
-                            job.request.only_selected,
-                        );
+                        let mut layers = edit::layer_params(doc, &[]);
+                        if job.request.alone {
+                            for (i, params) in layers.iter_mut().enumerate() {
+                                params.visible = i == job.request.layer;
+                            }
+                        }
+                        let frame = jobs::depth_frame(layers, false, job.request.only_selected);
                         self.jobs
                             .start_views(self.render_state.as_ref(), doc, job, frame);
                     }
@@ -1395,7 +1417,8 @@ impl GausswerkApp {
                 })
             })
             .collect();
-        let relight = self.lighting.relight(
+        let relight = lighting::relight(
+            &self.lighting,
             self.camera.up,
             self.environment_irradiance.get(self.environment.as_deref()),
             self.shadow_region
@@ -1417,7 +1440,7 @@ impl GausswerkApp {
             depth_range: self.shown_depth_range(),
             mesh_draws,
             face_highlights: highlights,
-            lighting: self.lighting.to_render(self.camera.up),
+            lighting: lighting::to_render(&self.lighting, self.camera.up),
             splat_exposure: self.lighting.splat_exposure(),
             relight,
             histograms: self.histogram_request.take(),
@@ -1556,19 +1579,7 @@ impl GausswerkApp {
                     ui.close();
                     self.loader.open_dialog(ctx, LoadMode::Environment);
                 }
-                if ui
-                    .add_enabled(
-                        self.capture_layer().is_some() && self.can_edit(),
-                        egui::Button::new("Attach Capture (COLMAP)…"),
-                    )
-                    .on_hover_text(
-                        "Attach the dataset the active splat layer was trained from: \n                         cameras, sparse points, depth and normal priors",
-                    )
-                    .clicked()
-                {
-                    ui.close();
-                    self.attach_capture_dialog(ctx);
-                }
+                self.menu_items_ui(ui, Menu::File);
                 ui.separator();
                 ui.add_enabled_ui(has_doc, |ui| {
                     let save = egui::Button::new("Save Project")
@@ -1870,6 +1881,21 @@ impl GausswerkApp {
     }
 }
 
+/// Asks for a folder, with a title saying what for.
+type FolderPicker = Box<dyn FnMut(&str) -> Option<std::path::PathBuf>>;
+
+/// The native folder dialog. The web has no folders to read thousands of
+/// files from.
+fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return rfd::FileDialog::new().set_title(title).pick_folder();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = title;
+        None
+    }
+}
+
 /// Standard views on the number keys (top row or numpad), as in Blender:
 /// 1 front, 3 right, 7 top, and with Ctrl the opposite side.
 const STANDARD_VIEW_KEYS: [(StandardView, egui::Key, bool); 6] = [
@@ -1912,7 +1938,6 @@ impl eframe::App for GausswerkApp {
         self.receive_histograms(&ctx);
         self.receive_pick(ctx.pixels_per_point());
         self.step_environment_capture(&ctx);
-        self.step_depth_check(&ctx);
         self.animate_focus(&ctx);
         // The unsaved-changes dialog takes the keyboard (Escape, Enter).
         if self.unsaved_prompt.is_none() {

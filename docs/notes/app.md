@@ -40,6 +40,15 @@
   undoable `SetPluginData` (`DataOwner::Document` / `Layer(i)`), saved in projects. The
   example's Notes panel keeps a note per layer (`example/note`), committing the text on leaving
   the field so typing is one undo step.
+- More of the context, added when Lighting and Capture moved into `gw-tools`:
+  `EditorContext::lighting` (`&mut LightingSettings`, like the selection and transform
+  settings) and `environment`; `open_dialog(OpenMode)`, `set_environment`,
+  `capture_environment` (a `JobHandle`), `run_folder_job` (pick a folder, then a job on it),
+  `set_status`; `Menu::File` items (listed after Open / Import / Environment map);
+  `Panel::viewport_overlay(&OverlayContext)` draws over the viewport every frame for every panel,
+  tab open or not, under tool overlays; `PanelCategory::Setup` (Lighting, Capture) docks with
+  the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
+  (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:

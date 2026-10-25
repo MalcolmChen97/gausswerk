@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::capture::depth::ViewMaps;
+use gw_core::environment::HdrImage;
 use gw_core::faces::{FaceCounts, FaceHits};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
@@ -24,13 +25,16 @@ use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShap
 
 pub mod gizmo;
 mod job;
+mod lighting;
 pub mod overlay;
 mod picker;
 pub mod widgets;
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
-    Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, ViewDepthRequest, ViewJob, ViewWork,
+    FolderJob, FolderWork, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, MapSize,
+    ViewDepthRequest, ViewJob, ViewPick, ViewWork,
 };
+pub use lighting::LightingSettings;
 pub use picker::SurfacePicker;
 
 /// Re-exported so plugins build against exactly the versions the app uses.
@@ -211,6 +215,8 @@ pub enum PanelCategory {
     Scene,
     /// Exact edits of what's there, such as numeric transforms.
     Edit,
+    /// Setting the scene up: its lighting, the capture it was trained from.
+    Setup,
     /// Makes new splats: primitives, filled holes, baked meshes.
     Generate,
     /// Turns splats into something else: fewer splats, meshes.
@@ -219,9 +225,10 @@ pub enum PanelCategory {
 }
 
 impl PanelCategory {
-    pub const ALL: [PanelCategory; 5] = [
+    pub const ALL: [PanelCategory; 6] = [
         Self::Scene,
         Self::Edit,
+        Self::Setup,
         Self::Generate,
         Self::Process,
         Self::Other,
@@ -231,6 +238,7 @@ impl PanelCategory {
         match self {
             Self::Scene => "Scene",
             Self::Edit => "Edit",
+            Self::Setup => "Setup",
             Self::Generate => "Generate",
             Self::Process => "Process",
             Self::Other => "Other",
@@ -241,6 +249,8 @@ impl PanelCategory {
 /// The app menus that plugins add items to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
+    /// Opening and attaching things (after Open, Import and Environment map).
+    File,
     /// Selecting, hiding, locking, deleting.
     Edit,
     /// How the scene is shown.
@@ -313,6 +323,11 @@ pub trait Panel {
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 
+    /// Draws over the viewport, every frame a document is shown, whether
+    /// the panel's tab is open or not (e.g. a capture's cameras). Under the
+    /// active tool's overlays.
+    fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
+
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
     /// saves them when it quits and hands them back to
@@ -324,6 +339,28 @@ pub trait Panel {
     /// Settings saved by [`Self::save_settings`] in an earlier session.
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
+}
+
+/// What [`Panel::viewport_overlay`] draws with.
+pub struct OverlayContext<'a> {
+    pub document: &'a Document,
+    /// Clipped to the viewport.
+    pub painter: &'a egui::Painter,
+    /// The viewport, in points.
+    pub rect: egui::Rect,
+    pub view: ViewInfo,
+}
+
+/// What a file dialog opened by [`EditorContext::open_dialog`] does with
+/// the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenMode {
+    /// Replaces the scene.
+    Open,
+    /// Adds it to the scene as a layer.
+    Import,
+    /// Lights the scene with it (an HDRI).
+    Environment,
 }
 
 /// Options shared by all selection tools.
@@ -558,6 +595,18 @@ pub enum ToolAction {
     Pick([f32; 2], PickHandle),
     /// Open the panel with this title and bring it to the front.
     ShowPanel(String),
+    /// Show a file dialog and open the file chosen.
+    OpenDialog(OpenMode),
+    /// Light the scene with this environment map (`None`: the default sky).
+    SetEnvironment(Option<Arc<HdrImage>>),
+    /// Capture an environment map from the splats, seen from the middle of
+    /// the meshes, and light with it (a GPU step over a few frames). The
+    /// handle reports its progress like a [`Job`]'s.
+    CaptureEnvironment(JobHandle),
+    /// Ask for a folder, then run a job on it (see [`FolderJob`]).
+    RunFolderJob(FolderJob),
+    /// Show a message in the status bar.
+    Status(String),
 }
 
 /// The answer to [`EditorContext::pick`]: the world-space point on the
@@ -601,6 +650,10 @@ pub struct EditorContext<'a> {
     pub document: &'a Document,
     pub selection: &'a mut SelectionSettings,
     pub transform: &'a mut TransformSettings,
+    /// The scene's lights: changes show from the next frame.
+    pub lighting: &'a mut LightingSettings,
+    /// The environment map lighting the scene; `None`: the default sky.
+    pub environment: Option<&'a HdrImage>,
     /// True while a finished selection is still being read back from the GPU.
     /// Tools shouldn't start a new selection until it clears.
     pub selection_busy: bool,
@@ -635,6 +688,8 @@ impl<'a> EditorContext<'a> {
         document: &'a Document,
         selection: &'a mut SelectionSettings,
         transform: &'a mut TransformSettings,
+        lighting: &'a mut LightingSettings,
+        environment: Option<&'a HdrImage>,
         selection_busy: bool,
         running_job: Option<&'a str>,
         target: TransformTarget,
@@ -647,6 +702,8 @@ impl<'a> EditorContext<'a> {
             document,
             selection,
             transform,
+            lighting,
+            environment,
             selection_busy,
             running_job,
             target,
@@ -729,6 +786,50 @@ impl<'a> EditorContext<'a> {
     /// Opens the panel titled `title` (any plugin's), or brings it to the front.
     pub fn show_panel(&mut self, title: impl Into<String>) {
         self.actions.push(ToolAction::ShowPanel(title.into()));
+    }
+
+    /// Shows a file dialog; the file chosen is opened as `mode` says.
+    pub fn open_dialog(&mut self, mode: OpenMode) {
+        self.actions.push(ToolAction::OpenDialog(mode));
+    }
+
+    /// Lights the scene with `environment` (`None`: the default sky).
+    pub fn set_environment(&mut self, environment: Option<Arc<HdrImage>>) {
+        self.actions.push(ToolAction::SetEnvironment(environment));
+    }
+
+    /// Captures an environment map from the splats and lights the scene
+    /// with it ([`ToolAction::CaptureEnvironment`]).
+    pub fn capture_environment(&mut self) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions
+            .push(ToolAction::CaptureEnvironment(handle.clone()));
+        handle
+    }
+
+    /// Asks the user for a folder (titled `title`), then runs `work` on it
+    /// in the background like [`EditorContext::run_job`]. If no folder is
+    /// chosen the job ends cancelled. The web has no folders: there it
+    /// fails at once.
+    pub fn run_folder_job(
+        &mut self,
+        name: impl Into<String>,
+        title: impl Into<String>,
+        work: impl FnOnce(std::path::PathBuf, &Progress) -> Result<JobOutput, JobError> + Send + 'static,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions.push(ToolAction::RunFolderJob(FolderJob {
+            name: name.into(),
+            title: title.into(),
+            handle: handle.clone(),
+            work: Box::new(work),
+        }));
+        handle
+    }
+
+    /// Shows `message` in the status bar.
+    pub fn set_status(&mut self, message: impl Into<String>) {
+        self.actions.push(ToolAction::Status(message.into()));
     }
 
     /// Makes `layer` the active layer.

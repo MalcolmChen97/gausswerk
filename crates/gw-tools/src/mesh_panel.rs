@@ -9,7 +9,8 @@ use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
-    EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewDepthRequest,
+    EditorContext, JobError, JobOutput, MapSize, Panel, PanelCategory, Span, ViewDepthRequest,
+    ViewPick,
 };
 
 use gw_plugin_api::widgets::PanelJob;
@@ -159,8 +160,10 @@ impl MeshPanel {
             .zip(source.cell(&settings))
             .map(|(layer, cell)| ViewDepthRequest {
                 layer,
-                cell,
+                size: MapSize::Cell(cell),
+                views: ViewPick::All,
                 only_selected: source.from_selection,
+                alone: false,
                 priors: self.use_priors && has_priors(doc, layer),
                 normals: self.use_normals && has_normals(doc, layer),
             });

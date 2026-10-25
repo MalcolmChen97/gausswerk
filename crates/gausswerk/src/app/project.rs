@@ -11,9 +11,9 @@ use gw_io::project::{Project, ProjectSave};
 use gw_render::{OrbitCamera, Projection, UpAxis};
 
 use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, edit};
-use crate::lighting::LightingSettings;
 use crate::loader::Loaded;
 use crate::viewport::ViewSettings;
+use gw_plugin_api::LightingSettings;
 
 /// What to do once the user has answered about unsaved changes.
 pub(super) enum AfterPrompt {

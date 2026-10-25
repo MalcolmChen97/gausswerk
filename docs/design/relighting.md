@@ -2,7 +2,7 @@
 
 Splats carry their lighting baked in: a splat's colour is roughly albedo × the
 light that reached it when the scene was captured. Meshes are lit by the
-environment map and the sun (Lighting tab). Relighting makes the splats follow
+environment map and the sun (Lighting panel). Relighting makes the splats follow
 the same lights, so the sun can be moved, an HDRI swapped, and meshes and
 captured scene stay consistent.
 
@@ -55,7 +55,7 @@ environment map (before its intensity slider). So:
   surfaces, and changes only the light's direction and colour;
 - environment intensity and the sun then brighten or darken the splats like the
   meshes;
-- a **Captured light** multiplier (Lighting tab) corrects scenes captured in
+- a **Captured light** multiplier (Lighting panel) corrects scenes captured in
   brighter or dimmer light than assumed.
 
 Relit splats are lit and shown exactly like meshes: the captured colour is
@@ -69,7 +69,7 @@ highlights stayed brighter on splats than on meshes. Now a match made once with
 
 ## Stages
 
-1. **Sky + sun gain, no shadows.** Global toggle in the Lighting tab, a per-layer
+1. **Sky + sun gain, no shadows.** Global toggle in the Lighting panel, a per-layer
    *Relit* setting (default on, saved in projects), the gain in `shade`
    (`splat.wgsl`), and the caveat reporting below. Every splat facing the sun is
    lit, so a strong sun looks flat; the default stays soft.
@@ -87,7 +87,7 @@ highlights stayed brighter on splats than on meshes. Now a match made once with
    splats shadow meshes too. On the house scan (57 units across, 1.4 cm texels)
    the house, trees and fence cast clean shadows, and lit grass has no visible
    acne.
-3. **Sky occlusion per splat** (done; Lighting tab *Sky occlusion*, on by
+3. **Sky occlusion per splat** (done; Lighting panel *Sky occlusion*, on by
    default). Without it, a splat that saw only part of the overcast sky
    (under eaves, in grass, under trees) was captured dim, and the gain added the
    sun only in proportion to that: such spots came out too dull in the sun.
@@ -140,7 +140,7 @@ disclaimer:
 
 - **View-dependent splats** (reflections, shiny materials). Their SH rest holds
   highlights and sky reflections at fixed places, and relighting can't move
-  them. The Lighting tab lists relit splat layers whose opacity is more than
+  them. The Lighting panel lists relit splat layers whose opacity is more than
   5 % in view-dependent splats (`gw_core::relight::layer_reports`: sampled; the
   measure of the *View-dependent color* attribute above 0.15, which a matte
   marble statue's 95th percentile stays under), e.g. "⚠ Car: 18 %

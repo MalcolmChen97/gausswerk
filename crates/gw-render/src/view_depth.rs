@@ -781,6 +781,7 @@ mod tests {
             views: maps.into_iter().flatten().collect(),
             priors_dropped: 0,
             normals_dropped: 0,
+            view_indices: Vec::new(),
         };
         let pixels: usize = maps.views.iter().map(|m| m.depth.len()).sum();
         let solid: usize = maps.views.iter().map(|m| m.solid_pixels()).sum();
@@ -824,6 +825,7 @@ mod tests {
             views: maps.into_iter().flatten().collect(),
             priors_dropped: dropped,
             normals_dropped: 0,
+            view_indices: Vec::new(),
         };
         let prior_pixels: usize = maps.views.iter().map(|m| m.prior.len()).sum();
         let mut errors: Vec<f32> = maps

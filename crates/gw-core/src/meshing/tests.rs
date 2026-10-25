@@ -536,6 +536,7 @@ fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
         views,
         priors_dropped: 0,
         normals_dropped: 0,
+        view_indices: Vec::new(),
     }
 }
 
@@ -739,6 +740,7 @@ fn lawn_views(noise: f64) -> ViewMaps {
         views,
         priors_dropped: 0,
         normals_dropped: 0,
+        view_indices: Vec::new(),
     }
 }
 
@@ -890,6 +892,7 @@ fn railing_views() -> ViewMaps {
         views,
         priors_dropped: 0,
         normals_dropped: 0,
+        view_indices: Vec::new(),
     }
 }
 

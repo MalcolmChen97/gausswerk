@@ -40,29 +40,9 @@ use mipmap::MipGenerator;
 pub use occlusion::ContactShadows;
 use occlusion::SkyOcclusion;
 
-/// How HDR mesh colors are mapped to the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ToneMapping {
-    /// Khronos PBR Neutral: base colors stay true, highlights roll off.
-    #[default]
-    Neutral,
-    /// Filmic ACES curve: more contrast, saturated colors shift.
-    Aces,
-    /// Clamp only.
-    None,
-}
-
-impl ToneMapping {
-    pub const ALL: [Self; 3] = [Self::Neutral, Self::Aces, Self::None];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Neutral => "PBR Neutral",
-            Self::Aces => "ACES",
-            Self::None => "None",
-        }
-    }
-}
+/// How HDR mesh colors are mapped to the screen (defined in `gw-core`, so
+/// the editor's settings can name it).
+pub use gw_core::environment::ToneMapping;
 
 /// What's behind everything.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -856,7 +836,7 @@ impl SceneRenderer {
             ],
             params: [
                 lighting.exposure.exp2(),
-                lighting.tone_mapping.shader_mode() as f32,
+                crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
                 self.srgb_target as u32 as f32,
                 0.0,
             ],
@@ -1509,14 +1489,12 @@ struct FrameCamera {
     orthographic: bool,
 }
 
-impl ToneMapping {
-    /// The `mode` of `display_color` in `tonemap.wgsl`.
-    pub(crate) fn shader_mode(self) -> u32 {
-        match self {
-            Self::Neutral => 0,
-            Self::Aces => 1,
-            Self::None => 2,
-        }
+/// The `mode` of `display_color` in `tonemap.wgsl`.
+pub(crate) fn tone_mapping_mode(tone_mapping: ToneMapping) -> u32 {
+    match tone_mapping {
+        ToneMapping::Neutral => 0,
+        ToneMapping::Aces => 1,
+        ToneMapping::None => 2,
     }
 }
 

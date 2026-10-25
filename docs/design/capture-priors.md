@@ -220,8 +220,8 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    pixels: α ≥ 0.9 and no step over 5 % to a neighbour, comparison),
    `gw_render::view_depth` (`fs_depth` into `Rg32Float` with
    `FLOAT32_BLENDABLE`, else `Rgba16Float`; within 0.13 % / 0.22 % of the
-   true depth on a tilted wall), `gw_io::capture::prior_depth`, Scene tab →
-   Capture → Compare depth. House (LichtFeld's 10M-splat `Model_80146.ply`,
+   true depth on a tilted wall), `gw_io::capture::prior_depth`, Capture panel
+   → Compare depth. House (LichtFeld's 10M-splat `Model_80146.ply`,
    98 % aligned), 48 views at 256 px: 5.2 ms per view (so ~6.5 s for all
    1246); the splats show surface in 90 % of the pixels; where the priors
    have depth, 71 % of their pixels agree within 5 %, median error 2.4 %.

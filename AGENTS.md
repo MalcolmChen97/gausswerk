@@ -132,7 +132,7 @@ keep it up to date when you change that area. Longer designs are in `docs/design
 | `editing.md` | Commands/undo, selection shapes and depth limits, select by attributes / Similar, axes, lattice, paint |
 | `generate-process.md` | Primitives, Fill Holes, Decimate |
 | `meshes.md` | Mesh data model, scene renderer (PBR, IBL, shadows), mesh-to-splat bake |
-| `lighting.md` | Lighting tab, environment capture, relighting, sun/sky occlusion, contact shadows |
+| `lighting.md` | Lighting panel, environment capture, relighting, sun/sky occlusion, contact shadows |
 | `meshing.md` | Splats to mesh, COLMAP captures, view depth, meshing with views and depth priors |
 | `app.md` | Background jobs, plugin API, focus, camera, walk + collision, UI/dock/toolbar, Windows, icon, web |
 | `testing.md` | Test setup and the real-scene test commands |

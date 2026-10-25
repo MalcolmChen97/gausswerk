@@ -79,7 +79,7 @@ Outdoors the sun dominates, and a trained scene can't supply it: its sky is low 
 parts:
 
 - **Sun:** a directional light with direction, intensity and color, set by the user while
-  comparing against the scene's own shadows. Exists (Lighting tab), including "Match
+  comparing against the scene's own shadows. Exists (Lighting panel), including "Match
   environment".
 - **Environment:** image-based lighting, as real-time glTF viewers do: SH9 irradiance for
   diffuse, split-sum prefiltered specular with Karis's analytic environment BRDF. Exists, fed by

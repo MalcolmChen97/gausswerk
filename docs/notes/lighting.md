@@ -1,14 +1,19 @@
 # Lighting, relighting and contact shadows
 
-- Lighting (`gausswerk/src/lighting.rs`, Lighting tab, persisted): environment map (File →
+- Lighting (settings `gw_plugin_api::LightingSettings`, in `EditorContext::lighting`; the
+  Lighting panel `gw_tools::LightingPanel`, category Setup; app side `gausswerk/src/lighting.rs`
+  turns them into `gw_render::Lighting`/`Relight` with `to_render`/`relight`; persisted, and in
+  projects): environment map (File →
   Environment map…, or dropped .hdr/.exr; default procedural sky), intensity, rotation, show
   as background (+ blur), sun azimuth/elevation (relative to the map; "Match environment" aims
   it at the map's brightest spot), intensity, colour, hard shadows, exposure, tone mapping.
   Exposure also applies to splats by default ("Exposure applies to splats too":
   `FrameParams::exposure`, `occlusion.y` in `splat.wgsl`, linear light, clipped at white); tone
   mapping is meshes only (PBR Neutral is identity below ~0.76, so it matches splats best).
-  Lights meshes only. "Capture from splats" (`gw_render::probe::ProbeCapture`, app side
-  `app/capture.rs`): the captured splat layers seen from the middle of the visible meshes
+  Lights meshes only. "Load HDRI…" is `ctx.open_dialog(OpenMode::Environment)`, "Default sky"
+  `ctx.set_environment(None)`. "Capture from splats" (`ctx.capture_environment()` →
+  `ToolAction::CaptureEnvironment`, a `JobHandle` the panel follows with `PanelJob`;
+  `gw_render::probe::ProbeCapture`, app side `app/capture.rs`, cancellable): the captured splat layers seen from the middle of the visible meshes
   (else the camera target) become the environment map: six 256² cube faces with the normal splat
   pipeline (`prepare` + `paint`, contact shadows off), one per frame, each submitted at once (so
   the face's uniforms aren't overwritten) and read back async (`Readback::copy_texture`; works on

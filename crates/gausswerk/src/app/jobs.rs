@@ -10,7 +10,8 @@ use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
 use gw_io::capture::{PriorKinds, PriorsDropped};
 use gw_plugin_api::{
-    BakeRequest, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob, ViewWork,
+    BakeRequest, FolderJob, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize, ViewJob,
+    ViewPick, ViewWork,
 };
 use gw_render::view_depth::ViewDepthRender;
 use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
@@ -126,6 +127,25 @@ impl Jobs {
             handle: job.handle,
             task: Task::Work(task),
         });
+    }
+
+    /// Starts a [`FolderJob`] on the folder picked (`None`: none was, and
+    /// it ends cancelled).
+    pub fn start_folder(
+        &mut self,
+        ctx: &egui::Context,
+        job: FolderJob,
+        folder: Option<std::path::PathBuf>,
+    ) {
+        let FolderJob {
+            name, handle, work, ..
+        } = job;
+        let Some(folder) = folder else {
+            handle.finish(JobOutcome::Cancelled);
+            return;
+        };
+        let work = Box::new(move |progress: &gw_core::progress::Progress| work(folder, progress));
+        self.start(ctx, Job { name, handle, work });
     }
 
     /// Starts baking mesh layer `request.layer` of `doc`: placing the samples
@@ -432,7 +452,10 @@ enum ViewPhase {
 struct ViewRendering {
     render: ViewDepthRender,
     renders: Vec<ViewRender>,
+    /// The capture's views rendered (`renders[k]` is of view `picked[k]`).
+    picked: Vec<usize>,
     poses: Vec<Pose>,
+    /// By the capture's view index, so priors line up with them.
     maps: Vec<Option<ViewMap>>,
     world_from_layer: glam::Mat4,
     frame: FrameParams,
@@ -467,14 +490,23 @@ impl ViewTask {
         let Some(res) = renderer.callback_resources.get::<ViewportResources>() else {
             return Err("The viewport isn't set up yet.".into());
         };
-        // The capture is in the layer's units.
-        let scale = layer.transform.scale.abs().element_sum() / 3.0;
-        let sizes = depth::map_sizes(&capture, request.cell / scale.max(1e-9));
-        let renders: Vec<ViewRender> = capture
-            .views
+        let picked: Vec<usize> = match request.views {
+            ViewPick::All => (0..capture.views.len()).collect(),
+            ViewPick::Spread(n) => depth::spread_views(&capture, n),
+        };
+        let sizes: Vec<u32> = match request.size {
+            MapSize::Cell(cell) => {
+                // The capture is in the layer's units.
+                let scale = layer.transform.scale.abs().element_sum() / 3.0;
+                let all = depth::map_sizes(&capture, cell / scale.max(1e-9));
+                picked.iter().map(|&v| all[v]).collect()
+            }
+            MapSize::Pixels(n) => vec![n; picked.len()],
+        };
+        let renders: Vec<ViewRender> = picked
             .iter()
             .zip(sizes)
-            .map(|(view, size)| depth::view_render(&capture, view, size))
+            .map(|(&v, size)| depth::view_render(&capture, &capture.views[v], size))
             .collect();
         let world_from_layer = layer.transform.matrix();
         let render = ViewDepthRender::new(
@@ -487,9 +519,10 @@ impl ViewTask {
         Ok(Self {
             phase: ViewPhase::Rendering(Box::new(ViewRendering {
                 render,
-                poses: capture.views.iter().map(|v| v.pose).collect(),
-                maps: (0..renders.len()).map(|_| None).collect(),
+                poses: picked.iter().map(|&v| capture.views[v].pose).collect(),
+                maps: (0..capture.views.len()).map(|_| None).collect(),
                 renders,
+                picked,
                 world_from_layer,
                 frame,
                 priors: (request.priors || request.normals).then(|| {
@@ -532,7 +565,8 @@ impl ViewTask {
                 // Each map is cut down to its surface as it arrives, so the
                 // full renders aren't all held at once.
                 for (i, rendered) in r.render.take_finished() {
-                    r.maps[i] = Some(ViewMap::new(&r.renders[i], r.poses[i], rendered));
+                    let map = ViewMap::new(&r.renders[i], r.poses[i], rendered);
+                    r.maps[r.picked[i]] = Some(map);
                 }
                 let _ = handle
                     .progress()
@@ -566,11 +600,13 @@ impl ViewTask {
                         ),
                         None => (PriorsDropped::default(), RENDERING),
                     };
+                    let view_indices = (0..maps.len()).filter(|&v| maps[v].is_some()).collect();
                     let maps = ViewMaps {
                         world_from_layer,
                         views: maps.into_iter().flatten().collect(),
                         priors_dropped: dropped.depth,
                         normals_dropped: dropped.normals,
+                        view_indices,
                     };
                     work(maps, progress.span(start, 1.0))
                 }));
@@ -581,5 +617,38 @@ impl ViewTask {
                 .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
             ViewPhase::Done => Some(Err(JobError::Cancelled)),
         }
+    }
+}
+
+/// How capture views' depth maps draw the splats: placed and shown as in
+/// the viewport (`layers`), without previews or tints (the camera is set
+/// per view).
+pub(super) fn depth_frame(
+    layers: Vec<gw_render::LayerParams>,
+    mip_filter: bool,
+    only_selected: bool,
+) -> FrameParams {
+    FrameParams {
+        view: glam::Mat4::IDENTITY,
+        proj: glam::Mat4::IDENTITY,
+        viewport_px: [1.0; 2],
+        max_sh_degree: 0,
+        mip_filter,
+        selection: None,
+        selection_preview: None,
+        tint_locked: false,
+        layers,
+        selection_transform: None,
+        selection_lattice: None,
+        pick: None,
+        depth_range: None,
+        paint_preview: None,
+        tint_selected: false,
+        only_selected,
+        rings: false,
+        mesh_occlusion: false,
+        exposure: 1.0,
+        relight: None,
+        split_plane: None,
     }
 }
