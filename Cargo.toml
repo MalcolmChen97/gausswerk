@@ -26,6 +26,9 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 # Splat processing is heavy; keep dependencies fast even in debug builds.
 [profile.dev.package."*"]
 opt-level = 2
+# No debug info for dependencies: on MSVC it is embedded in every rlib and
+# bloats target/. Our own crates keep full debug info.
+debug = false
 # `"*"` only covers non-workspace crates. Parsing and sorting millions of splats
 # is unbearably slow unoptimized, so optimize these workspace crates too.
 [profile.dev.package.gw-core]
