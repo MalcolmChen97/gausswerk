@@ -27,7 +27,7 @@ introducing them.
   and `CentralPanel` take `.show(ui, ..)`, not `ctx`.
 - Close menus with `ui.close()`.
 - Don't use `transform_gizmo_egui::GizmoExt::interact`: it puts a 1×1 widget under the cursor
-  every frame, which steals middle/Alt/right drags from the viewport. Use `gw_tools::gizmo::interact`.
+  every frame, which steals middle/Alt/right drags from the viewport. Use `gw_plugin_api::gizmo::interact`.
 
 When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<version>/`.
 
@@ -38,8 +38,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-core` | Data model: `SplatCloud` (structure-of-arrays), selection, commands/undo. **No GPU/UI deps.** |
 | `gw-io` | Import/export: PLY (custom parser), `.splat`, `.ksplat`, `.spz`, glTF Gaussian splatting extension; glTF/OBJ meshes. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
-| `gw-plugin-api` | `Plugin` trait + `Registry`. Every feature registers here. |
-| `gw-tools` | Built-in tools, registered via `gw_tools::register_all`. |
+| `gw-plugin-api` | `Plugin` trait + `Registry`, and helpers shared by plugins. Every feature registers here. |
+| `gw-tools` | Built-in tools and panels: the `gw_tools::BuiltIn` plugin. |
+| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 
 ## Architecture rules

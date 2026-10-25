@@ -14,6 +14,7 @@ gw-io = { path = "crates/gw-io" }
 gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
 gw-tools = { path = "crates/gw-tools" }
+gw-plugin-example = { path = "crates/gw-plugin-example" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }

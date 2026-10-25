@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Plugins beyond the built-in tools, each a crate of its own (see
+# docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
+example-plugin = ["dep:gw-plugin-example"]
+
 [build-dependencies]
 winresource = "0.1"
 
@@ -14,6 +19,7 @@ gw-io.workspace = true
 gw-render.workspace = true
 gw-plugin-api.workspace = true
 gw-tools.workspace = true
+gw-plugin-example = { workspace = true, optional = true }
 eframe = { version = "0.36.2", features = ["persistence"] }
 log = "0.4.34"
 rfd = "0.17.2"

@@ -9,12 +9,14 @@ use glam::{Vec3, Vec4Swizzles as _};
 use gw_core::Command;
 use gw_core::lattice::{DeformSplats, Interpolation, Lattice, MAX_RESOLUTION};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
+use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
+use gw_plugin_api::transform_gizmo_egui::math::Transform;
+use gw_plugin_api::transform_gizmo_egui::{
+    Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
+};
 use gw_plugin_api::{Tool, ToolContext, ToolGroup, ViewInfo, icons, widgets};
-use transform_gizmo_egui::config::GizmoModeKind;
-use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
-use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
 
 /// How close (in points) the pointer must be to grab a control point.
 const PICK_RADIUS: f32 = 9.0;
@@ -285,7 +287,7 @@ impl LatticeTool {
             Some(Drag::Gizmo { now, .. }) => *now,
             _ => gizmo_transform(centroid, session.lattice.rotation),
         };
-        let busy = match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        let busy = match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 let now = new[0];
                 let (start_points, start) = match self.drag.take() {

@@ -5,6 +5,7 @@ mod edit;
 mod jobs;
 mod licenses;
 mod orientation;
+mod plugins;
 mod project;
 mod toolbar;
 
@@ -199,6 +200,8 @@ pub struct GausswerkApp {
     show_controls: bool,
     /// The Licenses window (Help → Licenses) is open.
     show_licenses: bool,
+    /// The Plugins window (Help → Plugins) is open.
+    show_plugins: bool,
     /// Copied splats, in world space.
     clipboard: Option<SplatCloud>,
     /// Numbers names of pasted layers.
@@ -333,8 +336,7 @@ impl GausswerkApp {
                 });
         }
 
-        let mut registry = gw_plugin_api::Registry::default();
-        gw_tools::register_all(&mut registry);
+        let mut registry = plugins::registry();
 
         // Only mutated on native, where a file can be passed on the command line.
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -409,6 +411,7 @@ impl GausswerkApp {
             title: String::new(),
             show_controls: false,
             show_licenses: false,
+            show_plugins: false,
             clipboard: None,
             paste_count: 0,
             status,
@@ -1898,6 +1901,14 @@ impl GausswerkApp {
                     self.show_controls = true;
                     ui.close();
                 }
+                if ui
+                    .button("Plugins")
+                    .on_hover_text("The plugins in this build and what they add")
+                    .clicked()
+                {
+                    self.show_plugins = true;
+                    ui.close();
+                }
                 if ui.button("Licenses").clicked() {
                     self.show_licenses = true;
                     ui.close();
@@ -2144,6 +2155,7 @@ impl eframe::App for GausswerkApp {
 
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
+        self.plugins_window(&ctx);
         self.unsaved_prompt_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);

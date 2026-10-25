@@ -6,8 +6,8 @@ use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{Tool, ToolContext, icons, widgets};
 
-use crate::overlay::{label, to_screen};
-use crate::surface_picker::SurfacePicker;
+use gw_plugin_api::SurfacePicker;
+use gw_plugin_api::overlay::{label, to_screen};
 
 const LINE: Color32 = Color32::from_rgb(255, 210, 60);
 

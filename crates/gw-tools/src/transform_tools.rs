@@ -8,13 +8,16 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, flat_normal};
 use gw_plugin_api::egui::{self, DragValue};
+use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
+use gw_plugin_api::transform_gizmo_egui::math::Transform;
+use gw_plugin_api::transform_gizmo_egui::{
+    Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
+};
 use gw_plugin_api::{
     EditorContext, Orientation, Panel, PanelCategory, Tool, ToolContext, ToolGroup,
     TransformSettings, TransformTarget, icons,
 };
-use transform_gizmo_egui::config::GizmoModeKind;
-use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformKind {
@@ -100,66 +103,6 @@ fn project(ctx: &ToolContext<'_>, p: Vec3) -> egui::Pos2 {
         rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
         rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
     )
-}
-
-/// glam (column-major, f32) to the gizmo's row-major f64 matrices.
-pub(crate) fn row_matrix(m: Mat4) -> mint::RowMatrix4<f64> {
-    let row = |i| {
-        let r = m.row(i).as_dvec4();
-        mint::Vector4 {
-            x: r.x,
-            y: r.y,
-            z: r.z,
-            w: r.w,
-        }
-    };
-    mint::RowMatrix4 {
-        x: row(0),
-        y: row(1),
-        z: row(2),
-        w: row(3),
-    }
-}
-
-pub(crate) fn gizmo_transform(translation: Vec3, rotation: Quat) -> Transform {
-    let t = translation.as_dvec3();
-    let r = rotation.as_dquat();
-    Transform {
-        scale: mint::Vector3 {
-            x: 1.0,
-            y: 1.0,
-            z: 1.0,
-        },
-        rotation: mint::Quaternion {
-            v: mint::Vector3 {
-                x: r.x,
-                y: r.y,
-                z: r.z,
-            },
-            s: r.w,
-        },
-        translation: mint::Vector3 {
-            x: t.x,
-            y: t.y,
-            z: t.z,
-        },
-    }
-}
-
-pub(crate) fn matrix(t: &Transform) -> Mat4 {
-    let s = Vec3::new(t.scale.x as f32, t.scale.y as f32, t.scale.z as f32);
-    let r = Quat::from_xyzw(
-        t.rotation.v.x as f32,
-        t.rotation.v.y as f32,
-        t.rotation.v.z as f32,
-        t.rotation.s as f32,
-    );
-    let p = Vec3::new(
-        t.translation.x as f32,
-        t.translation.y as f32,
-        t.translation.z as f32,
-    );
-    Mat4::from_scale_rotation_translation(s, r.normalize(), p)
 }
 
 impl Tool for TransformTool {
@@ -250,7 +193,7 @@ impl Tool for TransformTool {
             return;
         }
 
-        match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 // Axis and plane handles always scale just their axes; the
                 // center dot and the outer ring scale uniformly.

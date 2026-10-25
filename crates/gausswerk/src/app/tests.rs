@@ -323,6 +323,49 @@ fn help_menu_shows_licenses() {
 }
 
 #[test]
+fn help_menu_lists_plugins() {
+    let Some(mut harness) = harness() else { return };
+    harness.get_by_label("Help").click();
+    harness.run_steps(2);
+    harness.get_by_label("Plugins").click();
+    harness.run_steps(2);
+    harness.get_by_label("Built-in tools");
+    let builtin = harness
+        .state()
+        .registry
+        .plugins()
+        .next()
+        .expect("built-ins");
+    assert!(builtin.tools.contains(&"Box Select"), "{:?}", builtin.tools);
+    assert!(builtin.panels.contains(&"Layers"), "{:?}", builtin.panels);
+}
+
+/// The example plugin's panel, end to end: it is docked like a built-in
+/// one, and its edit is undoable. (`cargo test --features example-plugin`.)
+#[cfg(feature = "example-plugin")]
+#[test]
+fn example_plugin_thins_out_the_selection() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Thin Out".into()))
+        .expect("Thin Out tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    harness.get_by_label("Thin out selection").click();
+    harness.run_steps(2);
+    let kept = selected(&harness);
+    assert!((4_500..5_500).contains(&kept), "kept {kept}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+}
+
+#[test]
 fn right_drag_flies_with_wasd() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

@@ -3,12 +3,14 @@
 
 use glam::{Mat4, Vec3, Vec4Swizzles as _};
 use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
+use gw_plugin_api::transform_gizmo_egui::math::Transform;
+use gw_plugin_api::transform_gizmo_egui::{
+    Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
+};
 use gw_plugin_api::{Tool, ToolContext};
-use transform_gizmo_egui::config::GizmoModeKind;
-use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
-use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
 
 /// Angle steps while Ctrl is held.
 const SNAP_DEGREES: f32 = 15.0;
@@ -66,7 +68,7 @@ impl Tool for AxesEditor {
             .drag
             .unwrap_or_else(|| gizmo_transform(target.pivot, target.orientation));
         let mut axes = target.orientation;
-        match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 self.drag = Some(new[0]);
                 axes = matrix(&new[0]).to_scale_rotation_translation().1;

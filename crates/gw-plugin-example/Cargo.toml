@@ -1,0 +1,12 @@
+[package]
+name = "gw-plugin-example"
+description = "A small Gausswerk plugin to start new ones from"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# A plugin needs nothing but the plugin API: it re-exports gw-core, glam,
+# egui and the gizmo crate. Keep it that way, so this crate stays proof that
+# a plugin can be written without reaching into the app.
+[dependencies]
+gw-plugin-api.workspace = true

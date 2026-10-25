@@ -8,6 +8,14 @@
   thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
   built against the document it started from); opening a scene cancels it. The status bar
   shows progress and Cancel.
+- Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
+  `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
+  `app/plugins.rs::registry()` loads `gw_tools::BuiltIn`, then each plugin crate behind its
+  Cargo feature of `gausswerk` (`example-plugin` → `crates/gw-plugin-example`, a Probe tool
+  and a Thin Out panel, written only against `gw-plugin-api`). The API re-exports `gw_core`,
+  `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
+  `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
+  (`interact`, `row_matrix`, `gizmo_transform`, `matrix`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:

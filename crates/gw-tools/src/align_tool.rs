@@ -10,8 +10,8 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{Tool, ToolContext, ToolGroup, icons, widgets};
 
 use crate::measure_tool::format_length;
-use crate::overlay::{label, to_screen};
-use crate::surface_picker::SurfacePicker;
+use gw_plugin_api::SurfacePicker;
+use gw_plugin_api::overlay::{label, to_screen};
 
 const SUBJECT: Color32 = Color32::from_rgb(255, 150, 50);
 const REFERENCE: Color32 = Color32::from_rgb(80, 200, 255);

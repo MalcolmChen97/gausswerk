@@ -8,7 +8,7 @@ use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory};
 
-use crate::job_ui::PanelJob;
+use gw_plugin_api::widgets::PanelJob;
 
 pub struct BakePanel {
     /// About this many splats.

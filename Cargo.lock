@@ -1532,6 +1532,7 @@ dependencies = [
  "gw-core",
  "gw-io",
  "gw-plugin-api",
+ "gw-plugin-example",
  "gw-render",
  "gw-tools",
  "image",
@@ -1807,6 +1808,15 @@ dependencies = [
  "egui-phosphor",
  "glam 0.34.1",
  "gw-core",
+ "mint",
+ "transform-gizmo-egui",
+]
+
+[[package]]
+name = "gw-plugin-example"
+version = "0.1.0"
+dependencies = [
+ "gw-plugin-api",
 ]
 
 [[package]]
@@ -1832,8 +1842,6 @@ dependencies = [
  "glam 0.34.1",
  "gw-core",
  "gw-plugin-api",
- "mint",
- "transform-gizmo-egui",
 ]
 
 [[package]]

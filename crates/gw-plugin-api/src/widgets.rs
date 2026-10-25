@@ -3,7 +3,7 @@
 
 use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 
-use crate::icons;
+use crate::{JobHandle, JobOutcome, icons};
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -108,4 +108,52 @@ pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool
             .changed();
     }
     changed
+}
+
+/// A panel's background job and the message about how the last one went:
+/// start it with [`PanelJob::start`] (from [`crate::EditorContext::run_job`]),
+/// then call [`PanelJob::ui`] every frame.
+#[derive(Default)]
+pub struct PanelJob {
+    running: Option<JobHandle>,
+    pub status: String,
+}
+
+impl PanelJob {
+    /// Follows a job that was just started.
+    pub fn start(&mut self, handle: JobHandle) {
+        self.status.clear();
+        self.running = Some(handle);
+    }
+
+    /// While the job runs: shows its progress with a Cancel button and
+    /// returns `true`. Once it has ended, keeps its message in `status`.
+    pub fn ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(handle) = &self.running else {
+            return false;
+        };
+        match handle.outcome() {
+            None => {
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        handle.cancel();
+                    }
+                    ui.add(
+                        egui::ProgressBar::new(handle.fraction())
+                            .show_percentage()
+                            .animate(true),
+                    );
+                });
+                true
+            }
+            Some(outcome) => {
+                self.status = match outcome {
+                    JobOutcome::Done(message) | JobOutcome::Failed(message) => message,
+                    JobOutcome::Cancelled => "Cancelled.".into(),
+                };
+                self.running = None;
+                false
+            }
+        }
+    }
 }

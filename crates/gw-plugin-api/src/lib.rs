@@ -1,6 +1,14 @@
 //! The extension surface of Gausswerk. Every feature, built-in or third-party,
 //! registers itself here instead of being wired into the app directly.
+//!
+//! A plugin is a crate that depends on this one only: [`gw_core`] (the
+//! document, commands and undo), [`glam`], [`egui`] and the gizmo crate are
+//! re-exported, so it builds against the same versions as the app. It
+//! implements [`Plugin`] and registers its tools and panels in
+//! [`Plugin::register`]. `crates/gw-plugin-example` is a small one to start
+//! from; see `docs/plugins.md`.
 
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
@@ -13,15 +21,22 @@ use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
 
+pub mod gizmo;
 mod job;
+pub mod overlay;
+mod picker;
 pub mod widgets;
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
     Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, ViewDepthRequest, ViewJob, ViewWork,
 };
+pub use picker::SurfacePicker;
 
-/// Re-exported so plugins build against exactly the egui version the app uses.
+/// Re-exported so plugins build against exactly the versions the app uses.
 pub use egui;
+pub use glam;
+pub use gw_core;
+pub use transform_gizmo_egui;
 
 /// The Phosphor icon font's glyphs (<https://phosphoricons.com>), for tool
 /// icons and compact buttons. The app installs the font ([`install_icons`]),
@@ -35,9 +50,14 @@ pub fn install_icons(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// A bundle of features: the unit the app loads (each one behind a Cargo
+/// feature of the `gausswerk` crate) and lists in Help → Plugins.
 pub trait Plugin {
     /// Human-readable name shown in the UI.
     fn name(&self) -> &str;
+
+    /// Adds the plugin's tools and panels to `registry`.
+    fn register(&self, registry: &mut Registry);
 }
 
 /// An interactive viewport tool, such as box selection or the move gizmo.
@@ -712,16 +732,38 @@ impl ToolContext<'_> {
     }
 }
 
+/// Everything the plugins registered.
 #[derive(Default)]
 pub struct Registry {
-    plugins: Vec<Box<dyn Plugin>>,
+    plugins: Vec<Registered>,
     tools: Vec<Box<dyn Tool>>,
     panels: Vec<Box<dyn Panel>>,
 }
 
+/// A plugin and what it registered, as index ranges into the registry's lists.
+struct Registered {
+    plugin: Box<dyn Plugin>,
+    tools: Range<usize>,
+    panels: Range<usize>,
+}
+
+/// What one plugin added, for listing it.
+pub struct PluginInfo<'a> {
+    pub name: &'a str,
+    pub tools: Vec<&'a str>,
+    pub panels: Vec<&'a str>,
+}
+
 impl Registry {
+    /// Loads `plugin`: it registers its tools and panels.
     pub fn register(&mut self, plugin: impl Plugin + 'static) {
-        self.plugins.push(Box::new(plugin));
+        let (tools, panels) = (self.tools.len(), self.panels.len());
+        plugin.register(self);
+        self.plugins.push(Registered {
+            plugin: Box::new(plugin),
+            tools: tools..self.tools.len(),
+            panels: panels..self.panels.len(),
+        });
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -732,8 +774,19 @@ impl Registry {
         self.panels.push(Box::new(panel));
     }
 
-    pub fn plugins(&self) -> impl Iterator<Item = &dyn Plugin> {
-        self.plugins.iter().map(|p| p.as_ref())
+    /// The loaded plugins, in load order, with what each one added.
+    pub fn plugins(&self) -> impl Iterator<Item = PluginInfo<'_>> {
+        self.plugins.iter().map(|p| PluginInfo {
+            name: p.plugin.name(),
+            tools: self.tools[p.tools.clone()]
+                .iter()
+                .map(|t| t.name())
+                .collect(),
+            panels: self.panels[p.panels.clone()]
+                .iter()
+                .map(|p| p.title())
+                .collect(),
+        })
     }
 
     /// The registered tools; the app keeps track of which one is active by index.

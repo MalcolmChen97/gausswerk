@@ -1,0 +1,139 @@
+//! A dockable panel: keeps a random share of the selected splats selected,
+//! e.g. to delete those and thin out an area that has far more splats than
+//! it needs.
+//!
+//! A panel draws itself with egui every frame it's shown and gets an
+//! [`EditorContext`]: the document (read-only) and ways to ask the app for
+//! things. Edits are [`gw_core::Command`]s run with `ctx.execute`, so they
+//! land in the undo history like every built-in edit.
+
+use gw_plugin_api::egui;
+use gw_plugin_api::gw_core::{Document, SelectionChange};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+
+pub struct ThinOutPanel {
+    /// The share of the selection to keep, 0–1.
+    keep: f32,
+    /// Picks which splats are kept: the same seed keeps the same ones.
+    seed: u32,
+}
+
+impl Default for ThinOutPanel {
+    fn default() -> Self {
+        Self { keep: 0.5, seed: 1 }
+    }
+}
+
+impl Panel for ThinOutPanel {
+    fn title(&self) -> &str {
+        "Thin Out"
+    }
+
+    /// Edit panels go with the exact edits (like Transform) in the default
+    /// layout and the Window menu.
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Edit
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        ui.label(
+            "Keeps a random share of the selected splats selected and deselects \
+             the rest. Delete what's left selected to thin out the area.",
+        );
+        let mut percent = self.keep * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut percent, 1.0..=99.0)
+                    .suffix(" %")
+                    .text("Keep selected"),
+            )
+            .changed()
+        {
+            self.keep = percent / 100.0;
+        }
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut self.seed).prefix("Seed "));
+            if ui.button("New seed").clicked() {
+                self.seed = self.seed.wrapping_add(1);
+            }
+        });
+        // Edits wait while a selection is being read back from the GPU or a
+        // background job runs (the app would drop them).
+        let idle = !ctx.selection_busy && ctx.running_job.is_none();
+        let has_selection = ctx.target.selected > 0;
+        let button = ui
+            .add_enabled(
+                idle && has_selection,
+                egui::Button::new("Thin out selection"),
+            )
+            .on_disabled_hover_text("Select some splats first.");
+        if button.clicked()
+            && let Some(change) = thin_out(ctx.document, self.keep, self.seed)
+        {
+            ctx.execute(change);
+        }
+    }
+}
+
+/// The edit that keeps about `keep` (0–1) of the selected splats selected,
+/// chosen by `seed`. `None` if it would change nothing.
+pub fn thin_out(doc: &Document, keep: f32, seed: u32) -> Option<SelectionChange> {
+    let threshold = (f64::from(keep.clamp(0.0, 1.0)) * f64::from(u32::MAX)) as u32;
+    SelectionChange::from_fn("Thin Out Selection", doc, |i, selected| {
+        selected && hash(i as u32 ^ seed.wrapping_mul(0x9e37_79b9)) <= threshold
+    })
+}
+
+/// A well-mixed 32-bit hash ("lowbias32", public domain), so the kept
+/// splats are spread evenly rather than in runs.
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gw_plugin_api::gw_core::{History, SplatCloud};
+
+    fn document(n: usize) -> Document {
+        let mut cloud = SplatCloud::with_capacity(n, 0);
+        for i in 0..n {
+            cloud.positions.push([i as f32, 0.0, 0.0]);
+            cloud.scales.push([0.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        Document::new(cloud, "test")
+    }
+
+    fn selected(doc: &Document) -> usize {
+        doc.state.iter().filter(|s| s.is_selected()).count()
+    }
+
+    #[test]
+    fn keeps_about_the_share_asked_for_and_undoes() {
+        let mut doc = document(10_000);
+        let mut history = History::default();
+        let all = SelectionChange::select_all(&doc).unwrap();
+        history.execute(&mut doc, Box::new(all));
+
+        let change = thin_out(&doc, 0.25, 7).unwrap();
+        history.execute(&mut doc, Box::new(change));
+        let kept = selected(&doc);
+        assert!((2_300..2_700).contains(&kept), "kept {kept}");
+
+        history.undo(&mut doc);
+        assert_eq!(selected(&doc), 10_000);
+    }
+
+    #[test]
+    fn unselected_splats_stay_unselected() {
+        let doc = document(100);
+        assert!(thin_out(&doc, 0.5, 1).is_none());
+    }
+}

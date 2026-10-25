@@ -7,8 +7,8 @@ use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
-use crate::job_ui::PanelJob;
 use crate::primitives_panel::splat_style_ui;
+use gw_plugin_api::widgets::PanelJob;
 
 pub struct FillPanel {
     settings: FillSettings,

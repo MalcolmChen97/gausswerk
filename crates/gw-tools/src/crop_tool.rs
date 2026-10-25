@@ -7,13 +7,15 @@ use glam::{Mat4, Vec3};
 use gw_core::crop::{ApplyCrop, Crop, CropShape, fit_box};
 use gw_core::{Layer, SetLayer};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
+use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
+use gw_plugin_api::transform_gizmo_egui::math::Transform;
+use gw_plugin_api::transform_gizmo_egui::{
+    Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
+};
 use gw_plugin_api::{Tool, ToolContext, ToolGroup, icons};
-use transform_gizmo_egui::config::GizmoModeKind;
-use transform_gizmo_egui::math::Transform;
-use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals};
 
-use crate::overlay::to_screen;
-use crate::transform_tools::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_api::overlay::to_screen;
 
 const OUTLINE: Color32 = Color32::from_rgb(255, 150, 50);
 /// How close (in points) the pointer must be to grab a face handle.
@@ -224,7 +226,7 @@ impl CropTool {
             volume.rotation = (layer.rotation.inverse() * r).normalize();
             Crop { volume, ..crop }
         };
-        match crate::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 self.gizmo_drag = Some(new[0]);
                 Some(to_crop(&new[0]))

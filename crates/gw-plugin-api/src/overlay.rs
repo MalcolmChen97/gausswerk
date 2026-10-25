@@ -1,8 +1,10 @@
-//! Helpers for drawing tool overlays over the viewport.
+//! Helpers for drawing tool overlays over the viewport (with
+//! [`ToolContext::painter`]).
 
 use glam::{Vec3, Vec4Swizzles as _};
-use gw_plugin_api::egui::{self, Color32, Pos2, Rect, pos2};
-use gw_plugin_api::{ToolContext, ViewInfo};
+
+use crate::egui::{self, Color32, Pos2, Rect, pos2};
+use crate::{ToolContext, ViewInfo};
 
 const LABEL_BG: Color32 = Color32::from_black_alpha(170);
 

@@ -12,7 +12,7 @@ use gw_plugin_api::{
     EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewDepthRequest,
 };
 
-use crate::job_ui::PanelJob;
+use gw_plugin_api::widgets::PanelJob;
 
 /// What the splats show, which decides where empty space is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

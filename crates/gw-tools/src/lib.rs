@@ -7,24 +7,20 @@ mod bake_panel;
 mod crop_tool;
 mod decimate_panel;
 mod fill_panel;
-mod gizmo;
-mod job_ui;
 mod lattice_tool;
 mod layers_panel;
 mod level_tool;
 mod measure_tool;
 mod mesh_panel;
 mod outliner_panel;
-mod overlay;
 mod paint_tool;
 mod primitives_panel;
 mod selection_tools;
 mod shell_panel;
 mod similar_tool;
-mod surface_picker;
 mod transform_tools;
 
-use gw_plugin_api::Registry;
+use gw_plugin_api::{Plugin, Registry};
 
 pub use align_tool::AlignTool;
 pub use attribute_panel::AttributePanel;
@@ -46,28 +42,37 @@ pub use shell_panel::ShellPanel;
 pub use similar_tool::SimilarSelect;
 pub use transform_tools::{TransformKind, TransformPanel, TransformTool, orientation_row};
 
-pub fn register_all(registry: &mut Registry) {
-    registry.register_tool(BoxSelect::default());
-    registry.register_tool(BrushSelect::default());
-    registry.register_tool(LassoSelect::default());
-    registry.register_tool(SimilarSelect::default());
-    registry.register_tool(TransformTool::new(TransformKind::Move));
-    registry.register_tool(TransformTool::new(TransformKind::Rotate));
-    registry.register_tool(TransformTool::new(TransformKind::Scale));
-    registry.register_tool(AlignTool::default());
-    registry.register_tool(CropTool::default());
-    registry.register_tool(LatticeTool::default());
-    registry.register_tool(PaintTool::default());
-    registry.register_tool(MeasureTool::default());
-    registry.register_tool(LevelTool::default());
-    registry.register_panel(TransformPanel::default());
-    registry.register_panel(LayersPanel::default());
-    registry.register_panel(AttributePanel::default());
-    registry.register_panel(OutlinerPanel);
-    registry.register_panel(PrimitivesPanel::default());
-    registry.register_panel(FillPanel::default());
-    registry.register_panel(DecimatePanel::default());
-    registry.register_panel(BakePanel::default());
-    registry.register_panel(MeshPanel::default());
-    registry.register_panel(ShellPanel::default());
+/// The built-in tools and panels, as one plugin.
+pub struct BuiltIn;
+
+impl Plugin for BuiltIn {
+    fn name(&self) -> &str {
+        "Built-in tools"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        registry.register_tool(BoxSelect::default());
+        registry.register_tool(BrushSelect::default());
+        registry.register_tool(LassoSelect::default());
+        registry.register_tool(SimilarSelect::default());
+        registry.register_tool(TransformTool::new(TransformKind::Move));
+        registry.register_tool(TransformTool::new(TransformKind::Rotate));
+        registry.register_tool(TransformTool::new(TransformKind::Scale));
+        registry.register_tool(AlignTool::default());
+        registry.register_tool(CropTool::default());
+        registry.register_tool(LatticeTool::default());
+        registry.register_tool(PaintTool::default());
+        registry.register_tool(MeasureTool::default());
+        registry.register_tool(LevelTool::default());
+        registry.register_panel(TransformPanel::default());
+        registry.register_panel(LayersPanel::default());
+        registry.register_panel(AttributePanel::default());
+        registry.register_panel(OutlinerPanel);
+        registry.register_panel(PrimitivesPanel::default());
+        registry.register_panel(FillPanel::default());
+        registry.register_panel(DecimatePanel::default());
+        registry.register_panel(BakePanel::default());
+        registry.register_panel(MeshPanel::default());
+        registry.register_panel(ShellPanel::default());
+    }
 }
