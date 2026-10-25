@@ -16,6 +16,19 @@
   `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
   `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
   (`interact`, `row_matrix`, `gizmo_transform`, `matrix`).
+- Menu items (`gw_plugin_api::MenuItem`, `Registry::register_menu_item`): a name, a `Menu`
+  (Edit / View / Splats), a group (listed together, groups apart, in first-registration order,
+  after the app's own entries: `app/menus.rs::layout`), an optional `KeyboardShortcut`, hints,
+  `enabled(ctx)` (default `ctx.can_edit`) and `run(ctx)` with the same `EditorContext` as
+  panels. The Edit menu's Select All/None/Invert, Select by Attributes… (`ctx.show_panel`),
+  Delete, Split Off Selected Faces, Hide/Unhide and Lock/Unlock are `gw_tools::edit_menu`
+  items; undo/redo, clipboard, save and the view keys stay in the app. Shortcuts run in
+  `menu_shortcuts` after the app's own (`handle_shortcuts`), matched by the key event's exact
+  modifiers (`menus::consume_exact`, also used for tool keys: `consume_shortcut` alone takes
+  Alt+T for T); letter shortcuts don't fire while right-dragging (flying). The Controls window
+  lists the items' shortcuts. `EditorContext` carries `can_edit`, `counts` and `face_counts`;
+  the app builds it with the `editor_context!` macro (field-by-field borrows, so a tool, panel
+  or item can be borrowed from the registry meanwhile).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:

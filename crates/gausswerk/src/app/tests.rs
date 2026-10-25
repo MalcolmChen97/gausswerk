@@ -340,6 +340,60 @@ fn help_menu_lists_plugins() {
     assert!(builtin.panels.contains(&"Layers"), "{:?}", builtin.panels);
 }
 
+fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
+    harness.state().counts.hidden
+}
+
+/// The Edit menu's commands are menu items registered by `gw-tools`; their
+/// shortcuts need their modifiers exactly, and letters don't fire while
+/// flying.
+#[test]
+fn edit_menu_items_and_their_shortcuts() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(selected(&harness), 10_000);
+    // Ctrl+H isn't H.
+    key(&mut harness, Key::H, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(hidden(&harness), 0);
+    // Not while right-dragging, where letters fly the camera.
+    let center = harness.state().viewport_rect.center();
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.event(right_button(true));
+    harness.step();
+    key(&mut harness, Key::H, Modifiers::NONE);
+    harness.event(right_button(false));
+    harness.step();
+    assert_eq!(hidden(&harness), 0);
+    key(&mut harness, Key::H, Modifiers::NONE);
+    harness.step();
+    assert_eq!(hidden(&harness), 10_000);
+
+    // From the menu, with the shortcut shown.
+    harness.get_by_label("Edit").click();
+    harness.run_steps(2);
+    shot(&mut harness, "edit_menu");
+    // (A button's label includes its shortcut.)
+    harness.get_by_label_contains("Unhide All").click();
+    harness.run_steps(2);
+    assert_eq!(hidden(&harness), 0);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Unhide All"),
+        "one undo step"
+    );
+}
+
 /// The example plugin's panel, end to end: it is docked like a built-in
 /// one, and its edit is undoable. (`cargo test --features example-plugin`.)
 #[cfg(feature = "example-plugin")]
@@ -363,6 +417,16 @@ fn example_plugin_thins_out_the_selection() {
     assert!((4_500..5_500).contains(&kept), "kept {kept}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
+
+    // Its menu item, by shortcut.
+    key(&mut harness, Key::T, Modifiers::ALT);
+    harness.step();
+    let kept = selected(&harness);
+    assert!((4_500..5_500).contains(&kept), "kept {kept}");
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Thin Out Selection")
+    );
 }
 
 #[test]
@@ -2928,14 +2992,14 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
     assert!(far[0] > far[2] + 15, "{far:?}");
 
     // Selected splats outside the range stay yellow.
-    harness.state_mut().select_all();
+    harness.state_mut().run_menu_item("Select All");
     settle(&mut harness);
     let selected = pixel_at(&mut harness, center);
     assert!(
         selected[0] > selected[2] + 80 && selected[1] > selected[2] + 60,
         "{selected:?}"
     );
-    harness.state_mut().select_none();
+    harness.state_mut().run_menu_item("Select None");
     harness.step();
 
     // Only shown while a selection tool is active.
@@ -3914,11 +3978,11 @@ fn opening_over_unsaved_changes_asks_first() {
     assert!(harness.state().unsaved_prompt.is_none());
 
     // Changed: the prompt comes up, and the scene stays until it's answered.
-    harness.state_mut().select_all();
+    harness.state_mut().run_menu_item("Select All");
     harness.step();
     assert!(harness.state().has_unsaved_changes());
     harness.state_mut().set_cloud("edited".into(), grid_cloud());
-    harness.state_mut().select_all();
+    harness.state_mut().run_menu_item("Select All");
     harness.step();
     harness
         .state_mut()
@@ -3953,7 +4017,7 @@ fn opening_over_unsaved_changes_asks_first() {
         gw_io::project::EXTENSION
     ));
     let app = harness.state_mut();
-    app.select_all();
+    app.run_menu_item("Select All");
     app.project_path = Some(project.clone());
     harness.step();
     harness
@@ -3992,7 +4056,7 @@ fn quitting_with_unsaved_changes_asks_first() {
     close(&mut harness);
     assert!(harness.state().unsaved_prompt.is_none());
 
-    harness.state_mut().select_all();
+    harness.state_mut().run_menu_item("Select All");
     harness.step();
     close(&mut harness);
     assert!(harness.state().unsaved_prompt.is_some());

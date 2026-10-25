@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_plugin_api::{CameraFocus, EditorContext, PanelCategory, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{CameraFocus, PanelCategory, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
 use crate::viewport;
@@ -276,13 +276,9 @@ impl GausswerkApp {
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
         };
-        // While the local axes are edited, their gizmo takes the tool's place.
-        // `dyn Tool` lets either one be used through the same reference.
-        let tool: &mut dyn gw_plugin_api::Tool = match self.active_tool {
-            _ if self.editing_axes => &mut self.axes_editor,
-            Some(i) => self.registry.tools_mut()[i].as_mut(),
-            None => return,
-        };
+        if self.active_tool.is_none() && !self.editing_axes {
+            return;
+        }
         let painter = ui.painter_at(rect);
         let view = ViewInfo {
             view: self.camera.view_matrix(),
@@ -293,21 +289,16 @@ impl GausswerkApp {
         // The tool's actions are kept apart first, to see whether it is
         // previewing a transform (which panels then show next frame).
         let mut actions = Vec::new();
-        // Disjoint field borrows: the tool comes from `registry` (or is the
-        // axes editor) while the context borrows `document` and the settings.
-        let mut editor = EditorContext::new(
-            doc,
-            &mut self.selection_settings,
-            &mut self.transform_settings,
-            selection_busy,
-            self.jobs.running().map(|(name, _)| name),
-            target,
-            camera,
-            self.tool_preview,
-            self.histograms.as_ref(),
-            &mut actions,
-        );
-        editor.sh_usage = Some(&self.sh_usage);
+        let editor = editor_context!(self, doc, target, camera, selection_busy, &mut actions);
+        // While the local axes are edited, their gizmo takes the tool's place.
+        // `dyn Tool` lets either one be used through the same reference.
+        // (Disjoint field borrows: the tool comes from `registry`, or is the
+        // axes editor, while the context borrows `document` and the settings.)
+        let tool: &mut dyn gw_plugin_api::Tool = match self.active_tool {
+            _ if self.editing_axes => &mut self.axes_editor,
+            Some(i) => self.registry.tools_mut()[i].as_mut(),
+            None => return,
+        };
         let mut ctx = ToolContext {
             ui,
             response: &response,
@@ -346,7 +337,7 @@ impl GausswerkApp {
         painter.galley(pos, galley, egui::Color32::WHITE);
     }
 
-    fn camera_focus(&self) -> CameraFocus {
+    pub(super) fn camera_focus(&self) -> CameraFocus {
         CameraFocus {
             target: self.camera.target,
             distance: self.camera.distance,
@@ -476,10 +467,12 @@ impl GausswerkApp {
 
     fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
+        let busy = self.pending_selection.is_some();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
+        let mut ctx = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
         let Some(panel) = self
             .registry
             .panels_mut()
@@ -489,19 +482,6 @@ impl GausswerkApp {
             ui.label(egui::RichText::new("This panel's plugin is not loaded.").weak());
             return;
         };
-        let mut ctx = EditorContext::new(
-            doc,
-            &mut self.selection_settings,
-            &mut self.transform_settings,
-            self.pending_selection.is_some(),
-            self.jobs.running().map(|(name, _)| name),
-            target,
-            camera,
-            self.tool_preview,
-            self.histograms.as_ref(),
-            &mut self.frame_actions,
-        );
-        ctx.sh_usage = Some(&self.sh_usage);
         panel.ui(ui, &mut ctx);
     }
 }

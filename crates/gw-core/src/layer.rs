@@ -319,6 +319,31 @@ pub struct Batch {
     pub commands: Vec<Box<dyn Command>>,
 }
 
+impl Batch {
+    /// The commands there are as one undo step named `name`: the one itself
+    /// if there is only one, `None` if there are none. With [`boxed`], e.g.
+    /// `Batch::of("Hide", [boxed(splat_edit), boxed(face_edit)])`.
+    pub fn of(
+        name: &str,
+        commands: impl IntoIterator<Item = Option<Box<dyn Command>>>,
+    ) -> Option<Box<dyn Command>> {
+        let mut commands: Vec<Box<dyn Command>> = commands.into_iter().flatten().collect();
+        match commands.len() {
+            0 => None,
+            1 => commands.pop(),
+            _ => Some(Box::new(Batch {
+                name: name.into(),
+                commands,
+            })),
+        }
+    }
+}
+
+/// A command as a boxed one (a trait object), if there is one.
+pub fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
+    command.map(|c| Box::new(c) as Box<dyn Command>)
+}
+
 impl Command for Batch {
     fn name(&self) -> &str {
         &self.name

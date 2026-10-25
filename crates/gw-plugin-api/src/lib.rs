@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex};
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::capture::depth::ViewMaps;
-use gw_core::faces::FaceHits;
+use gw_core::faces::{FaceCounts, FaceHits};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
-use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape};
+use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, StateCounts};
 
 pub mod gizmo;
 mod job;
@@ -56,7 +56,7 @@ pub trait Plugin {
     /// Human-readable name shown in the UI.
     fn name(&self) -> &str;
 
-    /// Adds the plugin's tools and panels to `registry`.
+    /// Adds the plugin's tools, panels and menu items to `registry`.
     fn register(&self, registry: &mut Registry);
 }
 
@@ -221,6 +221,57 @@ impl PanelCategory {
             Self::Other => "Other",
         }
     }
+}
+
+/// The app menus that plugins add items to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    /// Selecting, hiding, locking, deleting.
+    Edit,
+    /// How the scene is shown.
+    View,
+    /// Making and processing splats (after the Generate and Process panels).
+    Splats,
+}
+
+/// An entry in one of the app's menus, and optionally a keyboard shortcut,
+/// such as Edit → Hide Selected (H). The app greys it out (and ignores its
+/// shortcut) while it isn't [`MenuItem::enabled`].
+pub trait MenuItem {
+    /// The menu label.
+    fn name(&self) -> &str;
+
+    fn menu(&self) -> Menu;
+
+    /// Items with the same group are listed together, groups apart with a
+    /// separator, in the order their first item was registered.
+    fn group(&self) -> &str {
+        ""
+    }
+
+    /// The key (with modifiers) that runs it from anywhere but a text field.
+    /// Plain letters don't fire while flying (right drag), where they move.
+    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
+        None
+    }
+
+    /// Tooltip.
+    fn hint(&self) -> Option<&str> {
+        None
+    }
+
+    /// Tooltip while it's greyed out: what it waits for.
+    fn disabled_hint(&self) -> Option<&str> {
+        None
+    }
+
+    /// Whether it can run now. By default while the document can be edited.
+    fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
+        ctx.can_edit
+    }
+
+    /// Runs it: clicked, or its shortcut pressed.
+    fn run(&mut self, ctx: &mut EditorContext<'_>);
 }
 
 /// A dockable panel, such as numeric transform input.
@@ -466,6 +517,8 @@ pub enum ToolAction {
     /// Find the surface point seen at a viewport pixel (see
     /// [`EditorContext::pick`]).
     Pick([f32; 2], PickHandle),
+    /// Open the panel with this title and bring it to the front.
+    ShowPanel(String),
 }
 
 /// The answer to [`EditorContext::pick`]: the world-space point on the
@@ -526,6 +579,13 @@ pub struct EditorContext<'a> {
     /// The SH bands each layer uses, counted in the background (set by
     /// the app after [`EditorContext::new`]).
     pub sh_usage: Option<&'a ShUsage>,
+    /// Whether edits run now: no selection is being read back, no job runs
+    /// and no project is being saved. Edits asked for meanwhile are dropped.
+    pub can_edit: bool,
+    /// Selected, hidden, locked and deleted splats (counted once per edit).
+    pub counts: StateCounts,
+    /// Selected, hidden and locked mesh faces.
+    pub face_counts: FaceCounts,
     actions: &'a mut Vec<ToolAction>,
 }
 
@@ -555,6 +615,9 @@ impl<'a> EditorContext<'a> {
             tool_preview,
             histograms,
             sh_usage: None,
+            can_edit: !selection_busy && running_job.is_none(),
+            counts: StateCounts::default(),
+            face_counts: FaceCounts::default(),
             actions,
         }
     }
@@ -622,6 +685,11 @@ impl<'a> EditorContext<'a> {
         self.actions
             .push(ToolAction::Pick(viewport_px, handle.clone()));
         handle
+    }
+
+    /// Opens the panel titled `title` (any plugin's), or brings it to the front.
+    pub fn show_panel(&mut self, title: impl Into<String>) {
+        self.actions.push(ToolAction::ShowPanel(title.into()));
     }
 
     /// Makes `layer` the active layer.
@@ -738,6 +806,7 @@ pub struct Registry {
     plugins: Vec<Registered>,
     tools: Vec<Box<dyn Tool>>,
     panels: Vec<Box<dyn Panel>>,
+    menu_items: Vec<Box<dyn MenuItem>>,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -745,6 +814,7 @@ struct Registered {
     plugin: Box<dyn Plugin>,
     tools: Range<usize>,
     panels: Range<usize>,
+    menu_items: Range<usize>,
 }
 
 /// What one plugin added, for listing it.
@@ -752,17 +822,19 @@ pub struct PluginInfo<'a> {
     pub name: &'a str,
     pub tools: Vec<&'a str>,
     pub panels: Vec<&'a str>,
+    pub menu_items: Vec<&'a str>,
 }
 
 impl Registry {
-    /// Loads `plugin`: it registers its tools and panels.
+    /// Loads `plugin`: it registers its tools, panels and menu items.
     pub fn register(&mut self, plugin: impl Plugin + 'static) {
-        let (tools, panels) = (self.tools.len(), self.panels.len());
+        let start = (self.tools.len(), self.panels.len(), self.menu_items.len());
         plugin.register(self);
         self.plugins.push(Registered {
             plugin: Box::new(plugin),
-            tools: tools..self.tools.len(),
-            panels: panels..self.panels.len(),
+            tools: start.0..self.tools.len(),
+            panels: start.1..self.panels.len(),
+            menu_items: start.2..self.menu_items.len(),
         });
     }
 
@@ -772,6 +844,10 @@ impl Registry {
 
     pub fn register_panel(&mut self, panel: impl Panel + 'static) {
         self.panels.push(Box::new(panel));
+    }
+
+    pub fn register_menu_item(&mut self, item: impl MenuItem + 'static) {
+        self.menu_items.push(Box::new(item));
     }
 
     /// The loaded plugins, in load order, with what each one added.
@@ -786,6 +862,10 @@ impl Registry {
                 .iter()
                 .map(|p| p.title())
                 .collect(),
+            menu_items: self.menu_items[p.menu_items.clone()]
+                .iter()
+                .map(|m| m.name())
+                .collect(),
         })
     }
 
@@ -797,5 +877,10 @@ impl Registry {
     /// The registered panels, shown as dock tabs by index.
     pub fn panels_mut(&mut self) -> &mut [Box<dyn Panel>] {
         &mut self.panels
+    }
+
+    /// The registered menu items, in registration order.
+    pub fn menu_items_mut(&mut self) -> &mut [Box<dyn MenuItem>] {
+        &mut self.menu_items
     }
 }

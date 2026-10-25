@@ -1,9 +1,39 @@
+/// Builds the [`gw_plugin_api::EditorContext`] that tools, panels and menu
+/// items get. A macro rather than a method: a method would borrow all of the
+/// app for as long as the context lives, while the code a macro expands to
+/// borrows the fields it names one by one, so the caller can hold a tool or
+/// panel from `self.registry` alongside. (`macro_rules!` macros are only
+/// visible below their definition, so this goes before the `mod` lines.)
+macro_rules! editor_context {
+    ($app:expr, $document:expr, $target:expr, $camera:expr, $selection_busy:expr, $actions:expr) => {{
+        let can_edit = $app.can_edit();
+        let mut ctx = gw_plugin_api::EditorContext::new(
+            $document,
+            &mut $app.selection_settings,
+            &mut $app.transform_settings,
+            $selection_busy,
+            $app.jobs.running().map(|(name, _)| name),
+            $target,
+            $camera,
+            $app.tool_preview,
+            $app.histograms.as_ref(),
+            $actions,
+        );
+        ctx.sh_usage = Some(&$app.sh_usage);
+        ctx.can_edit = can_edit;
+        ctx.counts = $app.counts;
+        ctx.face_counts = $app.face_counts;
+        ctx
+    }};
+}
+
 mod capture;
 mod dataset;
 mod dock;
 mod edit;
 mod jobs;
 mod licenses;
+mod menus;
 mod orientation;
 mod plugins;
 mod project;
@@ -22,13 +52,12 @@ use gw_core::mesh::{Id, MeshScene};
 use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Batch, ClearFlag, Command, DepthLimit, Document, FlagSelected, History, SelectionChange,
-    SelectionMode, SelectionShape, SelectionStats, SplatCloud, StateCounts,
-    transform::rotation_part, transform_command,
+    Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
+    SelectionStats, SplatCloud, StateCounts, boxed, transform::rotation_part, transform_command,
 };
 use gw_plugin_api::{
-    JobOutcome, PanelCategory, PickHandle, SelectionKey, SelectionSettings, StrokeUse, ToolAction,
-    TransformSettings, TransformTarget,
+    JobOutcome, Menu, PanelCategory, PickHandle, SelectionKey, SelectionSettings, StrokeUse,
+    ToolAction, TransformSettings, TransformTarget,
 };
 use gw_render::{
     FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
@@ -706,128 +735,6 @@ impl GausswerkApp {
         Some(self.registry.tools_mut()[i].as_mut())
     }
 
-    /// Runs a command built from the document, if it produced one.
-    fn run(&mut self, build: impl FnOnce(&Document) -> Option<Box<dyn Command>>) {
-        if !self.can_edit() {
-            return;
-        }
-        if let Some(command) = self.document.as_deref().and_then(build) {
-            self.execute(command);
-        }
-    }
-
-    fn select_all(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Select All",
-                [
-                    boxed(SelectionChange::select_all(doc)),
-                    boxed(FaceChange::select_all(doc)),
-                ],
-            )
-        });
-    }
-
-    fn select_none(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Select None",
-                [
-                    boxed(SelectionChange::select_none(doc)),
-                    boxed(FaceChange::select_none(doc)),
-                ],
-            )
-        });
-    }
-
-    fn invert_selection(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Invert Selection",
-                [
-                    boxed(SelectionChange::invert(doc)),
-                    boxed(FaceChange::invert(doc)),
-                ],
-            )
-        });
-    }
-
-    fn delete_selected(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Delete",
-                [
-                    boxed(FlagSelected::delete(doc)),
-                    boxed(faces::delete_selected_faces(doc)),
-                ],
-            )
-        });
-    }
-
-    fn split_off_faces(&mut self) {
-        self.run(|doc| boxed(faces::split_off_selected_faces(doc)));
-    }
-
-    fn hide_selected(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Hide",
-                [
-                    boxed(FlagSelected::hide(doc)),
-                    boxed(faces::hide_selected_faces(doc)),
-                ],
-            )
-        });
-    }
-
-    fn hide_unselected(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Hide Unselected",
-                [
-                    boxed(FlagSelected::hide_unselected(doc)),
-                    boxed(faces::hide_unselected_faces(doc)),
-                ],
-            )
-        });
-    }
-
-    fn unhide_all(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Unhide All",
-                [
-                    boxed(ClearFlag::unhide_all(doc)),
-                    boxed(faces::unhide_all_faces(doc)),
-                ],
-            )
-        });
-    }
-
-    fn lock_selected(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Lock",
-                [
-                    boxed(FlagSelected::lock(doc)),
-                    boxed(faces::lock_selected_faces(doc)),
-                ],
-            )
-        });
-    }
-
-    fn unlock_all(&mut self) {
-        self.run(|doc| {
-            combined(
-                "Unlock All",
-                [
-                    boxed(ClearFlag::unlock_all(doc)),
-                    boxed(faces::unlock_all_faces(doc)),
-                ],
-            )
-        });
-    }
-
     fn frame_scene(&mut self) {
         if let Some(doc) = &self.document
             && let Some((center, radius)) = edit::scene_sphere(doc, None)
@@ -1072,7 +979,7 @@ impl GausswerkApp {
                     FaceChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
                 });
                 let splats = SelectionChange::from_hits(&*pending.label, doc, &hits, pending.mode);
-                combined(&pending.label, [boxed(splats), boxed(faces)])
+                Batch::of(&pending.label, [boxed(splats), boxed(faces)])
             }
         };
         self.amendable = None;
@@ -1329,6 +1236,10 @@ impl GausswerkApp {
                 ToolAction::Pick(px, handle) => {
                     self.request_tool_pick(px, handle, ctx.pixels_per_point());
                 }
+                ToolAction::ShowPanel(title) => {
+                    let panels = panel_infos(&mut self.registry);
+                    dock::show_tab(&mut self.dock, Tab::Panel(title), &panels);
+                }
                 ToolAction::RunJob(job) => {
                     if self.document.is_some() {
                         self.jobs.start(ctx, job);
@@ -1547,11 +1458,6 @@ impl GausswerkApp {
         } else if pressed(S::new(M::COMMAND, Key::Z)) {
             self.undo();
         }
-        if pressed(S::new(shift_cmd, Key::A)) {
-            self.select_none();
-        } else if pressed(S::new(M::COMMAND, Key::A)) {
-            self.select_all();
-        }
         if pressed(SAVE_PROJECT_AS) {
             self.save_project(ctx, true);
         } else if pressed(SAVE_PROJECT) {
@@ -1559,12 +1465,6 @@ impl GausswerkApp {
         }
         if pressed(S::new(M::COMMAND, Key::D)) {
             self.duplicate();
-        }
-        if pressed(S::new(M::COMMAND, Key::I)) {
-            self.invert_selection();
-        }
-        if pressed(S::new(M::NONE, Key::Delete)) {
-            self.delete_selected();
         }
         if pressed(S::new(M::NONE, Key::F1)) {
             self.show_controls ^= true;
@@ -1582,31 +1482,13 @@ impl GausswerkApp {
         if ctx.input(|i| i.pointer.secondary_down()) {
             return;
         }
-        // As in Blender. `consume_shortcut` ignores extra Shift (but not Alt),
-        // so the Shift variant goes before the plain key.
-        if pressed(S::new(M::ALT, Key::H)) {
-            self.unhide_all();
-        } else if pressed(S::new(M::SHIFT, Key::H)) {
-            self.hide_unselected();
-        }
-        if pressed(S::new(M::ALT, Key::L)) {
-            self.unlock_all();
-        }
-        // `consume_shortcut` checks Ctrl exactly, so plain 1 doesn't fire on Ctrl+1.
+        // As in Blender. `consume_shortcut` checks Ctrl exactly, so plain 1
+        // doesn't fire on Ctrl+1.
         for (view, key, ctrl) in STANDARD_VIEW_KEYS {
             let modifiers = if ctrl { M::COMMAND } else { M::NONE };
             if pressed(S::new(modifiers, key)) {
                 self.camera.set_standard_view(view);
             }
-        }
-        if ctx.input(|i| !i.modifiers.is_none()) {
-            return;
-        }
-        if pressed(S::new(M::NONE, Key::H)) {
-            self.hide_selected();
-        }
-        if pressed(S::new(M::NONE, Key::L)) {
-            self.lock_selected();
         }
         let shortcuts: Vec<_> = self
             .registry
@@ -1616,10 +1498,13 @@ impl GausswerkApp {
             .collect();
         for (i, key) in shortcuts.into_iter().enumerate() {
             if let Some(key) = key
-                && pressed(S::new(M::NONE, key))
+                && menus::consume_exact(ctx, S::new(M::NONE, key))
             {
                 self.set_tool(Some(i));
             }
+        }
+        if ctx.input(|i| !i.modifiers.is_none()) {
+            return;
         }
         if pressed(S::new(M::NONE, Key::F)) {
             self.frame_scene();
@@ -1764,59 +1649,7 @@ impl GausswerkApp {
                 if item(ui, "Duplicate to New Layer", "Ctrl+D", has_selection) {
                     self.duplicate();
                 }
-                ui.separator();
-                if item(ui, "Select All", "Ctrl+A", can_edit) {
-                    self.select_all();
-                }
-                if item(ui, "Select None", "Ctrl+Shift+A", can_edit) {
-                    self.select_none();
-                }
-                if item(ui, "Invert Selection", "Ctrl+I", can_edit) {
-                    self.invert_selection();
-                }
-                if ui
-                    .button("Select by Attributes…")
-                    .on_hover_text("Select splats by color, opacity, size, shape or position")
-                    .clicked()
-                {
-                    let panels = panel_infos(&mut self.registry);
-                    let tab = Tab::Panel("Select by Attributes".into());
-                    dock::show_tab(&mut self.dock, tab, &panels);
-                    ui.close();
-                }
-                ui.separator();
-                let has_faces = can_edit && self.face_counts.selected > 0;
-                if item(ui, "Delete Selected", "Del", has_selection || has_faces) {
-                    self.delete_selected();
-                }
-                if ui
-                    .add_enabled(has_faces, egui::Button::new("Split Off Selected Faces"))
-                    .on_hover_text("Moves the selected mesh faces to a new layer of their own")
-                    .on_disabled_hover_text("Select some mesh faces first.")
-                    .clicked()
-                {
-                    self.split_off_faces();
-                    ui.close();
-                }
-                ui.separator();
-                let hidden = self.counts.hidden + self.face_counts.hidden;
-                let locked = self.counts.locked + self.face_counts.locked;
-                if item(ui, "Hide Selected", "H", has_selection || has_faces) {
-                    self.hide_selected();
-                }
-                if item(ui, "Hide Unselected", "Shift+H", can_edit) {
-                    self.hide_unselected();
-                }
-                if item(ui, "Unhide All", "Alt+H", can_edit && hidden > 0) {
-                    self.unhide_all();
-                }
-                ui.separator();
-                if item(ui, "Lock Selected", "L", has_selection || has_faces) {
-                    self.lock_selected();
-                }
-                if item(ui, "Unlock All", "Alt+L", can_edit && locked > 0) {
-                    self.unlock_all();
-                }
+                self.menu_items_ui(ui, Menu::Edit);
             });
             ui.menu_button("View", |ui| {
                 if ui
@@ -1837,6 +1670,7 @@ impl GausswerkApp {
                     .on_hover_text(RINGS_HELP);
                 ui.separator();
                 self.view_settings_ui(ui);
+                self.menu_items_ui(ui, Menu::View);
             });
             let panels = panel_infos(&mut self.registry);
             // Panels that make or process splats, to bring up from a menu.
@@ -1854,6 +1688,7 @@ impl GausswerkApp {
                         }
                     }
                 }
+                self.menu_items_ui(ui, Menu::Splats);
             });
             ui.menu_button("Window", |ui| {
                 let tabs = dock::closable_tabs(&panels);
@@ -2089,6 +1924,9 @@ impl eframe::App for GausswerkApp {
         }
         self.frame_target = self.transform_target();
         self.tool_preview = self.next_tool_preview.take();
+        if self.unsaved_prompt.is_none() {
+            self.menu_shortcuts(&ctx);
+        }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx));
 
@@ -2206,27 +2044,6 @@ fn remember_frame(frames: &mut Vec<(SelectionStats, Quat)>, stats: SelectionStat
     frames.push((stats, frame));
     if frames.len() > REMEMBERED_FRAMES {
         frames.remove(0);
-    }
-}
-
-/// A command as a boxed one, if there is one.
-fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
-    command.map(|c| Box::new(c) as Box<dyn Command>)
-}
-
-/// The commands there are as one undo step named `name`.
-fn combined(
-    name: &str,
-    commands: impl IntoIterator<Item = Option<Box<dyn Command>>>,
-) -> Option<Box<dyn Command>> {
-    let mut commands: Vec<Box<dyn Command>> = commands.into_iter().flatten().collect();
-    match commands.len() {
-        0 => None,
-        1 => commands.pop(),
-        _ => Some(Box::new(Batch {
-            name: name.into(),
-            commands,
-        })),
     }
 }
 

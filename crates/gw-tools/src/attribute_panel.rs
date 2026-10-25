@@ -30,6 +30,9 @@ const HISTOGRAM_HEIGHT: f32 = 56.0;
 const GRAB_DISTANCE: f32 = 6.0;
 const SELECTION_COLOR: Color32 = Color32::from_rgb(255, 200, 30);
 
+/// The panel's title (Edit → Select by Attributes… opens it).
+pub(crate) const TITLE: &str = "Select by Attributes";
+
 pub struct AttributePanel {
     rules: Vec<Rule>,
     references: References,
@@ -461,7 +464,7 @@ impl AttributePanel {
 
 impl Panel for AttributePanel {
     fn title(&self) -> &str {
-        "Select by Attributes"
+        TITLE
     }
 
     fn category(&self) -> PanelCategory {

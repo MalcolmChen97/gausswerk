@@ -6,6 +6,7 @@ mod axes_editor;
 mod bake_panel;
 mod crop_tool;
 mod decimate_panel;
+mod edit_menu;
 mod fill_panel;
 mod lattice_tool;
 mod layers_panel;
@@ -74,5 +75,6 @@ impl Plugin for BuiltIn {
         registry.register_panel(BakePanel::default());
         registry.register_panel(MeshPanel::default());
         registry.register_panel(ShellPanel::default());
+        edit_menu::register(registry);
     }
 }

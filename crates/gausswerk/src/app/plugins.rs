@@ -26,7 +26,12 @@ impl GausswerkApp {
             .show(ctx, |ui| {
                 for plugin in self.registry.plugins() {
                     ui.heading(plugin.name);
-                    for (what, names) in [("Tools", &plugin.tools), ("Panels", &plugin.panels)] {
+                    let lists = [
+                        ("Tools", &plugin.tools),
+                        ("Panels", &plugin.panels),
+                        ("Menu items", &plugin.menu_items),
+                    ];
+                    for (what, names) in lists {
                         if !names.is_empty() {
                             ui.label(format!("{what}: {}", names.join(", ")));
                         }

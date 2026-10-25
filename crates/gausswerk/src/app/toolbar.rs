@@ -242,6 +242,7 @@ impl GausswerkApp {
                 (key, t.name().to_owned())
             })
             .collect();
+        let commands = self.menu_shortcut_rows(ctx);
         egui::Window::new("Controls")
             .open(&mut self.show_controls)
             .resizable(false)
@@ -298,36 +299,27 @@ impl GausswerkApp {
                 tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
                 tool_rows.push(("D (hold)", "Edit the selection's local axes"));
                 section(ui, "Tools", &tool_rows);
-                section(
-                    ui,
-                    "Editing",
-                    &[
-                        ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-                        ("Ctrl+A / Ctrl+Shift+A", "Select all / none"),
-                        ("Ctrl+I", "Invert the selection"),
-                        (
-                            "Shift / Ctrl",
-                            "While selecting: add / subtract (both: intersect)",
-                        ),
-                        (
-                            "Click (Box, Lasso)",
-                            "Select the splat seen there; again: the one behind",
-                        ),
-                        ("Del", "Delete the selection"),
-                        (
-                            "H / Shift+H / Alt+H",
-                            "Hide selected / unselected, unhide all",
-                        ),
-                        ("L / Alt+L", "Lock selected, unlock all"),
-                        (
-                            "Ctrl+X / C / V / D",
-                            "Cut, copy, paste, duplicate to a new layer",
-                        ),
-                        ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
-                        ("M", "Mip-Splatting filter on/off"),
-                        ("O", "Splat rings on/off"),
-                    ],
-                );
+                let mut editing = vec![
+                    ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                    (
+                        "Shift / Ctrl",
+                        "While selecting: add / subtract (both: intersect)",
+                    ),
+                    (
+                        "Click (Box, Lasso)",
+                        "Select the splat seen there; again: the one behind",
+                    ),
+                    (
+                        "Ctrl+X / C / V / D",
+                        "Cut, copy, paste, duplicate to a new layer",
+                    ),
+                    ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
+                    ("M", "Mip-Splatting filter on/off"),
+                    ("O", "Splat rings on/off"),
+                ];
+                // The menu items' (plugins') shortcuts.
+                editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+                section(ui, "Editing", &editing);
             });
     }
 }
