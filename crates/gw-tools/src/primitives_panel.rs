@@ -230,12 +230,20 @@ impl PrimitivesPanel {
         let (estimate, too_many, count) = match self.output {
             Output::Splats => {
                 let n = self.shape().estimate_count(self.spacing);
-                (n, !fitted && n > MAX_SPLATS, format!("≈ {n} splats"))
+                (
+                    n,
+                    !fitted && n > MAX_SPLATS,
+                    format!("≈ {} splats", widgets::format_count(n)),
+                )
             }
             // The size doesn't change the count, so it's known when fitted too.
             Output::Mesh => {
                 let n = self.shape().triangle_count(self.detail);
-                (n, n > MAX_TRIANGLES, format!("{n} triangles"))
+                (
+                    n,
+                    n > MAX_TRIANGLES,
+                    format!("{} triangles", widgets::format_count(n)),
+                )
             }
         };
         let fitted = fitted && self.output == Output::Splats;
@@ -253,9 +261,15 @@ impl PrimitivesPanel {
             let note = if fitted {
                 self.status.clone()
             } else if too_many && self.output == Output::Mesh {
-                format!("{estimate} triangles: too many, use fewer.")
+                format!(
+                    "{} triangles: too many, use fewer.",
+                    widgets::format_count(estimate)
+                )
             } else if too_many {
-                format!("≈ {estimate} splats: too many, increase the spacing.")
+                format!(
+                    "≈ {} splats: too many, increase the spacing.",
+                    widgets::format_count(estimate)
+                )
             } else {
                 count
             };

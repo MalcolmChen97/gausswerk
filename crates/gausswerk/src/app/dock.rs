@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
+use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     CameraFocus, OverlayContext, PanelCategory, ToolAction, ToolContext, ViewInfo,
 };
@@ -395,24 +396,24 @@ impl GausswerkApp {
                 ui.label(&self.file_name);
                 ui.end_row();
                 ui.label("Splats");
-                ui.label(format!("{}", doc.splats.len()));
+                ui.label(format_count(doc.splats.len()));
                 ui.end_row();
                 ui.label("Deleted");
-                ui.label(format!("{}", self.counts.deleted));
+                ui.label(format_count(self.counts.deleted));
                 ui.end_row();
                 ui.label("Selected");
-                ui.label(format!("{}", self.counts.selected));
+                ui.label(format_count(self.counts.selected));
                 ui.end_row();
                 if self.face_counts.selected > 0 {
                     ui.label("Selected faces");
-                    ui.label(format!("{}", self.face_counts.selected));
+                    ui.label(format_count(self.face_counts.selected));
                     ui.end_row();
                 }
                 ui.label("Hidden");
-                ui.label(format!("{}", self.counts.hidden));
+                ui.label(format_count(self.counts.hidden));
                 ui.end_row();
                 ui.label("Locked");
-                ui.label(format!("{}", self.counts.locked));
+                ui.label(format_count(self.counts.locked));
                 ui.end_row();
                 ui.label("SH coefficients");
                 ui.label(format!("{} per splat", 3 + doc.splats.sh_rest_count));
@@ -428,13 +429,13 @@ impl GausswerkApp {
                     });
                 if meshes.0 > 0 {
                     ui.label("Meshes");
-                    ui.label(format!("{}", meshes.0));
+                    ui.label(format_count(meshes.0));
                     ui.end_row();
                     ui.label("Triangles");
-                    ui.label(format!("{}", meshes.1));
+                    ui.label(format_count(meshes.1));
                     ui.end_row();
                     ui.label("Vertices");
-                    ui.label(format!("{}", meshes.2));
+                    ui.label(format_count(meshes.2));
                     ui.end_row();
                 }
             });

@@ -167,7 +167,7 @@ impl Tool for SimilarSelect {
                 .rect_filled(rect, 3.0, to_color32(last.sample.color));
             response.on_hover_text(format!(
                 "The sampled color ({} splats under the click)",
-                last.sample.count
+                widgets::format_count(last.sample.count)
             ));
         } else if self.missed {
             ui.label(egui::RichText::new("Nothing there to sample").weak());

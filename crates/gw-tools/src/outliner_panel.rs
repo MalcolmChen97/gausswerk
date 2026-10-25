@@ -51,7 +51,11 @@ impl OutlinerPanel {
                     .map(|p| p.material.name.as_str())
                     .filter(|m| !m.is_empty())
                     .collect();
-                let mut hover = format!("Mesh {:?}: {triangles} triangles", mesh.name);
+                let mut hover = format!(
+                    "Mesh {:?}: {} triangles",
+                    mesh.name,
+                    widgets::format_count(triangles)
+                );
                 if !materials.is_empty() {
                     hover += &format!("\nMaterials: {}", materials.join(", "));
                 }

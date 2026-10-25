@@ -13,7 +13,7 @@ use gw_plugin_api::{
     ViewPick,
 };
 
-use gw_plugin_api::widgets::PanelJob;
+use gw_plugin_api::widgets::{PanelJob, format_count};
 
 /// What the splats show, which decides where empty space is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,9 +174,9 @@ impl MeshPanel {
             last_cell.store(mesh.cell.to_bits(), Ordering::Relaxed);
             let triangles = mesh.indices.len() / 3;
             let [nx, ny, nz] = mesh.grid;
-            let mut message = format!("Made {triangles} triangles");
+            let mut message = format!("Made {} triangles", format_count(triangles));
             if mesh.triangles_before > triangles {
-                message += &format!(" (simplified from {})", mesh.triangles_before);
+                message += &format!(" (simplified from {})", format_count(mesh.triangles_before));
             }
             message += &format!(
                 ", {nx} × {ny} × {nz} grid in {} tiles, cells {:.4} wide",
@@ -302,7 +302,7 @@ impl Panel for MeshPanel {
                     self.convert(ctx);
                 }
                 let what = if selected > 0 {
-                    format!("{selected} selected splats")
+                    format!("{} selected splats", format_count(selected))
                 } else {
                     "all visible splats (select some to mesh only those)".to_owned()
                 };
