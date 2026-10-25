@@ -9,6 +9,7 @@ use gw_core::{
     AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
 };
 use gw_io::mesh::MeshFormat;
+use gw_plugin_api::widgets::format_count;
 use gw_render::LayerParams;
 
 use super::GausswerkApp;
@@ -182,7 +183,9 @@ pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
         .sum();
     let layers = live.count();
     let splats = doc.splats.len();
-    match (splats, triangles) {
+    let (n_splats, n_triangles) = (splats, triangles);
+    let (splats, triangles) = (format_count(splats), format_count(triangles));
+    match (n_splats, n_triangles) {
         (_, 0) => format!("{splats} splats in {layers} layer(s), SH degree {sh_degree}"),
         (0, _) => format!("{triangles} triangles in {layers} layer(s)"),
         _ => format!("{splats} splats and {triangles} triangles in {layers} layers"),
@@ -253,7 +256,7 @@ impl GausswerkApp {
             return;
         }
         let copied = extract_world(doc, &indices);
-        self.status = format!("Copied {} splats", copied.len());
+        self.status = format!("Copied {} splats", format_count(copied.len()));
         ctx.copy_text(format!("{CLIPBOARD_MARKER} ({})", copied.len()));
         self.clipboard = Some(copied);
     }
@@ -331,7 +334,7 @@ impl GausswerkApp {
         let stem = if stem.is_empty() { "scene" } else { stem };
         let extension = format.extensions().first().copied().unwrap_or("splats");
         let name = format!("{stem}.{extension}");
-        self.status = format!("Saving {} splats…", cloud.len());
+        self.status = format!("Saving {} splats…", format_count(cloud.len()));
         self.loader
             .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter, format);
     }
@@ -368,7 +371,7 @@ impl GausswerkApp {
             .map_or(self.file_name.as_str(), |(stem, _)| stem);
         let stem = if stem.is_empty() { "scene" } else { stem };
         let name = format!("{stem}_mesh.{}", format.extension());
-        self.status = format!("Saving {triangles} triangles…");
+        self.status = format!("Saving {} triangles…", format_count(triangles));
         self.loader.save_mesh_dialog(ctx, &name, format, mesh);
     }
 }

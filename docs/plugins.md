@@ -271,7 +271,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
   `transform_gizmo_egui` gizmo. Don't use the gizmo crate's own `interact`: it steals
   the camera's mouse drags.
 - `widgets`: compact toggles and value fields for the options bar, `more_options`,
-  `selection_mode`, `PanelJob`.
+  `selection_mode`, `PanelJob`, and `format_count` for splat/triangle counts
+  ("1 234 567"), so every panel writes them alike.
 
 ## Testing
 

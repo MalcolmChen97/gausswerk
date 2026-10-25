@@ -12,7 +12,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, icons};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, icons, widgets};
 
 use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_api::overlay::to_screen;
@@ -98,7 +98,10 @@ impl CropTool {
             Action::Apply => {
                 match ApplyCrop::new(doc, index) {
                     Some(apply) => {
-                        self.note = Some(format!("Deleted {} splats", apply.count()));
+                        self.note = Some(format!(
+                            "Deleted {} splats",
+                            widgets::format_count(apply.count())
+                        ));
                         ctx.execute(apply);
                     }
                     None => self.note = Some("Turn the crop on first".into()),

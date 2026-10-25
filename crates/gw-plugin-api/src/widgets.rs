@@ -8,6 +8,21 @@ use crate::{JobHandle, JobOutcome, icons};
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
 
+/// A count of splats, triangles or faces in groups of three digits:
+/// 1234567 → "1 234 567". The gaps are no-break spaces (egui's default font
+/// has no thin space), so a count never wraps across lines.
+pub fn format_count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() * 2);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('\u{a0}');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// A toggle button showing `icon`. `label` is its tooltip and its accessible
 /// name (what screen readers and UI tests find it by); a further
 /// `on_hover_text` adds lines to the tooltip.
@@ -155,5 +170,19 @@ impl PanelJob {
                 false
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_count;
+
+    #[test]
+    fn counts_are_grouped_in_thousands() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_000), "1\u{a0}000");
+        assert_eq!(format_count(65_536), "65\u{a0}536");
+        assert_eq!(format_count(1_234_567), "1\u{a0}234\u{a0}567");
     }
 }

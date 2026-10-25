@@ -7,8 +7,7 @@ use gw_core::mesh::Id;
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
-use crate::bake_panel::format_count;
-use gw_plugin_api::widgets::PanelJob;
+use gw_plugin_api::widgets::{PanelJob, format_count};
 
 pub struct DecimatePanel {
     /// `settings.budget` is set from the fields below when decimating.

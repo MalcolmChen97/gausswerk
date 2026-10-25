@@ -11,7 +11,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{AddLayer, Batch, Command, Layer, LayerContent, SelectionChange, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, widgets};
 
 /// More splats than this in one primitive is almost certainly a typo in
 /// the spacing, and would take a while to make.
@@ -329,7 +329,11 @@ impl PrimitivesPanel {
                 let colors = primitive::colors(&source, surfels.len(), self.variation, self.seed);
                 let cloud = primitive::surfels_to_cloud(&surfels, &colors, &self.style);
                 self.seed = self.seed.wrapping_add(1);
-                self.status = format!("{}: {} splats", self.kind.label(), cloud.len());
+                self.status = format!(
+                    "{}: {} splats",
+                    self.kind.label(),
+                    widgets::format_count(cloud.len())
+                );
                 AddLayer::new("Add", cloud, layer, false)
             }
             Output::Mesh => {
@@ -341,7 +345,7 @@ impl PrimitivesPanel {
                 self.status = format!(
                     "{}: {} triangles",
                     self.kind.label(),
-                    primitive.triangle_count()
+                    widgets::format_count(primitive.triangle_count())
                 );
                 let mesh = Mesh::new(self.kind.label(), vec![primitive]);
                 let layer = Layer {

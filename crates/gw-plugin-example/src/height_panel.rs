@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderFilter};
-use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory, widgets};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "
@@ -97,7 +97,7 @@ impl Panel for HeightPanel {
             }
         });
         if let Some(n) = self.counted {
-            ui.label(format!("{n} splats above"));
+            ui.label(format!("{} splats above", widgets::format_count(n)));
         }
     }
 }

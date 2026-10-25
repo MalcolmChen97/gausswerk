@@ -4,7 +4,7 @@
 use gw_core::mesh::MeshScene;
 use gw_core::{Layer, LayerContent, SetLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, widgets};
 
 #[derive(Default)]
 pub struct OutlinerPanel;
@@ -100,9 +100,9 @@ impl Panel for OutlinerPanel {
         ui.label(format!(
             "{}: {} nodes, {} meshes, {} triangles",
             layer.name,
-            scene.nodes.len(),
-            stats.meshes,
-            stats.triangles
+            widgets::format_count(scene.nodes.len()),
+            widgets::format_count(stats.meshes),
+            widgets::format_count(stats.triangles)
         ));
         let hidden = scene.nodes.iter().filter(|n| !n.visible).count();
         if ui

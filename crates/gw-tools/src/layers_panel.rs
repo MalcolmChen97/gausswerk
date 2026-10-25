@@ -385,18 +385,25 @@ impl LayersPanel {
                             "\n\nSH {}: {} of {} splats ({:.1} %) have view-dependent color \
                              (the scene stores SH {stored_band}).",
                             b.highest(),
-                            b.view_dependent(),
-                            b.total(),
+                            widgets::format_count(b.view_dependent() as usize),
+                            widgets::format_count(b.total() as usize),
                             100.0 * b.view_dependent() as f64 / b.total().max(1) as f64,
                         ),
                     ),
                 };
+                // In the normal text color, as weak gray is hard to read; weak
+                // only along with the name of a hidden layer.
+                let mut count = egui::RichText::new(format!(
+                    "{sh}{}{unit}",
+                    widgets::format_count(counts[index])
+                ));
+                if !layer.visible {
+                    count = count.weak();
+                }
                 let response = ui
                     .add(
                         egui::Button::selectable(index == active, name)
-                            .right_text(
-                                egui::RichText::new(format!("{sh}{}{unit}", counts[index])).weak(),
-                            )
+                            .right_text(count)
                             .min_size(egui::vec2(ui.available_width(), 0.0))
                             .sense(egui::Sense::click_and_drag()),
                     )

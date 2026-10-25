@@ -543,7 +543,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     settle(&mut harness);
     harness.step();
     // Height 0 along -Y: the half with y < 0.
-    harness.get_by_label("5000 splats above");
+    harness.get_by_label("5\u{a0}000 splats above");
     assert_eq!(selected(&harness), 0);
     harness.get_by_label("Select above").click();
     settle(&mut harness);
@@ -2957,7 +2957,11 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!(d.splats.sh_rest_count, 45);
     let status = harness.state().status.clone();
     assert!(
-        status.starts_with("Baked") && status.contains(&format!("{n} splats")),
+        status.starts_with("Baked")
+            && status.contains(&format!(
+                "{} splats",
+                gw_plugin_api::widgets::format_count(n)
+            )),
         "{status}"
     );
     // The splats look like the mesh did.

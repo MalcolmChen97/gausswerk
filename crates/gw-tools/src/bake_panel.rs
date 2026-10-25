@@ -8,7 +8,7 @@ use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory};
 
-use gw_plugin_api::widgets::PanelJob;
+use gw_plugin_api::widgets::{PanelJob, format_count};
 
 pub struct BakePanel {
     /// About this many splats.
@@ -174,14 +174,5 @@ impl Panel for BakePanel {
                 ui.add(egui::Slider::new(&mut self.style.opacity, 0.01..=1.0));
                 ui.end_row();
             });
-    }
-}
-
-/// 1 234 567 → "1.23 M".
-pub(crate) fn format_count(n: usize) -> String {
-    match n {
-        0..1_000 => n.to_string(),
-        1_000..1_000_000 => format!("{:.0} k", n as f64 / 1e3),
-        _ => format!("{:.2} M", n as f64 / 1e6),
     }
 }

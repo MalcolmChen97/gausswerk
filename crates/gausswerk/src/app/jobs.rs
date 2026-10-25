@@ -9,6 +9,7 @@ use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
 use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
 use gw_io::capture::{PriorKinds, PriorsDropped};
+use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     BakeRequest, FolderJob, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize, ViewJob,
     ViewPick, ViewWork,
@@ -401,7 +402,11 @@ impl BakeTask {
     /// The edit: a new splat layer, the mesh layer hidden.
     fn output(&self, cloud: gw_core::SplatCloud) -> JobOutput {
         let layer = &self.layer;
-        let message = format!("Baked “{}” into {} splats.", layer.name, cloud.len());
+        let message = format!(
+            "Baked “{}” into {} splats.",
+            layer.name,
+            format_count(cloud.len())
+        );
         let mut hidden = layer.clone();
         hidden.visible = false;
         let command = Batch {

@@ -22,7 +22,7 @@ use gw_plugin_api::{
     EditorContext, Panel, PanelCategory, SelectionKey, SelectionStep, StrokeUse, icons, widgets,
 };
 
-use crate::bake_panel::format_count;
+use gw_plugin_api::widgets::format_count;
 
 /// Height of a rule's histogram, in points.
 const HISTOGRAM_HEIGHT: f32 = 56.0;

@@ -56,6 +56,7 @@ use gw_core::{
     Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
     SelectionStats, SplatCloud, StateCounts, boxed, transform::rotation_part, transform_command,
 };
+use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle, SelectionKey,
     SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
@@ -2049,8 +2050,12 @@ impl eframe::App for GausswerkApp {
                     });
                 } else if self.document.is_some() {
                     let selected = match self.face_counts.selected {
-                        0 => format!("{} selected", self.counts.selected),
-                        n => format!("{} splats and {n} faces selected", self.counts.selected),
+                        0 => format!("{} selected", format_count(self.counts.selected)),
+                        n => format!(
+                            "{} splats and {} faces selected",
+                            format_count(self.counts.selected),
+                            format_count(n)
+                        ),
                     };
                     ui.label(format!(
                         "{}{}: {} — {selected}",
