@@ -9,6 +9,7 @@ mod crop_tool;
 mod decimate_panel;
 mod edit_menu;
 mod fill_panel;
+mod formats;
 mod lattice_tool;
 mod layers_panel;
 mod level_tool;
@@ -81,6 +82,7 @@ impl Plugin for BuiltIn {
         registry.register_panel(ShellPanel::default());
         registry.register_panel(LightingPanel::default());
         capture_panel::register(registry);
+        formats::register(registry);
         edit_menu::register(registry);
     }
 }

@@ -30,6 +30,7 @@ impl GausswerkApp {
                         ("Tools", &plugin.tools),
                         ("Panels", &plugin.panels),
                         ("Menu items", &plugin.menu_items),
+                        ("File formats", &plugin.formats),
                     ];
                     for (what, names) in lists {
                         if !names.is_empty() {

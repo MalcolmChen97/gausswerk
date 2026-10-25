@@ -6,15 +6,16 @@
 //! to its buffers). Natively those are read from next to the file; on the
 //! web they must be picked or dropped together with it.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{FlatMesh, MeshScene};
-use gw_io::Format;
 use gw_io::mesh::MeshFormat;
 use gw_io::project::{Project, ProjectSave};
+use gw_plugin_api::SplatFormat;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,17 +58,15 @@ pub enum JobResult {
     ProjectSaved(Result<String, String>),
 }
 
+/// The splat formats the plugins registered, shared with the threads that
+/// read and write files.
+pub type Formats = Arc<[Arc<dyn SplatFormat>]>;
+
 pub struct Loader {
     tx: Sender<JobResult>,
     rx: Receiver<JobResult>,
     pending: usize,
-}
-
-impl Default for Loader {
-    fn default() -> Self {
-        let (tx, rx) = channel();
-        Self { tx, rx, pending: 0 }
-    }
+    formats: Formats,
 }
 
 /// Image formats that can be environment maps (besides the HDR ones).
@@ -78,12 +77,50 @@ fn extension(name: &str) -> String {
         .map_or_else(String::new, |(_, ext)| ext.to_ascii_lowercase())
 }
 
+/// Every extension that opens as a scene or a layer: projects, meshes and
+/// the readable splat formats'.
+fn scene_extensions(formats: &[Arc<dyn SplatFormat>]) -> Vec<&str> {
+    let mut exts: Vec<&str> = gw_io::SCENE_EXTENSIONS.to_vec();
+    for format in formats.iter().filter(|f| f.can_read()) {
+        for ext in format.extensions() {
+            if !exts.contains(ext) {
+                exts.push(ext);
+            }
+        }
+    }
+    exts
+}
+
 /// Whether `name` is a file to load by itself, rather than one that another
 /// file refers to (like an OBJ's `.mtl` or a texture).
-fn is_primary(name: &str) -> bool {
+fn is_primary(name: &str, formats: &[Arc<dyn SplatFormat>]) -> bool {
     let ext = extension(name);
-    gw_io::ALL_EXTENSIONS.contains(&ext.as_str())
+    scene_extensions(formats).contains(&ext.as_str())
         || gw_io::mesh::ENVIRONMENT_EXTENSIONS.contains(&ext.as_str())
+}
+
+/// Reads splats with the format that recognizes the file (by content, else
+/// by extension).
+fn read_splats(
+    name: &str,
+    bytes: &[u8],
+    formats: &[Arc<dyn SplatFormat>],
+) -> Result<Content, String> {
+    let Some(format) = gw_plugin_api::format_for(formats, name, bytes) else {
+        let supported: Vec<String> = scene_extensions(formats)
+            .iter()
+            .map(|e| format!(".{e}"))
+            .collect();
+        return Err(format!(
+            "unknown file type (supported: {})",
+            supported.join(", ")
+        ));
+    };
+    let file = format.read(bytes)?;
+    Ok(Content::Splats {
+        cloud: file.cloud,
+        antialiased: file.antialiased,
+    })
 }
 
 /// The last component of a path (`/` or `\` separated).
@@ -91,18 +128,31 @@ fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-fn parse(name: String, bytes: &[u8], mode: LoadMode, resolve: gw_io::Resolver) -> JobResult {
+fn parse(
+    name: String,
+    bytes: &[u8],
+    mode: LoadMode,
+    resolve: gw_io::Resolver,
+    formats: &[Arc<dyn SplatFormat>],
+) -> JobResult {
     let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
-        gw_io::read_environment(&name, bytes).map(Content::Environment)
+        gw_io::read_environment(&name, bytes)
+            .map(Content::Environment)
+            .map_err(|e| e.to_string())
     } else {
-        gw_io::read_file(&name, bytes, resolve).map(|c| match c {
-            gw_io::Content::Splats(imported) => Content::Splats {
-                cloud: imported.cloud,
-                antialiased: imported.antialiased,
-            },
-            gw_io::Content::Mesh(scene) => Content::Mesh(scene),
-            gw_io::Content::Project(project) => Content::Project(project),
-        })
+        match gw_io::read_scene_file(&name, bytes, resolve) {
+            Some(content) => content
+                .map(|c| match c {
+                    gw_io::Content::Splats(imported) => Content::Splats {
+                        cloud: imported.cloud,
+                        antialiased: imported.antialiased,
+                    },
+                    gw_io::Content::Mesh(scene) => Content::Mesh(scene),
+                    gw_io::Content::Project(project) => Content::Project(project),
+                })
+                .map_err(|e| e.to_string()),
+            None => read_splats(&name, bytes, formats),
+        }
     };
     // Environment maps don't replace or add to the scene.
     let mode = match content {
@@ -126,7 +176,11 @@ fn parse(name: String, bytes: &[u8], mode: LoadMode, resolve: gw_io::Resolver) -
 /// Parses every primary file among `files` (name, bytes), resolving the
 /// files they refer to among the others by name.
 #[cfg(target_arch = "wasm32")]
-fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode) -> Vec<JobResult> {
+fn parse_batch(
+    files: &[(String, Vec<u8>)],
+    mode: LoadMode,
+    formats: &[Arc<dyn SplatFormat>],
+) -> Vec<JobResult> {
     let resolve = |path: &str| {
         let wanted = base_name(path);
         files
@@ -136,12 +190,22 @@ fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode) -> Vec<JobResult> {
     };
     files
         .iter()
-        .filter(|(name, _)| is_primary(name) || mode == LoadMode::Environment)
-        .map(|(name, bytes)| parse(name.clone(), bytes, mode, &resolve))
+        .filter(|(name, _)| is_primary(name, formats) || mode == LoadMode::Environment)
+        .map(|(name, bytes)| parse(name.clone(), bytes, mode, &resolve, formats))
         .collect()
 }
 
 impl Loader {
+    pub fn new(formats: Formats) -> Self {
+        let (tx, rx) = channel();
+        Self {
+            tx,
+            rx,
+            pending: 0,
+            formats,
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
         self.pending > 0
     }
@@ -159,20 +223,20 @@ impl Loader {
         let _ = self.tx.send(JobResult::Loaded(Err(message)));
     }
 
-    fn filter(mode: LoadMode) -> (&'static str, Vec<&'static str>) {
+    fn filter(&self, mode: LoadMode) -> (&'static str, Vec<&str>) {
         match mode {
             LoadMode::Environment => {
                 let mut exts = gw_io::mesh::ENVIRONMENT_EXTENSIONS.to_vec();
                 exts.extend(PANORAMA_EXTENSIONS);
                 ("Environment maps", exts)
             }
-            _ => ("Splats and meshes", gw_io::ALL_EXTENSIONS.to_vec()),
+            _ => ("Splats and meshes", scene_extensions(&self.formats)),
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
-        let (label, extensions) = Self::filter(mode);
+        let (label, extensions) = self.filter(mode);
         // The native dialog is modal anyway, so blocking the UI thread here is fine.
         let path = rfd::FileDialog::new()
             .add_filter(label, &extensions)
@@ -184,15 +248,17 @@ impl Loader {
 
     #[cfg(target_arch = "wasm32")]
     pub fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
-        let (label, mut extensions) = Self::filter(mode);
+        let (label, mut extensions) = self.filter(mode);
         // Files that the chosen ones refer to can be picked along with them.
         if mode != LoadMode::Environment {
             extensions.extend(["mtl", "bin", "png", "jpg", "jpeg"]);
         }
+        // Made before `pending` changes: `extensions` borrows `self`.
+        let dialog = rfd::AsyncFileDialog::new().add_filter(label, &extensions);
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let dialog = rfd::AsyncFileDialog::new().add_filter(label, &extensions);
+        let formats = Arc::clone(&self.formats);
         // `async move` takes ownership of `tx` and `ctx` so the future can
         // outlive this function call.
         wasm_bindgen_futures::spawn_local(async move {
@@ -206,7 +272,7 @@ impl Loader {
             for file in picked {
                 files.push((file.file_name(), file.read().await));
             }
-            let _ = tx.send(Self::batch_result(parse_batch(&files, mode)));
+            let _ = tx.send(Self::batch_result(parse_batch(&files, mode, &formats)));
             ctx.request_repaint();
         });
     }
@@ -235,6 +301,7 @@ impl Loader {
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let formats = Arc::clone(&self.formats);
         std::thread::spawn(move || {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -253,7 +320,7 @@ impl Loader {
                     .ok()
             };
             let result = match std::fs::read(&path) {
-                Ok(bytes) => match parse(name, &bytes, mode, &resolve) {
+                Ok(bytes) => match parse(name, &bytes, mode, &resolve, &formats) {
                     JobResult::Loaded(Ok(mut loaded)) => {
                         loaded.path = Some(path.clone());
                         JobResult::Loaded(Ok(loaded))
@@ -280,7 +347,7 @@ impl Loader {
             let mut any = false;
             for file in dropped {
                 let path = file.path().to_owned();
-                if is_primary(&path.to_string_lossy()) {
+                if is_primary(&path.to_string_lossy(), &self.formats) {
                     any = true;
                     self.load_path(ctx, path, mode);
                 }
@@ -293,7 +360,10 @@ impl Loader {
         #[cfg(target_arch = "wasm32")]
         {
             let name = |f: &egui::DroppedFileHandle| f.path().display().to_string();
-            let primaries = dropped.iter().filter(|f| is_primary(&name(f))).count();
+            let primaries = dropped
+                .iter()
+                .filter(|f| is_primary(&name(f), &self.formats))
+                .count();
             if primaries == 0 {
                 self.fail("No splat, mesh or environment file among the dropped files".into());
                 return;
@@ -301,6 +371,7 @@ impl Loader {
             self.pending += primaries;
             let tx = self.tx.clone();
             let ctx = ctx.clone();
+            let formats = Arc::clone(&self.formats);
             wasm_bindgen_futures::spawn_local(async move {
                 let mut files = Vec::new();
                 for file in dropped {
@@ -310,7 +381,7 @@ impl Loader {
                         Err(e) => log::warn!("{name}: {e}"),
                     }
                 }
-                let mut results = parse_batch(&files, mode);
+                let mut results = parse_batch(&files, mode, &formats);
                 // Balance `pending` if some file had no data.
                 results.resize_with(primaries, || JobResult::Loaded(Err(String::new())));
                 for result in results {
@@ -321,27 +392,22 @@ impl Loader {
         }
     }
 
-    /// Asks where to save, then writes `cloud` in the format matching the
-    /// chosen extension.
+    /// Asks where to save, then writes `cloud` as `format`.
     pub fn save_dialog(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
         cloud: SplatCloud,
         antialiased: bool,
+        format: Arc<dyn SplatFormat>,
     ) {
-        let filters = Format::ALL.map(|f| (f.description(), f.extension()));
-        self.save_with(
-            ctx,
-            suggested_name,
-            &filters,
-            JobResult::Saved,
-            move |name, mut out| {
-                let format = Format::from_name(name)
-                    .ok_or("unknown extension (use .ply, .spz or .splat)")?;
-                gw_io::write(format, &cloud, antialiased, &mut out).map_err(|e| e.to_string())
-            },
-        );
+        let extension = format.extensions().first().copied().unwrap_or_default();
+        let filters = [(format.name(), extension)];
+        let write = {
+            let format = Arc::clone(&format);
+            move |_: &str, out: &mut dyn WriteSeek| format.write(&cloud, antialiased, out)
+        };
+        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
     }
 
     /// Asks where to save, then writes `mesh` as `format`.
@@ -515,8 +581,12 @@ mod tests {
 
     #[test]
     fn primary_files_and_names() {
-        assert!(is_primary("a/scene.PLY") && is_primary("sky.hdr") && is_primary("m.glb"));
-        assert!(!is_primary("m.mtl") && !is_primary("tex.png"));
+        let mut registry = gw_plugin_api::Registry::default();
+        registry.register(gw_tools::BuiltIn);
+        let primary = |name| is_primary(name, registry.formats());
+        assert!(primary("a/scene.PLY") && primary("sky.hdr") && primary("m.glb"));
+        assert!(primary("x.spz") && primary("x.gwproj"));
+        assert!(!primary("m.mtl") && !primary("tex.png"));
         assert_eq!(base_name("C:\\models\\tex\\wood.png"), "wood.png");
         assert_eq!(base_name("tex/wood.png"), "wood.png");
     }

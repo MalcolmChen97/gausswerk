@@ -2,8 +2,20 @@
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
 file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
-`gw_io::read_file` → `SplatCloud` or `MeshScene` → `Document` → `gw_render::SplatRenderer` /
-`SceneRenderer` → an egui-wgpu paint callback (`viewport.rs`: scene passes, then splats).
+`gw_io::read_scene_file` (projects, meshes) or a splat format → `SplatCloud` or `MeshScene` →
+`Document` → `gw_render::SplatRenderer` / `SceneRenderer` → an egui-wgpu paint callback
+(`viewport.rs`: scene passes, then splats).
+
+- Splat formats are plugins' (`gw_plugin_api::SplatFormat`: name, extensions, optional `sniff`
+  by content, `read` → `SplatFile` and/or `write`; `Registry::register_format`, kept as
+  `Arc<dyn SplatFormat>` so the loader's threads share them). PLY, SPZ and `.splat` are
+  `gw_tools::formats` (adapters over `gw_io::read_format` / `write`); the example plugin adds
+  XYZ point clouds (points become round splats half their spacing wide; written as
+  `x y z r g b`). The loader (`Loader::new(formats)`) reads projects and meshes itself
+  (`gw_io::read_scene_file`; a PLY mesh by content), environments too, and otherwise picks
+  `format_for`: the first readable format sniffing the content, else by extension. Open dialog
+  filters and dropped-file checks use the formats' extensions; File → "Save visible splat layers
+  as" lists the writable ones, and the save dialog offers just the one chosen.
 
 - Projects (`.gwproj`, `gw_io::project`, app side `app/project.rs`; design in
   `docs/design/project-files.md`): File → Save Project (Ctrl+S, natively back to the file it was

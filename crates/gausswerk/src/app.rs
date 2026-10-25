@@ -375,7 +375,7 @@ impl GausswerkApp {
 
         // Only mutated on native, where a file can be passed on the command line.
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
-        let mut loader = Loader::default();
+        let mut loader = Loader::new(registry.formats().into());
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args_os().nth(1) {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
@@ -1637,8 +1637,15 @@ impl GausswerkApp {
                     }
                     ui.separator();
                     ui.label(egui::RichText::new("Save visible splat layers as").weak());
-                    for format in gw_io::Format::ALL {
-                        let label = format!("{}…", format.description());
+                    let writers: Vec<_> = self
+                        .registry
+                        .formats()
+                        .iter()
+                        .filter(|f| f.can_write())
+                        .cloned()
+                        .collect();
+                    for format in writers {
+                        let label = format!("{}…", format.name());
                         if ui.button(label).clicked() {
                             ui.close();
                             self.save_as(ctx, format);

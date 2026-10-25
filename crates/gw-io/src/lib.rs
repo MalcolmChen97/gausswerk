@@ -87,6 +87,16 @@ impl Format {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         Self::ALL.into_iter().find(|f| f.extension() == ext)
     }
+
+    /// Whether `data` is in this format by its content (`.splat` files have
+    /// no header to tell).
+    pub fn sniff(self, data: &[u8]) -> bool {
+        match self {
+            Self::Ply => data.starts_with(b"ply"),
+            Self::Spz => spz::is_spz(data),
+            Self::Splat => false,
+        }
+    }
 }
 
 /// A file read from disk.
@@ -99,20 +109,23 @@ pub struct Imported {
 /// Reads a splat file, picking the format by content where possible and by
 /// file name otherwise.
 pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
-    let format = if data.starts_with(b"ply") {
-        Format::Ply
-    } else if spz::is_spz(data) {
-        Format::Spz
-    } else {
-        Format::from_name(name).ok_or_else(|| {
+    let format = Format::ALL
+        .into_iter()
+        .find(|f| f.sniff(data))
+        .or_else(|| Format::from_name(name))
+        .ok_or_else(|| {
             IoError::Unsupported(format!(
                 "unknown file type (supported: {})",
                 Format::ALL
                     .map(|f| format!(".{}", f.extension()))
                     .join(", ")
             ))
-        })?
-    };
+        })?;
+    read_format(format, data)
+}
+
+/// Reads a splat file in `format`.
+pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
     Ok(match format {
         Format::Ply => {
             let cloud = read_splat_ply(data)?;
@@ -143,6 +156,10 @@ pub enum Content {
 /// Mesh file extensions (PLY files can hold splats or a mesh).
 pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
 
+/// The extensions of the files [`read_scene_file`] reads: projects and
+/// meshes (and PLY meshes, by content).
+pub const SCENE_EXTENSIONS: [&str; 4] = [project::EXTENSION, "obj", "gltf", "glb"];
+
 /// Every extension [`read_file`] reads.
 pub const ALL_EXTENSIONS: [&str; 7] = [
     project::EXTENSION,
@@ -163,18 +180,8 @@ fn extension(name: &str) -> String {
 /// otherwise. `resolve` fetches files it refers to (materials, textures,
 /// glTF buffers); see [`Resolver`].
 pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, IoError> {
-    let ext = extension(name);
-    if ext == project::EXTENSION || project::is_project(data) {
-        return Ok(Content::Project(Box::new(project::read_project(data)?)));
-    }
-    if mesh::gltf::is_glb(data) || ext == "gltf" || ext == "glb" {
-        return Ok(Content::Mesh(mesh::gltf::read_gltf(data, resolve)?));
-    }
-    if ext == "obj" {
-        return Ok(Content::Mesh(mesh::obj::read_obj(data, resolve)?));
-    }
-    if data.starts_with(b"ply") && !ply::is_splat_ply(data) && ply::is_mesh_ply(data) {
-        return Ok(Content::Mesh(ply::read_mesh_ply(data, resolve)?));
+    if let Some(content) = read_scene_file(name, data, resolve) {
+        return content;
     }
     read_any(name, data)
         .map(Content::Splats)
@@ -185,6 +192,30 @@ pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, 
             )),
             e => e,
         })
+}
+
+/// Reads a project or a mesh file, if that's what `name` and `data` are;
+/// `None` for anything else (splat files, which the app reads with the
+/// plugins' formats).
+pub fn read_scene_file(
+    name: &str,
+    data: &[u8],
+    resolve: Resolver,
+) -> Option<Result<Content, IoError>> {
+    let ext = extension(name);
+    if ext == project::EXTENSION || project::is_project(data) {
+        return Some(project::read_project(data).map(|p| Content::Project(Box::new(p))));
+    }
+    if mesh::gltf::is_glb(data) || ext == "gltf" || ext == "glb" {
+        return Some(mesh::gltf::read_gltf(data, resolve).map(Content::Mesh));
+    }
+    if ext == "obj" {
+        return Some(mesh::obj::read_obj(data, resolve).map(Content::Mesh));
+    }
+    if data.starts_with(b"ply") && !ply::is_splat_ply(data) && ply::is_mesh_ply(data) {
+        return Some(ply::read_mesh_ply(data, resolve).map(Content::Mesh));
+    }
+    None
 }
 
 /// Writes `cloud` in `format`. `antialiased` is recorded where the format

@@ -315,7 +315,11 @@ impl GausswerkApp {
 
     /// Saves the visible layers, flattened (layer transforms and colors baked
     /// in, deleted splats left out).
-    pub(super) fn save_as(&mut self, ctx: &egui::Context, format: gw_io::Format) {
+    pub(super) fn save_as(
+        &mut self,
+        ctx: &egui::Context,
+        format: std::sync::Arc<dyn gw_plugin_api::SplatFormat>,
+    ) {
         let Some(doc) = &self.document else {
             return;
         };
@@ -325,10 +329,11 @@ impl GausswerkApp {
             .rsplit_once('.')
             .map_or(self.file_name.as_str(), |(stem, _)| stem);
         let stem = if stem.is_empty() { "scene" } else { stem };
-        let name = format!("{stem}.{}", format.extension());
+        let extension = format.extensions().first().copied().unwrap_or("splats");
+        let name = format!("{stem}.{extension}");
         self.status = format!("Saving {} splats…", cloud.len());
         self.loader
-            .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter);
+            .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter, format);
     }
 
     /// Saves the visible mesh layers: as glTF with their node trees,

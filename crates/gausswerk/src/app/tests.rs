@@ -338,6 +338,12 @@ fn help_menu_lists_plugins() {
         .expect("built-ins");
     assert!(builtin.tools.contains(&"Box Select"), "{:?}", builtin.tools);
     assert!(builtin.panels.contains(&"Layers"), "{:?}", builtin.panels);
+    assert!(
+        builtin.formats.contains(&"3DGS PLY"),
+        "{:?}",
+        builtin.formats
+    );
+    assert!(builtin.menu_items.contains(&"Hide Selected"));
 }
 
 /// eframe's storage, in memory.
@@ -550,6 +556,32 @@ fn the_example_plugins_panels_and_menu_item_work() {
         let y = doc(&harness).splats.positions[i][1];
         assert_eq!(doc(&harness).state[i].is_selected(), y < 0.0, "{i}: {y}");
     }
+
+    // Its file format: an XYZ point cloud imported as a layer of splats.
+    let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
+    std::fs::write(
+        &path,
+        "0 0 0 255 0 0
+0.5 0.5 0
+1 1 1 0 0 255
+",
+    )
+    .unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Import);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    assert_eq!(d.splats.len(), 10_003, "{}", harness.state().status);
+    assert_eq!(
+        d.layers.last().map(|l| l.name.as_str()),
+        Some(path.file_stem().unwrap().to_str().unwrap())
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).splats.len(), 10_000);
 
     // Its menu item, by shortcut: half of those 5000.
     key(&mut harness, Key::T, Modifiers::ALT);

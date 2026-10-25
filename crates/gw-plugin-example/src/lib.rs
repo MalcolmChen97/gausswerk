@@ -1,7 +1,7 @@
 //! An example Gausswerk plugin, written only against `gw-plugin-api`, to
 //! copy when starting a new plugin: a small tool, three panels (one keeping
 //! settings between sessions, one keeping data in the document, one running
-//! a rule on the GPU) and a menu item.
+//! a rule on the GPU), a menu item and a file format.
 //! See `docs/plugins.md`.
 //!
 //! The app loads it with its `example-plugin` Cargo feature:
@@ -12,6 +12,7 @@ mod height_panel;
 mod notes_panel;
 mod probe_tool;
 mod thin_out_panel;
+mod xyz_format;
 
 use gw_plugin_api::{Plugin, Registry};
 
@@ -20,10 +21,10 @@ pub use height_panel::HeightPanel;
 pub use notes_panel::{NOTE_KEY, NotesPanel};
 pub use probe_tool::ProbeTool;
 pub use thin_out_panel::{ThinOutPanel, thin_out};
+pub use xyz_format::XyzFormat;
 
 /// The plugin: what the app registers. A unit struct is enough when the
-/// plugin has no state of its own; its tools, panels and menu items keep
-/// theirs.
+/// plugin has no state of its own; what it registers keeps its own.
 pub struct Example;
 
 impl Plugin for Example {
@@ -37,5 +38,6 @@ impl Plugin for Example {
         registry.register_panel(NotesPanel::default());
         registry.register_panel(HeightPanel::default());
         registry.register_menu_item(HalveSelection::default());
+        registry.register_format(XyzFormat);
     }
 }

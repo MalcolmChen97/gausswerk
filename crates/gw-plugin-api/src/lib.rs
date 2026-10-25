@@ -25,12 +25,14 @@ use gw_core::{
     Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderFilter, StateCounts,
 };
 
+mod format;
 pub mod gizmo;
 mod job;
 mod lighting;
 pub mod overlay;
 mod picker;
 pub mod widgets;
+pub use format::{SplatFile, SplatFormat, format_for};
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
     FolderJob, FolderWork, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, MapSize,
@@ -65,7 +67,7 @@ pub trait Plugin {
     /// Human-readable name shown in the UI.
     fn name(&self) -> &str;
 
-    /// Adds the plugin's tools, panels and menu items to `registry`.
+    /// Adds the plugin's tools, panels, menu items and formats to `registry`.
     fn register(&self, registry: &mut Registry);
 }
 
@@ -1024,6 +1026,8 @@ pub struct Registry {
     tools: Vec<Box<dyn Tool>>,
     panels: Vec<Box<dyn Panel>>,
     menu_items: Vec<Box<dyn MenuItem>>,
+    /// Shared with the threads that read and write files.
+    formats: Vec<Arc<dyn SplatFormat>>,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -1032,6 +1036,7 @@ struct Registered {
     tools: Range<usize>,
     panels: Range<usize>,
     menu_items: Range<usize>,
+    formats: Range<usize>,
 }
 
 /// What one plugin added, for listing it.
@@ -1040,19 +1045,37 @@ pub struct PluginInfo<'a> {
     pub tools: Vec<&'a str>,
     pub panels: Vec<&'a str>,
     pub menu_items: Vec<&'a str>,
+    pub formats: Vec<&'a str>,
 }
 
 impl Registry {
-    /// Loads `plugin`: it registers its tools, panels and menu items.
+    /// Loads `plugin`: it registers its tools, panels, menu items and file
+    /// formats.
     pub fn register(&mut self, plugin: impl Plugin + 'static) {
-        let start = (self.tools.len(), self.panels.len(), self.menu_items.len());
+        let start = (
+            self.tools.len(),
+            self.panels.len(),
+            self.menu_items.len(),
+            self.formats.len(),
+        );
         plugin.register(self);
         self.plugins.push(Registered {
             plugin: Box::new(plugin),
             tools: start.0..self.tools.len(),
             panels: start.1..self.panels.len(),
             menu_items: start.2..self.menu_items.len(),
+            formats: start.3..self.formats.len(),
         });
+    }
+
+    pub fn register_format(&mut self, format: impl SplatFormat + 'static) {
+        self.formats.push(Arc::new(format));
+    }
+
+    /// The registered splat formats, in registration order (which also
+    /// decides which reads a file that several recognize).
+    pub fn formats(&self) -> &[Arc<dyn SplatFormat>] {
+        &self.formats
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -1082,6 +1105,10 @@ impl Registry {
             menu_items: self.menu_items[p.menu_items.clone()]
                 .iter()
                 .map(|m| m.name())
+                .collect(),
+            formats: self.formats[p.formats.clone()]
+                .iter()
+                .map(|f| f.name())
                 .collect(),
         })
     }
