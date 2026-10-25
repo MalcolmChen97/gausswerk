@@ -1809,6 +1809,8 @@ dependencies = [
  "glam 0.34.1",
  "gw-core",
  "mint",
+ "serde",
+ "serde_json",
  "transform-gizmo-egui",
 ]
 

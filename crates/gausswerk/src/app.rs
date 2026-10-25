@@ -39,7 +39,7 @@ mod plugins;
 mod project;
 mod toolbar;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
@@ -98,6 +98,9 @@ struct Persisted {
     /// [`LAYOUT_VERSION`] when `dock` was saved (0 before it existed).
     #[serde(default)]
     layout_version: u32,
+    /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
+    #[serde(default)]
+    plugin_settings: BTreeMap<String, String>,
 }
 
 /// Bumped when the default layout changes enough that saved layouts should
@@ -110,6 +113,8 @@ fn default_fov_degrees() -> f32 {
 
 pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,
+    /// The plugins' settings as loaded, kept for plugins this build lacks.
+    plugin_settings: BTreeMap<String, String>,
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
     loader: Loader,
@@ -378,6 +383,7 @@ impl GausswerkApp {
         let panels = panel_infos(&mut registry);
         let mut app = Self {
             registry,
+            plugin_settings: BTreeMap::new(),
             render_state,
             loader,
             jobs: jobs::Jobs::default(),
@@ -468,6 +474,8 @@ impl GausswerkApp {
             app.lighting = saved.lighting;
             app.walk_settings = saved.walk;
             app.navigation.settings = saved.navigation;
+            app.registry.load_settings(&saved.plugin_settings);
+            app.plugin_settings = saved.plugin_settings;
         }
         app.theme.apply(&cc.egui_ctx);
         gw_plugin_api::install_icons(&cc.egui_ctx);
@@ -2020,6 +2028,11 @@ impl eframe::App for GausswerkApp {
             walk: self.walk_settings.clone(),
             navigation: self.navigation.settings.clone(),
             layout_version: LAYOUT_VERSION,
+            plugin_settings: {
+                let mut settings = self.plugin_settings.clone();
+                settings.extend(self.registry.save_settings());
+                settings
+            },
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

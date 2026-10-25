@@ -13,7 +13,10 @@ use gw_core::faces::{FaceFlag, FaceHits, triangle_distance};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
 use gw_core::{Batch, Command, DepthLimit, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
-use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, widgets};
+use gw_plugin_api::serde::{Deserialize, Serialize};
+use gw_plugin_api::{
+    SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons, serde_json, widgets,
+};
 
 /// A new stroke point is added once the pointer moved this fraction of the
 /// brush radius: enough to leave no gaps, few enough to keep the falloff
@@ -60,6 +63,80 @@ impl Default for PaintTool {
             finished: None,
             paint_selection: false,
         }
+    }
+}
+
+/// What the tool remembers between sessions: its options, not strokes.
+/// `default` lets settings saved by older versions (with fewer fields) load.
+/// (The serde derives come through the plugin API, so `crate` tells them
+/// where serde is.)
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_api::serde", default)]
+struct Settings {
+    radius: f32,
+    hardness: f32,
+    only_selected: bool,
+    recolor: bool,
+    color: [f32; 3],
+    tint: bool,
+    strength: f32,
+    flatten: f32,
+    set_opacity: bool,
+    opacity: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::from(&PaintTool::default())
+    }
+}
+
+impl From<&PaintTool> for Settings {
+    fn from(tool: &PaintTool) -> Self {
+        let p = &tool.paint;
+        Self {
+            radius: tool.radius,
+            hardness: tool.hardness,
+            only_selected: tool.only_selected,
+            recolor: p.recolor,
+            color: p.color.to_array(),
+            tint: p.mode == PaintMode::Tint,
+            strength: p.strength,
+            flatten: p.flatten,
+            set_opacity: p.set_opacity,
+            opacity: p.opacity,
+        }
+    }
+}
+
+impl Settings {
+    /// Gives the tool these settings, clamped to what its widgets allow.
+    fn apply(&self, tool: &mut PaintTool) {
+        let unit = |v: f32, default: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                default
+            }
+        };
+        let defaults = PaintTool::default();
+        if self.radius.is_finite() && self.radius > 0.0 {
+            tool.radius = self.radius;
+        }
+        tool.hardness = unit(self.hardness, defaults.hardness);
+        tool.only_selected = self.only_selected;
+        let p = &mut tool.paint;
+        p.recolor = self.recolor;
+        p.color = Vec3::from_array(self.color.map(|c| unit(c, 0.5)));
+        p.mode = if self.tint {
+            PaintMode::Tint
+        } else {
+            PaintMode::Paint
+        };
+        p.strength = unit(self.strength, defaults.paint.strength);
+        p.flatten = unit(self.flatten, defaults.paint.flatten);
+        p.set_opacity = self.set_opacity;
+        p.opacity = unit(self.opacity, defaults.paint.opacity);
     }
 }
 
@@ -242,6 +319,16 @@ fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 impl Tool for PaintTool {
     fn name(&self) -> &str {
         "Paint"
+    }
+
+    fn save_settings(&self) -> Option<String> {
+        serde_json::to_string(&Settings::from(self)).ok()
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        if let Ok(settings) = serde_json::from_str::<Settings>(saved) {
+            settings.apply(self);
+        }
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
@@ -522,6 +609,30 @@ impl Tool for PaintTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_survive_a_save_and_bad_values_are_clamped() {
+        let mut tool = PaintTool {
+            radius: 60.0,
+            ..Default::default()
+        };
+        tool.paint.color = Vec3::new(0.1, 0.2, 0.3);
+        tool.paint.mode = PaintMode::Tint;
+        let saved = tool.save_settings().unwrap();
+        let mut back = PaintTool::default();
+        back.load_settings(&saved);
+        assert_eq!(back.radius, 60.0);
+        assert_eq!(back.paint.color, Vec3::new(0.1, 0.2, 0.3));
+        assert_eq!(back.paint.mode, PaintMode::Tint);
+
+        // Missing fields keep their defaults; out-of-range ones are clamped.
+        let mut odd = PaintTool::default();
+        odd.load_settings(r#"{"strength": 7.0}"#);
+        assert_eq!(odd.paint.strength, 1.0);
+        assert_eq!(odd.radius, PaintTool::default().radius);
+        // Garbage is ignored.
+        odd.load_settings("not json");
+    }
 
     #[test]
     fn weight_falls_off_with_distance_from_the_stroke() {

@@ -340,6 +340,48 @@ fn help_menu_lists_plugins() {
     assert!(builtin.panels.contains(&"Layers"), "{:?}", builtin.panels);
 }
 
+/// eframe's storage, in memory.
+#[derive(Default)]
+struct MemoryStorage(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn tools_settings_are_saved_with_the_ui_state() {
+    let Some(mut harness) = harness() else { return };
+    let app = harness.state_mut();
+    // Settings of a plugin this build doesn't have stay for when it's back.
+    app.plugin_settings
+        .insert("panel/Elsewhere".into(), "kept".into());
+    let brush = app
+        .registry
+        .tools_mut()
+        .iter_mut()
+        .find(|t| t.name() == "Brush Select")
+        .expect("brush");
+    brush.load_settings("40");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(app, &mut storage);
+    let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
+    assert_eq!(saved.plugin_settings["tool/Brush Select"], "40");
+    assert_eq!(saved.plugin_settings["panel/Elsewhere"], "kept");
+    assert!(saved.plugin_settings.contains_key("tool/Paint"));
+}
+
 fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
     harness.state().counts.hidden
 }
@@ -417,6 +459,32 @@ fn example_plugin_thins_out_the_selection() {
     assert!((4_500..5_500).contains(&kept), "kept {kept}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
+
+    // Its Notes panel keeps a note on the layer, as one undo step.
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Notes".into()))
+        .expect("Notes tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .click();
+    harness.step();
+    harness.event(Event::Text("the porch".into()));
+    harness.step();
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    let note = |h: &Harness<'_, GausswerkApp>| {
+        let data = &doc(h).layers[0].plugin_data;
+        data.get(gw_plugin_example::NOTE_KEY).cloned()
+    };
+    assert_eq!(note(&harness).as_deref(), Some("the porch"));
+    assert_eq!(harness.state().history.undo_name(), Some("Edit Note"));
+    assert!(harness.state().has_unsaved_changes());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(note(&harness), None);
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
 
     // Its menu item, by shortcut.
     key(&mut harness, Key::T, Modifiers::ALT);

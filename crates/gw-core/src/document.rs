@@ -2,6 +2,7 @@ use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 
 use crate::faces::FaceStates;
 use crate::mesh::Id;
+use crate::plugin_data::PluginData;
 use crate::{Dirty, Layer, SplatCloud, SplatState};
 
 /// The shape of the selection: see [`Document::selection_stats`].
@@ -116,6 +117,9 @@ pub struct Document {
     /// World units in one meter, once the user has said (measuring a known
     /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
     pub units_per_meter: Option<f32>,
+    /// Plugins' own data about the scene, saved in projects: see
+    /// [`crate::plugin_data`].
+    pub plugin_data: PluginData,
     /// Set by commands; cleared by whoever mirrors the document (the renderer).
     pub dirty: Dirty,
     /// Incremented by [`crate::History`] on every change, so derived data (like
@@ -139,6 +143,7 @@ impl Document {
             faces: FaceStates::default(),
             active_layer: 0,
             units_per_meter: None,
+            plugin_data: PluginData::new(),
             dirty: Dirty::all(),
             revision: 0,
             id: Id::new(),

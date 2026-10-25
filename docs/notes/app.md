@@ -29,6 +29,17 @@
   lists the items' shortcuts. `EditorContext` carries `can_edit`, `counts` and `face_counts`;
   the app builds it with the `editor_context!` macro (field-by-field borrows, so a tool, panel
   or item can be borrowed from the registry meanwhile).
+- Plugin state. Settings between sessions: `Tool` / `Panel` / `MenuItem::save_settings` →
+  `Option<String>` (the API re-exports `serde` and `serde_json`; derive with
+  `#[serde(crate = "gw_plugin_api::serde")]`) and `load_settings(&str)`;
+  `Registry::save_settings` / `load_settings` key them `tool/<name>`, `panel/<title>`,
+  `menu/<name>`, kept in `Persisted::plugin_settings`; settings of plugins missing from the
+  build are carried over (`GausswerkApp::plugin_settings`). Brush Select keeps its radius, Paint
+  its options (`paint_tool::Settings`). Document data: `gw_core::plugin_data` — strings by key
+  (`"<plugin>/<field>"`) in `Layer::plugin_data` and `Document::plugin_data`, changed by the
+  undoable `SetPluginData` (`DataOwner::Document` / `Layer(i)`), saved in projects. The
+  example's Notes panel keeps a note per layer (`example/note`), committing the text on leaving
+  the field so typing is one undo step.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:

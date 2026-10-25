@@ -26,6 +26,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use gw_core::crop::{Crop, CropShape};
 use gw_core::environment::HdrImage;
+use gw_core::plugin_data::PluginData;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, Layer, LayerContent, SplatCloud, SplatState, Trs,
     sh_bands,
@@ -145,6 +146,7 @@ impl ProjectSave {
                 name: env.name.clone(),
             }),
             settings: self.settings.clone(),
+            plugin_data: doc.plugin_data.clone(),
         };
         zip.start_file(MANIFEST, stored).map_err(zip_error)?;
         let json = serde_json::to_vec_pretty(&manifest)
@@ -228,6 +230,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.contact_shadows = saved.contact_shadows.to_settings();
         layer.relit = saved.relit;
         layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
+        layer.plugin_data = saved.plugin_data.clone();
         if let Some(root) = &saved.capture {
             layer.capture = read_capture(root);
         }
@@ -298,6 +301,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         .units_per_meter
         .filter(|u| u.is_finite() && *u > 0.0);
     document.layers = layers;
+    document.plugin_data = manifest.plugin_data.clone();
     // Captures were read before the splats; check them against them now.
     for index in 0..document.layers.len() {
         let Some(capture) = &document.layers[index].capture else {
@@ -385,6 +389,9 @@ struct Manifest {
     environment: Option<EnvironmentEntry>,
     #[serde(default)]
     settings: Value,
+    /// Plugins' data about the scene (`Document::plugin_data`).
+    #[serde(default, skip_serializing_if = "PluginData::is_empty")]
+    plugin_data: PluginData,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -415,6 +422,9 @@ struct LayerEntry {
     capture: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     crop: Option<CropEntry>,
+    /// Plugins' data about the layer (`Layer::plugin_data`).
+    #[serde(default, skip_serializing_if = "PluginData::is_empty")]
+    plugin_data: PluginData,
 }
 
 fn yes() -> bool {
@@ -461,6 +471,7 @@ impl LayerEntry {
             relit: layer.relit,
             capture: layer.capture.as_ref().map(|c| c.root.clone()),
             crop: layer.crop.map(CropEntry::from),
+            plugin_data: layer.plugin_data.clone(),
         }
     }
 }
@@ -694,6 +705,11 @@ mod tests {
         doc.state[2].set(SplatState::HIDDEN | SplatState::SELECTED, true);
         doc.active_layer = 3;
         doc.units_per_meter = Some(0.25);
+        doc.layers[0]
+            .plugin_data
+            .insert("example/note".into(), "the porch".into());
+        doc.plugin_data
+            .insert("example/n".into(), "{\"a\":1}".into());
         doc
     }
 
@@ -763,6 +779,7 @@ mod tests {
         assert_eq!(back.layers[2], doc.layers[3]);
         assert_eq!(back.active_layer, 2);
         assert_eq!(back.units_per_meter, Some(0.25));
+        assert_eq!(back.plugin_data, doc.plugin_data);
         let mesh = &back.layers[1];
         assert_eq!((mesh.name.as_str(), mesh.visible), ("mesh", false));
         assert_eq!(mesh.transform, doc.layers[1].transform);

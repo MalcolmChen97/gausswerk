@@ -1,17 +1,21 @@
 //! An example Gausswerk plugin, written only against `gw-plugin-api`, to
-//! copy when starting a new plugin: a small tool, a panel and a menu item.
+//! copy when starting a new plugin: a small tool, two panels (one keeping
+//! settings between sessions, one keeping data in the document) and a menu
+//! item.
 //! See `docs/plugins.md`.
 //!
 //! The app loads it with its `example-plugin` Cargo feature:
 //! `cargo run --features example-plugin`.
 
 mod halve_menu_item;
+mod notes_panel;
 mod probe_tool;
 mod thin_out_panel;
 
 use gw_plugin_api::{Plugin, Registry};
 
 pub use halve_menu_item::HalveSelection;
+pub use notes_panel::{NOTE_KEY, NotesPanel};
 pub use probe_tool::ProbeTool;
 pub use thin_out_panel::{ThinOutPanel, thin_out};
 
@@ -28,6 +32,7 @@ impl Plugin for Example {
     fn register(&self, registry: &mut Registry) {
         registry.register_tool(ProbeTool::default());
         registry.register_panel(ThinOutPanel::default());
+        registry.register_panel(NotesPanel::default());
         registry.register_menu_item(HalveSelection::default());
     }
 }

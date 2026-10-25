@@ -7,6 +7,7 @@ use glam::{Mat3, Mat4, Vec3};
 use crate::capture::CaptureRef;
 use crate::crop::Crop;
 use crate::mesh::{FlatMesh, MeshNode, MeshScene};
+use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
 use crate::{Command, Document, SplatCloud, SplatState, Trs};
 
@@ -122,6 +123,9 @@ pub struct Layer {
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
+    /// Plugins' own data about the layer, saved in projects: see
+    /// [`crate::plugin_data`].
+    pub plugin_data: PluginData,
 }
 
 impl Layer {
@@ -138,6 +142,7 @@ impl Layer {
             crop: None,
             removed: false,
             content: LayerContent::Splats,
+            plugin_data: PluginData::new(),
         }
     }
 

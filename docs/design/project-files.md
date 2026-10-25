@@ -17,7 +17,7 @@ decompression and no copy:
 
 | Entry | Contents |
 |---|---|
-| `project.json` | Manifest: `format: "gausswerk-project"`, `version`, `generator`, `layers`, `active_layer`, `environment`, `settings` |
+| `project.json` | Manifest: `format: "gausswerk-project"`, `version`, `generator`, `layers`, `active_layer`, `environment`, `settings`, `plugin_data` |
 | `splats/<n>.ply` | Splat layer *n*'s splats as a binary 3DGS PLY, in layer-local space (unbaked), keeping `filter_3D`, with only the SH bands the layer's live splats use. Extra float property: `gw_state` (selected/hidden/locked bits) |
 | `meshes/<n>.glb` | Mesh layer *n*'s scene, written by `gw_io::mesh::write_scene_glb` |
 | `environment.hdr` | The environment map as Radiance HDR, if one is loaded (its original name is in the manifest) |
@@ -25,7 +25,9 @@ decompression and no copy:
 Each layer in the manifest has `name`, `kind` (`"splats"` or `"mesh"`, with `file`; splat layers
 without splats have none), `visible`, `transform` (translation, rotation as `[x, y, z, w]`,
 scale) and `adjust` (hue/saturation/brightness/opacity). `settings` is JSON owned by the app:
-camera, view settings and lighting. `gw-io` doesn't interpret it.
+camera, view settings and lighting. `gw-io` doesn't interpret it. `plugin_data` (per layer, and
+for the whole scene at the top level) holds plugins' strings by key (`Layer::plugin_data`,
+`Document::plugin_data`, see `gw_core::plugin_data`); it's left out when empty.
 
 ### SH bands per layer (version 2)
 
@@ -115,5 +117,4 @@ Opening is bound by filling the padded 6 GB cloud, not by reading the file.
 
 ## Later
 
-- Per-plugin sections in the manifest (a `Plugin` hook to save tool state).
 - Keep the original texture/HDRI bytes, so re-saving doesn't re-encode them.

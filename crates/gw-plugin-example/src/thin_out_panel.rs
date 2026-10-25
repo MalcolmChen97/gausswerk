@@ -9,8 +9,15 @@
 
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Document, SelectionChange};
-use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+use gw_plugin_api::serde::{Deserialize, Serialize};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, serde_json};
 
+/// The panel's settings, remembered between sessions (see
+/// `save_settings`). serde comes through the plugin API, so `crate` tells
+/// its derives where to find it; `default` fills in fields missing from
+/// settings saved by an older version.
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_api::serde", default)]
 pub struct ThinOutPanel {
     /// The share of the selection to keep, 0–1.
     keep: f32,
@@ -33,6 +40,20 @@ impl Panel for ThinOutPanel {
     /// layout and the Window menu.
     fn category(&self) -> PanelCategory {
         PanelCategory::Edit
+    }
+
+    fn save_settings(&self) -> Option<String> {
+        serde_json::to_string(self).ok()
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        if let Ok(saved) = serde_json::from_str::<Self>(saved) {
+            // Settings files can be edited by hand: keep what makes sense.
+            if saved.keep.is_finite() {
+                self.keep = saved.keep.clamp(0.01, 0.99);
+            }
+            self.seed = saved.seed;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

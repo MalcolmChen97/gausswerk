@@ -238,6 +238,19 @@ impl Tool for BrushSelect {
         "Brush Select"
     }
 
+    fn save_settings(&self) -> Option<String> {
+        Some(self.radius.to_string())
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        if let Ok(radius) = saved.parse::<f32>()
+            && radius.is_finite()
+            && radius > 0.0
+        {
+            self.radius = radius;
+        }
+    }
+
     fn icon(&self) -> &str {
         icons::CIRCLE_DASHED
     }

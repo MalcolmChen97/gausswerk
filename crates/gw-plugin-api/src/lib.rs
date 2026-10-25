@@ -8,6 +8,7 @@
 //! [`Plugin::register`]. `crates/gw-plugin-example` is a small one to start
 //! from; see `docs/plugins.md`.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +37,8 @@ pub use picker::SurfacePicker;
 pub use egui;
 pub use glam;
 pub use gw_core;
+pub use serde;
+pub use serde_json;
 pub use transform_gizmo_egui;
 
 /// The Phosphor icon font's glyphs (<https://phosphoricons.com>), for tool
@@ -134,6 +137,18 @@ pub trait Tool {
     /// keep them compact (toggles, short sliders, drag values) and put rarely
     /// changed options in [`widgets::more_options`].
     fn options_ui(&mut self, _ui: &mut egui::Ui) {}
+
+    /// Settings to keep between sessions, if any, encoded as the plugin
+    /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
+    /// saves them when it quits and hands them back to
+    /// [`Self::load_settings`] on the next start.
+    fn save_settings(&self) -> Option<String> {
+        None
+    }
+
+    /// Settings saved by [`Self::save_settings`] in an earlier session.
+    /// They may be from an older version: ignore what doesn't parse.
+    fn load_settings(&mut self, _saved: &str) {}
 
     /// Called every frame while the tool is active and a document is loaded.
     fn update(&mut self, ctx: &mut ToolContext<'_>);
@@ -272,6 +287,18 @@ pub trait MenuItem {
 
     /// Runs it: clicked, or its shortcut pressed.
     fn run(&mut self, ctx: &mut EditorContext<'_>);
+
+    /// Settings to keep between sessions, if any, encoded as the plugin
+    /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
+    /// saves them when it quits and hands them back to
+    /// [`Self::load_settings`] on the next start.
+    fn save_settings(&self) -> Option<String> {
+        None
+    }
+
+    /// Settings saved by [`Self::save_settings`] in an earlier session.
+    /// They may be from an older version: ignore what doesn't parse.
+    fn load_settings(&mut self, _saved: &str) {}
 }
 
 /// A dockable panel, such as numeric transform input.
@@ -285,6 +312,18 @@ pub trait Panel {
 
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
+
+    /// Settings to keep between sessions, if any, encoded as the plugin
+    /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
+    /// saves them when it quits and hands them back to
+    /// [`Self::load_settings`] on the next start.
+    fn save_settings(&self) -> Option<String> {
+        None
+    }
+
+    /// Settings saved by [`Self::save_settings`] in an earlier session.
+    /// They may be from an older version: ignore what doesn't parse.
+    fn load_settings(&mut self, _saved: &str) {}
 }
 
 /// Options shared by all selection tools.
@@ -883,4 +922,49 @@ impl Registry {
     pub fn menu_items_mut(&mut self) -> &mut [Box<dyn MenuItem>] {
         &mut self.menu_items
     }
+
+    /// Every tool's, panel's and menu item's settings to keep between
+    /// sessions ([`Tool::save_settings`]), by a key naming its owner.
+    pub fn save_settings(&self) -> BTreeMap<String, String> {
+        let tools = self
+            .tools
+            .iter()
+            .map(|t| (settings_key("tool", t.name()), t.save_settings()));
+        let panels = self
+            .panels
+            .iter()
+            .map(|p| (settings_key("panel", p.title()), p.save_settings()));
+        let items = self
+            .menu_items
+            .iter()
+            .map(|m| (settings_key("menu", m.name()), m.save_settings()));
+        tools
+            .chain(panels)
+            .chain(items)
+            .filter_map(|(key, saved)| Some((key, saved?)))
+            .collect()
+    }
+
+    /// Hands settings saved by [`Self::save_settings`] back to their owners.
+    pub fn load_settings(&mut self, saved: &BTreeMap<String, String>) {
+        for tool in &mut self.tools {
+            if let Some(s) = saved.get(&settings_key("tool", tool.name())) {
+                tool.load_settings(s);
+            }
+        }
+        for panel in &mut self.panels {
+            if let Some(s) = saved.get(&settings_key("panel", panel.title())) {
+                panel.load_settings(s);
+            }
+        }
+        for item in &mut self.menu_items {
+            if let Some(s) = saved.get(&settings_key("menu", item.name())) {
+                item.load_settings(s);
+            }
+        }
+    }
+}
+
+fn settings_key(kind: &str, name: &str) -> String {
+    format!("{kind}/{name}")
 }
