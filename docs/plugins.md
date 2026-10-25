@@ -1,0 +1,315 @@
+# Writing a plugin
+
+Every feature in Gausswerk, built-in or not, is added through the plugin API
+(`crates/gw-plugin-api`). The built-in tools are a plugin too (`gw_tools::BuiltIn`),
+and they use the same API you will. This guide walks through it with
+`crates/gw-plugin-example`, a small plugin that uses every part of the API. Copy it
+to start yours.
+
+## The shape of a plugin
+
+A plugin is a crate that depends on `gw-plugin-api` and nothing else:
+
+```toml
+# crates/gw-my-plugin/Cargo.toml
+[package]
+name = "gw-my-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gw-plugin-api.workspace = true
+```
+
+The API re-exports what a plugin needs at the versions the app uses: `gw_core` (the
+document, commands, undo), `glam`, `egui`, `serde`, `serde_json` and
+`transform_gizmo_egui`. Import them through it (`use gw_plugin_api::glam::Vec3;`)
+rather than adding your own dependencies on them. If you need another crate, it must
+have a permissive license (see "Rules" below).
+
+The crate has one `Plugin`, which registers everything else:
+
+```rust
+use gw_plugin_api::{Plugin, Registry};
+
+pub struct MyPlugin;
+
+impl Plugin for MyPlugin {
+    fn name(&self) -> &str {
+        "My plugin"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        registry.register_tool(MyTool::default());
+        registry.register_panel(MyPanel::default());
+        registry.register_menu_item(MyCommand);
+        registry.register_format(MyFormat);
+    }
+}
+```
+
+To load it, add three lines to the app:
+
+1. `Cargo.toml` (root), under `[workspace.dependencies]`:
+   `gw-my-plugin = { path = "crates/gw-my-plugin" }`. Every crate in `crates/` is
+   already a workspace member.
+2. `crates/gausswerk/Cargo.toml`: an optional dependency and a feature:
+   ```toml
+   [features]
+   my-plugin = ["dep:gw-my-plugin"]
+
+   [dependencies]
+   gw-my-plugin = { workspace = true, optional = true }
+   ```
+3. `crates/gausswerk/src/app/plugins.rs`, in `registry()`:
+   ```rust
+   #[cfg(feature = "my-plugin")]
+   registry.register(gw_my_plugin::MyPlugin);
+   ```
+
+Then `cargo run --features my-plugin`. Help → Plugins lists what each loaded plugin
+added.
+
+## What you can register
+
+| Trait | What it is | Example |
+|---|---|---|
+| `Tool` | An interactive viewport tool in the tool strip: it owns the left mouse button while active | `probe_tool.rs` |
+| `Panel` | A dockable tab, listed in the Window menu | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
+| `MenuItem` | A one-shot command in the File, Edit, View or Splats menu, with an optional shortcut | `halve_menu_item.rs` |
+| `SplatFormat` | A splat file format to open, import and save | `xyz_format.rs` |
+
+Every trait method that has a default is optional. The doc comments in
+`gw-plugin-api/src/lib.rs` describe each one.
+
+### Tools
+
+A tool is called once a frame while active (`Tool::update`). It gets a `ToolContext`:
+the egui `ui`, the viewport's `response` (hover, clicks, drags), a `painter` clipped to
+the viewport, the camera matrices (`view`), and the `EditorContext` (below), which
+`ToolContext` dereferences to. The tool strip shows its `icon` (one of
+`gw_plugin_api::icons`, Phosphor glyphs) in its `group`. The status bar shows its
+`hint`, and its `options_ui` goes in the bar above the viewport. Esc calls `cancel`
+(return `true` if you dropped something, or the app leaves the tool). Switching tools
+calls `take_pending`, then `deactivate`.
+
+Plain-letter `shortcut`s are shared by every tool and menu item, so check the Controls
+window (F1) for free ones. Many plugins are better off without one.
+
+### Panels
+
+A panel draws itself in `Panel::ui(ui, ctx)` while its tab is shown. Its `category`
+groups it in the Window menu and places it in the default layout: `Scene` (layers,
+nodes), `Edit` (exact edits), `Setup` (lighting, captures), `Generate`, `Process` or
+`Other`. Generate and Process panels are also listed in the Splats menu.
+
+`viewport_overlay` lets a panel draw over the viewport every frame, whether its tab
+is open or not. The Capture panel uses it to draw a capture's cameras.
+
+### Menu items
+
+A `MenuItem` has a `name`, a `menu` and a `group` (items of a group are listed
+together, groups apart), plus an optional `shortcut` and hints. `enabled(ctx)` decides
+when it's greyed out; the default is "while the document can be edited". `run(ctx)`
+runs it when clicked or when its shortcut is pressed. Shortcuts need their modifiers
+exactly, so H doesn't fire on Shift+H. Letter shortcuts don't fire while the user flies
+with the right mouse button, where letters move the camera. The built-in Edit commands
+are menu items too (`gw_tools::edit_menu`).
+
+### File formats
+
+A `SplatFormat` has a `name`, `extensions` (it saves with the first) and `read` and/or
+`write` (say which with `can_read` / `can_write`). If the format has a header,
+implement `sniff(data)` so files with the wrong extension still open. Formats are
+tried in registration order. Files are read and written on worker threads, so a
+format must be `Send + Sync` (a plain struct is). Projects, meshes and environment
+maps aren't splat formats; the app reads those itself.
+
+## Editing the document
+
+Tools and panels never change the document directly. They read `ctx.document` (a
+`gw_core::Document`: splats as a structure of arrays, per-splat state flags, layers,
+mesh faces) and ask the app for changes through the context. Every change is a
+`gw_core::Command` run with `ctx.execute(command)`, so it goes in the undo history with
+everyone else's.
+
+Look for a command in `gw_core` before writing your own:
+
+- selection: `SelectionChange::from_fn(name, doc, |i, selected| ...)`, `from_hits`,
+  `select_all`, `invert`;
+- hide, lock, delete: `FlagSelected::hide(doc)`, `ClearFlag::unhide_all(doc)`;
+- layers: `SetLayer { old, new, .. }`, `AddLayer`, `RemoveLayer`;
+- splat positions: `gw_core::transform_command`, or `ctx.commit_transform`;
+- your plugin's own data: `plugin_data::SetPluginData` (below);
+- several at once, as one undo step: `Batch::of(name, [boxed(a), boxed(b)])`.
+
+A command of your own implements `name`, `apply` and `revert`. If it changes splats'
+data or state flags, it must also mark them in `doc.dirty` (`splats` or `state`), which
+tells the renderer what to upload again; layer settings and plugin data need nothing.
+Copy one from `gw-core/src/selection.rs`. Deleting never removes splats: it sets their `DELETED` flag,
+and the splats are dropped only when the file is saved, which keeps undo cheap.
+
+Edits only run while `ctx.can_edit` is true. They're dropped while a selection is
+being read back from the GPU, a background job runs, or a project is being saved.
+Grey out your buttons with it.
+
+### What else the context offers
+
+| Call | What it does |
+|---|---|
+| `ctx.select(step)` | A selection step (screen shapes, attribute filters, clicks); tools send one per frame while dragging |
+| `ctx.select_by_filter(filter, mode, label)` | Selects what a GPU filter keeps (below) |
+| `ctx.run_filter(filter)` | Runs a GPU filter and hands back the hits (`HitsHandle`) without selecting |
+| `ctx.pick(px)` | The surface point at a viewport pixel, a few frames later (`PickHandle`); `SurfacePicker` wraps it for click-to-pick tools |
+| `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run |
+| `ctx.run_view_job(name, request, work)` | The same, after the app renders a capture's views' depth |
+| `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
+| `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
+| `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer if nothing is selected |
+| `ctx.request_histograms(request)` | Counts attribute histograms on the GPU (`ctx.histograms`) |
+| `ctx.open_dialog(mode)` | The file dialog: open, import or environment map |
+| `ctx.set_environment(image)` / `capture_environment()` | Changes the environment map |
+| `ctx.show_panel(title)` | Opens a panel (anyone's) |
+| `ctx.set_status(text)` | A message in the status bar |
+
+The context also carries the editor's state: `selection` and `transform` (shared tool
+options), `lighting`, `environment`, `target` (what transforms act on), `camera`,
+`counts` and `face_counts`, `running_job` and `selection_busy`.
+
+Results that come back later (picks, hits, jobs) arrive as handles you keep in your
+struct and check each frame. `widgets::PanelJob` shows a job's progress, a Cancel
+button and its outcome message.
+
+## Running a rule on the GPU
+
+Work over millions of splats belongs on the GPU. A plugin can't add its own render
+passes, but it can run a per-splat rule written in WGSL:
+
+```rust
+const ABOVE: &str = "
+fn keep(i: u32) -> bool {
+    let up = param(0u);
+    return dot(splat_position(i), up.xyz) > up.w;
+}
+";
+
+let filter = ShaderFilter {
+    source: Arc::clone(&self.source), // ABOVE, kept in an Arc
+    params: vec![up.extend(height).to_array()],
+};
+ctx.select_by_filter(filter, SelectionMode::Set, "Select Above Height");
+```
+
+The source defines `fn keep(i: u32) -> bool` and may use these helpers, for splat `i`:
+
+| Helper | Gives |
+|---|---|
+| `splat_count()` | the number of splats |
+| `param(k)` | parameter `k` (`ShaderFilter::params`, up to 16 `vec4<f32>`) |
+| `splat_position(i)` / `splat_local_position(i)` | the center, in the world / in its layer |
+| `splat_color(i)` | the base color, 0–1, with the layer's color adjustment |
+| `splat_opacity(i)` | the opacity as seen (after the sigmoid and the layer's opacity) |
+| `splat_covariance(i)` | the shape in the world, a `mat3x3<f32>` |
+| `splat_selected(i)` | whether it's selected |
+| `splat_layer_index(i)` / `splat_layer(i)` | its layer: the index, or its GPU record (`model`, `color`, `params`) |
+
+Only selectable splats are asked: not ones that are hidden, locked, deleted, cropped
+away or in a hidden layer. Each distinct source is compiled once, so put values that
+change in `params`, not in the source. Share one `Arc<str>` source so it isn't copied
+each time.
+
+A filter is checked before the GPU sees it. If it doesn't compile, it selects nothing
+and the status bar shows the first line of the error, with the line number in your
+source (the whole message goes to the log). The helpers are in
+`crates/gw-render/src/filter.wgsl`, and `height_panel.rs` uses both `select_by_filter`
+and `run_filter`.
+
+## Keeping state
+
+**Settings between sessions.** Tools, panels and menu items can implement
+`save_settings() -> Option<String>` and `load_settings(&str)`. The app saves them when
+it quits and hands them back on the next start. JSON through the re-exported serde is
+easiest:
+
+```rust
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_api::serde", default)] // serde comes through the API
+pub struct ThinOutPanel { keep: f32, seed: u32 }
+
+fn save_settings(&self) -> Option<String> {
+    serde_json::to_string(self).ok()
+}
+
+fn load_settings(&mut self, saved: &str) {
+    if let Ok(saved) = serde_json::from_str::<Self>(saved) { /* check, then take it */ }
+}
+```
+
+Saved settings may come from an older version of your plugin, or be edited by hand,
+so `default` fills in missing fields, and values are checked before use.
+
+**Data in the document.** `Layer::plugin_data` and `Document::plugin_data` hold your
+plugin's strings by key. Projects save them, and undo covers them. Start keys with
+your plugin's name (`"example/note"`) and change values with the undoable
+`SetPluginData`:
+
+```rust
+if let Some(edit) = SetPluginData::new("Edit Note", ctx.document, DataOwner::Layer(layer), NOTE_KEY, value) {
+    ctx.execute(edit);
+}
+```
+
+`notes_panel.rs` keeps a note per layer this way. It commits the text when the field
+loses focus, so typing a sentence is one undo step, not one per key.
+
+## Helpers
+
+- `overlay::to_screen`, `overlay::label`: draw world points and labels over the viewport.
+- `SurfacePicker`: hover and click points on the surface (splats or meshes).
+- `gizmo::interact` (plus `row_matrix`, `gizmo_transform`, `matrix`): drive a
+  `transform_gizmo_egui` gizmo. Don't use the gizmo crate's own `interact`: it steals
+  the camera's mouse drags.
+- `widgets`: compact toggles and value fields for the options bar, `more_options`,
+  `selection_mode`, `PanelJob`.
+
+## Testing
+
+- Unit-test your edits on a `Document` built in the test, with `History` for undo
+  (`thin_out_panel.rs`, `xyz_format.rs`). No GPU or UI is needed.
+- End-to-end tests run the real app with `egui_kittest`, in
+  `crates/gausswerk/src/app/tests.rs`. Put yours behind your feature
+  (`#[cfg(feature = "my-plugin")]`), as `the_example_plugins_panels_and_menu_item_work`
+  does, and run them with `cargo test -p gausswerk --features my-plugin`. GPU tests must
+  use the shared device helpers (`harness()`, `harness_with()`), never a device of
+  their own; see `docs/notes/testing.md`.
+- `cargo clippy --workspace --all-targets --features gausswerk/my-plugin` and
+  `cargo fmt --all` before you send it in.
+
+## Rules
+
+- License: MIT. New dependencies must be permissive, which `cargo deny check licenses`
+  enforces. Never copy code from the Inria 3DGS repositories or their forks (their
+  license is non-commercial); code from permissive projects keeps its notice. After
+  adding a dependency, regenerate `THIRD_PARTY_LICENSES.txt` (see the README).
+- egui is 0.36, whose API differs from most examples online; see the notes in
+  `AGENTS.md`.
+- The web build is part of the app: `cargo check --target wasm32-unknown-unknown -p
+  gausswerk --features my-plugin`. There are no threads there (jobs run on the UI
+  thread), no folders, and memory is capped at 4 GB.
+- Edits go through commands. Heavy per-splat work goes on the GPU (a filter) or in a
+  job, never in a panel's `ui`.
+
+## Not a seam yet
+
+Some things still need changes to the app or the renderer:
+
+- render passes of a plugin's own (only per-splat filters run on the GPU), and GPU work
+  that returns more than one bit per splat;
+- mesh and project formats (splat formats only);
+- tools drawing over the viewport while another tool is active (panels can, with
+  `viewport_overlay`);
+- loading plugins at run time: plugins are compiled in, behind Cargo features.
+
+If your plugin needs one of these, open an issue. New seams are added when a feature
+needs them.

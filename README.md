@@ -14,6 +14,7 @@ Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egu
 | `gw-render` | wgpu renderer: splat pipeline, GPU sort, meshes. |
 | `gw-plugin-api` | Plugin traits and registry — the extension surface. |
 | `gw-tools` | Built-in tools, registered through the plugin API. |
+| `gw-plugin-example` | A small plugin to start new ones from (`--features example-plugin`). |
 | `gausswerk` | The app shell (native + web entry points). |
 
 ## Running
@@ -30,6 +31,12 @@ Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown
 cd crates/gausswerk
 trunk serve --open
 ```
+
+## Writing a plugin
+
+Tools, panels, menu commands, file formats and GPU filters are all added through the
+plugin API. [docs/plugins.md](docs/plugins.md) explains how, starting from
+`crates/gw-plugin-example`.
 
 ## License
 

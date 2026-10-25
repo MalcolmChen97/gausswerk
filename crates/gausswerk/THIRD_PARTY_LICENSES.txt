@@ -2,7 +2,7 @@ Third-party licenses
 ====================
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
-  MIT License: 371
+  MIT License: 372
   Unicode License v3: 19
   Apache License 2.0: 14
   BSD 3-Clause "New" or "Revised" License: 4
@@ -4802,6 +4802,7 @@ Used by:
   gw-core 0.1.0
   gw-io 0.1.0
   gw-plugin-api 0.1.0
+  gw-plugin-example 0.1.0
   gw-render 0.1.0
   gw-tools 0.1.0
   accesskit 0.24.1

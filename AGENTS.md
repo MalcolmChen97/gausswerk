@@ -121,7 +121,9 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Feature notes
 
-Detailed notes on how each implemented feature works (types, shaders, design choices,
+How to add a feature through the plugin API (tools, panels, menu items, formats, GPU
+filters, state) is in `docs/plugins.md`; keep it in step when the API changes. Detailed
+notes on how each implemented feature works (types, shaders, design choices,
 measured timings) are in `docs/notes/`. Read the one for the area you're working in, and
 keep it up to date when you change that area. Longer designs are in `docs/design/`.
 
