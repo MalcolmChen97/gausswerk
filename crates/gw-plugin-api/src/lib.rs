@@ -21,7 +21,9 @@ use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
-use gw_core::{Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, StateCounts};
+use gw_core::{
+    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderFilter, StateCounts,
+};
 
 pub mod gizmo;
 mod job;
@@ -437,7 +439,7 @@ impl SelectionKey {
 }
 
 /// What a stroke's hits are for.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum StrokeUse {
     /// Combined with the selection in the step's `mode`.
     #[default]
@@ -450,6 +452,34 @@ pub enum StrokeUse {
         preview: Option<PaintPreview>,
         faces: bool,
     },
+    /// Handed to whoever holds the handle (a panel, a menu item), as a bit
+    /// set like [`Tool::receive_hits`]'s; nothing else happens with them.
+    Handle(HitsHandle),
+}
+
+/// The hits of a stroke made with [`StrokeUse::Handle`]. Clones share them.
+#[derive(Clone, Debug, Default)]
+pub struct HitsHandle(Arc<Mutex<Option<Vec<u32>>>>);
+
+impl HitsHandle {
+    /// The hits once they're back from the GPU (bit `i % 32` of word
+    /// `i / 32` set if splat `i` was hit), taken: `None` until then, and
+    /// after.
+    pub fn take(&self) -> Option<Vec<u32>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// Records the hits. Called by the app.
+    pub fn finish(&self, hits: Vec<u32>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
+    }
+}
+
+/// The same handle (not just the same hits).
+impl PartialEq for HitsHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Options shared by transform tools and panels.
@@ -730,6 +760,32 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::Select(step));
     }
 
+    /// Selects the splats `filter` keeps (combined with the selection as
+    /// `mode` says), as one undoable edit named `label`. See
+    /// [`gw_core::ShaderFilter`] for writing one.
+    pub fn select_by_filter(
+        &mut self,
+        filter: ShaderFilter,
+        mode: SelectionMode,
+        label: impl Into<String>,
+    ) {
+        self.select(filter_step(
+            filter,
+            mode,
+            StrokeUse::Select,
+            Some(label.into()),
+        ));
+    }
+
+    /// Runs `filter` over the splats on the GPU and hands back which ones
+    /// it keeps, a few frames later, without changing the selection.
+    pub fn run_filter(&mut self, filter: ShaderFilter) -> HitsHandle {
+        let handle = HitsHandle::default();
+        let purpose = StrokeUse::Handle(handle.clone());
+        self.select(filter_step(filter, SelectionMode::Set, purpose, None));
+        handle
+    }
+
     /// Previews a world-space transform of the target for this frame.
     pub fn preview_transform(&mut self, delta: Mat4) {
         self.actions
@@ -887,6 +943,27 @@ impl<'a> EditorContext<'a> {
             work: Box::new(work),
         }));
         handle
+    }
+}
+
+/// A one-step selection by `filter`.
+fn filter_step(
+    filter: ShaderFilter,
+    mode: SelectionMode,
+    purpose: StrokeUse,
+    label: Option<String>,
+) -> SelectionStep {
+    SelectionStep {
+        shape: SelectionShape::Shader(Arc::new(filter)),
+        mode,
+        // Filters pick splats wherever they are: these don't matter.
+        whole_gaussian: false,
+        depth: DepthLimit::Off,
+        begin: true,
+        finish: true,
+        purpose,
+        label,
+        amend: None,
     }
 }
 

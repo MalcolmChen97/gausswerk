@@ -314,6 +314,8 @@ const FOCUS_SECONDS: f64 = 0.25;
 struct PendingSelection {
     mode: SelectionMode,
     label: String,
+    /// Who gets the hits instead of the selection ([`StrokeUse::Handle`]).
+    handle: Option<gw_plugin_api::HitsHandle>,
     /// The tool to hand the hits to ([`StrokeUse::Tool`]), by index; `None`
     /// changes the selection.
     tool: Option<usize>,
@@ -971,6 +973,10 @@ impl GausswerkApp {
         let Some(pending) = self.pending_selection.take() else {
             return;
         };
+        if let Some(handle) = &pending.handle {
+            handle.finish(hits);
+            return;
+        }
         let Some(doc) = &self.document else {
             return;
         };
@@ -998,6 +1004,25 @@ impl GausswerkApp {
         }
         // The next stroke may take its geometry (see `FaceStroke::reusable`).
         self.last_face_stroke = pending.faces;
+    }
+
+    /// Shows why a plugin's shader filter didn't compile, if one didn't
+    /// (the whole message goes to the log).
+    fn receive_filter_error(&mut self) {
+        let Some(rs) = &self.render_state else {
+            return;
+        };
+        let renderer = rs.renderer.read();
+        let Some(error) = renderer
+            .callback_resources
+            .get::<ViewportResources>()
+            .and_then(|res| res.renderer.take_filter_error())
+        else {
+            return;
+        };
+        log::warn!("shader filter: {error}");
+        let first = error.lines().next().unwrap_or_default();
+        self.status = format!("The filter's shader doesn't compile: {first} (details in the log)");
     }
 
     /// Takes histograms the GPU has read back, for panels to show.
@@ -1117,20 +1142,28 @@ impl GausswerkApp {
                 }
                 ToolAction::Select(step) => {
                     if step.begin && self.pending_selection.is_none() {
-                        let (tool, paint) = match step.purpose {
-                            StrokeUse::Select => (None, None),
-                            StrokeUse::Tool { preview, .. } => (self.active_tool, preview),
+                        let (tool, paint) = match &step.purpose {
+                            StrokeUse::Select | StrokeUse::Handle(_) => (None, None),
+                            StrokeUse::Tool { preview, .. } => (self.active_tool, *preview),
+                        };
+                        let handle = match &step.purpose {
+                            StrokeUse::Handle(handle) => Some(handle.clone()),
+                            _ => None,
                         };
                         if step.amend.is_some() {
                             self.undo_amendable(step.amend);
                         }
-                        // Attribute filters select splats only, and leave
-                        // the faces' selection as it is.
-                        let by_attributes = matches!(step.shape, SelectionShape::Attributes(_));
+                        // Attribute and shader filters select splats only,
+                        // and leave the faces' selection as it is.
+                        let by_attributes = matches!(
+                            step.shape,
+                            SelectionShape::Attributes(_) | SelectionShape::Shader(_)
+                        );
                         // Tools that take faces get every face touched.
-                        let whole = match step.purpose {
+                        let whole = match &step.purpose {
                             StrokeUse::Select => Some(step.whole_gaussian),
                             StrokeUse::Tool { faces, .. } => faces.then_some(true),
+                            StrokeUse::Handle(_) => None,
                         };
                         let faces = match (&self.document, whole) {
                             (Some(doc), Some(whole))
@@ -1163,6 +1196,7 @@ impl GausswerkApp {
                                 .or_else(|| tool_name.clone())
                                 .unwrap_or_else(|| "Select".into()),
                             tool,
+                            handle,
                             paint,
                             amend: step.amend,
                             finished: false,
@@ -1429,7 +1463,7 @@ impl GausswerkApp {
             selection_preview: self
                 .pending_selection
                 .as_ref()
-                .filter(|p| p.tool.is_none())
+                .filter(|p| p.tool.is_none() && p.handle.is_none())
                 .map(|p| p.mode),
             paint_preview: self.pending_selection.as_ref().and_then(|p| p.paint),
             hide_selection: !tint_selected,
@@ -1935,6 +1969,7 @@ impl eframe::App for GausswerkApp {
         self.loader.handle_dropped_files(&ctx, drop_mode);
         self.receive_files();
         self.receive_selection();
+        self.receive_filter_error();
         self.receive_histograms(&ctx);
         self.receive_pick(ctx.pixels_per_point());
         self.step_environment_capture(&ctx);

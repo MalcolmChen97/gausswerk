@@ -1,0 +1,118 @@
+// Plugins' splat filters (gw_core::ShaderFilter): the helpers a filter's
+// `fn keep(i: u32) -> bool` is written with, and the entry point that runs
+// it over the splats. `filter.rs` assembles a filter as its own source, then
+// `project.wgsl`, then this file (WGSL lets module-scope declarations come in
+// any order, and with the filter's source first its error messages point at
+// its own lines). Names starting with `gw_` are internal.
+//
+// The helpers, for splat `i`:
+//   splat_count() -> u32              how many splats there are
+//   param(k: u32) -> vec4<f32>        the filter's parameter k (ShaderFilter::params)
+//   splat_layer_index(i) -> u32       its layer's index in the document
+//   splat_layer(i) -> LayerGpu        its layer: `model` (local to world), ...
+//   splat_selected(i) -> bool
+//   splat_local_position(i) -> vec3<f32>   its center in its layer's space
+//   splat_position(i) -> vec3<f32>    its center in the world
+//   splat_opacity(i) -> f32           as seen: after the sigmoid and the layer's opacity
+//   splat_color(i) -> vec3<f32>       its base color (0–1), with the layer's color adjustment
+//   splat_covariance(i) -> mat3x3<f32>  its shape in the world (the 3D covariance)
+// Only selectable splats (not hidden, locked, deleted or cropped away, in a
+// shown layer) are asked.
+
+struct GwFilterParams {
+    // x: splat count, y: workgroups per row of the 2D dispatch, z: u32 words
+    // per splat in `gw_sh`.
+    counts: vec4<u32>,
+    values: array<vec4<f32>, 16>,
+};
+
+@group(0) @binding(0) var<uniform> gw_params: GwFilterParams;
+// xyz: position (layer space), w: opacity after the sigmoid (and the 3D filter).
+@group(0) @binding(1) var<storage, read> gw_centers: array<vec4<f32>>;
+// Upper triangle of the local 3D covariance per splat.
+@group(0) @binding(2) var<storage, read> gw_covs: array<f32>;
+// f16 SH coefficients, as in `splat.wgsl`; coefficient 0 is 0.5 + C0 * dc.
+@group(0) @binding(3) var<storage, read> gw_sh: array<u32>;
+@group(0) @binding(4) var<storage, read> gw_state: array<u32>;
+@group(0) @binding(5) var<storage, read> gw_layers: array<LayerGpu>;
+// The selection's hit bitset.
+@group(0) @binding(6) var<storage, read_write> gw_hits: array<atomic<u32>>;
+
+// `project.wgsl`'s lattice code calls this; filters ignore previews.
+fn lattice_point(i: u32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn splat_count() -> u32 {
+    return gw_params.counts.x;
+}
+
+fn param(k: u32) -> vec4<f32> {
+    return gw_params.values[min(k, 15u)];
+}
+
+fn splat_layer_index(i: u32) -> u32 {
+    return state_layer(gw_state[i]);
+}
+
+fn splat_layer(i: u32) -> LayerGpu {
+    return gw_layers[min(splat_layer_index(i), arrayLength(&gw_layers) - 1u)];
+}
+
+fn splat_selected(i: u32) -> bool {
+    return (state_flags(gw_state[i]) & 1u) != 0u;
+}
+
+fn splat_local_position(i: u32) -> vec3<f32> {
+    return gw_centers[i].xyz;
+}
+
+fn splat_position(i: u32) -> vec3<f32> {
+    return (splat_layer(i).model * vec4<f32>(gw_centers[i].xyz, 1.0)).xyz;
+}
+
+fn splat_opacity(i: u32) -> f32 {
+    return gw_centers[i].w * splat_layer(i).params.x;
+}
+
+fn gw_sh_half(base: u32, h: u32) -> f32 {
+    let pair = unpack2x16float(gw_sh[base + h / 2u]);
+    return select(pair.x, pair.y, (h & 1u) == 1u);
+}
+
+fn splat_color(i: u32) -> vec3<f32> {
+    let base = i * gw_params.counts.z;
+    let dc = vec3<f32>(gw_sh_half(base, 0u), gw_sh_half(base, 1u), gw_sh_half(base, 2u));
+    return clamp(splat_layer(i).color * dc, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn splat_covariance(i: u32) -> mat3x3<f32> {
+    let k = i * 6u;
+    let local = mat3x3<f32>(
+        gw_covs[k + 0u], gw_covs[k + 1u], gw_covs[k + 2u],
+        gw_covs[k + 1u], gw_covs[k + 3u], gw_covs[k + 4u],
+        gw_covs[k + 2u], gw_covs[k + 4u], gw_covs[k + 5u],
+    );
+    let a = upper3(splat_layer(i).model);
+    return a * local * transpose(a);
+}
+
+// Hidden, locked and deleted splats can't be selected.
+const GW_UNSELECTABLE: u32 = 14u;
+
+@compute @workgroup_size(256)
+fn gw_cs_keep(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
+    let i = (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
+    if i >= gw_params.counts.x {
+        return;
+    }
+    if (state_flags(gw_state[i]) & GW_UNSELECTABLE) != 0u {
+        return;
+    }
+    if !layer_shows(splat_layer(i), gw_centers[i].xyz) {
+        return;
+    }
+    if keep(i) {
+        atomicOr(&gw_hits[i / 32u], 1u << (i % 32u));
+    }
+}

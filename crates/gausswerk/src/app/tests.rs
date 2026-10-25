@@ -382,6 +382,42 @@ fn tools_settings_are_saved_with_the_ui_state() {
     assert!(saved.plugin_settings.contains_key("tool/Paint"));
 }
 
+/// A plugin's WGSL that doesn't compile selects nothing, and the status bar
+/// says why (rather than wgpu taking the app down).
+#[test]
+fn a_shader_filter_that_does_not_compile_selects_nothing() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let filter = gw_core::ShaderFilter {
+        source: "fn keep(i: u32) -> bool { return nope; }".into(),
+        params: Vec::new(),
+    };
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::Select(gw_plugin_api::SelectionStep {
+            shape: SelectionShape::Shader(Arc::new(filter)),
+            mode: SelectionMode::Set,
+            whole_gaussian: false,
+            depth: DepthLimit::Off,
+            begin: true,
+            finish: true,
+            purpose: StrokeUse::Select,
+            label: Some("Broken".into()),
+            amend: None,
+        }));
+    settle(&mut harness);
+    harness.step();
+    assert_eq!(selected(&harness), 0);
+    let status = &harness.state().status;
+    assert!(
+        status.contains("doesn't compile") && status.contains("nope"),
+        "{status}"
+    );
+}
+
 fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
     harness.state().counts.hidden
 }
@@ -436,11 +472,12 @@ fn edit_menu_items_and_their_shortcuts() {
     );
 }
 
-/// The example plugin's panel, end to end: it is docked like a built-in
-/// one, and its edit is undoable. (`cargo test --features example-plugin`.)
+/// The example plugin's panels and menu item, end to end: docked like
+/// built-in ones, their edits undoable. (`cargo test --features
+/// example-plugin`.)
 #[cfg(feature = "example-plugin")]
 #[test]
-fn example_plugin_thins_out_the_selection() {
+fn the_example_plugins_panels_and_menu_item_work() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -486,11 +523,39 @@ fn example_plugin_thins_out_the_selection() {
     assert_eq!(note(&harness), None);
     key(&mut harness, Key::Y, Modifiers::COMMAND);
 
-    // Its menu item, by shortcut.
+    // Its Height Filter panel: a WGSL rule run on the GPU, counting
+    // without selecting, then selecting. The grid is the plane z = 0,
+    // y from -1 to 1; the default up axis is -Y.
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Height Filter".into()))
+        .expect("Height Filter tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Count above").click();
+    settle(&mut harness);
+    harness.step();
+    // Height 0 along -Y: the half with y < 0.
+    harness.get_by_label("5000 splats above");
+    assert_eq!(selected(&harness), 0);
+    harness.get_by_label("Select above").click();
+    settle(&mut harness);
+    assert_eq!(selected(&harness), 5000);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select Above Height")
+    );
+    for i in 0..10_000 {
+        let y = doc(&harness).splats.positions[i][1];
+        assert_eq!(doc(&harness).state[i].is_selected(), y < 0.0, "{i}: {y}");
+    }
+
+    // Its menu item, by shortcut: half of those 5000.
     key(&mut harness, Key::T, Modifiers::ALT);
     harness.step();
     let kept = selected(&harness);
-    assert!((4_500..5_500).contains(&kept), "kept {kept}");
+    assert!((2_200..2_800).contains(&kept), "kept {kept}");
     assert_eq!(
         harness.state().history.undo_name(),
         Some("Thin Out Selection")

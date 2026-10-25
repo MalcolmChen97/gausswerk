@@ -11,6 +11,9 @@ bytemuck.workspace = true
 glam.workspace = true
 half.workspace = true
 log = "0.4.34"
+# Checks plugins' WGSL before wgpu sees it (wgpu panics on errors nobody
+# catches). The version wgpu uses, so nothing more is built.
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 wgpu.workspace = true
 
 [dev-dependencies]

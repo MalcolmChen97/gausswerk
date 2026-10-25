@@ -318,7 +318,7 @@ fn decode(words: &[u32], request: &HistogramRequest) -> Histograms {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use glam::{Mat4, Quat, Vec3};
     use gw_core::attributes::{self, OPEN, Rule};
     use gw_core::{ColorAdjust, Document, SelectionShape, SplatCloud, SplatState, Trs};
@@ -345,7 +345,7 @@ mod tests {
 
     /// Random splats with SH degree 1 in two layers (the second moved,
     /// scaled and recolored), some hidden, locked or selected.
-    fn random_doc(n: usize) -> Document {
+    pub(crate) fn random_doc(n: usize) -> Document {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
         let mut cloud = SplatCloud::with_capacity(n, 9);
         for _ in 0..n {
@@ -433,10 +433,27 @@ mod tests {
         doc: &Document,
         filter: AttributeFilter,
     ) -> Vec<u32> {
+        hits_of(
+            device,
+            queue,
+            doc,
+            SelectionShape::Attributes(filter.into()),
+        )
+        .0
+    }
+
+    /// The hits of a selection of `shape` over all of `doc`, and the
+    /// renderer that made them.
+    pub(crate) fn hits_of(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        shape: SelectionShape,
+    ) -> (Vec<u32>, SplatRenderer) {
         let (renderer, mut splats) = upload(device, queue, doc);
         let mut frame = frame(doc);
         frame.selection = Some(SelectionRequest {
-            shape: SelectionShape::Attributes(filter.into()),
+            shape,
             whole_gaussian: false,
             depth: gw_core::DepthLimit::Off,
             begin: true,
@@ -451,12 +468,12 @@ mod tests {
         loop {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             if let Some(hits) = splats.poll_selection(device) {
-                return hits;
+                return (hits, renderer);
             }
         }
     }
 
-    fn differing(a: &[u32], b: &[u32]) -> u32 {
+    pub(crate) fn differing(a: &[u32], b: &[u32]) -> u32 {
         a.iter().zip(b).map(|(x, y)| (x ^ y).count_ones()).sum()
     }
 

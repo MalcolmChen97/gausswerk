@@ -1154,7 +1154,7 @@ impl FaceStroke {
                 }
                 return;
             }
-            SelectionShape::Attributes(_) => Region::Nothing,
+            SelectionShape::Attributes(_) | SelectionShape::Shader(_) => Region::Nothing,
         };
         if matches!(region, Region::Nothing) {
             return;
@@ -1232,7 +1232,7 @@ impl FaceStroke {
         let click = match shape {
             SelectionShape::Rect { min, max } => (max[0] - min[0]) * (max[1] - min[1]) < 1.0,
             SelectionShape::Click { .. } => true,
-            SelectionShape::Attributes(_) => return false,
+            SelectionShape::Attributes(_) | SelectionShape::Shader(_) => return false,
             _ => false,
         };
         self.seen.is_none() && (click || matches!(depth, DepthLimit::Surface { .. }))

@@ -81,7 +81,8 @@ impl SelectionMode {
 }
 
 /// What a selection hits: a shape in viewport pixels (origin at the
-/// top-left, y pointing down), or splats by their attributes.
+/// top-left, y pointing down), or splats by their attributes or a rule of
+/// one's own.
 ///
 /// Cloning is cheap: a lasso's points and a filter are shared (`Arc`), not copied.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +90,9 @@ pub enum SelectionShape {
     /// Every selectable splat that passes the filter, wherever it is: the
     /// view, "whole Gaussian" and the depth limit don't matter.
     Attributes(Arc<AttributeFilter>),
+    /// Every selectable splat a [`ShaderFilter`] keeps, wherever it is,
+    /// like [`SelectionShape::Attributes`]. Splats only: faces aren't hit.
+    Shader(Arc<ShaderFilter>),
     /// The inside of a closed polygon (even-odd rule), e.g. a freehand lasso.
     Lasso(Arc<[[f32; 2]]>),
     Rect {
@@ -112,6 +116,25 @@ pub enum SelectionShape {
         at: [f32; 2],
         behind: u32,
     },
+}
+
+/// A per-splat rule written in WGSL and run on the GPU, for plugins: its
+/// `source` defines `fn keep(i: u32) -> bool`, given the helpers of
+/// `gw-render`'s filter prelude (`splat_position(i)`, `splat_color(i)`,
+/// `splat_opacity(i)`, `param(k)`, ...; see `docs/plugins.md`). Kept splats
+/// are the hits. A source that doesn't compile hits nothing, and the
+/// renderer reports why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderFilter {
+    pub source: Arc<str>,
+    /// Up to [`ShaderFilter::MAX_PARAMS`] values, `param(k)` in the shader:
+    /// changing these doesn't compile the shader again, changing `source`
+    /// does (once per distinct source).
+    pub params: Vec<[f32; 4]>,
+}
+
+impl ShaderFilter {
+    pub const MAX_PARAMS: usize = 16;
 }
 
 /// Which splats a selection command flips, stored as whichever is smaller:

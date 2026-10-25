@@ -169,6 +169,23 @@
   view (the Surface limit only looks at the clicked pixel, often a gap); `Similarity` (color
   tolerance, ignore brightness, optional size factor / opacity ± / radius) builds the filter;
   tweaking the options bar amends the selection. `widgets::selection_mode`, `Tool::uses_whole_gaussian`.
+- Shader filters, plugins' GPU seam (`gw_core::ShaderFilter`: WGSL `source` defining
+  `fn keep(i: u32) -> bool` + ≤ 16 `vec4` `params`; `SelectionShape::Shader`; GPU
+  `gw_render::filter` + `filter.wgsl`): the filter's source, then `project.wgsl`, then the prelude
+  (helpers `splat_position`/`splat_local_position`/`splat_color`/`splat_opacity`/
+  `splat_covariance`/`splat_selected`/`splat_layer(_index)`/`splat_count`/`param`, the bindings
+  as `gw_*`, and `gw_cs_keep`, which asks only selectable splats and sets their hit bits). Source
+  first so naga's line numbers are the plugin's (WGSL allows any declaration order). One explicit
+  bind-group layout for every filter (automatic layouts drop unused bindings). Compiled once per
+  distinct source (≤ 64 cached, failures too); checked with naga before wgpu (`filter::check`:
+  parses, has `keep(u32) -> bool`, validates with `SHADER_FLOAT16_IN_FLOAT32` for
+  `unpack2x16float`), the pipeline made in an error scope polled once with a no-op waker
+  (native: answered at once). A failing filter hits nothing; `SplatRenderer::take_filter_error`
+  → status bar (first line; all of it in the log). Plugins call `ctx.select_by_filter(filter,
+  mode, label)` (a normal one-step selection: undo, modes) or `ctx.run_filter(filter)` →
+  `HitsHandle` (`StrokeUse::Handle`: the hits go to the handle, nothing else changes). Splats
+  only, like attribute filters. Same hits as the attribute filter for the same rule
+  (`filter::tests`). The example's Height Filter panel selects / counts splats above a height.
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of

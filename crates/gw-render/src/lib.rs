@@ -9,6 +9,7 @@
 
 mod attributes;
 pub mod camera;
+mod filter;
 pub mod grid;
 mod pick;
 mod placement;

@@ -7,6 +7,7 @@ use gw_core::paint::PaintPreview;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, SplatCloud, SplatState, apply_filter_3d};
 
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
+use crate::filter::{FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
@@ -161,6 +162,8 @@ pub struct SplatRenderer {
     select: SelectPipeline,
     pick: PickPipeline,
     attributes: AttributePipelines,
+    /// Plugins' WGSL filters.
+    filters: FilterPipelines,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -724,6 +727,7 @@ impl SplatRenderer {
             select: SelectPipeline::new(device),
             pick: PickPipeline::new(device),
             attributes: AttributePipelines::new(device),
+            filters: FilterPipelines::new(device),
         }
     }
 
@@ -1098,6 +1102,23 @@ impl SplatRenderer {
         }
         if let Some(request) = &frame.selection {
             if splats.count > 0
+                && let SelectionShape::Shader(filter) = &request.shape
+            {
+                if splats.selection.begin(encoder, request) {
+                    let layout = splats.layout();
+                    let inputs = FilterInputs {
+                        centers: &splats.centers,
+                        covs: &splats.covs,
+                        sh: &splats.sh,
+                        state: &splats.state,
+                        layers: &splats.layers,
+                        hits: &splats.selection.hits,
+                    };
+                    self.filters
+                        .encode(device, queue, encoder, filter, inputs, layout);
+                    splats.selection.end(encoder, request);
+                }
+            } else if splats.count > 0
                 && let SelectionShape::Attributes(filter) = &request.shape
             {
                 if splats.selection.begin(encoder, request) {
@@ -1350,6 +1371,12 @@ impl SplatRenderer {
     /// The layout of the bind group given to [`SplatRenderer::paint`] as
     /// `occluder`: binding 0 is an `R32Float` texture of view depths at the
     /// viewport's pixels.
+    /// Why the last plugin filter ([`SelectionShape::Shader`]) didn't
+    /// compile, once: it hit nothing.
+    pub fn take_filter_error(&self) -> Option<String> {
+        self.filters.take_error()
+    }
+
     pub fn occluder_layout(&self) -> &wgpu::BindGroupLayout {
         &self.occluder_layout
     }

@@ -336,8 +336,8 @@ impl SelectionBuffers {
                 let (min, max) = fill_lasso(queue, targets, points);
                 (min, max, 0.0, 2)
             }
-            // Filters are evaluated by the attribute shader (see `begin`).
-            SelectionShape::Attributes(_) => return,
+            // Filters are evaluated by their own shaders (see `begin`).
+            SelectionShape::Attributes(_) | SelectionShape::Shader(_) => return,
         };
         if !self.begin(encoder, request) {
             return;
