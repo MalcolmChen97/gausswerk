@@ -1,6 +1,6 @@
 //! Splat file formats: what File → Open, Import and dropped files read
 //! splats with, and what File → "Save visible splat layers as" offers. The
-//! built-in PLY, SPZ and `.splat` are registered this way too. Projects,
+//! built-in PLY, SPZ, `.splat` and SOG are registered this way too. Projects,
 //! meshes and environment maps aren't splat formats; the app reads those
 //! itself.
 

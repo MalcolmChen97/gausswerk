@@ -5,6 +5,7 @@ pub mod colmap;
 pub mod mesh;
 pub mod ply;
 pub mod project;
+pub mod sog;
 pub mod splat;
 pub mod spz;
 
@@ -61,16 +62,19 @@ pub enum Format {
     Spz,
     /// antimatter15's `.splat`: compact, no view-dependent color.
     Splat,
+    /// PlayCanvas SOG: WebP images in a zip, about 15–20× smaller than PLY.
+    Sog,
 }
 
 impl Format {
-    pub const ALL: [Format; 3] = [Self::Ply, Self::Spz, Self::Splat];
+    pub const ALL: [Format; 4] = [Self::Ply, Self::Spz, Self::Splat, Self::Sog];
 
     pub fn extension(self) -> &'static str {
         match self {
             Self::Ply => "ply",
             Self::Spz => "spz",
             Self::Splat => "splat",
+            Self::Sog => "sog",
         }
     }
 
@@ -79,6 +83,7 @@ impl Format {
             Self::Ply => "3DGS PLY",
             Self::Spz => "SPZ (compressed)",
             Self::Splat => ".splat (no view-dependent color)",
+            Self::Sog => "SOG (PlayCanvas, compressed)",
         }
     }
 
@@ -95,6 +100,7 @@ impl Format {
             Self::Ply => data.starts_with(b"ply"),
             Self::Spz => spz::is_spz(data),
             Self::Splat => false,
+            Self::Sog => sog::is_sog(data),
         }
     }
 }
@@ -142,6 +148,10 @@ pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
             cloud: splat::read_splat(data)?,
             antialiased: false,
         },
+        Format::Sog => {
+            let (cloud, antialiased) = sog::read_sog(data)?;
+            Imported { cloud, antialiased }
+        }
     })
 }
 
@@ -161,11 +171,12 @@ pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
 pub const SCENE_EXTENSIONS: [&str; 4] = [project::EXTENSION, "obj", "gltf", "glb"];
 
 /// Every extension [`read_file`] reads.
-pub const ALL_EXTENSIONS: [&str; 7] = [
+pub const ALL_EXTENSIONS: [&str; 8] = [
     project::EXTENSION,
     "ply",
     "spz",
     "splat",
+    "sog",
     "obj",
     "gltf",
     "glb",
@@ -219,7 +230,7 @@ pub fn read_scene_file(
 }
 
 /// Writes `cloud` in `format`. `antialiased` is recorded where the format
-/// can store it (SPZ).
+/// can store it (SPZ, SOG).
 pub fn write(
     format: Format,
     cloud: &SplatCloud,
@@ -230,6 +241,7 @@ pub fn write(
         Format::Ply => write_splat_ply(cloud, out)?,
         Format::Spz => spz::write_spz(cloud, antialiased, out)?,
         Format::Splat => splat::write_splat(cloud, out)?,
+        Format::Sog => sog::write_sog(cloud, antialiased, out)?,
     }
     Ok(())
 }

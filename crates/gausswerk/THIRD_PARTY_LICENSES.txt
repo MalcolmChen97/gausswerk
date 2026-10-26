@@ -2,7 +2,7 @@ Third-party licenses
 ====================
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
-  MIT License: 372
+  MIT License: 373
   Unicode License v3: 19
   Apache License 2.0: 14
   BSD 3-Clause "New" or "Revised" License: 4
@@ -5017,6 +5017,7 @@ MIT License
 
 Used by:
   fdeflate 0.3.7
+  image-webp 0.2.4
   image 0.25.10
 
 MIT License

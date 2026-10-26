@@ -342,7 +342,7 @@ type MovedFaces = ((u64, Mat4), Vec<(usize, MeshScene)>);
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut status = String::from(
-            "Open a splat file (.ply, .spz, .splat) or a mesh (.obj, .ply, .gltf, .glb) \
+            "Open a splat file (.ply, .spz, .splat, .sog) or a mesh (.obj, .ply, .gltf, .glb) \
              with File → Open… or drag and drop.",
         );
 

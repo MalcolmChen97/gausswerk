@@ -1,14 +1,14 @@
 # Files, formats and projects
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
-file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / SOG), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
 `gw_io::read_scene_file` (projects, meshes) or a splat format → `SplatCloud` or `MeshScene` →
 `Document` → `gw_render::SplatRenderer` / `SceneRenderer` → an egui-wgpu paint callback
 (`viewport.rs`: scene passes, then splats).
 
 - Splat formats are plugins' (`gw_plugin_api::SplatFormat`: name, extensions, optional `sniff`
   by content, `read` → `SplatFile` and/or `write`; `Registry::register_format`, kept as
-  `Arc<dyn SplatFormat>` so the loader's threads share them). PLY, SPZ and `.splat` are
+  `Arc<dyn SplatFormat>` so the loader's threads share them). PLY, SPZ, `.splat` and SOG are
   `gw_tools::formats` (adapters over `gw_io::read_format` / `write`); the example plugin adds
   XYZ point clouds (points become round splats half their spacing wide; written as
   `x y z r g b`). The loader (`Loader::new(formats)`) reads projects and meshes itself
@@ -47,6 +47,20 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat), 
 - Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
   (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
   SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).
+  SOG (`gw_io::sog`, PlayCanvas/SuperSplat: a zip of `meta.json` + lossless WebP, one pixel per
+  splat): reads v2 (codebooks, SH palette) and the legacy v1 (min/max ranges), only the zipped
+  `.sog` (not a loose `meta.json` folder: `SplatFormat::read` gets one file); `model:
+  "antialiased"` sets the Mip-Splatting filter. Writes v2 like splat-transform: Morton order,
+  log-transformed 16-bit positions, one 256-entry codebook each for scales and SH DC (1D k-means
+  on a 16k-bin histogram, `sog/cluster.rs`), and an SH palette of up to 64Ki entries from a
+  recursive k-means (√k coarse clusters, then each one's share of k, split again above 256;
+  plain k-means with 64Ki centroids is far too slow on a CPU). Codebook bins weigh √count, so
+  tails get entries (scale p99 error 0.6 → 0.15). WebP via `image-webp`, whose lossless encoder only codes
+  runs of repeated pixels (no general LZ77, no colour cache), so files are bigger than splat-transform's (libwebp); the predictor transform is off (it
+  made every image bigger). On a 20M-splat scene without higher-order SH (`house/splats/
+  house.ply`): 283 MB in 2.7 s vs SuperSplat's 248 MB, with smaller errors than SuperSplat's
+  file at the median and 99th percentile for every attribute; reading takes ~1.1 s. 3M splats
+  with SH degree 1 (`office.spz`): 49 MB (PLY 298 MB) in 2.3 s, SH palette error median 0.028.
   Meshes (`gw_io::mesh`; written as GLB by `write_scene_glb`, PLY flattened): glTF/GLB (`gltf` crate; external/data-URI buffers;
   `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
   *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/

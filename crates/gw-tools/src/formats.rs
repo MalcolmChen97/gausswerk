@@ -1,4 +1,4 @@
-//! The built-in splat formats (3DGS PLY, SPZ, `.splat`), registered like
+//! The built-in splat formats (3DGS PLY, SPZ, `.splat`, SOG), registered like
 //! any plugin's: thin adapters over `gw_io`.
 
 use gw_core::SplatCloud;
