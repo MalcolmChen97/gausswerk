@@ -12,9 +12,6 @@ const BINS: usize = 1 << 14;
 /// Lloyd iterations for the SH palette.
 const ITERATIONS: usize = 10;
 
-/// Lloyd iterations for codebooks: cheap, as they run on histogram bins.
-const ITERATIONS_1D: usize = 100;
-
 /// Splits `values` into chunks for threads to share.
 const CHUNK: usize = 1 << 14;
 
@@ -22,11 +19,14 @@ const CHUNK: usize = 1 << 14;
 /// k-means). Returns the codebook and each value's index in it.
 ///
 /// The values are first binned into a fine histogram, and the clustering runs
-/// on the bins' means: as good for a 256-entry codebook, and fast for tens of
-/// millions of values. Bins weigh √count rather than count, so sparse tails
-/// (big or tiny scales, saturated colors) get more entries than plain k-means
-/// gives them: on a 20M-splat scene, the 99th-percentile scale error fell
-/// from 0.6 to 0.15 (log units) for a slightly worse median.
+/// on the bins' means, exactly ([`optimal_runs`]): as good for a 256-entry
+/// codebook, and fast for tens of millions of values. Bins weigh √count
+/// rather than count, so sparse tails (big or tiny scales, saturated colors)
+/// get more entries than plain k-means gives them: on a 20M-splat scene,
+/// scale errors (log units) are 0.03 at the median and 0.06 / 0.12 at the
+/// 99th / 99.9th percentiles; splat-transform's file has 0.014, 0.21 and
+/// 1.8. (Lloyd iterations instead of the exact solution could leave a value
+/// shared by 1% of the splats far from every entry.)
 pub fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
     let (lo, hi) = values
         .iter()
@@ -50,60 +50,23 @@ pub fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
         sums[b] += if v.is_nan() { lo } else { v.clamp(lo, hi) } as f64;
     }
     // Occupied bins: (mean, weight), in increasing order.
-    let bins: Vec<(f64, f64)> = (0..BINS)
-        .filter(|&b| counts[b] > 0.0)
-        .map(|b| (sums[b] / counts[b], counts[b].sqrt()))
+    let occupied: Vec<usize> = (0..BINS).filter(|&b| counts[b] > 0.0).collect();
+    let bins: Vec<(f64, f64)> = occupied
+        .iter()
+        .map(|&b| (sums[b] / counts[b], counts[b].sqrt()))
         .collect();
 
-    let mut centroids = if bins.len() <= CODEBOOK {
-        bins.iter().map(|&(mean, _)| mean).collect()
+    let (centroids, runs) = if bins.len() <= CODEBOOK {
+        let means = bins.iter().map(|b| b.0).collect();
+        (means, (0..bins.len()).map(|r| r as u8).collect())
     } else {
-        // Start at equal-weight quantiles, then refine.
-        let total: f64 = bins.iter().map(|b| b.1).sum();
-        let mut centroids = Vec::with_capacity(CODEBOOK);
-        let mut seen = 0.0;
-        let mut bins_iter = bins.iter();
-        for j in 0..CODEBOOK {
-            let target = (j as f64 + 0.5) / CODEBOOK as f64 * total;
-            let mut mean = centroids.last().copied().unwrap_or(bins[0].0);
-            while seen < target {
-                let Some(&(m, weight)) = bins_iter.next() else {
-                    break;
-                };
-                seen += weight;
-                mean = m;
-            }
-            centroids.push(mean);
-        }
-        for _ in 0..ITERATIONS_1D {
-            let mut sum = vec![0f64; centroids.len()];
-            let mut weight = vec![0f64; centroids.len()];
-            for_each_nearest(&bins, &centroids, |(mean, w), k| {
-                sum[k] += mean * w;
-                weight[k] += w;
-            });
-            let mut moved = false;
-            for k in 0..centroids.len() {
-                if weight[k] > 0.0 {
-                    let c = sum[k] / weight[k];
-                    moved |= c != centroids[k];
-                    centroids[k] = c;
-                }
-            }
-            if !moved {
-                break;
-            }
-        }
-        centroids
+        optimal_runs(&bins, CODEBOOK)
     };
-    centroids.sort_by(f64::total_cmp);
-
     // Every value in a bin gets the bin's label: off by at most a bin's width.
     let mut bin_labels = vec![0u8; BINS];
-    let mut occupied = (0..BINS).filter(|&b| counts[b] > 0.0);
-    for_each_nearest(&bins, &centroids, |_, k| {
-        bin_labels[occupied.next().unwrap()] = k as u8;
-    });
+    for (&b, &run) in occupied.iter().zip(&runs) {
+        bin_labels[b] = run;
+    }
     let labels = values.iter().map(|&v| bin_labels[bin(v)]).collect();
 
     let mut codebook: Vec<f32> = centroids.iter().map(|&c| c as f32).collect();
@@ -112,17 +75,68 @@ pub fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
     (codebook, labels)
 }
 
-/// Calls `f(bin, k)` for each of `bins` (in increasing order) with the index
-/// of its nearest centroid among `centroids` (sorted, or nearly: the
-/// boundaries between neighbours decide).
-fn for_each_nearest(bins: &[(f64, f64)], centroids: &[f64], mut f: impl FnMut((f64, f64), usize)) {
-    let mut k = 0;
-    for &bin in bins {
-        while k + 1 < centroids.len() && (centroids[k] + centroids[k + 1]) / 2.0 < bin.0 {
-            k += 1;
-        }
-        f(bin, k);
+/// Splits `bins` ((mean, weight), in increasing order of mean) into `k`
+/// runs of neighbouring bins with the least weighted sum of squared
+/// distances to the runs' means: exact 1D k-means, by dynamic programming.
+/// Returns the runs' means and each bin's run.
+///
+/// The best split of bins `0..=j` into `m + 1` runs takes the best over
+/// where the last run starts. That start never moves left as `j` grows, so
+/// each row is filled by divide and conquer (solve the middle `j`, then each
+/// half within the starts left to it): O(n log n) per row instead of O(n²).
+fn optimal_runs(bins: &[(f64, f64)], k: usize) -> (Vec<f64>, Vec<u8>) {
+    let n = bins.len();
+    // Prefix sums of weight, weight · mean and weight · mean².
+    let mut sums = vec![[0f64; 3]; n + 1];
+    for (j, &(x, w)) in bins.iter().enumerate() {
+        let s = sums[j];
+        sums[j + 1] = [s[0] + w, s[1] + w * x, s[2] + w * x * x];
     }
+    let run = |a: usize, b: usize| {
+        let [w, wx, wxx] = [0, 1, 2].map(|c| sums[b + 1][c] - sums[a][c]);
+        (wxx - wx * wx / w).max(0.0)
+    };
+    let mean = |a: usize, b: usize| (sums[b + 1][1] - sums[a][1]) / (sums[b + 1][0] - sums[a][0]);
+
+    // `cost[j]`: the best split of bins `0..=j` into the current number of runs.
+    let mut cost: Vec<f64> = (0..n).map(|j| run(0, j)).collect();
+    // `starts[m][j]`: where the last run starts in the best split of `0..=j`
+    // into `m + 1` runs.
+    let mut starts = vec![vec![0u32; n]; k];
+    for (m, row) in starts.iter_mut().enumerate().skip(1) {
+        let mut next = vec![f64::INFINITY; n];
+        // (j range, start range), as an explicit stack rather than recursion.
+        let mut stack = vec![(m, n - 1, m, n - 1)];
+        while let Some((j_lo, j_hi, s_lo, s_hi)) = stack.pop() {
+            let j = (j_lo + j_hi) / 2;
+            let mut best = (f64::INFINITY, s_lo);
+            for s in s_lo..=s_hi.min(j) {
+                let c = cost[s - 1] + run(s, j);
+                if c < best.0 {
+                    best = (c, s);
+                }
+            }
+            (next[j], row[j]) = (best.0, best.1 as u32);
+            if j > j_lo {
+                stack.push((j_lo, j - 1, s_lo, best.1));
+            }
+            if j < j_hi {
+                stack.push((j + 1, j_hi, best.1, s_hi));
+            }
+        }
+        cost = next;
+    }
+
+    let mut means = vec![0.0; k];
+    let mut runs = vec![0u8; n];
+    let mut end = n - 1;
+    for m in (0..k).rev() {
+        let start = if m > 0 { starts[m][end] as usize } else { 0 };
+        means[m] = mean(start, end);
+        runs[start..=end].fill(m as u8);
+        end = start.wrapping_sub(1);
+    }
+    (means, runs)
 }
 
 fn distance(a: &[f32], b: &[f32]) -> f32 {
@@ -196,15 +210,30 @@ fn update(points: &[f32], dim: usize, labels: &[u32], centroids: &mut [f32]) {
 /// centroid: far too slow for millions of splats on a CPU. This splits
 /// instead: √k coarse clusters, then each coarse cluster's points into its
 /// share of `k` (split again while that's over [`LEAF`]), so each point
-/// meets a few hundred centroids. (3M splats with SH degree 1: 2.3 s; 9 s
-/// with two levels only, one big coarse cluster taking most of it on one
-/// thread.)
+/// meets a few hundred centroids (9 s for 3M splats with SH degree 1 with
+/// two levels only: one big coarse cluster took most of it on one thread).
+/// A point near the border of two coarse clusters could only pick
+/// centroids on its own side, so [`refine`] then lets each point search the
+/// centroids of its [`NEAR`] nearest coarse clusters: SH RMS error 0.0172 →
+/// 0.0165, against 0.0161 for splat-transform's full k-means (35 minutes on
+/// its CPU path; this takes 4 s).
 pub fn cluster(points: &[f32], dim: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
+    // All the same, e.g. scenes whose SH is all zero.
+    let n = points.len() / dim;
+    if n > 0 && points.chunks_exact(dim).all(|p| p == &points[..dim]) {
+        return (points[..dim].to_vec(), vec![0; n]);
+    }
     split(points, dim, k, true)
 }
 
 /// [`cluster`] runs plain k-means for at most this many centroids.
 const LEAF: usize = 256;
+
+/// Coarse clusters whose centroids each point searches in [`refine`].
+const NEAR: usize = 4;
+
+/// Lloyd iterations of [`refine`].
+const REFINE_ITERATIONS: usize = 1;
 
 /// Runs `work` on each item, over threads if `threaded` (the top level of
 /// [`split`]; the levels below already run on those threads).
@@ -257,16 +286,18 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
     for (i, &label) in coarse_labels.iter().enumerate() {
         members[label as usize].push(i as u32);
     }
-    members.retain(|m| !m.is_empty());
-    if members.len() < 2 {
-        // All alike (e.g. many identical SH sets): splitting again would
-        // see the same points and `k`.
-        return kmeans(points, dim, k);
+    let occupied = members.iter().filter(|m| !m.is_empty()).count();
+    if occupied < 2 {
+        // (Nearly) all alike, e.g. scenes whose SH is all zero: splitting
+        // again would see the same points and `k`, and plain k-means with
+        // `k` centroids is what this avoids. A few centroids do.
+        return kmeans(points, dim, LEAF);
     }
     // Each group gets one centroid plus its share of the rest, so the total
     // stays within `k`.
-    let spare = k - members.len();
+    let spare = k - occupied;
     struct Group {
+        coarse: usize,
         members: Vec<u32>,
         k: usize,
         centroids: Vec<f32>,
@@ -274,7 +305,10 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
     }
     let mut groups: Vec<Group> = members
         .into_iter()
-        .map(|members| Group {
+        .enumerate()
+        .filter(|(_, members)| !members.is_empty())
+        .map(|(coarse, members)| Group {
+            coarse,
             k: 1 + spare * members.len() / n,
             members,
             centroids: Vec::new(),
@@ -298,14 +332,69 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
 
     let mut centroids = Vec::with_capacity(k * dim);
     let mut labels = vec![0u32; n];
+    // The centroids each coarse cluster's points were split into.
+    let mut ranges = vec![0..0; coarse_k];
     for g in &groups {
-        let offset = (centroids.len() / dim) as u32;
+        let offset = centroids.len() / dim;
         centroids.extend_from_slice(&g.centroids);
+        ranges[g.coarse] = offset..centroids.len() / dim;
         for (&i, &label) in g.members.iter().zip(&g.labels) {
-            labels[i as usize] = offset + label;
+            labels[i as usize] = (offset + label as usize) as u32;
         }
     }
+    if threaded {
+        refine(points, dim, &coarse, &ranges, &mut centroids, &mut labels);
+    }
     (centroids, labels)
+}
+
+/// Lloyd iterations where each point searches the centroids of its
+/// [`NEAR`] nearest coarse clusters (`ranges[c]`: coarse cluster `c`'s
+/// centroids) rather than only its own.
+fn refine(
+    points: &[f32],
+    dim: usize,
+    coarse: &[f32],
+    ranges: &[std::ops::Range<usize>],
+    centroids: &mut [f32],
+    labels: &mut [u32],
+) {
+    for _ in 0..REFINE_ITERATIONS {
+        let mut chunks: Vec<(usize, &mut [u32])> = labels
+            .chunks_mut(CHUNK)
+            .enumerate()
+            .map(|(c, labels)| (c * CHUNK, labels))
+            .collect();
+        let centroids_now = &*centroids;
+        let _ = parallel(&mut chunks, |(start, labels)| {
+            for (j, label) in labels.iter_mut().enumerate() {
+                let i = *start + j;
+                let p = &points[i * dim..(i + 1) * dim];
+                // The NEAR nearest coarse clusters, nearest first.
+                let mut near = [(f32::INFINITY, usize::MAX); NEAR];
+                for (c, centroid) in coarse.chunks_exact(dim).enumerate() {
+                    let d = distance(p, centroid);
+                    if d < near[NEAR - 1].0 {
+                        let at = near.iter().position(|n| d < n.0).unwrap();
+                        near.copy_within(at..NEAR - 1, at + 1);
+                        near[at] = (d, c);
+                    }
+                }
+                let mut best = (f32::INFINITY, *label as usize);
+                for &(_, c) in near.iter().filter(|n| n.1 != usize::MAX) {
+                    for k in ranges[c].clone() {
+                        let d = distance(p, &centroids_now[k * dim..(k + 1) * dim]);
+                        if d < best.0 {
+                            best = (d, k);
+                        }
+                    }
+                }
+                *label = best.1 as u32;
+            }
+            Ok(())
+        });
+        update(points, dim, labels, centroids);
+    }
 }
 
 #[cfg(test)]
@@ -343,6 +432,18 @@ mod tests {
             .map(|(&v, &l)| (codebook[l as usize] - v).abs())
             .fold(0f32, f32::max);
         assert!(worst < 0.1, "worst error {worst}");
+    }
+
+    #[test]
+    fn cluster_identical_points_quickly() {
+        // E.g. a scene with all-zero SH: must not fall back to plain k-means
+        // with all `k` centroids.
+        let points = vec![0.0; 200_000 * 9];
+        let t = std::time::Instant::now();
+        let (centroids, labels) = cluster(&points, 9, 65536);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        assert!(centroids.len() / 9 <= 65536);
+        assert!(labels.iter().all(|&l| centroids[l as usize * 9] == 0.0));
     }
 
     #[test]

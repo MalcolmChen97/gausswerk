@@ -41,8 +41,8 @@ Try the depth limit on real scenes (is `SURFACE_ALPHA` 0.35 right? translucent
 surfaces have no opaque fragment, so nothing limits there; meshes don't count as surface
 yet). Fill: multithreaded (~1.1 s per 1M selected splats), a coverage preview overlay. glTF `KHR_gaussian_splatting` import/export; PlayCanvas compressed PLY (`chunk` element,
 refused in `ply.rs`); SOG: unbundled `meta.json` folders, smaller files (a better
-lossless WebP encoder; ours is ~15% bigger than splat-transform's), SH palette quality vs
-splat-transform's full k-means (unmeasured). DX12 pipeline creation is slow with FXC (~5 s); switch to DXC.
+lossless WebP encoder: ours are 10–20% bigger than splat-transform's, 2.5× on near-constant
+images). DX12 pipeline creation is slow with FXC (~5 s); switch to DXC.
 Splat frame time (see Rendering): the sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3
 of memory bandwidth): fewer key bits (24-bit log depth = 3 passes), fused count/scatter
 (onesweep), subgroups where available; the draw (~6.5 ms, input-limited) might go to a compute

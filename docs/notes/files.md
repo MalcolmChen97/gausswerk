@@ -51,16 +51,23 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / 
   splat): reads v2 (codebooks, SH palette) and the legacy v1 (min/max ranges), only the zipped
   `.sog` (not a loose `meta.json` folder: `SplatFormat::read` gets one file); `model:
   "antialiased"` sets the Mip-Splatting filter. Writes v2 like splat-transform: Morton order,
-  log-transformed 16-bit positions, one 256-entry codebook each for scales and SH DC (1D k-means
-  on a 16k-bin histogram, `sog/cluster.rs`), and an SH palette of up to 64Ki entries from a
-  recursive k-means (√k coarse clusters, then each one's share of k, split again above 256;
-  plain k-means with 64Ki centroids is far too slow on a CPU). Codebook bins weigh √count, so
-  tails get entries (scale p99 error 0.6 → 0.15). WebP via `image-webp`, whose lossless encoder only codes
-  runs of repeated pixels (no general LZ77, no colour cache), so files are bigger than splat-transform's (libwebp); the predictor transform is off (it
-  made every image bigger). On a 20M-splat scene without higher-order SH (`house/splats/
-  house.ply`): 283 MB in 2.7 s vs SuperSplat's 248 MB, with smaller errors than SuperSplat's
-  file at the median and 99th percentile for every attribute; reading takes ~1.1 s. 3M splats
-  with SH degree 1 (`office.spz`): 49 MB (PLY 298 MB) in 2.3 s, SH palette error median 0.028.
+  log-transformed 16-bit positions, one 256-entry codebook each for scales and SH DC (exact 1D
+  k-means on a 16k-bin histogram: dynamic programming with divide-and-conquer rows,
+  `sog/cluster.rs`; Lloyd iterations got stuck far from a colour 1% of a scene shared), and an
+  SH palette of up to 64Ki entries from a recursive k-means (√k coarse clusters, then each one's
+  share of k, split again above 256; plain k-means with 64Ki centroids is far too slow on a CPU)
+  plus one Lloyd pass where points search their 4 nearest coarse clusters. Codebook bins weigh
+  √count, so tails get entries. WebP via `image-webp`, whose lossless encoder only codes runs of
+  repeated pixels (no general LZ77, no colour cache), so files are bigger than splat-transform's
+  (libwebp); the predictor transform is off (it made every image bigger).
+  Compared with splat-transform 3.10.3 (`-g cpu`) on the same PLYs, errors against the PLY:
+  - `house/splats/house.ply` (20M, no higher-order SH; vs SuperSplat's `house.sog`): 275 MB in
+    2.9 s vs 248 MB. Scale (log) median 0.030 vs 0.014 but p99 0.06 vs 0.21, p99.9 0.12 vs 1.8;
+    colour and opacity lower at every percentile. Reading takes ~1.1 s.
+  - `office.spz` as PLY (3M, SH degree 1): 51 MB in 4.0 s vs 42 MB in 35.6 min (their CPU
+    k-means); SH RMS error 0.0165 vs 0.0161, p99 relative to the splat's SH 0.49 vs 0.48.
+  - `house/splats/DefaultFilename.ply` (1.2M, SH degree 3 but all zero): 9.9 MB in 0.25 s vs
+    3.9 MB; colour p99 0.005 vs 0.010.
   Meshes (`gw_io::mesh`; written as GLB by `write_scene_glb`, PLY flattened): glTF/GLB (`gltf` crate; external/data-URI buffers;
   `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
   *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/
