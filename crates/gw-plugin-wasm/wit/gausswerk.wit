@@ -1,0 +1,101 @@
+// The contract between Gausswerk and a sandboxed plugin: a WebAssembly
+// component that exports the `plugin` world. The host (crate gw-plugin-wasm)
+// and guests (e.g. plugins/wasm-example) generate their bindings from this
+// file, in any language with WIT tooling (Rust: wit-bindgen; JS/TS:
+// ComponentizeJS + jco).
+//
+// A plugin can't touch anything the host doesn't hand it: it reads the
+// document through the `document` resource and asks for edits by returning
+// `action`s, which the host checks and applies through undo.
+//
+// Changes to this file are additive (new functions, new variant cases go at
+// the end); a change that breaks guests bumps the version.
+
+package gausswerk:plugin@0.1.0;
+
+interface types {
+    // The app menu an item goes in.
+    enum menu {
+        file,
+        edit,
+        view,
+        splats,
+    }
+
+    record menu-item {
+        // Passed back to `run-menu-item`; unique within the plugin.
+        id: string,
+        label: string,
+        menu: menu,
+        // Tooltip.
+        hint: option<string>,
+    }
+
+    // How hits combine with the current selection.
+    enum selection-mode {
+        set,
+        add,
+        subtract,
+        intersect,
+    }
+
+    // Per-splat WGSL run on the GPU (see docs/plugins.md, "Running a rule on
+    // the GPU"): `fn keep(i: u32) -> bool` for a filter, `fn color(i: u32) ->
+    // vec4<f32>` for colors.
+    record shader {
+        source: string,
+        // Up to 16 values, `param(k)` in the shader.
+        params: list<tuple<f32, f32, f32, f32>>,
+    }
+
+    // What a plugin asks the app to do. The host applies them in order once
+    // the call returns.
+    variant action {
+        // Selects these splats (indices into the document), combined with the
+        // selection as `mode` says: one undoable edit named `label`. Splats
+        // that can't be selected (hidden, locked, deleted) are skipped.
+        select(tuple<list<u32>, selection-mode, string>),
+        // Selects the splats a GPU filter keeps: one undoable edit.
+        select-by-filter(tuple<shader, selection-mode, string>),
+        // Draws the splats with these colors from now on, or as they are.
+        set-splat-colors(option<shader>),
+        // A message in the status bar.
+        status(string),
+    }
+}
+
+interface host {
+    // The open document, lent to the plugin for one call (`borrow<document>`
+    // in an export's arguments): its handle is only valid until the call
+    // returns. Reads are by range so large clouds needn't be copied at once.
+    resource document {
+        splat-count: func() -> u32;
+        // Centers in their layer's space, x, y, z per splat, for splats
+        // `start..start + count` (clamped to the end).
+        positions: func(start: u32, count: u32) -> list<f32>;
+        // Opacities as stored: before the sigmoid.
+        opacities: func(start: u32, count: u32) -> list<f32>;
+        // Base colors as stored: SH DC coefficients, r, g, b per splat.
+        colors: func(start: u32, count: u32) -> list<f32>;
+        // Whether each splat can be selected now (not hidden, locked or
+        // deleted, and in a shown layer).
+        selectable: func(start: u32, count: u32) -> list<bool>;
+        selected-count: func() -> u32;
+    }
+
+    // A line in the app's log, tagged with the plugin's name.
+    log: func(message: string);
+}
+
+world plugin {
+    use types.{menu-item, action};
+    use host.{document};
+    import host;
+
+    // Shown in Help -> Plugins.
+    export name: func() -> string;
+    // Asked once, when the plugin loads.
+    export menu-items: func() -> list<menu-item>;
+    // A menu item was clicked. An error is shown in the status bar.
+    export run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
+}

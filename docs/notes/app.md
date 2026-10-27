@@ -65,6 +65,20 @@
   made fresh each frame in `viewport_tab` and taken into `FrameExtras::geometry`; `PanelCategory::Setup` (Lighting, Capture) docks with
   the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
   (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
+- Sandboxed plugins (`gw-plugin-wasm`, app feature `wasm-plugins`, not on wasm32; design in
+  `docs/design/sandboxed-plugins.md`): `PluginHost` holds the wasmtime `Engine` (epoch
+  interruption, a "plugin clock" thread ticking every 10 ms while the engine lives) and a
+  `Linker<State>` with the WIT `host` interface and WASI p2 (sync). `load` compiles a component,
+  gives it a `Store<State>` (`WasiCtx` with only stderr, `StoreLimits` memory cap), and asks for
+  its name and menu items; `plugins::load_sandboxed` loads `GAUSSWERK_PLUGIN_DIR` or
+  `<exe dir>/plugins` after the compiled-in plugins. Each `WasmMenuItem` shares an
+  `Rc<Instance>` (`RefCell<Running>` store + bindings, `OnceCell` reason once broken). A call
+  lends the `&Document` through the scoped thread-local `host::DOCUMENT` and passes a
+  `Resource::new_borrow(0)` handle; host functions read the lent document, and trap without
+  one. A trap sets `broken` (items grey out with it as the disabled hint). Returned actions map
+  to `SelectionChange` (`selection_change`, by index), `select_by_filter`, `set_splat_colors`
+  and `set_status`. The guest example (`plugins/wasm-example`, own workspace) is built by the
+  host's tests into `CARGO_TARGET_TMPDIR` with its `misbehave` feature.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

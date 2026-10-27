@@ -9,6 +9,9 @@ license.workspace = true
 # Plugins beyond the built-in tools, each a crate of its own (see
 # docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
 example-plugin = ["dep:gw-plugin-example"]
+# Loads sandboxed plugins (WebAssembly components) from a folder at start-up;
+# desktop only. See "Sandboxed plugins" in docs/plugins.md.
+wasm-plugins = ["dep:gw-plugin-wasm"]
 
 [build-dependencies]
 winresource = "0.1"
@@ -30,6 +33,7 @@ serde_json = "1.0.140"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger = "0.11.11"
+gw-plugin-wasm = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4.79"

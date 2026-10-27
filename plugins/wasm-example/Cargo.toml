@@ -1,0 +1,27 @@
+[package]
+name = "gw-wasm-example"
+description = "A sandboxed Gausswerk plugin: a WebAssembly component"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the app's workspace: it's built for another target
+# (wasm32-wasip2), and depends on nothing of the app but its WIT file.
+[workspace]
+
+[lib]
+# A dynamic library is what becomes a `.wasm` component.
+crate-type = ["cdylib"]
+
+[features]
+# Menu items that loop forever, panic and grab too much memory, for the
+# host's tests of its limits.
+misbehave = []
+
+[dependencies]
+wit-bindgen = "0.63.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

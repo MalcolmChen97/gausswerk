@@ -15,6 +15,7 @@ Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egu
 | `gw-plugin-api` | Plugin traits and registry — the extension surface. |
 | `gw-tools` | Built-in tools, registered through the plugin API. |
 | `gw-plugin-example` | A small plugin to start new ones from (`--features example-plugin`). |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
 | `gausswerk` | The app shell (native + web entry points). |
 
 ## Running
@@ -36,7 +37,8 @@ trunk serve --open
 
 Tools, panels, menu commands, file formats and GPU filters are all added through the
 plugin API. [docs/plugins.md](docs/plugins.md) explains how, starting from
-`crates/gw-plugin-example`.
+`crates/gw-plugin-example`. Plugins can also be sandboxed WebAssembly components, loaded
+at run time and written in any language with WIT tooling (`plugins/wasm-example`).
 
 ## License
 

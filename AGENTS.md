@@ -41,6 +41,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-plugin-api` | `Plugin` trait + `Registry`, and helpers shared by plugins. Every feature registers here. |
 | `gw-tools` | Built-in tools and panels: the `gw_tools::BuiltIn` plugin. |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest example in `plugins/wasm-example` (outside the workspace). |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 
 ## Architecture rules
@@ -52,8 +53,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   Deletion becomes physical only at export, which keeps undo cheap.
 - Every edit goes through the command/undo system so all plugins get undo for free.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
-- Plugins: compile-time crates now, toggled by Cargo features. A WASM component-model plugin
-  host (wasmtime + WIT) is a possible later step for third-party plugins, desktop first.
+- Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
+  components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
+  desktop only, menu items so far). Keep the WIT file additive; see
+  `docs/design/sandboxed-plugins.md`.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 
@@ -91,7 +94,7 @@ cd crates/gausswerk && trunk serve --open   # web app
 ## Environment
 
 Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, `wasm32-unknown-unknown`
-target installed, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
+and `wasm32-wasip2` targets installed, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
 parallel builds can run out of virtual memory ("paging file too small"); use fewer `-j` jobs.
 
 ## Testing

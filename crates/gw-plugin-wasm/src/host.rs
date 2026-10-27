@@ -1,0 +1,135 @@
+//! What a plugin's store holds, and the functions the plugin may call back
+//! into: the `host` interface of `wit/gausswerk.wit`.
+
+use gw_plugin_api::gw_core::Document;
+use wasmtime::component::{Resource, ResourceTable};
+use wasmtime::{StoreLimits, error::format_err};
+use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
+
+use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
+use crate::bindings::gausswerk::plugin::types;
+
+// The document lent to the plugin while one of its functions runs.
+//
+// A `Store<T>` must own its data (`T: 'static`), so it can't hold the
+// `&Document` the menu item is handed for one frame. Instead the call is
+// made inside `DOCUMENT.set(doc, ..)`, which lends the reference to this
+// thread until the closure returns; the host functions below, which run on
+// the same thread during the call, read it with `DOCUMENT.with`. Outside a
+// call there is no document, and the borrow checker still sees the
+// reference end with `set`.
+scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Document);
+
+/// The host's side of a `document` handle. Plugins only ever get borrowed
+/// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
+pub struct LentDocument;
+
+/// A plugin's store data: everything its calls into the host can reach.
+pub(crate) struct State {
+    /// The plugin's file name, to tag its log lines.
+    pub name: String,
+    pub wasi: WasiCtx,
+    pub table: ResourceTable,
+    pub limits: StoreLimits,
+}
+
+impl WasiView for State {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+
+/// `f` with the lent document, or a trap if there is none (a handle used
+/// outside the call it was lent for).
+fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Result<R> {
+    if DOCUMENT.is_set() {
+        Ok(DOCUMENT.with(f))
+    } else {
+        Err(format_err!("the document is only lent during a call"))
+    }
+}
+
+/// `start..start + count`, clamped to `len`.
+fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize> {
+    let start = (start as usize).min(len);
+    start..start.saturating_add(count as usize).min(len)
+}
+
+// `types` has no functions, but every imported interface gets a trait.
+impl types::Host for State {}
+
+impl Host for State {
+    fn log(&mut self, message: String) -> wasmtime::Result<()> {
+        log::info!("[{}] {message}", self.name);
+        Ok(())
+    }
+}
+
+impl HostDocument for State {
+    fn splat_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+        with_document(|doc| doc.splats.len() as u32)
+    }
+
+    fn positions(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let positions = &doc.splats.positions;
+            positions[span(start, count, positions.len())]
+                .as_flattened()
+                .to_vec()
+        })
+    }
+
+    fn opacities(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let opacities = &doc.splats.opacities;
+            opacities[span(start, count, opacities.len())].to_vec()
+        })
+    }
+
+    fn colors(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let dc = &doc.splats.sh_dc;
+            dc[span(start, count, dc.len())].as_flattened().to_vec()
+        })
+    }
+
+    fn selectable(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<bool>> {
+        with_document(|doc| {
+            span(start, count, doc.state.len())
+                .map(|i| doc.is_selectable(i))
+                .collect()
+        })
+    }
+
+    fn selected_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+        with_document(|doc| doc.selected_count() as u32)
+    }
+
+    // Only called for owned handles, which plugins never get.
+    fn drop(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}

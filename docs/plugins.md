@@ -492,6 +492,63 @@ loses focus, so typing a sentence is one undo step, not one per key.
 - `cargo clippy --workspace --all-targets --features gausswerk/my-plugin` and
   `cargo fmt --all` before you send it in.
 
+## Sandboxed plugins
+
+Everything above is for plugins compiled into the app. A plugin can also be a
+WebAssembly component that the app loads at start-up (feature `wasm-plugins`, desktop
+only). It runs in a sandbox: it can't touch files, the network or the app's memory, and
+it only reads what the app lends it and returns what it wants done. Each call has a
+5 s time limit and the plugin a 1 GB memory limit; a plugin that runs over, or crashes,
+is switched off and the app carries on. The design, and what may come next, is in
+`docs/design/sandboxed-plugins.md`.
+
+So far a component adds menu items. The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`:
+
+- the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
+- `doc` is lent for that call: `splat-count`, and by range (read in chunks of tens of
+  thousands) `positions` (in the layer's space), `opacities` (before the sigmoid),
+  `colors` (SH DC) and `selectable`;
+- it returns a list of actions: `select` (splat indices, a mode and an undo label),
+  `select-by-filter` (a WGSL rule, as in [Running a rule on the GPU](#running-a-rule-on-the-gpu)),
+  `set-splat-colors` and `status`. The app makes them undoable edits as for any
+  plugin.
+
+`plugins/wasm-example` is one written in Rust. It isn't part of the workspace, and needs
+nothing of the app but the WIT file:
+
+```rust
+wit_bindgen::generate!({ path: "../../crates/gw-plugin-wasm/wit", world: "plugin" });
+
+struct Example;
+
+impl Guest for Example {
+    fn name() -> String { "WebAssembly Example".into() }
+    fn menu_items() -> Vec<MenuItem> { /* id, label, menu, hint */ }
+    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+        let opacities = doc.opacities(0, 65536);
+        // ...
+        Ok(vec![Action::Select((indices, SelectionMode::Set, "Select Faint Splats".into()))])
+    }
+}
+
+export!(Example);
+```
+
+Build and run it:
+
+```sh
+rustup target add wasm32-wasip2
+cd plugins/wasm-example && cargo build --release --target wasm32-wasip2
+# then, from the repository root:
+GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run --features wasm-plugins
+```
+
+Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable. A
+component that doesn't load is skipped, with the reason in the log; Help → Plugins lists
+the ones that did. Other languages work too, with their WIT tools (e.g. ComponentizeJS
+for JavaScript and TypeScript). The host's tests (`cargo test -p gw-plugin-wasm`) build
+the example and need the `wasm32-wasip2` target; without it they skip.
+
 ## Rules
 
 - License: MIT. New dependencies must be permissive, which `cargo deny check licenses`
@@ -513,7 +570,8 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- loading plugins at run time: plugins are compiled in, behind Cargo features.
+- sandboxed plugins (above) only add menu items so far: no panels, tools, formats or
+  jobs, and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

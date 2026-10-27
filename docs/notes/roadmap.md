@@ -21,8 +21,9 @@ Plugin API (`docs/plugins.md`): the seams in place are tools and panels (both wi
 overlays), menu items (with clipboard commands, checkboxes and submenus), camera moves and view
 settings, splat and mesh formats, WGSL per-splat filters, values and colors, settings between
 sessions and plugin data in documents. Project formats are seams too (`.gwproj` is one), and
-plugins draw depth-tested lines, markers and meshes in the scene (`ScenePainter`). Still missing:
-run-time loading (a WASM component host, desktop first); see-through geometry is drawn over all
+plugins draw depth-tested lines, markers and meshes in the scene (`ScenePainter`). Sandboxed plugins
+(WebAssembly components, `gw-plugin-wasm`, desktop) add menu items; their panels, tools,
+formats and jobs, and the web, are the next phases in `docs/design/sandboxed-plugins.md`. See-through geometry is drawn over all
 splats (no splat depth to test it against).
 Attribute selection: a "connected only" option
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /

@@ -1,0 +1,23 @@
+[package]
+name = "gw-plugin-wasm"
+description = "Loads sandboxed Gausswerk plugins: WebAssembly components (desktop only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gw-plugin-api.workspace = true
+log = "0.4.34"
+# Lends the document to the plugin's calls back into the host.
+scoped-tls = "1.0.1"
+# Only what running components needs: no WAT parser, GC, profiler or code cache.
+wasmtime = { version = "50.0.0", default-features = false, features = [
+    "runtime",
+    "std",
+    "cranelift",
+    "parallel-compilation",
+    "component-model",
+] }
+# The WASI interfaces Rust's std imports (clocks, random, stderr), with no
+# files, network or environment granted.
+wasmtime-wasi = { version = "50.0.0", default-features = false, features = ["p2"] }
