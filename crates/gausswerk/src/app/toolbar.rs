@@ -3,10 +3,10 @@
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
-use gw_plugin_api::{SelectionSettings, ToolGroup, icons, widgets};
+use gw_plugin_api::{CameraMove, Menu, SelectionSettings, ToolGroup, icons, widgets};
 use gw_render::{OrbitCamera, Projection};
 
-use super::{GausswerkApp, STANDARD_VIEW_KEYS, shortcut_text};
+use super::GausswerkApp;
 use crate::viewport::ViewSettings;
 
 /// Tool strip buttons, in points.
@@ -196,11 +196,13 @@ impl GausswerkApp {
             }
         }
         ui.menu_button("Views", |ui| {
-            for (view, key, ctrl) in STANDARD_VIEW_KEYS {
-                let button =
-                    egui::Button::new(view.label()).shortcut_text(shortcut_text(key, ctrl));
-                if ui.add(button).clicked() {
-                    self.camera.set_standard_view(view);
+            for (side, shortcut) in gw_tools::view_menu::STANDARD_VIEWS {
+                let keys = ui.ctx().format_shortcut(&shortcut);
+                if ui
+                    .add(egui::Button::new(side.label()).shortcut_text(keys))
+                    .clicked()
+                {
+                    self.move_camera(CameraMove::Look(side));
                     ui.close();
                 }
             }
@@ -242,7 +244,12 @@ impl GausswerkApp {
                 (key, t.name().to_owned())
             })
             .collect();
-        let commands = self.menu_shortcut_rows(ctx);
+        let (view_keys, commands): (Vec<_>, Vec<_>) = self
+            .menu_shortcut_rows(ctx)
+            .into_iter()
+            .partition(|(menu, ..)| *menu == Menu::View);
+        let [view_keys, commands] = [view_keys, commands]
+            .map(|rows| rows.into_iter().map(|(_, k, n)| (k, n)).collect::<Vec<_>>());
         egui::Window::new("Controls")
             .open(&mut self.show_controls)
             .resizable(false)
@@ -283,17 +290,15 @@ impl GausswerkApp {
                             "Double-click",
                             "Focus on the point (Alt + double-click with a tool)",
                         ),
-                        ("F", "Frame the scene"),
-                        (
-                            "1 / 3 / 7",
-                            "Front / right / top view (Ctrl: opposite side)",
-                        ),
-                        ("5", "Perspective / orthographic"),
                         (
                             "View cube",
                             "Click a face: look from that side; drag: orbit",
                         ),
-                    ],
+                    ]
+                    .into_iter()
+                    // The View menu items' shortcuts (framing, standard views).
+                    .chain(view_keys.iter().map(|(k, n)| (k.as_str(), n.as_str())))
+                    .collect::<Vec<_>>(),
                 );
                 let mut tool_rows = vec![("Esc", "Navigate (or cancel the tool's edit)")];
                 tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
@@ -309,15 +314,9 @@ impl GausswerkApp {
                         "Click (Box, Lasso)",
                         "Select the splat seen there; again: the one behind",
                     ),
-                    (
-                        "Ctrl+X / C / V / D",
-                        "Cut, copy, paste, duplicate to a new layer",
-                    ),
                     ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
-                    ("M", "Mip-Splatting filter on/off"),
-                    ("O", "Splat rings on/off"),
                 ];
-                // The menu items' (plugins') shortcuts.
+                // The other menu items' shortcuts (clipboard, selection, plugins').
                 editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));
                 section(ui, "Editing", &editing);
             });
@@ -352,14 +351,14 @@ fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCa
         response
     };
     toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
-        .on_hover_text(super::RINGS_HELP);
+        .on_hover_text(gw_tools::view_menu::RINGS_HELP);
     toggle(
         ui,
         &mut view.mip_filter,
         icons::WAVE_SINE,
         "Mip-Splatting filter (M)",
     )
-    .on_hover_text(super::MIP_FILTER_HELP);
+    .on_hover_text(gw_tools::view_menu::MIP_FILTER_HELP);
     ui.separator();
     toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
         .on_hover_text("Click a face to look from that side; drag to orbit.");

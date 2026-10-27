@@ -12,6 +12,7 @@ macro_rules! editor_context {
             &mut $app.selection_settings,
             &mut $app.transform_settings,
             &mut $app.lighting,
+            &mut $app.view_settings,
             $app.environment.as_deref(),
             $selection_busy,
             $app.jobs.running().map(|(name, _)| name),
@@ -58,8 +59,8 @@ use gw_core::{
 };
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
-    JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle, SelectionKey,
-    SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
+    CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
+    SelectionKey, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
 };
 use gw_render::{
     FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
@@ -236,10 +237,6 @@ pub struct GausswerkApp {
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
     /// given; tests answer it themselves.
     pick_folder: FolderPicker,
-    /// Copied splats, in world space.
-    clipboard: Option<SplatCloud>,
-    /// Numbers names of pasted layers.
-    paste_count: usize,
     status: String,
     /// What the scene holds, as last shown in `status`, and the SH degree
     /// of the splats on the GPU.
@@ -294,12 +291,6 @@ struct FocusAnim {
     to: Vec3,
     start: f64,
 }
-
-const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's antialiased \
-                               mode. Standard 3DGS scenes look thin and faint with it on.";
-
-const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too: shows \
-                          where splats reach, e.g. those poking through a roof.";
 
 /// Range of the field-of-view setting, in degrees (vertical).
 const MIN_FOV_DEGREES: f32 = 10.0;
@@ -450,8 +441,6 @@ impl GausswerkApp {
             show_licenses: false,
             show_plugins: false,
             pick_folder: Box::new(pick_folder),
-            clipboard: None,
-            paste_count: 0,
             status,
             summary: String::new(),
             sh_degree: 0,
@@ -766,6 +755,22 @@ impl GausswerkApp {
             && let Some((center, radius)) = edit::scene_sphere(doc, None)
         {
             self.camera.frame_sphere(center, radius);
+        }
+    }
+
+    fn move_camera(&mut self, camera_move: CameraMove) {
+        use gw_plugin_api::StandardView as Side;
+        match camera_move {
+            CameraMove::FrameScene => self.frame_scene(),
+            CameraMove::ToggleProjection => self.camera.toggle_projection(),
+            CameraMove::Look(side) => self.camera.set_standard_view(match side {
+                Side::Front => StandardView::Front,
+                Side::Back => StandardView::Back,
+                Side::Left => StandardView::Left,
+                Side::Right => StandardView::Right,
+                Side::Top => StandardView::Top,
+                Side::Bottom => StandardView::Bottom,
+            }),
         }
     }
 
@@ -1323,6 +1328,8 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::Status(message) => self.status = message,
+                ToolAction::MoveCamera(camera_move) => self.move_camera(camera_move),
+                ToolAction::CopyText(text) => ctx.copy_text(text),
                 ToolAction::RunJob(job) => {
                     if self.document.is_some() {
                         self.jobs.start(ctx, job);
@@ -1510,32 +1517,8 @@ impl GausswerkApp {
         }
         use egui::{Key, KeyboardShortcut as S, Modifiers as M};
 
-        // Copy, cut and paste arrive as events, not key presses (egui maps the
-        // platform's shortcuts to them).
-        let (copy, cut, paste) = ctx.input(|i| {
-            let mut found = (false, false, None);
-            for event in &i.events {
-                match event {
-                    egui::Event::Copy => found.0 = true,
-                    egui::Event::Cut => found.1 = true,
-                    egui::Event::Paste(text) => found.2 = Some(text.clone()),
-                    _ => {}
-                }
-            }
-            found
-        });
-        if copy {
-            self.copy(ctx);
-        }
-        if cut {
-            self.cut(ctx);
-        }
-        if let Some(text) = paste
-            && edit::is_clipboard_marker(&text)
-        {
-            self.paste("Paste");
-        }
-
+        // Copy, paste and the view keys are menu items
+        // (`gw_tools::{clipboard_menu, view_menu}`), run by `menu_shortcuts`.
         let shift_cmd = M::COMMAND | M::SHIFT;
         // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
         let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
@@ -1548,9 +1531,6 @@ impl GausswerkApp {
             self.save_project(ctx, true);
         } else if pressed(SAVE_PROJECT) {
             self.save_project(ctx, false);
-        }
-        if pressed(S::new(M::COMMAND, Key::D)) {
-            self.duplicate();
         }
         if pressed(S::new(M::NONE, Key::F1)) {
             self.show_controls ^= true;
@@ -1568,14 +1548,6 @@ impl GausswerkApp {
         if ctx.input(|i| i.pointer.secondary_down()) {
             return;
         }
-        // As in Blender. `consume_shortcut` checks Ctrl exactly, so plain 1
-        // doesn't fire on Ctrl+1.
-        for (view, key, ctrl) in STANDARD_VIEW_KEYS {
-            let modifiers = if ctrl { M::COMMAND } else { M::NONE };
-            if pressed(S::new(modifiers, key)) {
-                self.camera.set_standard_view(view);
-            }
-        }
         let shortcuts: Vec<_> = self
             .registry
             .tools_mut()
@@ -1588,21 +1560,6 @@ impl GausswerkApp {
             {
                 self.set_tool(Some(i));
             }
-        }
-        if ctx.input(|i| !i.modifiers.is_none()) {
-            return;
-        }
-        if pressed(S::new(M::NONE, Key::F)) {
-            self.frame_scene();
-        }
-        if pressed(S::new(M::NONE, Key::M)) {
-            self.view_settings.mip_filter ^= true;
-        }
-        if pressed(S::new(M::NONE, Key::O)) {
-            self.view_settings.rings ^= true;
-        }
-        if pressed(S::new(M::NONE, Key::Num5)) {
-            self.camera.toggle_projection();
         }
     }
 
@@ -1711,47 +1668,20 @@ impl GausswerkApp {
                 ) {
                     self.redo();
                 }
-                ui.separator();
-                let has_selection = can_edit && self.counts.selected > 0;
-                if item(ui, "Cut", "Ctrl+X", has_selection) {
-                    self.cut(ui.ctx());
-                }
-                if item(ui, "Copy", "Ctrl+C", has_selection) {
-                    self.copy(ui.ctx());
-                }
-                if item(
-                    ui,
-                    "Paste as New Layer",
-                    "Ctrl+V",
-                    can_edit && self.clipboard.is_some(),
-                ) {
-                    self.paste("Paste");
-                }
-                if item(ui, "Duplicate to New Layer", "Ctrl+D", has_selection) {
-                    self.duplicate();
-                }
+                // Cut, copy and paste come first (`gw_tools::clipboard_menu`).
                 self.menu_items_ui(ui, Menu::Edit);
             });
             ui.menu_button("View", |ui| {
-                if ui
-                    .add(egui::Button::new("Frame scene").shortcut_text("F"))
-                    .clicked()
-                {
-                    self.frame_scene();
-                    ui.close();
-                }
                 // Also at the right end of the viewport's options bar.
                 let view = &mut self.view_settings;
                 ui.checkbox(&mut view.grid, "Grid");
                 ui.checkbox(&mut view.origin_axes, "Origin axes");
                 ui.checkbox(&mut view.view_cube, "View cube");
-                ui.checkbox(&mut view.mip_filter, "Mip-Splatting filter (M)")
-                    .on_hover_text(MIP_FILTER_HELP);
-                ui.checkbox(&mut view.rings, "Splat rings (O)")
-                    .on_hover_text(RINGS_HELP);
-                ui.separator();
-                self.view_settings_ui(ui);
+                // Framing, the projection, Mip filter, rings and standard
+                // views (`gw_tools::view_menu`).
                 self.menu_items_ui(ui, Menu::View);
+                ui.separator();
+                self.view_settings_ui(ui, true);
             });
             let panels = panel_infos(&mut self.registry);
             // Panels that make or process splats, to bring up from a menu.
@@ -1834,16 +1764,20 @@ impl GausswerkApp {
     }
 
     /// Render and camera options, shared by the View menu and the Scene panel.
-    fn view_settings_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (projection, label) in [
-                (Projection::Perspective, "Perspective"),
-                (Projection::Orthographic, "Orthographic"),
-            ] {
-                ui.selectable_value(&mut self.camera.projection, projection, label)
-                    .on_hover_text("Toggle with 5");
-            }
-        });
+    /// The menu has items of its own for the projection and the standard
+    /// views (`in_menu`).
+    fn view_settings_ui(&mut self, ui: &mut egui::Ui, in_menu: bool) {
+        if !in_menu {
+            ui.horizontal(|ui| {
+                for (projection, label) in [
+                    (Projection::Perspective, "Perspective"),
+                    (Projection::Orthographic, "Orthographic"),
+                ] {
+                    ui.selectable_value(&mut self.camera.projection, projection, label)
+                        .on_hover_text("Toggle with 5");
+                }
+            });
+        }
         let mut fov = self.camera.fov_y.to_degrees();
         let slider = egui::Slider::new(&mut fov, MIN_FOV_DEGREES..=MAX_FOV_DEGREES)
             .suffix("°")
@@ -1857,17 +1791,19 @@ impl GausswerkApp {
         {
             self.camera.fov_y = fov.to_radians();
         }
-        ui.horizontal_wrapped(|ui| {
-            for (view, key, ctrl) in STANDARD_VIEW_KEYS {
-                if ui
-                    .button(view.label())
-                    .on_hover_text(shortcut_text(key, ctrl))
-                    .clicked()
-                {
-                    self.camera.set_standard_view(view);
+        if !in_menu {
+            ui.horizontal_wrapped(|ui| {
+                for (side, shortcut) in gw_tools::view_menu::STANDARD_VIEWS {
+                    if ui
+                        .button(side.label())
+                        .on_hover_text(ui.ctx().format_shortcut(&shortcut))
+                        .clicked()
+                    {
+                        self.move_camera(CameraMove::Look(side));
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.separator();
         egui::ComboBox::from_label("Up axis")
             .selected_text(self.camera.up.label())
@@ -1963,22 +1899,6 @@ fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
         let _ = title;
         None
     }
-}
-
-/// Standard views on the number keys (top row or numpad), as in Blender:
-/// 1 front, 3 right, 7 top, and with Ctrl the opposite side.
-const STANDARD_VIEW_KEYS: [(StandardView, egui::Key, bool); 6] = [
-    (StandardView::Front, egui::Key::Num1, false),
-    (StandardView::Back, egui::Key::Num1, true),
-    (StandardView::Right, egui::Key::Num3, false),
-    (StandardView::Left, egui::Key::Num3, true),
-    (StandardView::Top, egui::Key::Num7, false),
-    (StandardView::Bottom, egui::Key::Num7, true),
-];
-
-fn shortcut_text(key: egui::Key, ctrl: bool) -> String {
-    let ctrl = if ctrl { "Ctrl+" } else { "" };
-    format!("{ctrl}{}", key.name())
 }
 
 fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {

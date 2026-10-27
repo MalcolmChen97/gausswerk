@@ -31,6 +31,7 @@ mod job;
 mod lighting;
 pub mod overlay;
 mod picker;
+mod view;
 pub mod widgets;
 pub use format::{SplatFile, SplatFormat, format_for};
 pub use gw_core::progress::{Cancelled, Progress, Span};
@@ -40,6 +41,7 @@ pub use job::{
 };
 pub use lighting::LightingSettings;
 pub use picker::SurfacePicker;
+pub use view::{CameraMove, StandardView, ViewSettings};
 
 /// Re-exported so plugins build against exactly the versions the app uses.
 pub use egui;
@@ -284,8 +286,31 @@ pub trait MenuItem {
     }
 
     /// The key (with modifiers) that runs it from anywhere but a text field.
-    /// Plain letters don't fire while flying (right drag), where they move.
+    /// Letters and digits don't fire while flying (right drag), where
+    /// letters move. Copy, cut and paste aren't key presses: see
+    /// [`MenuItem::clipboard`].
     fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
+        None
+    }
+
+    /// The platform's copy, cut or paste command (Ctrl+C, Ctrl+X, Ctrl+V,
+    /// or the browser's) that runs it. They arrive as events rather than key
+    /// presses, so they can't be a [`MenuItem::shortcut`]. A paste hands over
+    /// the text pasted in [`EditorContext::pasted`].
+    fn clipboard(&self) -> Option<ClipboardCommand> {
+        None
+    }
+
+    /// For an on/off setting: whether it's on now. The item is then drawn as
+    /// a checkbox, and [`MenuItem::run`] should flip it.
+    fn checked(&self, _ctx: &EditorContext<'_>) -> Option<bool> {
+        None
+    }
+
+    /// The submenu of its menu to list it in, if any (e.g. "Standard Views").
+    /// Items of a submenu are listed in it in registration order, and the
+    /// submenu goes where its first item would be.
+    fn submenu(&self) -> Option<&str> {
         None
     }
 
@@ -318,6 +343,27 @@ pub trait MenuItem {
     /// Settings saved by [`Self::save_settings`] in an earlier session.
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
+}
+
+/// The platform's clipboard commands; see [`MenuItem::clipboard`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardCommand {
+    Copy,
+    Cut,
+    Paste,
+}
+
+impl ClipboardCommand {
+    /// The usual keys for it, to show in menus (the platform may take
+    /// others too, such as Shift+Insert).
+    pub fn shortcut(self) -> egui::KeyboardShortcut {
+        let key = match self {
+            Self::Copy => egui::Key::C,
+            Self::Cut => egui::Key::X,
+            Self::Paste => egui::Key::V,
+        };
+        egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key)
+    }
 }
 
 /// A dockable panel, such as numeric transform input.
@@ -586,6 +632,8 @@ pub struct CameraFocus {
     pub up_frame: Quat,
     /// The camera's position in world space.
     pub eye: Vec3,
+    /// An orthographic view rather than a perspective one.
+    pub orthographic: bool,
 }
 
 /// What a tool or panel asks the app to do.
@@ -644,6 +692,10 @@ pub enum ToolAction {
     RunFolderJob(FolderJob),
     /// Show a message in the status bar.
     Status(String),
+    /// Move the camera.
+    MoveCamera(CameraMove),
+    /// Put this text on the system clipboard.
+    CopyText(String),
 }
 
 /// The answer to [`EditorContext::pick`]: the world-space point on the
@@ -689,6 +741,9 @@ pub struct EditorContext<'a> {
     pub transform: &'a mut TransformSettings,
     /// The scene's lights: changes show from the next frame.
     pub lighting: &'a mut LightingSettings,
+    /// How the viewport shows the scene (View menu): changes show from the
+    /// next frame.
+    pub view_settings: &'a mut ViewSettings,
     /// The environment map lighting the scene; `None`: the default sky.
     pub environment: Option<&'a HdrImage>,
     /// True while a finished selection is still being read back from the GPU.
@@ -715,6 +770,11 @@ pub struct EditorContext<'a> {
     pub counts: StateCounts,
     /// Selected, hidden and locked mesh faces.
     pub face_counts: FaceCounts,
+    /// The text pasted, while a [`MenuItem`] runs for a paste
+    /// ([`MenuItem::clipboard`]); `None` otherwise, as when it's clicked in
+    /// the menu. Check it's yours before pasting (it may come from another
+    /// program).
+    pub pasted: Option<&'a str>,
     actions: &'a mut Vec<ToolAction>,
 }
 
@@ -726,6 +786,7 @@ impl<'a> EditorContext<'a> {
         selection: &'a mut SelectionSettings,
         transform: &'a mut TransformSettings,
         lighting: &'a mut LightingSettings,
+        view_settings: &'a mut ViewSettings,
         environment: Option<&'a HdrImage>,
         selection_busy: bool,
         running_job: Option<&'a str>,
@@ -740,6 +801,7 @@ impl<'a> EditorContext<'a> {
             selection,
             transform,
             lighting,
+            view_settings,
             environment,
             selection_busy,
             running_job,
@@ -751,6 +813,7 @@ impl<'a> EditorContext<'a> {
             can_edit: !selection_busy && running_job.is_none(),
             counts: StateCounts::default(),
             face_counts: FaceCounts::default(),
+            pasted: None,
             actions,
         }
     }
@@ -893,6 +956,16 @@ impl<'a> EditorContext<'a> {
     /// Shows `message` in the status bar.
     pub fn set_status(&mut self, message: impl Into<String>) {
         self.actions.push(ToolAction::Status(message.into()));
+    }
+
+    /// Moves the camera (at the end of the frame).
+    pub fn move_camera(&mut self, camera_move: CameraMove) {
+        self.actions.push(ToolAction::MoveCamera(camera_move));
+    }
+
+    /// Puts `text` on the system clipboard.
+    pub fn copy_text(&mut self, text: impl Into<String>) {
+        self.actions.push(ToolAction::CopyText(text.into()));
     }
 
     /// Makes `layer` the active layer.

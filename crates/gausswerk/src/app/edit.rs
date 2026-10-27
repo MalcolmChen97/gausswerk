@@ -1,13 +1,11 @@
-//! Clipboard, import and save, plus helpers that mirror the document to the
+//! Import and save, plus helpers that mirror the document to the
 //! renderer.
 
 use eframe::{egui, egui_wgpu};
 use glam::{Mat4, Vec3};
-use gw_core::layer::{export_meshes, extract_world, flatten, flatten_meshes};
+use gw_core::layer::{export_meshes, flatten, flatten_meshes};
 use gw_core::mesh::MeshScene;
-use gw_core::{
-    AddLayer, Batch, Command, Dirty, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
-};
+use gw_core::{AddLayer, Dirty, Document, Layer, SplatCloud};
 use gw_io::mesh::MeshFormat;
 use gw_plugin_api::widgets::format_count;
 use gw_render::LayerParams;
@@ -15,15 +13,6 @@ use gw_render::LayerParams;
 use super::GausswerkApp;
 use crate::loader::MeshExport;
 use crate::viewport::ViewportResources;
-
-/// Put on the system clipboard when splats are copied. Pasting only uses the
-/// copied splats while the system clipboard still holds this text, so copying
-/// something else elsewhere behaves as users expect.
-const CLIPBOARD_MARKER: &str = "Gausswerk splats";
-
-pub fn is_clipboard_marker(text: &str) -> bool {
-    text.starts_with(CLIPBOARD_MARKER)
-}
 
 /// Frees the GPU copy of the document, so the next [`sync`] uploads afresh.
 pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
@@ -245,75 +234,6 @@ impl GausswerkApp {
             return;
         }
         self.execute(Box::new(AddLayer::mesh(format!("Import {name}"), layer)));
-    }
-
-    pub(super) fn copy(&mut self, ctx: &egui::Context) {
-        let Some(doc) = &self.document else {
-            return;
-        };
-        let indices = doc.selected_indices();
-        if indices.is_empty() {
-            return;
-        }
-        let copied = extract_world(doc, &indices);
-        self.status = format!("Copied {} splats", format_count(copied.len()));
-        ctx.copy_text(format!("{CLIPBOARD_MARKER} ({})", copied.len()));
-        self.clipboard = Some(copied);
-    }
-
-    pub(super) fn cut(&mut self, ctx: &egui::Context) {
-        if !self.can_edit() {
-            return;
-        }
-        self.copy(ctx);
-        if let Some(doc) = &self.document
-            && let Some(delete) = FlagSelected::delete(doc)
-        {
-            let mut delete: Box<dyn Command> = Box::new(delete);
-            // Name it "Cut" in the history.
-            delete = Box::new(Batch {
-                name: "Cut".into(),
-                commands: vec![delete],
-            });
-            self.execute(delete);
-        }
-    }
-
-    /// Pastes the clipboard as a new, selected layer (and deselects the rest).
-    pub(super) fn paste(&mut self, name: &str) {
-        if !self.can_edit() {
-            return;
-        }
-        let (Some(doc), Some(data)) = (&self.document, &self.clipboard) else {
-            return;
-        };
-        self.paste_count += 1;
-        let mut commands: Vec<Box<dyn Command>> = Vec::new();
-        if let Some(deselect) = SelectionChange::select_none(doc) {
-            commands.push(Box::new(deselect));
-        }
-        let layer = Layer::new(format!("{name} {}", self.paste_count));
-        commands.push(Box::new(AddLayer::new(name, data.clone(), layer, true)));
-        self.execute(Box::new(Batch {
-            name: name.into(),
-            commands,
-        }));
-    }
-
-    /// Copies the selection into a new layer in place, ready to be moved.
-    pub(super) fn duplicate(&mut self) {
-        let Some(doc) = &self.document else {
-            return;
-        };
-        let indices = doc.selected_indices();
-        if indices.is_empty() || !self.can_edit() {
-            return;
-        }
-        let copied = extract_world(doc, &indices);
-        // Duplicating doesn't replace what's on the clipboard.
-        let clipboard = self.clipboard.replace(copied);
-        self.paste("Duplicate");
-        self.clipboard = clipboard;
     }
 
     /// Saves the visible layers, flattened (layer transforms and colors baked

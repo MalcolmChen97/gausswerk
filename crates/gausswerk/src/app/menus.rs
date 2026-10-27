@@ -2,7 +2,7 @@
 //! menus, and run by their shortcuts.
 
 use eframe::egui;
-use gw_plugin_api::{Menu, MenuItem};
+use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem};
 
 use super::GausswerkApp;
 
@@ -45,10 +45,54 @@ pub(super) fn consume_exact(ctx: &egui::Context, shortcut: egui::KeyboardShortcu
     })
 }
 
-/// Whether a key moves the camera while flying, where its shortcuts
-/// mustn't fire: the letters (WASD, QE; speed keys are modifiers).
+/// Whether a key's shortcuts mustn't fire while flying: the letters move the
+/// camera (WASD, QE; speed keys are modifiers), and the digits (standard
+/// views) would turn it mid-flight.
 fn is_fly_key(key: egui::Key) -> bool {
-    key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphabetic())
+    key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The keys an item runs on, if any: its shortcut, or its clipboard command's.
+fn item_shortcut(item: &dyn MenuItem) -> Option<egui::KeyboardShortcut> {
+    item.shortcut()
+        .or_else(|| item.clipboard().map(ClipboardCommand::shortcut))
+}
+
+/// Draws one item: a checkbox for an on/off setting, else a button. Runs it
+/// when clicked.
+fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<EditorContext<'_>>) {
+    let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
+    let keys = item_shortcut(item).map(|s| ui.ctx().format_shortcut(&s));
+    let checked = editor.as_ref().and_then(|e| item.checked(e));
+    let mut response = match checked {
+        Some(mut on) => {
+            // A checkbox has no shortcut column: the keys go in its label.
+            let label = match &keys {
+                Some(keys) => format!("{} ({keys})", item.name()),
+                None => item.name().to_owned(),
+            };
+            ui.add_enabled(enabled, egui::Checkbox::new(&mut on, label))
+        }
+        None => {
+            let mut button = egui::Button::new(item.name());
+            if let Some(keys) = keys {
+                button = button.shortcut_text(keys);
+            }
+            ui.add_enabled(enabled, button)
+        }
+    };
+    if let Some(hint) = item.hint() {
+        response = response.on_hover_text(hint);
+    }
+    if let Some(hint) = item.disabled_hint() {
+        response = response.on_disabled_hover_text(hint);
+    }
+    if response.clicked()
+        && let Some(editor) = editor
+    {
+        item.run(editor);
+        ui.close();
+    }
 }
 
 impl GausswerkApp {
@@ -73,40 +117,52 @@ impl GausswerkApp {
             _ => None,
         };
         let items = self.registry.menu_items_mut();
+        let mut submenus_shown: Vec<String> = Vec::new();
         for entry in order {
             let Some(i) = entry else {
                 ui.separator();
                 continue;
             };
-            let item = &mut items[i];
-            let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
-            let mut button = egui::Button::new(item.name());
-            if let Some(shortcut) = item.shortcut() {
-                button = button.shortcut_text(ui.ctx().format_shortcut(&shortcut));
+            let Some(submenu) = items[i].submenu().map(str::to_owned) else {
+                item_ui(ui, items[i].as_mut(), &mut editor);
+                continue;
+            };
+            // The whole submenu goes where its first item is.
+            if submenus_shown.contains(&submenu) {
+                continue;
             }
-            let mut response = ui.add_enabled(enabled, button);
-            if let Some(hint) = item.hint() {
-                response = response.on_hover_text(hint);
-            }
-            if let Some(hint) = item.disabled_hint() {
-                response = response.on_disabled_hover_text(hint);
-            }
-            if response.clicked()
-                && let Some(editor) = &mut editor
-            {
-                item.run(editor);
-                ui.close();
-            }
+            ui.menu_button(&submenu, |ui| {
+                for item in items.iter_mut() {
+                    if item.menu() == menu && item.submenu() == Some(submenu.as_str()) {
+                        item_ui(ui, item.as_mut(), &mut editor);
+                    }
+                }
+            });
+            submenus_shown.push(submenu);
         }
     }
 
     /// Runs the menu items whose shortcuts were pressed (with exactly their
-    /// modifiers, see [`consume_exact`]).
+    /// modifiers, see [`consume_exact`]), and those answering the platform's
+    /// copy, cut and paste.
     pub(super) fn menu_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
         let flying = ctx.input(|i| i.pointer.secondary_down());
+        // Copy, cut and paste arrive as events, not key presses (egui maps the
+        // platform's shortcuts to them).
+        let clipboard: Vec<(ClipboardCommand, Option<String>)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Copy => Some((ClipboardCommand::Copy, None)),
+                    egui::Event::Cut => Some((ClipboardCommand::Cut, None)),
+                    egui::Event::Paste(text) => Some((ClipboardCommand::Paste, Some(text.clone()))),
+                    _ => None,
+                })
+                .collect()
+        });
         let camera = self.camera_focus();
         let busy = self.pending_selection.is_some();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
@@ -114,6 +170,15 @@ impl GausswerkApp {
         };
         let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
         for item in self.registry.menu_items_mut() {
+            if let Some(command) = item.clipboard() {
+                for (_, pasted) in clipboard.iter().filter(|(c, _)| *c == command) {
+                    editor.pasted = pasted.as_deref();
+                    if item.enabled(&editor) {
+                        item.run(&mut editor);
+                    }
+                    editor.pasted = None;
+                }
+            }
             let Some(shortcut) = item.shortcut() else {
                 continue;
             };
@@ -126,14 +191,17 @@ impl GausswerkApp {
         }
     }
 
-    /// The menu items' shortcuts, for the Controls window: (keys, name).
-    pub(super) fn menu_shortcut_rows(&mut self, ctx: &egui::Context) -> Vec<(String, String)> {
+    /// The menu items' shortcuts, for the Controls window: (menu, keys, name).
+    pub(super) fn menu_shortcut_rows(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Vec<(Menu, String, String)> {
         self.registry
             .menu_items_mut()
             .iter()
             .filter_map(|item| {
-                let keys = ctx.format_shortcut(&item.shortcut()?);
-                Some((keys, item.name().to_owned()))
+                let keys = ctx.format_shortcut(&item_shortcut(item.as_ref())?);
+                Some((item.menu(), keys, item.name().to_owned()))
             })
             .collect()
     }

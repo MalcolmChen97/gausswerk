@@ -18,11 +18,11 @@ two-point "set scale" measurement; making the source off the UI thread too (~0.3
 selections bump the revision, so a selection made while walking costs one); faster tiles
 (cluster removal is ~25 % of a tile); smoother voxel-staircase walls.
 Plugin API (`docs/plugins.md`): the seams in place are tools and panels (both with viewport
-overlays), menu items, splat formats, WGSL per-splat filters, settings between sessions and
-plugin data in documents. Still missing: plugin render passes and GPU work returning more than a
-bit per splat (per-splat values, e.g. for a custom histogram or a recolor), mesh/project formats,
-and run-time loading (a WASM component host, desktop first). Copy
-/ cut / paste and the view keys are still app code.
+overlays), menu items (with clipboard commands, checkboxes and submenus), camera moves and view
+settings, splat formats, WGSL per-splat filters, settings between sessions and plugin data in
+documents. Still missing: plugin render passes and GPU work returning more than a bit per splat
+(per-splat values, e.g. for a custom histogram or a recolor), mesh/project formats, and run-time
+loading (a WASM component host, desktop first).
 Attribute selection: a "connected only" option
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /
 local density attribute for floaters (CPU job, grid neighbour counts); "Edit in panel" to hand the

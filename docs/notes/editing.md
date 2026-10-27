@@ -3,8 +3,9 @@
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
-  layers. Copy puts a marker text on the system clipboard because egui only sends `Paste` events
-  for clipboard text; paste uses the internal clipboard only while that marker is there.
+  layers (`gw_tools::clipboard_menu`). Copy puts a marker text on the system clipboard because
+  egui only sends `Paste` events for clipboard text; paste uses the internal clipboard only while
+  that marker is there.
   Delete (Del), Hide (H, Shift+H = unselected, Alt+H = unhide all) and Lock (L, Alt+L = unlock
   all) are state flags (`FlagSelected`, `ClearFlag`). Hidden splats aren't drawn; locked ones are
   drawn grayed and tinted blue (View setting "Tint locked splats"). Hidden and

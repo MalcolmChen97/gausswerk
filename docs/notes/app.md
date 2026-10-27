@@ -22,11 +22,22 @@
   `enabled(ctx)` (default `ctx.can_edit`) and `run(ctx)` with the same `EditorContext` as
   panels. The Edit menu's Select All/None/Invert, Select by Attributes… (`ctx.show_panel`),
   Delete, Split Off Selected Faces, Hide/Unhide and Lock/Unlock are `gw_tools::edit_menu`
-  items; undo/redo, clipboard, save and the view keys stay in the app. Shortcuts run in
+  items. Cut/Copy/Paste/Duplicate are `gw_tools::clipboard_menu` items sharing one
+  `Rc<RefCell<Clipboard>>`; they answer the platform's copy/cut/paste through
+  `MenuItem::clipboard` (`ClipboardCommand`: egui-winit turns Ctrl+C/X/V into `Event::Copy` /
+  `Cut` / `Paste` and sends no key press, so a shortcut can't catch them), get the pasted text in
+  `ctx.pasted` and put the marker text on the system clipboard with `ctx.copy_text`. The View
+  menu's Frame Scene (F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
+  Standard Views ▸ submenu (1/3/7, Ctrl = opposite; `view_menu::STANDARD_VIEWS`, also used by
+  the Scene tab and the options bar's Views menu) are `gw_tools::view_menu` items: camera moves
+  go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
+  moved to the plugin API for it). `MenuItem::checked` draws an item as a checkbox (its keys in
+  the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,
+  F1 and Esc stay in the app. Shortcuts run in
   `menu_shortcuts` after the app's own (`handle_shortcuts`), matched by the key event's exact
   modifiers (`menus::consume_exact`, also used for tool keys: `consume_shortcut` alone takes
-  Alt+T for T); letter shortcuts don't fire while right-dragging (flying). The Controls window
-  lists the items' shortcuts. `EditorContext` carries `can_edit`, `counts` and `face_counts`;
+  Alt+T for T); letter and digit shortcuts don't fire while right-dragging (flying). The Controls
+  window lists the items' shortcuts: the View menu's under Camera, the rest under Editing. `EditorContext` carries `can_edit`, `counts` and `face_counts`;
   the app builds it with the `editor_context!` macro (field-by-field borrows, so a tool, panel
   or item can be borrowed from the registry meanwhile).
 - Plugin state. Settings between sessions: `Tool` / `Panel` / `MenuItem::save_settings` →
@@ -79,7 +90,8 @@
   it (the replaced handle never answers). Focus doesn't queue: it's ignored while a pick is out.
 - Camera (`gw_render::OrbitCamera`): perspective or orthographic (`Projection`, key 5), FOV
   slider (perspective only), standard views (`StandardView`, Blender keys 1/3/7, Ctrl = opposite,
-  relative to the up axis). The view matrix is built from yaw/pitch, so Top/Bottom are exact.
+  relative to the up axis; the keys are View menu items, see the plugin API above, mapped from
+  the API's `StandardView` in `GausswerkApp::move_camera`). The view matrix is built from yaw/pitch, so Top/Bottom are exact.
   Ortho height at the target = the perspective view's (`distance × tan(fov/2)`), so switching
   keeps the target's size and the wheel zooms. Shaders take the EWA Jacobian from `proj`
   (no focal length), skip the behind-eye cull in ortho and use a constant SH view direction;
@@ -137,7 +149,7 @@
   `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
   (`ALL=1`: every tile) and prints timing, memory and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
-  helpers (clipboard, import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
+  helpers (import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
   (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
   window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
   shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;

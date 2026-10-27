@@ -2072,6 +2072,69 @@ fn orthographic_views_and_standard_views() {
     assert_eq!(harness.state().camera.projection, Projection::Perspective);
 }
 
+/// The view keys and toggles are View menu items (`gw_tools::view_menu`):
+/// checkboxes and a submenu in the menu, run by their keys, but not while
+/// flying.
+#[test]
+fn view_menu_items_and_their_keys() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // F frames the scene (the grid, around the origin).
+    harness.state_mut().camera.target += glam::Vec3::new(5.0, 0.0, 0.0);
+    harness.step();
+    key(&mut harness, Key::F, Modifiers::NONE);
+    let target = harness.state().camera.target;
+    assert!(target.length() < 0.1, "{target}");
+
+    // An on/off setting is a checkbox, with its key in the label.
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    harness.get_by_label("Mip-Splatting Filter (M)").click();
+    harness.step();
+    assert!(harness.state().view_settings.mip_filter);
+    // (Like any click in a menu, it closes the menu.)
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    // (The options bar has an Orthographic toggle button too.)
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Orthographic (5)")
+        .click();
+    harness.step();
+    assert_eq!(harness.state().camera.projection, Projection::Orthographic);
+
+    // The standard views are in a submenu.
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    // (egui adds an arrow to a submenu button.)
+    harness.get_by_label_contains("Standard Views").click();
+    harness.run_steps(2);
+    // (A button's label includes its shortcut.)
+    harness.get_by_label_contains("Top").click();
+    harness.step();
+    assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+
+    // Digits don't turn the camera while flying (right drag).
+    let center = harness.state().viewport_rect.center();
+    let right = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.event(right(true));
+    harness.step();
+    key(&mut harness, Key::Num1, Modifiers::NONE);
+    assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
+    harness.event(right(false));
+    harness.step();
+    key(&mut harness, Key::Num1, Modifiers::NONE);
+    assert_eq!(harness.state().camera.pitch, 0.0, "front, once landed");
+}
+
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     let Some(mut harness) = harness() else {

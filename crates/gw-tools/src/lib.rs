@@ -5,6 +5,7 @@ mod attribute_panel;
 mod axes_editor;
 mod bake_panel;
 mod capture_panel;
+mod clipboard_menu;
 mod crop_tool;
 mod decimate_panel;
 mod edit_menu;
@@ -23,6 +24,7 @@ mod selection_tools;
 mod shell_panel;
 mod similar_tool;
 mod transform_tools;
+pub mod view_menu;
 
 use gw_plugin_api::{Plugin, Registry};
 
@@ -83,6 +85,9 @@ impl Plugin for BuiltIn {
         registry.register_panel(LightingPanel::default());
         capture_panel::register(registry);
         formats::register(registry);
+        // Listed first in the Edit menu, as registered first there.
+        clipboard_menu::register(registry);
         edit_menu::register(registry);
+        view_menu::register(registry);
     }
 }

@@ -158,9 +158,22 @@ together, groups apart), plus an optional `shortcut` and a `hint` (its tooltip).
 edited". While greyed out it shows `disabled_hint`, which should say what it waits for
 ("Select some splats first"). `run(ctx)`
 runs it when clicked or when its shortcut is pressed. Shortcuts need their modifiers
-exactly, so H doesn't fire on Shift+H. Letter shortcuts don't fire while the user flies
-with the right mouse button, where letters move the camera. The built-in Edit commands
-are menu items too (`gw_tools::edit_menu`).
+exactly, so H doesn't fire on Shift+H. Letter and digit shortcuts don't fire while the
+user flies with the right mouse button, where letters move the camera. The built-in Edit
+and View commands are menu items too (`gw_tools::edit_menu`, `clipboard_menu`,
+`view_menu`).
+
+- **Clipboard.** Ctrl+C, Ctrl+X and Ctrl+V aren't key presses to egui but copy, cut and
+  paste events, so they can't be a `shortcut`. An item that answers one returns it from
+  `clipboard()` (`ClipboardCommand::Copy`, `Cut` or `Paste`), and the menu shows the keys.
+  On a paste, `ctx.pasted` holds the pasted text; it may come from another program, so
+  check it's yours. `ctx.copy_text(text)` puts text on the system clipboard. The built-in
+  Cut, Copy, Paste and Duplicate (`clipboard_menu.rs`) share one clipboard between their
+  four items with an `Rc<RefCell<..>>`.
+- **On/off settings.** `checked(ctx)` returning `Some(on)` draws the item as a checkbox
+  (its keys go in the label); `run` should flip the setting. See `view_menu.rs`.
+- **Submenus.** `submenu()` lists an item in a submenu of its menu, such as View →
+  Standard Views.
 
 ### File formats
 
@@ -219,10 +232,14 @@ Grey out your buttons with it.
 | `ctx.open_dialog(mode)` | The file dialog: open, import or environment map |
 | `ctx.set_environment(image)` / `capture_environment()` | Changes the environment map |
 | `ctx.show_panel(title)` | Opens a panel (anyone's) |
+| `ctx.move_camera(move)` | Frames the scene, looks from a side (`CameraMove::Look(StandardView::Top)`) or switches the projection |
+| `ctx.copy_text(text)` | Puts text on the system clipboard |
 | `ctx.set_status(text)` | A message in the status bar |
 
 The context also carries the editor's state: `selection` and `transform` (shared tool
-options), `lighting`, `environment`, `target` (what transforms act on), `camera`,
+options), `lighting`, `view_settings` (the View menu's render options, such as the Mip
+filter), `environment`, `target` (what transforms act on), `camera` (including whether
+the view is `orthographic`),
 `counts` and `face_counts`, `running_job` and `selection_busy`. `tool_preview` is the
 transform the active tool was previewing last frame (so a panel can show a gizmo drag
 live), `histograms` the last ones counted (check their `tag`), and `sh_usage` the SH

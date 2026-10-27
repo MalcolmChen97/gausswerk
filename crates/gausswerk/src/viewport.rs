@@ -21,41 +21,10 @@ pub struct ViewportResources {
     pub grid: GridRenderer,
 }
 
-/// User-facing render options, set from the View menu.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct ViewSettings {
-    /// Highest spherical-harmonic degree to render (0 = no view-dependent color).
-    pub max_sh_degree: u32,
-    /// Mip-Splatting 2D filter; see [`FrameParams::mip_filter`].
-    pub mip_filter: bool,
-    /// Rings at the splats' edges; see [`FrameParams::rings`]. A diagnostic
-    /// view, so not saved: the app always starts without it.
-    #[serde(skip)]
-    pub rings: bool,
-    /// Gray out and tint locked splats so they stand out.
-    pub tint_locked: bool,
-    /// Draw a grid on the ground plane.
-    pub grid: bool,
-    /// Draw the world axes at the origin.
-    pub origin_axes: bool,
-    /// Show the view cube in the viewport's corner.
-    pub view_cube: bool,
-}
-
-impl Default for ViewSettings {
-    fn default() -> Self {
-        Self {
-            max_sh_degree: 3,
-            mip_filter: false,
-            rings: false,
-            tint_locked: true,
-            grid: true,
-            origin_axes: true,
-            view_cube: true,
-        }
-    }
-}
+/// User-facing render options, set from the View menu (rendered with
+/// [`FrameParams::mip_filter`], [`FrameParams::rings`] and so on). In the
+/// plugin API, so View menu items can change them.
+pub use gw_plugin_api::ViewSettings;
 
 /// One frame's draw request. egui runs `prepare`/`paint` later, during rendering.
 struct ViewportCallback {

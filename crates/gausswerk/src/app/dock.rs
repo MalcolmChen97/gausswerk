@@ -7,6 +7,8 @@ use gw_plugin_api::{
     CameraFocus, OverlayContext, PanelCategory, ToolAction, ToolContext, ViewInfo,
 };
 
+use gw_render::Projection;
+
 use super::GausswerkApp;
 use crate::viewport;
 
@@ -395,6 +397,7 @@ impl GausswerkApp {
             // `to_y_up` turns the scene's up axis to +Y; its inverse turns +Y to it.
             up_frame: self.camera.up.to_y_up().inverse(),
             eye: self.camera.eye(),
+            orthographic: self.camera.projection == Projection::Orthographic,
         }
     }
 
@@ -450,7 +453,7 @@ impl GausswerkApp {
             });
             ui.separator();
         }
-        self.view_settings_ui(ui);
+        self.view_settings_ui(ui, false);
     }
 
     fn history_tab(&mut self, ui: &mut egui::Ui) {
