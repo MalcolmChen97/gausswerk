@@ -15,9 +15,10 @@
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
 //! lists its widgets, the host draws them (see `panel.rs` and `widget.rs`).
 //! So is a tool's: the host sends it what the pointer does (and the keys
-//! and surface points it asked for), and it answers with selection strokes
-//! and marks to draw (see `tool.rs`). Its file formats and background jobs
-//! run on worker threads, each call in a fresh instance (see `format.rs`,
+//! and surface points it asked for, and the drags of a gizmo it shows), and
+//! it answers with selection strokes and marks to draw (see `tool.rs` and
+//! `gizmo.rs`). Its file formats and background jobs run on worker
+//! threads, each call in a fresh instance (see `format.rs`,
 //! `mesh.rs` and `job.rs`); a mesh format may fetch the files a file refers
 //! to, from its folder only (see `files.rs`). Compiled code can be kept
 //! between runs (see `cache.rs`).
@@ -26,6 +27,7 @@ mod cache;
 mod edit;
 mod files;
 mod format;
+mod gizmo;
 mod host;
 mod job;
 mod mesh;
@@ -49,14 +51,15 @@ use wasmtime_wasi::WasiCtxBuilder;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Shader};
 pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker, Shape};
+use bindings::optional::gausswerk::plugin::tool_control::GizmoTransform;
 // `panels2`'s widgets, which the host works with (an old `panels` one is
 // turned into one of them).
 pub use bindings::optional::exports::gausswerk::plugin::panels2::{
     Choice, Event, Image, Number, Plot, Series, Slider, TextArea, Value, Widget, WidgetKind,
 };
 use bindings::optional::exports::gausswerk::plugin::{
-    formats, jobs, mesh_formats, overlays, panels, panels2, settings, tool_keys, tool_picks,
-    tool_settings, tools,
+    formats, jobs, mesh_formats, overlays, panels, panels2, settings, tool_gizmo, tool_keys,
+    tool_picks, tool_settings, tools,
 };
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
@@ -80,10 +83,11 @@ mod bindings {
 
     /// The `full-plugin` world, for its optional exports (`panels`,
     /// `panels2`, `overlays`, `settings`, `formats`, `jobs`, `tools`,
-    /// `tool-settings`, `tool-keys`, `tool-picks`, `mesh-formats`), each looked up on its
-    /// own. They have their own bindings because a component built for the
-    /// `plugin` world must still load, and `Plugin` above would refuse one
-    /// without them if it were generated from this world. The interfaces both worlds use are
+    /// `tool-settings`, `tool-keys`, `tool-picks`, `tool-gizmo`,
+    /// `mesh-formats`), each looked up on its own. They have their own
+    /// bindings because a component built for the `plugin` world must
+    /// still load, and `Plugin` above would refuse one without them if it
+    /// were generated from this world. The interfaces both worlds use are
     /// taken from above rather than generated again, so their types are
     /// the same.
     pub mod optional {
@@ -256,8 +260,11 @@ impl PluginHost {
         let tool_settings = optional!(tool_settings);
         let tool_keys = optional!(tool_keys);
         let tool_picks = optional!(tool_picks);
-        // So `pick-surface` can say there's nothing to answer it.
+        let tool_gizmo = optional!(tool_gizmo);
+        // So `pick-surface` and `show-gizmo` can say there's nothing to
+        // answer them.
         store.data_mut().tool.picks = tool_picks.is_some();
+        store.data_mut().tool.gizmos = tool_gizmo.is_some();
         store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
         store.set_epoch_deadline(ticks.0);
@@ -337,6 +344,7 @@ impl PluginHost {
                     tool_settings,
                     tool_keys,
                     tool_picks,
+                    tool_gizmo,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
@@ -506,6 +514,7 @@ struct Running {
     tool_settings: Option<tool_settings::Guest>,
     tool_keys: Option<tool_keys::Guest>,
     tool_picks: Option<tool_picks::Guest>,
+    tool_gizmo: Option<tool_gizmo::Guest>,
 }
 
 /// Why a call failed.
@@ -724,7 +733,45 @@ impl Instance {
         .map_err(CallError::Plugin)
     }
 
-    /// The pick and preview the last tool call asked for.
+    /// What tool `tool` does about a drag of its gizmo, which has taken it
+    /// to `transform`. The end of one (`done`) counts as a change, as a
+    /// release does.
+    fn gizmo_moved(
+        &self,
+        tool: &str,
+        transform: GizmoTransform,
+        done: bool,
+        doc: &Document,
+    ) -> Result<tools::Response, CallError> {
+        if done {
+            self.changed();
+        }
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let Running {
+                store, tool_gizmo, ..
+            } = running;
+            let gizmos = tool_gizmo
+                .as_ref()
+                .expect("only tools with gizmos get them");
+            allowing_tool(store, |store| {
+                gizmos.call_gizmo_moved(store, tool, transform, done, doc)
+            })
+        })?
+        .map_err(CallError::Plugin)
+    }
+
+    /// Tells the store whether the active tool's gizmo is being dragged,
+    /// before one of the tool's calls.
+    fn set_gizmo_dragged(&self, dragged: bool) {
+        self.running
+            .borrow_mut()
+            .store
+            .data_mut()
+            .tool
+            .gizmo_dragged = dragged;
+    }
+
+    /// The pick, preview and gizmo the last tool call asked for.
     fn take_asked(&self) -> tool::Asked {
         tool::take(&mut self.running.borrow_mut().store)
     }
@@ -1078,8 +1125,8 @@ fn allowing<R>(
     job::allowing(store, |store| edit::allowing(store, f))
 }
 
-/// Calls `f` (a tool's `input`, `key` or `picked`) with `start-job`, edits,
-/// picks and previews allowed.
+/// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
+/// `start-job`, edits, picks, previews and gizmos allowed.
 fn allowing_tool<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,

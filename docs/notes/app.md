@@ -20,7 +20,8 @@
   and a Thin Out panel, written only against `gw-plugin-api`). The API re-exports `gw_core`,
   `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
   `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
-  (`interact`, `row_matrix`, `gizmo_transform`, `matrix`).
+  (`interact`, or its halves `update` and `draw`; `row_matrix`, `gizmo_transform`,
+  `matrix`).
 - Menu items (`gw_plugin_api::MenuItem`, `Registry::register_menu_item`): a name, a `Menu`
   (Edit / View / Splats), a group (listed together, groups apart, in first-registration order,
   after the app's own entries: `app/menus.rs::layout`), an optional `KeyboardShortcut`, hints,
@@ -213,7 +214,30 @@
   `MeshScene`, or holds the `Catalog` (the scene being written, numbered by `Id`). The
   resolver's `Files` (`files.rs`) has the canonicalized folder of the path the loader
   passes to `MeshFormat::read_from`; `parts` checks a path's text, `fetch` canonicalizes
-  and checks the prefix, the size and the count (`MAX_FILES`).
+  and checks the prefix, the size and the count (`MAX_FILES`). WIT 0.1.14 adds
+  `show-gizmo` / `hide-gizmo` (and the `gizmo` record, `gizmo-modes` flags,
+  `gizmo-orientation`) to `tool-control` and the optional `tool-gizmo` export
+  (`gizmo-moved`). `gizmo.rs`: `check` turns a `gizmo` into a `Spec` (a `Trs`, rotation
+  normalized; finite; scale at least 1e-6 a side; modes to the gizmo crate's
+  `EnumSet<GizmoMode>`), recorded as `Asked::gizmo` (`Request::Show` / `Hide`) when
+  `ToolState::gizmo_refused` lets it (`gizmos`: the export is there; `open`; not
+  `gizmo_dragged`, which `WasmTool::before_call` sets before each of the tool's calls).
+  `respond` makes or updates `WasmTool::gizmo` (`Shown`; an unchanged spec is left alone,
+  so showing at every hover doesn't flicker). Each `update`: after the keys and before
+  the pointer, `Shown::update` configures the gizmo (the app's view, size 90 as the
+  Move tool's) and feeds it the pointer with `gw_plugin_api::gizmo::update` (the
+  helper's `interact` split into `update` + `draw`); a press while `is_focused` starts
+  a drag (only while `can_edit`; one under way goes on, as a tool's own drag does), each
+  changed target (`from_target`: finite, not flattened) is a `gizmo-moved` with `done`
+  false, and the release one with `done` true, the spec taking the dragged transform.
+  While dragged the pointer isn't sent to `input`. The gizmo is drawn last, over the
+  marks (`Shown::draw`, updating without the pointer first if shown since). Deactivating
+  drops it, without `done`. `Instance::gizmo_moved` counts `done` as a change. Tests
+  drive the example's Box Select 3D with a perspective `ToolApp::view` (the gizmo found
+  among the frame's `Shape::Mesh`es): placed by a pick, its X arrow dragged with no pick
+  asked, the box's lines following and the status at `done`; Enter's filter, Delete
+  hiding it, deactivation dropping it; the Mark Test's bad gizmos and its refusals
+  while dragged, and hiding at `done`.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

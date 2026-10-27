@@ -4,8 +4,8 @@ Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat
 formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
 (tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
 (jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots), 13
-(tools' surface picks and hit previews) and 14 (mesh formats, and the files a file
-refers to) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
+(tools' surface picks and hit previews), 14 (mesh formats, and the files a file
+refers to) and 15 (a gizmo for tools) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
 `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -90,7 +90,7 @@ plugin sandbox, a Web Worker per plugin):
     host refuses it at any other time). Cancelling needs no cooperation: the clock that
     enforces time limits checks a job's cancel flag at every tick instead
     (`epoch_deadline_callback`), and stops it where it is. Edits (`editing`) are asked
-    for the same way, and so are a tool's surface picks and hit previews
+    for the same way, and so are a tool's surface picks, hit previews and gizmo
     (`tool-control`), which would otherwise have been new fields of records.
 13. **A plugin's commands work out what they touch when applied.** The app applies
     commands after the frame, so a call's edits and selections are all made against
@@ -536,6 +536,68 @@ plugin sandbox, a Web Worker per plugin):
   test checks `read_from` gets the path, and an app test (`wasm-plugins`) opens a mesh
   list through the loader and has a list reaching `..` refused.
 
+## What's in phase 15
+
+- WIT 0.1.14: `show-gizmo(gizmo)` and `hide-gizmo()` in the imported `tool-control`
+  (with the `gizmo` record: a `gizmo-transform` of translation, rotation as w, x, y, z,
+  as `document.rotations` has it, and scale; `gizmo-modes` flags, translate, rotate and
+  scale; and a `gizmo-orientation`, local or global), and the `tool-gizmo` export
+  (`gizmo-moved(tool, transform, done, doc)`, answered with `tools`' `response`), in
+  `full-plugin`. New functions and types in an imported interface are additive, so a
+  guest built for 0.1.12 still links; as for picks (design idea 12), the tool asks
+  during its calls rather than returning a gizmo in a new field of `response`.
+- The host keeps the gizmo (`WasmTool::gizmo`, `gizmo.rs`): it's shown until the tool
+  hides it, shows another or is deactivated, and drawn every frame as the app's Move,
+  Rotate and Scale tools draw theirs (`gw_plugin_api::gizmo`, size 90), last, over the
+  tool's marks. That helper's `interact` was split into `update` and `draw` for this:
+  the pointer must go to the gizmo before the tool hears it, but the gizmo is drawn
+  after the marks the tool's answers bring. Showing the same gizmo again changes
+  nothing, so a tool can show it at every call without it flickering.
+- The gizmo follows a drag itself, from the transform shown (the gizmo crate works out
+  each move from where the drag started and where it is now), and stays where it's let
+  go: the tool needn't show it again at every move, and a plugin slow to answer doesn't
+  make it lag. The tool hears where it is (`gizmo-moved`, `done` false) when a frame's
+  drag moved it, and once more when it's let go (`done` true, always, even if it didn't
+  move): one undoable edit then, as a slider's `done` gives. A scale dragged to (nearly)
+  zero, or numbers that aren't, are left out: the gizmo stays at its last good place.
+- The pointer: as the app's lattice tool does with its gizmo, the gizmo has it first.
+  A press on a handle (the gizmo "focused", the test the gizmo itself makes) starts its
+  drag, and the tool hears neither the press nor the moves (`input` isn't called) until
+  it's let go; then the next move is a `hover`. A press elsewhere is the tool's, and the
+  gizmo doesn't react to it. Hovers over the gizmo still reach the tool. Alt + left
+  orbits, as everywhere.
+- While dragged it can't be shown again or hidden (`show-gizmo` and `hide-gizmo` fail,
+  in `gizmo-moved` before `done` and in a `picked` answered meanwhile): its drag works
+  from the transform it started at, so a new one mid-drag would jump, and ending the
+  drag from under the user's hand isn't what they asked. At `done` the tool can do
+  either. Deactivating drops a drag under way without `done`, as other half-done work.
+- A drag only begins while edits can be made (`can_edit`), as a tool's own press only
+  reaches it then; one under way goes on, as a tool's own drag does.
+- Checks: finite numbers, a rotation that isn't (nearly) zero (normalized), no scale
+  within 1e-6 of zero (a flattened gizmo can't be dragged back out), at least one mode;
+  each refusal says why. `show-gizmo` fails if the plugin doesn't export `tool-gizmo`,
+  so a gizmo is never shown whose drags go nowhere.
+- No gizmo keys or orientation of the app's: W, E and R pick the app's Move, Rotate and
+  Scale tools (there's no shared mode for one gizmo to switch), so a tool switches its
+  gizmo's modes from its options or its keys. The app's Global / Local row is about the
+  selection's axes (with Edit and Auto buttons acting on the selection), and whether a
+  tool shows it is `Tool::uses_orientation`, which a plugin's tool would have to say at
+  load in a field `tool-info` can't grow; so the tool picks the orientation itself.
+- The example's Box Select 3D (`box_select.rs`): a click asks for the surface under the
+  pointer and puts a box there (a tenth of the distance from the camera across, drawn
+  as scene lines), with a gizmo; the gizmo moves, turns or sizes it (Move, Rotate or
+  Scale in its options, shown again at its next call); Enter selects the splats inside
+  it with a GPU filter whose parameters are the box's inverse; Delete hides the gizmo
+  and takes the box away. Its `misbehave` Mark Test shows a gizmo at a press, asks for
+  bad ones at a hover, tries to show and hide one while it's dragged, and hides it when
+  let go.
+- Tests (`gw-plugin-wasm`, kittest, no GPU): the box placed by a pick with its gizmo
+  drawn there (the frame's meshes), its X arrow dragged with no pick asked (the press
+  didn't reach `input`), the box's lines following and `done`'s status where it was let
+  go, the next press the tool's again, Enter's filter, Delete and deactivation dropping
+  the gizmo; bad gizmos refused with their reasons; showing and hiding refused while
+  dragged, and hiding at `done`.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -553,7 +615,7 @@ plugin sandbox, a Web Worker per plugin):
   of other calls; a hover that does real work (reading the document) slows the UI. Each
   of its keys' events (a press, each repeat, a release) is a call too, and so is each
   answered pick, of which a tool that picks while hovering gets about one per GPU
-  readback (a frame or a few).
+  readback (a frame or a few), and each frame a gizmo is dragged and moves.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -578,10 +640,13 @@ plugin sandbox, a Web Worker per plugin):
 - **More from images:** a guest-held image (a resource the guest updates) so an
   unchanged one doesn't cross the boundary with every view; clicks on an image or plot
   (the point under the pointer) as events.
-- **More for tools:** a gizmo. Escape for a tool that needs it: the tool would have to
+- **More for tools:** Escape for a tool that needs it: the tool would have to
   say whether it used the key (as `Tool::cancel` does), so that the app can leave the
   tool otherwise; that's a new function, not a name in `keys`. A pick's normal and the
-  splat or mesh it found, which the app's pick API doesn't read back yet.
+  splat or mesh it found, which the app's pick API doesn't read back yet. More from the
+  gizmo: snapping (the app's axes editor snaps to 15° with Ctrl), which handle is
+  dragged, several targets, and the shared Global / Local setting (which needs
+  `uses-orientation` in a `tool-info2`).
 - **Project formats:** a `project-formats` export whose read gets a document builder
   (layers: splats through a `cloud-builder` per layer, meshes through a `mesh-builder`
   per layer, each with a name, transform, visibility and color adjustment; the camera,

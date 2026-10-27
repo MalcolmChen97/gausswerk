@@ -23,6 +23,18 @@ pub fn interact(
     ctx: &ToolContext<'_>,
     targets: &[Transform],
 ) -> Option<(GizmoResult, Vec<Transform>)> {
+    let result = update(gizmo, ctx, targets);
+    draw(gizmo, ctx);
+    result
+}
+
+/// [`interact`] without drawing, for a tool that draws the gizmo later in
+/// the frame (over what it draws itself) with [`draw`].
+pub fn update(
+    gizmo: &mut Gizmo,
+    ctx: &ToolContext<'_>,
+    targets: &[Transform],
+) -> Option<(GizmoResult, Vec<Transform>)> {
     let (cursor, drag_started, dragging) = ctx.ui.input(|i| {
         (
             i.pointer.hover_pos().unwrap_or_default(),
@@ -34,7 +46,7 @@ pub fn interact(
         pixels_per_point: ctx.ui.ctx().pixels_per_point(),
         ..*gizmo.config()
     });
-    let result = gizmo.update(
+    gizmo.update(
         GizmoInteraction {
             cursor_pos: (cursor.x, cursor.y),
             hovered: ctx.response.hovered(),
@@ -42,8 +54,11 @@ pub fn interact(
             dragging,
         },
         targets,
-    );
+    )
+}
 
+/// Draws `gizmo` as its last update left it.
+pub fn draw(gizmo: &Gizmo, ctx: &ToolContext<'_>) {
     let draw = gizmo.draw();
     ctx.painter.add(Mesh {
         indices: draw.indices,
@@ -59,7 +74,6 @@ pub fn interact(
             .collect(),
         ..Default::default()
     });
-    result
 }
 
 /// glam (column-major, f32) to the gizmo's row-major f64 matrices, e.g. for

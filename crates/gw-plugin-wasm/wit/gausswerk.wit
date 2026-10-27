@@ -29,8 +29,11 @@
 // comes to (`tool-picks`), not as new fields of `pointer` or `stroke`.
 // 0.1.13 adds mesh formats (`mesh-formats`, lent `mesh-io`'s handles) and
 // the `files` a format is lent to fetch the files a file refers to.
+// 0.1.14 gives tools a transform gizmo: new functions and types in the
+// imported `tool-control` (`show-gizmo`, `hide-gizmo`), and the
+// `tool-gizmo` export its drags come to.
 
-package gausswerk:plugin@0.1.13;
+package gausswerk:plugin@0.1.14;
 
 interface types {
     // The app menu an item goes in.
@@ -922,7 +925,8 @@ world plugin-with-panels2 {
 }
 
 // What a tool asks the host for during one of its calls (`tools.input`,
-// `tool-keys.key`, `tool-picks.picked`), recorded and acted on once the
+// `tool-keys.key`, `tool-picks.picked` and, since 0.1.14,
+// `tool-gizmo.gizmo-moved`), recorded and acted on once the
 // call returns, as `start-job` is: asking is a call, so the answers'
 // records (`response`, `stroke`) needn't change. Asked for at any other
 // time, they fail. Since 0.1.12.
@@ -970,6 +974,62 @@ interface tool-control {
     // stroke's first step stays for the whole stroke; without it, the
     // hits aren't shown. Fails for numbers that aren't.
     preview-hits: func(paint: hit-paint) -> result<_, string>;
+
+    // The handles a gizmo has. Since 0.1.14.
+    flags gizmo-modes {
+        // Arrows and planes that move it.
+        translate,
+        // Rings that turn it.
+        rotate,
+        // Handles that stretch it along an axis or two, and its outer ring
+        // scales it evenly.
+        scale,
+    }
+
+    // Which axes a gizmo's handles follow. Since 0.1.14.
+    enum gizmo-orientation {
+        // Its own: the scene's, turned by its rotation.
+        local,
+        // The scene's.
+        global,
+    }
+
+    // Where a gizmo is: something of this scale, turned by this rotation,
+    // then moved to this translation, in the scene (world space). Since
+    // 0.1.14.
+    record gizmo-transform {
+        translation: tuple<f32, f32, f32>,
+        // A quaternion, w, x, y, z (as `document.rotations`); not zero,
+        // and normalized by the host.
+        rotation: tuple<f32, f32, f32, f32>,
+        // Along its own axes; none of them zero, nor within a millionth of
+        // it: a flattened transform can't be dragged back out.
+        scale: tuple<f32, f32, f32>,
+    }
+
+    // A transform gizmo, as the app's Move, Rotate and Scale tools show.
+    // Since 0.1.14.
+    record gizmo {
+        transform: gizmo-transform,
+        // At least one.
+        modes: gizmo-modes,
+        orientation: gizmo-orientation,
+    }
+
+    // Shows `gizmo`, replacing the one shown, until the tool hides it,
+    // shows another or is deactivated. The user can drag it: a press on
+    // one of its handles is the gizmo's, not the tool's (`tools.input`
+    // hears nothing more until it's let go), and each move goes to
+    // `tool-gizmo.gizmo-moved`. The gizmo follows the drag on its own,
+    // and stays where it's let go: the tool needn't show it again. Fails
+    // if the plugin doesn't export `tool-gizmo`, for numbers that aren't,
+    // a zero rotation or scale, no modes, and while the gizmo is dragged
+    // (in `gizmo-moved` before `done`). Within a call, the last of
+    // `show-gizmo` and `hide-gizmo` counts. Since 0.1.14.
+    show-gizmo: func(gizmo: gizmo) -> result<_, string>;
+    // Hides the gizmo, if one is shown. Fails while it's dragged, as
+    // `show-gizmo` does. Since 0.1.14.
+    hide-gizmo: func() -> result<_, string>;
 }
 
 // The surface points a tool asks for with `tool-control.pick-surface`.
@@ -995,6 +1055,23 @@ interface tool-picks {
     // and edits, jobs and more picks can be asked for. An error is shown
     // in the status bar.
     picked: func(tool: string, pick: surface-pick, doc: borrow<document>) -> result<response, string>;
+}
+
+// The drags of the gizmo a tool shows (`tool-control.show-gizmo`). Since
+// 0.1.14.
+interface tool-gizmo {
+    use host.{document};
+    use tools.{response};
+    use tool-control.{gizmo-transform};
+
+    // The user dragged the gizmo tool `tool` shows: `transform` is where
+    // it is now (the one shown, moved, turned or scaled by the drag). Sent
+    // when it moves while it's dragged, with `done` false, and once more
+    // when it's let go, with `done` true, so the tool can make one
+    // undoable edit then. Answered like `tools.input`: the response's
+    // marks replace the ones drawn, and edits, jobs and picks can be asked
+    // for. An error is shown in the status bar.
+    gizmo-moved: func(tool: string, transform: gizmo-transform, done: bool, doc: borrow<document>) -> result<response, string>;
 }
 
 // What a mesh format is lent: the scene it reads a file into, or the scene
@@ -1228,7 +1305,7 @@ interface mesh-formats {
     write-mesh: func(format: string, scene: borrow<mesh-scene>, out: borrow<output>) -> result<_, string>;
 }
 
-// Everything a plugin can export, as of 0.1.13. A guest that needs less can
+// Everything a plugin can export, as of 0.1.14. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -1248,4 +1325,5 @@ world full-plugin {
     import mesh-io;
     import files;
     export mesh-formats;
+    export tool-gizmo;
 }

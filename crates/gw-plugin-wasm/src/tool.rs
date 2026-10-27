@@ -1,11 +1,12 @@
 //! Sandboxed tools: the host's side of the `tools`, `tool-settings`,
-//! `tool-keys`, `tool-control` and `tool-picks` interfaces of
-//! `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the plugin
-//! what the pointer does (`input`, only when something changed), the keys
-//! it asked for (`key`) and the surface points it asked for (`picked`), and
-//! turns its answers into the same selection steps, picks and commands a
-//! compiled-in tool would make. What it draws is data too (`mark`s), kept
-//! and drawn every frame until its next answer.
+//! `tool-keys`, `tool-control`, `tool-picks` and `tool-gizmo` interfaces
+//! of `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the
+//! plugin what the pointer does (`input`, only when something changed),
+//! the keys it asked for (`key`), the surface points it asked for
+//! (`picked`) and the drags of the gizmo it shows (`gizmo-moved`, see
+//! `gizmo.rs`), and turns its answers into the same selection steps, picks
+//! and commands a compiled-in tool would make. What it draws is data too
+//! (`mark`s), kept and drawn every frame until its next answer.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -27,7 +28,8 @@ use crate::bindings::optional::exports::gausswerk::plugin::tools::{
     Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
     ToolInfo,
 };
-use crate::bindings::optional::gausswerk::plugin::tool_control::{self, HitPaint};
+use crate::bindings::optional::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
+use crate::gizmo::{self, Moved, Request, Shown};
 use crate::host::State;
 use crate::panel::{MAX_SHAPES, color32, kept_settings};
 use crate::widget::{Images, draw};
@@ -126,6 +128,7 @@ pub(crate) struct PickRequest {
 pub(crate) struct Asked {
     pub pick: Option<PickRequest>,
     pub preview: Option<PaintPreview>,
+    pub gizmo: Option<Request>,
 }
 
 /// A store's part in tools' requests.
@@ -134,9 +137,31 @@ pub(crate) struct ToolState {
     /// The plugin exports `tool-picks`, so a pick it asks for can be
     /// answered.
     pub picks: bool,
-    /// A tool's call that may ask for picks and previews is running.
+    /// The plugin exports `tool-gizmo`, so a gizmo it shows can be
+    /// dragged.
+    pub gizmos: bool,
+    /// The active tool's gizmo is being dragged: it can't be shown again
+    /// or hidden until it's let go.
+    pub gizmo_dragged: bool,
+    /// A tool's call that may ask for picks, previews and gizmos is
+    /// running.
     open: bool,
     asked: Asked,
+}
+
+impl ToolState {
+    /// Why the tool can't show or hide its gizmo now, if it can't.
+    fn gizmo_refused(&self) -> Option<&'static str> {
+        if !self.gizmos {
+            Some("the plugin doesn't export `tool-gizmo`")
+        } else if !self.open {
+            Some(NOT_NOW)
+        } else if self.gizmo_dragged {
+            Some("not while the gizmo is dragged: it follows the pointer until it's let go")
+        } else {
+            None
+        }
+    }
 }
 
 impl tool_control::Host for State {
@@ -166,12 +191,33 @@ impl tool_control::Host for State {
             paint_preview(&paint).map(|preview| state.asked.preview = Some(preview))
         })
     }
+
+    fn show_gizmo(&mut self, gizmo: Gizmo) -> wasmtime::Result<Result<(), String>> {
+        let state = &mut self.tool;
+        Ok(match state.gizmo_refused() {
+            Some(why) => Err(why.into()),
+            None => gizmo::check(&gizmo).map(|spec| state.asked.gizmo = Some(Request::Show(spec))),
+        })
+    }
+
+    fn hide_gizmo(&mut self) -> wasmtime::Result<Result<(), String>> {
+        let state = &mut self.tool;
+        Ok(match state.gizmo_refused() {
+            Some(why) => Err(why.into()),
+            None => {
+                state.asked.gizmo = Some(Request::Hide);
+                Ok(())
+            }
+        })
+    }
 }
 
-const NOT_NOW: &str = "picks and previews can only be asked for during `input`, `key` and `picked`";
+const NOT_NOW: &str = "picks, previews and gizmos can only be asked for during `input`, `key`, \
+                       `picked` and `gizmo-moved`";
 
-/// Calls `f` (a tool's `input`, `key` or `picked`) with picks and previews
-/// allowed. They're kept in the store for [`take`], unless the call fails.
+/// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
+/// picks, previews and gizmos allowed. They're kept in the store for
+/// [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
@@ -255,6 +301,8 @@ pub(crate) struct WasmTool {
     /// at a time, and a newer request would replace one still waiting,
     /// which then never answers.
     next_pick: Option<PickRequest>,
+    /// The gizmo it shows, if any.
+    gizmo: Option<Shown>,
 }
 
 impl WasmTool {
@@ -281,7 +329,19 @@ impl WasmTool {
             gpu: Vec::new(),
             pick: None,
             next_pick: None,
+            gizmo: None,
         }
+    }
+
+    /// Its gizmo is being dragged: the pointer is the gizmo's.
+    fn gizmo_dragged(&self) -> bool {
+        self.gizmo.as_ref().is_some_and(Shown::dragged)
+    }
+
+    /// Tells the store whether the gizmo is being dragged, before a call
+    /// that may ask to show or hide it.
+    fn before_call(&self) {
+        self.instance.set_gizmo_dragged(self.gizmo_dragged());
     }
 
     /// What the pointer did since it was last sent, if anything worth
@@ -334,6 +394,7 @@ impl WasmTool {
             mode: ctx.selection.mode_with(modifiers).into(),
             camera: camera(ctx),
         };
+        self.before_call();
         let response = self.instance.input(&self.info.id, &pointer, ctx.document);
         self.respond(ctx, response);
     }
@@ -353,6 +414,7 @@ impl WasmTool {
             position,
             camera: camera(ctx),
         };
+        self.before_call();
         let response = self.instance.key(&self.info.id, &event, ctx.document);
         self.respond(ctx, response);
     }
@@ -365,7 +427,25 @@ impl WasmTool {
             at: (request.at[0], request.at[1]),
             point: point.map(|p| (p.x, p.y, p.z)),
         };
+        self.before_call();
         let response = self.instance.picked(&self.info.id, pick, ctx.document);
+        self.respond(ctx, response);
+    }
+
+    /// Feeds the pointer to the gizmo, if one is shown, and tells the
+    /// plugin where a drag took it.
+    fn update_gizmo(&mut self, ctx: &mut ToolContext<'_>) {
+        // `as_mut` lends the gizmo in the `Option` (an `Option<&mut
+        // Shown>`) rather than moving it out.
+        let Some(Moved { transform, done }) = self.gizmo.as_mut().and_then(|g| g.update(ctx))
+        else {
+            return;
+        };
+        let transform = gizmo::plugin_transform(&transform);
+        self.before_call();
+        let response = self
+            .instance
+            .gizmo_moved(&self.info.id, transform, done, ctx.document);
         self.respond(ctx, response);
     }
 
@@ -412,6 +492,14 @@ impl WasmTool {
         if let Some(request) = asked.pick {
             // Replaces one still waiting: the tool wants the newer.
             self.next_pick = Some(request);
+        }
+        match asked.gizmo {
+            Some(Request::Show(spec)) => match &mut self.gizmo {
+                Some(shown) => shown.show(spec),
+                None => self.gizmo = Some(Shown::new(spec)),
+            },
+            Some(Request::Hide) => self.gizmo = None,
+            None => {}
         }
         self.marks = response.marks;
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
@@ -638,12 +726,21 @@ impl Tool for WasmTool {
                 self.send_key(ctx, key);
             }
         }
-        if let Some((kind, at)) = self.pointer_event(ctx) {
+        // Before the pointer: a press on one of its handles is the
+        // gizmo's, and the tool hears nothing of it until it's let go, as
+        // the app's gizmo tools pick nothing then.
+        self.update_gizmo(ctx);
+        if !self.gizmo_dragged()
+            && let Some((kind, at)) = self.pointer_event(ctx)
+        {
             self.send(ctx, kind, at);
         }
         // After the pointer, so a pick it asked for starts this frame.
         self.poll_picks(ctx);
         self.draw_marks(ctx);
+        if let Some(gizmo) = &mut self.gizmo {
+            gizmo.draw(ctx);
+        }
     }
 
     fn deactivate(&mut self) {
@@ -651,6 +748,9 @@ impl Tool for WasmTool {
         self.last = None;
         self.pressed = false;
         self.marks.clear();
+        // A drag under way ends without `done`: the tool drops what's half
+        // done when deactivated.
+        self.gizmo = None;
         // An answer still to come is dropped with its handle.
         self.pick = None;
         self.next_pick = None;

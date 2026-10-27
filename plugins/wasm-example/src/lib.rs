@@ -9,11 +9,12 @@
 //! (`edits.rs`), one in a job that reads the higher SH; a file format
 //! (point lists, `points.rs`); two mesh formats (ASCII STL, and mesh lists
 //! that place STL files from their folder, `meshes.rs`); a panel that runs a background job (Isolated
-//! Splats, `isolated.rs`); and three viewport tools (Erase Brush, Band
-//! Select and Tape Measure, `tools.rs`), the Erase Brush's options kept
-//! between sessions and sized with [ and ], its hits shown as it's
-//! dragged, and the Tape Measure measuring between points on the surface
-//! the GPU finds under the pointer.
+//! Splats, `isolated.rs`); and four viewport tools (Erase Brush, Band
+//! Select and Tape Measure, `tools.rs`, and Box Select 3D,
+//! `box_select.rs`), the Erase Brush's options kept between sessions and
+//! sized with [ and ], its hits shown as it's dragged, the Tape Measure
+//! measuring between points on the surface the GPU finds under the
+//! pointer, and Box Select 3D's box moved, turned and sized with a gizmo.
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -48,6 +49,7 @@ use gausswerk::plugin::host::log;
 use gausswerk::plugin::job_control::{JobOptions, Progress, start_job, start_job_with};
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
+mod box_select;
 mod edits;
 mod isolated;
 mod meshes;

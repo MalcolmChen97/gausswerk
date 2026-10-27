@@ -1,0 +1,381 @@
+//! Sandboxed tools' gizmos: what `tool-control`'s `show-gizmo` asks for,
+//! checked, and the gizmo [`WasmTool`](crate::tool::WasmTool) keeps
+//! showing until the tool hides it. The host drives it as the app's own
+//! gizmo tools do (`gw_plugin_api::gizmo`), and tells the plugin where a
+//! drag takes it (`tool-gizmo.gizmo-moved`).
+
+use gw_plugin_api::ToolContext;
+use gw_plugin_api::gizmo::{self, row_matrix};
+use gw_plugin_api::glam::{Quat, Vec3};
+use gw_plugin_api::gw_core::Trs;
+use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
+use gw_plugin_api::transform_gizmo_egui::math::Transform;
+use gw_plugin_api::transform_gizmo_egui::{
+    EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoVisuals, mint,
+};
+
+use crate::bindings::optional::gausswerk::plugin::tool_control::{
+    self, GizmoModes, GizmoTransform,
+};
+
+/// The smallest scale a gizmo may have along an axis: a flattened
+/// transform can't be dragged back out.
+const MIN_SCALE: f32 = 1e-6;
+
+/// A gizmo a tool asked for, checked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spec {
+    /// Its rotation normalized.
+    pub transform: Trs,
+    pub modes: EnumSet<GizmoMode>,
+    pub orientation: GizmoOrientation,
+}
+
+/// What a tool asked for about its gizmo during one call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Request {
+    Show(Spec),
+    Hide,
+}
+
+/// `gizmo` as the host shows it; an error for one it can't.
+pub(crate) fn check(gizmo: &tool_control::Gizmo) -> Result<Spec, String> {
+    let transform = trs(&gizmo.transform);
+    let Trs {
+        translation,
+        rotation,
+        scale,
+    } = transform;
+    if !(translation.is_finite() && rotation.is_finite() && scale.is_finite()) {
+        return Err("a gizmo with a number that isn't one".into());
+    }
+    // Normalizing divides by the length, which mustn't be (nearly) zero,
+    // nor overflow.
+    let length = rotation.length();
+    if length < 1e-6 || !length.is_finite() {
+        return Err("a gizmo with a zero rotation (not a quaternion)".into());
+    }
+    if scale.abs().min_element() < MIN_SCALE {
+        return Err("a gizmo scaled to zero".into());
+    }
+    let mut modes = EnumSet::new();
+    for (flag, kind) in [
+        (GizmoModes::TRANSLATE, GizmoModeKind::Translate),
+        (GizmoModes::ROTATE, GizmoModeKind::Rotate),
+        (GizmoModes::SCALE, GizmoModeKind::Scale),
+    ] {
+        if gizmo.modes.contains(flag) {
+            modes |= GizmoMode::all_from_kind(kind);
+        }
+    }
+    if modes.is_empty() {
+        return Err("a gizmo with no modes".into());
+    }
+    Ok(Spec {
+        transform: Trs {
+            translation,
+            rotation: rotation / length,
+            scale,
+        },
+        modes,
+        orientation: match gizmo.orientation {
+            tool_control::GizmoOrientation::Local => GizmoOrientation::Local,
+            tool_control::GizmoOrientation::Global => GizmoOrientation::Global,
+        },
+    })
+}
+
+/// A transform from the WIT file (rotation w, x, y, z), as it came.
+fn trs(t: &GizmoTransform) -> Trs {
+    let (x, y, z) = t.translation;
+    let (rw, rx, ry, rz) = t.rotation;
+    let (sx, sy, sz) = t.scale;
+    Trs {
+        translation: Vec3::new(x, y, z),
+        rotation: Quat::from_xyzw(rx, ry, rz, rw),
+        scale: Vec3::new(sx, sy, sz),
+    }
+}
+
+/// `t` as the WIT file has it.
+pub(crate) fn plugin_transform(t: &Trs) -> GizmoTransform {
+    let (p, r, s) = (t.translation, t.rotation, t.scale);
+    GizmoTransform {
+        translation: (p.x, p.y, p.z),
+        rotation: (r.w, r.x, r.y, r.z),
+        scale: (s.x, s.y, s.z),
+    }
+}
+
+/// `t` as the gizmo crate's target (f64, `mint` types).
+fn target(t: &Trs) -> Transform {
+    let v = |v: Vec3| {
+        let v = v.as_dvec3();
+        mint::Vector3 {
+            x: v.x,
+            y: v.y,
+            z: v.z,
+        }
+    };
+    let r = t.rotation.as_dquat();
+    Transform {
+        scale: v(t.scale),
+        rotation: mint::Quaternion {
+            v: mint::Vector3 {
+                x: r.x,
+                y: r.y,
+                z: r.z,
+            },
+            s: r.w,
+        },
+        translation: v(t.translation),
+    }
+}
+
+/// A target the gizmo moved, back as a `Trs`; `None` if a drag scaled it
+/// to (nearly) zero, or into numbers that aren't.
+fn from_target(t: &Transform) -> Option<Trs> {
+    let v = |v: mint::Vector3<f64>| Vec3::new(v.x as f32, v.y as f32, v.z as f32);
+    let r = &t.rotation;
+    let rotation = Quat::from_xyzw(r.v.x as f32, r.v.y as f32, r.v.z as f32, r.s as f32);
+    let trs = Trs {
+        translation: v(t.translation),
+        rotation: rotation.normalize(),
+        scale: v(t.scale),
+    };
+    let finite = trs.translation.is_finite() && trs.rotation.is_finite() && trs.scale.is_finite();
+    (finite && trs.scale.abs().min_element() >= MIN_SCALE).then_some(trs)
+}
+
+/// The gizmo a tool shows, and the drag of it under way.
+pub(crate) struct Shown {
+    spec: Spec,
+    gizmo: Gizmo,
+    /// Where the drag under way has taken it, as last told to the plugin;
+    /// `None` while it isn't dragged.
+    drag: Option<Trs>,
+    /// It was updated with the pointer this frame, so it can be drawn as
+    /// it is; a gizmo shown since is updated without the pointer first.
+    updated: bool,
+}
+
+/// What a frame's pointer did to a gizmo, for the plugin to hear.
+pub(crate) struct Moved {
+    pub transform: Trs,
+    /// The drag is over.
+    pub done: bool,
+}
+
+impl Shown {
+    pub fn new(spec: Spec) -> Self {
+        Self {
+            spec,
+            gizmo: Gizmo::default(),
+            drag: None,
+            updated: false,
+        }
+    }
+
+    /// Shows `spec` instead. The same again changes nothing, so a tool
+    /// can show its gizmo at every call without it flickering (it'd be
+    /// drawn unhovered for a frame).
+    pub fn show(&mut self, spec: Spec) {
+        if spec != self.spec {
+            self.spec = spec;
+            self.updated = false;
+        }
+    }
+
+    /// The user is dragging it: until they let go the pointer is the
+    /// gizmo's, not the tool's.
+    pub fn dragged(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn configure(&mut self, ctx: &ToolContext<'_>) {
+        self.gizmo.update_config(GizmoConfig {
+            view_matrix: row_matrix(ctx.view.view),
+            projection_matrix: row_matrix(ctx.view.proj),
+            viewport: ctx.response.rect,
+            modes: self.spec.modes,
+            orientation: self.spec.orientation,
+            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            // The size of the app's Move, Rotate and Scale tools' gizmo.
+            visuals: GizmoVisuals {
+                gizmo_size: 90.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+
+    /// Where it is now: as shown, or where the drag has taken it.
+    fn current(&self) -> Transform {
+        target(&self.drag.unwrap_or(self.spec.transform))
+    }
+
+    /// Feeds it the pointer, as the app's gizmo tools do. A drag can only
+    /// begin while edits can be made (`can_edit`); one under way goes on,
+    /// as a tool's own drag does. Returns where a drag took it, if it
+    /// moved, or that it ended (then it stays there).
+    pub fn update(&mut self, ctx: &ToolContext<'_>) -> Option<Moved> {
+        self.configure(ctx);
+        self.updated = true;
+        let targets = [self.current()];
+        if !(ctx.can_edit || self.dragged()) {
+            self.gizmo.update(GizmoInteraction::default(), &targets);
+            return None;
+        }
+        let (pressed, down) = ctx.ui.input(|i| {
+            let p = &i.pointer;
+            (p.primary_pressed() && !i.modifiers.alt, p.primary_down())
+        });
+        let result = gizmo::update(&mut self.gizmo, ctx, &targets);
+        // A press over a handle (the gizmo is "focused" when the pointer is
+        // over one) starts a drag: the same test the gizmo makes.
+        if pressed && self.gizmo.is_focused() && self.drag.is_none() {
+            self.drag = Some(self.spec.transform);
+        }
+        let from = self.drag?;
+        match result.as_ref().and_then(|(_, new)| from_target(&new[0])) {
+            Some(now) if now != from => {
+                self.drag = Some(now);
+                Some(Moved {
+                    transform: now,
+                    done: false,
+                })
+            }
+            // Held still, or moved where it can't be.
+            _ if down => None,
+            _ => {
+                self.drag = None;
+                self.spec.transform = from;
+                Some(Moved {
+                    transform: from,
+                    done: true,
+                })
+            }
+        }
+    }
+
+    /// Draws it, over what the tool drew.
+    pub fn draw(&mut self, ctx: &ToolContext<'_>) {
+        if !std::mem::take(&mut self.updated) {
+            // Shown since this frame's update: placed, but not hovered.
+            self.configure(ctx);
+            let targets = [self.current()];
+            self.gizmo.update(GizmoInteraction::default(), &targets);
+        }
+        gizmo::draw(&self.gizmo, ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gizmo(
+        translation: (f32, f32, f32),
+        rotation: (f32, f32, f32, f32),
+        scale: (f32, f32, f32),
+        modes: GizmoModes,
+    ) -> tool_control::Gizmo {
+        tool_control::Gizmo {
+            transform: GizmoTransform {
+                translation,
+                rotation,
+                scale,
+            },
+            modes,
+            orientation: tool_control::GizmoOrientation::Local,
+        }
+    }
+
+    #[test]
+    fn a_gizmo_is_checked_and_its_rotation_normalized() {
+        let ok = gizmo(
+            (1.0, 2.0, 3.0),
+            (2.0, 0.0, 0.0, 0.0),
+            (1.0, -2.0, 0.5),
+            GizmoModes::TRANSLATE | GizmoModes::SCALE,
+        );
+        let spec = check(&ok).unwrap();
+        assert_eq!(spec.transform.rotation, Quat::IDENTITY);
+        assert_eq!(spec.transform.scale, Vec3::new(1.0, -2.0, 0.5));
+        assert!(spec.modes.contains(GizmoMode::TranslateX));
+        assert!(spec.modes.contains(GizmoMode::ScaleUniform));
+        assert!(!spec.modes.contains(GizmoMode::RotateX));
+        // w, x, y, z: a half turn around x.
+        let turned = gizmo(
+            (0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
+            (1.0, 1.0, 1.0),
+            ok.modes,
+        );
+        let rotation = check(&turned).unwrap().transform.rotation;
+        assert_eq!(rotation, Quat::from_xyzw(1.0, 0.0, 0.0, 0.0));
+
+        let one = (1.0, 1.0, 1.0);
+        let cases = [
+            (
+                gizmo((f32::NAN, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), one, ok.modes),
+                "isn't one",
+            ),
+            (
+                gizmo(
+                    (0.0, 0.0, 0.0),
+                    (f32::INFINITY, 0.0, 0.0, 0.0),
+                    one,
+                    ok.modes,
+                ),
+                "isn't one",
+            ),
+            (
+                gizmo((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), one, ok.modes),
+                "zero rotation",
+            ),
+            (
+                gizmo(
+                    (0.0, 0.0, 0.0),
+                    (1.0, 0.0, 0.0, 0.0),
+                    (1.0, 0.0, 1.0),
+                    ok.modes,
+                ),
+                "scaled to zero",
+            ),
+            (
+                gizmo(
+                    (0.0, 0.0, 0.0),
+                    (1.0, 0.0, 0.0, 0.0),
+                    one,
+                    GizmoModes::empty(),
+                ),
+                "no modes",
+            ),
+        ];
+        for (bad, why) in cases {
+            let e = check(&bad).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+    }
+
+    #[test]
+    fn transforms_go_to_the_gizmo_and_back() {
+        let t = Trs {
+            translation: Vec3::new(1.0, -2.0, 3.0),
+            rotation: Quat::from_rotation_y(0.7),
+            scale: Vec3::new(0.5, 2.0, 3.0),
+        };
+        let back = from_target(&target(&t)).unwrap();
+        assert!(back.translation.abs_diff_eq(t.translation, 1e-6));
+        assert!(back.rotation.abs_diff_eq(t.rotation, 1e-6));
+        assert!(back.scale.abs_diff_eq(t.scale, 1e-6));
+        // A drag that flattened it is ignored.
+        let flat = Trs {
+            scale: Vec3::new(1.0, 0.0, 1.0),
+            ..t
+        };
+        assert_eq!(from_target(&target(&flat)), None);
+        assert_eq!(trs(&plugin_transform(&t)), t);
+    }
+}

@@ -504,7 +504,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
 - `SurfacePicker`: hover and click points on the surface (splats or meshes).
 - `gizmo::interact` (plus `row_matrix`, `gizmo_transform`, `matrix`): drive a
   `transform_gizmo_egui` gizmo. Don't use the gizmo crate's own `interact`: it steals
-  the camera's mouse drags.
+  the camera's mouse drags. `gizmo::update` and `gizmo::draw` are its two halves, for a
+  tool that draws the gizmo later in the frame than it feeds it the pointer.
 - `widgets`: compact toggles and value fields for the options bar, `more_options`,
   `selection_mode`, `PanelJob`, and `format_count` for splat/triangle counts
   ("1 234 567"), so every panel writes them alike.
@@ -833,7 +834,23 @@ pointer does rather than handing it a frame to draw:
   in the call whose `tool` stroke begins shows the stroke's hits painted (a color or
   Tint, strength, an opacity) until it finishes, as the app's Paint brush shows its
   strokes. The Erase Brush shows its hits red this way, and the Tape Measure measures
-  between surface points.
+  between surface points;
+- `tool-control`'s `show-gizmo(gizmo)` and `hide-gizmo()` (WIT 0.1.14), with the
+  `tool-gizmo` export: during `input`, `key`, `picked` or `gizmo-moved`, a tool shows a
+  transform gizmo, as the app's Move, Rotate and Scale tools draw, at a transform it
+  picks (translation, rotation as w, x, y, z, scale), with the handles it wants
+  (`translate`, `rotate`, `scale`, any of them) along its own axes or the scene's. The
+  app keeps showing it until the tool hides it, shows another or is deactivated. A press
+  on one of its handles is the gizmo's: `input` hears nothing until it's let go, and
+  `gizmo-moved(tool, transform, done, doc)` hears each move (`done` false) and the end
+  (`done` true, once, for one undoable edit), answered like `input`. The gizmo follows
+  the drag itself and stays where it's let go; while it's dragged it can't be shown
+  again or hidden. Numbers that aren't, a zero rotation or scale, and no handles are
+  refused with the reason. There are no gizmo keys of its own: W, E and R pick the app's
+  tools, so a tool offers its modes in its options or with its keys. The example's Box
+  Select 3D (`box_select.rs`) places a box with a click on the surface, moves, turns and
+  sizes it with a gizmo (mode in its options), and selects what's inside on Enter with a
+  GPU filter.
 
 The example's Erase Brush and Band Select (`tools.rs`):
 

@@ -6,13 +6,15 @@
 //! options are kept between sessions (`tool-settings`), and [ and ] change
 //! its size (`tool-keys`). The Tape Measure asks the GPU for the surface
 //! under the pointer (`pick-surface`, answered in `picked`) and measures
-//! between two clicks.
+//! between two clicks. Box Select 3D is in `box_select.rs`; its calls are
+//! passed on from here.
 
 use std::sync::Mutex;
 
 use crate::Example;
 // Tools' options are the older `panels` interface's widgets.
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::tool_gizmo;
 use crate::exports::gausswerk::plugin::tool_keys::{self, KeyEvent};
 use crate::exports::gausswerk::plugin::tool_picks::{self, SurfacePick};
 use crate::exports::gausswerk::plugin::tool_settings;
@@ -22,9 +24,12 @@ use crate::exports::gausswerk::plugin::tools::{
 };
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::host::log;
-use crate::gausswerk::plugin::tool_control::{HitPaint, pick_surface, preview_hits};
+use crate::gausswerk::plugin::tool_control::{
+    Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, HitPaint, hide_gizmo, pick_surface,
+    preview_hits, show_gizmo,
+};
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
-use crate::{Document, old_widget as widget, thousands};
+use crate::{Document, box_select, old_widget as widget, thousands};
 
 const YELLOW: (f32, f32, f32, f32) = (1.0, 0.8, 0.1, 1.0);
 
@@ -103,6 +108,7 @@ impl tools::Guest for Example {
                 shortcut: None,
                 selects: false,
             },
+            box_select::info(),
         ];
         if cfg!(feature = "misbehave") {
             tools.push(ToolInfo {
@@ -124,6 +130,7 @@ impl tools::Guest for Example {
             "erase" => Ok(erase(&pointer)),
             "band" => Ok(band(&pointer)),
             "tape" => tape(pointer),
+            box_select::ID => box_select::input(pointer),
             "marks" => marks(&pointer),
             _ => Err(format!("no tool {tool}")),
         }
@@ -162,11 +169,15 @@ impl tools::Guest for Example {
                 tape.ends.clear();
                 tape.hover = None;
             }
+            box_select::ID => box_select::deactivate(),
             _ => {}
         }
     }
 
     fn options(tool: String) -> Vec<Widget> {
+        if tool == box_select::ID {
+            return box_select::options();
+        }
         if tool != "erase" {
             return Vec::new();
         }
@@ -187,6 +198,9 @@ impl tools::Guest for Example {
     }
 
     fn set_option(tool: String, event: Event) {
+        if tool == box_select::ID {
+            return box_select::set_option(event);
+        }
         let mut brush = BRUSH.lock().unwrap();
         match (tool.as_str(), event.id.as_str(), event.value) {
             ("erase", "size", Value::Number(size)) => brush.size = size.clamp(2.0, 200.0),
@@ -233,6 +247,7 @@ impl tool_keys::Guest for Example {
     fn keys(tool: String) -> Vec<String> {
         let keys: &[&str] = match tool.as_str() {
             "erase" => &["[", "]"],
+            box_select::ID => &["enter", "delete"],
             // For the host's tests: one of the app's keys, one of its
             // shortcut letters, and keys a tool can't have.
             "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],
@@ -244,6 +259,7 @@ impl tool_keys::Guest for Example {
     fn key(tool: String, event: KeyEvent, _doc: &Document) -> Result<Response, String> {
         match tool.as_str() {
             "erase" => Ok(erase_key(&event)),
+            box_select::ID => box_select::key(event),
             "marks" => marks_key(&event),
             _ => Err(format!("no tool {tool}")),
         }
@@ -252,6 +268,9 @@ impl tool_keys::Guest for Example {
 
 impl tool_picks::Guest for Example {
     fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result<Response, String> {
+        if tool == box_select::ID {
+            return box_select::picked(pick);
+        }
         if tool != "tape" {
             return Err(format!("no picks for {tool}"));
         }
@@ -278,6 +297,21 @@ impl tool_picks::Guest for Example {
             stroke: None,
             marks: tape_marks(&tape),
         })
+    }
+}
+
+impl tool_gizmo::Guest for Example {
+    fn gizmo_moved(
+        tool: String,
+        transform: GizmoTransform,
+        done: bool,
+        _doc: &Document,
+    ) -> Result<Response, String> {
+        match tool.as_str() {
+            box_select::ID => Ok(box_select::gizmo_moved(transform, done)),
+            "marks" => marks_gizmo(done),
+            _ => Err(format!("no gizmo for {tool}")),
+        }
     }
 }
 
@@ -481,7 +515,7 @@ fn tape_marks(tape: &Tape) -> Vec<Mark> {
     marks
 }
 
-fn distance(a: Point, b: Point) -> f32 {
+pub(crate) fn distance(a: Point, b: Point) -> f32 {
     let d = (a.0 - b.0, a.1 - b.1, a.2 - b.2);
     (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt()
 }
@@ -515,10 +549,25 @@ fn marks_key(event: &KeyEvent) -> Result<Response, String> {
     })
 }
 
-/// For the host's tests: a press draws one mark of each kind; a drag asks
-/// to delete splat 1 but answers with a mark that isn't a number, so
-/// nothing it asked for may be done; a release fails.
+/// The Mark Test's gizmo: at the origin, unturned, unscaled.
+const UNMOVED: GizmoTransform = GizmoTransform {
+    translation: (0.0, 0.0, 0.0),
+    rotation: (1.0, 0.0, 0.0, 0.0),
+    scale: (1.0, 1.0, 1.0),
+};
+
+/// For the host's tests: a press draws one mark of each kind and shows a
+/// gizmo at the origin; a drag asks to delete splat 1 but answers with a
+/// mark that isn't a number, so nothing it asked for may be done; a
+/// release fails. A hover asks for gizmos that can't be shown.
 fn marks(pointer: &Pointer) -> Result<Response, String> {
+    if pointer.kind == PointerKind::Press {
+        show_gizmo(Gizmo {
+            transform: UNMOVED,
+            modes: GizmoModes::TRANSLATE,
+            orientation: GizmoOrientation::Global,
+        })?;
+    }
     let marks = match pointer.kind {
         PointerKind::Press => vec![
             Mark::Path(Path {
@@ -549,10 +598,72 @@ fn marks(pointer: &Pointer) -> Result<Response, String> {
         opacity: None,
         only_selected: false,
     };
-    let refused = preview_hits(bad).err().unwrap_or_default();
+    let mut refused = vec![preview_hits(bad).err().unwrap_or_default()];
+    // So are gizmos that can't be shown, each with its reason.
+    if pointer.kind == PointerKind::Hover {
+        let bad = [
+            (
+                GizmoTransform {
+                    translation: (f32::NAN, 0.0, 0.0),
+                    ..UNMOVED
+                },
+                GizmoModes::TRANSLATE,
+            ),
+            (
+                GizmoTransform {
+                    rotation: (0.0, 0.0, 0.0, 0.0),
+                    ..UNMOVED
+                },
+                GizmoModes::ROTATE,
+            ),
+            (
+                GizmoTransform {
+                    scale: (1.0, 0.0, 1.0),
+                    ..UNMOVED
+                },
+                GizmoModes::SCALE,
+            ),
+            (UNMOVED, GizmoModes::empty()),
+        ];
+        for (transform, modes) in bad {
+            let gizmo = Gizmo {
+                transform,
+                modes,
+                orientation: GizmoOrientation::Global,
+            };
+            refused.push(show_gizmo(gizmo).err().unwrap_or_default());
+        }
+    }
     Ok(Response {
-        actions: vec![Action::Status(format!("{:?}; {refused}", pointer.kind))],
+        actions: vec![Action::Status(format!(
+            "{:?}; {}",
+            pointer.kind,
+            refused.join("; ")
+        ))],
         stroke: None,
         marks,
+    })
+}
+
+/// For the host's tests: the Mark Test's gizmo can't be shown again or
+/// hidden while it's dragged, which it says; once let go it hides it.
+fn marks_gizmo(done: bool) -> Result<Response, String> {
+    let status = if done {
+        hide_gizmo()?;
+        "let go".to_owned()
+    } else {
+        let gizmo = Gizmo {
+            transform: UNMOVED,
+            modes: GizmoModes::ROTATE,
+            orientation: GizmoOrientation::Local,
+        };
+        let shown = show_gizmo(gizmo).err().unwrap_or_default();
+        let hidden = hide_gizmo().err().unwrap_or_default();
+        format!("dragged; {shown}; {hidden}")
+    };
+    Ok(Response {
+        actions: vec![Action::Status(status)],
+        stroke: None,
+        marks: Vec::new(),
     })
 }

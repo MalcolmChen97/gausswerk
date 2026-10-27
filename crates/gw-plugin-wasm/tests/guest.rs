@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gw_plugin_api::egui;
+use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 // Renamed: `Command` is std's process builder here.
@@ -1290,6 +1291,9 @@ struct ToolApp {
     /// What it drew in the scene last frame.
     scene: SceneGeometry,
     tool: &'static str,
+    /// How the viewport sees the scene: identity matrices unless a test
+    /// says otherwise.
+    view: ViewInfo,
     /// The viewport, in points.
     viewport: egui::Rect,
     /// The keys pressed that the tool left for the app, every frame's.
@@ -1306,6 +1310,10 @@ impl ToolApp {
             actions: Vec::new(),
             scene: SceneGeometry::default(),
             tool,
+            view: ViewInfo {
+                view: Mat4::IDENTITY,
+                proj: Mat4::IDENTITY,
+            },
             viewport: egui::Rect::NOTHING,
             unclaimed: Vec::new(),
             text: String::new(),
@@ -1351,16 +1359,14 @@ impl ToolApp {
         self.viewport = rect;
         let painter = ui.painter_at(rect);
         let scene = ScenePainter::new(1.0);
+        let view = self.view;
         with_context(&self.doc, &mut self.actions, |editor| {
             let mut ctx = ToolContext {
                 ui,
                 response: &response,
                 painter: &painter,
                 scene: &scene,
-                view: ViewInfo {
-                    view: Mat4::IDENTITY,
-                    proj: Mat4::IDENTITY,
-                },
+                view,
                 editor,
             };
             tool.update(&mut ctx);
@@ -1728,6 +1734,16 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
         status.contains("a paint with a number that isn't one"),
         "{status}"
     );
+    // So were gizmos that can't be shown, each with its reason.
+    for why in [
+        "a gizmo with a number that isn't one",
+        "a gizmo with a zero rotation",
+        "a gizmo scaled to zero",
+        "a gizmo with no modes",
+    ] {
+        assert!(status.contains(why), "{why} in {status}");
+    }
+    assert_eq!(gizmo_bounds(&harness), None);
     harness.drag_at(a);
     harness.run();
     let status = harness.state_mut().status().unwrap();
@@ -1790,7 +1806,8 @@ fn a_tools_hits_can_ask_for_gpu_work_done_at_its_next_update() {
     // It asked for a pick too, which `hits` can't.
     assert_eq!(
         status,
-        "2 hits (picks and previews can only be asked for during `input`, `key` and `picked`)"
+        "2 hits (picks, previews and gizmos can only be asked for during `input`, `key`, \
+         `picked` and `gizmo-moved`)"
     );
 }
 
@@ -1865,6 +1882,193 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     harness.state_mut().tool().deactivate();
     harness.step();
     assert!(harness.state().scene.is_empty());
+}
+
+/// Where the gizmo was drawn last frame: the bounds of the triangles drawn
+/// over the viewport (marks and widgets are lines, circles and text).
+fn gizmo_bounds<S>(harness: &Harness<'_, S>) -> Option<egui::Rect> {
+    let mut bounds: Option<egui::Rect> = None;
+    for clipped in &harness.output().shapes {
+        if let egui::Shape::Mesh(mesh) = &clipped.shape {
+            for v in &mesh.vertices {
+                let b = bounds.get_or_insert(egui::Rect::from_min_max(v.pos, v.pos));
+                b.extend_with(v.pos);
+            }
+        }
+    }
+    bounds
+}
+
+/// The middle of the lines drawn in the scene last frame.
+fn lines_center(app: &ToolApp) -> Vec3 {
+    let lines = &app.scene.lines;
+    let sum: Vec3 = lines.iter().map(|l| l.a + l.b).sum();
+    sum / (2 * lines.len()) as f32
+}
+
+#[test]
+fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut app = ToolApp::new(registry, "Box Select 3D");
+    // Seen from 5 along z, so the gizmo has a perspective to work in.
+    app.view = ViewInfo {
+        view: look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y),
+        proj: perspective(0.8, 1.0, 0.1, 100.0),
+    };
+    let mut harness = tool_harness(app);
+    harness.run();
+    assert_eq!(harness.state_mut().tool().icon(), icons::CUBE);
+    assert_eq!(gizmo_bounds(&harness), None);
+
+    // A click asks for the surface under it, and the box goes there, with
+    // its gizmo.
+    let center = harness.state().viewport.center();
+    let click = |harness: &mut Harness<'_, ToolApp>, pos| {
+        harness.drag_at(pos);
+        harness.step();
+        harness.drop_at(pos);
+        harness.step();
+        harness.state_mut().picks()
+    };
+    let picks = click(&mut harness, center);
+    let [(_, place)] = &picks[..] else {
+        panic!("a pick for the click, not {picks:?}");
+    };
+    place.finish(Some(Vec3::ZERO));
+    harness.step();
+    assert_eq!(harness.state().scene.lines.len(), 12);
+    // A tenth of the distance from the camera across.
+    let corner = harness.state().scene.lines[0].a;
+    assert!(
+        corner.abs().abs_diff_eq(Vec3::splat(0.25), 1e-5),
+        "{corner}"
+    );
+    let bounds = gizmo_bounds(&harness).expect("the gizmo is drawn");
+    assert!(bounds.contains(center), "{bounds:?} around {center:?}");
+
+    // Its X arrow dragged to the right: the press and the moves are the
+    // gizmo's, so the tool asks for no pick; the box follows each move.
+    let grab = center + egui::vec2(60.0, 0.0);
+    harness.hover_at(grab);
+    harness.step();
+    harness.state_mut().actions.clear();
+    harness.drag_at(grab);
+    harness.step();
+    harness.hover_at(grab + egui::vec2(40.0, 0.0));
+    harness.step();
+    let app = harness.state_mut();
+    assert!(app.picks().is_empty(), "the press didn't reach `input`");
+    assert_eq!(app.status(), None, "not done");
+    let moved = lines_center(harness.state());
+    assert!(moved.x > 0.1 && moved.y.abs() < 1e-4, "{moved}");
+    // Let go: done, and the box stays there, with the gizmo.
+    harness.drop_at(grab + egui::vec2(40.0, 0.0));
+    harness.step();
+    let status = harness.state_mut().status().expect("done");
+    let x = moved.x;
+    assert_eq!(
+        status,
+        format!("Box at ({x:.2}, 0.00, 0.00), 0.50 × 0.50 × 0.50")
+    );
+    let bounds = gizmo_bounds(&harness).unwrap();
+    assert!(!bounds.contains(center), "the gizmo moved with it");
+    // The next press, off the gizmo, is the tool's again.
+    let picks = click(&mut harness, center + egui::vec2(-150.0, 0.0));
+    let [(_, place)] = &picks[..] else {
+        panic!("a pick for the click, not {picks:?}");
+    };
+    place.finish(None);
+    harness.step();
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("Nothing solid there"));
+
+    // Enter selects what's inside, on the GPU: the box's inverse is the
+    // filter's parameters (1 / its half size along x first).
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Enter);
+    let selection = filter_selection(&harness.state().actions);
+    assert_eq!(selection, Some((4.0, "Box Select 3D")));
+
+    // Delete hides the gizmo and takes the box away.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Delete);
+    assert_eq!(gizmo_bounds(&harness), None);
+    assert!(harness.state().scene.is_empty());
+
+    // Another tool picked: the gizmo goes with the box.
+    let picks = click(&mut harness, center);
+    picks[0].1.finish(Some(Vec3::ZERO));
+    harness.step();
+    assert!(gizmo_bounds(&harness).is_some());
+    harness.state_mut().tool().deactivate();
+    harness.step();
+    assert_eq!(gizmo_bounds(&harness), None);
+}
+
+#[test]
+fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut app = ToolApp::new(registry, "Mark Test");
+    app.view = ViewInfo {
+        view: look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y),
+        proj: perspective(0.8, 1.0, 0.1, 100.0),
+    };
+    let mut harness = tool_harness(app);
+    harness.step();
+    // Let go, but still over the viewport: `drop_at` also takes the
+    // pointer away, which the Mark Test would answer. The statuses asked
+    // for, in order.
+    let release = |harness: &mut Harness<'_, ToolApp>, pos| {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let actions = std::mem::take(&mut harness.state_mut().actions);
+        let statuses = actions.into_iter().filter_map(|a| match a {
+            ToolAction::Status(s) => Some(s),
+            _ => None,
+        });
+        statuses.collect::<Vec<_>>()
+    };
+    // A click away from the origin shows a gizmo there (its release
+    // fails, which the gizmo stays through).
+    let center = harness.state().viewport.center();
+    let away = center + egui::vec2(-150.0, -100.0);
+    harness.drag_at(away);
+    harness.step();
+    let statuses = release(&mut harness, away);
+    assert_eq!(statuses.last().unwrap(), "Mark Test: released");
+    assert!(gizmo_bounds(&harness).is_some_and(|b| b.contains(center)));
+
+    // Dragged: both are refused, with why.
+    let grab = center + egui::vec2(60.0, 0.0);
+    harness.hover_at(grab);
+    harness.step();
+    harness.drag_at(grab);
+    harness.step();
+    harness.hover_at(grab + egui::vec2(30.0, 0.0));
+    harness.step();
+    let status = harness.state_mut().status().unwrap();
+    let why = "not while the gizmo is dragged: it follows the pointer until it's let go";
+    assert_eq!(status, format!("dragged; {why}; {why}"));
+    assert!(gizmo_bounds(&harness).is_some());
+    // Let go, it hides it, and the tool hears the pointer again.
+    let statuses = release(&mut harness, grab + egui::vec2(30.0, 0.0));
+    assert_eq!(statuses[0], "let go");
+    assert!(
+        statuses[1].starts_with("PointerKind::Hover"),
+        "{statuses:?}"
+    );
+    assert_eq!(gizmo_bounds(&harness), None);
 }
 
 #[test]
