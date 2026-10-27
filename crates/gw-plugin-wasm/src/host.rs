@@ -220,6 +220,26 @@ impl HostDocument for State {
         with_document(|doc| doc.splats.sh_rest_count as u32)
     }
 
+    fn sh_rest(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let cloud = &doc.splats;
+            let n = cloud.sh_rest_count;
+            // A job's copy made without them keeps the count but no values
+            // (see `job::snapshot`): there are none to read.
+            if cloud.sh_rest.len() != cloud.len() * n {
+                return Vec::new();
+            }
+            // Each splat's are together, as `set-splats` takes them.
+            let span = span(start, count, cloud.len());
+            cloud.sh_rest[span.start * n..span.end * n].to_vec()
+        })
+    }
+
     // Only called for owned handles, which plugins never get.
     fn drop(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<()> {
         Ok(())

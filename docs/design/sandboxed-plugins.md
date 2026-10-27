@@ -1,8 +1,9 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
-formats), 4 (background jobs), 5 (splat edits) and 6 (tools) are implemented (`gw-plugin-wasm`, example
-guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
+formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
+(tools' saved settings), 9 (compiled plugins kept between runs) and 10 (tools' keys) are implemented (`gw-plugin-wasm`, example guest
+`plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
 
@@ -92,7 +93,7 @@ plugin sandbox, a Web Worker per plugin):
     call combine as they would one after the other.
 14. **A tool hears events, not frames.** A compiled-in tool is called every frame and
     draws as it goes; a sandboxed one is called only when the pointer moves or presses,
-    and what it draws (marks) is kept and drawn by the host until it answers again. An
+    or one of its keys goes down or up, and what it draws (marks) is kept and drawn by the host until it answers again. An
     idle tool costs no calls, and a moving one one call per move.
 
 ## What's in phase 1
@@ -226,20 +227,118 @@ plugin sandbox, a Web Worker per plugin):
   the mode the keys pick). Its `misbehave` Mark Test draws every kind of mark, answers
   with one that isn't a number, and fails a release.
 
+## What's in phase 7
+
+- WIT 0.1.7: `document.sh-rest(start, count)`, the higher SH coefficients, each splat's
+  `sh-rest-count` together in PLY order (all red, then green, then blue), as
+  `set-splats` and the `splats` record take them, so a plugin can read, change and set
+  them back. It's a copy of `SplatCloud::sh_rest`'s range, which stores them that way.
+- A job's copy of the document has them only if it asks: `start-job-with(name, job,
+  input, job-options)` with `sh-rest: true`. `start-job` keeps the copy as it was (the
+  count, which `set-splats` checks against, but no values), where `sh-rest` reads an
+  empty list rather than trapping, so a plugin can say what's wrong. The options are a
+  new record and a new function in `job-control`: `start-job`'s signature can't change.
+- The example's Soften View-Dependent Color halves the selected splats' higher SH in a
+  job that asks for them. Its `misbehave` items run the same in the menu item's call
+  (Soften Here) and in a job started without them, which fails.
+
+## What's in phase 8
+
+- WIT 0.1.8: the `tool-settings` export (`save-tool-settings(tool)` /
+  `load-tool-settings(tool, saved)`), as `settings` is for panels, in `full-plugin`. A
+  new interface, since a function added to `settings` would hide it in every guest built
+  before (the host looks up an interface's functions together), with names of its own so
+  a guest can implement both on one type.
+- `WasmTool` implements `Tool::save_settings` / `load_settings`, which the app already
+  keeps under `tool/<name>` (`Registry::save_settings`), as compiled-in tools' are: no
+  app change. The limits are a panel's: at most 64 kB kept (`panel::kept_settings`,
+  shared), a trap logged and the plugin switched off. Loading counts as a change
+  (`Instance::changed`), so options already shown are asked for again.
+- The example's Erase Brush keeps its size and Hide option (a line of numbers, a version
+  first). Its `misbehave` Mark Test saves more than is kept and panics on loading.
+
+## What's in phase 9
+
+- Compiled plugins are kept between runs (`cache.rs`). `PluginHost::with_cache(dir)` turns
+  it on; the app passes `plugin-cache` in its local cache folder
+  (`plugins::cache_dir`: `%LOCALAPPDATA%\Gausswerk\plugin-cache` on Windows,
+  `~/Library/Caches/Gausswerk/plugin-cache` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
+  then `gausswerk/plugin-cache` elsewhere), not eframe's data folder, which is roaming on
+  Windows (copied between machines with the profile). Without a cache (the tests' default) every
+  load compiles. `WasmPlugin::cached` says which it was.
+- A plugin's code is `<file stem>-<key>.cwasm`, the key a SHA-256 of the engine's
+  settings (`Engine::precompile_compatibility_hash`: wasmtime's version, the CPU's
+  features, the `Config`) and the `.wasm` bytes. A changed plugin, wasmtime or CPU gets
+  a new file; a cryptographic hash, since the bytes are a third party's to choose.
+  Loading a plugin removes the other files with its stem, so a rebuilt plugin doesn't
+  leave its old code behind. Two plugins with the same file name in different folders
+  would take turns replacing each other's.
+- Loading cached code (`Component::deserialize`) is `unsafe`: wasmtime checks the
+  header and that the file parses, but runs the machine code in it as it is. That's
+  acceptable here because the folder is the user's own: anyone who can write there can
+  already replace the plugins or the app, so trusting it gives nobody new rights. And a
+  file is only used if its name is the key of the bytes being loaded, so a plugin can't
+  be handed another's code. The code is followed by its SHA-256, checked before
+  `deserialize`, so a file damaged on the disk that still has a good header and length
+  isn't run (it guards against accidents only: whoever can write the file can write a
+  matching checksum). Code and checksum are one file, written in one step, so they
+  can't get out of step as a sidecar file could. The file is read into memory rather
+  than mapped (`deserialize_file`), since Windows can't replace or remove a mapped file while the
+  plugin is loaded (e.g. by a second copy of the app).
+- The cache never fails a load: a missing file, one whose checksum doesn't match (or
+  that is shorter than one), or one wasmtime turns away (another version, a broken
+  file), means compiling as before (logged) and writing it again. It's
+  written to a temporary file, flushed to the disk and renamed over the old one, so a
+  crash mid-write can't leave half a file under the real name.
+- The example (200 kB of `.wasm`, 570 kB compiled) loads in about 35 ms when compiled
+  and 5 ms from the cache (test build, which optimizes wasmtime; the whole `load`, with
+  a new host and the plugin's start-up calls).
+
+## What's in phase 10
+
+- WIT 0.1.9: the `tool-keys` export (`keys(tool)`, asked once at load, and
+  `key(tool, key-event, doc)`, answered with `tools`' `response`), in `full-plugin`. A
+  `key-event` has the key, down or up, whether it's a repeat, Shift and Alt, the
+  selection mode they pick, the pointer's position (if over the viewport) and the camera.
+- Keys are names (`"enter"`, `"arrow-up"`, `"x"`, `"]"`), not an enum: an enum can't
+  gain a case without breaking the guests built before, while the host can start
+  accepting a new name at any time. The host offers a fixed set (`tool::KEYS`: editing
+  and arrow keys, letters, digits, a few punctuation keys) and leaves out, with a log
+  line, a name it doesn't know or keeps: Escape (it leaves the tool, as for the app's
+  own; `deactivate` tells the tool), Tab (egui moves the keyboard between widgets with
+  it before the app sees it), D (held, it edits the selection's axes) and the F keys.
+- A tool's keys are its own while it's active: the app doesn't act on them, so Delete
+  can finish a polygon rather than delete the selection, or H do something else than
+  hide it. With Ctrl (or Cmd) held they stay the app's, so Ctrl+Z and Ctrl+S always
+  work. That needs the tool to see the keys before the app's shortcuts, which run before
+  the viewport (and the tool's `update`) are drawn: a new `Tool::claim_keys(ctx)`,
+  called first in `handle_shortcuts` for the active tool (unless a widget has the
+  keyboard, the camera flies, or the axes editor has the tool's place). `WasmTool`
+  takes its keys' events out of egui's input there and sends them at its `update`, each
+  answer handled as `input`'s (`WasmTool::respond`, shared). Compiled-in tools can use
+  the hook too; those that read keys in `update` are unchanged.
+- A key counts as a change (`Instance::changed`), so the tool's options are asked for
+  again: a key that changes an option shows at once.
+- The example's Erase Brush: [ and ] shrink and grow it (by 1.25, as the app's brushes),
+  its circle redrawn at once. Its `misbehave` Mark Test asks for Delete and H (both the
+  app's), and for Escape, D and F5, which it doesn't get; Delete deletes splat 2.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
   a slower first build). It's behind a feature, and the web build never has it.
-- Components are compiled at start-up (Cranelift); fast for small plugins. Wasmtime's
-  compile cache could keep them between runs.
+- Components are compiled with Cranelift when first loaded (about 35 ms for the
+  example), then kept in the cache: about 3 times their `.wasm` size on disk, in the
+  user's local (not roaming) cache folder.
 - Calls run on the UI thread: a menu item that reads every splat of a large cloud
   freezes the UI while it runs (its 5 s time limit applies).
-- A job's copy of the document costs about 60 bytes per splat (not the higher SH), made
-  on the UI thread when it starts.
+- A job's copy of the document costs about 60 bytes per splat, made on the UI thread
+  when it starts, and up to 180 more for the higher SH if the job asks for them.
 - An edit holds its values twice while it's checked and kept (the plugin's list, the
   host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
 - An active tool is called once per pointer move, on the UI thread, with the 5 s limit
-  of other calls; a hover that does real work (reading the document) slows the UI.
+  of other calls; a hover that does real work (reading the document) slows the UI. Each
+  of its keys' events (a press, each repeat, a release) is a call too.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -251,13 +350,12 @@ plugin sandbox, a Web Worker per plugin):
   built before it no longer match (wasmtime checks that a variant has exactly the cases
   it expects), so more widgets come as a new interface (`panels2`, with its own
   `widget-kind`) that the host looks for first, keeping `panels` for older plugins.
-- **More for tools:** keys of their own (Enter, Delete, arrows), saved settings, a
-  paint preview of what a `tool` stroke hits, the surface point under the pointer
-  (a GPU pick), and a gizmo.
+- **More for tools:** a paint preview of what a `tool` stroke hits, the surface point
+  under the pointer (a GPU pick), and a gizmo. Escape for a tool that needs it: the
+  tool would have to say whether it used the key (as `Tool::cancel` does), so that the
+  app can leave the tool otherwise; that's a new function, not a name in `keys`.
 - **Jobs that end in GPU work** (a filter or colors), which needs `JobOutput` to carry
   more than an edit.
-- **Reading higher SH** (`set-splats` can set them): a job's copy would need them too,
-  up to 180 more bytes per splat, so perhaps only for jobs that ask.
 - **Mesh and project formats**, as splat formats are; a resolver import for files a
   file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes

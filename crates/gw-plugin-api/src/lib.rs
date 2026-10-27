@@ -165,6 +165,16 @@ pub trait Tool {
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
 
+    /// Called every frame while the tool is active and a document is
+    /// loaded, before the app's own shortcuts run, unless a widget has the
+    /// keyboard or the camera is flying: the tool can take key presses out
+    /// of `ctx`'s input (`ctx.input_mut(|i| i.consume_key(..))`) that it
+    /// handles itself, so the app doesn't act on them too, and keep them
+    /// for [`Tool::update`]. Most tools read keys in `update` instead, after
+    /// the app has taken its own (Delete, Escape, the shortcuts); this is
+    /// for one whose keys must win over the app's.
+    fn claim_keys(&mut self, _ctx: &egui::Context) {}
+
     /// Called every frame while the tool is active and a document is loaded.
     fn update(&mut self, ctx: &mut ToolContext<'_>);
 

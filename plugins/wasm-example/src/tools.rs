@@ -1,17 +1,22 @@
 //! Viewport tools: the app sends each what the pointer does (`input`), and
 //! it answers with a stroke for the GPU to find splats with, and marks to
 //! draw. The Erase Brush has its strokes' hits handed back (`hits`) and
-//! deletes them; Band Select has the app select what its box covers.
+//! deletes them; Band Select has the app select what its box covers. The
+//! Erase Brush's options are kept between sessions (`tool-settings`), and
+//! [ and ] change its size (`tool-keys`).
 
 use std::sync::Mutex;
 
 use crate::Example;
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::tool_keys::{self, KeyEvent};
+use crate::exports::gausswerk::plugin::tool_settings;
 use crate::exports::gausswerk::plugin::tools::{
     self, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
     ToolGroup, ToolInfo,
 };
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
+use crate::gausswerk::plugin::host::log;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
 use crate::{Document, thousands, widget};
 
@@ -43,7 +48,10 @@ impl tools::Guest for Example {
                 name: "Erase Brush".into(),
                 group: ToolGroup::Paint,
                 icon: Some("eraser".into()),
-                hint: Some("Drag over splats to delete them (or hide them)".into()),
+                hint: Some(
+                    "Drag over splats to delete them (or hide them); [ and ] change the size"
+                        .into(),
+                ),
                 shortcut: Some("x".into()),
                 selects: false,
             },
@@ -133,6 +141,60 @@ impl tools::Guest for Example {
     }
 }
 
+impl tool_settings::Guest for Example {
+    // As the Opacity Filter's: a line of numbers, a version first.
+    fn save_tool_settings(tool: String) -> Option<String> {
+        match tool.as_str() {
+            "erase" => {
+                let brush = BRUSH.lock().unwrap();
+                Some(format!("1 {} {}", brush.size, brush.hide as u8))
+            }
+            // For the host's tests: more than it keeps.
+            "marks" if cfg!(feature = "misbehave") => Some("x".repeat(65 << 10)),
+            _ => None,
+        }
+    }
+
+    fn load_tool_settings(tool: String, saved: String) {
+        if tool == "marks" && cfg!(feature = "misbehave") {
+            panic!("settings that crash the plugin");
+        }
+        let numbers: Vec<f64> = saved
+            .split_whitespace()
+            .map_while(|n| n.parse().ok())
+            .collect();
+        let [1.0, size, hide] = numbers[..] else {
+            return log("tool settings not understood");
+        };
+        if tool == "erase" {
+            let mut brush = BRUSH.lock().unwrap();
+            brush.size = size.clamp(2.0, 200.0);
+            brush.hide = hide != 0.0;
+        }
+    }
+}
+
+impl tool_keys::Guest for Example {
+    fn keys(tool: String) -> Vec<String> {
+        let keys: &[&str] = match tool.as_str() {
+            "erase" => &["[", "]"],
+            // For the host's tests: one of the app's keys, one of its
+            // shortcut letters, and keys a tool can't have.
+            "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],
+            _ => &[],
+        };
+        keys.iter().map(|&k| k.into()).collect()
+    }
+
+    fn key(tool: String, event: KeyEvent, _doc: &Document) -> Result<Response, String> {
+        match tool.as_str() {
+            "erase" => Ok(erase_key(&event)),
+            "marks" => marks_key(&event),
+            _ => Err(format!("no tool {tool}")),
+        }
+    }
+}
+
 /// A circle in pixels, outlined.
 fn circle(center: (f32, f32), radius: f32) -> Mark {
     Mark::Circle(Circle {
@@ -183,6 +245,27 @@ fn erase(pointer: &Pointer) -> Response {
         actions: Vec::new(),
         stroke,
         marks,
+    }
+}
+
+/// The Erase Brush's keys: [ and ] shrink and grow it, as they do the
+/// app's brushes, and its circle shows the new size at once.
+fn erase_key(event: &KeyEvent) -> Response {
+    let mut brush = BRUSH.lock().unwrap();
+    match (event.pressed, event.key.as_str()) {
+        (true, "[") => brush.size = (brush.size / 1.25).max(2.0),
+        (true, "]") => brush.size = (brush.size * 1.25).min(200.0),
+        _ => {}
+    }
+    let radius = brush.size as f32 * event.camera.pixels_per_point;
+    Response {
+        actions: Vec::new(),
+        stroke: None,
+        marks: event
+            .position
+            .map(|at| circle(at, radius))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -249,6 +332,20 @@ fn band(pointer: &Pointer) -> Response {
         }),
         marks,
     }
+}
+
+/// For the host's tests: says which key went down or up, and deletes
+/// splat 2 on Delete.
+fn marks_key(event: &KeyEvent) -> Result<Response, String> {
+    if event.key == "delete" && event.pressed {
+        change_states(&[2], StateChange::Delete, "Delete")?;
+    }
+    let way = if event.pressed { "down" } else { "up" };
+    Ok(Response {
+        actions: vec![Action::Status(format!("{} {way}", event.key))],
+        stroke: None,
+        marks: Vec::new(),
+    })
 }
 
 /// For the host's tests: a press draws one mark of each kind; a drag asks

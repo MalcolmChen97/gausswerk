@@ -4,9 +4,11 @@
 //! adds three menu items and a panel (Opacity Filter), whose UI and shapes
 //! in the scene it describes as data for the app to draw, and whose
 //! settings the app keeps between sessions; menu items that edit splats
-//! (`edits.rs`); a file format (point lists, `points.rs`); a panel that
-//! runs a background job (Isolated Splats, `isolated.rs`); and two viewport
-//! tools (Erase Brush and Band Select, `tools.rs`).
+//! (`edits.rs`), one in a job that reads the higher SH; a file format
+//! (point lists, `points.rs`); a panel that runs a background job (Isolated
+//! Splats, `isolated.rs`); and two viewport tools (Erase Brush and Band
+//! Select, `tools.rs`), the Erase Brush's options kept between sessions
+//! and sized with [ and ].
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -34,7 +36,7 @@ use exports::gausswerk::plugin::panels::{
 use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::editing::{StateChange, change_states};
 use gausswerk::plugin::host::log;
-use gausswerk::plugin::job_control::start_job;
+use gausswerk::plugin::job_control::{JobOptions, start_job, start_job_with};
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
 mod edits;
@@ -181,6 +183,12 @@ impl Guest for Example {
                 Menu::Splats,
                 "Adds a layer of red, green and blue splats along the axes",
             ),
+            item(
+                "soften",
+                "Soften View-Dependent Color",
+                Menu::Splats,
+                "Halves how much the selected splats' color changes with the view",
+            ),
         ];
         if cfg!(feature = "misbehave") {
             items.extend([
@@ -206,6 +214,18 @@ impl Guest for Example {
                     Menu::Edit,
                     "Deletes splats 3 and 4, then selects 3 to 5",
                 ),
+                item(
+                    "soften-here",
+                    "Soften Here",
+                    Menu::Splats,
+                    "Soften View-Dependent Color, not in a job",
+                ),
+                item(
+                    "soften-without",
+                    "Soften Without SH",
+                    Menu::Splats,
+                    "Soften View-Dependent Color in a job that didn't ask for the higher SH",
+                ),
             ]);
         }
         items
@@ -217,6 +237,24 @@ impl Guest for Example {
             "delete-faint" => edits::delete_faint(doc),
             "grey" => edits::grey_out(doc),
             "axes" => edits::add_axes(),
+            // A job, for large selections: it has to ask for the higher SH
+            // to read them. What it can't do is said now, not when it ends.
+            "soften" => {
+                if doc.sh_rest_count() == 0 {
+                    return Err("the splats have no view-dependent color".into());
+                }
+                if doc.selected_count() == 0 {
+                    return Err("nothing selected".into());
+                }
+                let options = JobOptions { sh_rest: true };
+                start_job_with("Soften View-Dependent Color", "soften", &[], options)?;
+                Ok(Vec::new())
+            }
+            "soften-here" if cfg!(feature = "misbehave") => edits::soften(doc),
+            "soften-without" if cfg!(feature = "misbehave") => {
+                start_job("Soften View-Dependent Color", "soften", &[])?;
+                Ok(Vec::new())
+            }
             "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
             "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
             "brighter" => select_brighter(doc),

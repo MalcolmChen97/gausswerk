@@ -5929,6 +5929,43 @@ fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
     assert_eq!(doc(&harness).state_counts().deleted, 0);
 }
 
+/// A sandboxed plugin's job that asked for the higher SH coefficients
+/// reads them and sets them back halved, as one undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut cloud = grid_cloud();
+    cloud.set_sh_rest_count(9);
+    for (k, v) in cloud.sh_rest.iter_mut().enumerate() {
+        *v = (k % 9) as f32 * 0.1;
+    }
+    let before = cloud.sh_rest.clone();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    // The menu, drawn before the toggle of the same name.
+    harness.get_all_by_label("Splats").next().unwrap().click();
+    harness.run_steps(2);
+    harness.get_by_label("Soften View-Dependent Color").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "10,000 splats softened");
+    let halved: Vec<f32> = before.iter().map(|v| v * 0.5).collect();
+    assert_eq!(doc(&harness).splats.sh_rest, halved);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats.sh_rest, before);
+}
+
 /// A sandboxed plugin's tools in the real app: the Erase Brush's strokes
 /// are found on the GPU and handed back to the plugin, which deletes what
 /// they hit; Band Select's box is selected as the app's own tools' are.
@@ -5982,4 +6019,123 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     let band = selected(&harness);
     assert!(band > 100 && band < total / 2, "{band} of {total}");
     assert_eq!(harness.state().history.undo_name(), Some("Band Select"));
+}
+
+/// A sandboxed plugin's tool settings are saved with the UI state, as the
+/// app's own tools' are.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let brush = app
+        .registry
+        .tools_mut()
+        .iter_mut()
+        .find(|t| t.name() == "Erase Brush")
+        .expect("the plugin's brush");
+    brush.load_settings("1 50 1");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(app, &mut storage);
+    let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
+    assert_eq!(saved.plugin_settings["tool/Erase Brush"], "1 50 1");
+}
+
+/// A tool that takes Delete for itself before the app's shortcuts
+/// (`Tool::claim_keys`), and counts the presses.
+struct DeleteTaker(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl gw_plugin_api::Tool for DeleteTaker {
+    fn name(&self) -> &str {
+        "Delete Taker"
+    }
+
+    fn claim_keys(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    fn update(&mut self, _ctx: &mut gw_plugin_api::ToolContext<'_>) {}
+}
+
+/// The keys a tool claims are its own while it's active: Delete doesn't
+/// delete the selection then, but does again once another tool is picked.
+#[test]
+fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let presses = std::rc::Rc::new(std::cell::Cell::new(0));
+    let app = harness.state_mut();
+    app.registry
+        .register_tool(DeleteTaker(std::rc::Rc::clone(&presses)));
+    let taker = app.registry.tools_mut().len() - 1;
+    app.set_tool(Some(taker));
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let all = selected(&harness);
+    assert!(all > 0);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    harness.step();
+    assert_eq!(presses.get(), 1);
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+
+    harness.state_mut().set_tool(None);
+    harness.step();
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    harness.step();
+    assert_eq!(presses.get(), 1);
+    assert_eq!(doc(&harness).state_counts().deleted, all);
+}
+
+/// A sandboxed tool's keys in the real app: ] grows the Erase Brush, while
+/// keys it didn't ask for stay the app's (Delete deletes the selection,
+/// Ctrl+Z undoes, Escape leaves the tool).
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    key(&mut harness, Key::X, Modifiers::NONE);
+    let center = harness.state().viewport_rect.center();
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    let brush = |harness: &mut Harness<'_, GausswerkApp>| {
+        let app = harness.state_mut();
+        let tools = app.registry.tools_mut();
+        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        brush.save_settings()
+    };
+    key(&mut harness, Key::CloseBracket, Modifiers::NONE);
+    assert_eq!(brush(&mut harness).as_deref(), Some("1 25 0"));
+
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let all = selected(&harness);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    assert_eq!(doc(&harness).state_counts().deleted, all);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(harness.state_mut().active_tool_name(), None);
 }

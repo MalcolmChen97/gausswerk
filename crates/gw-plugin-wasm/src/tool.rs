@@ -1,7 +1,8 @@
-//! Sandboxed tools: the host's side of the `tools` interface of
-//! `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the plugin
-//! what the pointer does (`input`, only when something changed), and turns
-//! its answer into the same selection steps and commands a compiled-in tool
+//! Sandboxed tools: the host's side of the `tools`, `tool-settings` and
+//! `tool-keys` interfaces of `wit/gausswerk.wit`. While one is active,
+//! [`WasmTool`] sends the plugin what the pointer does (`input`, only when
+//! something changed) and the keys it asked for (`key`), and turns its
+//! answers into the same selection steps and commands a compiled-in tool
 //! would make. What it draws is data too (`mark`s), kept and drawn every
 //! frame until its next answer.
 
@@ -17,23 +18,104 @@ use gw_plugin_api::{
 };
 
 use crate::bindings::optional::exports::gausswerk::plugin::panels::Widget;
+use crate::bindings::optional::exports::gausswerk::plugin::tool_keys::KeyEvent;
 use crate::bindings::optional::exports::gausswerk::plugin::tools;
 use crate::bindings::optional::exports::gausswerk::plugin::tools::{
     Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
     ToolInfo,
 };
-use crate::panel::{MAX_SHAPES, color32, draw};
-use crate::{Instance, check, edit};
+use crate::panel::{MAX_SHAPES, color32, draw, kept_settings};
+use crate::{CallError, Instance, check, edit};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
 pub const MAX_POINTS: usize = 10_000;
+
+/// The keys a tool can ask for, by their names in the WIT file. Escape
+/// (the app's, to leave a tool), Tab (egui's, to move the keyboard between
+/// widgets) and D (held, the app's, to edit the selection's axes) aren't
+/// offered.
+const KEYS: &[(&str, egui::Key)] = {
+    use egui::Key::*;
+    &[
+        ("enter", Enter),
+        ("backspace", Backspace),
+        ("delete", Delete),
+        ("insert", Insert),
+        ("space", Space),
+        ("home", Home),
+        ("end", End),
+        ("page-up", PageUp),
+        ("page-down", PageDown),
+        ("arrow-up", ArrowUp),
+        ("arrow-down", ArrowDown),
+        ("arrow-left", ArrowLeft),
+        ("arrow-right", ArrowRight),
+        ("a", A),
+        ("b", B),
+        ("c", C),
+        ("e", E),
+        ("f", F),
+        ("g", G),
+        ("h", H),
+        ("i", I),
+        ("j", J),
+        ("k", K),
+        ("l", L),
+        ("m", M),
+        ("n", N),
+        ("o", O),
+        ("p", P),
+        ("q", Q),
+        ("r", R),
+        ("s", S),
+        ("t", T),
+        ("u", U),
+        ("v", V),
+        ("w", W),
+        ("x", X),
+        ("y", Y),
+        ("z", Z),
+        ("0", Num0),
+        ("1", Num1),
+        ("2", Num2),
+        ("3", Num3),
+        ("4", Num4),
+        ("5", Num5),
+        ("6", Num6),
+        ("7", Num7),
+        ("8", Num8),
+        ("9", Num9),
+        ("[", OpenBracket),
+        ("]", CloseBracket),
+        ("-", Minus),
+        ("=", Equals),
+        (",", Comma),
+        (".", Period),
+        ("/", Slash),
+        (";", Semicolon),
+    ]
+};
+
+/// A key event taken for the tool before the app's shortcuts, to send at
+/// its next `update`.
+struct Claimed {
+    /// Its name in [`KEYS`].
+    name: &'static str,
+    pressed: bool,
+    repeat: bool,
+    modifiers: egui::Modifiers,
+}
 
 /// One of a component's tools.
 pub(crate) struct WasmTool {
     info: ToolInfo,
     icon: &'static str,
     shortcut: Option<egui::Key>,
+    /// The keys it asked for, and their names.
+    keys: Vec<(egui::Key, &'static str)>,
+    /// Its key events this frame, taken from egui's input.
+    claimed: Vec<Claimed>,
     instance: Rc<Instance>,
     /// Where the pointer was last sent, and with which keys; `None` while
     /// it's away (or `leave` was sent).
@@ -51,12 +133,20 @@ pub(crate) struct WasmTool {
 }
 
 impl WasmTool {
-    /// `shortcut` is the tool's key, if no one else has it.
-    pub fn new(info: ToolInfo, shortcut: Option<egui::Key>, instance: Rc<Instance>) -> Self {
+    /// `shortcut` is the tool's key, if no one else has it; `keys` those
+    /// it hears while active ([`tool_key`]).
+    pub fn new(
+        info: ToolInfo,
+        shortcut: Option<egui::Key>,
+        keys: Vec<(egui::Key, &'static str)>,
+        instance: Rc<Instance>,
+    ) -> Self {
         Self {
             icon: icon(info.icon.as_deref()),
             info,
             shortcut,
+            keys,
+            claimed: Vec::new(),
             instance,
             last: None,
             pressed: false,
@@ -108,29 +198,42 @@ impl WasmTool {
 
     /// Asks the plugin what to do about `kind` at `at`, and does it.
     fn send(&mut self, ctx: &mut ToolContext<'_>, kind: PointerKind, at: [f32; 2]) {
-        let ppp = ctx.ui.ctx().pixels_per_point();
-        let size = ctx.response.rect.size() * ppp;
         let modifiers = self.last.map_or_else(Default::default, |(_, m)| m);
         let pointer = Pointer {
             kind,
             position: (at[0], at[1]),
-            modifiers: Modifiers {
-                shift: modifiers.shift,
-                ctrl: modifiers.command,
-                alt: modifiers.alt,
-            },
+            modifiers: plugin_modifiers(modifiers),
             mode: ctx.selection.mode_with(modifiers).into(),
-            camera: Camera {
-                view: ctx.view.view.to_cols_array().to_vec(),
-                proj: ctx.view.proj.to_cols_array().to_vec(),
-                size: (size.x, size.y),
-                pixels_per_point: ppp,
-            },
+            camera: camera(ctx),
         };
-        let doc = ctx.document;
-        let response = self
-            .instance
-            .input(&self.info.id, &pointer, doc)
+        let response = self.instance.input(&self.info.id, &pointer, ctx.document);
+        self.respond(ctx, response);
+    }
+
+    /// Asks the plugin what to do about `key`, and does it.
+    fn send_key(&mut self, ctx: &mut ToolContext<'_>, key: Claimed) {
+        let position = ctx.response.hover_pos().map(|p| {
+            let [x, y] = ctx.to_viewport_px(p);
+            (x, y)
+        });
+        let event = KeyEvent {
+            key: key.name.into(),
+            pressed: key.pressed,
+            repeat: key.repeat,
+            modifiers: plugin_modifiers(key.modifiers),
+            mode: ctx.selection.mode_with(key.modifiers).into(),
+            position,
+            camera: camera(ctx),
+        };
+        let response = self.instance.key(&self.info.id, &event, ctx.document);
+        self.respond(ctx, response);
+    }
+
+    /// Does what the plugin answered to a pointer event or a key, once
+    /// it's checked: its edits, actions, job and stroke, and keeps its
+    /// marks. An answer that fails the checks is dropped whole.
+    fn respond(&mut self, ctx: &mut ToolContext<'_>, response: Result<Response, CallError>) {
+        let response = response
             .map_err(|e| e.to_string())
             .and_then(|r| check_response(&r).map(|()| r));
         let response = match response {
@@ -144,6 +247,8 @@ impl WasmTool {
             }
         };
         self.marks = response.marks;
+        // A copy of the reference, so `commands` doesn't borrow `ctx`.
+        let doc = ctx.document;
         let mut commands = edit::Commands::new(doc);
         self.instance.finish(response.actions, ctx, &mut commands);
         if let Some(stroke) = response.stroke {
@@ -292,12 +397,74 @@ impl Tool for WasmTool {
         }
     }
 
+    fn save_settings(&self) -> Option<String> {
+        // A trap has been logged, and has switched the plugin off.
+        let saved = self.instance.save_tool_settings(&self.info.id).ok()??;
+        kept_settings(saved, &self.info.name)
+    }
+
+    /// Takes the events of the keys it asked for out of egui's input,
+    /// before the app's shortcuts see them, but not those with Ctrl (or
+    /// Cmd) held: the app's combos stay the app's.
+    fn claim_keys(&mut self, ctx: &egui::Context) {
+        // Last frame's are stale if `update` wasn't called.
+        self.claimed.clear();
+        if self.keys.is_empty() || self.instance.broken.get().is_some() {
+            return;
+        }
+        ctx.input_mut(|i| {
+            // `retain` keeps the events the closure returns true for. The
+            // closure reads `self.keys` and pushes to `self.claimed`: two
+            // fields, which a closure borrows one by one, so reading one
+            // while changing the other is fine.
+            i.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let ctrl = modifiers.ctrl || modifiers.command || modifiers.mac_cmd;
+                match self.keys.iter().find(|(k, _)| k == key) {
+                    Some(&(_, name)) if !ctrl => {
+                        self.claimed.push(Claimed {
+                            name,
+                            pressed: *pressed,
+                            repeat: *repeat,
+                            modifiers: *modifiers,
+                        });
+                        false
+                    }
+                    _ => true,
+                }
+            });
+        });
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        // Counts as a change, so the options shown are asked for again. A
+        // trap has been logged, and has switched the plugin off.
+        let _ = self.instance.load_tool_settings(&self.info.id, saved);
+    }
+
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         if let Some(status) = self.status.take() {
             ctx.set_status(status);
         }
+        // Taken by `claim_keys` this frame; dropped while edits can't be
+        // made, as the pointer is.
+        let claimed = std::mem::take(&mut self.claimed);
         if self.instance.broken.get().is_some() {
             return;
+        }
+        if ctx.can_edit {
+            for key in claimed {
+                self.send_key(ctx, key);
+            }
         }
         if let Some((kind, at)) = self.pointer_event(ctx) {
             self.send(ctx, kind, at);
@@ -306,6 +473,7 @@ impl Tool for WasmTool {
     }
 
     fn deactivate(&mut self) {
+        self.claimed.clear();
         self.last = None;
         self.pressed = false;
         self.marks.clear();
@@ -321,6 +489,36 @@ fn icon(name: Option<&str>) -> &'static str {
         .iter()
         .find(|(n, _)| Some(*n) == wanted.as_deref())
         .map_or(icons::PUZZLE_PIECE, |&(_, glyph)| glyph)
+}
+
+/// The key named `name` in the WIT file (in any case), and its name there;
+/// `None` for one a tool can't have.
+pub(crate) fn tool_key(name: &str) -> Option<(egui::Key, &'static str)> {
+    let name = name.to_ascii_lowercase();
+    KEYS.iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(name, key)| (key, name))
+}
+
+/// The keys held, as the plugin is told them.
+fn plugin_modifiers(modifiers: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: modifiers.shift,
+        ctrl: modifiers.command,
+        alt: modifiers.alt,
+    }
+}
+
+/// How the viewport sees the scene, as the plugin is told it.
+fn camera(ctx: &ToolContext<'_>) -> Camera {
+    let ppp = ctx.ui.ctx().pixels_per_point();
+    let size = ctx.response.rect.size() * ppp;
+    Camera {
+        view: ctx.view.view.to_cols_array().to_vec(),
+        proj: ctx.view.proj.to_cols_array().to_vec(),
+        size: (size.x, size.y),
+        pixels_per_point: ppp,
+    }
 }
 
 /// The key of a shortcut `letter`, A to Z.
@@ -484,5 +682,18 @@ mod tests {
         assert_eq!(letter_key("XY"), None);
         assert_eq!(letter_key("1"), None);
         assert_eq!(letter_key(""), None);
+    }
+
+    #[test]
+    fn tool_keys_are_looked_up_by_their_wit_names() {
+        assert_eq!(tool_key("enter"), Some((egui::Key::Enter, "enter")));
+        assert_eq!(tool_key("Page-Up"), Some((egui::Key::PageUp, "page-up")));
+        assert_eq!(tool_key("]"), Some((egui::Key::CloseBracket, "]")));
+        // egui's names aren't the WIT file's.
+        assert_eq!(tool_key("PageUp"), None);
+        // The app's.
+        for kept in ["escape", "tab", "d", "f1"] {
+            assert_eq!(tool_key(kept), None, "{kept}");
+        }
     }
 }

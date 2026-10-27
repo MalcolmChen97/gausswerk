@@ -91,6 +91,7 @@ impl jobs::Guest for Example {
                 change_states(&isolated, StateChange::Delete, "Delete Isolated Splats")?;
                 Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
             }
+            "soften" => crate::edits::soften(doc),
             // Never checks whether it was cancelled: the host stops it.
             "endless" if cfg!(feature = "misbehave") => loop {
                 std::hint::black_box(());

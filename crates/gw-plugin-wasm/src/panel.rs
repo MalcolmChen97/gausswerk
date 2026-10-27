@@ -24,9 +24,19 @@ pub const MAX_WIDGETS: usize = 1000;
 /// The most shapes a panel's overlay may have; with more it draws none.
 pub const MAX_SHAPES: usize = 10_000;
 
-/// The most a panel's saved settings may take, in bytes; larger ones aren't
-/// kept.
+/// The most a panel's or tool's saved settings may take, in bytes; larger
+/// ones aren't kept.
 const MAX_SETTINGS: usize = 64 << 10;
+
+/// `saved`, if it's small enough to keep; `owner` (a panel's title, a
+/// tool's name) tags the warning if it isn't.
+pub(crate) fn kept_settings(saved: String, owner: &str) -> Option<String> {
+    if saved.len() > MAX_SETTINGS {
+        log::warn!("{owner}: settings over {MAX_SETTINGS} bytes not kept");
+        return None;
+    }
+    Some(saved)
+}
 
 /// What a cached view or overlay is for: the document state
 /// ([`host::revision`]) and the plugin's [`Instance::changes`].
@@ -182,15 +192,9 @@ impl Panel for WasmPanel {
     }
 
     fn save_settings(&self) -> Option<String> {
+        // A trap has been logged, and has switched the plugin off.
         let saved = self.instance.save_settings(&self.id).ok()??;
-        if saved.len() > MAX_SETTINGS {
-            log::warn!(
-                "{}: settings over {MAX_SETTINGS} bytes not kept",
-                self.title
-            );
-            return None;
-        }
-        Some(saved)
+        kept_settings(saved, &self.title)
     }
 
     fn load_settings(&mut self, saved: &str) {

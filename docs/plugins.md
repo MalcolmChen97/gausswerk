@@ -100,6 +100,13 @@ scene](#drawing-in-the-scene)), the camera matrices (`view`), and the `EditorCon
 (return `true` if you dropped something, or the app leaves the tool). Switching tools
 calls `take_pending`, then `deactivate`.
 
+Keys: read them in `update` (`ctx.ui.input(|i| i.key_pressed(..))`), as the brushes'
+[ and ] are. By then the app has run its own shortcuts (Delete, H, the tools' letters),
+so a tool whose key must win over the app's takes it earlier, in `claim_keys(ctx)`:
+called before the app's shortcuts while the tool is active (not while a text field has
+the keyboard or the camera flies), it consumes the key (`ctx.input_mut(|i|
+i.consume_key(..))`) and remembers it for `update`.
+
 While another tool is active, `viewport_overlay(ctx)` lets a tool keep drawing what it
 placed (the example Probe tool's pins). It gets an `OverlayContext`: the document, a
 painter clipped to the viewport, the `scene` painter, its `rect` and the camera matrices.
@@ -510,7 +517,8 @@ viewport tools, and edits splats. The contract is
 - `doc` is lent for that call: `splat-count`, `sh-rest-count`, `revision` (changes with
   every edit, undo or file), and by range (read in chunks of tens of thousands)
   `positions` and `rotations` (in the layer's space), `world-positions`, `scales` (log),
-  `opacities` (before the sigmoid), `colors` (SH DC), `selectable` and `selected`;
+  `opacities` (before the sigmoid), `colors` (SH DC), `sh-rest` (the higher SH, as
+  `set-splats` takes them), `selectable` and `selected`;
 - it returns a list of actions: `select` (splat indices, a mode and an undo label),
   `select-by-filter` (a WGSL rule, as in [Running a rule on the GPU](#running-a-rule-on-the-gpu)),
   `set-splat-colors` and `status`. The app makes them undoable edits as for any
@@ -656,7 +664,9 @@ UI stays responsive:
 
 As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
 and the document, which is a copy of the one when the job started (the app makes no edits
-while a job runs). It has no time limit, but Cancel stops it where it is. The example's
+while a job runs). The copy leaves out the higher SH (up to 180 bytes a splat), where
+`doc.sh-rest` reads nothing, unless the job is started with
+`start-job-with(name, job, input, JobOptions { sh_rest: true })`. It has no time limit, but Cancel stops it where it is. The example's
 Isolated Splats panel selects splats with no other within a distance:
 
 ```rust
@@ -690,12 +700,14 @@ undoable edit, in the order asked and before the actions the call returns, so a 
 after a delete leaves out the deleted splats. Like the app's own tools, edits only touch
 splats that can be selected (unhide and unlock only those hidden or locked). A job's edits
 are made when it finishes, with its selections, as one undo step. The example's Delete
-Faint Splats, Grey Out Selection and Add Axis Splats items (`edits.rs`), and its Delete
-Isolated button, use them:
+Faint Splats, Grey Out Selection, Add Axis Splats and Soften View-Dependent Color items
+(`edits.rs`), and its Delete Isolated button, use them:
 
 ```rust
 change_states(&faint, StateChange::Delete, "Delete Faint Splats")?;
 set_splats(&selected, &Splats { colors: vec![0.0; 3 * n], ..nothing() }, "Grey Out Selection")?;
+// `doc.sh_rest` reads them in the order `set-splats` takes them.
+let rest = doc.sh_rest(start, count).iter().map(|v| v * 0.5).collect();
 ```
 
 ### Sandboxed tools
@@ -720,7 +732,18 @@ pointer does rather than handing it a frame to draw:
   deletes, hides or recolors what it touches);
 - `options(tool)` lists widgets for the options bar (the panels' kinds), and
   `set-option(tool, event)` hears what the user did to them; `deactivate(tool)` says
-  another tool was picked.
+  another tool was picked;
+- `tool-settings` (optional, as `settings` is for panels): `save-tool-settings(tool)`
+  returns a string the app keeps between sessions (at most 64 kB), handed back to
+  `load-tool-settings(tool, saved)` on the next start; `options` is asked for again
+  afterwards. The Erase Brush keeps its size and Hide option this way;
+- `tool-keys` (optional): `keys(tool)` names the keys the tool wants while active
+  (`"enter"`, `"delete"`, `"arrow-up"`, letters, digits, `"["`; the list is in the WIT
+  file), and `key(tool, event, doc)` hears each going down (also repeats) or up, with
+  Shift and Alt, the selection mode, the pointer's position and the camera, and answers
+  like `input`. Those keys are the tool's while it's active, even the app's own (Delete,
+  H), but not with Ctrl held (Ctrl+Z stays undo); Escape, Tab and D aren't offered. The
+  Erase Brush's [ and ] change its size this way.
 
 The example's Erase Brush and Band Select (`tools.rs`):
 
@@ -780,9 +803,8 @@ Some things still need changes to the app or the renderer:
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
 - sandboxed plugins (above) only add menu items, panels, splat formats, jobs, tools and
-  splat edits so far (no mesh or project formats; jobs can't ask for GPU work, tools get
-  no keys but the pointer's modifiers nor save settings, and higher SH can be set but not
-  read), and not in the web build.
+  splat edits so far (no mesh or project formats; jobs can't ask for GPU work, tools
+  can't have Escape), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

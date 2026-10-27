@@ -20,14 +20,7 @@ pub fn delete_faint(doc: &Document) -> Result<Vec<Action>, String> {
 /// Sets the selected splats' base color to mid grey (a DC coefficient of
 /// 0), and their view-dependent color to none.
 pub fn grey_out(doc: &Document) -> Result<Vec<Action>, String> {
-    let mut selected = Vec::new();
-    for (start, count) in chunks(doc.splat_count()) {
-        let flags = doc.selected(start, count);
-        selected.extend((0..count).filter(|&k| flags[k as usize]).map(|k| start + k));
-    }
-    if selected.is_empty() {
-        return Err("nothing selected".into());
-    }
+    let selected = selected(doc)?;
     let n = selected.len();
     let values = Splats {
         colors: vec![0.0; 3 * n],
@@ -36,6 +29,51 @@ pub fn grey_out(doc: &Document) -> Result<Vec<Action>, String> {
     };
     set_splats(&selected, &values, "Grey Out Selection")?;
     Ok(Vec::new())
+}
+
+/// Halves the selected splats' higher SH coefficients, so their color
+/// changes half as much with the view. Run as a job (which has to ask for
+/// them) or straight from a menu item.
+pub fn soften(doc: &Document) -> Result<Vec<Action>, String> {
+    let sh = doc.sh_rest_count() as usize;
+    if sh == 0 {
+        return Err("the splats have no view-dependent color".into());
+    }
+    let selected = selected(doc)?;
+    // Read in runs of neighbours, a chunk at a time, rather than a call per
+    // splat.
+    let mut rest = Vec::with_capacity(selected.len() * sh);
+    for run in selected.chunk_by(|a, b| b - a == 1) {
+        for (start, count) in chunks(run.len() as u32) {
+            let values = doc.sh_rest(run[0] + start, count);
+            if values.len() != count as usize * sh {
+                return Err("the higher SH coefficients weren't copied for this job".into());
+            }
+            rest.extend(values.iter().map(|v| v * 0.5));
+        }
+    }
+    let values = Splats {
+        sh_rest: rest,
+        ..nothing()
+    };
+    set_splats(&selected, &values, "Soften View-Dependent Color")?;
+    Ok(vec![Action::Status(format!(
+        "{} splats softened",
+        thousands(selected.len() as u32)
+    ))])
+}
+
+/// The selected splats, or an error if there are none.
+fn selected(doc: &Document) -> Result<Vec<u32>, String> {
+    let mut selected = Vec::new();
+    for (start, count) in chunks(doc.splat_count()) {
+        let flags = doc.selected(start, count);
+        selected.extend((0..count).filter(|&k| flags[k as usize]).map(|k| start + k));
+    }
+    if selected.is_empty() {
+        return Err("nothing selected".into());
+    }
+    Ok(selected)
 }
 
 /// Three rows of splats from the origin along x, y and z, in red, green

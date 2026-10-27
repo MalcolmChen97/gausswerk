@@ -1576,6 +1576,18 @@ impl GausswerkApp {
         }
         use egui::{Key, KeyboardShortcut as S, Modifiers as M};
 
+        // The active tool's own keys first, so the app doesn't act on them
+        // too. Not while flying, where the letters move the camera, nor
+        // while the axes editor has the tool's place.
+        let flying = ctx.input(|i| i.pointer.secondary_down());
+        if self.document.is_some()
+            && !flying
+            && !self.editing_axes
+            && let Some(tool) = self.active_tool_mut()
+        {
+            tool.claim_keys(ctx);
+        }
+
         // Copy, paste and the view keys are menu items
         // (`gw_tools::{clipboard_menu, view_menu}`), run by `menu_shortcuts`.
         let shift_cmd = M::COMMAND | M::SHIFT;
@@ -1604,7 +1616,7 @@ impl GausswerkApp {
 
         // Letter shortcuts, but not while flying (WASD/QE are movement keys,
         // Shift and Ctrl change speed).
-        if ctx.input(|i| i.pointer.secondary_down()) {
+        if flying {
             return;
         }
         let shortcuts: Vec<_> = self

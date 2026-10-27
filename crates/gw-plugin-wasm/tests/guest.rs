@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
@@ -943,6 +943,81 @@ fn a_job_deletes_splats_once_its_done() {
     assert_eq!(app.doc.state_counts().deleted, 0);
 }
 
+/// [`document`] with 9 higher SH coefficients per splat, each a different
+/// number (so a mix-up of their order shows), and splats 4, 5 and 9
+/// selected.
+fn document_with_sh() -> Document {
+    let mut doc = document();
+    doc.splats.set_sh_rest_count(9);
+    for (k, v) in doc.splats.sh_rest.iter_mut().enumerate() {
+        *v = k as f32;
+    }
+    for i in [4, 5, 9] {
+        doc.state[i].set(SplatState::SELECTED, true);
+    }
+    doc
+}
+
+/// `sh_rest` of [`document_with_sh`] with the selected splats' halved.
+fn softened(sh_rest: &[f32]) -> Vec<f32> {
+    let mut out = sh_rest.to_vec();
+    for i in [4, 5, 9] {
+        out[i * 9..(i + 1) * 9].iter_mut().for_each(|v| *v *= 0.5);
+    }
+    out
+}
+
+#[test]
+fn a_plugin_reads_the_higher_sh_and_sets_them_back() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document_with_sh();
+    let before = doc.splats.sh_rest.clone();
+
+    let (done, status) = edit_in_app(&mut registry, "Soften Here", &mut doc);
+    assert_eq!(status.as_deref(), Some("3 splats softened"));
+    // Read and set in the same order: each value back in its place, halved.
+    assert_eq!(doc.splats.sh_rest, softened(&before));
+    undo(done, &mut doc);
+    assert_eq!(doc.splats.sh_rest, before);
+}
+
+#[test]
+fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document_with_sh();
+    let before = doc.splats.sh_rest.clone();
+    let mut job = |label: &str, doc: &Document| {
+        let mut actions = run_in_app(&mut registry, label, doc).expect("it runs");
+        take_job(&mut actions).expect("a job asked for")
+    };
+
+    // `start-job-with`, asking for them.
+    let Ok(output) = run_job(job("Soften View-Dependent Color", &doc), None) else {
+        panic!("the job fails");
+    };
+    assert_eq!(output.message, "3 splats softened");
+    let mut command = output.command.expect("an edit");
+    command.apply(&mut doc);
+    assert_eq!(doc.splats.sh_rest, softened(&before));
+    command.revert(&mut doc);
+    assert_eq!(doc.splats.sh_rest, before);
+
+    // `start-job`: the copy has their count but no values.
+    let without = run_job(job("Soften Without SH", &doc), None).err();
+    assert!(
+        matches!(&without, Some(JobError::Failed(m)) if m.contains("weren't copied")),
+        "{without:?}"
+    );
+}
+
 /// A plugin's tool, active in a viewport of its own under its options, as
 /// the app would show it: the state of an egui_kittest harness.
 struct ToolApp {
@@ -955,6 +1030,10 @@ struct ToolApp {
     tool: &'static str,
     /// The viewport, in points.
     viewport: egui::Rect,
+    /// The keys pressed that the tool left for the app, every frame's.
+    unclaimed: Vec<egui::Key>,
+    /// A text field above the options, to take the keyboard.
+    text: String,
 }
 
 impl ToolApp {
@@ -966,6 +1045,8 @@ impl ToolApp {
             scene: SceneGeometry::default(),
             tool,
             viewport: egui::Rect::NOTHING,
+            unclaimed: Vec::new(),
+            text: String::new(),
         }
     }
 
@@ -986,6 +1067,22 @@ impl ToolApp {
             .iter_mut()
             .find(|t| t.name() == name)
             .expect("the tool is registered");
+        // As the app does before its shortcuts: the tool takes its keys
+        // first, unless a widget has the keyboard. What's left is the app's.
+        let ctx = ui.ctx().clone();
+        if !ctx.egui_wants_keyboard_input() {
+            tool.claim_keys(&ctx);
+        }
+        ctx.input(|i| {
+            let pressed = i.events.iter().filter_map(|e| match e {
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => Some(*key),
+                _ => None,
+            });
+            self.unclaimed.extend(pressed);
+        });
+        ui.text_edit_singleline(&mut self.text);
         ui.horizontal_wrapped(|ui| tool.options_ui(ui));
         let sense = egui::Sense::click_and_drag();
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
@@ -1057,6 +1154,22 @@ impl ToolApp {
 
 fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
     Harness::new_ui_state(|ui, app: &mut ToolApp| app.draw(ui), app)
+}
+
+/// Presses and lets go of `key` with `modifiers`, in one frame, after
+/// forgetting the keys left for the app so far.
+fn press_key(harness: &mut Harness<'_, ToolApp>, modifiers: egui::Modifiers, key: egui::Key) {
+    harness.state_mut().unclaimed.clear();
+    for pressed in [true, false] {
+        harness.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+    harness.run();
 }
 
 /// The circles drawn last frame in the example's yellow: centers and
@@ -1187,6 +1300,105 @@ fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
     assert!(step.begin && step.finish);
 }
 
+#[test]
+fn a_tool_hears_the_keys_it_asks_for_and_no_others() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    harness.run();
+    let a = harness.state().at(100.0, 100.0);
+    harness.hover_at(a);
+    harness.run();
+    assert_eq!(yellow_circles(&harness), [(a, 20.0)]);
+    let size = |harness: &mut Harness<'_, ToolApp>| harness.state_mut().tool().save_settings();
+
+    // ] grows the brush, its circle at once and its options with it; the
+    // app doesn't see the key.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::CloseBracket);
+    assert_eq!(yellow_circles(&harness), [(a, 25.0)]);
+    assert!(harness.state().unclaimed.is_empty());
+    assert_eq!(size(&mut harness).as_deref(), Some("1 25 0"));
+    harness.run();
+    let value = harness.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Size");
+    assert_eq!(value.accesskit_node().numeric_value(), Some(25.0));
+    press_key(&mut harness, egui::Modifiers::SHIFT, egui::Key::OpenBracket);
+    assert_eq!(
+        size(&mut harness).as_deref(),
+        Some("1 20 0"),
+        "with Shift too"
+    );
+
+    // Keys it didn't ask for, and its own with Ctrl, are the app's.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Delete);
+    assert_eq!(harness.state().unclaimed, [egui::Key::Delete]);
+    press_key(
+        &mut harness,
+        egui::Modifiers::COMMAND,
+        egui::Key::CloseBracket,
+    );
+    assert_eq!(harness.state().unclaimed, [egui::Key::CloseBracket]);
+    assert_eq!(size(&mut harness).as_deref(), Some("1 20 0"));
+
+    // Nor does it hear them while a text field has the keyboard.
+    harness
+        .get_by_role(egui::accesskit::Role::TextInput)
+        .focus();
+    harness.run();
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::CloseBracket);
+    assert_eq!(size(&mut harness).as_deref(), Some("1 20 0"));
+}
+
+#[test]
+fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Mark Test"));
+    harness.run();
+    harness.state_mut().actions.clear();
+
+    // Delete is the app's (it deletes the selection), but the tool asked
+    // for it: it gets the press and the release, and its edit is made.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Delete);
+    assert!(harness.state().unclaimed.is_empty());
+    let app = harness.state_mut();
+    let edits: Vec<_> = app
+        .actions
+        .drain(..)
+        .filter_map(|a| match a {
+            ToolAction::Execute(command) => Some(command),
+            ToolAction::Status(s) => {
+                assert!(s == "delete down" || s == "delete up", "{s}");
+                None
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits.len(), 1);
+    for mut edit in edits {
+        edit.apply(&mut app.doc);
+    }
+    assert!(app.doc.state[2].is_deleted());
+
+    // Its letter, with Alt (Alt+H unhides in the app) as without.
+    press_key(&mut harness, egui::Modifiers::ALT, egui::Key::H);
+    assert!(harness.state().unclaimed.is_empty());
+    assert_eq!(harness.state_mut().status().as_deref(), Some("h up"));
+
+    // Escape (the app's, to leave the tool) and D (the app's, held) can't
+    // be asked for, nor the F keys.
+    for key in [egui::Key::Escape, egui::Key::D, egui::Key::F5] {
+        press_key(&mut harness, egui::Modifiers::NONE, key);
+        assert_eq!(harness.state().unclaimed, [key]);
+        assert_eq!(harness.state_mut().status(), None);
+    }
+}
+
 /// A tool of the app's that has Q, as Box Select does.
 struct BoxSelect;
 
@@ -1253,4 +1465,200 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status();
     assert_eq!(status.as_deref(), Some("Mark Test: released"));
+}
+
+#[test]
+fn a_tools_settings_are_kept_between_sessions() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut first = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    first.run();
+    first.get_by_label("Hide instead").click();
+    first.run();
+    let mut saved = first.state().registry.save_settings();
+    assert_eq!(saved["tool/Erase Brush"], "1 20 1");
+    assert!(!saved.contains_key("tool/Mark Test"), "too large to keep");
+
+    // The next session: a new instance of the plugin, with the settings
+    // (and a larger brush).
+    saved.insert("tool/Erase Brush".into(), "1 50 1".into());
+    let mut registry = Registry::default();
+    registry.register(load(limits()).unwrap());
+    registry.load_settings(&saved);
+    let mut next = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    next.run();
+    let a = next.state().at(100.0, 100.0);
+    next.hover_at(a);
+    next.run();
+    assert_eq!(yellow_circles(&next), [(a, 50.0)]);
+    let app = next.state_mut();
+    app.hits(&[7]).expect("an edit").apply(&mut app.doc);
+    assert_eq!(app.doc.state[7].0, SplatState::HIDDEN);
+
+    // Loaded while its options are shown (and kept from the last frame):
+    // they're asked for again, so the checkbox (off now) turns Hide back
+    // on rather than off.
+    next.run();
+    next.state_mut().tool().load_settings("1 20 0");
+    next.run();
+    next.get_by_label("Hide instead").click();
+    next.run();
+    let app = next.state_mut();
+    app.hits(&[8]).expect("an edit").apply(&mut app.doc);
+    assert_eq!(app.doc.state[8].0, SplatState::HIDDEN);
+
+    // Settings it doesn't understand are left alone; ones it crashes on
+    // switch it off.
+    let mut registry = Registry::default();
+    registry.register(load(limits()).unwrap());
+    let garbled = [("tool/Erase Brush".to_owned(), "9 x".to_owned())].into();
+    registry.load_settings(&garbled);
+    let brush = |registry: &mut Registry| -> Option<String> {
+        let tools = registry.tools_mut();
+        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        brush.save_settings()
+    };
+    assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
+    let crashing = [("tool/Mark Test".to_owned(), String::new())].into();
+    registry.load_settings(&crashing);
+    let tools = registry.tools_mut();
+    let marks = tools.iter().find(|t| t.name() == "Mark Test").unwrap();
+    let hint = marks.hint().unwrap_or_default();
+    assert!(hint.starts_with("The plugin stopped"), "{hint}");
+    assert_eq!(brush(&mut registry), None);
+}
+
+/// An empty folder of its own for a test's cache, `name`d after it.
+fn cache_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("plugin-cache-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The cache files in `dir`.
+fn cached_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn compiled_plugins_are_cached_between_runs() {
+    let Some(component) = component() else {
+        return;
+    };
+    let dir = cache_dir("kept");
+    let host = || PluginHost::new(limits()).unwrap().with_cache(&dir);
+    let first = host().load(component).expect("it loads");
+    assert!(!first.cached(), "compiled the first time");
+    let [file] = &cached_files(&dir)[..] else {
+        panic!("one cache file, not {:?}", cached_files(&dir));
+    };
+    let name = file.file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("gw_wasm_example-") && name.ends_with(".cwasm"));
+    let written = std::fs::metadata(file).unwrap().modified().unwrap();
+
+    // A new host, as in the app's next run: the code comes from the file,
+    // which is left as it was, and runs the same.
+    let second = host().load(component).expect("it loads");
+    assert!(second.cached(), "taken from the cache the second time");
+    assert_eq!(cached_files(&dir), std::slice::from_ref(file));
+    assert_eq!(
+        std::fs::metadata(file).unwrap().modified().unwrap(),
+        written
+    );
+    let doc = document();
+    let selected = |plugin: &WasmPlugin| match &plugin.run_menu_item("faint", &doc).unwrap()[..] {
+        [_, Action::Select((indices, _, _))] => indices.len(),
+        actions => panic!("a status and a selection, not {actions:?}"),
+    };
+    assert_eq!(selected(&second), selected(&first));
+    // Without a cache, it's compiled each time.
+    let host = PluginHost::new(limits()).unwrap();
+    assert!(!host.load(component).unwrap().cached());
+}
+
+#[test]
+fn a_broken_cache_file_is_compiled_again_and_replaced() {
+    let Some(component) = component() else {
+        return;
+    };
+    let dir = cache_dir("broken");
+    let host = PluginHost::new(limits()).unwrap().with_cache(&dir);
+    drop(host.load(component).expect("it loads"));
+    let [file] = &cached_files(&dir)[..] else {
+        panic!("one cache file");
+    };
+    let good = std::fs::read(file).unwrap();
+    // A byte of the code changed, header and length left as they were: only
+    // the checksum at the end can tell.
+    let mut flipped = good.clone();
+    flipped[(good.len() - 32) / 2] ^= 0x40;
+    // Shorter than a checksum (empty, and not wasmtime's output at all), the
+    // right header with the rest cut off, the checksum changed, then the
+    // code changed.
+    for broken in [
+        Vec::new(),
+        b"not compiled code".to_vec(),
+        good[..good.len() / 2].to_vec(),
+        [&good[..good.len() - 1], &[!good[good.len() - 1]]].concat(),
+        flipped,
+    ] {
+        std::fs::write(file, &broken).unwrap();
+        let plugin = host.load(component).expect("it still loads");
+        assert!(!plugin.cached(), "compiled again");
+        assert!(plugin.run_menu_item("faint", &document()).is_ok());
+        assert_eq!(std::fs::read(file).unwrap(), good, "and the file replaced");
+        assert!(host.load(component).unwrap().cached());
+    }
+}
+
+#[test]
+fn a_changed_plugin_gets_a_new_cache_file_and_the_old_one_goes() {
+    let Some(component) = component() else {
+        return;
+    };
+    let dir = cache_dir("changed");
+    let plugins = dir.join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let path = plugins.join("example.wasm");
+    let cache = dir.join("cache");
+    let host = PluginHost::new(limits()).unwrap().with_cache(&cache);
+    std::fs::copy(component, &path).unwrap();
+    host.load(&path).unwrap();
+    // Another plugin whose name starts the same is left alone.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    let other = plugins.join("example-old.wasm");
+    std::fs::copy(&fixture, &other).unwrap();
+    host.load(&other).unwrap();
+    let before = cached_files(&cache);
+    assert_eq!(before.len(), 2);
+
+    // The plugin rebuilt (here: the 0.1.0 build under its name).
+    std::fs::copy(&fixture, &path).unwrap();
+    let plugin = host.load(&path).unwrap();
+    assert!(!plugin.cached(), "the new build is compiled");
+    assert_eq!(plugin.panels().count(), 0, "and is the new build");
+    let after = cached_files(&cache);
+    assert_eq!(after.len(), 2, "{after:?}");
+    let new = after
+        .iter()
+        .find(|f| !before.contains(f))
+        .expect("a new file");
+    let name = new.file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("example-") && !name.starts_with("example-old-"));
+    assert!(after.iter().any(|f| {
+        f.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("example-old-")
+    }));
+    assert!(host.load(&path).unwrap().cached());
 }

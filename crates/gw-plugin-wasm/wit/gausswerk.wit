@@ -10,15 +10,16 @@
 //
 // Changes to this file are additive and bump the patch version: the host
 // links a 0.1.0 guest against 0.1.x interfaces, since 0.1.x versions count as
-// compatible. Additive means new functions in `host`, new methods on
-// `document`, new types, and new exports in a new interface and world (the
-// host looks each one up, so a guest without it still loads). Changing a
+// compatible. Additive means new functions in an imported interface
+// (`host`, `job-control`), new methods on `document`, new types, and new
+// exports in a new interface and world (the host looks each one up, so a
+// guest without it still loads). Changing a
 // type a guest already uses is not: a variant must have exactly the cases
 // the host expects, and a record the fields, so a new `action` or widget
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.6;
+package gausswerk:plugin@0.1.9;
 
 interface types {
     // The app menu an item goes in.
@@ -102,9 +103,14 @@ interface host {
         // Unit quaternions in their layer's space, w, x, y, z per splat.
         // Since 0.1.5.
         rotations: func(start: u32, count: u32) -> list<f32>;
-        // Higher SH coefficients per splat: 0, 9, 24 or 45 (they can be set
-        // with `editing.set-splats`, not read). Since 0.1.5.
+        // Higher SH coefficients per splat: 0, 9, 24 or 45. Since 0.1.5.
         sh-rest-count: func() -> u32;
+        // The higher SH coefficients, `sh-rest-count` per splat, in PLY
+        // order (all red, then green, then blue), as `editing.set-splats`
+        // takes them. Empty in a job that didn't ask for them (see
+        // `job-control.job-options`): its copy of the document has only
+        // their count. Since 0.1.7.
+        sh-rest: func(start: u32, count: u32) -> list<f32>;
     }
 
     // A line in the app's log, tagged with the plugin's name.
@@ -387,12 +393,25 @@ interface job-control {
 
     // Asks the app to run job `job` (the plugin's name for it) on `input`
     // once the current call returns, shown as `name` while it runs. Only
-    // during `run-menu-item`, `update` and a tool's `input`, once per call,
-    // and dropped if the call fails; the error says why not.
+    // during `run-menu-item`, `update` and a tool's `input` or `key`, once
+    // per call, and dropped if the call fails; the error says why not.
     start-job: func(name: string, job: string, input: list<u8>) -> result<_, string>;
+
+    // What a job's copy of the document holds beyond what `start-job`
+    // copies. Since 0.1.7.
+    record job-options {
+        // The higher SH coefficients, for `document.sh-rest`: up to 180
+        // more bytes per splat, copied when the job starts.
+        sh-rest: bool,
+    }
+
+    // `start-job`, with a copy of the document as `options` say. Since
+    // 0.1.7.
+    start-job-with: func(name: string, job: string, input: list<u8>, options: job-options) -> result<_, string>;
 }
 
-// The jobs a plugin asks for with `start-job`. Since 0.1.4.
+// The jobs a plugin asks for with `start-job` or `start-job-with`. Since
+// 0.1.4.
 interface jobs {
     use types.{action};
     use host.{document};
@@ -410,7 +429,8 @@ interface jobs {
 }
 
 // Edits to the splats themselves, asked for while `run-menu-item`,
-// `update`, `run-job` or a tool's `input` or `hits` runs. Since 0.1.5.
+// `update`, `run-job` or a tool's `input`, `key` or `hits` runs. Since
+// 0.1.5.
 //
 // Each edit is one undoable step named `label`, made once the call returns:
 // in the order asked, before the actions the call returns (so a `select`
@@ -637,7 +657,77 @@ interface tools {
     set-option: func(tool: string, event: event);
 }
 
-// Everything a plugin can export, as of 0.1.6. A guest that needs less can
+// A tool's settings, kept between sessions by the app, as a panel's are
+// (`settings`). An interface of its own: the host looks up an export's
+// functions all together, so a new one in `settings` would hide that
+// interface in guests built before it. The names differ from `settings`'
+// so a guest can implement both on one type. Since 0.1.8.
+interface tool-settings {
+    // The settings to keep (at most 64 kB), or none. Asked when the app
+    // quits.
+    save-tool-settings: func(tool: string) -> option<string>;
+    // Settings saved in an earlier session, handed back when the plugin
+    // loads; the tool's options are asked for again afterwards. They may
+    // be from an older version of the plugin: ignore what doesn't parse.
+    load-tool-settings: func(tool: string, saved: string);
+}
+
+// Keys of a tool's own, as Enter closes a polygon or [ and ] size a
+// brush. Since 0.1.9.
+//
+// A tool hears only the keys it declares (`keys`), and only while it's
+// active and no text field or other widget has the keyboard: those are
+// the tool's then, and the app doesn't act on them (Delete doesn't delete
+// the selection, H doesn't hide it, a letter doesn't pick another tool).
+// It gets them with Shift or Alt held too, but never with Ctrl (or Cmd):
+// Ctrl+Z, Ctrl+S and the app's other combos stay the app's. Neither does
+// it get keys while the camera flies (right drag), where the letters move
+// it.
+//
+// Keys go by name, lower case:
+//   enter, backspace, delete, insert, space, home, end, page-up, page-down,
+//   arrow-up, arrow-down, arrow-left, arrow-right,
+//   a to z (but d, which the app's held D has), 0 to 9,
+//   [ ] - = , . / ;
+// Escape isn't one: it leaves the tool (calling `deactivate`), as it
+// leaves the app's own. Neither are Tab, which moves the keyboard between
+// widgets, and the F keys. A name the app doesn't know, or doesn't give
+// tools, is left out (and logged). Names rather than an enum, so the app
+// can offer more keys later without a new type.
+interface tool-keys {
+    use types.{selection-mode};
+    use host.{document};
+    use tools.{modifiers, camera, pixel, response};
+
+    record key-event {
+        // The key's name, as `keys` gave it.
+        key: string,
+        // True when it went down (or repeats while held), false when it
+        // came up.
+        pressed: bool,
+        // A press the keyboard repeats while the key is held.
+        repeat: bool,
+        // Shift and Alt; `ctrl` is always false.
+        modifiers: modifiers,
+        // The mode the shared selection setting and the held keys pick,
+        // as for `tools.pointer`.
+        mode: selection-mode,
+        // Where the pointer is over the viewport, if it is, in pixels.
+        position: option<pixel>,
+        camera: camera,
+    }
+
+    // The keys tool `tool` wants while it's active, by name (see above).
+    // Asked once, when the plugin loads.
+    keys: func(tool: string) -> list<string>;
+    // One of its keys went down or up. Answered like `tools.input`: the
+    // response's marks replace the ones drawn, its stroke goes on the
+    // selection under way, and edits and jobs can be asked for. An error
+    // is shown in the status bar.
+    key: func(tool: string, event: key-event, doc: borrow<document>) -> result<response, string>;
+}
+
+// Everything a plugin can export, as of 0.1.9. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -649,4 +739,6 @@ world full-plugin {
     export jobs;
     import editing;
     export tools;
+    export tool-settings;
+    export tool-keys;
 }

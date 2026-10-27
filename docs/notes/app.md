@@ -33,7 +33,10 @@
   go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
   moved to the plugin API for it). `MenuItem::checked` draws an item as a checkbox (its keys in
   the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,
-  F1 and Esc stay in the app. Shortcuts run in
+  F1 and Esc stay in the app. Before any of them, `handle_shortcuts` calls the active
+  tool's `Tool::claim_keys(ctx)` (with a document, not while flying or editing axes), so
+  a tool can consume keys that must win over the app's (sandboxed tools' declared keys;
+  `a_tools_claimed_keys_win_over_the_apps_shortcuts`). Shortcuts run in
   `menu_shortcuts` after the app's own (`handle_shortcuts`), matched by the key event's exact
   modifiers (`menus::consume_exact`, also used for tool keys: `consume_shortcut` alone takes
   Alt+T for T); letter and digit shortcuts don't fire while right-dragging (flying). The Controls
@@ -71,7 +74,14 @@
   `Linker<State>` with the WIT `host` interface and WASI p2 (sync). `load` compiles a component,
   gives it a `Store<State>` (`WasiCtx` with only stderr, `StoreLimits` memory cap), and asks for
   its name and menu items; `plugins::load_sandboxed` loads `GAUSSWERK_PLUGIN_DIR` or
-  `<exe dir>/plugins` after the compiled-in plugins. Each `WasmMenuItem` shares an
+  `<exe dir>/plugins` after the compiled-in plugins. Compiled code is cached
+  (`PluginHost::with_cache`, `cache.rs`) in `plugin-cache` in the local cache folder
+  (`plugins::cache_dir`: `%LOCALAPPDATA%\Gausswerk`, `~/Library/Caches/Gausswerk`, or
+  `$XDG_CACHE_HOME`/`~/.cache` + `gausswerk`; not eframe's roaming storage), as `<stem>-<SHA-256 of engine settings + bytes>.cwasm`: the
+  code followed by its SHA-256, checked, then read back with `Component::deserialize`
+  (unsafe; trusted as the user's own folder, see the design note's phase 9); a bad
+  checksum, a bad or missing file means compiling and rewriting it (temp file +
+  rename), and loading removes the plugin's older entries. Example: ~35 ms compiled, ~5 ms cached. Each `WasmMenuItem` shares an
   `Rc<Instance>` (`RefCell<Running>` store + bindings, `OnceCell` reason once broken). A call
   lends the `&Document` through the scoped thread-local `host::DOCUMENT` and passes a
   `Resource::new_borrow(0)` handle; host functions read the lent document, and trap without
@@ -138,7 +148,20 @@
   `job::output`). Options are panel widgets (`panel::draw`), asked for again when
   `Instance::changes` moves. The host's tests use `limits()` (1 s views: a debug host
   under parallel tests overran 50 ms); `ToolApp` in `tests/guest.rs` puts a tool in a
-  kittest viewport.
+  kittest viewport. WIT 0.1.7 adds `document.sh-rest` (a slice of `SplatCloud::sh_rest`,
+  empty when its length doesn't match the count, as in a snapshot without them) and
+  `start-job-with`, whose `JobOptions` (`JobRequest::sh_rest`) makes `snapshot` copy
+  `sh_rest` too. WIT 0.1.8 adds the optional `tool-settings` export: `WasmTool`
+  implements `Tool::save_settings` / `load_settings` (kept by `Registry` under
+  `tool/<name>` like any tool's), capped at 64 kB by `panel::kept_settings` (shared with
+  panels); `Instance::load_tool_settings` calls `changed`, so cached options are asked
+  for again. WIT 0.1.9 adds the optional `tool-keys` export: `keys(tool)` is asked at
+  load (`WasmPlugin::tools` keeps the names), mapped by `tool::tool_key` through the
+  `tool::KEYS` table (unknown or kept names logged and dropped: Escape, Tab, D, F keys).
+  `WasmTool::claim_keys` takes those keys' `Event::Key`s (press, repeat, release; not with
+  Ctrl/Cmd) out of egui's input, and `update` sends each as `key` (dropped while
+  `!can_edit`); the answer goes through `respond`, shared with `input`. `Instance::key`
+  allows edits and jobs and calls `changed`.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

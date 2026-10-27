@@ -14,11 +14,13 @@
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
 //! lists its widgets, the host draws them (see `panel.rs`). So is a tool's:
-//! the host sends it what the pointer does, and it answers with selection
-//! strokes and marks to draw (see `tool.rs`). Its file formats
-//! and background jobs run on worker threads, each call in a fresh instance
-//! (see `format.rs` and `job.rs`).
+//! the host sends it what the pointer does (and the keys it asked for),
+//! and it answers with selection strokes and marks to draw (see
+//! `tool.rs`). Its file formats and background jobs run on worker threads,
+//! each call in a fresh instance (see `format.rs` and `job.rs`). Compiled
+//! code can be kept between runs (see `cache.rs`).
 
+mod cache;
 mod edit;
 mod format;
 mod host;
@@ -35,7 +37,7 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
-use wasmtime::component::{Component, HasSelf, InstancePre, Linker, Resource, ResourceTable};
+use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
@@ -46,7 +48,7 @@ pub use bindings::optional::exports::gausswerk::plugin::panels::{
     Choice, Event, Slider, Value, Widget, WidgetKind,
 };
 use bindings::optional::exports::gausswerk::plugin::{
-    formats, jobs, overlays, panels, settings, tools,
+    formats, jobs, overlays, panels, settings, tool_keys, tool_settings, tools,
 };
 use host::{LentDocument, State};
 pub use panel::{MAX_SHAPES, MAX_WIDGETS, check, check_shapes};
@@ -66,9 +68,9 @@ mod bindings {
     });
 
     /// The `full-plugin` world, for its optional exports (`panels`,
-    /// `overlays`, `settings`, `formats`, `jobs`, `tools`), each looked up
-    /// on its own. They have their
-    /// own bindings because a component built for the `plugin` world must
+    /// `overlays`, `settings`, `formats`, `jobs`, `tools`,
+    /// `tool-settings`, `tool-keys`), each looked up on its own. They have
+    /// their own bindings because a component built for the `plugin` world must
     /// still load, and `Plugin` above would refuse one without them if it
     /// were generated from this world. The interfaces both worlds use are
     /// taken from above rather than generated again, so their types are
@@ -127,6 +129,8 @@ pub struct PluginHost {
     engine: Engine,
     linker: Linker<State>,
     limits: Limits,
+    /// Where compiled plugins are kept between runs, if anywhere.
+    cache: Option<PathBuf>,
 }
 
 impl PluginHost {
@@ -171,13 +175,23 @@ impl PluginHost {
             engine,
             linker,
             limits,
+            cache: None,
         })
     }
 
-    /// Compiles and starts the component at `path`, and asks it what it
-    /// adds.
+    /// Keeps compiled plugins in `dir` (made when first needed), so a plugin
+    /// is compiled only once, not at every start. See `cache.rs`.
+    pub fn with_cache(self, dir: impl Into<PathBuf>) -> Self {
+        Self {
+            cache: Some(dir.into()),
+            ..self
+        }
+    }
+
+    /// Compiles (or takes from the cache) and starts the component at
+    /// `path`, and asks it what it adds.
     pub fn load(&self, path: &Path) -> wasmtime::Result<WasmPlugin> {
-        let component = Component::from_file(&self.engine, path)?;
+        let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path)?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
@@ -211,6 +225,8 @@ impl PluginHost {
         let overlays = optional!(overlays);
         let settings = optional!(settings);
         let tools = optional!(tools);
+        let tool_settings = optional!(tool_settings);
+        let tool_keys = optional!(tool_keys);
         store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
         store.set_epoch_deadline(ticks.0);
@@ -229,6 +245,18 @@ impl PluginHost {
             }
             None => Vec::new(),
         };
+        // Each tool's keys, by name; none without `tool-keys`.
+        let mut tools_with_keys = Vec::with_capacity(tool_infos.len());
+        for info in tool_infos {
+            let keys = match &tool_keys {
+                Some(keys) => {
+                    store.set_epoch_deadline(ticks.0);
+                    keys.call_keys(&mut store, &info.id)?
+                }
+                None => Vec::new(),
+            };
+            tools_with_keys.push((info, keys));
+        }
         let format_infos = match &template.formats {
             Some(indices) => {
                 store.set_epoch_deadline(ticks.0);
@@ -240,10 +268,11 @@ impl PluginHost {
         Ok(WasmPlugin {
             name,
             path: path.to_owned(),
+            cached,
             menu_items,
             panels: panel_infos,
             formats: format_infos,
-            tools: tool_infos,
+            tools: tools_with_keys,
             instance: Rc::new(Instance {
                 template: Arc::clone(&template),
                 running: RefCell::new(Running {
@@ -253,6 +282,8 @@ impl PluginHost {
                     overlays,
                     settings,
                     tools,
+                    tool_settings,
+                    tool_keys,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
@@ -362,8 +393,8 @@ struct Instance {
     /// A panel's `view`'s and `overlay`'s.
     view_ticks: u64,
     /// Counts the calls that may change what the plugin shows (menu
-    /// items, events, loaded settings), so views and overlays kept from
-    /// before can tell they're out of date.
+    /// items, events, loaded settings), so views, overlays and tool
+    /// options kept from before can tell they're out of date.
     changes: Cell<u64>,
     /// Why the plugin was switched off, once it trapped. Never cleared, so
     /// a [`OnceCell`], which can lend out its contents for as long as it
@@ -379,6 +410,8 @@ struct Running {
     overlays: Option<overlays::Guest>,
     settings: Option<settings::Guest>,
     tools: Option<tools::Guest>,
+    tool_settings: Option<tool_settings::Guest>,
+    tool_keys: Option<tool_keys::Guest>,
 }
 
 /// Why a call failed.
@@ -523,6 +556,25 @@ impl Instance {
         .map_err(CallError::Plugin)
     }
 
+    /// What tool `tool` does about one of its keys. A change, as a key
+    /// may change its options (a brush's size).
+    fn key(
+        &self,
+        tool: &str,
+        event: &tool_keys::KeyEvent,
+        doc: &Document,
+    ) -> Result<tools::Response, CallError> {
+        self.changed();
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let Running {
+                store, tool_keys, ..
+            } = running;
+            let keys = tool_keys.as_ref().expect("only tools with keys get them");
+            allowing(store, |store| keys.call_key(store, tool, event, doc))
+        })?
+        .map_err(CallError::Plugin)
+    }
+
     /// What tool `tool` does with a stroke's hits: the actions it returns
     /// and the edits it asked for.
     fn hits(
@@ -602,16 +654,50 @@ impl Instance {
             }
         })
     }
+
+    fn save_tool_settings(&self, tool: &str) -> Result<Option<String>, CallError> {
+        self.call(self.ticks, None, |running, _| {
+            let Running {
+                store,
+                tool_settings,
+                ..
+            } = running;
+            match tool_settings {
+                Some(settings) => settings.call_save_tool_settings(store, tool),
+                None => Ok(None),
+            }
+        })
+    }
+
+    /// Hands tool `tool` its saved settings. A change: its options are
+    /// asked for again.
+    fn load_tool_settings(&self, tool: &str, saved: &str) -> Result<(), CallError> {
+        self.changed();
+        self.call(self.ticks, None, |running, _| {
+            let Running {
+                store,
+                tool_settings,
+                ..
+            } = running;
+            match tool_settings {
+                Some(settings) => settings.call_load_tool_settings(store, tool, saved),
+                None => Ok(()),
+            }
+        })
+    }
 }
 
 /// A component loaded by [`PluginHost::load`].
 pub struct WasmPlugin {
     name: String,
     path: PathBuf,
+    /// Its compiled code came from the cache.
+    cached: bool,
     menu_items: Vec<types::MenuItem>,
     panels: Vec<panels::PanelInfo>,
     formats: Vec<formats::FormatInfo>,
-    tools: Vec<tools::ToolInfo>,
+    /// Its tools, each with the names of the keys it asked for.
+    tools: Vec<(tools::ToolInfo, Vec<String>)>,
     instance: Rc<Instance>,
 }
 
@@ -619,6 +705,12 @@ impl WasmPlugin {
     /// The file it was loaded from.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether its compiled code came from the cache rather than being
+    /// compiled now.
+    pub fn cached(&self) -> bool {
+        self.cached
     }
 
     /// Runs menu item `id` on `doc`, for the actions it asks for.
@@ -690,13 +782,24 @@ impl Plugin for WasmPlugin {
             let panel = panel::WasmPanel::new(info, title, Rc::clone(&self.instance));
             registry.register_panel(panel);
         }
-        for info in &self.tools {
+        for (info, names) in &self.tools {
             let key = info.shortcut.as_deref().and_then(tool::letter_key);
             let shortcut = key.filter(|&key| !taken(registry, key));
             if key.is_some() && shortcut.is_none() {
                 log::warn!("{}: the shortcut of {} is taken", self.name, info.name);
             }
-            let tool = tool::WasmTool::new(info.clone(), shortcut, Rc::clone(&self.instance));
+            let keys = names
+                .iter()
+                .filter_map(|name| {
+                    let key = tool::tool_key(name);
+                    if key.is_none() {
+                        log::warn!("{}: {} can't have the key {name:?}", self.name, info.name);
+                    }
+                    key
+                })
+                .collect();
+            let instance = Rc::clone(&self.instance);
+            let tool = tool::WasmTool::new(info.clone(), shortcut, keys, instance);
             registry.register_tool(tool);
         }
         for info in &self.formats {

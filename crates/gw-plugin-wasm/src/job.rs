@@ -1,8 +1,8 @@
-//! Background jobs from plugins. A plugin asks for one with `start-job`
-//! while a menu item, panel event or tool's `input` runs; once that call returns, the host
-//! copies what the document resource reads and hands the app a job that
-//! runs `run-job` on a worker thread, in a fresh instance of the plugin
-//! started from its [`Template`].
+//! Background jobs from plugins. A plugin asks for one with `start-job` (or
+//! `start-job-with`) while a menu item, panel event or tool's `input` runs;
+//! once that call returns, the host copies what the document resource reads
+//! and hands the app a job that runs `run-job` on a worker thread, in a
+//! fresh instance of the plugin started from its [`Template`].
 
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Document, SplatCloud};
@@ -12,7 +12,7 @@ use wasmtime::component::Resource;
 use wasmtime::error::format_err;
 use wasmtime::{Store, UpdateDeadline};
 
-use crate::bindings::optional::gausswerk::plugin::job_control::{Host, HostProgress};
+use crate::bindings::optional::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Edit};
 use crate::host::{self, State};
 use crate::{Action, Template};
@@ -26,6 +26,8 @@ pub(crate) struct JobRequest {
     name: String,
     job: String,
     input: Vec<u8>,
+    /// Copy the higher SH coefficients for it.
+    sh_rest: bool,
 }
 
 /// A store's part in jobs.
@@ -58,6 +60,17 @@ impl Host for State {
         job: String,
         input: Vec<u8>,
     ) -> wasmtime::Result<Result<(), String>> {
+        let options = JobOptions { sh_rest: false };
+        self.start_job_with(name, job, input, options)
+    }
+
+    fn start_job_with(
+        &mut self,
+        name: String,
+        job: String,
+        input: Vec<u8>,
+        options: JobOptions,
+    ) -> wasmtime::Result<Result<(), String>> {
         let state = &mut self.job;
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
@@ -66,7 +79,12 @@ impl Host for State {
         } else if state.request.is_some() {
             Err("a job was started already in this call".into())
         } else {
-            state.request = Some(JobRequest { name, job, input });
+            state.request = Some(JobRequest {
+                name,
+                job,
+                input,
+                sh_rest: options.sh_rest,
+            });
             Ok(())
         })
     }
@@ -115,7 +133,7 @@ pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
 /// Hands the app `request` to run in the background, on a copy of the
 /// document.
 pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, request: JobRequest) {
-    let doc = snapshot(ctx.document);
+    let doc = snapshot(ctx.document, request.sh_rest);
     let template = Arc::clone(template);
     let name = request.name.clone();
     // `move`: the closure owns the copy, the template and the request, as
@@ -126,12 +144,18 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
 }
 
 /// A copy of what the `document` resource reads, for a job: the app's
-/// document stays on the UI thread. The higher SH coefficients can't be
-/// read, so only their count is copied (and the copy's `sh_rest` left
-/// empty). The struct update syntax (`..`) fills in the rest from an empty
-/// document.
-fn snapshot(doc: &Document) -> Document {
+/// document stays on the UI thread. The higher SH coefficients (up to 180
+/// bytes a splat, more than the rest) only if the job asked for them;
+/// otherwise just their count, which `set-splats` checks against, and an
+/// empty `sh_rest`, which `document.sh-rest` reads as none. The struct
+/// update syntax (`..`) fills in the rest from an empty document.
+fn snapshot(doc: &Document, sh_rest: bool) -> Document {
     let splats = SplatCloud {
+        sh_rest: if sh_rest {
+            doc.splats.sh_rest.clone()
+        } else {
+            Vec::new()
+        },
         positions: doc.splats.positions.clone(),
         scales: doc.splats.scales.clone(),
         rotations: doc.splats.rotations.clone(),
