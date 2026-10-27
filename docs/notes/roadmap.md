@@ -2,6 +2,13 @@
 
 Open work, roughly by area. Move items out as they land.
 
+**Bug (after the sandboxed-plugin work):** closing the app while a file is being saved
+(seen with `.spz`, likely every format) stops the save midway, leaving a half-written file
+and no warning. Ask before quitting while a save runs (or finish it first), and write to a
+temporary file renamed over the target so a cut-off save never replaces a good file. The
+save also shows only as a small spinner labelled "Load" in the status bar: label it as a
+save, with the file name, and make it more visible.
+
 **Next:** Photoreal mesh-in-capture. Environment capture: a movable probe point, re-capturing automatically after edits,
 captures blending several probes for big meshes. Contact shadows: map clusters for far-apart
 meshes, a high-quality stills mode, fewer restarts on selection-only changes. Layers: groups and
