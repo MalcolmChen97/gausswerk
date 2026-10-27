@@ -130,6 +130,7 @@ pub fn read_capture(picked: &Path, progress: Span) -> Result<Capture, CaptureErr
         points: model.points,
         priors: Priors::default(),
         alignment: None,
+        frame: Default::default(),
     };
     for view in &mut capture.views {
         view.depth = layout
@@ -149,6 +150,95 @@ pub fn read_capture(picked: &Path, progress: Span) -> Result<Capture, CaptureErr
     capture.priors.normals = detect_normals(&capture, &root)?;
     progress.set(1.0)?;
     Ok(capture)
+}
+
+/// What [`export_moved`] wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Exported {
+    /// Files hard-linked to the original dataset's.
+    pub linked: usize,
+    /// Files copied (where a link couldn't be made, e.g. across drives).
+    pub copied: usize,
+}
+
+/// Writes the dataset at `picked` (see [`find_layout`]) into the empty
+/// folder `out`, moved by `sim`: its sparse model goes to `out/sparse/0`
+/// transformed ([`colmap::transform_model`]), and its images, masks and
+/// priors are hard-linked (copied if they can't be). Depth priors don't
+/// change: they are normalized per image, and their anchors (fitted to the
+/// sparse points) are left out, so trainers fit them again. LichtFeld checks
+/// its anchors against the points anyway.
+pub fn export_moved(
+    picked: &Path,
+    out: &Path,
+    sim: &gw_core::capture::Similarity,
+    progress: Span,
+) -> Result<Exported, CaptureError> {
+    let layout = find_layout(picked)
+        .ok_or_else(|| IoError::Invalid(format!("no COLMAP model in {}", picked.display())))?;
+    let (root, target) = (layout.root.canonicalize()?, out.canonicalize()?);
+    if target.starts_with(&root) || root.starts_with(&target) {
+        return Err(IoError::Invalid(
+            "pick a folder outside the dataset for the moved copy".into(),
+        )
+        .into());
+    }
+    if std::fs::read_dir(out)?.next().is_some() {
+        return Err(IoError::Invalid(format!("{} isn't empty", out.display())).into());
+    }
+    let model = colmap::transform_model(&colmap::ModelFiles::read(&layout.model)?, sim)?;
+    progress.set(0.1)?;
+    let sparse = out.join("sparse").join("0");
+    std::fs::create_dir_all(&sparse)?;
+    model.write(&sparse)?;
+    progress.set(0.2)?;
+
+    // Image folders (`images`, `images_2`, …) and masks sit in the root.
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&layout.root)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            p.is_dir() && (name.starts_with("images") || name.starts_with("mask"))
+        })
+        .collect();
+    dirs.extend(layout.depth.iter().chain(&layout.normals).cloned());
+    let mut files = Vec::new();
+    for dir in &dirs {
+        list_files(dir, &mut files)?;
+    }
+    files.retain(|f| f.file_name().is_none_or(|n| n != ANCHORS_FILE));
+    let mut exported = Exported::default();
+    let rest = progress.span(0.2, 1.0);
+    for (k, file) in files.iter().enumerate() {
+        rest.set(k as f32 / files.len() as f32)?;
+        let relative = file.strip_prefix(&layout.root).unwrap_or(file);
+        let to = out.join(relative);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if std::fs::hard_link(file, &to).is_ok() {
+            exported.linked += 1;
+        } else {
+            std::fs::copy(file, &to)?;
+            exported.copied += 1;
+        }
+    }
+    progress.set(1.0)?;
+    Ok(exported)
+}
+
+/// Adds the files under `dir` (recursively) to `out`.
+fn list_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            list_files(&entry.path(), out)?;
+        } else {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// The prior file for an image (`a/IMG_1.jpeg` → `<dir>/a/IMG_1.png`, or
@@ -258,7 +348,7 @@ pub fn prior_normals(
         return Ok(None);
     };
     let image = read_prior(&Path::new(&capture.root).join(file), 3)?;
-    let camera_from_world = view.pose.rotation.as_quat();
+    let camera_from_world = capture.dataset_camera_from_world(view).as_quat();
     let ratio = DVec2::new(
         image.width as f64 / lens.width as f64,
         image.height as f64 / lens.height as f64,
@@ -571,7 +661,7 @@ fn normal_samples(
     depth: Option<&(PriorImage, DepthAnchor, DepthReading)>,
 ) -> Vec<NormalSample> {
     let lens = lens_for(capture, view, normal);
-    let camera_from_world = view.pose.rotation.as_quat();
+    let camera_from_world = capture.dataset_camera_from_world(view).as_quat();
     const GRID: u32 = 64;
     let mut out = Vec::new();
     for gy in 0..GRID {
@@ -842,6 +932,47 @@ pub(crate) mod tests {
         assert!(normals.by_reference && normals.score > 0.99, "{normals:?}");
     }
 
+    #[test]
+    fn moved_exports_read_back_moved() {
+        let base = std::env::temp_dir().join(format!("gw_capture_export_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, out) = (base.join("dataset"), base.join("moved"));
+        write_dataset(&dir);
+        std::fs::write(dir.join("depth").join(ANCHORS_FILE), "{}").unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let sim = gw_core::capture::Similarity {
+            scale: 3.0,
+            rotation: DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2),
+            translation: DVec3::new(0.0, 0.0, 5.0),
+        };
+        let progress = gw_core::progress::Progress::default();
+        // Not into the dataset itself.
+        let inside = dir.join("moved");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert!(export_moved(&dir, &inside, &sim, progress.span(0.0, 1.0)).is_err());
+        std::fs::remove_dir(&inside).unwrap();
+
+        let exported = export_moved(&dir, &out, &sim, progress.span(0.0, 1.0)).unwrap();
+        // 12 photos' depth and normal priors (the empty images folder has none).
+        assert_eq!(exported.linked + exported.copied, 24);
+        assert!(!out.join("depth").join(ANCHORS_FILE).exists());
+        // Not again: the folder isn't empty now.
+        assert!(export_moved(&dir, &out, &sim, progress.span(0.0, 1.0)).is_err());
+
+        let before = read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        let after = read_capture(&out, progress.span(0.0, 1.0)).unwrap();
+        assert_eq!(after.views.len(), before.views.len());
+        assert_eq!(after.anchored_views(), 12);
+        assert_eq!(after.priors.normals, before.priors.normals);
+        for (a, b) in after.views.iter().zip(&before.views) {
+            assert!((a.pose.center() - sim.point(b.pose.center())).length() < 1e-9);
+            // Depth scales with the world.
+            let (a, b) = (a.anchor.unwrap(), b.anchor.unwrap());
+            assert!((a.depth(0.5).unwrap() / b.depth(0.5).unwrap() - 3.0).abs() < 0.01);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> cargo test --release -p gw-io
     /// -- --ignored --nocapture real_capture` reads a real dataset and prints
     /// what it found.
@@ -869,5 +1000,103 @@ pub(crate) mod tests {
         eprintln!("priors: {:?}", capture.priors);
         let v = &capture.views[0];
         eprintln!("{}: {:?}, {} observed", v.name, v.anchor, v.observed.len());
+    }
+
+    /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> GAUSSWERK_TEST_SPLATS=<.ply>
+    /// cargo test --release -p gw-io -- --ignored --nocapture real_frame`
+    /// finds the frame that lines the capture up with the splats, then again
+    /// with the capture given a quarter turn about X, which it must undo.
+    #[test]
+    #[ignore]
+    fn real_frame() {
+        use gw_core::capture::frame::find_frame;
+        let (Ok(dir), Ok(ply)) = (
+            std::env::var("GAUSSWERK_TEST_CAPTURE"),
+            std::env::var("GAUSSWERK_TEST_SPLATS"),
+        ) else {
+            eprintln!("GAUSSWERK_TEST_CAPTURE or GAUSSWERK_TEST_SPLATS not set");
+            return;
+        };
+        let progress = gw_core::progress::Progress::default();
+        let capture = read_capture(Path::new(&dir), progress.span(0.0, 1.0)).unwrap();
+        let splats = crate::read_splat_ply(&std::fs::read(&ply).unwrap()).unwrap();
+        let stride = splats.positions.len().div_ceil(4_000_000).max(1);
+        let centers: Vec<[f32; 3]> = splats.positions.iter().step_by(stride).copied().collect();
+        drop(splats);
+        eprintln!("as read: {:?}", capture.alignment(&centers));
+
+        let start = std::time::Instant::now();
+        let fit = find_frame(&capture, &centers, progress.span(0.0, 1.0))
+            .unwrap()
+            .unwrap();
+        let moved = capture.moved(&fit.delta);
+        eprintln!(
+            "found {fit:?} in {:.2?}: {:?}",
+            start.elapsed(),
+            moved.alignment(&centers)
+        );
+
+        let turn = gw_core::capture::Similarity {
+            rotation: DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+            ..gw_core::capture::Similarity::IDENTITY
+        };
+        let turned = moved.moved(&turn);
+        let fit = find_frame(&turned, &centers, progress.span(0.0, 1.0))
+            .unwrap()
+            .unwrap();
+        eprintln!("after a quarter turn: {fit:?}");
+        let back = turned.moved(&fit.delta).frame;
+        assert!(
+            back.abs_diff_eq(&moved.frame, 1e-3, 1e-3, 1e-3 * fit.delta.scale),
+            "{back:?} vs {:?}",
+            moved.frame
+        );
+    }
+
+    /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> GAUSSWERK_TEST_EXPORT=<empty
+    /// folder> cargo test --release -p gw-io -- --ignored --nocapture
+    /// real_export` exports a real dataset scaled ×2, turned and shifted, and
+    /// checks it reads back moved.
+    #[test]
+    #[ignore]
+    fn real_export() {
+        let (Ok(dir), Ok(out)) = (
+            std::env::var("GAUSSWERK_TEST_CAPTURE"),
+            std::env::var("GAUSSWERK_TEST_EXPORT"),
+        ) else {
+            eprintln!("GAUSSWERK_TEST_CAPTURE or GAUSSWERK_TEST_EXPORT not set");
+            return;
+        };
+        let sim = gw_core::capture::Similarity {
+            scale: 2.0,
+            rotation: DQuat::from_rotation_z(0.3),
+            translation: DVec3::new(1.0, 2.0, 3.0),
+        };
+        let progress = gw_core::progress::Progress::default();
+        let start = std::time::Instant::now();
+        let exported = export_moved(
+            Path::new(&dir),
+            Path::new(&out),
+            &sim,
+            progress.span(0.0, 1.0),
+        )
+        .unwrap();
+        eprintln!("{exported:?} in {:.2?}", start.elapsed());
+        let before = read_capture(Path::new(&dir), progress.span(0.0, 1.0)).unwrap();
+        let after = read_capture(Path::new(&out), progress.span(0.0, 1.0)).unwrap();
+        assert_eq!(after.views.len(), before.views.len());
+        assert_eq!(after.views_with_depth(), before.views_with_depth());
+        assert_eq!(after.views_with_normals(), before.views_with_normals());
+        let worst = after
+            .views
+            .iter()
+            .zip(&before.views)
+            .map(|(a, b)| (a.pose.center() - sim.point(b.pose.center())).length())
+            .fold(0.0, f64::max);
+        eprintln!(
+            "worst camera offset {worst:e}; depth {:?} vs {:?}; normals {:?}",
+            after.priors.depth, before.priors.depth, after.priors.normals
+        );
+        assert!(worst < 1e-6);
     }
 }

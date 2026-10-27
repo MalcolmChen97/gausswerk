@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use glam::{DQuat, DVec2, DVec3, Vec3};
-use gw_core::capture::{Distortion, Lens, LensModel, Pose, SparsePoints, View};
+use gw_core::capture::{Distortion, Lens, LensModel, Pose, Similarity, SparsePoints, View};
 
 use crate::IoError;
 
@@ -33,15 +33,35 @@ pub fn is_model_dir(dir: &Path) -> bool {
 
 /// Reads the model in `dir`, preferring the binary files.
 pub fn read_model_dir(dir: &Path) -> Result<Model, IoError> {
-    let binary = dir.join("cameras.bin").is_file();
-    let ext = if binary { "bin" } else { "txt" };
-    let read = |name: &str| std::fs::read(dir.join(format!("{name}.{ext}")));
-    read_model(&ModelFiles {
-        cameras: read("cameras")?,
-        images: read("images")?,
-        points: read("points3D")?,
-        binary,
-    })
+    read_model(&ModelFiles::read(dir)?)
+}
+
+impl ModelFiles {
+    /// The model files in `dir`, preferring the binary ones.
+    pub fn read(dir: &Path) -> Result<Self, IoError> {
+        let binary = dir.join("cameras.bin").is_file();
+        let ext = if binary { "bin" } else { "txt" };
+        let read = |name: &str| std::fs::read(dir.join(format!("{name}.{ext}")));
+        Ok(Self {
+            cameras: read("cameras")?,
+            images: read("images")?,
+            points: read("points3D")?,
+            binary,
+        })
+    }
+
+    /// Writes the files into `dir` (`cameras.bin` or `.txt`, …).
+    pub fn write(&self, dir: &Path) -> Result<(), IoError> {
+        let ext = if self.binary { "bin" } else { "txt" };
+        for (name, bytes) in [
+            ("cameras", &self.cameras),
+            ("images", &self.images),
+            ("points3D", &self.points),
+        ] {
+            std::fs::write(dir.join(format!("{name}.{ext}")), bytes)?;
+        }
+        Ok(())
+    }
 }
 
 pub fn read_model(files: &ModelFiles) -> Result<Model, IoError> {
@@ -487,6 +507,145 @@ fn points_txt(text: &str) -> Result<Vec<RawPoint>, IoError> {
         .collect()
 }
 
+/// The model moved by `sim`: image poses and point positions change, and
+/// everything else (cameras, keypoints, tracks, ids, comments) is kept as
+/// it was, so nothing [`read_model`] drops is lost.
+pub fn transform_model(files: &ModelFiles, sim: &Similarity) -> Result<ModelFiles, IoError> {
+    let (images, points) = if files.binary {
+        (
+            images_bin_moved(&files.images, sim)?,
+            points_bin_moved(&files.points, sim)?,
+        )
+    } else {
+        (
+            images_txt_moved(text(&files.images)?, sim)?.into_bytes(),
+            points_txt_moved(text(&files.points)?, sim)?.into_bytes(),
+        )
+    };
+    Ok(ModelFiles {
+        cameras: files.cameras.clone(),
+        images,
+        points,
+        binary: files.binary,
+    })
+}
+
+/// Overwrites `N` little-endian f64s at `at`.
+fn put_f64s<const N: usize>(bytes: &mut [u8], at: usize, values: [f64; N]) {
+    for (k, v) in values.iter().enumerate() {
+        bytes[at + k * 8..at + k * 8 + 8].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// COLMAP's quaternion order: w, x, y, z.
+fn wxyz(q: DQuat) -> [f64; 4] {
+    [q.w, q.x, q.y, q.z]
+}
+
+fn images_bin_moved(bytes: &[u8], sim: &Similarity) -> Result<Vec<u8>, IoError> {
+    let mut out = bytes.to_vec();
+    let mut r = Reader { bytes };
+    let n = r.count(64)?;
+    for _ in 0..n {
+        r.u32()?;
+        // Where the pose starts in `out`: what's been read so far.
+        let at = bytes.len() - r.bytes.len();
+        let moved = sim.pose(pose(r.f64s::<4>()?, r.f64s::<3>()?));
+        put_f64s(&mut out, at, wxyz(moved.rotation));
+        put_f64s(&mut out, at + 32, moved.translation.to_array());
+        r.u32()?;
+        let end = r
+            .bytes
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or(IoError::Truncated)?;
+        r.take(end + 1)?;
+        let keypoints = r.count(24)?;
+        r.take(keypoints * 24)?;
+    }
+    Ok(out)
+}
+
+fn points_bin_moved(bytes: &[u8], sim: &Similarity) -> Result<Vec<u8>, IoError> {
+    let mut out = bytes.to_vec();
+    let mut r = Reader { bytes };
+    let n = r.count(43)?;
+    for _ in 0..n {
+        r.u64()?;
+        let at = bytes.len() - r.bytes.len();
+        let moved = sim.point(DVec3::from_array(r.f64s::<3>()?));
+        put_f64s(&mut out, at, moved.to_array());
+        r.take(3 + 8)?; // color, error
+        let track = r.count(8)?;
+        r.take(track * 8)?;
+    }
+    Ok(out)
+}
+
+/// The first `n` whitespace-separated tokens of `line` and the rest of it
+/// as written (from the start of the next token).
+fn split_tokens(line: &str, n: usize) -> Option<(Vec<&str>, &str)> {
+    let mut tokens = Vec::with_capacity(n);
+    let mut rest = line;
+    for _ in 0..n {
+        let start = rest.find(|c: char| !c.is_whitespace())?;
+        let token = &rest[start..];
+        let end = token.find(char::is_whitespace).unwrap_or(token.len());
+        tokens.push(&token[..end]);
+        rest = &token[end..];
+    }
+    Some((tokens, rest.trim_start()))
+}
+
+/// `{:?}` prints the shortest text that reads back as the same f64.
+fn join_f64s(values: &[f64]) -> String {
+    let text: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
+    text.join(" ")
+}
+
+fn images_txt_moved(text: &str, sim: &Similarity) -> Result<String, IoError> {
+    // As in `images_txt`: an image's first line, then its keypoints line
+    // (kept as is, even when empty).
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out += line;
+            out.push('\n');
+            continue;
+        }
+        let (t, rest) = split_tokens(trimmed, 8)
+            .ok_or_else(|| IoError::Invalid("COLMAP text: short image line".into()))?;
+        let f = |i: usize| parse::<f64>(Some(t[i]), "image pose");
+        let moved = sim.pose(pose([f(1)?, f(2)?, f(3)?, f(4)?], [f(5)?, f(6)?, f(7)?]));
+        let mut values = wxyz(moved.rotation).to_vec();
+        values.extend(moved.translation.to_array());
+        out += &format!("{} {} {rest}\n", t[0], join_f64s(&values));
+        out += lines.next().unwrap_or_default();
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+fn points_txt_moved(text: &str, sim: &Similarity) -> Result<String, IoError> {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out += line;
+            out.push('\n');
+            continue;
+        }
+        let (t, rest) = split_tokens(trimmed, 4)
+            .ok_or_else(|| IoError::Invalid("COLMAP text: short point line".into()))?;
+        let f = |i: usize| parse::<f64>(Some(t[i]), "point");
+        let moved = sim.point(DVec3::new(f(1)?, f(2)?, f(3)?));
+        out += &format!("{} {} {rest}\n", t[0], join_f64s(&moved.to_array()));
+    }
+    Ok(out)
+}
+
 /// Writes a model as COLMAP text files (for tests and small exports).
 pub fn write_model_txt(model: &Model) -> ModelFiles {
     use std::fmt::Write;
@@ -651,8 +810,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn binary_cameras_and_images_parse() {
+    /// A binary model: one PINHOLE camera, one image seeing point 42 (and a
+    /// keypoint without a point), point 42.
+    fn binary_files() -> ModelFiles {
         let mut cameras = Vec::new();
         cameras.extend(1u64.to_le_bytes());
         cameras.extend(7u32.to_le_bytes());
@@ -686,19 +846,66 @@ mod tests {
         points.extend(0.7f64.to_le_bytes());
         points.extend(1u64.to_le_bytes());
         points.extend([0u8; 8]);
-        let m = read_model(&ModelFiles {
+        ModelFiles {
             cameras,
             images,
             points,
             binary: true,
-        })
-        .unwrap();
+        }
+    }
+
+    #[test]
+    fn binary_cameras_and_images_parse() {
+        let m = read_model(&binary_files()).unwrap();
         assert_eq!(m.lenses[0].focal, DVec2::splat(500.0));
         assert_eq!(m.views[0].name, "img.png");
         assert_eq!(m.views[0].observed, vec![0]);
         assert_eq!(m.views[0].pose.center(), DVec3::new(-0.5, 0.0, -2.0));
         assert_eq!(m.points.positions[0], Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(m.points.tracks[0], 1);
+    }
+
+    #[test]
+    fn moved_models_keep_all_but_poses_and_positions() {
+        let sim = Similarity {
+            scale: 2.0,
+            rotation: DQuat::from_rotation_z(0.5),
+            translation: DVec3::new(1.0, 2.0, 3.0),
+        };
+        let check = |before: &Model, after: &Model| {
+            assert_eq!(after.lenses, before.lenses);
+            assert_eq!(after.points.colors, before.points.colors);
+            assert_eq!(after.points.tracks, before.points.tracks);
+            for (a, b) in after.views.iter().zip(&before.views) {
+                assert_eq!(
+                    (&a.name, a.lens, &a.observed),
+                    (&b.name, b.lens, &b.observed)
+                );
+                let want = sim.pose(b.pose);
+                assert!(a.pose.rotation.abs_diff_eq(want.rotation, 1e-12));
+                assert!((a.pose.translation - want.translation).length() < 1e-12);
+            }
+            for (a, b) in after.points.positions.iter().zip(&before.points.positions) {
+                let want = sim.point(b.as_dvec3()).as_vec3();
+                assert!((*a - want).length() < 1e-5, "{a} vs {want}");
+            }
+        };
+        let text = write_model_txt(&model());
+        let moved = transform_model(&text, &sim).unwrap();
+        check(&read_model(&text).unwrap(), &read_model(&moved).unwrap());
+        // The keypoints lines are kept as written.
+        let keypoints = |f: &ModelFiles| String::from_utf8(f.images.clone()).unwrap();
+        assert!(keypoints(&moved).contains("\n0 0 0 0 0 2\n"));
+        assert_eq!(
+            keypoints(&moved).lines().count(),
+            keypoints(&text).lines().count()
+        );
+
+        let binary = binary_files();
+        let moved = transform_model(&binary, &sim).unwrap();
+        assert_eq!(moved.images.len(), binary.images.len());
+        assert_eq!(moved.points.len(), binary.points.len());
+        check(&read_model(&binary).unwrap(), &read_model(&moved).unwrap());
     }
 
     #[test]

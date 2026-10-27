@@ -10,6 +10,7 @@
 
 pub mod anchor;
 pub mod depth;
+pub mod frame;
 pub mod lens;
 pub mod normals;
 pub mod prior;
@@ -46,6 +47,84 @@ impl Pose {
     /// A camera-space direction in world space.
     pub fn to_world_direction(&self, v: DVec3) -> DVec3 {
         self.rotation.inverse() * v
+    }
+}
+
+/// Uniform scale, then rotation, then translation: the transforms a capture
+/// can be moved by and stay a capture (lenses can't absorb a stretch, and a
+/// mirror would make the cameras left-handed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Similarity {
+    pub scale: f64,
+    pub rotation: DQuat,
+    pub translation: DVec3,
+}
+
+impl Default for Similarity {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Similarity {
+    pub const IDENTITY: Self = Self {
+        scale: 1.0,
+        rotation: DQuat::IDENTITY,
+        translation: DVec3::ZERO,
+    };
+
+    /// This, then `next`.
+    pub fn then(&self, next: &Self) -> Self {
+        Self {
+            scale: next.scale * self.scale,
+            rotation: (next.rotation * self.rotation).normalize(),
+            translation: next.point(self.translation),
+        }
+    }
+
+    pub fn inverse(&self) -> Self {
+        let rotation = self.rotation.inverse();
+        Self {
+            scale: 1.0 / self.scale,
+            rotation,
+            translation: -(rotation * self.translation) / self.scale,
+        }
+    }
+
+    /// Within `angle` radians, a factor `1 ± scale` and `distance` of `other`.
+    pub fn abs_diff_eq(&self, other: &Self, angle: f64, scale: f64, distance: f64) -> bool {
+        self.rotation.angle_between(other.rotation) <= angle
+            && (self.scale / other.scale - 1.0).abs() <= scale
+            && self.translation.distance(other.translation) <= distance
+    }
+
+    /// `trs` as a similarity, or `None` if it scales the axes differently
+    /// (by more than 0.1 %) or mirrors.
+    pub fn from_trs(trs: &crate::transform::Trs) -> Option<Self> {
+        let s = trs.scale.as_dvec3();
+        let mean = s.element_sum() / 3.0;
+        let uniform = s.min_element() > 0.0 && (s.max_element() - s.min_element()) <= 1e-3 * mean;
+        (uniform && trs.is_valid()).then(|| Self {
+            scale: mean,
+            rotation: trs.rotation.as_dquat().normalize(),
+            translation: trs.translation.as_dvec3(),
+        })
+    }
+
+    pub fn point(&self, p: DVec3) -> DVec3 {
+        self.rotation * (p * self.scale) + self.translation
+    }
+
+    /// A camera's pose after moving the world: the camera moves with it, and
+    /// camera-space distances scale too, so depth priors scale by
+    /// [`Self::scale`].
+    pub fn pose(&self, pose: Pose) -> Pose {
+        // For p' = s·R·p + t: s·(R_c·p + t_c) = R_c·Rᵀ·p' − R_c·Rᵀ·t + s·t_c.
+        let rotation = (pose.rotation * self.rotation.inverse()).normalize();
+        Pose {
+            rotation,
+            translation: pose.translation * self.scale - rotation * self.translation,
+        }
     }
 }
 
@@ -119,9 +198,48 @@ pub struct Capture {
     /// How well the capture lines up with the layer's splats, if checked
     /// ([`Capture::alignment`] of [`layer_centers`]).
     pub alignment: Option<Alignment>,
+    /// Where the dataset's own (COLMAP) space sits in the layer's: views,
+    /// points and anchors are held already moved by it ([`Capture::moved`]).
+    /// Not the identity when the splats were turned or rescaled after
+    /// training, e.g. by a trainer converting Y-up to Z-up.
+    pub frame: Similarity,
 }
 
 impl Capture {
+    /// The capture moved by `delta` (in layer space): poses, points and
+    /// depth anchors follow, and [`Capture::frame`] takes it in. Its
+    /// alignment needs checking again.
+    pub fn moved(&self, delta: &Similarity) -> Capture {
+        let s = delta.scale;
+        let mut out = self.clone();
+        for p in &mut out.points.positions {
+            *p = delta.point(p.as_dvec3()).as_vec3();
+        }
+        for view in &mut out.views {
+            view.pose = delta.pose(view.pose);
+            // Camera-space distances scale with the world; a disparity
+            // (1 / depth) the other way.
+            if let Some(a) = &mut view.anchor {
+                let factor = match a.space {
+                    anchor::PriorSpace::Depth => s,
+                    anchor::PriorSpace::Disparity => 1.0 / s,
+                } as f32;
+                a.scale *= factor;
+                a.shift *= factor;
+            }
+        }
+        out.frame = self.frame.then(delta);
+        out.alignment = None;
+        out
+    }
+
+    /// The rotation from the dataset's own world space to a view's camera
+    /// space, which world-space normal priors are decoded with.
+    pub fn dataset_camera_from_world(&self, view: &View) -> DQuat {
+        // The pose was moved: R' = R · F⁻¹, so R = R' · F.
+        (view.pose.rotation * self.frame.rotation).normalize()
+    }
+
     pub fn lens(&self, view: &View) -> &Lens {
         &self.lenses[view.lens]
     }
@@ -279,6 +397,89 @@ mod tests {
             translation: DVec3::new(1.0, -2.0, 0.5),
         };
         assert!(pose.to_camera(pose.center()).length() < 1e-12);
+    }
+
+    #[test]
+    fn similarities_move_cameras_with_the_world() {
+        use crate::transform::Trs;
+        let trs = Trs {
+            translation: glam::Vec3::new(3.0, -1.0, 0.5),
+            rotation: glam::Quat::from_rotation_z(0.4) * glam::Quat::from_rotation_x(1.1),
+            scale: glam::Vec3::splat(2.5),
+        };
+        let sim = Similarity::from_trs(&trs).unwrap();
+        let pose = Pose {
+            rotation: DQuat::from_rotation_y(0.7) * DQuat::from_rotation_x(-0.3),
+            translation: DVec3::new(1.0, -2.0, 0.5),
+        };
+        let moved = sim.pose(pose);
+        assert!((moved.center() - sim.point(pose.center())).length() < 1e-5);
+        let p = DVec3::new(0.3, 4.0, -2.0);
+        let (before, after) = (pose.to_camera(p), moved.to_camera(sim.point(p)));
+        assert!(
+            (after - before * 2.5).length() < 1e-5,
+            "{after} vs {before}"
+        );
+
+        let stretched = Trs {
+            scale: glam::Vec3::new(1.0, 1.0, 1.2),
+            ..trs
+        };
+        assert!(Similarity::from_trs(&stretched).is_none());
+        let mirrored = Trs {
+            scale: glam::Vec3::new(-1.0, 1.0, 1.0),
+            ..trs
+        };
+        assert!(Similarity::from_trs(&mirrored).is_none());
+
+        let back = sim.then(&sim.inverse());
+        assert!(back.abs_diff_eq(&Similarity::IDENTITY, 1e-9, 1e-9, 1e-9));
+        let twice = sim.then(&sim);
+        assert!((twice.point(p) - sim.point(sim.point(p))).length() < 1e-9);
+    }
+
+    #[test]
+    fn moved_captures_keep_their_depth_priors_right() {
+        let anchor = |space| DepthAnchor {
+            space,
+            scale: 2.0,
+            shift: 0.5,
+            error: 0.0,
+            samples: 10,
+        };
+        let pose = Pose {
+            rotation: DQuat::from_rotation_y(0.4),
+            translation: DVec3::new(0.0, 0.0, 3.0),
+        };
+        let view = |space| View {
+            name: String::new(),
+            lens: 0,
+            pose,
+            observed: vec![],
+            depth: None,
+            normal: None,
+            anchor: Some(anchor(space)),
+        };
+        let capture = Capture {
+            views: vec![
+                view(anchor::PriorSpace::Depth),
+                view(anchor::PriorSpace::Disparity),
+            ],
+            ..Default::default()
+        };
+        let delta = Similarity {
+            scale: 3.0,
+            rotation: DQuat::from_rotation_x(1.0),
+            translation: DVec3::X,
+        };
+        let moved = capture.moved(&delta);
+        for (a, b) in moved.views.iter().zip(&capture.views) {
+            let (a, b) = (a.anchor.unwrap(), b.anchor.unwrap());
+            assert!((a.depth(0.3).unwrap() - 3.0 * b.depth(0.3).unwrap()).abs() < 1e-4);
+        }
+        assert_eq!(moved.frame, delta);
+        let r = moved.dataset_camera_from_world(&moved.views[0]);
+        assert!(r.abs_diff_eq(pose.rotation, 1e-9));
     }
 
     #[test]

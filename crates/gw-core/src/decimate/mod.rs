@@ -28,7 +28,7 @@
 //! deleted, so undo is cheap and saving drops them, like any deletion.
 
 mod fit;
-mod kdtree;
+pub(crate) mod kdtree;
 
 use glam::{Mat3, Quat, Vec3};
 

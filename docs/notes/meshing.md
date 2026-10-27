@@ -64,7 +64,35 @@
   attach and on opening a project;
   < 60 % warns). Frustums of the active layer's capture are drawn over the viewport (≤ 2000,
   amber, 1/30 of the camera spread ahead; the panel's `viewport_overlay`, its Show cameras
-  saved with `save_settings`). House dataset
+  saved with `save_settings`). Frame: splats turned after training (LichtFeld's Y-up/Z-up
+  conversion turns them a quarter turn about X), recentred or rescaled don't sit where their
+  capture does, so a capture has a `frame` (`capture::Similarity`, dataset space → layer space;
+  saved as the layer entry's `capture_frame`, applied on reading). `Capture::moved` holds the
+  views, points and depth anchors already moved (anchor scale and shift × s, ÷ s for
+  disparity), so nothing downstream knows about frames; world-space normal priors decode with
+  `dataset_camera_from_world`. `capture::frame::find_frame`: 24 axis turns × (about the
+  origin / centers matched / centers and sizes matched), scored on 2000 reliable points by
+  the share with a splat center within 4 × 1/200 of the splats' robust radius (k-d tree from
+  `decimate`, searches bounded by `Nearest::within`), the best 6 refined by ICP
+  (`align::fit_pairs`, scale only if the start rescaled) and checked on 20 000 points; a
+  refined frame must beat its exact turn by 3 points, so quarter turns stay exact. Attach runs
+  it when the capture lines up badly and keeps a frame that lines up well; the panel's
+  Frame: Find / X, Y, Z 90° (about the layer origin) / Reset are undoable jobs. House:
+  `Model_200000.ply` is a quarter turn about X from the dataset; found exactly in 3.6 s
+  (share 44 % → 99 %; was 20 s before searches were bounded); `GAUSSWERK_TEST_SPLATS=<ply>
+  GAUSSWERK_TEST_CAPTURE=<dataset> … real_frame` also undoes an extra quarter turn.
+  Export aligned… (desktop only, needs a moved layer whose
+  transform is a `capture::Similarity`: uniform scale, not mirrored) writes the dataset into
+  an empty folder outside it, moved by the capture's frame and then the layer's transform,
+  so splats trained from it need no layer
+  transform (trainers like LichtFeld depend on the scene's scale): `gw_io::capture::export_moved`
+  rewrites `sparse/0` with `colmap::transform_model` (only image poses and point positions
+  change, bytes or tokens in place, so keypoints, tracks and ids survive) and hard-links
+  `images*`, `mask*` and the prior folders (copies across drives). `depth_anchors.json` is
+  left out: anchors scale with the scene, and LichtFeld refits them anyway when its
+  fingerprint of the points and cameras changes. The house dataset exports in 1.1 s (3751
+  links) and reads back with the same anchoring error; `GAUSSWERK_TEST_EXPORT=<empty dir>
+  GAUSSWERK_TEST_CAPTURE=<dataset> … real_export` checks a real one. House dataset
   (1246 PINHOLE views, 2M points, LichtFeld MoGe-2 priors): read in 1.2 s; depth reads as
   depth/z at 1.7 % median error, the file's anchors accepted, normals OpenCV camera space
   (mean cosine 0.89 to the depth's). `GAUSSWERK_TEST_CAPTURE=<dataset> cargo test --release

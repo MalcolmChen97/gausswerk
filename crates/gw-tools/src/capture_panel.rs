@@ -5,11 +5,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use glam::{DVec2, Vec3};
+use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
-use gw_core::capture::{Capture, CaptureRef, Lens, layer_centers};
+use gw_core::capture::frame::find_frame;
+use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
 use gw_core::{Document, Layer, SetLayer};
-use gw_io::capture::{CaptureError, prior_depth, read_capture};
+use gw_io::capture::{CaptureError, export_moved, prior_depth, read_capture};
 use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
 use gw_plugin_api::widgets::PanelJob;
@@ -30,6 +31,7 @@ const CHECK_VIEWS: usize = 48;
 const CHECK_SIZE: u32 = 256;
 
 const ATTACH_TITLE: &str = "COLMAP dataset folder (with sparse/0)";
+const EXPORT_TITLE: &str = "Empty folder for the aligned dataset";
 
 /// The last depth check's findings, with the capture they're about (shown
 /// while it is attached). Written by the check's job.
@@ -66,12 +68,25 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     // Copied now: the job runs on another thread.
     let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
-        let mut capture = read_capture(&path, progress.span(0.0, 0.95)).map_err(|e| match e {
+        let mut capture = read_capture(&path, progress.span(0.0, 0.8)).map_err(|e| match e {
             CaptureError::Cancelled => JobError::Cancelled,
             e => JobError::Failed(format!("Couldn't read the capture: {e}")),
         })?;
         capture.alignment = capture.alignment(&centers);
-        let message = summary(&capture);
+        // Not where the splats are: maybe they were turned or rescaled after
+        // training. Take a frame that fits clearly better, if there is one.
+        let mut message = String::new();
+        if capture.alignment.is_some_and(|a| !a.is_good())
+            && let Some(fit) = find_frame(&capture, &centers, progress.span(0.8, 1.0))?
+        {
+            let mut moved = capture.moved(&fit.delta);
+            moved.alignment = moved.alignment(&centers);
+            if moved.alignment.is_some_and(|a| a.is_good()) {
+                message = format!("{} to fit the splats. ", frame_text(&moved.frame));
+                capture = moved;
+            }
+        }
+        message += &summary(&capture);
         let new = Layer {
             capture: Some(CaptureRef::new(capture)),
             ..old.clone()
@@ -88,6 +103,110 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
         })
     };
     Some(ctx.run_folder_job("Attach Capture", ATTACH_TITLE, work))
+}
+
+/// How to change where a capture sits in its layer.
+#[derive(Clone, Copy)]
+enum Reframe {
+    /// The frame that fits the layer's splats best ([`find_frame`]).
+    Find,
+    /// A quarter turn about the layer's origin, about this axis.
+    Turn(DVec3),
+    /// Back to the dataset's own frame.
+    Reset,
+}
+
+/// Moves the active layer's capture to another frame (a background job,
+/// then one undoable edit).
+fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
+    let index = capture_layer(ctx.document)?;
+    let old = ctx.document.layers[index].clone();
+    let capture = old.capture.clone()?;
+    let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
+    let name = match how {
+        Reframe::Find => "Find Capture Frame",
+        Reframe::Turn(_) => "Turn Capture",
+        Reframe::Reset => "Reset Capture Frame",
+    };
+    let work = move |progress: &gw_core::progress::Progress| {
+        let delta = match how {
+            Reframe::Find => {
+                find_frame(&capture, &centers, progress.span(0.0, 0.8))?
+                    .ok_or("Too few sparse points or splats to find the frame by.")?
+                    .delta
+            }
+            Reframe::Turn(axis) => Similarity {
+                rotation: DQuat::from_axis_angle(axis, std::f64::consts::FRAC_PI_2),
+                ..Similarity::IDENTITY
+            },
+            Reframe::Reset => capture.frame.inverse(),
+        };
+        if delta.abs_diff_eq(&Similarity::IDENTITY, 1e-9, 1e-9, 1e-9) {
+            return Ok(JobOutput {
+                message: "The capture already sits there.".into(),
+                ..Default::default()
+            });
+        }
+        let mut moved = capture.moved(&delta);
+        if matches!(how, Reframe::Reset) {
+            // Not just nearly: the frame isn't saved then.
+            moved.frame = Similarity::IDENTITY;
+        }
+        progress.set(0.85)?;
+        moved.alignment = moved.alignment(&centers);
+        let message = format!("{}. {}", frame_text(&moved.frame), summary(&moved));
+        let new = Layer {
+            capture: Some(CaptureRef::new(moved)),
+            ..old.clone()
+        };
+        Ok(JobOutput {
+            command: Some(Box::new(SetLayer {
+                name: name.into(),
+                index,
+                old,
+                new,
+            })),
+            message,
+            ..Default::default()
+        })
+    };
+    Some(ctx.run_job(name, work))
+}
+
+/// Asks for an empty folder and writes the active layer's capture into it
+/// moved like the layer (from the dataset's own frame, through the
+/// capture's frame), so splats trained from it need no transform.
+fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobHandle> {
+    let index = capture_layer(ctx.document)?;
+    let capture = ctx.document.layers[index].capture.as_ref()?;
+    let (root, sim) = (capture.root.clone(), capture.frame.then(&layer));
+    let work = move |out: std::path::PathBuf, progress: &gw_core::progress::Progress| {
+        let exported = export_moved(
+            std::path::Path::new(&root),
+            &out,
+            &sim,
+            progress.span(0.0, 1.0),
+        )
+        .map_err(|e| match e {
+            CaptureError::Cancelled => JobError::Cancelled,
+            e => JobError::Failed(format!("Couldn't export the capture: {e}")),
+        })?;
+        let mut message = format!(
+            "Exported the capture moved like the layer to {} ({} files linked",
+            out.display(),
+            exported.linked
+        );
+        if exported.copied > 0 {
+            message += &format!(", {} copied", exported.copied);
+        }
+        message += "). Splats trained from it need no layer transform.";
+        Ok(JobOutput {
+            command: None,
+            message,
+            ..Default::default()
+        })
+    };
+    Some(ctx.run_folder_job("Export Aligned Capture", EXPORT_TITLE, work))
 }
 
 /// Removes the active layer's capture (undoable).
@@ -185,14 +304,17 @@ impl Panel for CapturePanel {
             Some(capture) => {
                 ui.label(egui::RichText::new(&capture.root).small().weak());
                 ui.label(summary(capture));
+                if capture.frame != Similarity::IDENTITY {
+                    ui.label(frame_text(&capture.frame) + " to fit the splats.");
+                }
                 if let Some(a) = capture.alignment
                     && !a.is_good()
                 {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
                         "Few sparse points lie on the layer's splats: the capture may \
-                         not be in the splats' frame (a trainer that recentred or \
-                         rescaled the scene?).",
+                         not be in the splats' frame (a trainer that turned, recentred \
+                         or rescaled the scene?). Try Find frame.",
                     );
                 }
             }
@@ -248,13 +370,82 @@ impl Panel for CapturePanel {
         if check.clicked() {
             self.compare_depth(ctx, index, capture.clone());
         }
-        let report = self.report.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((checked, text)) = report.as_ref()
-            && *checked == capture
         {
-            ui.label(text);
-        } else if !self.job.status.is_empty() {
-            ui.label(&self.job.status);
+            let report = self.report.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((checked, text)) = report.as_ref()
+                && *checked == capture
+            {
+                ui.label(text);
+            } else if !self.job.status.is_empty() {
+                ui.label(&self.job.status);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Frame:");
+            let mut how = None;
+            if ui
+                .add_enabled(can_edit, egui::Button::new("Find"))
+                .on_hover_text(
+                    "Turn, move and scale the capture to fit the layer's splats: for \
+                     splats turned (Y-up to Z-up), recentred or rescaled after training",
+                )
+                .clicked()
+            {
+                how = Some(Reframe::Find);
+            }
+            for (label, axis) in [("X", DVec3::X), ("Y", DVec3::Y), ("Z", DVec3::Z)] {
+                if ui
+                    .add_enabled(can_edit, egui::Button::new(format!("{label} 90°")))
+                    .on_hover_text(format!(
+                        "Turn the capture a quarter turn about the layer's {label} axis"
+                    ))
+                    .clicked()
+                {
+                    how = Some(Reframe::Turn(axis));
+                }
+            }
+            if ui
+                .add_enabled(
+                    can_edit && capture.frame != Similarity::IDENTITY,
+                    egui::Button::new("Reset"),
+                )
+                .on_hover_text("Back to the dataset's own frame")
+                .clicked()
+            {
+                how = Some(Reframe::Reset);
+            }
+            if let Some(how) = how
+                && let Some(handle) = reframe(ctx, how)
+            {
+                self.job.start(handle);
+            }
+        });
+        let transform = ctx.document.layers[index].transform;
+        let sim = Similarity::from_trs(&transform);
+        let moved = transform != gw_core::transform::Trs::IDENTITY;
+        let export = ui
+            .add_enabled(
+                can_edit && moved && sim.is_some() && !cfg!(target_arch = "wasm32"),
+                egui::Button::new("Export aligned…"),
+            )
+            .on_hover_text(
+                "Write a copy of the dataset moved, turned and scaled like the layer, so \
+                 splats trained from it come out in place. Images and priors are \
+                 hard-linked, not copied; depth anchors are left for the trainer to refit.",
+            )
+            .on_disabled_hover_text(if !moved {
+                "The layer isn't moved, turned or scaled"
+            } else if sim.is_none() {
+                "The layer is scaled differently along its axes (or mirrored): cameras \
+                 can't follow that"
+            } else {
+                "Desktop app only, and not while a job runs"
+            });
+        if export.clicked()
+            && let Some(sim) = sim
+            && let Some(handle) = export_aligned(ctx, sim)
+        {
+            self.job.start(handle);
         }
     }
 
@@ -446,6 +637,46 @@ fn summary(capture: &Capture) -> String {
         );
     }
     text
+}
+
+/// Where a capture's frame puts it, e.g. "Turned 90° about +X, scaled
+/// ×2.50".
+fn frame_text(frame: &Similarity) -> String {
+    let (axis, angle) = frame.rotation.to_axis_angle();
+    // The shorter way round: 270° about +X is 90° about −X.
+    let (axis, angle) = if angle > std::f64::consts::PI {
+        (-axis, std::f64::consts::TAU - angle)
+    } else {
+        (axis, angle)
+    };
+    let mut parts = Vec::new();
+    if angle.to_degrees() > 0.05 {
+        let names = [(DVec3::X, "X"), (DVec3::Y, "Y"), (DVec3::Z, "Z")];
+        let about = names
+            .iter()
+            .find_map(|&(a, name)| {
+                let d = axis.dot(a);
+                (d.abs() > 0.9999).then(|| format!("{}{name}", if d > 0.0 { "+" } else { "−" }))
+            })
+            .unwrap_or_else(|| format!("({:.2}, {:.2}, {:.2})", axis.x, axis.y, axis.z));
+        parts.push(format!("turned {:.0}° about {about}", angle.to_degrees()));
+    }
+    if (frame.scale - 1.0).abs() > 1e-4 {
+        parts.push(format!("scaled ×{:.3}", frame.scale));
+    }
+    if frame.translation.length() > 1e-6 {
+        let t = frame.translation;
+        parts.push(format!("moved by ({:.2}, {:.2}, {:.2})", t.x, t.y, t.z));
+    }
+    if parts.is_empty() {
+        return "In the dataset's own frame".into();
+    }
+    let text = parts.join(", ");
+    // Capitalized for the start of a sentence.
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// A depth check's findings in a sentence or two.

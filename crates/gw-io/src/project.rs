@@ -232,7 +232,8 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
         layer.plugin_data = saved.plugin_data.clone();
         if let Some(root) = &saved.capture {
-            layer.capture = read_capture(root);
+            let frame = saved.capture_frame.as_ref().map(FrameEntry::to_similarity);
+            layer.capture = read_capture(root, frame);
         }
         layers.push(layer);
     }
@@ -420,6 +421,9 @@ struct LayerEntry {
     /// (natively; the data isn't saved in the project).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture: Option<String>,
+    /// Where the capture sits in the layer (`Capture::frame`), if moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_frame: Option<FrameEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     crop: Option<CropEntry>,
     /// Plugins' data about the layer (`Layer::plugin_data`).
@@ -431,16 +435,23 @@ fn yes() -> bool {
     true
 }
 
-/// Re-reads a layer's capture from its folder. A capture that can't be read
-/// (moved, or on the web, where there are no folders) leaves the layer
-/// without one rather than failing the project.
-fn read_capture(root: &str) -> Option<gw_core::capture::CaptureRef> {
+/// Re-reads a layer's capture from its folder and moves it into its saved
+/// frame. A capture that can't be read (moved, or on the web, where there
+/// are no folders) leaves the layer without one rather than failing the
+/// project.
+fn read_capture(
+    root: &str,
+    frame: Option<gw_core::capture::Similarity>,
+) -> Option<gw_core::capture::CaptureRef> {
     if cfg!(target_arch = "wasm32") {
         return None;
     }
     let progress = gw_core::progress::Progress::default();
     match crate::capture::read_capture(std::path::Path::new(root), progress.span(0.0, 1.0)) {
-        Ok(capture) => Some(gw_core::capture::CaptureRef::new(capture)),
+        Ok(capture) => Some(gw_core::capture::CaptureRef::new(match frame {
+            Some(frame) => capture.moved(&frame),
+            None => capture,
+        })),
         Err(e) => {
             log::warn!("capture {root} not attached: {e}");
             None
@@ -470,6 +481,11 @@ impl LayerEntry {
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
             relit: layer.relit,
             capture: layer.capture.as_ref().map(|c| c.root.clone()),
+            capture_frame: layer
+                .capture
+                .as_ref()
+                .filter(|c| c.frame != gw_core::capture::Similarity::IDENTITY)
+                .map(|c| FrameEntry::from(c.frame)),
             crop: layer.crop.map(CropEntry::from),
             plugin_data: layer.plugin_data.clone(),
         }
@@ -551,6 +567,36 @@ impl From<Trs> for TrsEntry {
             translation: t.translation.into(),
             rotation: t.rotation.into(),
             scale: t.scale.into(),
+        }
+    }
+}
+
+/// A capture's frame (`gw_core::capture::Similarity`), in f64: it moves
+/// millions of points.
+#[derive(Serialize, Deserialize)]
+struct FrameEntry {
+    scale: f64,
+    /// A quaternion, `[x, y, z, w]`.
+    rotation: [f64; 4],
+    translation: [f64; 3],
+}
+
+impl From<gw_core::capture::Similarity> for FrameEntry {
+    fn from(s: gw_core::capture::Similarity) -> Self {
+        Self {
+            scale: s.scale,
+            rotation: s.rotation.into(),
+            translation: s.translation.into(),
+        }
+    }
+}
+
+impl FrameEntry {
+    fn to_similarity(&self) -> gw_core::capture::Similarity {
+        gw_core::capture::Similarity {
+            scale: self.scale,
+            rotation: glam::DQuat::from_array(self.rotation).normalize(),
+            translation: glam::DVec3::from_array(self.translation),
         }
     }
 }
@@ -755,6 +801,28 @@ mod tests {
         // Checked against the layer's splats, which aren't where its points are.
         assert!(capture.alignment.is_some_and(|a| !a.is_good()));
         assert!(read.document.layers[0].capture.is_none());
+        assert_eq!(capture.frame, gw_core::capture::Similarity::IDENTITY);
+
+        // A capture moved into another frame comes back moved.
+        let frame = gw_core::capture::Similarity {
+            scale: 2.0,
+            rotation: glam::DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+            translation: glam::DVec3::new(1.0, 2.0, 3.0),
+        };
+        let mut moved = document();
+        let original = layer.capture.clone().unwrap();
+        moved.layers[3].capture = Some(gw_core::capture::CaptureRef::new(original.moved(&frame)));
+        let read = round_trip(&Arc::new(moved), None);
+        let capture = last(&read).capture.unwrap();
+        assert!(capture.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
+        let want = original.moved(&frame);
+        // (JSON may round the frame's last bit.)
+        let (got, wanted) = (capture.views[3].pose, want.views[3].pose);
+        assert!(got.rotation.abs_diff_eq(wanted.rotation, 1e-12));
+        assert!((got.translation - wanted.translation).length() < 1e-9);
+        for (a, b) in capture.points.positions.iter().zip(&want.points.positions) {
+            assert!((*a - *b).length() < 1e-5);
+        }
 
         // A capture that's gone leaves the layer without one.
         std::fs::remove_dir_all(&dir).unwrap();

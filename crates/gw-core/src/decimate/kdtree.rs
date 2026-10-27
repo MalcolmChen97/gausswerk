@@ -7,7 +7,7 @@ const LEAF: usize = 8;
 
 /// A balanced k-d tree stored as one array: the middle point of every range
 /// splits it (along `axes[mid]`) into the points before and after it.
-pub(super) struct KdTree {
+pub(crate) struct KdTree {
     points: Vec<(Vec3, u32)>,
     axes: Vec<u8>,
 }
@@ -111,25 +111,34 @@ fn search<const K: usize>(
 ///
 /// `K` is a *const generic*: a number that is part of the type, so the
 /// array has a fixed size and lives on the stack.
-pub(super) struct Nearest<const K: usize> {
+pub(crate) struct Nearest<const K: usize> {
     found: [(f32, u32); K],
     len: usize,
+    /// Squared distance points must be within to count.
+    limit: f32,
 }
 
 impl<const K: usize> Default for Nearest<K> {
     fn default() -> Self {
-        Self {
-            found: [(f32::INFINITY, u32::MAX); K],
-            len: 0,
-        }
+        Self::within(f32::INFINITY)
     }
 }
 
 impl<const K: usize> Nearest<K> {
+    /// Keeps only points within `radius`: a search far from every point
+    /// then ends quickly instead of visiting most of the tree.
+    pub fn within(radius: f32) -> Self {
+        Self {
+            found: [(f32::INFINITY, u32::MAX); K],
+            len: 0,
+            limit: radius * radius,
+        }
+    }
+
     /// Squared distance of the furthest point kept, once there are `K`.
     fn worst(&self) -> f32 {
         if self.len < K {
-            f32::INFINITY
+            self.limit
         } else {
             self.found[K - 1].0
         }
