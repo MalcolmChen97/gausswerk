@@ -1,10 +1,11 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built from the
 //! app's WIT file, loaded at run time from the plugins folder. It can only
-//! read the document it's lent and return actions for the app to do. It adds
-//! three menu items and a panel (Opacity Filter), whose UI and shapes in the
-//! scene it describes as data for the app to draw, and whose settings the
-//! app keeps between sessions; a file format (point lists, `points.rs`); and
-//! a panel that runs a background job (Isolated Splats, `isolated.rs`).
+//! read the document it's lent, and ask the app for actions and edits. It
+//! adds three menu items and a panel (Opacity Filter), whose UI and shapes
+//! in the scene it describes as data for the app to draw, and whose
+//! settings the app keeps between sessions; menu items that edit splats
+//! (`edits.rs`); a file format (point lists, `points.rs`); and a panel that
+//! runs a background job (Isolated Splats, `isolated.rs`).
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -30,10 +31,12 @@ use exports::gausswerk::plugin::panels::{
     self, Category, Choice, Event, PanelInfo, Slider, Value, Widget, WidgetKind,
 };
 use exports::gausswerk::plugin::settings;
+use gausswerk::plugin::editing::{StateChange, change_states};
 use gausswerk::plugin::host::log;
 use gausswerk::plugin::job_control::start_job;
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
+mod edits;
 mod isolated;
 mod points;
 
@@ -158,6 +161,24 @@ impl Guest for Example {
                 Menu::View,
                 "Draws faint splats blue and opaque ones red, or as they are again",
             ),
+            item(
+                "delete-faint",
+                "Delete Faint Splats",
+                Menu::Edit,
+                "Deletes splats less than 10% opaque",
+            ),
+            item(
+                "grey",
+                "Grey Out Selection",
+                Menu::Splats,
+                "Makes the selected splats mid grey from every side",
+            ),
+            item(
+                "axes",
+                "Add Axis Splats",
+                Menu::Splats,
+                "Adds a layer of red, green and blue splats along the axes",
+            ),
         ];
         if cfg!(feature = "misbehave") {
             items.extend([
@@ -171,6 +192,18 @@ impl Guest for Example {
                     "A job that never ends",
                 ),
                 item("gpu", "GPU Job", Menu::Edit, "A job that asks for GPU work"),
+                item(
+                    "bad-edit",
+                    "Bad Edit",
+                    Menu::Edit,
+                    "An edit that can't be made",
+                ),
+                item(
+                    "delete-select",
+                    "Delete and Select",
+                    Menu::Edit,
+                    "Deletes splats 3 and 4, then selects 3 to 5",
+                ),
             ]);
         }
         items
@@ -179,6 +212,11 @@ impl Guest for Example {
     fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
         match id.as_str() {
             "faint" => Ok(select_faint(doc)),
+            "delete-faint" => edits::delete_faint(doc),
+            "grey" => edits::grey_out(doc),
+            "axes" => edits::add_axes(),
+            "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
+            "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
             "brighter" => select_brighter(doc),
             "by-opacity" => Ok(toggle_colors()),
             "loop" if cfg!(feature = "misbehave") => loop {
@@ -224,14 +262,19 @@ impl panels::Guest for Example {
             "filter" => filter_view(doc),
             "isolated" => isolated::view(),
             // How often the host asks: it should keep the last view until
-            // something changes. And a job asked for at the wrong time.
+            // something changes. And a job and an edit asked for at the
+            // wrong time.
             "views" if cfg!(feature = "misbehave") => {
                 let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
                 let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
+                let edit = change_states(&[1], StateChange::Delete, "Delete")
+                    .err()
+                    .unwrap_or_default();
                 vec![
                     widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
                     widget("again", "Again", WidgetKind::Button),
                     widget("job", &job, WidgetKind::Text),
+                    widget("edit", &edit, WidgetKind::Text),
                 ]
             }
             "slow" if cfg!(feature = "misbehave") => loop {
@@ -550,7 +593,8 @@ fn chunks(n: u32) -> impl Iterator<Item = (u32, u32)> {
         .map(move |s| (s, CHUNK.min(n - s)))
 }
 
-fn select_faint(doc: &Document) -> Vec<Action> {
+/// The selectable splats less opaque than `FAINT`.
+fn faint(doc: &Document) -> Vec<u32> {
     let mut faint = Vec::new();
     for (start, count) in chunks(doc.splat_count()) {
         let opacities = doc.opacities(start, count);
@@ -562,6 +606,11 @@ fn select_faint(doc: &Document) -> Vec<Action> {
             }
         }
     }
+    faint
+}
+
+fn select_faint(doc: &Document) -> Vec<Action> {
+    let faint = faint(doc);
     log(&format!("{} faint splats", faint.len()));
     vec![
         Action::Status(format!("{} faint splats", faint.len())),

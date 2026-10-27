@@ -109,7 +109,7 @@ impl FileState {
     }
 }
 
-fn too_large(room: usize) -> String {
+pub(crate) fn too_large(room: usize) -> String {
     format!(
         "larger than the {} MB the host holds for a plugin",
         room >> 20

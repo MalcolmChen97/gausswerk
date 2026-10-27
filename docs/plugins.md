@@ -502,14 +502,15 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items, panels, splat file formats and background jobs. The
-contract is
+So far a component adds menu items, panels, splat file formats and background jobs, and
+edits splats. The contract is
 `crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
-- `doc` is lent for that call: `splat-count`, `revision` (changes with every edit, undo
-  or file), and by range (read in chunks of tens of thousands) `positions` (in the
-  layer's space), `opacities` (before the sigmoid), `colors` (SH DC) and `selectable`;
+- `doc` is lent for that call: `splat-count`, `sh-rest-count`, `revision` (changes with
+  every edit, undo or file), and by range (read in chunks of tens of thousands)
+  `positions` and `rotations` (in the layer's space), `world-positions`, `scales` (log),
+  `opacities` (before the sigmoid), `colors` (SH DC), `selectable` and `selected`;
 - it returns a list of actions: `select` (splat indices, a mode and an undo label),
   `select-by-filter` (a WGSL rule, as in [Running a rule on the GPU](#running-a-rule-on-the-gpu)),
   `set-splat-colors` and `status`. The app makes them undoable edits as for any
@@ -648,9 +649,9 @@ UI stays responsive:
   name for it, `input` any bytes;
 - once that call returns, the app runs the plugin's `run-job(job, input, doc, progress)`
   (the `jobs` export) on a worker thread, and `progress.report(fraction)` moves its bar;
-- what it returns is done when it finishes: its `select`s as one undoable edit, its last
-  `status` as the message. GPU work (`select-by-filter`, `set-splat-colors`) can't be
-  asked for from a job.
+- what it returns is done when it finishes: its `select`s and edits (see below) as one
+  undoable edit, its last `status` as the message. GPU work (`select-by-filter`,
+  `set-splat-colors`) can't be asked for from a job.
 
 As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
 and the document, which is a copy of the one when the job started (the app makes no edits
@@ -669,6 +670,31 @@ impl jobs::Guest for Example {
         Ok(vec![Action::Select((isolated, SelectionMode::Set, "Select Isolated Splats".into()))])
     }
 }
+```
+
+### Sandboxed edits
+
+Besides selecting, a plugin edits the splats themselves by calling the imported `editing`
+interface while `run-menu-item`, `update` or `run-job` runs:
+
+- `change-states(indices, change, label)`: delete, hide, unhide, lock or unlock;
+- `set-splats(indices, values, label)`: new positions, scales, rotations, opacities,
+  colors or higher SH for those splats, in the `splats` record formats use, with each
+  list either empty (kept) or one value per index;
+- `add-layer(name, splats, select, label)`: a new layer of splats, in the scene's space.
+
+Each is checked at once (lists that disagree, values that aren't finite, a rotation of
+zero), and the error is returned to the plugin. Once the call returns, each becomes an
+undoable edit, in the order asked and before the actions the call returns, so a `select`
+after a delete leaves out the deleted splats. Like the app's own tools, edits only touch
+splats that can be selected (unhide and unlock only those hidden or locked). A job's edits
+are made when it finishes, with its selections, as one undo step. The example's Delete
+Faint Splats, Grey Out Selection and Add Axis Splats items (`edits.rs`), and its Delete
+Isolated button, use them:
+
+```rust
+change_states(&faint, StateChange::Delete, "Delete Faint Splats")?;
+set_splats(&selected, &Splats { colors: vec![0.0; 3 * n], ..nothing() }, "Grey Out Selection")?;
 ```
 
 Build and run it:
@@ -707,9 +733,9 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items, panels, splat formats and jobs so far
-  (no tools, nor mesh or project formats, and jobs can't ask for GPU work), and not in
-  the web build.
+- sandboxed plugins (above) only add menu items, panels, splat formats, jobs and splat
+  edits so far (no tools, nor mesh or project formats; jobs can't ask for GPU work, and
+  higher SH can be set but not read), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

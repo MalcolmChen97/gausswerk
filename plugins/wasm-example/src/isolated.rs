@@ -1,5 +1,5 @@
-//! The Isolated Splats panel: selects splats with no other within a
-//! distance, as a background job. Finding neighbours takes a while for a
+//! The Isolated Splats panel: selects or deletes splats with no other
+//! within a distance, as a background job. Finding neighbours takes a while for a
 //! large cloud, so the panel only asks for the job (`start-job`), and the
 //! app runs it on a worker thread, in a fresh instance of this plugin, with
 //! its progress shown and a button to cancel it.
@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use crate::exports::gausswerk::plugin::jobs;
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, start_job};
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
 use crate::{Document, Example, chunks, hint, thousands, widget};
@@ -35,10 +36,13 @@ pub fn view() -> Vec<Widget> {
                 logarithmic: true,
             }),
         ),
+        widget("row", "", WidgetKind::Row),
         hint(
             widget("select", "Select Isolated", WidgetKind::Button),
             "Only visible splats count as neighbours",
         ),
+        widget("delete", "Delete Isolated", WidgetKind::Button),
+        widget("", "", WidgetKind::End),
     ]
 }
 
@@ -48,13 +52,13 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
             *DISTANCE.lock().unwrap() = d.clamp(0.001, 10.0);
             Ok(Vec::new())
         }
-        ("select", Value::Clicked) => {
+        (id @ ("select" | "delete"), Value::Clicked) => {
             let distance = *DISTANCE.lock().unwrap() as f32;
-            start_job(
-                "Select Isolated Splats",
-                "isolated",
-                &distance.to_le_bytes(),
-            )?;
+            let (name, job) = match id {
+                "select" => ("Select Isolated Splats", "isolated"),
+                _ => ("Delete Isolated Splats", "delete-isolated"),
+            };
+            start_job(name, job, &distance.to_le_bytes())?;
             Ok(Vec::new())
         }
         (id, _) => Err(format!("no widget {id}")),
@@ -69,9 +73,23 @@ impl jobs::Guest for Example {
         progress: &Progress,
     ) -> Result<Vec<Action>, String> {
         match job.as_str() {
-            "isolated" => {
+            "isolated" | "delete-isolated" => {
                 let distance = input.try_into().map_err(|_| "no distance given")?;
-                Ok(select_isolated(f32::from_le_bytes(distance), doc, progress))
+                let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
+                let n = thousands(isolated.len() as u32);
+                if job == "isolated" {
+                    return Ok(vec![
+                        Action::Status(format!("{n} isolated splats")),
+                        Action::Select((
+                            isolated,
+                            SelectionMode::Set,
+                            "Select Isolated Splats".into(),
+                        )),
+                    ]);
+                }
+                // Jobs can edit too: made when the job's done.
+                change_states(&isolated, StateChange::Delete, "Delete Isolated Splats")?;
+                Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
             }
             // Never checks whether it was cancelled: the host stops it.
             "endless" if cfg!(feature = "misbehave") => loop {
@@ -83,10 +101,11 @@ impl jobs::Guest for Example {
     }
 }
 
-/// Puts every selectable splat in a grid of cells `distance` wide, so that
-/// a splat's neighbours within `distance` are in its own cell or the 26
-/// around it, and looks there.
-fn select_isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<Action> {
+/// The selectable splats with no other within `distance`. Puts every
+/// selectable splat in a grid of cells `distance` wide, so that a splat's
+/// neighbours within `distance` are in its own cell or the 26 around it,
+/// and looks there.
+fn isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<u32> {
     let n = doc.splat_count();
     // Reading takes about a third of the time.
     let mut points: Vec<[f32; 3]> = Vec::with_capacity(n as usize);
@@ -129,15 +148,5 @@ fn select_isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<Ac
         }
     }
     progress.report(1.0);
-    vec![
-        Action::Status(format!(
-            "{} isolated splats",
-            thousands(isolated.len() as u32)
-        )),
-        Action::Select((
-            isolated,
-            SelectionMode::Set,
-            "Select Isolated Splats".into(),
-        )),
-    ]
+    isolated
 }

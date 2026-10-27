@@ -18,7 +18,7 @@
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.4;
+package gausswerk:plugin@0.1.5;
 
 interface types {
     // The app menu an item goes in.
@@ -95,6 +95,16 @@ interface host {
         // file), so a plugin can keep what it worked out until then.
         // Since 0.1.1.
         revision: func() -> u64;
+        // Whether each splat is selected (and can be). Since 0.1.5.
+        selected: func(start: u32, count: u32) -> list<bool>;
+        // Log scales as stored, x, y, z per splat. Since 0.1.5.
+        scales: func(start: u32, count: u32) -> list<f32>;
+        // Unit quaternions in their layer's space, w, x, y, z per splat.
+        // Since 0.1.5.
+        rotations: func(start: u32, count: u32) -> list<f32>;
+        // Higher SH coefficients per splat: 0, 9, 24 or 45 (they can be set
+        // with `editing.set-splats`, not read). Since 0.1.5.
+        sh-rest-count: func() -> u32;
     }
 
     // A line in the app's log, tagged with the plugin's name.
@@ -392,13 +402,53 @@ interface jobs {
     // sees nothing kept from other calls, only `input`, and the document as
     // it was when the job started (the app makes no edits while a job
     // runs). It has no time limit, but the user can cancel it, which stops
-    // it where it is. Once it returns, its `select`s become one undoable
-    // edit and its last `status` the message shown; asking for GPU work
-    // (`select-by-filter`, `set-splat-colors`) fails the job.
+    // it where it is. Once it returns, its edits (`editing`) and `select`s
+    // become one undoable edit and its last `status` the message shown;
+    // asking for GPU work (`select-by-filter`, `set-splat-colors`) fails
+    // the job.
     run-job: func(job: string, input: list<u8>, doc: borrow<document>, progress: borrow<progress>) -> result<list<action>, string>;
 }
 
-// Everything a plugin can export, as of 0.1.4. A guest that needs less can
+// Edits to the splats themselves, asked for while `run-menu-item`,
+// `update` or `run-job` runs. Since 0.1.5.
+//
+// Each edit is one undoable step named `label`, made once the call returns:
+// in the order asked, before the actions the call returns (so a `select`
+// after a delete leaves out the deleted splats). Edits only touch splats
+// that can be selected (not hidden, locked or deleted, in a shown layer),
+// but for `unhide` and `unlock`, which touch the hidden or locked ones;
+// indices past the end are ignored. An edit that can't be made fails at
+// once, with an error saying why, and the call can carry on.
+interface editing {
+    use splat-io.{splats};
+
+    enum state-change {
+        // Gone from the scene and from saved files; undo brings it back.
+        delete,
+        // Not drawn or selectable until shown again.
+        hide,
+        unhide,
+        // Drawn but not selectable (so not edited either).
+        lock,
+        unlock,
+    }
+
+    change-states: func(indices: list<u32>, change: state-change, label: string) -> result<_, string>;
+    // Sets data of the splats at `indices`: each list in `values` is either
+    // empty (kept as it is) or has the values of every splat at `indices`,
+    // in that order, as `document` reads them (positions and rotations in
+    // their layer's space). `sh-rest` has `document.sh-rest-count` values
+    // per splat. Fails for values that aren't finite, or a rotation of zero
+    // (others are normalized).
+    set-splats: func(indices: list<u32>, values: splats, label: string) -> result<_, string>;
+    // Adds `splats` (every list full but `sh-rest`, which may be empty;
+    // positions and rotations in the scene) as a new layer named `name`,
+    // shown above the active layer, which it becomes; with `select`, they
+    // come in selected. Same checks as `set-splats`.
+    add-layer: func(name: string, splats: splats, select: bool, label: string) -> result<_, string>;
+}
+
+// Everything a plugin can export, as of 0.1.5. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -408,4 +458,5 @@ world full-plugin {
     export formats;
     import job-control;
     export jobs;
+    import editing;
 }

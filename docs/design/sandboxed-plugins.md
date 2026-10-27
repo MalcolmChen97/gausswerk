@@ -1,7 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
-formats) and 4 (background jobs) are implemented (`gw-plugin-wasm`, example
+formats), 4 (background jobs) and 5 (splat edits) are implemented (`gw-plugin-wasm`, example
 guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -82,7 +82,14 @@ plugin sandbox, a Web Worker per plugin):
     function the host records during a call and acts on once the call returns (the
     host refuses it at any other time). Cancelling needs no cooperation: the clock that
     enforces time limits checks a job's cancel flag at every tick instead
-    (`epoch_deadline_callback`), and stops it where it is.
+    (`epoch_deadline_callback`), and stops it where it is. Edits (`editing`) are asked
+    for the same way.
+13. **A plugin's commands work out what they touch when applied.** The app applies
+    commands after the frame, so a call's edits and selections are all made against
+    the document as it was. Each of the plugin's commands but the first therefore finds
+    its splats (and keeps their old values) on first apply, after those before it: a
+    `select` after a delete leaves out the deleted splats, and two selections in one
+    call combine as they would one after the other.
 
 ## What's in phase 1
 
@@ -172,6 +179,24 @@ plugin sandbox, a Web Worker per plugin):
   with no visible neighbour within the distance (a hash grid of cells that wide). Its
   `misbehave` items start a job that never ends and one that asks for GPU work.
 
+## What's in phase 5
+
+- WIT 0.1.5: the imported `editing` interface (`change-states`, `set-splats`,
+  `add-layer`, each with an undo label and a `result`) and new `document` reads
+  (`selected`, `scales`, `rotations`, `sh-rest-count`). An enum for state changes and
+  separate functions, not new `action` cases, keep it additive.
+- Edits are allowed while `run-menu-item`, `update` or `run-job` runs (`edit::allowing`),
+  checked when asked for (list lengths, finite values, rotations normalized, the bytes
+  held capped at `Limits::host_memory`), and dropped if the call fails. Once it returns,
+  `Instance::finish` makes each a command (`edit::Commands`), then the actions, then the
+  job. A job's edits and selections go into its one `Batch`.
+- The commands (`ChangeStates`, `SetSplats`, a deferred `Select`, and gw-core's
+  `AddLayer`) skip splats that can't be selected and keep what they overwrite for
+  undo. A job's copy of the document now has scales and rotations too.
+- The example's Delete Faint Splats, Grey Out Selection and Add Axis Splats menu items,
+  and the Isolated Splats panel's Delete Isolated (a job). Its `misbehave` items make an
+  edit that fails its checks and one that deletes before selecting.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -180,8 +205,10 @@ plugin sandbox, a Web Worker per plugin):
   compile cache could keep them between runs.
 - Calls run on the UI thread: a menu item that reads every splat of a large cloud
   freezes the UI while it runs (its 5 s time limit applies).
-- A job's copy of the document costs about 30 bytes per splat, made on the UI thread
-  when it starts.
+- A job's copy of the document costs about 60 bytes per splat (not the higher SH), made
+  on the UI thread when it starts.
+- An edit holds its values twice while it's checked and kept (the plugin's list, the
+  host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -196,7 +223,9 @@ plugin sandbox, a Web Worker per plugin):
 - **Tools:** input events in (pointer, keys, viewport pixels), selection shapes, overlay
   shapes and edits out.
 - **Jobs that end in GPU work** (a filter or colors), which needs `JobOutput` to carry
-  more than an edit; and jobs that add splats or layers.
+  more than an edit.
+- **Reading higher SH** (`set-splats` can set them): a job's copy would need them too,
+  up to 180 more bytes per splat, so perhaps only for jobs that ask.
 - **Mesh and project formats**, as splat formats are; a resolver import for files a
   file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes

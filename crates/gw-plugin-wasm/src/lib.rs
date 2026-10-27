@@ -5,8 +5,8 @@
 //! interface (reading the document it's lent, logging) and the parts of WASI
 //! that Rust's std needs (clocks, random numbers, stderr), with no files,
 //! network or environment variables granted. It asks for edits by returning
-//! [`Action`]s, which the host turns into the same commands a compiled-in
-//! plugin would make. Each call has a time limit and each plugin a memory
+//! [`Action`]s and calling the `editing` interface, which the host turns into
+//! the same kind of commands a compiled-in plugin would make (see `edit.rs`). Each call has a time limit and each plugin a memory
 //! limit; a plugin that traps (crashes, overruns either) is switched off,
 //! and the app carries on.
 //!
@@ -17,6 +17,7 @@
 //! and background jobs run on worker threads, each call in a fresh instance
 //! (see `format.rs` and `job.rs`).
 
+mod edit;
 mod format;
 mod host;
 mod job;
@@ -144,13 +145,17 @@ impl PluginHost {
         // `HasSelf<State>`: the host functions are implemented on the store
         // data itself (`|state| state`), rather than on part of it.
         bindings::Plugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        // The imports only formats and jobs use: linked for every plugin,
-        // and a plugin without them just doesn't import them.
+        // The imports only formats, jobs and edits use: linked for every
+        // plugin, and a plugin without them just doesn't import them.
         bindings::optional::gausswerk::plugin::splat_io::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
         )?;
         bindings::optional::gausswerk::plugin::job_control::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
+        bindings::optional::gausswerk::plugin::editing::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
         )?;
@@ -294,6 +299,7 @@ impl Template {
                 .build(),
             file: Default::default(),
             job: job::JobState::new(self.jobs.is_some()),
+            edit: edit::EditState::new(self.limits.host_memory),
         };
         let mut store = Store::new(self.pre.engine(), state);
         store.limiter(|state| &mut state.limits);
@@ -416,7 +422,7 @@ impl Instance {
             self.ticks,
             Some(doc),
             |Running { store, plugin, .. }, doc| {
-                job::allowing(store, |store| plugin.call_run_menu_item(store, id, doc))
+                allowing(store, |store| plugin.call_run_menu_item(store, id, doc))
             },
         )?
         .map_err(CallError::Plugin)
@@ -435,7 +441,7 @@ impl Instance {
         self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect("only panels' plugins have panels");
-            job::allowing(store, |store| panels.call_update(store, panel, event, doc))
+            allowing(store, |store| panels.call_update(store, panel, event, doc))
         })?
         .map_err(CallError::Plugin)
     }
@@ -453,10 +459,25 @@ impl Instance {
         })
     }
 
-    /// Hands the app the job the last menu item or event asked for, if
-    /// any.
-    fn start_job(&self, ctx: &mut EditorContext<'_>) {
-        let request = job::take(&mut self.running.borrow_mut().store);
+    /// Does what the last menu item or event asked for: its edits, then
+    /// `actions` (what it returned), then the job it started, if any. Its
+    /// commands go after `commands`, those made earlier in the frame.
+    fn finish(
+        &self,
+        actions: Vec<Action>,
+        ctx: &mut EditorContext<'_>,
+        commands: &mut edit::Commands<'_>,
+    ) {
+        let (edits, request) = {
+            let store = &mut self.running.borrow_mut().store;
+            (edit::take(store), job::take(store))
+        };
+        for edit in edits {
+            ctx.execute(commands.edit(edit));
+        }
+        for action in actions {
+            apply(action, ctx, commands);
+        }
         if let Some(request) = request {
             job::start(ctx, &self.template, request);
         }
@@ -622,20 +643,32 @@ impl MenuItem for WasmMenuItem {
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         match self.instance.run_menu_item(&self.item.id, ctx.document) {
             Ok(actions) => {
-                actions.into_iter().for_each(|a| apply(a, ctx));
-                self.instance.start_job(ctx);
+                // A copy of the reference, so `commands` doesn't borrow
+                // `ctx`.
+                let mut commands = edit::Commands::new(ctx.document);
+                self.instance.finish(actions, ctx, &mut commands);
             }
             Err(e) => ctx.set_status(format!("{}: {e}", self.item.label)),
         }
     }
 }
 
-/// Does what `action` asks, as a compiled-in plugin would.
-fn apply(action: Action, ctx: &mut EditorContext<'_>) {
+/// Calls `f` (`run-menu-item` or `update`) with `start-job` and edits
+/// allowed.
+fn allowing<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
+) -> wasmtime::Result<Result<R, String>> {
+    job::allowing(store, |store| edit::allowing(store, f))
+}
+
+/// Does what `action` asks, as a compiled-in plugin would; its selection
+/// after the `commands` before it.
+fn apply(action: Action, ctx: &mut EditorContext<'_>, commands: &mut edit::Commands<'_>) {
     match action {
         Action::Select((indices, mode, label)) => {
-            if let Some(change) = selection_change(ctx.document, &indices, mode.into(), label) {
-                ctx.execute(change);
+            if let Some(command) = commands.select(indices, mode.into(), label) {
+                ctx.execute(command);
             }
         }
         Action::SelectByFilter((shader, mode, label)) => {

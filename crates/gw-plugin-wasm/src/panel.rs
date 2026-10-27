@@ -15,7 +15,7 @@ use crate::bindings::optional::exports::gausswerk::plugin::overlays::Shape;
 use crate::bindings::optional::exports::gausswerk::plugin::panels::{
     Category, Event, PanelInfo, Value, Widget, WidgetKind,
 };
-use crate::{Instance, apply, host};
+use crate::{Instance, edit, host};
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
 /// down): the panel shows an error instead.
@@ -129,18 +129,18 @@ impl Panel for WasmPanel {
         if events.is_empty() {
             return;
         }
+        // A copy of the reference, so `commands` doesn't borrow `ctx`.
+        let doc = ctx.document;
+        let mut commands = edit::Commands::new(doc);
         for event in &events {
-            match self.instance.update(&self.id, event, ctx.document) {
-                Ok(actions) => {
-                    actions.into_iter().for_each(|a| apply(a, ctx));
-                    self.instance.start_job(ctx);
-                }
+            match self.instance.update(&self.id, event, doc) {
+                Ok(actions) => self.instance.finish(actions, ctx, &mut commands),
                 Err(e) => ctx.set_status(format!("{}: {e}", self.title)),
             }
         }
         // Now rather than next frame, which may not come until the user
         // moves the mouse again.
-        self.refresh(ui, ctx.document);
+        self.refresh(ui, doc);
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {

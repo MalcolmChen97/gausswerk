@@ -23,8 +23,8 @@ settings, splat and mesh formats, WGSL per-splat filters, values and colors, set
 sessions and plugin data in documents. Project formats are seams too (`.gwproj` is one), and
 plugins draw depth-tested lines, markers and meshes in the scene (`ScenePainter`). Sandboxed plugins
 (WebAssembly components, `gw-plugin-wasm`, desktop) add menu items, panels (UI as data,
-with overlays in the scene and saved settings), splat formats and background jobs; their
-tools, and the web, are the next phases in `docs/design/sandboxed-plugins.md`. See-through geometry is drawn over all
+with overlays in the scene and saved settings), splat formats, background jobs and splat
+edits; their tools, and the web, are the next phases in `docs/design/sandboxed-plugins.md`. See-through geometry is drawn over all
 splats (no splat depth to test it against).
 Attribute selection: a "connected only" option
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /

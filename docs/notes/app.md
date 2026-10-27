@@ -116,13 +116,21 @@
   hands out `&[&str]`). WIT 0.1.4 adds jobs (`job.rs`): the imported `job-control`
   (`start_job` records a `JobRequest` in the store's `JobState` while `job::allowing`
   has it open: `run_menu_item` and `update`; its `progress` resource maps to
-  `job::LentProgress`) and the `jobs` export. After a call, `Instance::start_job` takes the
+  `job::LentProgress`) and the `jobs` export. After a call, `Instance::finish` takes the
   request and `job::start` makes a `snapshot` of the document (struct update from an empty
   one) and calls `ctx.run_job`; `Template::run_job` runs it in a fresh store whose
   `epoch_deadline_callback` interrupts once the `Progress` is cancelled (deadline one tick
-  ahead, moved on each tick), and `job::output` turns `select`s into a `Batch` of
-  `SelectionChange`s applied to the snapshot in turn. The host's tests use `limits()`
-  (1 s views: a debug host under parallel tests overran 50 ms).
+  ahead, moved on each tick), and `job::output` turns its edits and `select`s into one
+  `Batch`. WIT 0.1.5 adds edits (`edit.rs`): the imported `editing`
+  (`change_states`, `set_splats`, `add_layer`) checks each and keeps an `Edit` in the
+  store's `EditState` while `edit::allowing` has it open (with `job::allowing`, through
+  `lib.rs`'s `allowing`, and around `run-job`). `Instance::finish` takes a call's edits
+  and job and makes commands through `edit::Commands`: the first `select` is worked out
+  at once (`selection_change`, so one changing nothing makes no undo step), later ones
+  and every edit on first apply (`ChangeStates`, `SetSplats`, `Select`; layers are
+  `AddLayer`). A panel shares one `Commands` across a frame's events. The snapshot
+  copies scales, rotations and `sh_rest_count` (with `sh_rest` empty). The host's tests
+  use `limits()` (1 s views: a debug host under parallel tests overran 50 ms).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

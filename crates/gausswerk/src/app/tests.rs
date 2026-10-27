@@ -5888,3 +5888,43 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
     harness.step();
     assert_eq!(doc(&harness).selected_count(), 0);
 }
+
+/// A sandboxed plugin's job deletes splats in the real app, once it's done,
+/// as one undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut cloud = grid_cloud();
+    cloud.positions[0] = [0.0, 0.0, 5.0];
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Isolated Splats".into()),
+        &panels,
+    );
+    harness.run_steps(2);
+    harness.get_by_label("Delete Isolated").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "1 isolated splats deleted");
+    assert!(doc(&harness).state[0].is_deleted());
+    assert_eq!(doc(&harness).state_counts().deleted, 1);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Delete Isolated Splats")
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+}

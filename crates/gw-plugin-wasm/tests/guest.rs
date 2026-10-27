@@ -13,6 +13,8 @@ use egui_kittest::kittest::Queryable;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
+// Renamed: `Command` is std's process builder here.
+use gw_plugin_api::gw_core::Command as Edit;
 use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState, Trs};
 use gw_plugin_api::{
     CameraFocus, EditorContext, Job, JobError, JobOutput, LightingSettings, OverlayContext,
@@ -785,14 +787,152 @@ fn a_job_can_be_cancelled_and_cant_ask_for_gpu_work() {
 }
 
 #[test]
-fn jobs_are_only_started_from_menu_items_and_events() {
+fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     let Some(plugin) = load(limits()) else {
         return;
     };
     let widgets = plugin.view("views", &document()).unwrap();
-    let job = widgets.iter().find(|w| w.id == "job").unwrap();
+    let label = |id: &str| &widgets.iter().find(|w| w.id == id).unwrap().label;
     assert_eq!(
-        job.label,
+        label("job"),
         "jobs can only be started from `run-menu-item` and `update`"
     );
+    assert_eq!(
+        label("edit"),
+        "edits can only be made during `run-menu-item`, `update` and `run-job`"
+    );
+}
+
+/// Runs the menu item labelled `label` the way the app does, and applies
+/// the edits it asks for to `doc`, in order, as the app would. Returns
+/// them, to be undone, and the status it leaves.
+fn edit_in_app(
+    registry: &mut Registry,
+    label: &str,
+    doc: &mut Document,
+) -> (Vec<Box<dyn Edit>>, Option<String>) {
+    let actions = run_in_app(registry, label, doc).expect("it runs");
+    let (mut commands, mut status) = (Vec::new(), None);
+    for action in actions {
+        match action {
+            ToolAction::Execute(mut command) => {
+                command.apply(doc);
+                commands.push(command);
+            }
+            ToolAction::Status(s) => status = Some(s),
+            _ => {}
+        }
+    }
+    (commands, status)
+}
+
+fn undo(commands: Vec<Box<dyn Edit>>, doc: &mut Document) {
+    for mut command in commands.into_iter().rev() {
+        command.revert(doc);
+    }
+}
+
+#[test]
+fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+
+    // Every third splat is faint, but the hidden splat 0 is left alone.
+    let (done, status) = edit_in_app(&mut registry, "Delete Faint Splats", &mut doc);
+    let faint = SPLATS / 3 - 1;
+    assert_eq!(status.as_deref(), Some("49,999 faint splats deleted"));
+    assert_eq!(doc.state_counts().deleted, faint);
+    assert!(doc.state[3].is_deleted() && !doc.state[0].is_deleted());
+    assert_eq!(done[0].name(), "Delete Faint Splats");
+    undo(done, &mut doc);
+    assert_eq!(doc.state_counts().deleted, 0);
+
+    // Splat 1 is white, 2 grey; both selected.
+    doc.splats.set_sh_rest_count(9);
+    doc.splats.sh_rest[9..18].fill(0.5);
+    for i in [1, 2] {
+        doc.state[i].set(SplatState::SELECTED, true);
+    }
+    let (done, _) = edit_in_app(&mut registry, "Grey Out Selection", &mut doc);
+    assert_eq!(doc.splats.sh_dc[1], [0.0; 3]);
+    assert_eq!(doc.splats.sh_rest[9..18], [0.0; 9]);
+    assert_eq!(doc.splats.sh_dc[4], [0.0; 3], "the rest as they were");
+    undo(done, &mut doc);
+    assert_eq!(doc.splats.sh_dc[1], [1.8; 3]);
+    assert_eq!(doc.splats.sh_rest[9..18], [0.5; 9]);
+
+    let (done, _) = edit_in_app(&mut registry, "Add Axis Splats", &mut doc);
+    assert_eq!(doc.splats.len(), SPLATS + 60);
+    assert_eq!(doc.layers.len(), 2);
+    assert_eq!(doc.layers[1].name, "Axes");
+    assert_eq!(doc.active_layer, 1);
+    // The red row: along x, with red's coefficient up.
+    assert_eq!(doc.splats.positions[SPLATS + 1], [0.1, 0.0, 0.0]);
+    assert!(doc.splats.sh_dc[SPLATS][0] > 0.0 && doc.splats.sh_dc[SPLATS][1] < 0.0);
+    undo(done, &mut doc);
+    assert_eq!(doc.splats.len(), SPLATS);
+}
+
+#[test]
+fn edits_are_made_in_order_and_checked_first() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+
+    // The selection is worked out after the delete.
+    let (done, _) = edit_in_app(&mut registry, "Delete and Select", &mut doc);
+    assert!(doc.state[3].is_deleted() && doc.state[4].is_deleted());
+    assert_eq!(doc.selected_indices(), [5]);
+    undo(done, &mut doc);
+    assert_eq!(doc.state_counts().deleted, 0);
+    assert_eq!(doc.selected_count(), 0);
+
+    let (done, status) = edit_in_app(&mut registry, "Bad Edit", &mut doc);
+    assert!(done.is_empty());
+    let status = status.unwrap();
+    assert!(
+        status.contains("2 values in `opacities` for 3 splats"),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_job_deletes_splats_once_its_done() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let distance = Event {
+        id: "distance".into(),
+        value: Value::Number(1.5),
+        done: true,
+    };
+    plugin.update("isolated", &distance, &document()).unwrap();
+    let mut app = App::new(plugin, "Isolated Splats");
+    app.doc.splats.positions[10] = [10.0, 100.0, 0.0];
+    let mut harness = harness(app);
+    harness.run();
+    harness.get_by_label("Delete Isolated").click();
+    harness.run();
+
+    let app = harness.state_mut();
+    let job = take_job(&mut app.actions).expect("a job asked for");
+    // Not before it's done.
+    assert_eq!(app.doc.state_counts().deleted, 0);
+    let Ok(output) = run_job(job, None) else {
+        panic!("the job fails");
+    };
+    assert_eq!(output.message, "1 isolated splats deleted");
+    let mut command = output.command.expect("an edit");
+    command.apply(&mut app.doc);
+    assert!(app.doc.state[10].is_deleted());
+    assert_eq!(app.doc.state_counts().deleted, 1);
+    command.revert(&mut app.doc);
+    assert_eq!(app.doc.state_counts().deleted, 0);
 }

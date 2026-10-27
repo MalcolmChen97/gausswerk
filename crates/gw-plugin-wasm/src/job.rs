@@ -5,7 +5,7 @@
 //! started from its [`Template`].
 
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Batch, Command, Document, SplatCloud};
+use gw_plugin_api::gw_core::{Batch, Document, SplatCloud};
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
 use std::sync::Arc;
 use wasmtime::component::Resource;
@@ -13,8 +13,9 @@ use wasmtime::error::format_err;
 use wasmtime::{Store, UpdateDeadline};
 
 use crate::bindings::optional::gausswerk::plugin::job_control::{Host, HostProgress};
+use crate::edit::{self, Commands, Edit};
 use crate::host::{self, State};
-use crate::{Action, Template, selection_change};
+use crate::{Action, Template};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
 /// lent to `run-job`.
@@ -124,15 +125,19 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
     });
 }
 
-/// A copy of what the `document` resource reads (not the scales, rotations
-/// or higher SH coefficients), for a job: the app's document stays on the
-/// UI thread. The struct update syntax (`..`) fills in the rest from an
-/// empty document.
+/// A copy of what the `document` resource reads, for a job: the app's
+/// document stays on the UI thread. The higher SH coefficients can't be
+/// read, so only their count is copied (and the copy's `sh_rest` left
+/// empty). The struct update syntax (`..`) fills in the rest from an empty
+/// document.
 fn snapshot(doc: &Document) -> Document {
     let splats = SplatCloud {
         positions: doc.splats.positions.clone(),
+        scales: doc.splats.scales.clone(),
+        rotations: doc.splats.rotations.clone(),
         opacities: doc.splats.opacities.clone(),
         sh_dc: doc.splats.sh_dc.clone(),
+        sh_rest_count: doc.splats.sh_rest_count,
         ..SplatCloud::with_capacity(0, 0)
     };
     Document {
@@ -154,11 +159,13 @@ impl Template {
     fn run_job(
         &self,
         request: JobRequest,
-        mut doc: Document,
+        doc: Document,
         progress: &Progress,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
-        let run = || -> wasmtime::Result<Result<Vec<Action>, String>> {
+        // What the job asked for: its actions and edits.
+        type Asked = (Vec<Action>, Vec<Edit>);
+        let run = || -> wasmtime::Result<Result<Asked, String>> {
             let mut store = self.store();
             store.data_mut().job.progress = Some(progress.clone());
             // No time limit: instead the clock's every tick checks whether
@@ -176,15 +183,18 @@ impl Template {
             let instance = self.pre.instantiate(&mut store)?;
             let guest = indices.load(&mut store, &instance)?;
             let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-            host::DOCUMENT.set(&doc, || {
-                guest.call_run_job(
-                    &mut store,
-                    &request.job,
-                    &request.input,
-                    doc_handle,
-                    progress_handle,
-                )
-            })
+            let actions = host::DOCUMENT.set(&doc, || {
+                edit::allowing(&mut store, |store| {
+                    guest.call_run_job(
+                        store,
+                        &request.job,
+                        &request.input,
+                        doc_handle,
+                        progress_handle,
+                    )
+                })
+            })?;
+            Ok(actions.map(|actions| (actions, edit::take(&mut store))))
         };
         match run() {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
@@ -194,24 +204,27 @@ impl Template {
                 Err(JobError::Failed(format!("the plugin stopped: {why}")))
             }
             Ok(Err(message)) => Err(JobError::Failed(message)),
-            Ok(Ok(actions)) => output(&request.name, actions, &mut doc),
+            Ok(Ok((actions, edits))) => output(&request.name, actions, edits, &doc),
         }
     }
 }
 
-/// What a finished job's actions come to: its selections as one undoable
-/// edit (each worked out on the copy of the document, after those before
-/// it), its last status as the message.
-fn output(name: &str, actions: Vec<Action>, doc: &mut Document) -> Result<JobOutput, JobError> {
-    let mut commands: Vec<Option<Box<dyn Command>>> = Vec::new();
+/// What a finished job comes to: its edits and selections as one undoable
+/// edit, its last status as the message. `doc` is the copy it ran on, the
+/// same as the app's document when the job's output is applied.
+fn output(
+    name: &str,
+    actions: Vec<Action>,
+    edits: Vec<Edit>,
+    doc: &Document,
+) -> Result<JobOutput, JobError> {
+    let mut sequence = Commands::new(doc);
+    let mut commands: Vec<_> = edits.into_iter().map(|e| Some(sequence.edit(e))).collect();
     let mut message = format!("{name} done.");
     for action in actions {
         match action {
             Action::Select((indices, mode, label)) => {
-                if let Some(mut change) = selection_change(doc, &indices, mode.into(), label) {
-                    change.apply(doc);
-                    commands.push(Some(Box::new(change)));
-                }
+                commands.push(sequence.select(indices, mode.into(), label));
             }
             Action::Status(status) => message = status,
             Action::SelectByFilter(_) | Action::SetSplatColors(_) => {

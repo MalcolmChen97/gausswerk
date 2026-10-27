@@ -9,6 +9,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
 use crate::bindings::gausswerk::plugin::types;
+use crate::edit::EditState;
 use crate::format::FileState;
 use crate::job::JobState;
 
@@ -38,6 +39,8 @@ pub(crate) struct State {
     pub file: FileState,
     /// A job asked for, or the one running (see `job.rs`).
     pub job: JobState,
+    /// The edits asked for in this call (see `edit.rs`).
+    pub edit: EditState,
 }
 
 impl WasiView for State {
@@ -51,7 +54,7 @@ impl WasiView for State {
 
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
-fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Result<R> {
+pub(crate) fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Result<R> {
     if DOCUMENT.is_set() {
         Ok(DOCUMENT.with(f))
     } else {
@@ -170,6 +173,51 @@ impl HostDocument for State {
 
     fn revision(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u64> {
         with_document(revision)
+    }
+
+    fn selected(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<bool>> {
+        with_document(|doc| {
+            span(start, count, doc.state.len())
+                .map(|i| doc.is_selected(i))
+                .collect()
+        })
+    }
+
+    fn scales(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let scales = &doc.splats.scales;
+            scales[span(start, count, scales.len())]
+                .as_flattened()
+                .to_vec()
+        })
+    }
+
+    fn rotations(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let rotations = &doc.splats.rotations;
+            rotations[span(start, count, rotations.len())]
+                .as_flattened()
+                .to_vec()
+        })
+    }
+
+    fn sh_rest_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+        with_document(|doc| doc.splats.sh_rest_count as u32)
     }
 
     // Only called for owned handles, which plugins never get.
