@@ -18,7 +18,7 @@
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.3;
+package gausswerk:plugin@0.1.4;
 
 interface types {
     // The app menu an item goes in.
@@ -365,7 +365,40 @@ interface formats {
     write: func(format: string, cloud: borrow<cloud>, out: borrow<output>) -> result<_, string>;
 }
 
-// Everything a plugin can export, as of 0.1.3. A guest that needs less can
+// Long work away from the UI: a plugin asks for a job while one of its menu
+// items or panel events runs, and the app runs it on a worker thread, with
+// its progress shown and a button to cancel it. Since 0.1.4.
+interface job-control {
+    // How far a job has got, lent to `run-job`.
+    resource progress {
+        // The fraction done, 0 to 1, shown with the job.
+        report: func(fraction: f32);
+    }
+
+    // Asks the app to run job `job` (the plugin's name for it) on `input`
+    // once the current call returns, shown as `name` while it runs. Only
+    // during `run-menu-item` and `update`, once per call, and dropped if
+    // the call fails; the error says why not.
+    start-job: func(name: string, job: string, input: list<u8>) -> result<_, string>;
+}
+
+// The jobs a plugin asks for with `start-job`. Since 0.1.4.
+interface jobs {
+    use types.{action};
+    use host.{document};
+    use job-control.{progress};
+
+    // Runs a job, on a worker thread in a fresh instance of the plugin: it
+    // sees nothing kept from other calls, only `input`, and the document as
+    // it was when the job started (the app makes no edits while a job
+    // runs). It has no time limit, but the user can cancel it, which stops
+    // it where it is. Once it returns, its `select`s become one undoable
+    // edit and its last `status` the message shown; asking for GPU work
+    // (`select-by-filter`, `set-splat-colors`) fails the job.
+    run-job: func(job: string, input: list<u8>, doc: borrow<document>, progress: borrow<progress>) -> result<list<action>, string>;
+}
+
+// Everything a plugin can export, as of 0.1.4. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -373,4 +406,6 @@ world full-plugin {
     export overlays;
     export settings;
     export formats;
+    import job-control;
+    export jobs;
 }

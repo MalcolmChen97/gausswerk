@@ -113,7 +113,16 @@
   gathers the cloud read (`add` checks list lengths and SH count, and caps bytes at
   `Limits::host_memory`) or the bytes written; the cloud written is lent through the
   scoped thread-local `format::CLOUD`. Extensions are leaked to `&'static str` (the trait
-  hands out `&[&str]`).
+  hands out `&[&str]`). WIT 0.1.4 adds jobs (`job.rs`): the imported `job-control`
+  (`start_job` records a `JobRequest` in the store's `JobState` while `job::allowing`
+  has it open: `run_menu_item` and `update`; its `progress` resource maps to
+  `job::LentProgress`) and the `jobs` export. After a call, `Instance::start_job` takes the
+  request and `job::start` makes a `snapshot` of the document (struct update from an empty
+  one) and calls `ctx.run_job`; `Template::run_job` runs it in a fresh store whose
+  `epoch_deadline_callback` interrupts once the `Progress` is cancelled (deadline one tick
+  ahead, moved on each tick), and `job::output` turns `select`s into a `Batch` of
+  `SelectionChange`s applied to the snapshot in turn. The host's tests use `limits()`
+  (1 s views: a debug host under parallel tests overran 50 ms).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

@@ -1,7 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
-Status: phases 1 (menu items), 2 (panels, their overlays and settings) and 3 (splat file
-formats) are implemented (`gw-plugin-wasm`, example
+Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
+formats) and 4 (background jobs) are implemented (`gw-plugin-wasm`, example
 guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -75,7 +75,14 @@ plugin sandbox, a Web Worker per plugin):
     `Rc<RefCell<..>>`) stays on the UI thread. What can cross is the compiled, linked
     component (`InstancePre`, `Send + Sync`), so each file is read in a fresh instance
     started from it on the worker (cheap: the code was compiled once). The price: that call
-    sees none of the plugin's state, as a Web Worker sees none of its page's.
+    sees none of the plugin's state, as a Web Worker sees none of its page's. A job gets
+    the same, plus a copy of the document: the app's stays on the UI thread.
+12. **Asking for work is a call back into the host, not a new return type.** A variant
+    can't gain a case without breaking older guests, so `start-job` is an imported
+    function the host records during a call and acts on once the call returns (the
+    host refuses it at any other time). Cancelling needs no cooperation: the clock that
+    enforces time limits checks a job's cancel flag at every tick instead
+    (`epoch_deadline_callback`), and stops it where it is.
 
 ## What's in phase 1
 
@@ -146,6 +153,25 @@ plugin sandbox, a Web Worker per plugin):
 - The example reads and writes point lists (`.xyz`); its `misbehave` format loops, sends
   lists that disagree, and grows a cloud without end, for the tests.
 
+## What's in phase 4
+
+- WIT 0.1.4: the imported `job-control` interface (`start-job(name, job, input)`, the
+  `progress` resource with `report`) and the `jobs` export (`run-job(job, input,
+  borrow<document>, borrow<progress>)`, returning actions).
+- `start-job` is allowed only while `run-menu-item` or `update` runs, once per call, and
+  dropped if the call fails. Afterwards the host copies what the `document` resource
+  reads (centers, opacities, colors, states, layers: not scales, rotations or higher
+  SH) and hands the app a `Job` (`EditorContext::run_job`), so it shows like the app's
+  own jobs, with progress and Cancel.
+- On the worker, the job runs in a fresh instance with the copy lent as the document.
+  No time limit: the epoch callback interrupts it once cancelled, else extends the
+  deadline by a tick. A trap fails the job, not the plugin. Its `select`s are worked
+  out on the copy, each after the ones before, into one `Batch`; GPU actions fail it,
+  since `JobOutput` carries only an edit and a message.
+- The example's Isolated Splats panel (distance slider, Select Isolated) selects splats
+  with no visible neighbour within the distance (a hash grid of cells that wide). Its
+  `misbehave` items start a job that never ends and one that asks for GPU work.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -154,6 +180,8 @@ plugin sandbox, a Web Worker per plugin):
   compile cache could keep them between runs.
 - Calls run on the UI thread: a menu item that reads every splat of a large cloud
   freezes the UI while it runs (its 5 s time limit applies).
+- A job's copy of the document costs about 30 bytes per splat, made on the UI thread
+  when it starts.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -167,8 +195,8 @@ plugin sandbox, a Web Worker per plugin):
   `widget-kind`) that the host looks for first, keeping `panels` for older plugins.
 - **Tools:** input events in (pointer, keys, viewport pixels), selection shapes, overlay
   shapes and edits out.
-- **Jobs:** long work on a worker thread, with its own store (a store isn't shared
-  between threads).
+- **Jobs that end in GPU work** (a filter or colors), which needs `JobOutput` to carry
+  more than an edit; and jobs that add splats or layers.
 - **Mesh and project formats**, as splat formats are; a resolver import for files a
   file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes

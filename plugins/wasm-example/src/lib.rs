@@ -3,7 +3,8 @@
 //! read the document it's lent and return actions for the app to do. It adds
 //! three menu items and a panel (Opacity Filter), whose UI and shapes in the
 //! scene it describes as data for the app to draw, and whose settings the
-//! app keeps between sessions, and a file format (point lists, `points.rs`).
+//! app keeps between sessions; a file format (point lists, `points.rs`); and
+//! a panel that runs a background job (Isolated Splats, `isolated.rs`).
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -30,8 +31,10 @@ use exports::gausswerk::plugin::panels::{
 };
 use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::host::log;
+use gausswerk::plugin::job_control::start_job;
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
+mod isolated;
 mod points;
 
 /// Splats read from the host per call: large enough that calls are few,
@@ -161,6 +164,13 @@ impl Guest for Example {
                 item("loop", "Loop Forever", Menu::Edit, "Never returns"),
                 item("panic", "Panic", Menu::Edit, "Crashes"),
                 item("hog", "Grab Memory", Menu::Edit, "Asks for 1.5 GB"),
+                item(
+                    "endless",
+                    "Endless Job",
+                    Menu::Edit,
+                    "A job that never ends",
+                ),
+                item("gpu", "GPU Job", Menu::Edit, "A job that asks for GPU work"),
             ]);
         }
         items
@@ -179,6 +189,10 @@ impl Guest for Example {
                 let hog = vec![1u8; 3 << 29];
                 Ok(vec![Action::Status(format!("{}", hog.len()))])
             }
+            "endless" | "gpu" if cfg!(feature = "misbehave") => {
+                start_job(&id, &id, &[])?;
+                Ok(Vec::new())
+            }
             _ => Err(format!("no menu item {id}")),
         }
     }
@@ -191,7 +205,10 @@ impl panels::Guest for Example {
             title: title.into(),
             category: Category::Edit,
         };
-        let mut panels = vec![panel("filter", "Opacity Filter")];
+        let mut panels = vec![
+            panel("filter", "Opacity Filter"),
+            panel("isolated", "Isolated Splats"),
+        ];
         if cfg!(feature = "misbehave") {
             panels.extend([
                 panel("views", "Views"),
@@ -205,13 +222,16 @@ impl panels::Guest for Example {
     fn view(panel: String, doc: &Document) -> Vec<Widget> {
         match panel.as_str() {
             "filter" => filter_view(doc),
+            "isolated" => isolated::view(),
             // How often the host asks: it should keep the last view until
-            // something changes.
+            // something changes. And a job asked for at the wrong time.
             "views" if cfg!(feature = "misbehave") => {
                 let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
+                let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
                 vec![
                     widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
                     widget("again", "Again", WidgetKind::Button),
+                    widget("job", &job, WidgetKind::Text),
                 ]
             }
             "slow" if cfg!(feature = "misbehave") => loop {
@@ -225,6 +245,7 @@ impl panels::Guest for Example {
     fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
         match panel.as_str() {
             "filter" => filter_update(event, doc),
+            "isolated" => isolated::update(event),
             "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
             _ => Err(format!("no panel {panel}")),
         }

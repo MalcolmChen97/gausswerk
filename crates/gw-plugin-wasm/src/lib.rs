@@ -14,10 +14,12 @@
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
 //! lists its widgets, the host draws them (see `panel.rs`). Its file formats
-//! run on worker threads, each call in a fresh instance (see `format.rs`).
+//! and background jobs run on worker threads, each call in a fresh instance
+//! (see `format.rs` and `job.rs`).
 
 mod format;
 mod host;
+mod job;
 mod panel;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -39,7 +41,7 @@ pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker,
 pub use bindings::optional::exports::gausswerk::plugin::panels::{
     Choice, Event, Slider, Value, Widget, WidgetKind,
 };
-use bindings::optional::exports::gausswerk::plugin::{formats, overlays, panels, settings};
+use bindings::optional::exports::gausswerk::plugin::{formats, jobs, overlays, panels, settings};
 use host::{LentDocument, State};
 pub use panel::{MAX_SHAPES, MAX_WIDGETS, check, check_shapes};
 
@@ -57,7 +59,7 @@ mod bindings {
     });
 
     /// The `full-plugin` world, for its optional exports (`panels`,
-    /// `overlays`, `settings`, `formats`), each looked up on its own. They have their
+    /// `overlays`, `settings`, `formats`, `jobs`), each looked up on its own. They have their
     /// own bindings because a component built for the `plugin` world must
     /// still load, and `Plugin` above would refuse one without them if it
     /// were generated from this world. The interfaces both worlds use are
@@ -74,6 +76,7 @@ mod bindings {
                 "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
                 "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
                 "gausswerk:plugin/splat-io.output": crate::format::Output,
+                "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
             },
         });
     }
@@ -141,9 +144,13 @@ impl PluginHost {
         // `HasSelf<State>`: the host functions are implemented on the store
         // data itself (`|state| state`), rather than on part of it.
         bindings::Plugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        // The imports only formats use: linked for every plugin, and a
-        // plugin without formats just doesn't import them.
+        // The imports only formats and jobs use: linked for every plugin,
+        // and a plugin without them just doesn't import them.
         bindings::optional::gausswerk::plugin::splat_io::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
+        bindings::optional::gausswerk::plugin::job_control::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
         )?;
@@ -166,6 +173,7 @@ impl PluginHost {
         let template = Arc::new(Template {
             name: file_name.into_owned(),
             formats: formats::GuestIndices::new(&pre).ok(),
+            jobs: jobs::GuestIndices::new(&pre).ok(),
             pre,
             limits: self.limits,
         });
@@ -215,8 +223,8 @@ impl PluginHost {
             menu_items,
             panels: panel_infos,
             formats: format_infos,
-            template: Arc::clone(&template),
             instance: Rc::new(Instance {
+                template: Arc::clone(&template),
                 running: RefCell::new(Running {
                     store,
                     plugin,
@@ -260,7 +268,8 @@ fn ticks(time: Duration) -> u64 {
 
 /// What starting an instance of a plugin takes. Unlike an [`Instance`], it
 /// can be shared with worker threads (`Send + Sync`, in an `Arc`), so
-/// formats keep one and start a fresh instance from it for each file.
+/// formats and jobs keep one and start a fresh instance from it for each
+/// file or job.
 pub(crate) struct Template {
     /// The plugin's file name, to tag its log lines.
     name: String,
@@ -269,6 +278,7 @@ pub(crate) struct Template {
     limits: Limits,
     /// Where its `formats` exports are, if it has them.
     formats: Option<formats::GuestIndices>,
+    jobs: Option<jobs::GuestIndices>,
 }
 
 impl Template {
@@ -283,6 +293,7 @@ impl Template {
                 .memory_size(self.limits.memory)
                 .build(),
             file: Default::default(),
+            job: job::JobState::new(self.jobs.is_some()),
         };
         let mut store = Store::new(self.pre.engine(), state);
         store.limiter(|state| &mut state.limits);
@@ -321,6 +332,8 @@ impl Template {
 /// A loaded component, shared by its menu items and panels.
 struct Instance {
     running: RefCell<Running>,
+    /// For the formats and jobs, which run in instances of their own.
+    template: Arc<Template>,
     /// Each call's time limit, in clock ticks.
     ticks: u64,
     /// A panel's `view`'s and `overlay`'s.
@@ -402,7 +415,9 @@ impl Instance {
         self.call(
             self.ticks,
             Some(doc),
-            |Running { store, plugin, .. }, doc| plugin.call_run_menu_item(store, id, doc),
+            |Running { store, plugin, .. }, doc| {
+                job::allowing(store, |store| plugin.call_run_menu_item(store, id, doc))
+            },
         )?
         .map_err(CallError::Plugin)
     }
@@ -420,7 +435,7 @@ impl Instance {
         self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect("only panels' plugins have panels");
-            panels.call_update(store, panel, event, doc)
+            job::allowing(store, |store| panels.call_update(store, panel, event, doc))
         })?
         .map_err(CallError::Plugin)
     }
@@ -436,6 +451,15 @@ impl Instance {
                 None => Ok(Vec::new()),
             }
         })
+    }
+
+    /// Hands the app the job the last menu item or event asked for, if
+    /// any.
+    fn start_job(&self, ctx: &mut EditorContext<'_>) {
+        let request = job::take(&mut self.running.borrow_mut().store);
+        if let Some(request) = request {
+            job::start(ctx, &self.template, request);
+        }
     }
 
     fn has_overlays(&self) -> bool {
@@ -475,7 +499,6 @@ pub struct WasmPlugin {
     menu_items: Vec<types::MenuItem>,
     panels: Vec<panels::PanelInfo>,
     formats: Vec<formats::FormatInfo>,
-    template: Arc<Template>,
     instance: Rc<Instance>,
 }
 
@@ -555,7 +578,8 @@ impl Plugin for WasmPlugin {
             registry.register_panel(panel);
         }
         for info in &self.formats {
-            if let Some(format) = format::WasmFormat::new(info.clone(), Arc::clone(&self.template))
+            if let Some(format) =
+                format::WasmFormat::new(info.clone(), Arc::clone(&self.instance.template))
             {
                 registry.register_format(format);
             }
@@ -597,7 +621,10 @@ impl MenuItem for WasmMenuItem {
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         match self.instance.run_menu_item(&self.item.id, ctx.document) {
-            Ok(actions) => actions.into_iter().for_each(|a| apply(a, ctx)),
+            Ok(actions) => {
+                actions.into_iter().for_each(|a| apply(a, ctx));
+                self.instance.start_job(ctx);
+            }
             Err(e) => ctx.set_status(format!("{}: {e}", self.item.label)),
         }
     }

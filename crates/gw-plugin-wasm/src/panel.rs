@@ -131,7 +131,10 @@ impl Panel for WasmPanel {
         }
         for event in &events {
             match self.instance.update(&self.id, event, ctx.document) {
-                Ok(actions) => actions.into_iter().for_each(|a| apply(a, ctx)),
+                Ok(actions) => {
+                    actions.into_iter().for_each(|a| apply(a, ctx));
+                    self.instance.start_job(ctx);
+                }
                 Err(e) => ctx.set_status(format!("{}: {e}", self.title)),
             }
         }

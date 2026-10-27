@@ -502,7 +502,8 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items, panels and splat file formats. The contract is
+So far a component adds menu items, panels, splat file formats and background jobs. The
+contract is
 `crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
@@ -636,6 +637,40 @@ impl formats::Guest for Example {
 }
 ```
 
+### Sandboxed jobs
+
+Work that takes a while (anything that reads every splat of a large cloud more than once)
+can run as a background job, with its progress shown and a button to cancel it, while the
+UI stays responsive:
+
+- during `run-menu-item` or `update`, the plugin calls `start-job(name, job, input)`
+  (imported from `job-control`): `name` is shown while it runs, `job` is the plugin's own
+  name for it, `input` any bytes;
+- once that call returns, the app runs the plugin's `run-job(job, input, doc, progress)`
+  (the `jobs` export) on a worker thread, and `progress.report(fraction)` moves its bar;
+- what it returns is done when it finishes: its `select`s as one undoable edit, its last
+  `status` as the message. GPU work (`select-by-filter`, `set-splat-colors`) can't be
+  asked for from a job.
+
+As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
+and the document, which is a copy of the one when the job started (the app makes no edits
+while a job runs). It has no time limit, but Cancel stops it where it is. The example's
+Isolated Splats panel selects splats with no other within a distance:
+
+```rust
+// In `update`, when the button is clicked:
+start_job("Select Isolated Splats", "isolated", &distance.to_le_bytes())?;
+
+impl jobs::Guest for Example {
+    fn run_job(job: String, input: Vec<u8>, doc: &Document, progress: &Progress)
+        -> Result<Vec<Action>, String>
+    {
+        // read doc.world-positions in chunks, progress.report(...), then:
+        Ok(vec![Action::Select((isolated, SelectionMode::Set, "Select Isolated Splats".into()))])
+    }
+}
+```
+
 Build and run it:
 
 ```sh
@@ -672,8 +707,9 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items, panels and splat formats so far (no
-  tools or jobs, nor mesh or project formats), and not in the web build.
+- sandboxed plugins (above) only add menu items, panels, splat formats and jobs so far
+  (no tools, nor mesh or project formats, and jobs can't ask for GPU work), and not in
+  the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

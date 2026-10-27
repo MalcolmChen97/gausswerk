@@ -10,6 +10,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
 use crate::bindings::gausswerk::plugin::types;
 use crate::format::FileState;
+use crate::job::JobState;
 
 // The document lent to the plugin while one of its functions runs.
 //
@@ -35,6 +36,8 @@ pub(crate) struct State {
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).
     pub file: FileState,
+    /// A job asked for, or the one running (see `job.rs`).
+    pub job: JobState,
 }
 
 impl WasiView for State {

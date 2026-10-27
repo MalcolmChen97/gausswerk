@@ -1,0 +1,143 @@
+//! The Isolated Splats panel: selects splats with no other within a
+//! distance, as a background job. Finding neighbours takes a while for a
+//! large cloud, so the panel only asks for the job (`start-job`), and the
+//! app runs it on a worker thread, in a fresh instance of this plugin, with
+//! its progress shown and a button to cancel it.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use crate::exports::gausswerk::plugin::jobs;
+use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::gausswerk::plugin::job_control::{Progress, start_job};
+use crate::gausswerk::plugin::types::{Action, SelectionMode};
+use crate::{Document, Example, chunks, hint, thousands, widget};
+
+/// The distance, in world units. Only the panel's instance has it: the job
+/// gets it as its input.
+static DISTANCE: Mutex<f64> = Mutex::new(0.05);
+
+pub fn view() -> Vec<Widget> {
+    let distance = *DISTANCE.lock().unwrap();
+    vec![
+        widget(
+            "about",
+            "Selects splats with no other within the distance, in the background.",
+            WidgetKind::Text,
+        ),
+        widget(
+            "distance",
+            "Distance",
+            WidgetKind::Slider(Slider {
+                value: distance,
+                min: 0.001,
+                max: 10.0,
+                logarithmic: true,
+            }),
+        ),
+        hint(
+            widget("select", "Select Isolated", WidgetKind::Button),
+            "Only visible splats count as neighbours",
+        ),
+    ]
+}
+
+pub fn update(event: Event) -> Result<Vec<Action>, String> {
+    match (event.id.as_str(), event.value) {
+        ("distance", Value::Number(d)) => {
+            *DISTANCE.lock().unwrap() = d.clamp(0.001, 10.0);
+            Ok(Vec::new())
+        }
+        ("select", Value::Clicked) => {
+            let distance = *DISTANCE.lock().unwrap() as f32;
+            start_job(
+                "Select Isolated Splats",
+                "isolated",
+                &distance.to_le_bytes(),
+            )?;
+            Ok(Vec::new())
+        }
+        (id, _) => Err(format!("no widget {id}")),
+    }
+}
+
+impl jobs::Guest for Example {
+    fn run_job(
+        job: String,
+        input: Vec<u8>,
+        doc: &Document,
+        progress: &Progress,
+    ) -> Result<Vec<Action>, String> {
+        match job.as_str() {
+            "isolated" => {
+                let distance = input.try_into().map_err(|_| "no distance given")?;
+                Ok(select_isolated(f32::from_le_bytes(distance), doc, progress))
+            }
+            // Never checks whether it was cancelled: the host stops it.
+            "endless" if cfg!(feature = "misbehave") => loop {
+                std::hint::black_box(());
+            },
+            "gpu" if cfg!(feature = "misbehave") => Ok(vec![Action::SetSplatColors(None)]),
+            _ => Err(format!("no job {job}")),
+        }
+    }
+}
+
+/// Puts every selectable splat in a grid of cells `distance` wide, so that
+/// a splat's neighbours within `distance` are in its own cell or the 26
+/// around it, and looks there.
+fn select_isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<Action> {
+    let n = doc.splat_count();
+    // Reading takes about a third of the time.
+    let mut points: Vec<[f32; 3]> = Vec::with_capacity(n as usize);
+    let mut selectable = Vec::with_capacity(n as usize);
+    for (start, count) in chunks(n) {
+        points.extend_from_slice(doc.world_positions(start, count).as_chunks().0);
+        selectable.extend(doc.selectable(start, count));
+        progress.report(0.3 * (start + count) as f32 / n as f32);
+    }
+    let cell = |p: &[f32; 3]| p.map(|c| (c / distance).floor() as i32);
+    let mut grid: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+    for (i, p) in points.iter().enumerate() {
+        if selectable[i] {
+            grid.entry(cell(p)).or_default().push(i as u32);
+        }
+    }
+    let near = |i: usize, j: u32| {
+        let (a, b) = (points[i], points[j as usize]);
+        let d2: f32 = (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum();
+        j as usize != i && d2 <= distance * distance
+    };
+    let mut isolated = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        if !selectable[i] {
+            continue;
+        }
+        let [x, y, z] = cell(p);
+        let mut around = (-1..=1).flat_map(|dx| {
+            (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| [x + dx, y + dy, z + dz]))
+        });
+        let alone = !around.any(|c| {
+            grid.get(&c)
+                .is_some_and(|js| js.iter().any(|&j| near(i, j)))
+        });
+        if alone {
+            isolated.push(i as u32);
+        }
+        if i % 65536 == 0 {
+            progress.report(0.3 + 0.7 * i as f32 / n as f32);
+        }
+    }
+    progress.report(1.0);
+    vec![
+        Action::Status(format!(
+            "{} isolated splats",
+            thousands(isolated.len() as u32)
+        )),
+        Action::Select((
+            isolated,
+            SelectionMode::Set,
+            "Select Isolated Splats".into(),
+        )),
+    ]
+}

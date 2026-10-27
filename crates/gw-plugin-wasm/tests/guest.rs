@@ -15,9 +15,9 @@ use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState, Trs};
 use gw_plugin_api::{
-    CameraFocus, EditorContext, LightingSettings, OverlayContext, Registry, ScenePainter,
-    SelectionSettings, SplatFormat, ToolAction, TransformSettings, TransformTarget, ViewInfo,
-    ViewSettings, format_for,
+    CameraFocus, EditorContext, Job, JobError, JobOutput, LightingSettings, OverlayContext,
+    Registry, ScenePainter, SelectionSettings, SplatFormat, ToolAction, TransformSettings,
+    TransformTarget, ViewInfo, ViewSettings, format_for,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
@@ -60,6 +60,16 @@ fn component() -> Option<&'static Path> {
         .as_deref()
 }
 
+/// The app's limits, but with more time for views: these tests run a
+/// debug build of the host, many at once, where a first view can take
+/// longer than the app's 50 ms.
+fn limits() -> Limits {
+    Limits {
+        view_time: Duration::from_secs(1),
+        ..Limits::default()
+    }
+}
+
 fn load(limits: Limits) -> Option<WasmPlugin> {
     let host = PluginHost::new(limits).expect("the host starts");
     Some(host.load(component()?).expect("the component loads"))
@@ -83,7 +93,7 @@ fn document() -> Document {
 
 #[test]
 fn a_plugin_reads_the_document_in_chunks_and_asks_for_a_selection() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let doc = document();
@@ -102,7 +112,7 @@ fn a_plugin_reads_the_document_in_chunks_and_asks_for_a_selection() {
 
 #[test]
 fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let doc = document();
@@ -137,7 +147,7 @@ fn selections_combine_with_the_current_one_and_ignore_bad_indices() {
 
 #[test]
 fn errors_go_back_as_messages() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let empty = Document::new(SplatCloud::default(), "empty");
@@ -154,7 +164,7 @@ fn errors_go_back_as_messages() {
 fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
     let limits = Limits {
         time: Duration::from_millis(200),
-        ..Limits::default()
+        ..limits()
     };
     let Some(plugin) = load(limits) else {
         return;
@@ -175,7 +185,7 @@ fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
 fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
     let limits = Limits {
         memory: 256 << 20,
-        ..Limits::default()
+        ..limits()
     };
     for item in ["panic", "hog"] {
         let Some(plugin) = load(limits) else {
@@ -244,7 +254,7 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
 
 #[test]
 fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -342,7 +352,7 @@ fn harness(app: App) -> Harness<'static, App> {
 
 #[test]
 fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let panels: Vec<_> = plugin.panels().map(|(_, title)| title.to_owned()).collect();
@@ -371,7 +381,7 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
 
 #[test]
 fn a_slider_previews_while_dragged_and_counts_when_let_go() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let doc = document();
@@ -407,7 +417,7 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
 
 #[test]
 fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "Views"));
@@ -464,7 +474,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
     assert!(check(&many).is_err());
 
     // A plugin's: the panel says why instead.
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "Unclosed Row"));
@@ -499,7 +509,7 @@ fn a_plugin_built_for_the_first_contract_still_loads() {
     // The example as built for 0.1.0, before panels (and before
     // `document.revision`).
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
-    let host = PluginHost::new(Limits::default()).unwrap();
+    let host = PluginHost::new(limits()).unwrap();
     let plugin = host.load(&fixture).expect("it loads");
     assert_eq!(plugin.panels().count(), 0);
     let actions = plugin.run_menu_item("faint", &document()).unwrap();
@@ -511,7 +521,7 @@ fn a_plugin_built_for_the_first_contract_still_loads() {
 
 #[test]
 fn a_panel_leaves_slow_work_for_update() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     // Past what the example counts in `view` (2M splats).
@@ -543,7 +553,7 @@ fn a_panel_leaves_slow_work_for_update() {
 
 #[test]
 fn a_panel_draws_in_the_scene_while_its_plugin_says_so() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut app = App::new(plugin, "Opacity Filter");
@@ -574,7 +584,7 @@ fn a_panel_draws_in_the_scene_while_its_plugin_says_so() {
 
 #[test]
 fn a_panels_settings_are_kept_between_sessions() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut first = harness(App::new(plugin, "Opacity Filter"));
@@ -587,24 +597,24 @@ fn a_panels_settings_are_kept_between_sessions() {
 
     // The next session: a new instance of the plugin, with the settings.
     let mut registry = Registry::default();
-    registry.register(load(Limits::default()).unwrap());
+    registry.register(load(limits()).unwrap());
     registry.load_settings(&saved);
     let mut next = harness(App {
         registry,
-        ..App::new(load(Limits::default()).unwrap(), "Opacity Filter")
+        ..App::new(load(limits()).unwrap(), "Opacity Filter")
     });
     next.run();
     assert_eq!(next.state().scene.lines.len(), 12, "previewing again");
 
     // Settings it doesn't understand are left alone.
-    let plugin = load(Limits::default()).unwrap();
+    let plugin = load(limits()).unwrap();
     let mut registry = Registry::default();
     registry.register(plugin);
     let garbled = [("panel/Opacity Filter".to_owned(), "9 x".to_owned())].into();
     registry.load_settings(&garbled);
     let mut other = harness(App {
         registry,
-        ..App::new(load(Limits::default()).unwrap(), "Opacity Filter")
+        ..App::new(load(limits()).unwrap(), "Opacity Filter")
     });
     other.run();
     assert!(other.state().scene.is_empty());
@@ -612,7 +622,7 @@ fn a_panels_settings_are_kept_between_sessions() {
 
 #[test]
 fn a_plugins_format_writes_and_reads_files_on_another_thread() {
-    let Some(plugin) = load(Limits::default()) else {
+    let Some(plugin) = load(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -651,7 +661,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let limits = Limits {
         file_time: Duration::from_millis(300),
         host_memory: 64 << 20,
-        ..Limits::default()
+        ..limits()
     };
     let Some(plugin) = load(limits) else {
         return;
@@ -683,4 +693,106 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     // Only that file's instance stopped: the plugin carries on.
     let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
     assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
+}
+
+/// The job a menu item or panel asked the app for, if any.
+fn take_job(actions: &mut Vec<ToolAction>) -> Option<Job> {
+    let k = actions
+        .iter()
+        .position(|a| matches!(a, ToolAction::RunJob(_)))?;
+    match actions.remove(k) {
+        ToolAction::RunJob(job) => Some(job),
+        _ => unreachable!(),
+    }
+}
+
+/// Runs `job` on a thread of its own, as the app does, cancelling it after
+/// `cancel` if given.
+fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
+    let progress = job.handle.progress().clone();
+    let worker = std::thread::spawn(move || (job.work)(&progress));
+    if let Some(after) = cancel {
+        std::thread::sleep(after);
+        job.handle.cancel();
+    }
+    worker.join().expect("the job doesn't panic")
+}
+
+#[test]
+fn a_panel_starts_a_job_that_selects_in_the_background() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    // The splats are 1 apart, but for splat 10, moved away.
+    let distance = Event {
+        id: "distance".into(),
+        value: Value::Number(1.5),
+        done: true,
+    };
+    plugin
+        .update("isolated", &distance, &document())
+        .expect("it takes the distance");
+    let mut app = App::new(plugin, "Isolated Splats");
+    app.doc.splats.positions[10] = [10.0, 100.0, 0.0];
+    let mut harness = harness(app);
+    harness.run();
+    harness.get_by_label("Select Isolated").click();
+    harness.run();
+
+    let app = harness.state_mut();
+    let job = take_job(&mut app.actions).expect("a job asked for");
+    assert_eq!(job.name, "Select Isolated Splats");
+    let handle = job.handle.clone();
+    let Ok(output) = run_job(job, None) else {
+        panic!("the job fails");
+    };
+    assert_eq!(handle.fraction(), 1.0);
+    assert_eq!(output.message, "1 isolated splats");
+    let mut command = output.command.expect("an edit");
+    command.apply(&mut app.doc);
+    assert_eq!(app.doc.selected_count(), 1);
+    assert!(app.doc.state[10].is_selected());
+}
+
+#[test]
+fn a_job_can_be_cancelled_and_cant_ask_for_gpu_work() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut job = |label: &str| {
+        let mut actions = run_in_app(&mut registry, label, &doc).expect("it runs");
+        take_job(&mut actions).expect("a job asked for")
+    };
+
+    // It never checks: the host stops it.
+    let started = Instant::now();
+    let endless = run_job(job("Endless Job"), Some(Duration::from_millis(200)));
+    assert_eq!(endless.err(), Some(JobError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    let gpu = run_job(job("GPU Job"), None).err();
+    assert!(
+        matches!(&gpu, Some(JobError::Failed(m)) if m.contains("GPU")),
+        "{gpu:?}"
+    );
+
+    // Only the jobs' own instances stopped.
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+}
+
+#[test]
+fn jobs_are_only_started_from_menu_items_and_events() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let widgets = plugin.view("views", &document()).unwrap();
+    let job = widgets.iter().find(|w| w.id == "job").unwrap();
+    assert_eq!(
+        job.label,
+        "jobs can only be started from `run-menu-item` and `update`"
+    );
 }
