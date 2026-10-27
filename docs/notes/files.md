@@ -17,7 +17,13 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   `layer::export_meshes`, `writes_y_up` (default) or the scene's axes;
   `Registry::register_mesh_format`). glTF (`.glb`/`.gltf`, sniffs GLB), PLY (by content only:
   not a splat PLY, has faces; written as one flattened mesh in the scene's axes) and OBJ (read
-  only) are `gw_tools::formats`; the example plugin adds OFF (polygons fanned into triangles).
+  only) are `gw_tools::formats`; the example plugin adds OFF (polygons fanned into triangles),
+  and the sandboxed example (`plugins/wasm-example`, feature `wasm-plugins`) ASCII STL (read
+  and written) and `.gwlist` mesh lists (STL files from the list's folder, a color or PPM
+  texture each). The loader calls `MeshFormat::read_from(path, data, resolve)` (default:
+  `read`), passing the file's path natively; sandboxed formats use it to fetch referenced
+  files from that folder and below only, never through the app's `Resolver`
+  (`gw-plugin-wasm/src/files.rs`).
   A flattened export equals `layer::flatten_meshes` (`layer::tests`).
 - Project formats too (`gw_plugin_api::ProjectFormat`: `read` → `Scene` = `Arc<Document>` plus
   optional camera (`SceneCamera`: the orbit camera's target, yaw, pitch, distance, fov,

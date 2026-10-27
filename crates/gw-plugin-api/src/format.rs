@@ -5,6 +5,7 @@
 //! `.gwproj` projects are registered this way too. Environment maps aren't;
 //! the app reads those itself.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
@@ -107,6 +108,23 @@ pub trait MeshFormat: Send + Sync {
     /// if [`Self::can_read`].
     fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<MeshScene, String> {
         Err(format!("{} files can't be read", self.name()))
+    }
+
+    /// [`Self::read`] for the file at `path` (`None` on the web, or for
+    /// data that isn't a file's), which is what the app calls. Most formats
+    /// keep this default, which leaves `path` aside. Sandboxed plugins'
+    /// formats fetch the files a file refers to themselves, from its
+    /// folder (and the folders under it) only, rather than through
+    /// `resolve`, which looks further: an OBJ's textures may be in
+    /// `../textures`.
+    fn read_from(
+        &self,
+        path: Option<&Path>,
+        data: &[u8],
+        resolve: Resolver<'_>,
+    ) -> Result<MeshScene, String> {
+        let _ = path;
+        self.read(data, resolve)
     }
 
     /// Writes `scene`: the visible mesh layers, a root node each holding

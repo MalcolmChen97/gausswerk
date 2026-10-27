@@ -92,9 +92,11 @@ fn is_primary(name: &str, formats: &Formats) -> bool {
 }
 
 /// Reads splats, a mesh or a whole scene with the format that recognizes
-/// the file (see [`Formats::reader_for`]).
+/// the file (see [`Formats::reader_for`]). `path`: where the file is, if
+/// it was read from disk.
 fn read_with_formats(
     name: &str,
+    path: Option<&std::path::Path>,
     bytes: &[u8],
     resolve: gw_io::Resolver,
     formats: &Formats,
@@ -107,7 +109,7 @@ fn read_with_formats(
                 antialiased: file.antialiased,
             })
         }
-        Some(Reader::Mesh(format)) => format.read(bytes, resolve).map(Content::Mesh),
+        Some(Reader::Mesh(format)) => format.read_from(path, bytes, resolve).map(Content::Mesh),
         Some(Reader::Project(format)) => {
             format.read(bytes, resolve).map(|scene| Content::Project {
                 scene: Box::new(scene),
@@ -135,6 +137,7 @@ fn base_name(path: &str) -> &str {
 
 fn parse(
     name: String,
+    path: Option<&std::path::Path>,
     bytes: &[u8],
     mode: LoadMode,
     resolve: gw_io::Resolver,
@@ -145,7 +148,7 @@ fn parse(
             .map(Content::Environment)
             .map_err(|e| e.to_string())
     } else {
-        read_with_formats(&name, bytes, resolve, formats)
+        read_with_formats(&name, path, bytes, resolve, formats)
     };
     // Environment maps don't replace or add to the scene.
     let mode = match content {
@@ -180,7 +183,7 @@ fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode, formats: &Formats) -
     files
         .iter()
         .filter(|(name, _)| is_primary(name, formats) || mode == LoadMode::Environment)
-        .map(|(name, bytes)| parse(name.clone(), bytes, mode, &resolve, formats))
+        .map(|(name, bytes)| parse(name.clone(), None, bytes, mode, &resolve, formats))
         .collect()
 }
 
@@ -312,7 +315,7 @@ impl Loader {
                     .ok()
             };
             let result = match std::fs::read(&path) {
-                Ok(bytes) => match parse(name, &bytes, mode, &resolve, &formats) {
+                Ok(bytes) => match parse(name, Some(&path), &bytes, mode, &resolve, &formats) {
                     JobResult::Loaded(Ok(mut loaded)) => {
                         loaded.path = Some(path.clone());
                         JobResult::Loaded(Ok(loaded))
@@ -564,5 +567,49 @@ mod tests {
         assert!(!primary("m.mtl") && !primary("tex.png"));
         assert_eq!(base_name("C:\\models\\tex\\wood.png"), "wood.png");
         assert_eq!(base_name("tex/wood.png"), "wood.png");
+    }
+
+    /// A mesh format that names its mesh after the path it was read from.
+    struct WherePath;
+
+    impl MeshFormat for WherePath {
+        fn name(&self) -> &str {
+            "where"
+        }
+        fn extensions(&self) -> &[&str] {
+            &["where"]
+        }
+        fn can_read(&self) -> bool {
+            true
+        }
+        fn read_from(
+            &self,
+            path: Option<&std::path::Path>,
+            _: &[u8],
+            _: gw_io::Resolver,
+        ) -> Result<MeshScene, String> {
+            let name = path.map_or("none".into(), |p| p.display().to_string());
+            Ok(MeshScene::single(gw_core::mesh::Mesh::new(
+                name,
+                Vec::new(),
+            )))
+        }
+    }
+
+    #[test]
+    fn mesh_formats_are_told_where_the_file_is() {
+        let mut registry = gw_plugin_api::Registry::default();
+        registry.register_mesh_format(WherePath);
+        let formats = Formats::of(&registry);
+        let read = |path: Option<&std::path::Path>| {
+            let content = read_with_formats("m.where", path, b"", &gw_io::mesh::no_files, &formats);
+            match content {
+                Ok(Content::Mesh(scene)) => scene.nodes[0].name.clone(),
+                _ => panic!("not read as a mesh"),
+            }
+        };
+        let path = std::path::Path::new("models").join("m.where");
+        assert_eq!(read(Some(&path)), path.display().to_string());
+        assert_eq!(read(None), "none");
     }
 }

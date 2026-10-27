@@ -3,8 +3,9 @@
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
 formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
 (tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
-(jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots) and
-13 (tools' surface picks and hit previews) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
+(jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots), 13
+(tools' surface picks and hit previews) and 14 (mesh formats, and the files a file
+refers to) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
 `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -454,6 +455,87 @@ plugin sandbox, a Web Worker per plugin):
   and its length in the scene, the distance in the status bar). Its `misbehave` Mark
   Test asks for a paint that isn't a number, and for a pick in `hits`; both are refused.
 
+## What's in phase 14
+
+- WIT 0.1.13: the `mesh-formats` export (`mesh-formats`, `read-mesh(format, data,
+  borrow<mesh-builder>, borrow<resolver>)`, `write-mesh(format, borrow<mesh-scene>,
+  borrow<output>)`, in `full-plugin`), and two imports: `mesh-io` (the app's mesh model
+  as records, and the two handles) and `files` (the `resolver`). Each format becomes a
+  `WasmMeshFormat: MeshFormat` (`mesh.rs`), found by extension or its first bytes, and
+  run as splat formats are: on the loader's or saver's thread, in a fresh instance
+  (`Template::mesh_call`, which shares `fresh_call` with `file_call`). Its own
+  `mesh-format-info` (not `formats`' `format-info`: it has `writes-y-up`, and a record
+  can't grow), and function names of its own, so one guest type implements both.
+- `mesh-io` mirrors `gw_core::mesh`: nodes (a parent, a 4×4 transform, a mesh), meshes of
+  primitives (vertices with optional normals, two UV sets and linear colors; triangles),
+  glTF's metallic-roughness materials and RGBA8 textures, each named by its number in
+  the order added. Tangents and texture transforms aren't carried (shaders derive a
+  tangent frame; few files have transforms). A file read without nodes gets one per mesh.
+- `mesh-builder` checks each piece when it's added and fails with the reason, adding
+  nothing: a number must name something added before (an index a vertex of the
+  primitive already there, a parent an earlier node, so the tree has no cycles), lists
+  agree and keep the first chunk's set, numbers are numbers (colors and material factors
+  clamped to 0 to 1, normals normalized), textures 1 to 8192 a side with as many bytes
+  as pixels, and everything held counts against `Limits::host_memory` (each item 256
+  bytes on top of its data, so millions of empty ones can't pile up either). Once the
+  call returns, the pieces become `Primitive::new`s (normals worked out where none
+  came) in `Arc`ed meshes and materials.
+- Textures come decoded (RGBA8), not as PNG or JPEG bytes: the plugin decodes in its
+  sandbox, so the host never runs an image decoder on bytes a plugin chose. The host
+  already decodes untrusted images in files it reads itself, but a plugin's are one more
+  way in, with the plugin able to craft them. The price: a plugin that reads PNGs links
+  a decoder into its `.wasm`.
+- The scene being written is numbered the way the builder numbers things (`Catalog`:
+  each mesh, material and texture once, by `Id`, however many nodes and materials use
+  them), copied into the store before the call (`Arc` clones, not the data), and read
+  by range (`vertices`, `triangles`) or whole (`nodes`, `meshes`, `materials`,
+  `world-transforms`, a texture at a time). No scoped thread-local was needed: unlike a
+  `&SplatCloud`, everything is owned.
+- The resolver (`files.rs`) is the sandbox's new right, so it's narrow: files in the
+  folder of the file being read and the folders under it, nothing else. A path is
+  checked by its text first (relative; `/` or `\`; no `..`, no `:` for drives and NTFS
+  streams, no Windows device names, no NUL), then joined to the folder, followed to the
+  real file (`canonicalize`: links and junctions resolved) and refused unless it's
+  still inside the (canonicalized) folder, which stops a link inside the folder that
+  leads out of it. Then: a file, not a folder; its size counted before it's read; at
+  most 1000 files and `host_memory` bytes per read. Each refusal says why.
+  Two limits of the rule: a file opened from high up (a drive's root, the home folder)
+  lends everything under it, which the plugin can read but not send anywhere (it has
+  no network or files of its own, only the mesh it returns); and a folder swapped for
+  a link between the check and the read could lead out, which takes someone already
+  able to write there while the file is read.
+- So the host needs the folder, which the `MeshFormat` seam didn't give: its `resolve`
+  closure is the app's, and looks further on purpose (an OBJ's `../textures`, an
+  absolute path an exporter wrote, a file by its name alone), which is right for the
+  app's formats and wrong for a plugin's. `MeshFormat` gained `read_from(path, data,
+  resolve)`, which the loader calls with the file's path (natively; `None` on the web
+  and in `read`), defaulting to `read`. A plugin's format reads the folder itself and
+  never calls the app's closure (which, being borrowed, also couldn't be reached from
+  the store, which must own its data). Without a path there's nothing to fetch.
+- Splat formats get no resolver: `formats.read` can't change, and the compiled-in
+  `SplatFormat::read` takes none either, so a `formats2` would need that seam first.
+  Not worth it before a plugin's splat format needs sidecar files; see Next phases.
+- Project formats aren't done: a `ProjectFormat` reads and writes a whole `Scene` (the
+  document's splat and mesh layers with their transforms, color adjustments, states,
+  the camera, view and lighting settings, an HDR environment). See Next phases for what
+  it would take.
+- A trap in a format's call fails that file only; the files fetched are read in that
+  call, on its thread, so a slow disk counts against its 60 s.
+- The example reads and writes ASCII STL (`.stl`, by extension: a binary STL can start
+  with `solid` too, and fails with a message) and reads mesh lists (`.gwlist`, made up
+  for it: `stl path x y z` lines placing STL files from the list's folder, `color r g b`
+  and `texture image.ppm`, a PPM it decodes itself, mapped from above), the same file
+  and look listed twice becoming one mesh in two nodes. Its `misbehave` mesh format
+  resolves the path it's given (the tests try each escape), resolves until refused,
+  and sends an index out of range, lists that disagree, a NaN, a texture short of
+  bytes, a node whose parent comes later, and vertices without end.
+- Tests (`gw-plugin-wasm`): STL written and read back on another thread through a
+  two-node scene; a mesh list's files fetched, its colors, texture and reused mesh;
+  each escape refused with its reason, and a junction leading out of the folder
+  (a symlink where the rights allow it); bad meshes turned away. `gausswerk`'s loader
+  test checks `read_from` gets the path, and an app test (`wasm-plugins`) opens a mesh
+  list through the loader and has a list reaching `..` refused.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -477,6 +559,10 @@ plugin sandbox, a Web Worker per plugin):
   `done`.
 - A view's images cross the boundary with every view (up to 16 MB copied and hashed),
   even when the GPU's copy is kept; a plot is drawn every frame (up to 100000 points).
+- A mesh being read is held twice at its peak (the builder's pieces, then the
+  `Primitive`s made from them, briefly), and a fetched file twice (read by the host,
+  copied into the plugin). Writing copies each range the plugin asks for out of the
+  scene; textures are copied whole.
 
 ## Next phases
 
@@ -496,9 +582,21 @@ plugin sandbox, a Web Worker per plugin):
   say whether it used the key (as `Tool::cancel` does), so that the app can leave the
   tool otherwise; that's a new function, not a name in `keys`. A pick's normal and the
   splat or mesh it found, which the app's pick API doesn't read back yet.
-- **Mesh and project formats**, as splat formats are; a resolver import for files a
-  file refers to (an OBJ's materials).
+- **Project formats:** a `project-formats` export whose read gets a document builder
+  (layers: splats through a `cloud-builder` per layer, meshes through a `mesh-builder`
+  per layer, each with a name, transform, visibility and color adjustment; the camera,
+  view and lighting settings as records; an environment as linear RGB floats) and the
+  resolver, and whose write gets the scene lent the same way (skipping deleted splats
+  and removed layers for the plugin). `ViewSettings` and `LightingSettings` are large
+  and change often, so they'd want versioned records of the fields worth keeping, or
+  the JSON the app saves them as.
+- **Splat formats with neighbours:** a `formats2` with `read-with(format, data, out,
+  files)`, once `SplatFormat::read` takes a resolver (or a path, as
+  `MeshFormat::read_from` does), e.g. for a SOG folder's `meta.json` and images.
+- **Encoded textures:** if decoding in the guest proves too costly, `add-encoded-texture`
+  with PNG or JPEG bytes, decoded by the host under `image`'s limits.
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes
-  selections", later "reads files it's given"), and the app asks the user on first load.
+  selections", "reads the files next to a file it opens"), and the app asks the user on
+  first load.
 - **Web:** browsers run WebAssembly but not components yet; `jco` transpiles a component
   to a core module plus JS glue, which the web build could load.

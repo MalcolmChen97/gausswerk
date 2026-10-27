@@ -10,8 +10,10 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
 use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
+use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
+use crate::mesh::MeshState;
 use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
@@ -38,6 +40,10 @@ pub(crate) struct State {
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).
     pub file: FileState,
+    /// What a mesh format's call reads into or writes (see `mesh.rs`).
+    pub mesh: MeshState,
+    /// The files a mesh format's read may fetch (see `files.rs`).
+    pub files: Files,
     /// A job asked for, or the one running (see `job.rs`).
     pub job: JobState,
     /// The edits asked for in this call (see `edit.rs`).

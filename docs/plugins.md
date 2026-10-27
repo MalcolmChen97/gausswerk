@@ -200,7 +200,9 @@ mesh; `Primitive::new` works out missing normals); `resolve(path)` fetches the f
 refers to, such as an OBJ's materials or a glTF's buffers. `write(scene, out)` gets the
 visible mesh layers, a root node each, with their transforms, colors and hidden faces
 baked in; `scene.flatten_into(..)` turns it into one list of triangles if that's all the
-format holds. Written files are Y-up unless `writes_y_up` says otherwise.
+format holds. Written files are Y-up unless `writes_y_up` says otherwise. The app calls
+`read_from(path, data, resolve)`, which also gets the file's path (natively; `None` on the
+web) and by default calls `read`; override it only if the format needs the path itself.
 
 A `ProjectFormat` reads and writes whole scenes: `read(data, resolve)` returns a
 `Scene`, which is the `document` (all layers, as an `Arc<Document>`) and, optionally,
@@ -530,8 +532,8 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items, panels, splat file formats, background jobs and
-viewport tools, and edits splats. The contract is
+So far a component adds menu items, panels, splat and mesh file formats, background jobs
+and viewport tools, and edits splats. The contract is
 `crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
@@ -680,6 +682,43 @@ impl formats::Guest for Example {
         let splats = cloud.splats(0, 65536); // and so on, by range
         out.write(b"...")
     }
+}
+```
+
+The `mesh-formats` interface (WIT 0.1.13) does the same for meshes, offered next to glTF,
+OBJ and PLY:
+
+- `mesh-formats()` lists them, as `formats()` does, plus `writes-y-up`;
+- `read-mesh(format, data, out, files)` builds the scene in `out` (a `mesh-builder`) a
+  piece at a time, each piece named by its number in the order added: `add-texture`
+  (RGBA8 pixels: decode PNGs and the like in the plugin), `add-material` (glTF's
+  metallic-roughness, linear colors), `add-mesh`, `add-primitive(mesh, material)`,
+  `add-vertices` (positions, and optionally normals, two UV sets and colors, in chunks)
+  and `add-triangles` (indices of vertices already added), and `add-node` (a parent added
+  before, a 4×4 transform, a mesh; with no nodes each mesh gets one). Each checks what it's
+  given and says what's wrong;
+- `files.resolve(path)` fetches a file the one being read refers to, by a path relative
+  to its folder: only that folder and the ones under it (no `..`, absolute paths, drives
+  or links leading out), at most 1000 files per read;
+- `write-mesh(format, scene, out)` reads the visible mesh layers from `scene` (a
+  `mesh-scene`: `nodes`, `world-transforms`, `meshes`, `materials`, `texture(i)`, and
+  `vertices` and `triangles` by range) and appends bytes to `out`.
+
+The example reads and writes ASCII STL, and reads mesh lists (`.gwlist`) that place STL
+files from the list's folder with a color or a PPM texture (`meshes.rs`):
+
+```rust
+impl mesh_formats::Guest for Example {
+    fn read_mesh(format: String, data: Vec<u8>, out: &MeshBuilder, files: &Resolver)
+        -> Result<(), String> {
+        let stl = files.resolve("parts/leg.stl")?; // the list's folder, or below
+        let mesh = out.add_mesh("leg")?;
+        let primitive = out.add_primitive(mesh, None)?;
+        out.add_vertices(mesh, primitive, &Vertices { positions, ..no_vertices() })?;
+        out.add_triangles(mesh, primitive, &[0, 1, 2])?;
+        Ok(())
+    }
+    // mesh_formats() and write_mesh(..) as above
 }
 ```
 
@@ -853,9 +892,9 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items, panels, splat formats, jobs, tools and
-  splat edits so far (no mesh or project formats; tools can't have Escape), and not in
-  the web build.
+- sandboxed plugins (above) only add menu items, panels, splat and mesh formats, jobs,
+  tools and splat edits so far (no project formats; splat formats can't fetch other
+  files; tools can't have Escape), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

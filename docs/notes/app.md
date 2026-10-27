@@ -205,7 +205,15 @@
   exports `tool-picks` (set at load), so `pick-surface` can refuse without it. Tests
   answer picks through `ToolAction::Pick`'s handle (`ToolApp::picks`, stepping rather
   than `run`ning while one is out); the app test measures half a unit on the grid and
-  counts red pixels during an Erase Brush stroke.
+  counts red pixels during an Erase Brush stroke. WIT 0.1.13 adds the `mesh-formats`
+  export and the `mesh-io` and `files` imports (each with its `add_to_linker`):
+  `WasmMeshFormat` (`mesh.rs`) runs `read-mesh` / `write-mesh` through
+  `Template::mesh_call` (sharing `fresh_call` with `file_call`); the store's `MeshState`
+  collects the checked pieces (`Budget` against `host_memory`) and `finish`es them into a
+  `MeshScene`, or holds the `Catalog` (the scene being written, numbered by `Id`). The
+  resolver's `Files` (`files.rs`) has the canonicalized folder of the path the loader
+  passes to `MeshFormat::read_from`; `parts` checks a path's text, `fetch` canonicalizes
+  and checks the prefix, the size and the count (`MAX_FILES`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

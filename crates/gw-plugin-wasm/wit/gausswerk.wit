@@ -27,8 +27,10 @@
 // pointer and a preview of their strokes' hits as an imported interface
 // they call during their calls (`tool-control`) and an export the answer
 // comes to (`tool-picks`), not as new fields of `pointer` or `stroke`.
+// 0.1.13 adds mesh formats (`mesh-formats`, lent `mesh-io`'s handles) and
+// the `files` a format is lent to fetch the files a file refers to.
 
-package gausswerk:plugin@0.1.12;
+package gausswerk:plugin@0.1.13;
 
 interface types {
     // The app menu an item goes in.
@@ -995,7 +997,238 @@ interface tool-picks {
     picked: func(tool: string, pick: surface-pick, doc: borrow<document>) -> result<response, string>;
 }
 
-// Everything a plugin can export, as of 0.1.12. A guest that needs less can
+// What a mesh format is lent: the scene it reads a file into, or the scene
+// it writes. Since 0.1.13.
+//
+// A scene is the app's mesh model, glTF's: nodes, each with a transform
+// relative to its parent and maybe a mesh; a mesh's primitives, each
+// triangles with one material; materials (metallic-roughness PBR) that may
+// use textures. Each is named by its number: the order it was added in,
+// from 0. Positions are in the file's units, Y up (the app stands an
+// imported mesh upright in the scene's up axis).
+interface mesh-io {
+    // Vertices: the same number in each list that isn't empty (times the
+    // values per vertex).
+    record vertices {
+        // x, y, z per vertex.
+        positions: list<f32>,
+        // Unit normals, x, y, z per vertex; empty to have them worked out
+        // from the faces.
+        normals: list<f32>,
+        // Texture coordinates, u, v per vertex, v down from the image's top
+        // (as in glTF); empty for none.
+        uvs: list<f32>,
+        // A second set, for textures that use it (`texture-ref.uv-set` 1).
+        uvs2: list<f32>,
+        // Linear RGBA per vertex, 0 to 1, multiplied with the material's
+        // base color; empty for none.
+        colors: list<f32>,
+    }
+
+    // A picture: `width` times `height` pixels, each red, green, blue and
+    // alpha, row by row from the top left. sRGB-encoded where a material
+    // uses it for color (base color, emissive), linear data otherwise. At
+    // most 8192 pixels a side. Decoded by the plugin (a PNG's or JPEG's
+    // bytes aren't taken), so the host runs no image decoder on what a
+    // plugin hands it.
+    record texture {
+        // For messages; needn't be unique.
+        name: string,
+        width: u32,
+        height: u32,
+        pixels: list<u8>,
+    }
+
+    // What a texture does past its edges.
+    enum wrap {
+        repeat,
+        mirrored-repeat,
+        clamp-to-edge,
+    }
+
+    // A material's use of a texture.
+    record texture-ref {
+        // A texture's number.
+        texture: u32,
+        // Which texture coordinates: 0 (`vertices.uvs`) or 1 (`uvs2`).
+        uv-set: u32,
+        wrap-u: wrap,
+        wrap-v: wrap,
+        // Sharp pixels up close (pixel art) rather than smoothed.
+        nearest: bool,
+    }
+
+    variant alpha-mode {
+        opaque,
+        // Drawn where alpha is at least the cutoff, else not at all.
+        mask(f32),
+        // Blended over what's behind.
+        blend,
+    }
+
+    // Colors are linear. A number that isn't one fails `add-material`; the
+    // others are clamped to 0 to 1 (but `normal-scale`, and `emissive`,
+    // which may be brighter).
+    record material {
+        name: string,
+        // Linear RGBA.
+        base-color: tuple<f32, f32, f32, f32>,
+        base-color-texture: option<texture-ref>,
+        metallic: f32,
+        roughness: f32,
+        // Roughness in green, metalness in blue (as glTF has them).
+        metallic-roughness-texture: option<texture-ref>,
+        // Tangent-space normals.
+        normal-texture: option<texture-ref>,
+        normal-scale: f32,
+        // Ambient occlusion in red.
+        occlusion-texture: option<texture-ref>,
+        occlusion-strength: f32,
+        // Linear RGB, any strength multiplied in (0 or more).
+        emissive: tuple<f32, f32, f32>,
+        emissive-texture: option<texture-ref>,
+        alpha-mode: alpha-mode,
+        double-sided: bool,
+        // Shown in its base color alone, without lighting.
+        unlit: bool,
+    }
+
+    record node {
+        name: string,
+        // An earlier node's number; none for a node at the top.
+        parent: option<u32>,
+        // Relative to the parent (or the scene, at the top): a 4x4 matrix,
+        // column by column, 16 values.
+        transform: list<f32>,
+        // A mesh's number; none for a node that only holds others. Several
+        // nodes may show the same mesh.
+        mesh: option<u32>,
+    }
+
+    // A primitive of the scene being written.
+    record primitive-info {
+        // A material's number (see `mesh-scene.materials`).
+        material: u32,
+        vertex-count: u32,
+        triangle-count: u32,
+        // Which of `vertices`' optional lists it has (normals it always
+        // has).
+        has-uvs: bool,
+        has-uvs2: bool,
+        has-colors: bool,
+    }
+
+    record mesh-info {
+        name: string,
+        primitives: list<primitive-info>,
+    }
+
+    // The scene a format reads a file into, a piece at a time, so the
+    // plugin needn't hold it all. Each function checks what it's given (a
+    // number names something added before, lists agree, numbers are
+    // numbers) and fails with the reason, adding nothing; so does going
+    // past the host's limit on how much it holds for the plugin.
+    resource mesh-builder {
+        // Returns the texture's number.
+        add-texture: func(texture: texture) -> result<u32, string>;
+        // Returns the material's number.
+        add-material: func(material: material) -> result<u32, string>;
+        // Returns the mesh's number.
+        add-mesh: func(name: string) -> result<u32, string>;
+        // Adds a primitive to mesh `mesh`, drawn with material `material`
+        // (none: plain white). Returns its number within the mesh.
+        add-primitive: func(mesh: u32, material: option<u32>) -> result<u32, string>;
+        // Adds vertices after a primitive's others. Every chunk has the
+        // same lists (normals, texture coordinates, colors) as its first.
+        add-vertices: func(mesh: u32, primitive: u32, vertices: vertices) -> result<_, string>;
+        // Adds triangles to a primitive: three numbers each, of vertices
+        // added to it before (counted from its first, 0).
+        add-triangles: func(mesh: u32, primitive: u32, indices: list<u32>) -> result<_, string>;
+        // Returns the node's number. A file read without nodes gets one at
+        // the top for each mesh.
+        add-node: func(node: node) -> result<u32, string>;
+    }
+
+    // The scene being written: the visible mesh layers, a node at the top
+    // for each (with the layer's transform) and the layer's nodes under
+    // it, colors and hidden faces baked in. Numbered as `mesh-builder`
+    // numbers things; an unknown number reads as nothing.
+    resource mesh-scene {
+        nodes: func() -> list<node>;
+        // Each node's transform relative to the scene, with its parents'
+        // applied: 16 values per node, as in `node.transform`.
+        world-transforms: func() -> list<f32>;
+        meshes: func() -> list<mesh-info>;
+        materials: func() -> list<material>;
+        texture-count: func() -> u32;
+        texture: func(index: u32) -> option<texture>;
+        // Vertices `start..start + count` of a primitive (clamped to the
+        // end), with every list it has.
+        vertices: func(mesh: u32, primitive: u32, start: u32, count: u32) -> vertices;
+        // Triangles `start..start + count` of a primitive (clamped), three
+        // vertex numbers each.
+        triangles: func(mesh: u32, primitive: u32, start: u32, count: u32) -> list<u32>;
+    }
+}
+
+// The files a file refers to (an OBJ's materials, a glTF's buffers and
+// textures), for a format to fetch while it reads. Since 0.1.13.
+interface files {
+    // Lent to a format's read for that call.
+    //
+    // Only files in the folder of the file being read, or in folders under
+    // it, can be fetched, by a path relative to that folder: `/` (or `\`)
+    // between folders, and no `..`, absolute paths, drive letters or
+    // streams (`:`), device names (`con`, `nul`, ...), or links that lead
+    // out of the folder (a path is followed to the real file, which must
+    // be inside the folder). At most 1000 files per read, and no more bytes
+    // in all than the host holds for a plugin. A file that wasn't read
+    // from a folder (on the web, say) has nothing to fetch.
+    resource resolver {
+        // The file at `path`, or why not.
+        resolve: func(path: string) -> result<list<u8>, string>;
+    }
+}
+
+// Mesh file formats, read, written or both: offered by File -> Open and
+// Import and "Save visible mesh layers as" next to the app's own (glTF,
+// OBJ, PLY). Since 0.1.13. As with `formats`, each file is read or written
+// on a worker thread, in a fresh instance of the plugin.
+interface mesh-formats {
+    use mesh-io.{mesh-builder, mesh-scene};
+    use splat-io.{output};
+    use files.{resolver};
+
+    record mesh-format-info {
+        // Passed back to `read-mesh` and `write-mesh`; unique among the
+        // plugin's mesh formats.
+        id: string,
+        // Shown in menus and save dialogs, e.g. "STL (ASCII)".
+        name: string,
+        // Lower case, without the dot. Files are saved with the first.
+        extensions: list<string>,
+        // The bytes every file of this format starts with; empty to go by
+        // extension.
+        magic: list<u8>,
+        can-read: bool,
+        can-write: bool,
+        // Its files are Y up, as most formats' are: the app turns the scene
+        // to +Y up before writing. False keeps the scene's own axes.
+        writes-y-up: bool,
+    }
+
+    // Asked once, when the plugin loads. (Not `formats`: a guest can then
+    // implement both interfaces on one type.)
+    mesh-formats: func() -> list<mesh-format-info>;
+    // Reads `data` (the whole file) into `out`, fetching the files it
+    // refers to from `files`. An error is shown to the user. Its time limit
+    // is a splat format's.
+    read-mesh: func(format: string, data: list<u8>, out: borrow<mesh-builder>, files: borrow<resolver>) -> result<_, string>;
+    // Writes `scene` to `out`.
+    write-mesh: func(format: string, scene: borrow<mesh-scene>, out: borrow<output>) -> result<_, string>;
+}
+
+// Everything a plugin can export, as of 0.1.13. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -1012,4 +1245,7 @@ world full-plugin {
     export panels2;
     import tool-control;
     export tool-picks;
+    import mesh-io;
+    import files;
+    export mesh-formats;
 }

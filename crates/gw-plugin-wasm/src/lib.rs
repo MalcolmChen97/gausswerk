@@ -17,14 +17,18 @@
 //! So is a tool's: the host sends it what the pointer does (and the keys
 //! and surface points it asked for), and it answers with selection strokes
 //! and marks to draw (see `tool.rs`). Its file formats and background jobs
-//! run on worker threads, each call in a fresh instance (see `format.rs`
-//! and `job.rs`). Compiled code can be kept between runs (see `cache.rs`).
+//! run on worker threads, each call in a fresh instance (see `format.rs`,
+//! `mesh.rs` and `job.rs`); a mesh format may fetch the files a file refers
+//! to, from its folder only (see `files.rs`). Compiled code can be kept
+//! between runs (see `cache.rs`).
 
 mod cache;
 mod edit;
+mod files;
 mod format;
 mod host;
 mod job;
+mod mesh;
 mod panel;
 mod tool;
 mod widget;
@@ -51,9 +55,12 @@ pub use bindings::optional::exports::gausswerk::plugin::panels2::{
     Choice, Event, Image, Number, Plot, Series, Slider, TextArea, Value, Widget, WidgetKind,
 };
 use bindings::optional::exports::gausswerk::plugin::{
-    formats, jobs, overlays, panels, panels2, settings, tool_keys, tool_picks, tool_settings, tools,
+    formats, jobs, mesh_formats, overlays, panels, panels2, settings, tool_keys, tool_picks,
+    tool_settings, tools,
 };
+pub use files::MAX_FILES;
 use host::{LentDocument, State};
+pub use mesh::MAX_TEXTURE_SIDE;
 pub use panel::{MAX_SHAPES, check_shapes};
 pub use tool::{MAX_POINTS, check_response};
 pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
@@ -73,7 +80,7 @@ mod bindings {
 
     /// The `full-plugin` world, for its optional exports (`panels`,
     /// `panels2`, `overlays`, `settings`, `formats`, `jobs`, `tools`,
-    /// `tool-settings`, `tool-keys`, `tool-picks`), each looked up on its
+    /// `tool-settings`, `tool-keys`, `tool-picks`, `mesh-formats`), each looked up on its
     /// own. They have their own bindings because a component built for the
     /// `plugin` world must still load, and `Plugin` above would refuse one
     /// without them if it were generated from this world. The interfaces both worlds use are
@@ -91,6 +98,9 @@ mod bindings {
                 "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
                 "gausswerk:plugin/splat-io.output": crate::format::Output,
                 "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
+                "gausswerk:plugin/mesh-io.mesh-builder": crate::mesh::Building,
+                "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
+                "gausswerk:plugin/files.resolver": crate::files::Lent,
             },
         });
     }
@@ -166,6 +176,14 @@ impl PluginHost {
             &mut linker,
             |state| state,
         )?;
+        bindings::optional::gausswerk::plugin::mesh_io::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
+        bindings::optional::gausswerk::plugin::files::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
         bindings::optional::gausswerk::plugin::job_control::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
@@ -207,6 +225,7 @@ impl PluginHost {
         let template = Arc::new(Template {
             name: file_name.into_owned(),
             formats: formats::GuestIndices::new(&pre).ok(),
+            mesh_formats: mesh_formats::GuestIndices::new(&pre).ok(),
             jobs: jobs::GuestIndices::new(&pre).ok(),
             pre,
             limits: self.limits,
@@ -288,6 +307,14 @@ impl PluginHost {
             }
             None => Vec::new(),
         };
+        let mesh_format_infos = match &template.mesh_formats {
+            Some(indices) => {
+                store.set_epoch_deadline(ticks.0);
+                let formats = indices.load(&mut store, &instance)?;
+                formats.call_mesh_formats(&mut store)?
+            }
+            None => Vec::new(),
+        };
         Ok(WasmPlugin {
             name,
             path: path.to_owned(),
@@ -295,6 +322,7 @@ impl PluginHost {
             menu_items,
             panels: panel_infos,
             formats: format_infos,
+            mesh_formats: mesh_format_infos,
             tools: tools_with_keys,
             instance: Rc::new(Instance {
                 template: Arc::clone(&template),
@@ -356,6 +384,7 @@ pub(crate) struct Template {
     limits: Limits,
     /// Where its `formats` exports are, if it has them.
     formats: Option<formats::GuestIndices>,
+    mesh_formats: Option<mesh_formats::GuestIndices>,
     jobs: Option<jobs::GuestIndices>,
 }
 
@@ -371,6 +400,8 @@ impl Template {
                 .memory_size(self.limits.memory)
                 .build(),
             file: Default::default(),
+            mesh: Default::default(),
+            files: Default::default(),
             job: job::JobState::new(self.jobs.is_some()),
             edit: edit::EditState::new(self.limits.host_memory),
             tool: Default::default(),
@@ -390,16 +421,51 @@ impl Template {
         f: impl FnOnce(&formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
     ) -> Result<format::FileState, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
+        self.fresh_call(|store, instance| {
+            store.data_mut().file = file;
+            let guest = indices.load(&mut *store, instance)?;
+            let result = f(&guest, store)?;
+            Ok(result.map(|()| std::mem::take(&mut store.data_mut().file)))
+        })
+    }
+
+    /// As [`Self::file_call`], with the `mesh-formats` exports: `setup`
+    /// readies the store for `f`, and `take` takes what it made.
+    fn mesh_call<R>(
+        &self,
+        setup: impl FnOnce(&mut State),
+        f: impl FnOnce(&mesh_formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
+        take: impl FnOnce(&mut State) -> R,
+    ) -> Result<R, String> {
+        let indices = self
+            .mesh_formats
+            .as_ref()
+            .ok_or("the plugin has no mesh formats")?;
+        self.fresh_call(|store, instance| {
+            setup(store.data_mut());
+            let guest = indices.load(&mut *store, instance)?;
+            let result = f(&guest, store)?;
+            Ok(result.map(|()| take(store.data_mut())))
+        })
+    }
+
+    /// Calls `f` with a fresh instance and its store, with the time limit
+    /// for files. A trap ends only this instance: the plugin's others carry
+    /// on.
+    fn fresh_call<R>(
+        &self,
+        f: impl FnOnce(
+            &mut Store<State>,
+            &wasmtime::component::Instance,
+        ) -> wasmtime::Result<Result<R, String>>,
+    ) -> Result<R, String> {
         // A closure, so `?` can be used on wasmtime's errors inside it, and
         // they be turned into messages in one place below.
-        let run = || -> wasmtime::Result<Result<format::FileState, String>> {
+        let run = || -> wasmtime::Result<Result<R, String>> {
             let mut store = self.store();
-            store.data_mut().file = file;
             store.set_epoch_deadline(ticks(self.limits.file_time));
             let instance = self.pre.instantiate(&mut store)?;
-            let guest = indices.load(&mut store, &instance)?;
-            let result = f(&guest, &mut store)?;
-            Ok(result.map(|()| std::mem::take(&mut store.data_mut().file)))
+            f(&mut store, &instance)
         };
         run().unwrap_or_else(|trap| {
             let why = format!("{trap:#}");
@@ -800,6 +866,7 @@ pub struct WasmPlugin {
     /// interface each came from.
     panels: Vec<(panels2::PanelInfo, Panels)>,
     formats: Vec<formats::FormatInfo>,
+    mesh_formats: Vec<mesh_formats::MeshFormatInfo>,
     /// Its tools, each with the names of the keys it asked for.
     tools: Vec<(tools::ToolInfo, Vec<String>)>,
     instance: Rc<Instance>,
@@ -925,6 +992,13 @@ impl Plugin for WasmPlugin {
                 format::WasmFormat::new(info.clone(), Arc::clone(&self.instance.template))
             {
                 registry.register_format(format);
+            }
+        }
+        for info in &self.mesh_formats {
+            if let Some(format) =
+                mesh::WasmMeshFormat::new(info.clone(), Arc::clone(&self.instance.template))
+            {
+                registry.register_mesh_format(format);
             }
         }
     }

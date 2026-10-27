@@ -5855,6 +5855,63 @@ fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
     assert!((red - 1.0).abs() < 1e-5, "{red}");
 }
 
+/// A sandboxed plugin's mesh format imports a mesh list in the real app:
+/// the STL files it names fetched from the list's folder (the loader hands
+/// the format the file's path), but not from the folder above.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    let root = std::env::temp_dir().join(format!("gausswerk_test_mesh_{}", std::process::id()));
+    let dir = root.join("model");
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    let triangle = "solid tri\nfacet normal 0 0 1\nouter loop\n\
+        vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+    std::fs::write(dir.join("parts/tri.stl"), triangle).unwrap();
+    std::fs::write(root.join("outside.stl"), triangle).unwrap();
+    let list = dir.join("scene.gwlist");
+    std::fs::write(
+        &list,
+        "gwlist\ncolor 0 255 0\nstl parts/tri.stl\nstl parts/tri.stl 2 0 0\n",
+    )
+    .unwrap();
+    let escape = dir.join("escape.gwlist");
+    std::fs::write(&escape, "gwlist\nstl ../outside.stl\n").unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, list, LoadMode::Open);
+    finish_files(&mut harness);
+
+    let d = doc(&harness);
+    let scene = d.layers[0].mesh_scene().expect("a mesh layer");
+    assert_eq!(scene.nodes.len(), 2);
+    assert_eq!(scene.stats().triangles, 2);
+    let mesh = scene.nodes[0].mesh.as_ref().unwrap();
+    assert_eq!(mesh.primitives[0].material.base_color, [0.0, 1.0, 0.0, 1.0]);
+
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, escape, LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_dir_all(&root).ok();
+    let status = &harness.state().status;
+    assert!(
+        status.contains("`..` leads out of the file's folder"),
+        "{status}"
+    );
+    assert_eq!(doc(&harness).layers[0].mesh_scene().unwrap().nodes.len(), 2);
+}
+
 /// A sandboxed plugin's panel starts a job that the app runs in the
 /// background, whose selection is one undoable edit.
 #[cfg(feature = "wasm-plugins")]

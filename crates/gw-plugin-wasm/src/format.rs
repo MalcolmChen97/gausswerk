@@ -39,14 +39,14 @@ pub(crate) struct FileState {
     cloud: Option<SplatCloud>,
     antialiased: bool,
     /// The file being written.
-    output: Vec<u8>,
+    pub(crate) output: Vec<u8>,
     /// How many bytes the plugin may have the host hold: the store's
     /// memory limit only covers the plugin's own memory.
     room: usize,
 }
 
 impl FileState {
-    fn new(room: usize) -> Self {
+    pub(crate) fn new(room: usize) -> Self {
         Self {
             room,
             ..Self::default()
@@ -211,13 +211,7 @@ impl WasmFormat {
     /// `None` (and a log line) if the format can't be used: it reads and
     /// writes nothing, or has no extension to save with.
     pub fn new(info: FormatInfo, template: Arc<Template>) -> Option<Self> {
-        let extensions: Vec<&'static str> = info
-            .extensions
-            .iter()
-            .map(|e| e.trim_start_matches('.').to_lowercase())
-            .filter(|e| !e.is_empty())
-            .map(|e| &*Box::leak(e.into_boxed_str()))
-            .collect();
+        let extensions = extensions(&info.extensions);
         if extensions.is_empty() || !(info.can_read || info.can_write) {
             log::warn!(
                 "{}: format {} has no extension, or reads and writes nothing",
@@ -232,6 +226,17 @@ impl WasmFormat {
             template,
         })
     }
+}
+
+/// A format's extensions as the format traits hand them out: lower case,
+/// without the dot, leaked (see `WasmFormat::extensions`).
+pub(crate) fn extensions(given: &[String]) -> Vec<&'static str> {
+    given
+        .iter()
+        .map(|e| e.trim_start_matches('.').to_lowercase())
+        .filter(|e| !e.is_empty())
+        .map(|e| &*Box::leak(e.into_boxed_str()))
+        .collect()
 }
 
 impl SplatFormat for WasmFormat {
