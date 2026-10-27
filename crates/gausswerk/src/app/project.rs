@@ -78,7 +78,12 @@ impl CameraSettings {
 
     fn apply(&self, camera: &mut OrbitCamera) {
         let target = Vec3::from(self.target);
-        if !target.is_finite() || !self.distance.is_finite() || self.distance <= 0.0 {
+        if !target.is_finite()
+            || !self.distance.is_finite()
+            || self.distance <= 0.0
+            || !self.yaw.is_finite()
+            || !self.pitch.is_finite()
+        {
             return;
         }
         camera.target = target;

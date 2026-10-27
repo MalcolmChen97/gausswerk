@@ -255,7 +255,9 @@ impl OrbitCamera {
         // From the new target to the eye, in the canonical Y-up frame.
         let offset = self.world_to_canonical() * (eye - point);
         let distance = offset.length();
-        if distance < 1e-6 {
+        // (Written so that NaN fails too: a NaN angle would blank the view
+        // for good, as framing sets only the target and distance.)
+        if !(distance >= 1e-6 && distance.is_finite()) {
             return;
         }
         self.yaw = offset.x.atan2(offset.z);
@@ -403,6 +405,16 @@ mod tests {
             // The point is straight ahead.
             let p = cam.view_matrix().transform_point3(point);
             assert!(p.truncate().length() < 1e-4 && p.z < 0.0, "{up:?}: {p}");
+        }
+    }
+
+    #[test]
+    fn look_at_from_eye_ignores_points_it_cannot_reach() {
+        for point in [Vec3::NAN, Vec3::INFINITY, Vec3::splat(1e30)] {
+            let mut cam = OrbitCamera::default();
+            cam.look_at_from_eye(point);
+            assert!(cam.yaw.is_finite() && cam.pitch.is_finite(), "{point}");
+            assert!(cam.view_matrix().is_finite(), "{point}");
         }
     }
 

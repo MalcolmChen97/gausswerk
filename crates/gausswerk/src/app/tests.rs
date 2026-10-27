@@ -1845,6 +1845,58 @@ fn local_axes_can_be_turned_by_hand() {
     assert!(!harness.state().transform_settings.edit_axes);
 }
 
+/// A picked depth turns back into the point it came from, from any camera.
+/// Unprojecting the far plane instead gave NaN in ~4% of these, which a
+/// double-click then put into the camera angles, blanking the view.
+#[test]
+fn pick_point_matches_the_pixel_and_depth() {
+    use glam::Vec3;
+    let mut seed = 12345u32;
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    for i in 0..20000 {
+        let camera = OrbitCamera {
+            distance: 10f32.powf(rnd() * 4.0 - 2.0),
+            yaw: rnd() * std::f32::consts::TAU,
+            pitch: rnd() * 3.0 - 1.5,
+            target: (Vec3::new(rnd(), rnd(), rnd()) - 0.5) * 10f32.powf(rnd() * 3.0),
+            projection: if i % 4 == 0 {
+                Projection::Orthographic
+            } else {
+                Projection::Perspective
+            },
+            ..Default::default()
+        };
+        let pick = Pick {
+            view: camera.view_matrix(),
+            proj: camera.projection_matrix(1.6),
+            ndc: glam::Vec2::new(rnd(), rnd()) * 2.0 - 1.0,
+            splat_depth: None,
+            mesh_depth: None,
+            purpose: PickUse::Focus,
+        };
+        let depth = camera.distance * (0.01 + rnd() * 3.0);
+        let point = pick.point_at(depth);
+        // In f64 the far-plane unprojection is exact enough to compare with.
+        let inv = (pick.proj.as_dmat4() * pick.view.as_dmat4()).inverse();
+        let near = inv.project_point3(pick.ndc.as_dvec2().extend(0.0));
+        let far = inv.project_point3(pick.ndc.as_dvec2().extend(1.0));
+        let forward = -pick.view.as_dmat4().row(2).truncate();
+        let eye = pick.view.as_dmat4().inverse().w_axis.truncate();
+        let t = (f64::from(depth) - (near - eye).dot(forward)) / (far - near).dot(forward);
+        let expected = near + (far - near) * t;
+        // f32 resolves world positions to ~1e-7 of their size.
+        let tolerance = 1e-4 * f64::from(depth) + 1e-6 * expected.length();
+        assert!(
+            point.as_dvec3().distance(expected) <= tolerance,
+            "{camera:?} at {} depth {depth}: {point}, expected {expected}",
+            pick.ndc
+        );
+    }
+}
+
 /// Double-clicks at `pos` with `modifiers` held, then waits for the focus
 /// pick and the camera's turn to finish.
 fn double_click(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: Modifiers) {

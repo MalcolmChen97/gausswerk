@@ -263,17 +263,20 @@ struct Pick {
 
 impl Pick {
     /// The world point at view depth `depth` along the ray through the
-    /// pixel. In an orthographic view the ray doesn't start at the eye, so
-    /// measure from where it leaves the near plane.
+    /// pixel, perspective or orthographic.
+    ///
+    /// Solved in view space from the projection's entries rather than by
+    /// unprojecting the far plane: with far ~10⁶ × near, the inverse loses
+    /// `w` there to rounding, and in ~4% of picks the ray came out NaN,
+    /// which the focus then put into the camera angles.
     fn point_at(&self, depth: f32) -> Vec3 {
-        let inv = (self.proj * self.view).inverse();
-        let near = inv.project_point3(self.ndc.extend(0.0));
-        let far = inv.project_point3(self.ndc.extend(1.0));
-        let dir = (far - near).normalize();
-        let eye = self.view.inverse().w_axis.truncate();
-        let forward = -self.view.row(2).truncate();
-        let near_depth = (near - eye).dot(forward);
-        near + dir * ((depth - near_depth) / dir.dot(forward).max(1e-6))
+        let p = self.proj;
+        let z = -depth;
+        // Clip w at that depth: -z in perspective, 1 in orthographic.
+        let w = p.z_axis.w * z + p.w_axis.w;
+        let x = (self.ndc.x * w - p.z_axis.x * z - p.w_axis.x) / p.x_axis.x;
+        let y = (self.ndc.y * w - p.z_axis.y * z - p.w_axis.y) / p.y_axis.y;
+        self.view.inverse().transform_point3(Vec3::new(x, y, z))
     }
 }
 
@@ -930,7 +933,9 @@ impl GausswerkApp {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let point = depth.map(|depth| pick.point_at(depth));
+        let point = depth
+            .map(|depth| pick.point_at(depth))
+            .filter(|p| p.is_finite());
         match (pick.purpose, point) {
             (PickUse::Focus, Some(point)) => {
                 self.focus_anim = Some(FocusAnim {
