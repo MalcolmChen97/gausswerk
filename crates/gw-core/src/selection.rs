@@ -149,6 +149,19 @@ pub struct ShaderValues {
     pub params: Vec<[f32; 4]>,
 }
 
+/// How splats are drawn, written in WGSL by a plugin: like a
+/// [`ShaderFilter`], but its `source` defines `fn color(i: u32) -> vec4<f32>`
+/// with the same helpers. `rgb` is a color (0–1, sRGB-encoded like
+/// `splat_color`), `a` how much of it replaces the splat's own (0 keeps it,
+/// 1 replaces it). Every drawn splat is asked; selected ones stay tinted.
+/// Only the drawing changes, not the document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderColors {
+    pub source: Arc<str>,
+    /// Up to [`ShaderFilter::MAX_PARAMS`] values, `param(k)` in the shader.
+    pub params: Vec<[f32; 4]>,
+}
+
 /// Which splats a selection command flips, stored as whichever is smaller:
 /// a list of indices or a bitset over all splats.
 enum Flips {

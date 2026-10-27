@@ -234,6 +234,7 @@ Grey out your buttons with it.
 | `ctx.select_by_filter(filter, mode, label)` | Selects what a GPU filter keeps (below) |
 | `ctx.run_filter(filter)` | Runs a GPU filter and hands back the hits (`HitsHandle`) without selecting |
 | `ctx.compute_values(shader)` | Works out a number per splat on the GPU (`ValuesHandle`, below) |
+| `ctx.set_splat_colors(colors)` | Draws the splats with a WGSL color per splat until set again (below); `None` draws them as they are |
 | `ctx.pick(px)` | The surface point at a viewport pixel, a few frames later (`PickHandle`); `SurfacePicker` wraps it for click-to-pick tools |
 | `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run |
 | `ctx.run_view_job(name, request, work)` | The same, after the app renders a capture's views' depth |
@@ -257,8 +258,9 @@ filter), `environment`, `target` (what transforms act on), `camera` (including w
 the view is `orthographic`),
 `counts` and `face_counts`, `running_job` and `selection_busy`. `tool_preview` is the
 transform the active tool was previewing last frame (so a panel can show a gizmo drag
-live), `histograms` the last ones counted (check their `tag`), and `sh_usage` the SH
-bands each layer uses.
+live), `histograms` the last ones counted (check their `tag`), `sh_usage` the SH
+bands each layer uses, and `splat_colors` the colors the splats are drawn with (whoever
+set them).
 
 Results that come back later (picks, hits, jobs) arrive as handles you keep in your
 struct and check each frame. `widgets::PanelJob` shows a job's progress, a Cancel
@@ -267,7 +269,8 @@ button and its outcome message.
 ## Running a rule on the GPU
 
 Work over millions of splats belongs on the GPU. A plugin can't add its own render
-passes, but it can run a per-splat rule written in WGSL:
+passes, but it can run per-splat WGSL: a rule (below), a number per splat, or a color
+to draw each splat with. A rule:
 
 ```rust
 const ABOVE: &str = "
@@ -298,7 +301,7 @@ The source defines `fn keep(i: u32) -> bool` and may use these helpers, for spla
 | `splat_layer_index(i)` / `splat_layer(i)` | its layer: the index, or its GPU record (`model`, `color`, `params`) |
 
 Only selectable splats are asked: not ones that are hidden, locked, deleted, cropped
-away or in a hidden layer. Each distinct source is compiled once, so put values that
+away or in a hidden layer (colors, below, ask every drawn splat). Each distinct source is compiled once, so put values that
 change in `params`, not in the source. Share one `Arc<str>` source so it isn't copied
 each time.
 
@@ -342,6 +345,41 @@ time; a newer one waits its turn, replacing one still waiting, whose handle then
 error. The values come back to the CPU (4 bytes per splat), so ask when the user does
 something, not every frame. `height_panel.rs` measures the lowest, median and highest height
 this way.
+
+### A color per splat
+
+To show what a plugin worked out (a value as a heat map, what a rule would keep), a
+`ShaderColors` changes how the splats are drawn. Its source defines
+`fn color(i: u32) -> vec4<f32>`, with the same helpers: `rgb` is a color (0–1,
+sRGB-encoded like `splat_color`), `a` how much of it replaces the splat's own color
+(0 keeps it, 1 replaces it).
+
+```rust
+const RAMP: &str = "
+fn color(i: u32) -> vec4<f32> {
+    let range = param(1u);
+    let height = dot(splat_position(i), param(0u).xyz);
+    let t = clamp((height - range.x) / max(range.y - range.x, 1e-6), 0.0, 1.0);
+    return vec4<f32>(t, 1.0 - abs(2.0 * t - 1.0), 1.0 - t, 1.0);
+}
+";
+
+ctx.set_splat_colors(Some(ShaderColors {
+    source: Arc::clone(&self.ramp), // RAMP, kept in an Arc
+    params: vec![up.extend(0.0).to_array(), [low, high, 0.0, 0.0]],
+}));
+```
+
+The colors stay until someone sets them again, and nothing comes back to the CPU. They run
+on the GPU each time the splats are shaded again (when the camera moves or the document
+changes), mixed in after the splat's own shading, so exposure, relighting and contact shadows
+don't show under a full replacement. Selected splats are still highlighted. Only the
+drawing changes: the document and exports don't. There's one set of colors for all plugins:
+compare `ctx.splat_colors` with yours (`Arc::ptr_eq` on the source) before setting `None`, so
+you don't clear someone else's. Setting the same colors each frame costs nothing; changing
+`params` shades the splats again. If the shader doesn't compile, the splats are drawn as they
+are and the status bar says why, once. `height_panel.rs` has a "Color by height" box that
+draws its ramp over the heights it measured.
 
 ## Keeping state
 
@@ -424,8 +462,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
 
 Some things still need changes to the app or the renderer:
 
-- render passes of a plugin's own (only per-splat filters and values run on the GPU), and
-  so drawing what a plugin worked out (a recolor by a value, say);
+- render passes of a plugin's own: on the GPU, plugins run per-splat rules, values and
+  colors, but can't draw geometry of their own (lines and markers go in the 2D overlay);
 - project formats (splat and mesh formats are seams);
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 

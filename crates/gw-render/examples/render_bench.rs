@@ -156,6 +156,7 @@ fn main() {
                 exposure: 1.0,
                 relight,
                 split_plane: None,
+                colors: None,
             };
             let mut cam = start.clone();
             // Warm up (pipelines, first sort). Orbiting turns the view a little
@@ -398,6 +399,7 @@ fn time_relight_maps(
         exposure: 1.0,
         relight: Some(*relight),
         split_plane: None,
+        colors: None,
     };
     let wait = || {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

@@ -22,8 +22,8 @@ use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderFilter,
-    ShaderValues, StateCounts,
+    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderColors,
+    ShaderFilter, ShaderValues, StateCounts,
 };
 
 mod format;
@@ -701,6 +701,9 @@ pub enum ToolAction {
     /// Work out a value per splat on the GPU (see
     /// [`EditorContext::compute_values`]).
     ComputeValues(ShaderValues, ValuesHandle),
+    /// Draw the splats with these colors from now on, or as they are
+    /// (`None`); see [`EditorContext::set_splat_colors`].
+    SetSplatColors(Option<ShaderColors>),
     /// Find the surface point seen at a viewport pixel (see
     /// [`EditorContext::pick`]).
     Pick([f32; 2], PickHandle),
@@ -796,6 +799,9 @@ pub struct EditorContext<'a> {
     pub counts: StateCounts,
     /// Selected, hidden and locked mesh faces.
     pub face_counts: FaceCounts,
+    /// The colors the splats are drawn with
+    /// ([`EditorContext::set_splat_colors`]), whoever set them.
+    pub splat_colors: Option<&'a ShaderColors>,
     /// The text pasted, while a [`MenuItem`] runs for a paste
     /// ([`MenuItem::clipboard`]); `None` otherwise, as when it's clicked in
     /// the menu. Check it's yours before pasting (it may come from another
@@ -839,6 +845,7 @@ impl<'a> EditorContext<'a> {
             can_edit: !selection_busy && running_job.is_none(),
             counts: StateCounts::default(),
             face_counts: FaceCounts::default(),
+            splat_colors: None,
             pasted: None,
             actions,
         }
@@ -892,6 +899,17 @@ impl<'a> EditorContext<'a> {
         self.actions
             .push(ToolAction::ComputeValues(shader, handle.clone()));
         handle
+    }
+
+    /// Draws the splats with `colors` (see [`gw_core::ShaderColors`]) from
+    /// the next frame until they're set again: by anyone, so check
+    /// [`EditorContext::splat_colors`] before taking them back. `None`
+    /// draws the splats as they are. Only the drawing changes; the colors
+    /// aren't saved.
+    pub fn set_splat_colors(&mut self, colors: Option<ShaderColors>) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::SetSplatColors(_)));
+        self.actions.push(ToolAction::SetSplatColors(colors));
     }
 
     /// Previews a world-space transform of the target for this frame.

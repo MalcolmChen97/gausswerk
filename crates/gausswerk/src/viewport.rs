@@ -404,6 +404,8 @@ pub struct FrameExtras {
     pub histograms: Option<HistogramRequest>,
     /// A plugin's per-splat values to work out this frame.
     pub values: Option<gw_core::ShaderValues>,
+    /// A plugin's colors for the splats (see [`FrameParams::colors`]).
+    pub splat_colors: Option<gw_core::ShaderColors>,
 }
 
 /// The paint callback that renders the meshes, background and splats into `rect`.
@@ -458,6 +460,7 @@ pub fn viewport_shape(
         exposure: extras.splat_exposure,
         relight: extras.relight,
         split_plane: grid.as_ref().map(GridFrame::plane),
+        colors: extras.splat_colors,
     };
     egui_wgpu::Callback::new_paint_callback(
         rect,

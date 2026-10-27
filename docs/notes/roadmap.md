@@ -19,10 +19,10 @@ selections bump the revision, so a selection made while walking costs one); fast
 (cluster removal is ~25 % of a tile); smoother voxel-staircase walls.
 Plugin API (`docs/plugins.md`): the seams in place are tools and panels (both with viewport
 overlays), menu items (with clipboard commands, checkboxes and submenus), camera moves and view
-settings, splat and mesh formats, WGSL per-splat filters and values, settings between sessions and
-plugin data in documents. Still missing: plugin render passes (and with them drawing per-splat
-values, e.g. a recolor; values come back to the CPU for now), project formats, and run-time
-loading (a WASM component host, desktop first).
+settings, splat and mesh formats, WGSL per-splat filters, values and colors, settings between
+sessions and plugin data in documents. Still missing: plugin geometry drawn in the scene (depth
+tested lines, markers, meshes), project formats, and run-time loading (a WASM component host,
+desktop first).
 Attribute selection: a "connected only" option
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /
 local density attribute for floaters (CPU job, grid neighbour counts); "Edit in panel" to hand the

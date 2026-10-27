@@ -319,6 +319,7 @@ mod tests {
                 exposure: 1.0,
                 relight: None,
                 split_plane: None,
+                colors: None,
             };
             let mut capture = ProbeCapture::new(&device, &renderer, Vec3::ZERO, 64).unwrap();
             while !capture.step(&device, &queue, &renderer, &mut splats, &frame) {

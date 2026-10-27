@@ -52,6 +52,13 @@
   The grid is painted between them; per splat, not per pixel, so a big splat crossing the
   plane is wholly over or under it (per-pixel would need a second full draw). All of it is skipped while nothing changed (`ProjectKey`: uniform bytes,
   layer table, generation; a selection this frame or a finished contact shadow run forces it).
+  Plugins' colors (`FrameParams::colors`, a `gw_core::ShaderColors`): a compute pass
+  between `cs_project` and `cs_offsets` (`filter_color.wgsl` after the filter prelude, binding
+  6 = `projected_out`, `GpuSplats::projected` keeps the buffer) unpacks each drawn record's
+  colour (to sRGB if the target is), mixes in the plugin's `rgb` by its `a`, highlights
+  selected splats again (`FrameParams::tint_selected`) and packs it back; part of
+  `ProjectKey`, so it runs only when the splats are shaded again; a shader that doesn't
+  compile is reported only the first time (`FilterPipelines::encode_colors`).
   The surface and sky occluder passes still shade in `vs_main` (quads). `cs_project` binds 8
   storage buffers, WebGPU's guaranteed maximum. Timing (`gw-render/examples/render_bench.rs`,
   a `.gwproj`'s saved camera, GPU timestamps; house project, 20.2M splats, 14.6M shown, RTX

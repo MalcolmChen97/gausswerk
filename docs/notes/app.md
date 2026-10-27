@@ -64,7 +64,9 @@
   the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
   (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
-  (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first). Tools with a
+  (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
+  `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as
+  `EditorContext::splat_colors`, not saved), sent with every frame as `FrameExtras::splat_colors`. Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
   Splats and Splats to Mesh.

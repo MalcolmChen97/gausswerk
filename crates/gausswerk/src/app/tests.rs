@@ -612,6 +612,27 @@ fn the_example_plugins_panels_and_menu_item_work() {
     settle(&mut harness);
     harness.run_steps(2);
     harness.get_by_label("10\u{a0}000 splats: lowest -1.000, median 0.010, highest 1.000");
+    // Drawn: a ramp over those heights, blue at the lowest (y = 1, up being
+    // -Y) to red at the highest. Without a selection, which stays tinted.
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().splat_colors.is_some());
+    let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
+        let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
+        let image = h.render().expect("render");
+        image.get_pixel(at.x as u32, at.y as u32).0
+    };
+    let [r, _, b, _] = color_at(&mut harness, -0.9);
+    assert!(r > 100 && r > 3 * b, "high: {r}, {b}");
+    let [r, _, b, _] = color_at(&mut harness, 0.9);
+    assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(2);
+    assert!(harness.state().splat_colors.is_none());
+    // The selection back, for the menu item below.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 5000);
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));

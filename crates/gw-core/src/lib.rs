@@ -47,7 +47,7 @@ pub use layer::{
 };
 pub use selection::{
     ClearFlag, DepthLimit, FlagSelected, SelectionChange, SelectionMode, SelectionShape,
-    ShaderFilter, ShaderValues,
+    ShaderColors, ShaderFilter, ShaderValues,
 };
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};

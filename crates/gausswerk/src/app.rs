@@ -26,6 +26,7 @@ macro_rules! editor_context {
         ctx.can_edit = can_edit;
         ctx.counts = $app.counts;
         ctx.face_counts = $app.face_counts;
+        ctx.splat_colors = $app.splat_colors.as_ref();
         ctx
     }};
 }
@@ -55,8 +56,8 @@ use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
     Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
-    SelectionStats, ShaderValues, SplatCloud, StateCounts, boxed, transform::rotation_part,
-    transform_command,
+    SelectionStats, ShaderColors, ShaderValues, SplatCloud, StateCounts, boxed,
+    transform::rotation_part, transform_command,
 };
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
@@ -168,6 +169,8 @@ pub struct GausswerkApp {
     /// ([`ToolAction::ComputeValues`]), and the ones the GPU works on.
     values_request: Option<(ShaderValues, ValuesHandle)>,
     values_waiting: Option<ValuesHandle>,
+    /// A plugin's colors for the splats ([`ToolAction::SetSplatColors`]).
+    splat_colors: Option<ShaderColors>,
     /// The SH bands each layer uses (Layers panel), counted a bit per frame.
     sh_usage: ShUsage,
     /// Finding the surface point at a pixel, for focus or a tool: the pick to
@@ -415,6 +418,7 @@ impl GausswerkApp {
             histograms: None,
             values_request: None,
             values_waiting: None,
+            splat_colors: None,
             sh_usage: ShUsage::default(),
             pick_request: None,
             pending_pick: None,
@@ -1040,7 +1044,7 @@ impl GausswerkApp {
         self.last_face_stroke = pending.faces;
     }
 
-    /// Shows why a plugin's shader filter didn't compile, if one didn't
+    /// Shows why a plugin's shader filter or colors didn't compile, if one didn't
     /// (the whole message goes to the log).
     fn receive_filter_error(&mut self) {
         let Some(rs) = &self.render_state else {
@@ -1054,9 +1058,9 @@ impl GausswerkApp {
         else {
             return;
         };
-        log::warn!("shader filter: {error}");
+        log::warn!("plugin shader: {error}");
         let first = error.lines().next().unwrap_or_default();
-        self.status = format!("The filter's shader doesn't compile: {first} (details in the log)");
+        self.status = format!("A plugin's shader doesn't compile: {first} (details in the log)");
     }
 
     /// Takes histograms the GPU has read back, for panels to show.
@@ -1345,6 +1349,7 @@ impl GausswerkApp {
                         replaced.finish(Err("Replaced by a newer request.".into()));
                     }
                 }
+                ToolAction::SetSplatColors(colors) => self.splat_colors = colors,
                 ToolAction::Pick(px, handle) => {
                     self.request_tool_pick(px, handle, ctx.pixels_per_point());
                 }
@@ -1554,6 +1559,7 @@ impl GausswerkApp {
             relight,
             histograms: self.histogram_request.take(),
             values: self.next_values_request(),
+            splat_colors: self.splat_colors.clone(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);

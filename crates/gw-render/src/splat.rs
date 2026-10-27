@@ -5,12 +5,12 @@ use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::{
-    DepthLimit, SelectionMode, SelectionShape, ShaderValues, SplatCloud, SplatState,
+    DepthLimit, SelectionMode, SelectionShape, ShaderColors, ShaderValues, SplatCloud, SplatState,
     apply_filter_3d,
 };
 
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
-use crate::filter::{self, FilterInputs, FilterPipelines};
+use crate::filter::{self, ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
@@ -86,6 +86,9 @@ pub struct FrameParams {
     /// the draw at, for [`SplatRenderer::paint_part`]: the ground grid's, so
     /// it can be drawn between the splats beyond it and those in front.
     pub split_plane: Option<Vec4>,
+    /// A plugin's colors for the drawn splats, mixed into theirs after
+    /// they're shaded.
+    pub colors: Option<ShaderColors>,
 }
 
 /// Which splats [`SplatRenderer::paint_part`] draws: by which side of
@@ -210,6 +213,8 @@ pub struct GpuSplats {
     /// The main draw's arguments, written by `cs_offsets`.
     draw_args: wgpu::Buffer,
     draw_bind_group: wgpu::BindGroup,
+    /// `projected_out`, for plugins' colors ([`FrameParams::colors`]).
+    projected: wgpu::Buffer,
     /// What `projected` and the sort were made for; `None` makes them again.
     projected_for: Option<ProjectKey>,
     /// Bumped by every change of the splats or their state.
@@ -259,6 +264,7 @@ struct ProjectKey {
     uniforms: Vec<u8>,
     layers: Vec<LayerGpu>,
     generation: u64,
+    colors: Option<ShaderColors>,
 }
 
 /// Layers beyond this many share the last one's settings when drawn. Must
@@ -997,6 +1003,7 @@ impl SplatRenderer {
             compact_bind_group,
             draw_args,
             draw_bind_group,
+            projected,
             projected_for: None,
             generation: 0,
             state,
@@ -1181,6 +1188,7 @@ impl SplatRenderer {
             uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
             layers,
             generation: splats.generation,
+            colors: frame.colors.clone(),
         };
         if frame.selection.is_none() && splats.projected_for.as_ref() == Some(&key) {
             return;
@@ -1200,6 +1208,30 @@ impl SplatRenderer {
             let relight = splats.relight_group.as_ref();
             pass.set_bind_group(2, relight.unwrap_or(&self.no_sun_project), &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
+        }
+        if let Some(colors) = &frame.colors {
+            let inputs = FilterInputs {
+                centers: &splats.centers,
+                covs: &splats.covs,
+                sh: &splats.sh,
+                state: &splats.state,
+                layers: &splats.layers,
+                output: &splats.projected,
+            };
+            let draw = ColorDraw {
+                records: splats.capacity,
+                srgb_target: self.srgb_target,
+                tint_selected: frame.tint_selected,
+            };
+            let layout = splats.layout();
+            self.filters
+                .encode_colors(device, queue, encoder, colors, inputs, layout, draw);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("splat list"),
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&self.offsets_pipeline);
             pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
@@ -1727,6 +1759,7 @@ mod tests {
             exposure: 1.0,
             relight: None,
             split_plane: None,
+            colors: None,
         };
         // Frame 1 selects and copies; frame 2 starts the readback.
         for _ in 0..2 {
@@ -1793,6 +1826,7 @@ mod tests {
                 exposure: 1.0,
                 relight: None,
                 split_plane: None,
+                colors: None,
             };
             // Frame 1 picks and copies; frame 2 starts the readback.
             for _ in 0..2 {
@@ -2296,6 +2330,8 @@ mod tests {
         relight: Option<Relight>,
         /// Draws rings at the splats' edges.
         rings: bool,
+        /// A plugin's colors.
+        colors: Option<ShaderColors>,
     }
 
     /// Side of the image [`render_image`] draws, in pixels.
@@ -2331,6 +2367,7 @@ mod tests {
             stroke,
             relight,
             rings,
+            colors,
         } = previews;
         let format = TEST_FORMAT;
         let size = TEST_SIZE;
@@ -2371,6 +2408,7 @@ mod tests {
             exposure: 1.0,
             relight,
             split_plane: None,
+            colors,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.prepare(device, queue, &mut encoder, splats, &frame);
@@ -2613,6 +2651,72 @@ mod tests {
     }
 
     #[test]
+    fn plugin_colors_replace_the_drawn_color_and_keep_the_selection_tint() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let mut draw = |selected: bool, colors: Option<ShaderColors>| {
+            let mut state = SplatState::default();
+            state.set(SplatState::SELECTED, selected);
+            splats.write_state(&queue, &[state], &[0], &[0..1]);
+            let previews = Previews {
+                colors,
+                ..Default::default()
+            };
+            let layer = LayerParams::default();
+            render_center_with(&device, &queue, &renderer, &mut splats, layer, previews)
+        };
+        // param(0): the color, and how much of it.
+        let source: std::sync::Arc<str> =
+            "fn color(i: u32) -> vec4<f32> { return param(0u); }".into();
+        let colors = |c: [f32; 4]| {
+            Some(ShaderColors {
+                source: source.clone(),
+                params: vec![c],
+            })
+        };
+        let plain = draw(false, None);
+        let red = draw(false, colors([1.0, 0.0, 0.0, 1.0]));
+        assert!(red[0] > 240 && red[1] < 10 && red[2] < 10, "{red:?}");
+        let half = draw(false, colors([1.0, 0.0, 0.0, 0.5]));
+        assert!(
+            half[0] > plain[0] && half[1] < plain[1],
+            "{half:?} vs {plain:?}"
+        );
+        let kept = draw(false, colors([1.0, 0.0, 0.0, 0.0]));
+        assert!(
+            kept[..3]
+                .iter()
+                .zip(&plain)
+                .all(|(a, b)| a.abs_diff(*b) <= 1)
+        );
+        // Blue, but still tinted towards yellow when selected.
+        let selected = draw(true, colors([0.0, 0.0, 1.0, 1.0]));
+        assert!(
+            selected[0] > 120 && selected[0] > selected[2],
+            "{selected:?}"
+        );
+        assert!(renderer.take_filter_error().is_none());
+
+        // One that doesn't compile draws the splats as they are, and says
+        // why once, though it's shaded again.
+        let broken = Some(ShaderColors {
+            source: "fn color(i: u32) -> vec4<f32> { return nope; }".into(),
+            params: vec![],
+        });
+        assert_eq!(draw(false, broken.clone()), plain);
+        let error = renderer.take_filter_error().expect("an error");
+        assert!(error.contains("nope"), "{error}");
+        draw(true, broken);
+        assert!(renderer.take_filter_error().is_none());
+    }
+
+    #[test]
     fn draws_splats_and_tints_selected_ones() {
         let (Some(plain), Some(selected)) = (render_center_pixel(false), render_center_pixel(true))
         else {
@@ -2804,6 +2908,7 @@ mod tests {
             exposure: 1.0,
             relight: None,
             split_plane: None,
+            colors: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -2873,6 +2978,7 @@ mod tests {
             exposure: 1.0,
             relight: None,
             split_plane: Some(Vec4::new(0.0, 0.0, 1.0, -plane)),
+            colors: None,
             mip_filter: false,
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -2947,6 +3053,7 @@ mod tests {
             exposure: 1.0,
             relight: None,
             split_plane: None,
+            colors: None,
             mip_filter: false,
         };
         for exposure in [1.0, 2.0] {

@@ -14,12 +14,17 @@
 //! and `ctx.compute_values` hands back a value per splat a few frames later
 //! (NaN for splats that are hidden, locked or deleted), here summed up as
 //! the lowest, median and highest height.
+//!
+//! "Color by height" draws them: a [`ShaderColors`] defines
+//! `fn color(i: u32) -> vec4<f32>`, again with the same helpers, and
+//! `ctx.set_splat_colors` draws every splat with it until it's set again
+//! (here a blue to red ramp over the heights measured).
 
 use std::sync::Arc;
 
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::{SelectionMode, ShaderFilter, ShaderValues};
+use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory, ValuesHandle, widgets};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
@@ -34,6 +39,17 @@ fn keep(i: u32) -> bool {
 const HEIGHT: &str = "
 fn value(i: u32) -> f32 {
     return dot(splat_position(i), param(0u).xyz);
+}
+";
+
+/// Blue (lowest) through green to red (highest), by the height along
+/// param 0's `xyz`; param 1 is the lowest and highest (`x`, `y`).
+const RAMP: &str = "
+fn color(i: u32) -> vec4<f32> {
+    let range = param(1u);
+    let height = dot(splat_position(i), param(0u).xyz);
+    let t = clamp((height - range.x) / max(range.y - range.x, 1e-6), 0.0, 1.0);
+    return vec4<f32>(t, 1.0 - abs(2.0 * t - 1.0), 1.0 - t, 1.0);
 }
 ";
 
@@ -52,6 +68,12 @@ pub struct HeightPanel {
     /// last ones (or why it failed).
     measuring: Option<ValuesHandle>,
     measured: Option<Result<String, String>>,
+    /// The lowest and highest heights measured, which the ramp spans.
+    extremes: Option<(f32, f32)>,
+    /// The colors shader, shared like `source`.
+    ramp: Arc<str>,
+    /// "Color by height" is ticked.
+    colored: bool,
 }
 
 impl Default for HeightPanel {
@@ -64,6 +86,9 @@ impl Default for HeightPanel {
             heights: HEIGHT.into(),
             measuring: None,
             measured: None,
+            extremes: None,
+            ramp: RAMP.into(),
+            colored: false,
         }
     }
 }
@@ -85,6 +110,45 @@ impl HeightPanel {
             params: vec![up.extend(0.0).to_array()],
         }
     }
+
+    /// The ramp over the heights measured; before any are, a metre either
+    /// side of the panel's height.
+    fn colors(&self, ctx: &EditorContext<'_>) -> ShaderColors {
+        let up = ctx.camera.up_frame * Vec3::Y;
+        let (low, high) = self
+            .extremes
+            .unwrap_or((self.height - 1.0, self.height + 1.0));
+        ShaderColors {
+            source: Arc::clone(&self.ramp),
+            params: vec![up.extend(0.0).to_array(), [low, high, 0.0, 0.0]],
+        }
+    }
+
+    /// Draws the splats with the ramp while "Color by height" is ticked.
+    /// Colors are shared by all plugins, so it only takes back its own, and
+    /// unticks if another's replaced them.
+    fn update_colors(&mut self, ctx: &mut EditorContext<'_>) {
+        let ours = ctx
+            .splat_colors
+            .is_some_and(|c| Arc::ptr_eq(&c.source, &self.ramp));
+        if !self.colored {
+            if ours {
+                ctx.set_splat_colors(None);
+            }
+            return;
+        }
+        let wanted = self.colors(ctx);
+        if ctx.splat_colors != Some(&wanted) {
+            ctx.set_splat_colors(Some(wanted));
+        }
+    }
+}
+
+/// The lowest and highest of the heights, leaving out NaN.
+fn extremes(heights: &[f32]) -> Option<(f32, f32)> {
+    let mut known = heights.iter().copied().filter(|h| !h.is_nan());
+    let first = known.next()?;
+    Some(known.fold((first, first), |(lo, hi), h| (lo.min(h), hi.max(h))))
 }
 
 /// "Lowest, median and highest" of the heights, leaving out NaN (splats
@@ -120,8 +184,18 @@ impl Panel for HeightPanel {
             self.counting = None;
         }
         if let Some(answer) = self.measuring.as_ref().and_then(ValuesHandle::take) {
+            if let Ok(heights) = &answer {
+                self.extremes = extremes(heights);
+            }
             self.measured = Some(answer.map(summarize));
             self.measuring = None;
+        }
+        // Someone else's colors replaced ours.
+        let others = ctx
+            .splat_colors
+            .is_some_and(|c| !Arc::ptr_eq(&c.source, &self.ramp));
+        if self.colored && others {
+            self.colored = false;
         }
         ui.label("Splats above a height, along the scene's up axis (a filter run on the GPU).");
         ui.horizontal(|ui| {
@@ -172,12 +246,14 @@ impl Panel for HeightPanel {
             }
             None => {}
         }
+        ui.checkbox(&mut self.colored, "Color by height");
+        self.update_colors(ctx);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::summarize;
+    use super::{extremes, summarize};
 
     #[test]
     fn summaries_leave_out_splats_not_asked_about() {
@@ -187,5 +263,7 @@ mod tests {
             "3 splats: lowest -1.000, median 0.500, highest 2.000"
         );
         assert_eq!(summarize(vec![f32::NAN]), "No splats to measure");
+        assert_eq!(extremes(&[f32::NAN, 2.0, -1.0]), Some((-1.0, 2.0)));
+        assert_eq!(extremes(&[f32::NAN]), None);
     }
 }

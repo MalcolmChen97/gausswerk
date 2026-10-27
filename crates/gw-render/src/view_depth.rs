@@ -358,6 +358,7 @@ mod tests {
             exposure: 1.0,
             relight: None,
             split_plane: None,
+            colors: None,
         }
     }
 

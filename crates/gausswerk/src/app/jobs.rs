@@ -655,5 +655,6 @@ pub(super) fn depth_frame(
         exposure: 1.0,
         relight: None,
         split_plane: None,
+        colors: None,
     }
 }

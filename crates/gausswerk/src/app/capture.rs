@@ -113,6 +113,7 @@ impl GausswerkApp {
             exposure: 1.0,
             relight: None,
             split_plane: None,
+            colors: None,
         };
         let done = {
             let mut renderer = rs.renderer.write();

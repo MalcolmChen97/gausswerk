@@ -1,19 +1,21 @@
 //! Plugins' per-splat shaders on the GPU, assembled from the plugin's WGSL
 //! and `filter.wgsl`: filters (the shader of a
 //! [`gw_core::SelectionShape::Shader`] selection), which write the
-//! selection's hit bitset like the attribute filter does, and values
-//! ([`gw_core::ShaderValues`]), which write an `f32` per splat.
+//! selection's hit bitset like the attribute filter does, values
+//! ([`gw_core::ShaderValues`]), which write an `f32` per splat, and colors
+//! ([`gw_core::ShaderColors`]), which change the drawn splats' colors.
 //!
 //! A shader that doesn't compile mustn't take the app down (wgpu panics on
 //! errors nobody catches), so each is validated with naga first, and its
-//! pipeline is made inside an error scope. A filter then hits nothing, and
-//! the reason waits in [`FilterPipelines::take_error`]; values get the
-//! reason instead of an answer.
+//! pipeline is made inside an error scope. A filter then hits nothing and
+//! colors change nothing, and the reason waits in
+//! [`FilterPipelines::take_error`]; values get the reason instead of an
+//! answer.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use gw_core::{ShaderFilter, ShaderValues};
+use gw_core::{ShaderColors, ShaderFilter, ShaderValues};
 
 use crate::attributes::SplatLayout;
 
@@ -26,11 +28,13 @@ const MAX_COMPILED: usize = 64;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FilterParams {
     counts: [u32; 4],
+    draw: [u32; 4],
     values: [[f32; 4]; ShaderFilter::MAX_PARAMS],
 }
 
 /// The splat buffers a shader reads, and what it writes: a filter the hit
-/// bitset, values an `f32` per splat.
+/// bitset, values an `f32` per splat, colors the projected splats
+/// (`projected_out` in `splat.wgsl`).
 pub(crate) struct FilterInputs<'a> {
     pub centers: &'a wgpu::Buffer,
     pub covs: &'a wgpu::Buffer,
@@ -40,6 +44,16 @@ pub(crate) struct FilterInputs<'a> {
     pub output: &'a wgpu::Buffer,
 }
 
+/// How [`FilterPipelines::encode_colors`] finds and draws the splats.
+pub(crate) struct ColorDraw {
+    /// Where `projected_out`'s records start (`u.prepass.z` in `splat.wgsl`).
+    pub records: u32,
+    /// The render target is sRGB, so the projected colors are linear.
+    pub srgb_target: bool,
+    /// Highlight selected splats ([`crate::FrameParams::tint_selected`]).
+    pub tint_selected: bool,
+}
+
 /// What a plugin's shader works out per splat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kind {
@@ -47,6 +61,8 @@ enum Kind {
     Keep,
     /// `fn value(i: u32) -> f32`.
     Value,
+    /// `fn color(i: u32) -> vec4<f32>`.
+    Color,
 }
 
 impl Kind {
@@ -54,6 +70,7 @@ impl Kind {
         match self {
             Self::Keep => "keep",
             Self::Value => "value",
+            Self::Color => "color",
         }
     }
 
@@ -61,13 +78,18 @@ impl Kind {
         match self {
             Self::Keep => "fn keep(i: u32) -> bool",
             Self::Value => "fn value(i: u32) -> f32",
+            Self::Color => "fn color(i: u32) -> vec4<f32>",
         }
     }
 
-    fn result(self) -> naga::Scalar {
+    fn result(self) -> naga::TypeInner {
         match self {
-            Self::Keep => naga::Scalar::BOOL,
-            Self::Value => naga::Scalar::F32,
+            Self::Keep => naga::TypeInner::Scalar(naga::Scalar::BOOL),
+            Self::Value => naga::TypeInner::Scalar(naga::Scalar::F32),
+            Self::Color => naga::TypeInner::Vector {
+                size: naga::VectorSize::Quad,
+                scalar: naga::Scalar::F32,
+            },
         }
     }
 
@@ -76,6 +98,7 @@ impl Kind {
         match self {
             Self::Keep => include_str!("filter_keep.wgsl"),
             Self::Value => include_str!("filter_value.wgsl"),
+            Self::Color => include_str!("filter_color.wgsl"),
         }
     }
 
@@ -83,6 +106,7 @@ impl Kind {
         match self {
             Self::Keep => "gw_cs_keep",
             Self::Value => "gw_cs_value",
+            Self::Color => "gw_cs_color",
         }
     }
 }
@@ -96,6 +120,8 @@ struct Shader<'a> {
     kind: Kind,
     source: &'a Arc<str>,
     params: &'a [[f32; 4]],
+    /// [`FilterParams::draw`].
+    draw: [u32; 4],
 }
 
 /// Compiled filters and value shaders, shared by all clouds.
@@ -104,16 +130,17 @@ pub(crate) struct FilterPipelines {
     /// bindings a shader doesn't use, and so differ from shader to shader.
     bind_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    /// One per kind: a filter and values may both run in one frame (a
-    /// buffer written twice before a submission holds the last write for
+    /// One per kind: a filter, values and colors may all run in one frame
+    /// (a buffer written twice before a submission holds the last write for
     /// both).
     params: wgpu::Buffer,
     value_params: wgpu::Buffer,
+    color_params: wgpu::Buffer,
     /// By kind and source; `Err` (why) for those that don't compile, so
     /// they aren't tried again every time. A `Mutex` because the renderer
     /// is shared (`&self`) while shaders are compiled on first use.
     compiled: Mutex<HashMap<(Kind, Arc<str>), Compiled>>,
-    /// Why the last filter run didn't compile.
+    /// Why the last filter (or colors) run didn't compile.
     error: Mutex<Option<String>>,
 }
 
@@ -168,12 +195,14 @@ impl FilterPipelines {
             pipeline_layout,
             params: params("splat filter params"),
             value_params: params("splat value params"),
+            color_params: params("splat color params"),
             compiled: Mutex::default(),
             error: Mutex::default(),
         }
     }
 
-    /// Why the last filter that ran didn't compile, once.
+    /// Why the last filter that ran didn't compile, once; or colors, the
+    /// first time they ran.
     pub fn take_error(&self) -> Option<String> {
         lock(&self.error).take()
     }
@@ -194,6 +223,7 @@ impl FilterPipelines {
             kind: Kind::Keep,
             source: &filter.source,
             params: &filter.params,
+            draw: [0; 4],
         };
         if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats) {
             *lock(&self.error) = Some(e);
@@ -215,8 +245,45 @@ impl FilterPipelines {
             kind: Kind::Value,
             source: &values.source,
             params: &values.params,
+            draw: [0; 4],
         };
         self.run(device, queue, encoder, shader, inputs, splats)
+    }
+
+    /// Records mixing `colors` into the drawn splats' colors in
+    /// `inputs.output` (`projected_out`, its records from `draw.records`).
+    /// If it doesn't compile, records nothing, and says why the first time.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_colors(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        colors: &ShaderColors,
+        inputs: FilterInputs<'_>,
+        splats: SplatLayout,
+        draw: ColorDraw,
+    ) {
+        let shader = Shader {
+            kind: Kind::Color,
+            source: &colors.source,
+            params: &colors.params,
+            draw: [
+                draw.records,
+                draw.srgb_target as u32 | (draw.tint_selected as u32) << 1,
+                0,
+                0,
+            ],
+        };
+        // Colors run whenever the splats are shaded again (each camera
+        // move): a broken shader is reported once, not every frame.
+        let key = (Kind::Color, Arc::clone(&colors.source));
+        let known = lock(&self.compiled).contains_key(&key);
+        if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats)
+            && !known
+        {
+            *lock(&self.error) = Some(e);
+        }
     }
 
     fn run(
@@ -239,6 +306,7 @@ impl FilterPipelines {
         let pipeline = pipeline.as_ref().map_err(String::clone)?;
         let mut params = FilterParams {
             counts: [splats.count, splats.groups.0, splats.sh_words, 0],
+            draw: shader.draw,
             values: [[0.0; 4]; ShaderFilter::MAX_PARAMS],
         };
         for (dst, value) in params.values.iter_mut().zip(shader.params) {
@@ -247,6 +315,7 @@ impl FilterPipelines {
         let params_buffer = match shader.kind {
             Kind::Keep => &self.params,
             Kind::Value => &self.value_params,
+            Kind::Color => &self.color_params,
         };
         queue.write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
         // A `fn` rather than a closure: its signature ties the entry's
@@ -314,6 +383,13 @@ pub fn check_values(source: &str) -> Result<(), String> {
     check_kind(Kind::Value, source)
 }
 
+/// Checks a colors shader with naga, like [`check`], for
+/// `fn color(i: u32) -> vec4<f32>`.
+#[cfg(test)]
+pub fn check_colors(source: &str) -> Result<(), String> {
+    check_kind(Kind::Color, source)
+}
+
 fn check_kind(kind: Kind, source: &str) -> Result<(), String> {
     let name = kind.function();
     let missing = || format!("The shader needs a `{}`.", kind.signature());
@@ -340,7 +416,7 @@ fn check_kind(kind: Kind, source: &str) -> Result<(), String> {
     let gives = function
         .result
         .as_ref()
-        .is_some_and(|r| module.types[r.ty].inner == naga::TypeInner::Scalar(kind.result()));
+        .is_some_and(|r| module.types[r.ty].inner == kind.result());
     if !takes_u32 || !gives {
         return Err(format!("`{name}` must be `{}`.", kind.signature()));
     }
@@ -507,6 +583,17 @@ mod tests {
         assert!(missing.contains("fn keep"), "{missing}");
         let wrong = super::check("fn keep(i: f32) -> bool { return true; }").unwrap_err();
         assert!(wrong.contains("fn keep(i: u32) -> bool"), "{wrong}");
+    }
+
+    #[test]
+    fn colors_must_be_a_vec4_per_splat() {
+        let good = "fn color(i: u32) -> vec4<f32> { return vec4<f32>(splat_color(i), 1.0); }";
+        assert_eq!(super::check_colors(good), Ok(()));
+        let wrong = super::check_colors("fn color(i: u32) -> vec3<f32> { return vec3<f32>(1.0); }")
+            .unwrap_err();
+        assert!(wrong.contains("fn color(i: u32) -> vec4<f32>"), "{wrong}");
+        let missing = super::check_colors("fn value(i: u32) -> f32 { return 1.0; }").unwrap_err();
+        assert!(missing.contains("fn color"), "{missing}");
     }
 
     fn values(source: &str, params: Vec<[f32; 4]>) -> ShaderValues {

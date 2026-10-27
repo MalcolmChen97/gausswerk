@@ -1,10 +1,11 @@
 // Plugins' per-splat shaders: the helpers a filter's `fn keep(i: u32) -> bool`
-// (gw_core::ShaderFilter) or a `fn value(i: u32) -> f32` (gw_core::ShaderValues)
-// is written with. `filter.rs` assembles a shader as its own source, then
+// (gw_core::ShaderFilter), a `fn value(i: u32) -> f32` (gw_core::ShaderValues)
+// or a `fn color(i: u32) -> vec4<f32>` (gw_core::ShaderColors) is written
+// with. `filter.rs` assembles a shader as its own source, then
 // `project.wgsl`, then this file, then the entry point that runs it over the
-// splats (`filter_keep.wgsl` or `filter_value.wgsl`; WGSL lets module-scope
-// declarations come in any order, and with the plugin's source first its error
-// messages point at its own lines). Names starting with `gw_` are internal.
+// splats (`filter_keep.wgsl`, `filter_value.wgsl` or `filter_color.wgsl`;
+// WGSL lets module-scope declarations come in any order, and with the
+// plugin's source first its error messages point at its own lines). Names starting with `gw_` are internal.
 //
 // The helpers, for splat `i`:
 //   splat_count() -> u32              how many splats there are
@@ -17,13 +18,16 @@
 //   splat_opacity(i) -> f32           as seen: after the sigmoid and the layer's opacity
 //   splat_color(i) -> vec3<f32>       its base color (0–1), with the layer's color adjustment
 //   splat_covariance(i) -> mat3x3<f32>  its shape in the world (the 3D covariance)
-// Only selectable splats (not hidden, locked, deleted or cropped away, in a
-// shown layer) are asked.
+// Filters and values ask only selectable splats (not hidden, locked, deleted
+// or cropped away, in a shown layer); colors ask every drawn one.
 
 struct GwFilterParams {
     // x: splat count, y: workgroups per row of the 2D dispatch, z: u32 words
     // per splat in `gw_sh`.
     counts: vec4<u32>,
+    // Colors only: x = where `projected_out`'s records start, y = bit 0 an
+    // sRGB target, bit 1 highlight selected splats.
+    draw: vec4<u32>,
     values: array<vec4<f32>, 16>,
 };
 
