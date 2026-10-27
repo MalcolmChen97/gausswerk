@@ -9,7 +9,7 @@
 - `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo; with
-  `--features wasm-plugins`, the example sandboxed plugin's panel, built into
+  `--features wasm-plugins`, the example sandboxed plugin's panel, format and job, built into
   `target/wasm-example-tests`). `cargo test -p gw-plugin-wasm` needs no GPU: it draws
   sandboxed panels with egui_kittest alone, reads and writes files with their formats, and
   runs their jobs on threads of their own.

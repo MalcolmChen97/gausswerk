@@ -5807,3 +5807,84 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     assert!(harness.state().splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }
+
+/// The example sandboxed plugin, registered in the app, with the loader
+/// told about its formats (the app does that once at start-up, after
+/// loading plugins).
+#[cfg(feature = "wasm-plugins")]
+fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    app.registry
+        .register(host.load(component).expect("it loads"));
+    app.loader = crate::loader::Loader::new(crate::loader::Formats::of(&app.registry));
+}
+
+/// A sandboxed plugin's file format opens a file in the real app: read on
+/// the loader's worker thread, in an instance of its own.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    let path = std::env::temp_dir().join(format!("gausswerk_test_{}.xyz", std::process::id()));
+    let square = "# a red square\n0 0 0 255 0 0\n1 0 0 255 0 0\n0 1 0 255 0 0\n1 1 0 255 0 0\n";
+    std::fs::write(&path, square).unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_file(&path).ok();
+
+    let doc = doc(&harness);
+    assert_eq!(doc.splats.len(), 4);
+    assert_eq!(doc.splats.positions[3], [1.0, 1.0, 0.0]);
+    let red = 0.5 + 0.282_094_8 * doc.splats.sh_dc[0][0];
+    assert!((red - 1.0).abs() < 1e-5, "{red}");
+}
+
+/// A sandboxed plugin's panel starts a job that the app runs in the
+/// background, whose selection is one undoable edit.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // The grid's splats are 0.02 apart, within the panel's 0.05, but for
+    // the one moved away.
+    let mut cloud = grid_cloud();
+    cloud.positions[0] = [0.0, 0.0, 5.0];
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Isolated Splats".into()),
+        &panels,
+    );
+    harness.run_steps(2);
+    harness.get_by_label("Select Isolated").click();
+    harness.step();
+    assert!(harness.state().jobs.is_busy(), "running in the background");
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "1 isolated splats");
+    assert_eq!(doc(&harness).selected_count(), 1);
+    assert!(doc(&harness).state[0].is_selected());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
+}
