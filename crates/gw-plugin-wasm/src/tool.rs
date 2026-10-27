@@ -1,10 +1,11 @@
-//! Sandboxed tools: the host's side of the `tools`, `tool-settings` and
-//! `tool-keys` interfaces of `wit/gausswerk.wit`. While one is active,
-//! [`WasmTool`] sends the plugin what the pointer does (`input`, only when
-//! something changed) and the keys it asked for (`key`), and turns its
-//! answers into the same selection steps and commands a compiled-in tool
-//! would make. What it draws is data too (`mark`s), kept and drawn every
-//! frame until its next answer.
+//! Sandboxed tools: the host's side of the `tools`, `tool-settings`,
+//! `tool-keys`, `tool-control` and `tool-picks` interfaces of
+//! `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the plugin
+//! what the pointer does (`input`, only when something changed), the keys
+//! it asked for (`key`) and the surface points it asked for (`picked`), and
+//! turns its answers into the same selection steps, picks and commands a
+//! compiled-in tool would make. What it draws is data too (`mark`s), kept
+//! and drawn every frame until its next answer.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,17 +13,22 @@ use std::sync::Arc;
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::{
-    SelectionSettings, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
+    PickHandle, SelectionSettings, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
 };
+use wasmtime::Store;
 
 use crate::bindings::optional::exports::gausswerk::plugin::tool_keys::KeyEvent;
+use crate::bindings::optional::exports::gausswerk::plugin::tool_picks::SurfacePick;
 use crate::bindings::optional::exports::gausswerk::plugin::tools;
 use crate::bindings::optional::exports::gausswerk::plugin::tools::{
     Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
     ToolInfo,
 };
+use crate::bindings::optional::gausswerk::plugin::tool_control::{self, HitPaint};
+use crate::host::State;
 use crate::panel::{MAX_SHAPES, color32, kept_settings};
 use crate::widget::{Images, draw};
 use crate::{Action, CallError, Instance, Widget, apply_gpu, check, edit};
@@ -107,6 +113,116 @@ struct Claimed {
     modifiers: egui::Modifiers,
 }
 
+/// A surface point a tool asked for (`pick-surface`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PickRequest {
+    /// Viewport pixels.
+    pub at: [f32; 2],
+    pub tag: u32,
+}
+
+/// What a tool asked for with `tool-control` during one call.
+#[derive(Default)]
+pub(crate) struct Asked {
+    pub pick: Option<PickRequest>,
+    pub preview: Option<PaintPreview>,
+}
+
+/// A store's part in tools' requests.
+#[derive(Default)]
+pub(crate) struct ToolState {
+    /// The plugin exports `tool-picks`, so a pick it asks for can be
+    /// answered.
+    pub picks: bool,
+    /// A tool's call that may ask for picks and previews is running.
+    open: bool,
+    asked: Asked,
+}
+
+impl tool_control::Host for State {
+    fn pick_surface(
+        &mut self,
+        (x, y): (f32, f32),
+        tag: u32,
+    ) -> wasmtime::Result<Result<(), String>> {
+        let state = &mut self.tool;
+        Ok(if !state.picks {
+            Err("the plugin doesn't export `tool-picks`".into())
+        } else if !state.open {
+            Err(NOT_NOW.into())
+        } else if !(x.is_finite() && y.is_finite()) {
+            Err("a pixel that isn't a number".into())
+        } else {
+            state.asked.pick = Some(PickRequest { at: [x, y], tag });
+            Ok(())
+        })
+    }
+
+    fn preview_hits(&mut self, paint: HitPaint) -> wasmtime::Result<Result<(), String>> {
+        let state = &mut self.tool;
+        Ok(if !state.open {
+            Err(NOT_NOW.into())
+        } else {
+            paint_preview(&paint).map(|preview| state.asked.preview = Some(preview))
+        })
+    }
+}
+
+const NOT_NOW: &str = "picks and previews can only be asked for during `input`, `key` and `picked`";
+
+/// Calls `f` (a tool's `input`, `key` or `picked`) with picks and previews
+/// allowed. They're kept in the store for [`take`], unless the call fails.
+pub(crate) fn allowing<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
+) -> wasmtime::Result<Result<R, String>> {
+    let state = &mut store.data_mut().tool;
+    state.open = true;
+    state.asked = Asked::default();
+    let result = f(store);
+    let state = &mut store.data_mut().tool;
+    state.open = false;
+    if !matches!(result, Ok(Ok(_))) {
+        state.asked = Asked::default();
+    }
+    result
+}
+
+/// What the last call asked for.
+pub(crate) fn take(store: &mut Store<State>) -> Asked {
+    std::mem::take(&mut store.data_mut().tool.asked)
+}
+
+/// How the app's renderer shows hits painted as `paint` says; an error for
+/// numbers that aren't. Those out of range are brought into it.
+fn paint_preview(paint: &HitPaint) -> Result<PaintPreview, String> {
+    let color = paint.color.map(|(r, g, b)| [r, g, b]);
+    let numbers = [paint.strength, paint.flatten, paint.opacity.unwrap_or(0.0)];
+    // `Option::iter` yields the color if there is one, and `flatten` its
+    // three numbers.
+    let mut values = numbers.iter().chain(color.iter().flatten());
+    if !values.all(|v| v.is_finite()) {
+        return Err("a paint with a number that isn't one".into());
+    }
+    let unit = |v: f32| v.clamp(0.0, 1.0);
+    Ok(PaintPreview {
+        paint: Paint {
+            recolor: color.is_some(),
+            color: Vec3::from_array(color.unwrap_or_default().map(unit)),
+            mode: if paint.tint {
+                PaintMode::Tint
+            } else {
+                PaintMode::Paint
+            },
+            strength: unit(paint.strength),
+            flatten: unit(paint.flatten),
+            set_opacity: paint.opacity.is_some(),
+            opacity: unit(paint.opacity.unwrap_or(0.0)),
+        },
+        only_selected: paint.only_selected,
+    })
+}
+
 /// One of a component's tools.
 pub(crate) struct WasmTool {
     info: ToolInfo,
@@ -133,6 +249,12 @@ pub(crate) struct WasmTool {
     /// The GPU work `hits` asked for (filters, colors), done at the next
     /// `update`, after its edit, for the same reason.
     gpu: Vec<Action>,
+    /// The pick the GPU is working on, and what the tool asked.
+    pick: Option<(PickHandle, PickRequest)>,
+    /// The pick asked for since, which waits for it: the app works on one
+    /// at a time, and a newer request would replace one still waiting,
+    /// which then never answers.
+    next_pick: Option<PickRequest>,
 }
 
 impl WasmTool {
@@ -157,6 +279,8 @@ impl WasmTool {
             options: None,
             status: None,
             gpu: Vec::new(),
+            pick: None,
+            next_pick: None,
         }
     }
 
@@ -233,6 +357,40 @@ impl WasmTool {
         self.respond(ctx, response);
     }
 
+    /// Tells the plugin what the GPU found at the pixel it asked about,
+    /// and does what it answers.
+    fn send_pick(&mut self, ctx: &mut ToolContext<'_>, request: PickRequest, point: Option<Vec3>) {
+        let pick = SurfacePick {
+            tag: request.tag,
+            at: (request.at[0], request.at[1]),
+            point: point.map(|p| (p.x, p.y, p.z)),
+        };
+        let response = self.instance.picked(&self.info.id, pick, ctx.document);
+        self.respond(ctx, response);
+    }
+
+    /// Hands a pick the GPU has answered to the plugin, then starts the
+    /// one waiting, if any.
+    fn poll_picks(&mut self, ctx: &mut ToolContext<'_>) {
+        if let Some((handle, request)) = &self.pick
+            && let Some(point) = handle.result()
+        {
+            let request = *request;
+            self.pick = None;
+            self.send_pick(ctx, request, point);
+        }
+        if self.pick.is_none()
+            && let Some(request) = self.next_pick.take()
+        {
+            self.pick = Some((ctx.pick(request.at), request));
+        }
+        if self.pick.is_some() {
+            // Its answer is read at a later frame, which mustn't wait for
+            // the pointer to move.
+            ctx.ui.ctx().request_repaint();
+        }
+    }
+
     /// Does what the plugin answered to a pointer event or a key, once
     /// it's checked: its edits, actions, job and stroke, and keeps its
     /// marks. An answer that fails the checks is dropped whole.
@@ -250,6 +408,11 @@ impl WasmTool {
                 return;
             }
         };
+        let asked = self.instance.take_asked();
+        if let Some(request) = asked.pick {
+            // Replaces one still waiting: the tool wants the newer.
+            self.next_pick = Some(request);
+        }
         self.marks = response.marks;
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
         let doc = ctx.document;
@@ -261,7 +424,7 @@ impl WasmTool {
             } else {
                 SelectionSettings::default()
             };
-            ctx.select(step(stroke, &settings));
+            ctx.select(step(stroke, &settings, asked.preview));
         }
     }
 
@@ -478,6 +641,8 @@ impl Tool for WasmTool {
         if let Some((kind, at)) = self.pointer_event(ctx) {
             self.send(ctx, kind, at);
         }
+        // After the pointer, so a pick it asked for starts this frame.
+        self.poll_picks(ctx);
         self.draw_marks(ctx);
     }
 
@@ -486,6 +651,9 @@ impl Tool for WasmTool {
         self.last = None;
         self.pressed = false;
         self.marks.clear();
+        // An answer still to come is dropped with its handle.
+        self.pick = None;
+        self.next_pick = None;
         let _ = self.instance.deactivate(&self.info.id);
     }
 }
@@ -559,8 +727,14 @@ fn indices(hits: &[u32], n: usize) -> Vec<u32> {
 }
 
 /// The selection step `stroke` asks for, with the shared `settings`'
-/// "whole Gaussian" and depth limit.
-fn step(stroke: PluginStroke, settings: &SelectionSettings) -> SelectionStep {
+/// "whole Gaussian" and depth limit, and its hits shown painted as
+/// `preview` says (a `tool` stroke's; the app takes it from the step that
+/// begins one).
+fn step(
+    stroke: PluginStroke,
+    settings: &SelectionSettings,
+    preview: Option<PaintPreview>,
+) -> SelectionStep {
     let px = |(x, y): (f32, f32)| [x, y];
     let shape = match stroke.shape {
         ScreenShape::Rect((a, b)) => SelectionShape::Rect {
@@ -583,7 +757,7 @@ fn step(stroke: PluginStroke, settings: &SelectionSettings) -> SelectionStep {
     let purpose = match stroke.purpose {
         tools::StrokeUse::Select => StrokeUse::Select,
         tools::StrokeUse::Tool => StrokeUse::Tool {
-            preview: None,
+            preview,
             faces: false,
         },
     };

@@ -6181,3 +6181,78 @@ fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     assert_eq!(harness.state_mut().active_tool_name(), None);
 }
+
+/// A sandboxed tool's picks and previews in the real app: the Tape
+/// Measure gets the surface points the GPU finds under the pointer (and
+/// measures between two clicks), and the Erase Brush's stroke shows what
+/// it hits, red, until it's let go.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    let app = harness.state_mut();
+    let tape = app
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Tape Measure");
+    app.set_tool(tape);
+    harness.step();
+
+    // Half a unit across the grid. Each click's pick waits for the hover
+    // pick before it, and the tool reads the answer at its next frame, so
+    // the steps go on until the plugin has answered.
+    let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
+    click_and_pick(&mut harness, a, Modifiers::NONE);
+    click_and_pick(&mut harness, b, Modifiers::NONE);
+    for _ in 0..200 {
+        if harness.state().status.starts_with("Distance") {
+            break;
+        }
+        harness.step();
+    }
+    let status = harness.state().status.clone();
+    let distance: f32 = status
+        .strip_prefix("Distance: ")
+        .and_then(|d| d.parse().ok())
+        .unwrap_or_else(|| panic!("a distance, not {status:?}"));
+    assert!((distance - 0.5).abs() < 0.02, "{distance}");
+
+    // The paint shown on the hits: red, where the grid is grey.
+    let red_pixels = |harness: &mut Harness<'_, GausswerkApp>| {
+        let image = harness.render().expect("render");
+        let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+        image
+            .enumerate_pixels()
+            .filter(|&(x, y, p)| {
+                view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
+                    && i32::from(p.0[0]) > i32::from(p.0[1]) + 80
+            })
+            .count()
+    };
+    key(&mut harness, Key::X, Modifiers::NONE);
+    let before = red_pixels(&mut harness);
+    let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+    press_and_move(&mut harness, a, b);
+    let during = red_pixels(&mut harness);
+    assert!(during > before + 100, "{before} → {during} red pixels");
+    assert_eq!(doc(&harness).state_counts().deleted, 0, "not erased yet");
+    shot(&mut harness, "sandboxed_tool_preview");
+    release(&mut harness, b);
+    settle(&mut harness);
+    assert!(doc(&harness).state_counts().deleted > 100);
+    assert!(
+        red_pixels(&mut harness) <= before + 20,
+        "gone with the hits"
+    );
+}

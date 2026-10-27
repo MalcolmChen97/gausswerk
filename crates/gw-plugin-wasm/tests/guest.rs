@@ -21,9 +21,9 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     CameraFocus, EditorContext, Job, JobError, JobOutput, LightingSettings, OverlayContext,
-    Registry, ScenePainter, SelectionSettings, SelectionStep, SplatFormat, StrokeUse, Tool,
-    ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
-    format_for, icons,
+    PickHandle, Registry, ScenePainter, SelectionSettings, SelectionStep, SplatFormat, StrokeUse,
+    Tool, ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget, ViewInfo,
+    ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, Number, Plot, PluginHost, Series, TextArea, Value,
@@ -1385,6 +1385,20 @@ impl ToolApp {
         }
     }
 
+    /// The surface points asked for since the last call, and their
+    /// handles, to answer as the GPU would.
+    fn picks(&mut self) -> Vec<([f32; 2], PickHandle)> {
+        let mut picks = Vec::new();
+        self.actions.retain(|a| match a {
+            ToolAction::Pick(px, handle) => {
+                picks.push((*px, handle.clone()));
+                false
+            }
+            _ => true,
+        });
+        picks
+    }
+
     /// The last status message asked for since the last call; drops the
     /// rest of what was asked for.
     fn status(&mut self) -> Option<String> {
@@ -1483,6 +1497,17 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.drag_at(a);
     harness.run();
     let step = harness.state_mut().step().expect("a stroke begins");
+    // Its hits are shown red until it's let go (the app keeps the first
+    // step's paint for the stroke).
+    let StrokeUse::Tool {
+        preview: Some(preview),
+        ..
+    } = step.purpose
+    else {
+        panic!("a preview, not {:?}", step.purpose);
+    };
+    assert!(preview.paint.recolor && !preview.paint.set_opacity);
+    assert_eq!(preview.paint.color, Vec3::new(1.0, 0.15, 0.1));
     assert_eq!(capsule(step), ([100.0; 2], [100.0; 2], 20.0, true, false));
     harness.hover_at(b);
     harness.run();
@@ -1697,6 +1722,11 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status().unwrap();
     assert!(status.contains("Hover"), "{status}");
+    // It asked for a paint that isn't a number, which was refused.
+    assert!(
+        status.contains("a paint with a number that isn't one"),
+        "{status}"
+    );
     harness.drag_at(a);
     harness.run();
     let status = harness.state_mut().status().unwrap();
@@ -1755,8 +1785,85 @@ fn a_tools_hits_can_ask_for_gpu_work_done_at_its_next_update() {
         filter_selection(actions),
         Some((0.5, "Select Brighter than Grey"))
     );
-    let status = harness.state_mut().status();
-    assert_eq!(status.as_deref(), Some("2 hits"));
+    let status = harness.state_mut().status().unwrap();
+    // It asked for a pick too, which `hits` can't.
+    assert_eq!(
+        status,
+        "2 hits (picks and previews can only be asked for during `input`, `key` and `picked`)"
+    );
+}
+
+#[test]
+fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Tape Measure"));
+    harness.run();
+    assert_eq!(harness.state_mut().tool().icon(), icons::RULER);
+    let (a, b) = (
+        harness.state().at(100.0, 100.0),
+        harness.state().at(150.0, 120.0),
+    );
+    // `step`, not `run`: a frame with a pick out asks for the next, to
+    // read the answer, so `run` would never see the frames settle.
+    harness.hover_at(a);
+    harness.step();
+    let picks = harness.state_mut().picks();
+    let [([100.0, 100.0], hover)] = &picks[..] else {
+        panic!("a pick at the pointer, not {picks:?}");
+    };
+
+    // A move while it's out: asked for, but it waits for the answer.
+    harness.hover_at(b);
+    harness.step();
+    assert!(harness.state_mut().picks().is_empty());
+    // The GPU answers: the tool shows the surface, and the waiting pick
+    // starts.
+    hover.finish(Some(Vec3::new(1.0, 0.0, 0.0)));
+    harness.step();
+    assert_eq!(harness.state().scene.markers.len(), 1);
+    let picks = harness.state_mut().picks();
+    let [([150.0, 120.0], hover)] = &picks[..] else {
+        panic!("the waiting pick, not {picks:?}");
+    };
+    hover.finish(None);
+    harness.step();
+    assert!(harness.state().scene.is_empty(), "nothing solid there");
+
+    // A click at each end: the press picks, and the answers become the
+    // tape's ends.
+    let click = |harness: &mut Harness<'_, ToolApp>, pos, point: Option<Vec3>| {
+        harness.drag_at(pos);
+        harness.step();
+        harness.drop_at(pos);
+        harness.step();
+        let picks = harness.state_mut().picks();
+        let [(_, click)] = &picks[..] else {
+            panic!("a pick for the press, not {picks:?}");
+        };
+        click.finish(point);
+        harness.step();
+        harness.state_mut().status()
+    };
+    let status = click(&mut harness, a, None);
+    assert_eq!(status.as_deref(), Some("Nothing solid there"));
+    assert_eq!(click(&mut harness, a, Some(Vec3::X)), None);
+    assert_eq!(harness.state().scene.markers.len(), 1);
+    let status = click(&mut harness, b, Some(Vec3::new(4.0, 0.0, 0.0)));
+    assert_eq!(status.as_deref(), Some("Distance: 3.000"));
+    let scene = &harness.state().scene;
+    assert_eq!((scene.lines.len(), scene.markers.len()), (1, 2));
+
+    // Another tool picked: a pick still out is dropped with it.
+    harness.hover_at(a);
+    harness.step();
+    assert_eq!(harness.state_mut().picks().len(), 1);
+    harness.state_mut().tool().deactivate();
+    harness.step();
+    assert!(harness.state().scene.is_empty());
 }
 
 #[test]

@@ -14,12 +14,11 @@
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
 //! lists its widgets, the host draws them (see `panel.rs` and `widget.rs`).
-//! So is a tool's:
-//! the host sends it what the pointer does (and the keys it asked for),
-//! and it answers with selection strokes and marks to draw (see
-//! `tool.rs`). Its file formats and background jobs run on worker threads,
-//! each call in a fresh instance (see `format.rs` and `job.rs`). Compiled
-//! code can be kept between runs (see `cache.rs`).
+//! So is a tool's: the host sends it what the pointer does (and the keys
+//! and surface points it asked for), and it answers with selection strokes
+//! and marks to draw (see `tool.rs`). Its file formats and background jobs
+//! run on worker threads, each call in a fresh instance (see `format.rs`
+//! and `job.rs`). Compiled code can be kept between runs (see `cache.rs`).
 
 mod cache;
 mod edit;
@@ -52,7 +51,7 @@ pub use bindings::optional::exports::gausswerk::plugin::panels2::{
     Choice, Event, Image, Number, Plot, Series, Slider, TextArea, Value, Widget, WidgetKind,
 };
 use bindings::optional::exports::gausswerk::plugin::{
-    formats, jobs, overlays, panels, panels2, settings, tool_keys, tool_settings, tools,
+    formats, jobs, overlays, panels, panels2, settings, tool_keys, tool_picks, tool_settings, tools,
 };
 use host::{LentDocument, State};
 pub use panel::{MAX_SHAPES, check_shapes};
@@ -74,10 +73,10 @@ mod bindings {
 
     /// The `full-plugin` world, for its optional exports (`panels`,
     /// `panels2`, `overlays`, `settings`, `formats`, `jobs`, `tools`,
-    /// `tool-settings`, `tool-keys`), each looked up on its own. They have
-    /// their own bindings because a component built for the `plugin` world must
-    /// still load, and `Plugin` above would refuse one without them if it
-    /// were generated from this world. The interfaces both worlds use are
+    /// `tool-settings`, `tool-keys`, `tool-picks`), each looked up on its
+    /// own. They have their own bindings because a component built for the
+    /// `plugin` world must still load, and `Plugin` above would refuse one
+    /// without them if it were generated from this world. The interfaces both worlds use are
     /// taken from above rather than generated again, so their types are
     /// the same.
     pub mod optional {
@@ -161,8 +160,8 @@ impl PluginHost {
         // `HasSelf<State>`: the host functions are implemented on the store
         // data itself (`|state| state`), rather than on part of it.
         bindings::Plugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        // The imports only formats, jobs and edits use: linked for every
-        // plugin, and a plugin without them just doesn't import them.
+        // The imports only formats, jobs, edits and tools use: linked for
+        // every plugin, and a plugin without them just doesn't import them.
         bindings::optional::gausswerk::plugin::splat_io::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
@@ -172,6 +171,10 @@ impl PluginHost {
             |state| state,
         )?;
         bindings::optional::gausswerk::plugin::editing::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
+        bindings::optional::gausswerk::plugin::tool_control::add_to_linker::<_, HasSelf<State>>(
             &mut linker,
             |state| state,
         )?;
@@ -233,6 +236,9 @@ impl PluginHost {
         let tools = optional!(tools);
         let tool_settings = optional!(tool_settings);
         let tool_keys = optional!(tool_keys);
+        let tool_picks = optional!(tool_picks);
+        // So `pick-surface` can say there's nothing to answer it.
+        store.data_mut().tool.picks = tool_picks.is_some();
         store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
         store.set_epoch_deadline(ticks.0);
@@ -302,6 +308,7 @@ impl PluginHost {
                     tools,
                     tool_settings,
                     tool_keys,
+                    tool_picks,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
@@ -366,6 +373,7 @@ impl Template {
             file: Default::default(),
             job: job::JobState::new(self.jobs.is_some()),
             edit: edit::EditState::new(self.limits.host_memory),
+            tool: Default::default(),
         };
         let mut store = Store::new(self.pre.engine(), state);
         store.limiter(|state| &mut state.limits);
@@ -431,6 +439,7 @@ struct Running {
     tools: Option<tools::Guest>,
     tool_settings: Option<tool_settings::Guest>,
     tool_keys: Option<tool_keys::Guest>,
+    tool_picks: Option<tool_picks::Guest>,
 }
 
 /// Why a call failed.
@@ -606,7 +615,7 @@ impl Instance {
         self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect("only tools' plugins have tools");
-            allowing(store, |store| tools.call_input(store, tool, pointer, doc))
+            allowing_tool(store, |store| tools.call_input(store, tool, pointer, doc))
         })?
         .map_err(CallError::Plugin)
     }
@@ -625,9 +634,33 @@ impl Instance {
                 store, tool_keys, ..
             } = running;
             let keys = tool_keys.as_ref().expect("only tools with keys get them");
-            allowing(store, |store| keys.call_key(store, tool, event, doc))
+            allowing_tool(store, |store| keys.call_key(store, tool, event, doc))
         })?
         .map_err(CallError::Plugin)
+    }
+
+    /// What tool `tool` does about a surface point it asked for. Not a
+    /// change, as moves aren't: a tool following the pointer asks at every
+    /// move.
+    fn picked(
+        &self,
+        tool: &str,
+        pick: tool_picks::SurfacePick,
+        doc: &Document,
+    ) -> Result<tools::Response, CallError> {
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let Running {
+                store, tool_picks, ..
+            } = running;
+            let picks = tool_picks.as_ref().expect("only tools with picks get them");
+            allowing_tool(store, |store| picks.call_picked(store, tool, pick, doc))
+        })?
+        .map_err(CallError::Plugin)
+    }
+
+    /// The pick and preview the last tool call asked for.
+    fn take_asked(&self) -> tool::Asked {
+        tool::take(&mut self.running.borrow_mut().store)
     }
 
     /// What tool `tool` does with a stroke's hits: the actions it returns
@@ -677,11 +710,13 @@ impl Instance {
         })
     }
 
-    /// Drops the edits and job the last call asked for, unmade.
+    /// Drops the edits, job, pick and preview the last call asked for,
+    /// unmade.
     fn discard(&self) {
         let store = &mut self.running.borrow_mut().store;
         edit::take(store);
         job::take(store);
+        tool::take(store);
     }
 
     fn has_overlays(&self) -> bool {
@@ -967,6 +1002,15 @@ fn allowing<R>(
     f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
 ) -> wasmtime::Result<Result<R, String>> {
     job::allowing(store, |store| edit::allowing(store, f))
+}
+
+/// Calls `f` (a tool's `input`, `key` or `picked`) with `start-job`, edits,
+/// picks and previews allowed.
+fn allowing_tool<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
+) -> wasmtime::Result<Result<R, String>> {
+    allowing(store, |store| tool::allowing(store, f))
 }
 
 /// Does what `action` asks, as a compiled-in plugin would; its selection

@@ -190,7 +190,22 @@
   `panels2` (the Opacity Filter's histogram and map, the Isolated Splats' distance as a
   `number`); its `misbehave` Views, Slow View and Unclosed Row stay on `panels`, so the
   tests cover both. Tests see texture uploads through `ctx.tex_manager()` (the same
-  `TextureId` while unchanged) and plots through `harness.output().shapes`.
+  `TextureId` while unchanged) and plots through `harness.output().shapes`. WIT 0.1.12
+  adds the imported `tool-control` (`pick-surface`, `preview-hits`) and the optional
+  `tool-picks` export (`picked`): `tool::allowing` (inside `lib.rs`'s `allowing_tool`,
+  around `input`, `key` and `picked`) opens the store's `ToolState`, where the host
+  functions record the call's last pick request and its paint (`paint_preview`:
+  `HitPaint` to `PaintPreview`, finite, clamped); `respond` takes them
+  (`Instance::take_asked`; `discard` drops them with the edits). The paint goes into
+  that response's step (`StrokeUse::Tool { preview }`; the app keeps the beginning
+  step's). A pick request becomes `WasmTool::next_pick`, started with `ctx.pick` once
+  `pick` (the one out) has answered, in `poll_picks` after the pointer each `update`
+  (and a repaint asked for while one is out); the answer goes to `Instance::picked`
+  (not a `changed`) and through `respond`. `ToolState::picks` says whether the plugin
+  exports `tool-picks` (set at load), so `pick-surface` can refuse without it. Tests
+  answer picks through `ToolAction::Pick`'s handle (`ToolApp::picks`, stepping rather
+  than `run`ning while one is out); the app test measures half a unit on the grid and
+  counts red pixels during an Erase Brush stroke.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

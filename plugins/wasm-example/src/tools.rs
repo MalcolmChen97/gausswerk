@@ -1,9 +1,12 @@
 //! Viewport tools: the app sends each what the pointer does (`input`), and
 //! it answers with a stroke for the GPU to find splats with, and marks to
 //! draw. The Erase Brush has its strokes' hits handed back (`hits`) and
-//! deletes them; Band Select has the app select what its box covers. The
-//! Erase Brush's options are kept between sessions (`tool-settings`), and
-//! [ and ] change its size (`tool-keys`).
+//! deletes them, showing them red while it's dragged (`preview-hits`);
+//! Band Select has the app select what its box covers. The Erase Brush's
+//! options are kept between sessions (`tool-settings`), and [ and ] change
+//! its size (`tool-keys`). The Tape Measure asks the GPU for the surface
+//! under the pointer (`pick-surface`, answered in `picked`) and measures
+//! between two clicks.
 
 use std::sync::Mutex;
 
@@ -11,13 +14,15 @@ use crate::Example;
 // Tools' options are the older `panels` interface's widgets.
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
 use crate::exports::gausswerk::plugin::tool_keys::{self, KeyEvent};
+use crate::exports::gausswerk::plugin::tool_picks::{self, SurfacePick};
 use crate::exports::gausswerk::plugin::tool_settings;
 use crate::exports::gausswerk::plugin::tools::{
-    self, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
-    ToolGroup, ToolInfo,
+    self, Camera, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke,
+    StrokeUse, ToolGroup, ToolInfo,
 };
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::host::log;
+use crate::gausswerk::plugin::tool_control::{HitPaint, pick_surface, preview_hits};
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
 use crate::{Document, old_widget as widget, thousands};
 
@@ -40,6 +45,29 @@ static BRUSH: Mutex<Brush> = Mutex::new(Brush {
 
 /// Where Band Select's drag started (y), and the mode it started with.
 static BAND: Mutex<Option<(f32, SelectionMode)>> = Mutex::new(None);
+
+type Point = (f32, f32, f32);
+
+/// The Tape Measure: the points clicked, and the surface under the
+/// pointer.
+struct Tape {
+    /// None, the first end, or both.
+    ends: Vec<Point>,
+    hover: Option<Point>,
+    /// How the scene was seen at the last pointer event, to put the
+    /// distance's label in the view.
+    camera: Option<Camera>,
+}
+
+static TAPE: Mutex<Tape> = Mutex::new(Tape {
+    ends: Vec::new(),
+    hover: None,
+    camera: None,
+});
+
+/// The Tape Measure's tags for its picks: which one an answer is for.
+const HOVER: u32 = 0;
+const CLICK: u32 = 1;
 
 impl tools::Guest for Example {
     fn tools() -> Vec<ToolInfo> {
@@ -65,6 +93,16 @@ impl tools::Guest for Example {
                 shortcut: None,
                 selects: true,
             },
+            ToolInfo {
+                id: "tape".into(),
+                // Not "Measure": the app's own tool has that name.
+                name: "Tape Measure".into(),
+                group: ToolGroup::Other,
+                icon: Some("ruler".into()),
+                hint: Some("Click two points on the surface to measure between them".into()),
+                shortcut: None,
+                selects: false,
+            },
         ];
         if cfg!(feature = "misbehave") {
             tools.push(ToolInfo {
@@ -85,6 +123,7 @@ impl tools::Guest for Example {
         match tool.as_str() {
             "erase" => Ok(erase(&pointer)),
             "band" => Ok(band(&pointer)),
+            "tape" => tape(pointer),
             "marks" => marks(&pointer),
             _ => Err(format!("no tool {tool}")),
         }
@@ -93,10 +132,12 @@ impl tools::Guest for Example {
     fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
         // GPU work, done after the hits' edits.
         if tool == "marks" && cfg!(feature = "misbehave") {
+            // Not in `hits`: there's no pointer to pick under.
+            let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
             return Ok(vec![
                 Action::SetSplatColors(None),
                 crate::select_above(0.5, "Select Brighter than Grey"),
-                Action::Status(format!("{} hits", hits.len())),
+                Action::Status(format!("{} hits ({refused})", hits.len())),
             ]);
         }
         if tool != "erase" || hits.is_empty() {
@@ -116,6 +157,11 @@ impl tools::Guest for Example {
         match tool.as_str() {
             "erase" => BRUSH.lock().unwrap().last = None,
             "band" => *BAND.lock().unwrap() = None,
+            "tape" => {
+                let mut tape = TAPE.lock().unwrap();
+                tape.ends.clear();
+                tape.hover = None;
+            }
             _ => {}
         }
     }
@@ -204,6 +250,37 @@ impl tool_keys::Guest for Example {
     }
 }
 
+impl tool_picks::Guest for Example {
+    fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result<Response, String> {
+        if tool != "tape" {
+            return Err(format!("no picks for {tool}"));
+        }
+        let mut tape = TAPE.lock().unwrap();
+        let mut actions = Vec::new();
+        match (pick.tag, pick.point) {
+            (HOVER, point) => tape.hover = point,
+            (CLICK, Some(point)) => {
+                // A third click starts again.
+                if tape.ends.len() == 2 {
+                    tape.ends.clear();
+                }
+                tape.ends.push(point);
+                if let [a, b] = tape.ends[..] {
+                    let d = distance(a, b);
+                    actions.push(Action::Status(format!("Distance: {d:.3}")));
+                }
+            }
+            (CLICK, None) => actions.push(Action::Status("Nothing solid there".into())),
+            (tag, _) => return Err(format!("no pick tagged {tag}")),
+        }
+        Ok(Response {
+            actions,
+            stroke: None,
+            marks: tape_marks(&tape),
+        })
+    }
+}
+
 /// A circle in pixels, outlined.
 fn circle(center: (f32, f32), radius: f32) -> Mark {
     Mark::Circle(Circle {
@@ -232,6 +309,20 @@ fn erase(pointer: &Pointer) -> Response {
     let mut brush = BRUSH.lock().unwrap();
     let at = pointer.position;
     let radius = brush.size as f32 * pointer.camera.pixels_per_point;
+    if pointer.kind == PointerKind::Press {
+        // What the stroke hits shows red until it's let go, and erased.
+        let red = HitPaint {
+            color: Some((1.0, 0.15, 0.1)),
+            tint: false,
+            strength: 0.8,
+            flatten: 1.0,
+            opacity: None,
+            only_selected: false,
+        };
+        if let Err(e) = preview_hits(red) {
+            log(&format!("no preview: {e}"));
+        }
+    }
     let stroke = match pointer.kind {
         PointerKind::Press => Some(brush_step(at, at, radius, true, false)),
         PointerKind::Drag => brush
@@ -343,6 +434,73 @@ fn band(pointer: &Pointer) -> Response {
     }
 }
 
+/// The Tape Measure: the surface under the pointer is picked at every
+/// move (the app answers for where it is now, a frame or more later), and
+/// at a press; `picked` gets the answers.
+fn tape(pointer: Pointer) -> Result<Response, String> {
+    let mut tape = TAPE.lock().unwrap();
+    match pointer.kind {
+        PointerKind::Hover | PointerKind::Drag => pick_surface(pointer.position, HOVER)?,
+        PointerKind::Press => pick_surface(pointer.position, CLICK)?,
+        PointerKind::Release => {}
+        PointerKind::Leave => tape.hover = None,
+    }
+    tape.camera = Some(pointer.camera);
+    Ok(Response {
+        actions: Vec::new(),
+        stroke: None,
+        marks: tape_marks(&tape),
+    })
+}
+
+/// The ends as dots, the tape between them with its length, and the
+/// surface under the pointer (a tape to it from a lone first end).
+fn tape_marks(tape: &Tape) -> Vec<Mark> {
+    let mut marks: Vec<Mark> = tape
+        .ends
+        .iter()
+        .map(|&p| Mark::SceneMarker((p, 5.0, YELLOW)))
+        .collect();
+    let faint = (1.0, 0.8, 0.1, 0.6);
+    let line = match (&tape.ends[..], tape.hover) {
+        (&[a, b], _) => Some((a, b, 2.0, YELLOW)),
+        (&[a], Some(b)) => Some((a, b, 1.0, faint)),
+        _ => None,
+    };
+    if let Some((a, b, width, color)) = line {
+        marks.push(Mark::SceneLine((a, b, width, color)));
+        let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0);
+        if let Some((x, y)) = tape.camera.as_ref().and_then(|c| to_pixel(c, middle)) {
+            let label = format!("{:.3}", distance(a, b));
+            marks.push(Mark::Text(((x + 8.0, y + 8.0), label, color)));
+        }
+    }
+    if let Some(p) = tape.hover {
+        marks.push(Mark::SceneMarker((p, 3.0, (1.0, 1.0, 1.0, 0.8))));
+    }
+    marks
+}
+
+fn distance(a: Point, b: Point) -> f32 {
+    let d = (a.0 - b.0, a.1 - b.1, a.2 - b.2);
+    (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt()
+}
+
+/// Where `camera` sees point `p`, in viewport pixels; `None` behind it.
+fn to_pixel(camera: &Camera, (x, y, z): Point) -> Option<(f32, f32)> {
+    // Column by column: element (row, col) is at `col * 4 + row`.
+    let times = |m: &[f32], v: [f32; 4]| -> [f32; 4] {
+        std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * v[col]).sum())
+    };
+    let clip = times(&camera.proj, times(&camera.view, [x, y, z, 1.0]));
+    if clip[3] <= 0.0 {
+        return None;
+    }
+    let (w, h) = camera.size;
+    let ndc = (clip[0] / clip[3], clip[1] / clip[3]);
+    Some(((ndc.0 + 1.0) / 2.0 * w, (1.0 - ndc.1) / 2.0 * h))
+}
+
 /// For the host's tests: says which key went down or up, and deletes
 /// splat 2 on Delete.
 fn marks_key(event: &KeyEvent) -> Result<Response, String> {
@@ -382,8 +540,18 @@ fn marks(pointer: &Pointer) -> Result<Response, String> {
         PointerKind::Release => return Err("released".into()),
         PointerKind::Hover | PointerKind::Leave => Vec::new(),
     };
+    // A paint that isn't a number is refused, and the call carries on.
+    let bad = HitPaint {
+        color: None,
+        tint: false,
+        strength: f32::NAN,
+        flatten: 0.0,
+        opacity: None,
+        only_selected: false,
+    };
+    let refused = preview_hits(bad).err().unwrap_or_default();
     Ok(Response {
-        actions: vec![Action::Status(format!("{:?}", pointer.kind))],
+        actions: vec![Action::Status(format!("{:?}; {refused}", pointer.kind))],
         stroke: None,
         marks,
     })

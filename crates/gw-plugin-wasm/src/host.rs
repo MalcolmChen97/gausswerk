@@ -12,6 +12,7 @@ use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
 use crate::format::FileState;
 use crate::job::JobState;
+use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
 //
@@ -41,6 +42,8 @@ pub(crate) struct State {
     pub job: JobState,
     /// The edits asked for in this call (see `edit.rs`).
     pub edit: EditState,
+    /// The picks and preview a tool asked for in this call (see `tool.rs`).
+    pub tool: ToolState,
 }
 
 impl WasiView for State {

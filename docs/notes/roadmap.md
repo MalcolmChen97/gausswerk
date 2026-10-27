@@ -31,8 +31,8 @@ sessions and plugin data in documents. Project formats are seams too (`.gwproj` 
 plugins draw depth-tested lines, markers and meshes in the scene (`ScenePainter`). Sandboxed plugins
 (WebAssembly components, `gw-plugin-wasm`, desktop) add menu items, panels (UI as data,
 with overlays in the scene and saved settings), splat formats, background jobs, splat
-edits and viewport tools (with keys of their own and saved settings); the web is the next
-phase in `docs/design/sandboxed-plugins.md`. A tool's keys win over the app's while it's
+edits and viewport tools (with keys of their own, saved settings, surface picks and hit
+previews); the web is the next phase in `docs/design/sandboxed-plugins.md`. A tool's keys win over the app's while it's
 active (H doesn't hide while a tool that took H is picked): show the active tool's keys
 somewhere (status bar, Controls window), so a taken shortcut isn't a surprise. See-through
 geometry is drawn over all splats (no splat depth to test it against).

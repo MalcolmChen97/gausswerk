@@ -8,9 +8,11 @@
 //! GPU work (Select Brightest 10%); menu items that edit splats
 //! (`edits.rs`), one in a job that reads the higher SH; a file format
 //! (point lists, `points.rs`); a panel that runs a background job (Isolated
-//! Splats, `isolated.rs`); and two viewport tools (Erase Brush and Band
-//! Select, `tools.rs`), the Erase Brush's options kept between sessions
-//! and sized with [ and ].
+//! Splats, `isolated.rs`); and three viewport tools (Erase Brush, Band
+//! Select and Tape Measure, `tools.rs`), the Erase Brush's options kept
+//! between sessions and sized with [ and ], its hits shown as it's
+//! dragged, and the Tape Measure measuring between points on the surface
+//! the GPU finds under the pointer.
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and

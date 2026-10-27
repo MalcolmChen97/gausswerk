@@ -3,8 +3,8 @@
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
 formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
 (tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
-(jobs that end in GPU work) and 12 (more widgets: numbers, text areas, images, plots)
-are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
+(jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots) and
+13 (tools' surface picks and hit previews) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
 `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -89,7 +89,8 @@ plugin sandbox, a Web Worker per plugin):
     host refuses it at any other time). Cancelling needs no cooperation: the clock that
     enforces time limits checks a job's cancel flag at every tick instead
     (`epoch_deadline_callback`), and stops it where it is. Edits (`editing`) are asked
-    for the same way.
+    for the same way, and so are a tool's surface picks and hit previews
+    (`tool-control`), which would otherwise have been new fields of records.
 13. **A plugin's commands work out what they touch when applied.** The app applies
     commands after the frame, so a call's edits and selections are all made against
     the document as it was. Each of the plugin's commands but the first therefore finds
@@ -410,6 +411,49 @@ plugin sandbox, a Web Worker per plugin):
   the distance. Its `misbehave` New Widgets panel has each new widget and says what it
   last heard; Bad Image and Bad Plot are turned away.
 
+## What's in phase 13
+
+- WIT 0.1.12: the imported `tool-control` interface (`pick-surface(at, tag)`,
+  `preview-hits(paint)`, and the `hit-paint` record) and the `tool-picks` export
+  (`picked(tool, surface-pick, doc)`, answered with `tools`' `response`), both in
+  `full-plugin`. Neither is a new field: `pointer` and `stroke` are records, which can't
+  grow, so a tool asks for both during its calls (design idea 12), as for a job.
+- Picks go through the app's pick API (`EditorContext::pick`, a GPU readback of the
+  splats' and the meshes' depth at a pixel, whichever is nearer), as the app's Measure
+  and Level tools' do. Its answer comes a frame or more later, and the app works on one
+  pick at a time: a newer request replaces one still waiting, whose handle then never
+  answers. So a tool asks rather than being told the surface with every event, and the
+  answer comes to an export of its own: a pick on every pointer event would cost the
+  GPU work tools that don't measure don't need, and `input` can't wait for it. The
+  guest tags each request (one tag for hovering, another for a click), since the
+  answers come after the events that asked.
+- `WasmTool` keeps one of its picks out at a time and the latest asked for since
+  waiting (`pick`, `next_pick`), starting it once the first answers: what
+  `SurfacePicker` does for the app's tools, so a tool can ask at every move and still
+  hear about where the pointer is now, rather than getting no answers until it stops.
+  It asks for a repaint while one is out (the answer is read at a later frame), and
+  drops both when deactivated. `picked` is called like `input` (edits, jobs and more
+  picks allowed), but isn't a change (`Instance::changed`), as moves aren't.
+- A surface pick has the tag, the pixel asked about and the point in world space, or
+  none when nothing solid is seen there. No normal, layer or splat index: the pick API
+  reads back a depth only. Those would need another readback, and a new record (a
+  `surface-pick2`) when it comes.
+- Hit previews are the app's paint preview, as its Paint brush shows its strokes
+  (`StrokeUse::Tool { preview }`, `splat.wgsl` drawing the hits painted at full weight):
+  `hit-paint` is `gw_core::paint::Paint` in WIT (a color or none, Tint, strength,
+  flatten, an opacity or none, only selected). `preview-hits` during the call whose
+  stroke begins sets that step's preview; the app keeps the first step's for the
+  stroke. Numbers that aren't are refused; others are clamped to 0 to 1.
+- While dragged, not while hovering: the app's own tools preview their strokes, not
+  what a stroke would hit before it starts. A hover preview would need a GPU selection
+  at every move, and while a selection is out the app makes no edits
+  (`selection_busy`), so it would hold edits back for as long as the pointer moves.
+- The example's Erase Brush shows what it hits red until it's let go; its Tape Measure
+  (a ruler, no shortcut: not "Measure", the app's own tool's name) picks at every move,
+  shows the surface under the pointer, and measures between two clicks (dots, a line
+  and its length in the scene, the distance in the status bar). Its `misbehave` Mark
+  Test asks for a paint that isn't a number, and for a pick in `hits`; both are refused.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -425,7 +469,9 @@ plugin sandbox, a Web Worker per plugin):
   host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
 - An active tool is called once per pointer move, on the UI thread, with the 5 s limit
   of other calls; a hover that does real work (reading the document) slows the UI. Each
-  of its keys' events (a press, each repeat, a release) is a call too.
+  of its keys' events (a press, each repeat, a release) is a call too, and so is each
+  answered pick, of which a tool that picks while hovering gets about one per GPU
+  readback (a frame or a few).
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -446,10 +492,10 @@ plugin sandbox, a Web Worker per plugin):
 - **More from images:** a guest-held image (a resource the guest updates) so an
   unchanged one doesn't cross the boundary with every view; clicks on an image or plot
   (the point under the pointer) as events.
-- **More for tools:** a paint preview of what a `tool` stroke hits, the surface point
-  under the pointer (a GPU pick), and a gizmo. Escape for a tool that needs it: the
-  tool would have to say whether it used the key (as `Tool::cancel` does), so that the
-  app can leave the tool otherwise; that's a new function, not a name in `keys`.
+- **More for tools:** a gizmo. Escape for a tool that needs it: the tool would have to
+  say whether it used the key (as `Tool::cancel` does), so that the app can leave the
+  tool otherwise; that's a new function, not a name in `keys`. A pick's normal and the
+  splat or mesh it found, which the app's pick API doesn't read back yet.
 - **Mesh and project formats**, as splat formats are; a resolver import for files a
   file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes

@@ -783,7 +783,18 @@ pointer does rather than handing it a frame to draw:
   Shift and Alt, the selection mode, the pointer's position and the camera, and answers
   like `input`. Those keys are the tool's while it's active, even the app's own (Delete,
   H), but not with Ctrl held (Ctrl+Z stays undo); Escape, Tab and D aren't offered. The
-  Erase Brush's [ and ] change its size this way.
+  Erase Brush's [ and ] change its size this way;
+- `tool-control` (imported) and `tool-picks` (exported): during `input`, `key` or
+  `picked`, `pick-surface(at, tag)` asks the GPU for the surface seen at a viewport
+  pixel (the nearest splat or mesh, as the app's Measure tool finds it), and the answer
+  comes to `picked(tool, pick, doc)` a frame or more later: the tag, the pixel and the
+  point in world space (none if nothing solid is there), answered like `input`. One
+  pick is out at a time; one asked for meanwhile waits, replaced by any newer one, so a
+  tool can ask at every move and hear about where the pointer is now. `preview-hits(paint)`
+  in the call whose `tool` stroke begins shows the stroke's hits painted (a color or
+  Tint, strength, an opacity) until it finishes, as the app's Paint brush shows its
+  strokes. The Erase Brush shows its hits red this way, and the Tape Measure measures
+  between surface points.
 
 The example's Erase Brush and Band Select (`tools.rs`):
 

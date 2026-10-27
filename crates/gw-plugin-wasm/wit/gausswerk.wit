@@ -23,8 +23,12 @@
 //
 // New widgets are the case in point: `widget-kind` can't gain a case, so
 // 0.1.11 adds `panels2`, a copy of `panels` whose `widget-kind` has more.
+// And a record can't gain a field: 0.1.12 gives tools the surface under the
+// pointer and a preview of their strokes' hits as an imported interface
+// they call during their calls (`tool-control`) and an export the answer
+// comes to (`tool-picks`), not as new fields of `pointer` or `stroke`.
 
-package gausswerk:plugin@0.1.11;
+package gausswerk:plugin@0.1.12;
 
 interface types {
     // The app menu an item goes in.
@@ -398,8 +402,9 @@ interface job-control {
 
     // Asks the app to run job `job` (the plugin's name for it) on `input`
     // once the current call returns, shown as `name` while it runs. Only
-    // during `run-menu-item`, `update` and a tool's `input` or `key`, once
-    // per call, and dropped if the call fails; the error says why not.
+    // during `run-menu-item`, `update` and a tool's `input`, `key` or
+    // `picked`, once per call, and dropped if the call fails; the error
+    // says why not.
     start-job: func(name: string, job: string, input: list<u8>) -> result<_, string>;
 
     // What a job's copy of the document holds beyond what `start-job`
@@ -436,8 +441,8 @@ interface jobs {
 }
 
 // Edits to the splats themselves, asked for while `run-menu-item`,
-// `update`, `run-job` or a tool's `input`, `key` or `hits` runs. Since
-// 0.1.5.
+// `update`, `run-job` or a tool's `input`, `key`, `picked` or `hits` runs.
+// Since 0.1.5.
 //
 // Each edit is one undoable step named `label`, made once the call returns:
 // in the order asked, before the actions the call returns (so a `select`
@@ -914,7 +919,83 @@ world plugin-with-panels2 {
     export panels2;
 }
 
-// Everything a plugin can export, as of 0.1.11. A guest that needs less can
+// What a tool asks the host for during one of its calls (`tools.input`,
+// `tool-keys.key`, `tool-picks.picked`), recorded and acted on once the
+// call returns, as `start-job` is: asking is a call, so the answers'
+// records (`response`, `stroke`) needn't change. Asked for at any other
+// time, they fail. Since 0.1.12.
+interface tool-control {
+    // A position in the viewport, in pixels from its top-left corner, y
+    // down (as `tools.pixel`).
+    type pixel = tuple<f32, f32>;
+
+    // How a stroke's hits are shown while it's drawn: painted, as the
+    // app's Paint brush shows its strokes. Colors and opacities are as
+    // seen (display colors, through each layer's color and opacity
+    // settings).
+    record hit-paint {
+        // The sRGB color, 0 to 1, the hits move toward; none leaves their
+        // color.
+        color: option<tuple<f32, f32, f32>>,
+        // Toward the color's hue and saturation at each splat's own
+        // brightness, so shading stays (the Paint brush's Tint), rather
+        // than toward the color itself.
+        tint: bool,
+        // How far they move toward the color and opacity, 0 to 1.
+        strength: f32,
+        // How much of their view-dependent color they lose, 0 to 1.
+        flatten: f32,
+        // The opacity, 0 to 1, they move toward; none leaves it.
+        opacity: option<f32>,
+        // Only the selected hits are shown painted, for a tool that only
+        // changes the selection's splats.
+        only-selected: bool,
+    }
+
+    // Asks the GPU for the surface seen at `at`: the nearest splat or mesh
+    // there. The answer comes to `tool-picks.picked` with `tag` (the
+    // tool's to choose: e.g. one for hovering, one for a click) a frame or
+    // more later, once the GPU has read it back. One of the tool's picks
+    // is worked on at a time: one asked for meanwhile waits for it, and
+    // is replaced by any asked for after it, so a tool can ask at every
+    // move and hear about where the pointer is now (the replaced one
+    // never answers). Within a call, the last one asked for counts. Fails
+    // if the plugin doesn't export `tool-picks`.
+    pick-surface: func(at: pixel, tag: u32) -> result<_, string>;
+    // Shows the hits of the stroke this call begins (a `stroke` with
+    // `purpose: tool` and `begin`) as `paint` says, from step to step,
+    // until it finishes and they go to `tools.hits`. The paint of a
+    // stroke's first step stays for the whole stroke; without it, the
+    // hits aren't shown. Fails for numbers that aren't.
+    preview-hits: func(paint: hit-paint) -> result<_, string>;
+}
+
+// The surface points a tool asks for with `tool-control.pick-surface`.
+// Since 0.1.12.
+interface tool-picks {
+    use host.{document};
+    use tools.{pixel, point, response};
+
+    record surface-pick {
+        // As `pick-surface` was given it.
+        tag: u32,
+        // The pixel it was asked for (the pointer may have moved since).
+        at: pixel,
+        // Where the nearest surface seen there is, splats or meshes, in
+        // the scene (world space), as the camera saw it when asked; none
+        // if nothing solid is seen there.
+        point: option<point>,
+    }
+
+    // The GPU found the surface at a pixel tool `tool` asked about, while
+    // it's active. Answered like `tools.input`: the response's marks
+    // replace the ones drawn, its stroke goes on the selection under way,
+    // and edits, jobs and more picks can be asked for. An error is shown
+    // in the status bar.
+    picked: func(tool: string, pick: surface-pick, doc: borrow<document>) -> result<response, string>;
+}
+
+// Everything a plugin can export, as of 0.1.12. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -929,4 +1010,6 @@ world full-plugin {
     export tool-settings;
     export tool-keys;
     export panels2;
+    import tool-control;
+    export tool-picks;
 }
