@@ -4516,6 +4516,71 @@ fn quitting_with_unsaved_changes_asks_first() {
     assert!(app.close_confirmed && app.unsaved_prompt.is_none());
 }
 
+#[test]
+fn quitting_while_a_file_is_saved_waits_for_it() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let close = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+    };
+    let target = std::env::temp_dir().join(format!("{}_quit_save.ply", std::process::id()));
+    std::fs::write(&target, b"good").unwrap();
+    let ctx = harness.ctx.clone();
+    // A save that waits to be let go.
+    let slow_save = |harness: &mut Harness<'_, GausswerkApp>| {
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let save = move |_: &str, out: &mut dyn gw_plugin_api::WriteSeek| {
+            out.write_all(b"partial").map_err(|e| e.to_string())?;
+            let _ = wait_for_go.recv();
+            out.write_all(b" and the rest").map_err(|e| e.to_string())
+        };
+        let app = harness.state_mut();
+        app.loader
+            .write_to(&ctx, target.clone(), JobResult::Saved, save);
+        go
+    };
+
+    // Waits, then closes by itself.
+    let go = slow_save(&mut harness);
+    harness.step();
+    assert!(harness.state().title.contains("Saving "));
+    close(&mut harness);
+    let app = harness.state();
+    assert!(app.close_after_saves && !app.close_confirmed);
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Close anyway").is_some());
+    go.send(()).unwrap();
+    finish_files(&mut harness);
+    harness.step();
+    assert!(harness.state().close_confirmed);
+    assert_eq!(std::fs::read(&target).unwrap(), b"partial and the rest");
+
+    // Close anyway: the file stays as it was.
+    harness.state_mut().close_confirmed = false;
+    std::fs::write(&target, b"good").unwrap();
+    let go = slow_save(&mut harness);
+    close(&mut harness);
+    harness.step();
+    harness.step();
+    harness.get_by_label("Close anyway").click();
+    harness.step();
+    assert!(harness.state().close_confirmed);
+    drop(go);
+    finish_files(&mut harness);
+    assert_eq!(std::fs::read(&target).unwrap(), b"good");
+    std::fs::remove_file(&target).ok();
+}
+
 /// Steps until a selection of `count` splats has been made (some take a
 /// pick, then a selection), or panics after a while.
 fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usize) -> bool) {

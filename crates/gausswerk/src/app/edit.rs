@@ -252,9 +252,13 @@ impl GausswerkApp {
         let stem = if stem.is_empty() { "scene" } else { stem };
         let extension = format.extensions().first().copied().unwrap_or("splats");
         let name = format!("{stem}.{extension}");
-        self.status = format!("Saving {} splats…", format_count(cloud.len()));
-        self.loader
-            .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter, format);
+        let count = cloud.len();
+        if self
+            .loader
+            .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter, format)
+        {
+            self.status = format!("Saving {} splats…", format_count(count));
+        }
     }
 
     /// Saves the visible mesh layers as `format` (glTF keeps their node
@@ -288,7 +292,8 @@ impl GausswerkApp {
         let stem = if stem.is_empty() { "scene" } else { stem };
         let extension = format.extensions().first().copied().unwrap_or("mesh");
         let name = format!("{stem}_mesh.{extension}");
-        self.status = format!("Saving {} triangles…", format_count(triangles));
-        self.loader.save_mesh_dialog(ctx, &name, format, scene);
+        if self.loader.save_mesh_dialog(ctx, &name, format, scene) {
+            self.status = format!("Saving {} triangles…", format_count(triangles));
+        }
     }
 }

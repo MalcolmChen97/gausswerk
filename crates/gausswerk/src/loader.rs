@@ -63,10 +63,37 @@ pub enum JobResult {
     ProjectSaved(Result<String, String>),
 }
 
+/// A file being written (natively), whole or not at all: to a temporary
+/// file renamed over the target once it's complete (`gw_io::atomic`).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub struct Saving {
+    id: u64,
+    /// The file's name, without its folder.
+    pub name: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    save: gw_io::atomic::AtomicSave,
+}
+
+impl Saving {
+    /// Bytes written so far.
+    pub fn written(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.save.written();
+        #[cfg(target_arch = "wasm32")]
+        0
+    }
+}
+
 pub struct Loader {
-    tx: Sender<JobResult>,
-    rx: Receiver<JobResult>,
+    /// Results, with the id of the save they finish.
+    tx: Sender<(Option<u64>, JobResult)>,
+    rx: Receiver<(Option<u64>, JobResult)>,
+    /// Jobs started and not polled yet, saves included.
     pending: usize,
+    saves: Vec<Saving>,
+    /// The web downloads saves at once, without listing them.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    next_save: u64,
     formats: Formats,
 }
 
@@ -194,6 +221,8 @@ impl Loader {
             tx,
             rx,
             pending: 0,
+            saves: Vec::new(),
+            next_save: 0,
             formats,
         }
     }
@@ -208,21 +237,46 @@ impl Loader {
         self.formats = formats;
     }
 
+    /// Whether a file is being read or written (tests wait for that).
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn is_busy(&self) -> bool {
         self.pending > 0
     }
 
+    /// Whether a file is being read.
+    pub fn is_loading(&self) -> bool {
+        self.pending > self.saves.len()
+    }
+
+    /// The files being written, oldest first.
+    pub fn saves(&self) -> &[Saving] {
+        &self.saves
+    }
+
+    /// Gives up on the files being written, for quitting without waiting:
+    /// their targets stay as they were, and their temporary files are
+    /// removed if they can be.
+    pub fn abandon_saves(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        for saving in &self.saves {
+            saving.save.cancel();
+        }
+    }
+
     /// Returns a finished job, if any.
     pub fn poll(&mut self) -> Option<JobResult> {
-        let result = self.rx.try_recv().ok()?;
+        let (save, result) = self.rx.try_recv().ok()?;
         self.pending -= 1;
+        if let Some(id) = save {
+            self.saves.retain(|s| s.id != id);
+        }
         Some(result)
     }
 
     /// Reports `message` as a failed load.
     fn fail(&mut self, message: String) {
         self.pending += 1;
-        let _ = self.tx.send(JobResult::Loaded(Err(message)));
+        let _ = self.tx.send((None, JobResult::Loaded(Err(message))));
     }
 
     fn filter(&self, mode: LoadMode) -> (&'static str, Vec<&str>) {
@@ -269,7 +323,7 @@ impl Loader {
         wasm_bindgen_futures::spawn_local(async move {
             let Some(picked) = dialog.pick_files().await else {
                 // Cancelled; report nothing but still balance `pending`.
-                let _ = tx.send(JobResult::Loaded(Err(String::new())));
+                let _ = tx.send((None, JobResult::Loaded(Err(String::new()))));
                 ctx.request_repaint();
                 return;
             };
@@ -277,7 +331,10 @@ impl Loader {
             for file in picked {
                 files.push((file.file_name(), file.read().await));
             }
-            let _ = tx.send(Self::batch_result(parse_batch(&files, mode, &formats)));
+            let _ = tx.send((
+                None,
+                Self::batch_result(parse_batch(&files, mode, &formats)),
+            ));
             ctx.request_repaint();
         });
     }
@@ -334,7 +391,7 @@ impl Loader {
                 },
                 Err(e) => JobResult::Loaded(Err(format!("{name}: {e}"))),
             };
-            let _ = tx.send(result);
+            let _ = tx.send((None, result));
             ctx.request_repaint();
         });
     }
@@ -390,14 +447,15 @@ impl Loader {
                 // Balance `pending` if some file had no data.
                 results.resize_with(primaries, || JobResult::Loaded(Err(String::new())));
                 for result in results {
-                    let _ = tx.send(result);
+                    let _ = tx.send((None, result));
                 }
                 ctx.request_repaint();
             });
         }
     }
 
-    /// Asks where to save, then writes `cloud` as `format`.
+    /// Asks where to save, then writes `cloud` as `format`. Returns whether
+    /// it's being saved (not if the user cancelled).
     pub fn save_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -405,31 +463,32 @@ impl Loader {
         cloud: SplatCloud,
         antialiased: bool,
         format: Arc<dyn SplatFormat>,
-    ) {
+    ) -> bool {
         let extension = format.extensions().first().copied().unwrap_or_default();
         let filters = [(format.name(), extension)];
         let write = {
             let format = Arc::clone(&format);
             move |_: &str, out: &mut dyn WriteSeek| format.write(&cloud, antialiased, out)
         };
-        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
+        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write)
     }
 
-    /// Asks where to save, then writes `scene` as `format`.
+    /// Asks where to save, then writes `scene` as `format`. Returns whether
+    /// it's being saved.
     pub fn save_mesh_dialog(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
         format: Arc<dyn MeshFormat>,
         scene: MeshScene,
-    ) {
+    ) -> bool {
         let extension = format.extensions().first().copied().unwrap_or("mesh");
         let filters = [(format.name(), extension)];
         let write = {
             let format = Arc::clone(&format);
             move |_: &str, out: &mut dyn WriteSeek| format.write(&scene, out)
         };
-        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
+        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write)
     }
 
     /// Writes `scene` as `format`: natively to `path` if there is one, else
@@ -487,9 +546,11 @@ impl Loader {
     }
 
     /// Calls `write` with `path`'s name and the file, on a worker thread, and
-    /// sends the outcome as `done(..)`. `write` is dropped before that.
+    /// sends the outcome as `done(..)`. `write` is dropped before that. The
+    /// file is written whole or not at all (see [`Saving`]), and is listed in
+    /// [`Loader::saves`] meanwhile.
     #[cfg(not(target_arch = "wasm32"))]
-    fn write_to(
+    pub(crate) fn write_to(
         &mut self,
         ctx: &egui::Context,
         path: std::path::PathBuf,
@@ -497,20 +558,28 @@ impl Loader {
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) {
         let name = path.display().to_string();
+        let save = gw_io::atomic::AtomicSave::new(path);
+        let id = self.next_save;
+        self.next_save += 1;
+        self.saves.push(Saving {
+            id,
+            name: base_name(&name).to_owned(),
+            save: save.clone(),
+        });
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = std::fs::File::create(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|file| {
-                    let mut out = std::io::BufWriter::new(file);
-                    write(&name, &mut out)?;
-                    std::io::Write::flush(&mut out).map_err(|e| e.to_string())
-                })
+            // A format that panics still ends the save (quitting waits for
+            // it); the temporary file is removed either way.
+            let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                save.write(|out| write(&name, out))
+            }));
+            let result = written
+                .unwrap_or_else(|_| Err("the format failed (it panicked)".into()))
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
-            let _ = tx.send(done(result));
+            let _ = tx.send((Some(id), done(result)));
             ctx.request_repaint();
         });
     }
@@ -531,7 +600,7 @@ impl Loader {
             .and_then(|()| download(name, bytes.get_ref()))
             .map(|()| name.to_owned())
             .map_err(|e| format!("{name}: {e}"));
-        let _ = self.tx.send(done(result));
+        let _ = self.tx.send((None, done(result)));
         true
     }
 }
@@ -621,5 +690,78 @@ mod tests {
         let path = std::path::Path::new("models").join("m.where");
         assert_eq!(read(Some(&path)), path.display().to_string());
         assert_eq!(read(None), "none");
+    }
+
+    /// Polls `loader` until a result arrives.
+    fn wait(loader: &mut Loader) -> JobResult {
+        for _ in 0..1000 {
+            if let Some(result) = loader.poll() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the save never finished");
+    }
+
+    #[test]
+    fn saves_are_listed_while_they_run_and_written_whole() {
+        let dir = std::env::temp_dir().join(format!("gw_loader_saves_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("scene.spz");
+        std::fs::write(&target, b"good").unwrap();
+        let ctx = egui::Context::default();
+        let mut loader = Loader::new(Formats::of(&gw_plugin_api::Registry::default()));
+
+        // A save that waits to be let go: listed meanwhile, not loading.
+        let (go, wait_for_go) = std::sync::mpsc::channel::<bool>();
+        loader.write_to(&ctx, target.clone(), JobResult::Saved, move |_, out| {
+            out.write_all(&[1; 100_000]).map_err(|e| e.to_string())?;
+            if wait_for_go.recv().unwrap() {
+                Ok(())
+            } else {
+                Err("disk full".into())
+            }
+        });
+        assert_eq!(loader.saves().len(), 1);
+        assert_eq!(loader.saves()[0].name, "scene.spz");
+        assert!(loader.is_busy() && !loader.is_loading());
+        go.send(false).unwrap();
+        let JobResult::Saved(Err(msg)) = wait(&mut loader) else {
+            panic!("not a failed save");
+        };
+        assert!(msg.ends_with("disk full"), "{msg}");
+        assert!(loader.saves().is_empty() && !loader.is_busy());
+        assert_eq!(std::fs::read(&target).unwrap(), b"good");
+
+        // A panicking format ends its save too.
+        loader.write_to(&ctx, target.clone(), JobResult::Saved, |_, _| {
+            panic!("format bug")
+        });
+        assert!(matches!(wait(&mut loader), JobResult::Saved(Err(_))));
+        assert!(loader.saves().is_empty());
+
+        // Abandoned (quitting without waiting): the target stays.
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        loader.write_to(&ctx, target.clone(), JobResult::Saved, move |_, out| {
+            wait_for_go.recv().unwrap();
+            out.write_all(&[2; 100_000]).map_err(|e| e.to_string())
+        });
+        loader.abandon_saves();
+        go.send(()).unwrap();
+        assert!(matches!(wait(&mut loader), JobResult::Saved(Err(_))));
+        assert_eq!(std::fs::read(&target).unwrap(), b"good");
+
+        // A save that works replaces the file, and only it is left.
+        loader.write_to(&ctx, target.clone(), JobResult::ProjectSaved, |_, out| {
+            out.write_all(b"new").map_err(|e| e.to_string())
+        });
+        let JobResult::ProjectSaved(Ok(path)) = wait(&mut loader) else {
+            panic!("not saved");
+        };
+        assert_eq!(path, target.display().to_string());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

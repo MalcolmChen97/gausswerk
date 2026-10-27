@@ -9,7 +9,8 @@
   shows it in a panel). Natively a worker thread (`Background`), on the web run on the UI
   thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
   built against the document it started from); opening a scene cancels it. The status bar
-  shows progress and Cancel. `poll_job` (start of the frame) executes the command, then
+  shows progress and Cancel (after any files being saved, which come first in the accent
+  color; see `files.md`), else "Loading…" while a file is read (`Loader::is_loading`). `poll_job` (start of the frame) executes the command, then
   `run_follow_up` calls the follow-up with an `editor_context!` on `frame_actions` (the
   transform target worked out again after the command), so its actions are done with the
   frame's, before the render that a selection step needs; the job's message is the status.

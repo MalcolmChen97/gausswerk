@@ -72,8 +72,27 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   Unsaved changes: `saved` = (doc id, revision) as opened or last saved as a project (exports
   don't count); "•" in the status bar and window title. Opening a file that replaces the scene,
   and (natively) quitting, ask Save / Don't save / Cancel first (`UnsavedPrompt`, an
-  `egui::Modal`; Save runs the action once `JobResult::ProjectSaved` arrives; quitting during
-  a save waits for it). The web can't ask before a tab closes.
+  `egui::Modal`; Save runs the action once `JobResult::ProjectSaved` arrives; Save before
+  quitting waits like any other save, below). The web can't ask before a tab closes.
+- Writing files (natively): every save (splat, mesh and project formats, sandboxed plugins'
+  too, as they all write to the `WriteSeek` it gives them) goes through `Loader::write_to`,
+  which writes on a worker thread with `gw_io::atomic::AtomicSave`: into
+  `<name>.gausswerk-<pid>-<n>.tmp` next to the target (same folder, so the same volume;
+  `File::create_new`, 64 KiB buffer), flushed and `sync_all`ed, then `fs::rename`d over the
+  target (which replaces it, on Windows too). On an error, a cancel or a panicking format the
+  temporary file is removed and the target is untouched; a killed process can leave a `.tmp`
+  of that name. Every format writes one file (SOG is a zip; GLB embeds its textures), so
+  nothing else needs it. The new file doesn't keep the old one's attributes (read-only targets
+  fail, as before). Saves in progress are `Loader::saves` (`Saving`: file name, bytes written,
+  removed when their result is polled): the status bar shows "Saving scene.spz… 120 MB" first,
+  strong in the accent color, and the window title "… — Saving scene.spz… — Gausswerk".
+  Closing the window while one runs (`check_close`) cancels the close and sets
+  `close_after_saves`: a modal lists the saves, "Gausswerk will close when it's done", with
+  Close anyway (`Loader::abandon_saves`: cancels them, so their next write fails, and removes
+  the temporary files) and Don't close (or Escape). Once they're done the app closes, or asks
+  about unsaved changes if there still are some (an export doesn't save them); a failed save
+  (`save_failed`) stops the wait and shows its error. On the web a save is a download, made at
+  once.
 - Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
   (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
   SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).

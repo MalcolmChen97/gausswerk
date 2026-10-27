@@ -249,6 +249,9 @@ pub struct GausswerkApp {
     unsaved_prompt: Option<project::UnsavedPrompt>,
     /// The user chose to quit without saving: let the window close.
     close_confirmed: bool,
+    /// The user asked to quit while files were being written: close once
+    /// they're done (unless one fails).
+    close_after_saves: bool,
     /// The window title last set.
     title: String,
     /// The Controls window (Help → Controls, F1) is open.
@@ -482,6 +485,7 @@ impl GausswerkApp {
             saving: None,
             unsaved_prompt: None,
             close_confirmed: false,
+            close_after_saves: false,
             title: String::new(),
             show_controls: false,
             show_licenses: false,
@@ -547,7 +551,8 @@ impl GausswerkApp {
                 JobResult::ProjectSaved(result) => self.project_saved(result),
                 // An empty message means the dialog was cancelled.
                 JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) if msg.is_empty() => {}
-                JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) => {
+                JobResult::Saved(Err(msg)) => self.save_failed(msg),
+                JobResult::Loaded(Err(msg)) => {
                     log::error!("{msg}");
                     self.status = msg;
                 }
@@ -2101,6 +2106,20 @@ impl eframe::App for GausswerkApp {
 
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                // Files being written come first, in the accent color: quitting
+                // waits for them.
+                if !self.loader.saves().is_empty() {
+                    ui.spinner();
+                    let labels: Vec<String> = self
+                        .loader
+                        .saves()
+                        .iter()
+                        .map(project::saving_label)
+                        .collect();
+                    let color = ui.visuals().selection.stroke.color;
+                    ui.label(egui::RichText::new(labels.join(", ")).strong().color(color));
+                    ui.separator();
+                }
                 if let Some((name, handle)) = self.jobs.running() {
                     if ui.button("Cancel").clicked() {
                         handle.cancel();
@@ -2112,13 +2131,9 @@ impl eframe::App for GausswerkApp {
                             .animate(true),
                     );
                     ui.label(format!("{name}…"));
-                } else if self.loader.is_busy() {
+                } else if self.loader.is_loading() {
                     ui.spinner();
-                    ui.label(if self.is_saving() {
-                        "Saving…"
-                    } else {
-                        "Loading…"
-                    });
+                    ui.label("Loading…");
                 } else if self.document.is_some() {
                     let selected = match self.face_counts.selected {
                         0 => format!("{} selected", format_count(self.counts.selected)),
@@ -2170,6 +2185,7 @@ impl eframe::App for GausswerkApp {
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         self.plugin_rights_ui(&ctx);
         self.unsaved_prompt_ui(&ctx);
+        self.close_after_saves_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);
         self.finish_frame(&ctx);

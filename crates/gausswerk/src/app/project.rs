@@ -11,7 +11,7 @@ use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, edit};
-use crate::loader::{JobResult, Loaded, is_native};
+use crate::loader::{JobResult, Loaded, Saving, is_native};
 
 /// What to do once the user has answered about unsaved changes.
 pub(super) enum AfterPrompt {
@@ -183,14 +183,21 @@ impl GausswerkApp {
                 }
             }
             Err(msg) => {
-                log::error!("{msg}");
-                self.status = msg;
+                self.save_failed(msg);
                 // Ask again.
                 if let Some(prompt) = &mut self.unsaved_prompt {
                     prompt.saving = false;
                 }
             }
         }
+    }
+
+    /// A save has failed with `msg`: shown, and the app stays open if it
+    /// was waiting for it to quit.
+    pub(super) fn save_failed(&mut self, msg: String) {
+        log::error!("{msg}");
+        self.status = msg;
+        self.close_after_saves = false;
     }
 
     /// Asks whether to save before `action`.
@@ -208,34 +215,81 @@ impl GausswerkApp {
         }
     }
 
-    /// Natively, quitting with unsaved changes (or while a project is being
-    /// written) asks first; once the user has answered, the window closes.
+    /// Natively, quitting with unsaved changes asks first, and quitting
+    /// while a file is being written waits for it; once the user has
+    /// answered, or the files are written, the window closes.
     pub(super) fn check_close(&mut self, ctx: &egui::Context) {
         if self.close_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if !ctx.input(|i| i.viewport().close_requested()) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.loader.saves().is_empty() {
+                // Quitting now would cut the file short: finish first. That
+                // takes over from a question about opening a file.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.unsaved_prompt = None;
+                self.close_after_saves = true;
+            } else if self.has_unsaved_changes() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.ask_about_unsaved(AfterPrompt::Close);
+            }
+        }
+        // The saves are done (a failed one stops the wait).
+        if self.close_after_saves && self.loader.saves().is_empty() {
+            self.close_after_saves = false;
+            if self.has_unsaved_changes() {
+                // An export doesn't save the changes.
+                self.ask_about_unsaved(AfterPrompt::Close);
+            } else {
+                self.close_confirmed = true;
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// The dialog shown while quitting waits for files to be written.
+    pub(super) fn close_after_saves_ui(&mut self, ctx: &egui::Context) {
+        if !self.close_after_saves {
             return;
         }
-        if self.is_saving() {
-            // Quitting now would cut the file short: finish first.
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.unsaved_prompt = Some(UnsavedPrompt {
-                action: AfterPrompt::Close,
-                saving: true,
+        let mut close_anyway = false;
+        let mut stay = false;
+        let modal = egui::Modal::new(egui::Id::new("close_after_saves")).show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            ui.heading("Saving");
+            for saving in self.loader.saves() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(saving_label(saving));
+                });
+            }
+            ui.label("Gausswerk will close when it's done.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                close_anyway = ui
+                    .button("Close anyway")
+                    .on_hover_text("Stop saving: the file stays as it was")
+                    .clicked();
+                stay = ui.button("Don't close").clicked();
             });
-        } else if self.has_unsaved_changes() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.ask_about_unsaved(AfterPrompt::Close);
+        });
+        if close_anyway {
+            // The targets stay as they were.
+            self.loader.abandon_saves();
+            self.close_after_saves = false;
+            self.close_confirmed = true;
+        } else if stay || modal.should_close() {
+            // Escape or a click beside the dialog stays too; the saves go on.
+            self.close_after_saves = false;
         }
     }
 
     /// The window title: the file, marked while there are unsaved changes.
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {
-        let title = match &self.document {
+        let mut title = match &self.document {
             Some(_) => format!(
-                "{}{} — Gausswerk",
+                "{}{} — ",
                 self.file_name,
                 if self.has_unsaved_changes() {
                     " •"
@@ -243,8 +297,13 @@ impl GausswerkApp {
                     ""
                 }
             ),
-            None => "Gausswerk".to_owned(),
+            None => String::new(),
         };
+        // Sizes would change the title every frame: just the name.
+        if let Some(saving) = self.loader.saves().first() {
+            title += &format!("Saving {}… — ", saving.name);
+        }
+        title += "Gausswerk";
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -266,10 +325,12 @@ impl GausswerkApp {
             ui.set_max_width(360.0);
             ui.heading("Unsaved changes");
             if saving {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Saving the project…");
-                });
+                for saving in self.loader.saves() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(saving_label(saving));
+                    });
+                }
                 return;
             }
             ui.label(format!(
@@ -298,7 +359,13 @@ impl GausswerkApp {
                 if self.save_project(ctx, false)
                     && let Some(prompt) = &mut self.unsaved_prompt
                 {
-                    prompt.saving = true;
+                    if matches!(prompt.action, AfterPrompt::Close) {
+                        // Like quitting during any other save.
+                        self.unsaved_prompt = None;
+                        self.close_after_saves = true;
+                    } else {
+                        prompt.saving = true;
+                    }
                 }
             }
             Some(Answer::Discard) => {
@@ -346,6 +413,29 @@ impl GausswerkApp {
         }
         self.set_environment(environment);
         self.project_path = path;
+    }
+}
+
+/// "Saving scene.spz… 120 MB", for a file being written.
+pub(super) fn saving_label(saving: &Saving) -> String {
+    let written = saving.written();
+    if written == 0 {
+        format!("Saving {}…", saving.name)
+    } else {
+        format!("Saving {}… {}", saving.name, format_bytes(written))
+    }
+}
+
+/// A size in bytes, rounded for people.
+fn format_bytes(bytes: u64) -> String {
+    const MB: f64 = 1_000_000.0;
+    let mb = bytes as f64 / MB;
+    if mb >= 1000.0 {
+        format!("{:.2} GB", mb / 1000.0)
+    } else if mb >= 10.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{mb:.1} MB")
     }
 }
 
