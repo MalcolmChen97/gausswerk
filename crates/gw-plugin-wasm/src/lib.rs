@@ -22,6 +22,10 @@
 //! `mesh.rs` and `job.rs`); a mesh format may fetch the files a file refers
 //! to, from its folder only (see `files.rs`). Compiled code can be kept
 //! between runs (see `cache.rs`).
+//!
+//! What a plugin can do (its [`Right`]s) is read from what it imports,
+//! before it starts ([`PluginHost::prepare`]), so the app can ask the user
+//! first (see `rights.rs`).
 
 mod cache;
 mod edit;
@@ -32,10 +36,12 @@ mod host;
 mod job;
 mod mesh;
 mod panel;
+mod rights;
 mod tool;
 mod widget;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -44,6 +50,7 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
+use wasmtime::component::types::ComponentItem;
 use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
@@ -65,6 +72,7 @@ pub use files::MAX_FILES;
 use host::{LentDocument, State};
 pub use mesh::MAX_TEXTURE_SIDE;
 pub use panel::{MAX_SHAPES, check_shapes};
+pub use rights::{Right, rights_of};
 pub use tool::{MAX_POINTS, check_response};
 pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
 
@@ -219,24 +227,112 @@ impl PluginHost {
     }
 
     /// Compiles (or takes from the cache) and starts the component at
-    /// `path`, and asks it what it adds.
+    /// `path`, and asks it what it adds: [`Self::prepare`], then
+    /// [`Prepared::start`], whatever its rights.
     pub fn load(&self, path: &Path) -> wasmtime::Result<WasmPlugin> {
+        self.prepare(path)?.start()
+    }
+
+    /// Compiles (or takes from the cache) and links the component at `path`,
+    /// and reads its rights from its imports, without starting it: none of
+    /// its code has run yet.
+    pub fn prepare(&self, path: &Path) -> wasmtime::Result<Prepared> {
         let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path)?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        // The names of what it imports, which a compiled component from the
+        // cache has as well as one compiled now.
+        let ty = component.component_type();
+        let rights = rights::rights_of(ty.imports(&self.engine).map(|(name, import)| {
+            // An interface is imported as an instance; its functions are
+            // the ones the plugin calls (its types are listed too).
+            let functions = match import.ty {
+                ComponentItem::ComponentInstance(instance) => instance
+                    .exports(&self.engine)
+                    .filter(|(_, e)| matches!(e.ty, ComponentItem::ComponentFunc(_)))
+                    .map(|(function, _)| function.to_owned())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            (name, functions)
+        }));
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
         let pre = self.linker.instantiate_pre(&component)?;
-        let template = Arc::new(Template {
+        let template = Template {
             name: file_name.into_owned(),
             formats: formats::GuestIndices::new(&pre).ok(),
             mesh_formats: mesh_formats::GuestIndices::new(&pre).ok(),
             jobs: jobs::GuestIndices::new(&pre).ok(),
             pre,
             limits: self.limits,
-        });
+        };
+        Ok(Prepared {
+            template,
+            path: path.to_owned(),
+            cached,
+            rights,
+        })
+    }
+
+    /// Every `.wasm` file in `dir`, prepared ([`Self::prepare`]), in file
+    /// name order (a missing folder has none).
+    pub fn prepare_dir(&self, dir: &Path) -> Vec<(PathBuf, wasmtime::Result<Prepared>)> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "wasm"))
+            .collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|path| {
+                let plugin = self.prepare(&path);
+                (path, plugin)
+            })
+            .collect()
+    }
+}
+
+/// A plugin compiled and linked but not started ([`PluginHost::prepare`]):
+/// its rights can be shown to the user before any of its code runs.
+pub struct Prepared {
+    template: Template,
+    path: PathBuf,
+    cached: bool,
+    rights: BTreeSet<Right>,
+}
+
+impl Prepared {
+    /// What the plugin can do, from what it imports.
+    pub fn rights(&self) -> &BTreeSet<Right> {
+        &self.rights
+    }
+
+    /// The file it was loaded from.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The file's name, without its folder.
+    pub fn file_name(&self) -> &str {
+        &self.template.name
+    }
+
+    /// Starts the plugin and asks it what it adds, for registering.
+    pub fn start(self) -> wasmtime::Result<WasmPlugin> {
+        let Self {
+            template,
+            path,
+            cached,
+            rights,
+        } = self;
+        let limits = template.limits;
+        let template = Arc::new(template);
         let pre = &template.pre;
         let mut store = template.store();
-        let ticks = (ticks(self.limits.time), ticks(self.limits.view_time));
+        let ticks = (ticks(limits.time), ticks(limits.view_time));
         store.set_epoch_deadline(ticks.0);
         let instance = pre.instantiate(&mut store)?;
         let plugin = bindings::Plugin::new(&mut store, &instance)?;
@@ -324,8 +420,9 @@ impl PluginHost {
         };
         Ok(WasmPlugin {
             name,
-            path: path.to_owned(),
+            path,
             cached,
+            rights,
             menu_items,
             panels: panel_infos,
             formats: format_infos,
@@ -352,26 +449,6 @@ impl PluginHost {
                 broken: OnceCell::new(),
             }),
         })
-    }
-
-    /// Every `.wasm` file in `dir`, loaded, in file name order (a missing
-    /// folder has none).
-    pub fn load_dir(&self, dir: &Path) -> Vec<(PathBuf, wasmtime::Result<WasmPlugin>)> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(|e| Some(e.ok()?.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "wasm"))
-            .collect();
-        paths.sort();
-        paths
-            .into_iter()
-            .map(|path| {
-                let plugin = self.load(&path);
-                (path, plugin)
-            })
-            .collect()
     }
 }
 
@@ -902,12 +979,13 @@ pub(crate) enum Panels {
     Two,
 }
 
-/// A component loaded by [`PluginHost::load`].
+/// A component loaded by [`PluginHost::load`] or [`Prepared::start`].
 pub struct WasmPlugin {
     name: String,
     path: PathBuf,
     /// Its compiled code came from the cache.
     cached: bool,
+    rights: BTreeSet<Right>,
     menu_items: Vec<types::MenuItem>,
     /// Its panels (as `panels2`'s info, the same as `panels`'), and which
     /// interface each came from.
@@ -929,6 +1007,11 @@ impl WasmPlugin {
     /// compiled now.
     pub fn cached(&self) -> bool {
         self.cached
+    }
+
+    /// What it can do, from what it imports.
+    pub fn rights(&self) -> &BTreeSet<Right> {
+        &self.rights
     }
 
     /// Runs menu item `id` on `doc`, for the actions it asks for.

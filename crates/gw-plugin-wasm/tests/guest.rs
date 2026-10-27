@@ -3,6 +3,7 @@
 //! `wasm32-wasip2` target isn't installed (`rustup target add
 //! wasm32-wasip2`). Panels are drawn with egui_kittest, without a GPU.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -28,8 +29,8 @@ use gw_plugin_api::{
     TransformSettings, TransformTarget, ViewInfo, ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
-    Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Series, TextArea,
-    Value, WasmPlugin, Widget, WidgetKind, check, selection_change,
+    Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
+    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, selection_change,
 };
 
 const SPLATS: usize = 150_000;
@@ -525,11 +526,46 @@ fn a_plugin_built_for_the_first_contract_still_loads() {
     let host = PluginHost::new(limits()).unwrap();
     let plugin = host.load(&fixture).expect("it loads");
     assert_eq!(plugin.panels().count(), 0);
+    // It only reads: the right every plugin has.
+    assert_eq!(plugin.rights(), &BTreeSet::from([Right::Scene]));
     let actions = plugin.run_menu_item("faint", &document()).unwrap();
     assert!(matches!(
         &actions[..],
         [Action::Status(_), Action::Select(_)]
     ));
+}
+
+/// A plugin's rights come from what it imports, read before it starts.
+#[test]
+fn a_plugins_rights_are_read_from_its_imports_before_it_starts() {
+    let Some(component) = component() else {
+        return;
+    };
+    let host = PluginHost::new(limits()).unwrap();
+    let prepared = host.prepare(component).expect("it's prepared");
+    assert_eq!(prepared.file_name(), "gw_wasm_example.wasm");
+    // The example edits, runs jobs and reads the files a mesh list names.
+    let all = BTreeSet::from(Right::ALL);
+    assert_eq!(prepared.rights(), &all);
+    let plugin = prepared.start().expect("it starts");
+    assert_eq!(plugin.rights(), &all);
+    assert!(plugin.run_menu_item("faint", &document()).is_ok());
+
+    // A folder's plugins, prepared in file name order.
+    let dir = cache_dir("prepare-dir");
+    std::fs::copy(component, dir.join("b.wasm")).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    std::fs::copy(fixture, dir.join("a.wasm")).unwrap();
+    std::fs::write(dir.join("notes.txt"), "not a plugin").unwrap();
+    let prepared = host.prepare_dir(&dir);
+    let found: Vec<_> = prepared
+        .iter()
+        .map(|(_, p)| {
+            let p = p.as_ref().expect("prepared");
+            (p.file_name(), p.rights().len())
+        })
+        .collect();
+    assert_eq!(found, [("a.wasm", 1), ("b.wasm", 4)]);
 }
 
 #[test]
@@ -2173,6 +2209,8 @@ fn compiled_plugins_are_cached_between_runs() {
     // which is left as it was, and runs the same.
     let second = host().load(component).expect("it loads");
     assert!(second.cached(), "taken from the cache the second time");
+    // The cached code still says what the plugin imports.
+    assert_eq!(second.rights(), first.rights());
     assert_eq!(cached_files(&dir), std::slice::from_ref(file));
     assert_eq!(
         std::fs::metadata(file).unwrap().modified().unwrap(),

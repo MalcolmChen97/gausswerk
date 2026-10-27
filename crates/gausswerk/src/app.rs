@@ -40,6 +40,8 @@ mod menus;
 mod orientation;
 mod plugins;
 mod project;
+#[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+mod sandboxed;
 mod toolbar;
 
 use std::collections::{BTreeMap, HashMap};
@@ -107,6 +109,9 @@ struct Persisted {
     /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
     #[serde(default)]
     plugin_settings: BTreeMap<String, String>,
+    /// The rights the user allowed sandboxed plugins, by file name.
+    #[serde(default)]
+    plugin_approvals: plugins::Approvals,
 }
 
 /// Bumped when the default layout changes enough that saved layouts should
@@ -121,6 +126,12 @@ pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,
     /// The plugins' settings as loaded, kept for plugins this build lacks.
     plugin_settings: BTreeMap<String, String>,
+    /// What the user said about sandboxed plugins' rights (kept in builds
+    /// without them too).
+    plugin_approvals: plugins::Approvals,
+    /// The sandboxed plugins found at start-up, loaded or waiting.
+    #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+    sandboxed: sandboxed::SandboxedPlugins,
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
     loader: Loader,
@@ -378,7 +389,23 @@ impl GausswerkApp {
                 });
         }
 
+        // Read first: sandboxed plugins start only with the rights the user
+        // allowed them.
+        let mut saved = cc
+            .storage
+            .and_then(|s| eframe::get_value::<Persisted>(s, STORAGE_KEY));
+        #[cfg_attr(
+            not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
+            expect(unused_mut)
+        )]
+        let mut plugin_approvals = saved
+            .as_mut()
+            .map(|s| std::mem::take(&mut s.plugin_approvals))
+            .unwrap_or_default();
         let mut registry = plugins::registry();
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        let sandboxed =
+            sandboxed::SandboxedPlugins::load_from_folder(&mut registry, &mut plugin_approvals);
 
         // Only mutated on native, where a file can be passed on the command line.
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -392,6 +419,9 @@ impl GausswerkApp {
         let mut app = Self {
             registry,
             plugin_settings: BTreeMap::new(),
+            plugin_approvals,
+            #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+            sandboxed,
             render_state,
             loader,
             jobs: jobs::Jobs::default(),
@@ -461,10 +491,7 @@ impl GausswerkApp {
             summary: String::new(),
             sh_degree: 0,
         };
-        if let Some(saved) = cc
-            .storage
-            .and_then(|s| eframe::get_value::<Persisted>(s, STORAGE_KEY))
-        {
+        if let Some(saved) = saved {
             if saved.layout_version >= LAYOUT_VERSION {
                 app.dock = dock::with_panels(saved.dock, &panels);
             }
@@ -2140,6 +2167,8 @@ impl eframe::App for GausswerkApp {
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
         self.plugins_window(&ctx);
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        self.plugin_rights_ui(&ctx);
         self.unsaved_prompt_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);
@@ -2171,6 +2200,7 @@ impl eframe::App for GausswerkApp {
                 settings.extend(self.registry.save_settings());
                 settings
             },
+            plugin_approvals: self.plugin_approvals.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

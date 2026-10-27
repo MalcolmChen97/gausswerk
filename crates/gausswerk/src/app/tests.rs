@@ -5718,8 +5718,9 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
 
 /// The example sandboxed plugin (`plugins/wasm-example`), built once per
 /// test run; `None` without the `wasm32-wasip2` target.
+/// (`pub(super)`: `sandboxed.rs`'s tests use it too.)
 #[cfg(feature = "wasm-plugins")]
-fn wasm_example() -> Option<&'static std::path::Path> {
+pub(super) fn wasm_example() -> Option<&'static std::path::Path> {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     static BUILT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();

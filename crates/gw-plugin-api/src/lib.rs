@@ -1345,17 +1345,38 @@ impl Registry {
 
     /// Hands settings saved by [`Self::save_settings`] back to their owners.
     pub fn load_settings(&mut self, saved: &BTreeMap<String, String>) {
-        for tool in &mut self.tools {
+        let all = (0..self.tools.len(), 0..self.panels.len());
+        self.load_settings_of(all.0, all.1, 0..self.menu_items.len(), saved);
+    }
+
+    /// As [`Self::load_settings`], for what the plugin registered last
+    /// added only: one registered after the others had theirs, which keep
+    /// the settings they have now.
+    pub fn load_last_plugin_settings(&mut self, saved: &BTreeMap<String, String>) {
+        if let Some(last) = self.plugins.last() {
+            let (tools, panels) = (last.tools.clone(), last.panels.clone());
+            self.load_settings_of(tools, panels, last.menu_items.clone(), saved);
+        }
+    }
+
+    fn load_settings_of(
+        &mut self,
+        tools: Range<usize>,
+        panels: Range<usize>,
+        menu_items: Range<usize>,
+        saved: &BTreeMap<String, String>,
+    ) {
+        for tool in &mut self.tools[tools] {
             if let Some(s) = saved.get(&settings_key("tool", tool.name())) {
                 tool.load_settings(s);
             }
         }
-        for panel in &mut self.panels {
+        for panel in &mut self.panels[panels] {
             if let Some(s) = saved.get(&settings_key("panel", panel.title())) {
                 panel.load_settings(s);
             }
         }
-        for item in &mut self.menu_items {
+        for item in &mut self.menu_items[menu_items] {
             if let Some(s) = saved.get(&settings_key("menu", item.name())) {
                 item.load_settings(s);
             }

@@ -5,7 +5,7 @@ formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH)
 (tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
 (jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots), 13
 (tools' surface picks and hit previews), 14 (mesh formats, and the files a file
-refers to) and 15 (a gizmo for tools) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
+refers to), 15 (a gizmo for tools) and 16 (rights the user allows) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
 `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -268,7 +268,7 @@ plugin sandbox, a Web Worker per plugin):
 
 - Compiled plugins are kept between runs (`cache.rs`). `PluginHost::with_cache(dir)` turns
   it on; the app passes `plugin-cache` in its local cache folder
-  (`plugins::cache_dir`: `%LOCALAPPDATA%\Gausswerk\plugin-cache` on Windows,
+  (`sandboxed::cache_dir`: `%LOCALAPPDATA%\Gausswerk\plugin-cache` on Windows,
   `~/Library/Caches/Gausswerk/plugin-cache` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
   then `gausswerk/plugin-cache` elsewhere), not eframe's data folder, which is roaming on
   Windows (copied between machines with the profile). Without a cache (the tests' default) every
@@ -598,6 +598,62 @@ plugin sandbox, a Web Worker per plugin):
   the gizmo; bad gizmos refused with their reasons; showing and hiding refused while
   dragged, and hiding at `done`.
 
+## What's in phase 16
+
+- No WIT change: a plugin's rights come from what the component imports, which it can't
+  get around (an import the linker doesn't have by that name fails the link; wasmtime's
+  linker goes by names alone), rather than from a manifest it writes about itself.
+  `PluginHost::prepare` compiles (or takes from the cache) and links a component without
+  starting it, and reads its imports (`Component::component_type`); `Prepared::start`
+  starts it later, if the user allows it. None of a plugin's code runs before then, not
+  even `name`, so the dialog names a new plugin by its file.
+- Rights (`Right`, `rights.rs`), each with a sentence for the user:
+  - `Scene`: read the splats of the open scene, select splats (undoable) and color them
+    in the view. Every plugin has it: it's what `host`, `tool-control` and the actions a
+    call returns allow, and every plugin imports `host`.
+  - `Edit`: change splats (delete, hide, lock, move, recolor, add layers; undoable):
+    any function of `editing`.
+  - `Jobs`: run work in the background, without a time limit, on a copy of the splats:
+    `job-control`'s `start-job` or `start-job-with` (`progress.report` alone, which a
+    job only gets once started, doesn't count).
+  - `Files`: read the files next to a file opened with its formats: `files`' `resolve`.
+  - `splat-io` and `mesh-io` add none: a format only gets the file the user opens or
+    saves with it, and returns what it read through the host's checks. Neither do
+    `types` or WASI (the host's stubs grant nothing but stderr).
+- By function, not interface: an interface is imported for its types alone when an
+  export uses them, so every mesh format imports `files` (its `read-mesh` is lent a
+  `resolver`), every job `job-control` (`progress`), every edit `splat-io` (`splats`).
+  Each import is an instance type listing the functions the guest calls, since
+  wit-component leaves out the ones it doesn't (the example's `host` lists 10 of
+  `document`'s 13 methods); the types are listed too, but aren't functions. Where one
+  function both reads and writes, or an interface's functions do much the same
+  (`editing`), the right covers all of it: the right is as coarse as the imports.
+- Rights are kept small and plain on purpose: four sentences a user can weigh, rather
+  than one per function. A finer one (e.g. "only selects" against "deletes") would need
+  `editing` split into interfaces, which existing guests don't import.
+- The app (`app/sandboxed.rs`) keeps the user's answers with its UI state (eframe's
+  storage), by plugin file name: the rights allowed, the rights refused (if refused),
+  and the plugin's name from when it last ran. At start-up, before the registry is
+  built from the plugins: a plugin whose rights were all allowed starts and registers
+  without a question (an update asking for nothing new too); one refused with exactly
+  these rights is left without asking; any other (a new plugin, an update asking for
+  more) waits. Waiting ones raise a dialog listing each with its rights (those not
+  allowed before marked new) and Allow / Don't allow; "Decide later" (or Escape) asks
+  again at the next start. Help → Plugins lists every sandboxed plugin with its state
+  and rights, to allow one waiting or refused, or take back one allowed.
+- Allowing registers the plugin at once: `Registry::register` appends, so the indices
+  the app keeps (the active tool, panels by title) stay valid, and menus and the tool
+  strip read the registry every frame. What was read once at start-up is redone: the
+  loader's formats, the new panels shown in the dock, and the plugin's saved settings
+  handed to its items only (`Registry::load_last_plugin_settings`). Taking a right back
+  takes effect at the next start: the registry can't drop a plugin, and its tools,
+  panels and settings would have to go with it.
+- Tests: the mapping, function by function (`rights.rs`); the example's four rights,
+  read before it starts and from the cache, and the 0.1.0 fixture's one (`guest.rs`);
+  in the app (`sandboxed.rs`, kittest without a GPU), the verdicts, a new plugin allowed
+  in the dialog then loaded silently, an update's new rights marked and refused, a
+  refusal kept, and allowing and revoking from the Plugins window.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -621,6 +677,9 @@ plugin sandbox, a Web Worker per plugin):
   `done`.
 - A view's images cross the boundary with every view (up to 16 MB copied and hashed),
   even when the GPU's copy is kept; a plot is drawn every frame (up to 100000 points).
+- A plugin not allowed is still compiled (or read from the cache) and linked at
+  start-up, to read its imports, and kept until the app closes so allowing it doesn't
+  compile it again.
 - A mesh being read is held twice at its peak (the builder's pieces, then the
   `Primitive`s made from them, briefly), and a fetched file twice (read by the host,
   copied into the plugin). Writing copies each range the plugin asks for out of the
@@ -660,8 +719,15 @@ plugin sandbox, a Web Worker per plugin):
   `MeshFormat::read_from` does), e.g. for a SOG folder's `meta.json` and images.
 - **Encoded textures:** if decoding in the guest proves too costly, `add-encoded-texture`
   with PNG or JPEG bytes, decoded by the host under `image`'s limits.
-- **Manifest and permissions:** a plugin declares what it imports (e.g. "writes
-  selections", "reads the files next to a file it opens"), and the app asks the user on
-  first load.
+- **Reasons for rights:** a plugin saying why it needs each right, shown when the user
+  is asked. It must be read without running the plugin (a custom section of the
+  component, or a file next to it), since nothing runs before it's allowed; an export
+  would mean starting it first.
+- **Finer rights:** "only selects" against "deletes and moves" would need `editing`
+  split into interfaces; rights by file format (which formats a plugin adds) could come
+  from its exports.
+- **Dropping a plugin at once:** taking a right back takes effect at the next start;
+  doing it at once needs `Registry` to remove a plugin's tools, panels, menu items and
+  formats (and the app to drop its tabs and settings).
 - **Web:** browsers run WebAssembly but not components yet; `jco` transpiles a component
   to a core module plus JS glue, which the web build could load.

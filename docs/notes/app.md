@@ -79,10 +79,11 @@
   interruption, a "plugin clock" thread ticking every 10 ms while the engine lives) and a
   `Linker<State>` with the WIT `host` interface and WASI p2 (sync). `load` compiles a component,
   gives it a `Store<State>` (`WasiCtx` with only stderr, `StoreLimits` memory cap), and asks for
-  its name and menu items; `plugins::load_sandboxed` loads `GAUSSWERK_PLUGIN_DIR` or
+  its name and menu items (`prepare` + `Prepared::start`, see "Plugin rights" below);
+  `SandboxedPlugins::load_from_folder` (`app/sandboxed.rs`) loads `GAUSSWERK_PLUGIN_DIR` or
   `<exe dir>/plugins` after the compiled-in plugins. Compiled code is cached
   (`PluginHost::with_cache`, `cache.rs`) in `plugin-cache` in the local cache folder
-  (`plugins::cache_dir`: `%LOCALAPPDATA%\Gausswerk`, `~/Library/Caches/Gausswerk`, or
+  (`sandboxed::cache_dir`: `%LOCALAPPDATA%\Gausswerk`, `~/Library/Caches/Gausswerk`, or
   `$XDG_CACHE_HOME`/`~/.cache` + `gausswerk`; not eframe's roaming storage), as `<stem>-<SHA-256 of engine settings + bytes>.cwasm`: the
   code followed by its SHA-256, checked, then read back with `Component::deserialize`
   (unsafe; trusted as the user's own folder, see the design note's phase 9); a bad
@@ -238,6 +239,43 @@
   asked, the box's lines following and the status at `done`; Enter's filter, Delete
   hiding it, deactivation dropping it; the Mark Test's bad gizmos and its refusals
   while dragged, and hiding at `done`.
+- Plugin rights (phase 16; `gw-plugin-wasm/src/rights.rs`, `app/sandboxed.rs`):
+  `PluginHost::prepare` compiles (or takes from the cache) and links a component without
+  instantiating it, and reads `Component::component_type().imports(&engine)`: each
+  import of the `gausswerk:plugin/` package is a `ComponentItem::ComponentInstance` whose
+  exports are the functions the guest calls (wit-component prunes the rest) plus types.
+  `rights_of` maps `(interface, function)` pairs to `Right`s: `Scene` always, `Edit` for
+  any `editing` function, `Jobs` for `start-job`/`start-job-with` (not `progress.report`),
+  `Files` for `[method]resolver.resolve`; `splat-io`, `mesh-io`, `tool-control`, `types`
+  and WASI add none. By function, since an interface used only for types is still
+  imported (every mesh format imports `files`, every job `job-control`). The linker
+  resolves imports by name only (not `implements`), so the names are the whole story.
+  `Prepared` holds the `Template` (not yet in an `Arc`), path, `cached` and rights;
+  `start` runs what `load` did (`load` = `prepare` + `start`, granting everything:
+  the tests use it). App: `Persisted::plugin_approvals` (eframe storage, key
+  `gausswerk_ui_v1`, also in builds without the feature) maps a plugin's file name to an
+  `Approval { name, allowed, refused }` of `Right::key`s ("scene", "edit", "jobs",
+  "files"). `GausswerkApp::new` reads the stored state before building the registry;
+  `SandboxedPlugins::load` prepares each file and judges it (`Approval::verdict`):
+  `refused == Some(wanted)` → left, not asked; `wanted ⊆ allowed` → started and
+  registered (its name noted); else waiting. Waiting ones raise a `Modal`
+  (`prompt_ui`, "Plugins asking for rights"; rights not in a non-empty `allowed` marked
+  "(new)"); Allow sets `allowed = wanted`, clears `refused` and starts it, Don't allow
+  sets `refused = wanted` (keeping `allowed`, so a refused update undone loads again);
+  Decide later, Escape or a click beside it closes it for the session. Help → Plugins
+  (`list_ui`) shows every sandboxed plugin's state and rights, with Allow for waiting,
+  refused and revoked ones and Don't allow for waiting and loaded ones (revoking clears
+  `allowed`, sets `refused`, and takes effect at the next start: the registry can't drop
+  a plugin). Allowing registers at once (`register_late`): `Registry::register`
+  appends, so tool, panel and menu indices stay valid; `load_last_plugin_settings`
+  hands back saved settings to the new plugin's items only; the loader gets
+  `Formats::of` again (`Loader::set_formats`); each new panel is shown with
+  `dock::show_tab`. Menus and the tool strip read the registry every frame. Tests
+  (`sandboxed::tests`, kittest without a GPU or the app): the verdicts; a new plugin
+  waiting, allowed in the dialog, loaded silently next time, revoked in the list and left
+  the time after; an update with new rights marked, refused, not asked again, and
+  allowed from the list. `guest.rs` checks the example's rights (all four, before it
+  starts and from the cache) and the 0.1.0 fixture's (`Scene`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

@@ -1,86 +1,51 @@
 //! The plugins the app loads (the built-in tools, then each plugin crate
-//! whose Cargo feature is on, then sandboxed ones from the plugins folder)
-//! and the Plugins window (Help → Plugins) that lists them.
+//! whose Cargo feature is on, then sandboxed ones from the plugins folder,
+//! see `sandboxed.rs`) and the Plugins window (Help → Plugins) that lists
+//! them.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
 use gw_plugin_api::Registry;
 
 use super::GausswerkApp;
 
-/// A registry with every plugin of this build loaded. A new plugin crate
-/// gets a line here, behind its feature (see `docs/plugins.md`).
+/// A registry with the compiled-in plugins of this build loaded. A new
+/// plugin crate gets a line here, behind its feature (see
+/// `docs/plugins.md`). Sandboxed ones are loaded after it, by
+/// `sandboxed::SandboxedPlugins::load`, with the rights the user allowed.
 pub(super) fn registry() -> Registry {
     let mut registry = Registry::default();
     registry.register(gw_tools::BuiltIn);
     #[cfg(feature = "example-plugin")]
     registry.register(gw_plugin_example::Example);
-    #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-    load_sandboxed(&mut registry);
     registry
 }
 
-/// Loads the WebAssembly components in `GAUSSWERK_PLUGIN_DIR`, or else in
-/// the `plugins` folder next to the executable. One that fails to load is
-/// skipped (and logged). Their compiled code is kept in `plugin-cache` in
-/// the app's cache folder (see `cache_dir`), so each is compiled only once.
-#[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-fn load_sandboxed(registry: &mut Registry) {
-    let dir = match std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => match std::env::current_exe() {
-            Ok(exe) => exe.with_file_name("plugins"),
-            Err(_) => return,
-        },
-    };
-    if !dir.is_dir() {
-        return;
-    }
-    let mut host = match gw_plugin_wasm::PluginHost::new(Default::default()) {
-        Ok(host) => host,
-        Err(e) => return log::error!("can't run sandboxed plugins: {e:#}"),
-    };
-    if let Some(cache) = cache_dir() {
-        host = host.with_cache(cache.join("plugin-cache"));
-    }
-    for (path, plugin) in host.load_dir(&dir) {
-        match plugin {
-            Ok(plugin) => {
-                let from = if plugin.cached() { "cache" } else { "compiled" };
-                log::info!("loaded {} ({from})", path.display());
-                registry.register(plugin);
-            }
-            Err(e) => log::warn!("couldn't load {}: {e:#}", path.display()),
-        }
-    }
+/// What the user said about a sandboxed plugin, kept between sessions by
+/// its file name (see `sandboxed.rs`). Kept in builds without sandboxed
+/// plugins too, so running one doesn't forget them.
+#[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Approval {
+    /// The plugin's name when it last ran; empty if it never has.
+    #[serde(default)]
+    pub(super) name: String,
+    /// The rights the user allowed (`gw_plugin_wasm::Right::key`s).
+    #[serde(default)]
+    pub(super) allowed: BTreeSet<String>,
+    /// The rights it asked for when the user said no. It isn't asked about
+    /// again until it asks for others.
+    #[serde(default)]
+    pub(super) refused: Option<BTreeSet<String>>,
 }
 
-/// The app's folder for files it can make again, on this machine only:
-/// `%LOCALAPPDATA%\Gausswerk` on Windows (the roaming data folder, where
-/// eframe keeps the UI state, would be copied between machines with the
-/// user's profile), `~/Library/Caches/Gausswerk` on macOS and
-/// `$XDG_CACHE_HOME/gausswerk` (or `~/.cache/gausswerk`) elsewhere.
-#[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-fn cache_dir() -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    // A relative path in one of these variables is a mistake; ignore it.
-    let var = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    if cfg!(windows) {
-        var("LOCALAPPDATA").map(|p| p.join("Gausswerk"))
-    } else if cfg!(target_os = "macos") {
-        std::env::home_dir().map(|p| p.join("Library/Caches/Gausswerk"))
-    } else {
-        var("XDG_CACHE_HOME")
-            .or_else(|| std::env::home_dir().map(|p| p.join(".cache")))
-            .map(|p| p.join("gausswerk"))
-    }
-}
+/// Each sandboxed plugin's [`Approval`], by file name.
+pub(super) type Approvals = BTreeMap<String, Approval>;
 
 impl GausswerkApp {
     pub(super) fn plugins_window(&mut self, ctx: &egui::Context) {
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        let mut decision = None;
         egui::Window::new("Plugins")
             .open(&mut self.show_plugins)
             .default_width(360.0)
@@ -101,6 +66,14 @@ impl GausswerkApp {
                     }
                     ui.add_space(6.0);
                 }
+                #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+                {
+                    decision = self.sandboxed.list_ui(ui);
+                }
             });
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        if let Some(decision) = decision {
+            self.decide_plugin(decision);
+        }
     }
 }

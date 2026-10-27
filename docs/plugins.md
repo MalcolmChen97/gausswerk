@@ -527,7 +527,7 @@ loses focus, so typing a sentence is one undo step, not one per key.
 
 Everything above is for plugins compiled into the app. A plugin can also be a
 WebAssembly component that the app loads at start-up (feature `wasm-plugins`, desktop
-only). It runs in a sandbox: it can't touch files, the network or the app's memory, and
+only), once the user allows what it can do (see [Rights](#rights)). It runs in a sandbox: it can't touch files, the network or the app's memory, and
 it only reads what the app lends it and returns what it wants done. Each call has a
 5 s time limit and the plugin a 1 GB memory limit; a plugin that runs over, or crashes,
 is switched off and the app carries on. The design, and what may come next, is in
@@ -887,6 +887,32 @@ component that doesn't load is skipped, with the reason in the log; Help → Plu
 the ones that did. Other languages work too, with their WIT tools (e.g. ComponentizeJS
 for JavaScript and TypeScript). The host's tests (`cargo test -p gw-plugin-wasm`) build
 the example and need the `wasm32-wasip2` target; without it they skip.
+
+### Rights
+
+The first time the app finds a plugin, it asks the user before starting it, listing what
+the plugin can do. That list comes from what the component imports, not from anything
+it says about itself. A component imports only the functions it calls (wit-component
+leaves out the rest of its world, even `full-plugin`), so a right is only asked for
+when the plugin calls one of these:
+
+| Functions imported | Right shown to the user |
+|---|---|
+| any of `host` and `tool-control` | Read the splats of the open scene, select splats and color them in the view (every plugin has this one) |
+| any of `editing` | Change splats: delete, hide, lock, move or recolor them, and add layers |
+| `job-control`'s `start-job` or `start-job-with` | Run work in the background, without a time limit, on a copy of the splats |
+| `files`' `resolve` | Read the files next to a file opened with its formats |
+| `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
+| WASI's (from Rust's std) | Nothing: the host grants none of it but stderr |
+
+An interface imported for its types alone adds nothing: every mesh format imports
+`files` (its `read-mesh` is lent a `resolver`) and every job `job-control` (for
+`progress`), but only calling `resolve` or `start-job` asks for the right.
+`wasm-tools component wit plugin.wasm` shows what a component imports. Once allowed,
+an update loads without a question as long as it calls nothing that adds a right; one
+that does is asked about again, its new rights marked. A plugin the user refused isn't
+asked about again until its rights change (Help → Plugins can still allow it). A plugin
+can't yet say why it needs a right.
 
 ## Rules
 
