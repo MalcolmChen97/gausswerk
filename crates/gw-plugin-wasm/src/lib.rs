@@ -891,6 +891,16 @@ fn apply(action: Action, ctx: &mut EditorContext<'_>, commands: &mut edit::Comma
                 ctx.execute(command);
             }
         }
+        Action::Status(message) => ctx.set_status(message),
+        gpu => apply_gpu(gpu, ctx),
+    }
+}
+
+/// Does what a GPU action (`select-by-filter`, `set-splat-colors`) asks.
+/// Also for those a job or a tool's hits asked for, done once their edit
+/// is made (see `edit::Outcome`). Other actions are left to [`apply`].
+fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
+    match action {
         Action::SelectByFilter((shader, mode, label)) => {
             let (source, params) = shader_parts(shader);
             ctx.select_by_filter(ShaderFilter { source, params }, mode.into(), label);
@@ -901,7 +911,7 @@ fn apply(action: Action, ctx: &mut EditorContext<'_>, commands: &mut edit::Comma
                 ShaderColors { source, params }
             }));
         }
-        Action::Status(message) => ctx.set_status(message),
+        Action::Select(_) | Action::Status(_) => {}
     }
 }
 

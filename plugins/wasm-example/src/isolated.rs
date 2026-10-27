@@ -11,7 +11,7 @@ use crate::exports::gausswerk::plugin::jobs;
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, start_job};
-use crate::gausswerk::plugin::types::{Action, SelectionMode};
+use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
 use crate::{Document, Example, chunks, hint, thousands, widget};
 
 /// The distance, in world units. Only the panel's instance has it: the job
@@ -92,11 +92,23 @@ impl jobs::Guest for Example {
                 Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
             }
             "soften" => crate::edits::soften(doc),
+            "brightest" => crate::select_brightest(doc, progress),
             // Never checks whether it was cancelled: the host stops it.
             "endless" if cfg!(feature = "misbehave") => loop {
                 std::hint::black_box(());
             },
-            "gpu" if cfg!(feature = "misbehave") => Ok(vec![Action::SetSplatColors(None)]),
+            // The GPU work is done after the edit, in order.
+            "gpu" if cfg!(feature = "misbehave") => {
+                change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
+                Ok(vec![
+                    Action::SetSplatColors(Some(Shader {
+                        source: crate::BY_OPACITY.into(),
+                        params: Vec::new(),
+                    })),
+                    crate::select_above(0.5, "Select Brighter than Grey"),
+                    Action::Status("GPU work asked for".into()),
+                ])
+            }
             _ => Err(format!("no job {job}")),
         }
     }

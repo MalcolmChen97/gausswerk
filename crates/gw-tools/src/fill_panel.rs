@@ -57,6 +57,7 @@ impl FillPanel {
                 return Ok(JobOutput {
                     command: None,
                     message: "No holes found. Try a higher threshold or smaller cells.".into(),
+                    ..Default::default()
                 });
             }
             let message = format!(
@@ -73,6 +74,7 @@ impl FillPanel {
             Ok(JobOutput {
                 command: Some(Box::new(command)),
                 message,
+                ..Default::default()
             })
         });
         self.job.start(handle);

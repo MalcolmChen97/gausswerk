@@ -241,6 +241,7 @@ impl MeshPanel {
                     commands,
                 })),
                 message,
+                ..Default::default()
             })
         };
         let handle = match views {

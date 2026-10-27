@@ -341,6 +341,7 @@ impl ShellPanel {
             Ok(JobOutput {
                 command: None,
                 message,
+                ..Default::default()
             })
         });
         self.job.start(handle);

@@ -90,6 +90,14 @@ impl tools::Guest for Example {
     }
 
     fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
+        // GPU work, done after the hits' edits.
+        if tool == "marks" && cfg!(feature = "misbehave") {
+            return Ok(vec![
+                Action::SetSplatColors(None),
+                crate::select_above(0.5, "Select Brighter than Grey"),
+                Action::Status(format!("{} hits", hits.len())),
+            ]);
+        }
         if tool != "erase" || hits.is_empty() {
             return Ok(Vec::new());
         }

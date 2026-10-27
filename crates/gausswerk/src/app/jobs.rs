@@ -11,8 +11,8 @@ use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
 use gw_io::capture::{PriorKinds, PriorsDropped};
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
-    BakeRequest, FolderJob, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize, ViewJob,
-    ViewPick, ViewWork,
+    BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize,
+    ViewJob, ViewPick, ViewWork,
 };
 use gw_render::view_depth::ViewDepthRender;
 use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
@@ -97,9 +97,10 @@ pub struct Jobs {
     running: Option<Running>,
 }
 
-/// A finished job's edit and the message about it.
+/// A finished job's edit, what to do after it, and the message about it.
 pub struct Finished {
     pub command: Option<Box<dyn Command>>,
+    pub follow_up: Option<FollowUp>,
     pub message: String,
 }
 
@@ -248,6 +249,7 @@ impl Jobs {
                 JobOutcome::Done(output.message.clone()),
                 Finished {
                     command: output.command,
+                    follow_up: output.follow_up,
                     message: output.message,
                 },
             ),
@@ -255,6 +257,7 @@ impl Jobs {
                 JobOutcome::Failed(message.clone()),
                 Finished {
                     command: None,
+                    follow_up: None,
                     message,
                 },
             ),
@@ -262,6 +265,7 @@ impl Jobs {
                 JobOutcome::Cancelled,
                 Finished {
                     command: None,
+                    follow_up: None,
                     message: format!("{} cancelled.", running.name),
                 },
             ),
@@ -433,6 +437,7 @@ impl BakeTask {
         JobOutput {
             command: Some(Box::new(command)),
             message,
+            ..Default::default()
         }
     }
 }

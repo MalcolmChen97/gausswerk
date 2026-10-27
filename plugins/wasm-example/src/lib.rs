@@ -3,7 +3,8 @@
 //! read the document it's lent, and ask the app for actions and edits. It
 //! adds three menu items and a panel (Opacity Filter), whose UI and shapes
 //! in the scene it describes as data for the app to draw, and whose
-//! settings the app keeps between sessions; menu items that edit splats
+//! settings the app keeps between sessions; a menu item whose job ends in
+//! GPU work (Select Brightest 10%); menu items that edit splats
 //! (`edits.rs`), one in a job that reads the higher SH; a file format
 //! (point lists, `points.rs`); a panel that runs a background job (Isolated
 //! Splats, `isolated.rs`); and two viewport tools (Erase Brush and Band
@@ -36,7 +37,7 @@ use exports::gausswerk::plugin::panels::{
 use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::editing::{StateChange, change_states};
 use gausswerk::plugin::host::log;
-use gausswerk::plugin::job_control::{JobOptions, start_job, start_job_with};
+use gausswerk::plugin::job_control::{JobOptions, Progress, start_job, start_job_with};
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
 mod edits;
@@ -160,6 +161,12 @@ impl Guest for Example {
                 "Selects splats brighter than the average (on the GPU)",
             ),
             item(
+                "brightest",
+                "Select Brightest 10%",
+                Menu::Edit,
+                "Selects the brightest tenth of the splats (in the background, then on the GPU)",
+            ),
+            item(
                 "by-opacity",
                 "Color by Opacity",
                 Menu::View,
@@ -201,7 +208,12 @@ impl Guest for Example {
                     Menu::Edit,
                     "A job that never ends",
                 ),
-                item("gpu", "GPU Job", Menu::Edit, "A job that asks for GPU work"),
+                item(
+                    "gpu",
+                    "GPU Job",
+                    Menu::Edit,
+                    "A job that deletes splat 3, then colors by opacity and selects on the GPU",
+                ),
                 item(
                     "bad-edit",
                     "Bad Edit",
@@ -258,6 +270,11 @@ impl Guest for Example {
             "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
             "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
             "brighter" => select_brighter(doc),
+            // A job, for large clouds, that ends in GPU work.
+            "brightest" => {
+                start_job("Select Brightest 10%", "brightest", &[])?;
+                Ok(Vec::new())
+            }
             "by-opacity" => Ok(toggle_colors()),
             "loop" if cfg!(feature = "misbehave") => loop {
                 std::hint::black_box(());
@@ -663,17 +680,7 @@ fn select_faint(doc: &Document) -> Vec<Action> {
 fn select_brighter(doc: &Document) -> Result<Vec<Action>, String> {
     let (mut sum, mut n) = (0.0f64, 0u32);
     for (start, count) in chunks(doc.splat_count()) {
-        let colors = doc.colors(start, count);
-        let selectable = doc.selectable(start, count);
-        for (dc, _) in colors
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(&selectable)
-            .filter(|(_, s)| **s)
-        {
-            let rgb = dc.iter().map(|&c| (0.5 + SH_C0 * c).clamp(0.0, 1.0));
-            let luma: f32 = rgb.zip([0.2126, 0.7152, 0.0722]).map(|(c, w)| c * w).sum();
+        for luma in brightness(doc, start, count) {
             sum += luma as f64;
             n += 1;
         }
@@ -682,15 +689,59 @@ fn select_brighter(doc: &Document) -> Result<Vec<Action>, String> {
         return Err("no splats to compare".into());
     }
     let average = (sum / n as f64) as f32;
+    Ok(vec![select_above(average, "Select Brighter than Average")])
+}
+
+/// The brightness of the selectable splats among `count` from `start`, as
+/// `BRIGHTER` works it out.
+fn brightness(doc: &Document, start: u32, count: u32) -> Vec<f32> {
+    let colors = doc.colors(start, count);
+    let selectable = doc.selectable(start, count);
+    let colors = colors.as_chunks::<3>().0.iter().zip(&selectable);
+    colors
+        .filter(|(_, s)| **s)
+        .map(|(dc, _)| {
+            let rgb = dc.iter().map(|&c| (0.5 + SH_C0 * c).clamp(0.0, 1.0));
+            rgb.zip([0.2126, 0.7152, 0.0722]).map(|(c, w)| c * w).sum()
+        })
+        .collect()
+}
+
+/// A selection, on the GPU, of the splats brighter than `threshold`.
+fn select_above(threshold: f32, label: &str) -> Action {
     let shader = Shader {
         source: BRIGHTER.into(),
-        params: vec![(average, 0.0, 0.0, 0.0)],
+        params: vec![(threshold, 0.0, 0.0, 0.0)],
     };
-    Ok(vec![Action::SelectByFilter((
-        shader,
-        SelectionMode::Set,
-        "Select Brighter than Average".into(),
-    ))])
+    Action::SelectByFilter((shader, SelectionMode::Set, label.into()))
+}
+
+/// The Select Brightest 10% job: finding how bright the brightest tenth
+/// is takes every splat's brightness, held and partly sorted, too slow
+/// for a menu item's call on a large cloud. The job hands back only that
+/// threshold, in a GPU filter that the app runs once the job is done.
+fn select_brightest(doc: &Document, progress: &Progress) -> Result<Vec<Action>, String> {
+    let n = doc.splat_count();
+    let mut lumas = Vec::with_capacity(n as usize);
+    for (start, count) in chunks(n) {
+        lumas.extend(brightness(doc, start, count));
+        progress.report(0.8 * (start + count) as f32 / n as f32);
+    }
+    if lumas.is_empty() {
+        return Err("no splats to compare".into());
+    }
+    let below = lumas.len() - lumas.len().div_ceil(10);
+    // The dimmest splat kept, with the dimmer ones before it.
+    let (dimmer, &mut dimmest, _) = lumas.select_nth_unstable_by(below, f32::total_cmp);
+    // Halfway between it and the brightest left out, so that the GPU's
+    // rounding (it holds colors as half floats) doesn't move splats across.
+    let left_out = dimmer.iter().copied().fold(-1.0, f32::max);
+    let threshold = (left_out + dimmest) / 2.0;
+    progress.report(1.0);
+    Ok(vec![
+        Action::Status(format!("Brighter than {threshold:.3}")),
+        select_above(threshold, "Select Brightest 10%"),
+    ])
 }
 
 fn toggle_colors() -> Vec<Action> {

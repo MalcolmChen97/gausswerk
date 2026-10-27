@@ -2457,6 +2457,7 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
                 command: SelectionChange::select_all(doc_ref())
                     .map(|c| Box::new(c) as Box<dyn gw_core::Command>),
                 message: "Done!".into(),
+                ..Default::default()
             })
         };
         harness
@@ -5018,6 +5019,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
             Ok(JobOutput {
                 command: None,
                 message: "rendered".into(),
+                ..Default::default()
             })
         }),
     };
@@ -5964,6 +5966,43 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).splats.sh_rest, before);
+}
+
+/// A sandboxed plugin's job that ends in GPU work: it finds how bright the
+/// brightest tenth of the splats is, and the app selects them with the
+/// filter it hands back, once the job's done, as an undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Every tenth splat white, the rest grey.
+    let mut cloud = grid_cloud();
+    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = [if i % 10 == 1 { 1.8 } else { 0.0 }; 3];
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    harness.state_mut().run_menu_item("Select Brightest 10%");
+    harness.step();
+    assert!(harness.state().jobs.is_busy(), "running in the background");
+    finish_job(&mut harness);
+    settle(&mut harness);
+
+    assert_eq!(doc(&harness).selected_count(), 1_000);
+    assert!(doc(&harness).state[1].is_selected() && !doc(&harness).state[2].is_selected());
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select Brightest 10%")
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
 }
 
 /// A sandboxed plugin's tools in the real app: the Erase Brush's strokes

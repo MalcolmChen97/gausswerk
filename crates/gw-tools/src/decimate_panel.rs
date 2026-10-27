@@ -80,6 +80,7 @@ impl DecimatePanel {
                 return Ok(JobOutput {
                     command: None,
                     message: "Nothing to merge: already within the budget.".into(),
+                    ..Default::default()
                 });
             }
             let message = format!(
@@ -91,6 +92,7 @@ impl DecimatePanel {
             Ok(JobOutput {
                 command: Some(Box::new(command)),
                 message,
+                ..Default::default()
             })
         });
         self.job.start(handle);

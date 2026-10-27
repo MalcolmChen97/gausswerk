@@ -762,34 +762,96 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     assert!(app.doc.state[10].is_selected());
 }
 
+/// The selection by GPU filter among `actions`: its shader's first
+/// parameter and its label.
+fn filter_selection(actions: &[ToolAction]) -> Option<(f32, &str)> {
+    actions.iter().find_map(|a| match a {
+        ToolAction::Select(SelectionStep {
+            shape: SelectionShape::Shader(filter),
+            label,
+            ..
+        }) => Some((filter.params[0][0], label.as_deref()?)),
+        _ => None,
+    })
+}
+
 #[test]
-fn a_job_can_be_cancelled_and_cant_ask_for_gpu_work() {
+fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     let Some(plugin) = load(limits()) else {
         return;
     };
     let mut registry = Registry::default();
     registry.register(plugin);
-    let doc = document();
-    let mut job = |label: &str| {
-        let mut actions = run_in_app(&mut registry, label, &doc).expect("it runs");
+    let mut doc = document();
+    let mut job = |label: &str, doc: &Document| {
+        let mut actions = run_in_app(&mut registry, label, doc).expect("it runs");
         take_job(&mut actions).expect("a job asked for")
     };
 
     // It never checks: the host stops it.
     let started = Instant::now();
-    let endless = run_job(job("Endless Job"), Some(Duration::from_millis(200)));
+    let endless = run_job(job("Endless Job", &doc), Some(Duration::from_millis(200)));
     assert_eq!(endless.err(), Some(JobError::Cancelled));
     assert!(started.elapsed() < Duration::from_secs(2));
 
-    let gpu = run_job(job("GPU Job"), None).err();
-    assert!(
-        matches!(&gpu, Some(JobError::Failed(m)) if m.contains("GPU")),
-        "{gpu:?}"
+    // Its edit, then its GPU work in the order asked, then its status.
+    let Ok(output) = run_job(job("GPU Job", &doc), None) else {
+        panic!("the job fails");
+    };
+    assert_eq!(output.message, "GPU work asked for");
+    let mut command = output.command.expect("an edit");
+    command.apply(&mut doc);
+    assert!(doc.state[3].is_deleted());
+    let follow_up = output.follow_up.expect("GPU work to do");
+    let mut actions = Vec::new();
+    with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
+    let [
+        ToolAction::SetSplatColors(Some(colors)),
+        ToolAction::Select(_),
+    ] = &actions[..]
+    else {
+        panic!("colors, then a selection, not {} actions", actions.len());
+    };
+    assert!(colors.source.contains("splat_opacity"));
+    assert_eq!(
+        filter_selection(&actions),
+        Some((0.5, "Select Brighter than Grey"))
     );
 
     // Only the jobs' own instances stopped.
+    let doc = document();
     let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
     assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+}
+
+#[test]
+fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    // Splats 1, 11, 21, … white: a tenth of the selectable ones (splat 0
+    // is hidden).
+    let mut doc = document();
+    for (i, dc) in doc.splats.sh_dc.iter_mut().enumerate() {
+        *dc = [if i % 10 == 1 { 1.8 } else { 0.0 }; 3];
+    }
+    let mut actions = run_in_app(&mut registry, "Select Brightest 10%", &doc).expect("it runs");
+    let job = take_job(&mut actions).expect("a job asked for");
+    assert_eq!(job.name, "Select Brightest 10%");
+    let Ok(output) = run_job(job, None) else {
+        panic!("the job fails");
+    };
+    assert!(output.command.is_none(), "no edit");
+    let mut actions = Vec::new();
+    let follow_up = output.follow_up.expect("GPU work to do");
+    with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
+    // Halfway between grey (0.5) and white (1).
+    let (threshold, label) = filter_selection(&actions).expect("a selection by filter");
+    assert!((threshold - 0.75).abs() < 1e-5, "{threshold}");
+    assert_eq!(label, "Select Brightest 10%");
+    assert_eq!(output.message, "Brighter than 0.750");
 }
 
 #[test]
@@ -1465,6 +1527,37 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status();
     assert_eq!(status.as_deref(), Some("Mark Test: released"));
+}
+
+#[test]
+fn a_tools_hits_can_ask_for_gpu_work_done_at_its_next_update() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Mark Test"));
+    harness.run();
+    let app = harness.state_mut();
+    app.actions.clear();
+    assert!(app.hits(&[5, 6]).is_none(), "no edit");
+    assert!(app.actions.is_empty(), "nothing until the tool's update");
+    harness.run();
+    let actions = &harness.state().actions;
+    assert!(matches!(
+        &actions[..],
+        [
+            ToolAction::Status(_),
+            ToolAction::SetSplatColors(None),
+            ToolAction::Select(_)
+        ]
+    ));
+    assert_eq!(
+        filter_selection(actions),
+        Some((0.5, "Select Brighter than Grey"))
+    );
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("2 hits"));
 }
 
 #[test]

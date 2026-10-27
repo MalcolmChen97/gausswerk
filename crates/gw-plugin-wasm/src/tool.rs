@@ -25,7 +25,7 @@ use crate::bindings::optional::exports::gausswerk::plugin::tools::{
     ToolInfo,
 };
 use crate::panel::{MAX_SHAPES, color32, draw, kept_settings};
-use crate::{CallError, Instance, check, edit};
+use crate::{Action, CallError, Instance, apply_gpu, check, edit};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
@@ -130,6 +130,9 @@ pub(crate) struct WasmTool {
     /// A message for the status bar, shown at the next `update`: `hits`
     /// can't show one itself.
     status: Option<String>,
+    /// The GPU work `hits` asked for (filters, colors), done at the next
+    /// `update`, after its edit, for the same reason.
+    gpu: Vec<Action>,
 }
 
 impl WasmTool {
@@ -153,6 +156,7 @@ impl WasmTool {
             marks: Vec::new(),
             options: None,
             status: None,
+            gpu: Vec::new(),
         }
     }
 
@@ -353,13 +357,13 @@ impl Tool for WasmTool {
     ) -> Option<Box<dyn Command>> {
         let indices = indices(hits, doc.state.len());
         let outcome = match self.instance.hits(&self.info.id, &indices, doc) {
-            Ok((actions, edits)) => edit::outcome(&self.info.name, actions, edits, doc)
-                .ok_or_else(|| "`hits` can't ask for GPU work (a filter or colors)".into()),
+            Ok((actions, edits)) => Ok(edit::outcome(&self.info.name, actions, edits, doc)),
             Err(e) => Err(e.to_string()),
         };
         match outcome {
             Ok(outcome) => {
                 self.status = outcome.status;
+                self.gpu = outcome.gpu;
                 outcome.command
             }
             Err(e) => {
@@ -454,6 +458,10 @@ impl Tool for WasmTool {
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         if let Some(status) = self.status.take() {
             ctx.set_status(status);
+        }
+        // After `hits`' edit, which the app made when it handed them over.
+        for action in std::mem::take(&mut self.gpu) {
+            apply_gpu(action, ctx);
         }
         // Taken by `claim_keys` this frame; dropped while edits can't be
         // made, as the pointer is.

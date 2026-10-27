@@ -12,13 +12,45 @@ use gw_core::Command;
 use gw_core::capture::depth::ViewMaps;
 use gw_core::progress::{Cancelled, Progress, Span};
 
-/// What a finished job hands back to the app.
+use crate::EditorContext;
+
+/// What a finished job hands back to the app. Build it with the struct
+/// update syntax, `JobOutput { command, message, ..Default::default() }`,
+/// so that fields added later get their defaults.
 #[derive(Default)]
 pub struct JobOutput {
     /// An edit to run through the undo history.
     pub command: Option<Box<dyn Command>>,
     /// Shown in the status bar, e.g. "Filled 120 cells".
     pub message: String,
+    /// What to do on the UI thread once `command` is made; set it with
+    /// [`JobOutput::then`].
+    pub follow_up: Option<FollowUp>,
+}
+
+/// Work a finished job leaves for the UI thread, run with the editor's
+/// context right after the job's edit: what only the app can do, such as
+/// GPU work ([`EditorContext::select_by_filter`],
+/// [`EditorContext::set_splat_colors`]). The job's own thread has no
+/// context to ask with.
+///
+/// `for<'a>` (a "higher-ranked" bound) says the closure takes a context of
+/// any lifetime: the job is made long before the app knows what the
+/// context it's handed will borrow, so it can't name one.
+pub type FollowUp = Box<dyn for<'a> FnOnce(&mut EditorContext<'a>) + Send + 'static>;
+
+impl JobOutput {
+    /// Has `f` run with the editor's context once the job's edit is made,
+    /// e.g. `.then(move |ctx| ctx.select_by_filter(filter, mode, label))`.
+    /// The document is then as the job saw it, plus its edit: the app
+    /// makes no edits while a job runs. What `f` asks for is done like a
+    /// menu item's (a selection by filter is an undo step of its own).
+    pub fn then(self, f: impl for<'a> FnOnce(&mut EditorContext<'a>) + Send + 'static) -> Self {
+        Self {
+            follow_up: Some(Box::new(f)),
+            ..self
+        }
+    }
 }
 
 /// Why a job ended without output.

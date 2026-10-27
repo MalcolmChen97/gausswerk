@@ -2,7 +2,8 @@
 
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
 formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
-(tools' saved settings), 9 (compiled plugins kept between runs) and 10 (tools' keys) are implemented (`gw-plugin-wasm`, example guest
+(tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys) and 11
+(jobs that end in GPU work) are implemented (`gw-plugin-wasm`, example guest
 `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -323,6 +324,38 @@ plugin sandbox, a Web Worker per plugin):
   its circle redrawn at once. Its `misbehave` Mark Test asks for Delete and H (both the
   app's), and for Escape, D and F5, which it doesn't get; Delete deletes splat 2.
 
+## What's in phase 11
+
+- WIT 0.1.10: no new types or functions. A job's actions (and a tool's `hits`') may now
+  include `select-by-filter` and `set-splat-colors`, which failed the call before. The
+  `action` variant had those cases already, so only the documented behaviour changes;
+  the version goes up since the contract changed (on an older host such a job fails).
+- A job runs on a worker thread, where there's no `EditorContext` to ask the GPU with.
+  So `gw_plugin_api::JobOutput` gained `follow_up`: a closure the app runs on the UI
+  thread with an editor context right after the job's command
+  (`GausswerkApp::run_follow_up`, from `poll_job`), set with `JobOutput::then`. A closure
+  rather than a list of GPU requests keeps the API small and lets compiled-in jobs ask
+  for anything a menu item can, while what the GPU does stays in the host. Its type is
+  higher-ranked (`for<'a> FnOnce(&mut EditorContext<'a>)`): the job can't know which
+  borrow the context it's handed will hold. A new field breaks struct literals, so the
+  app's and `gw-tools`' `JobOutput { command, message }` gained `..Default::default()`.
+- The order is the job's command (edits and selections, one undo step), then the GPU
+  actions in the order asked (a selection by filter is a step of its own, as from a menu
+  item, after the edit: the filter runs on the document the edit left), then the status.
+  The app makes no edits while a job runs, so the job's copy of the document was
+  current. As for a menu item, a frame takes one selection step, so of two
+  `select-by-filter`s the last wins.
+- `edit::outcome` keeps the GPU actions (`Outcome::gpu`) instead of failing;
+  `job::output` puts them in the follow-up, and `WasmTool` keeps a `hits` call's with its
+  status, doing them at its next `update`, which has a context (the same frame, after
+  the app made the edit). `lib.rs`'s `apply_gpu` is shared with menu items' `apply`.
+- The example's Select Brightest 10% (Edit menu) starts a job that reads every splat's
+  brightness and finds the tenth brightest (`select_nth_unstable`: work that would hold
+  up the UI on a large cloud), then hands back a filter with the threshold halfway
+  between the dimmest splat kept and the brightest left out, so the GPU's half-float
+  colors don't move splats across. Its `misbehave` GPU Job deletes splat 3, then asks for
+  colors and a selection; the Mark Test's `hits` asks for both too.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -354,8 +387,6 @@ plugin sandbox, a Web Worker per plugin):
   under the pointer (a GPU pick), and a gizmo. Escape for a tool that needs it: the
   tool would have to say whether it used the key (as `Tool::cancel` does), so that the
   app can leave the tool otherwise; that's a new function, not a name in `keys`.
-- **Jobs that end in GPU work** (a filter or colors), which needs `JobOutput` to carry
-  more than an edit.
 - **Mesh and project formats**, as splat formats are; a resolver import for files a
   file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes

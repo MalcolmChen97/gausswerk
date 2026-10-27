@@ -228,24 +228,29 @@ impl Template {
                 Err(JobError::Failed(format!("the plugin stopped: {why}")))
             }
             Ok(Err(message)) => Err(JobError::Failed(message)),
-            Ok(Ok((actions, edits))) => output(&request.name, actions, edits, &doc),
+            Ok(Ok((actions, edits))) => Ok(output(&request.name, actions, edits, &doc)),
         }
     }
 }
 
 /// What a finished job comes to: its edits and selections as one undoable
-/// edit, its last status as the message. `doc` is the copy it ran on, the
-/// same as the app's document when the job's output is applied.
-fn output(
-    name: &str,
-    actions: Vec<Action>,
-    edits: Vec<Edit>,
-    doc: &Document,
-) -> Result<JobOutput, JobError> {
-    let outcome = edit::outcome(name, actions, edits, doc)
-        .ok_or("a job can't ask for GPU work (a filter or colors)")?;
-    Ok(JobOutput {
+/// edit, then its GPU work in the order asked, done on the UI thread with
+/// the editor's context, and its last status as the message. `doc` is the
+/// copy it ran on, the same as the app's document when the job's output
+/// is applied.
+fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Document) -> JobOutput {
+    let outcome = edit::outcome(name, actions, edits, doc);
+    let output = JobOutput {
         command: outcome.command,
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
+        ..Default::default()
+    };
+    if outcome.gpu.is_empty() {
+        return output;
+    }
+    output.then(move |ctx| {
+        for action in outcome.gpu {
+            crate::apply_gpu(action, ctx);
+        }
     })
 }

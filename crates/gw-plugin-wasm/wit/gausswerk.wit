@@ -17,9 +17,11 @@
 // type a guest already uses is not: a variant must have exactly the cases
 // the host expects, and a record the fields, so a new `action` or widget
 // kind goes in a new type used by new functions. A change that breaks guests
-// bumps the minor version (0.2.0).
+// bumps the minor version (0.2.0). The patch version also goes up when the
+// host lets guests do more with what they already send: from 0.1.10, jobs
+// and tools' `hits` may ask for GPU work, which failed before.
 
-package gausswerk:plugin@0.1.9;
+package gausswerk:plugin@0.1.10;
 
 interface types {
     // The app menu an item goes in.
@@ -422,9 +424,11 @@ interface jobs {
     // it was when the job started (the app makes no edits while a job
     // runs). It has no time limit, but the user can cancel it, which stops
     // it where it is. Once it returns, its edits (`editing`) and `select`s
-    // become one undoable edit and its last `status` the message shown;
-    // asking for GPU work (`select-by-filter`, `set-splat-colors`) fails
-    // the job.
+    // become one undoable edit, then its GPU work (`select-by-filter`,
+    // `set-splat-colors`) is done in the order asked, on the document as
+    // that edit left it (a selection by filter is an undo step of its
+    // own), and its last `status` is the message shown. (Before 0.1.10,
+    // GPU work failed the job.)
     run-job: func(job: string, input: list<u8>, doc: borrow<document>, progress: borrow<progress>) -> result<list<action>, string>;
 }
 
@@ -645,8 +649,9 @@ interface tools {
     input: func(tool: string, pointer: pointer, doc: borrow<document>) -> result<response, string>;
     // The splats a stroke with `purpose: tool` hit, once it finished.
     // Its edits and `select`s become one undoable edit (named after the
-    // tool if there are several), and its last `status` the message shown;
-    // GPU work (`select-by-filter`, `set-splat-colors`) can't be asked for.
+    // tool if there are several), then its GPU work (`select-by-filter`,
+    // `set-splat-colors`) is done, as a job's is, and its last `status` is
+    // the message shown. (Before 0.1.10, GPU work failed the call.)
     hits: func(tool: string, hits: list<u32>, doc: borrow<document>) -> result<list<action>, string>;
     // Another tool was picked: drop what's half done.
     deactivate: func(tool: string);
@@ -727,7 +732,7 @@ interface tool-keys {
     key: func(tool: string, event: key-event, doc: borrow<document>) -> result<response, string>;
 }
 
-// Everything a plugin can export, as of 0.1.9. A guest that needs less can
+// Everything a plugin can export, as of 0.1.10. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {

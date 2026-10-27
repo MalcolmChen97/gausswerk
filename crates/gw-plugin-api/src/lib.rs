@@ -40,8 +40,8 @@ pub use format::{
 };
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
-    FolderJob, FolderWork, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, MapSize,
-    ViewDepthRequest, ViewJob, ViewPick, ViewWork,
+    FolderJob, FolderWork, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
+    MapSize, ViewDepthRequest, ViewJob, ViewPick, ViewWork,
 };
 pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;

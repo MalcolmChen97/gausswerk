@@ -3,11 +3,16 @@
 - Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
   work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
-  message); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
+  message, and a `follow_up`, set with `.then(|ctx| ..)`: a `FollowUp`, `Box<dyn for<'a>
+  FnOnce(&mut EditorContext<'a>) + Send>`, for GPU work and other things only the UI
+  thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
   shows it in a panel). Natively a worker thread (`Background`), on the web run on the UI
   thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
   built against the document it started from); opening a scene cancels it. The status bar
-  shows progress and Cancel.
+  shows progress and Cancel. `poll_job` (start of the frame) executes the command, then
+  `run_follow_up` calls the follow-up with an `editor_context!` on `frame_actions` (the
+  transform target worked out again after the command), so its actions are done with the
+  frame's, before the render that a selection step needs; the job's message is the status.
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
   `app/plugins.rs::registry()` loads `gw_tools::BuiltIn`, then each plugin crate behind its
@@ -161,7 +166,11 @@
   `WasmTool::claim_keys` takes those keys' `Event::Key`s (press, repeat, release; not with
   Ctrl/Cmd) out of egui's input, and `update` sends each as `key` (dropped while
   `!can_edit`); the answer goes through `respond`, shared with `input`. `Instance::key`
-  allows edits and jobs and calls `changed`.
+  allows edits and jobs and calls `changed`. WIT 0.1.10 lets jobs and `hits` ask for GPU
+  work: `edit::outcome` keeps `select-by-filter` and `set-splat-colors` in `Outcome::gpu`
+  (in order) instead of failing; `job::output` hands them over as the `JobOutput`'s
+  follow-up, and `WasmTool` keeps them with its status for the next `update`, both done
+  by `lib.rs`'s `apply_gpu` (shared with `apply`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

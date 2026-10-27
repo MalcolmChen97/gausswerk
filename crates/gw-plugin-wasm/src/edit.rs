@@ -273,38 +273,47 @@ pub(crate) fn take(store: &mut Store<State>) -> Vec<Edit> {
 }
 
 /// What a finished job or a tool's hits come to: `edits`, then the
-/// selections among `actions`, as one undoable edit named `name`.
+/// selections among `actions`, as one undoable edit named `name`, and the
+/// GPU work to do after it.
 pub(crate) struct Outcome {
     pub command: Option<Box<dyn Command>>,
+    /// The `select-by-filter`s and `set-splat-colors` among the actions,
+    /// in order: they need the app's editor context, which the call that
+    /// asked for them didn't have, so they're done after `command`
+    /// (`crate::apply_gpu`).
+    pub gpu: Vec<Action>,
     /// The last status asked for.
     pub status: Option<String>,
 }
 
 /// The [`Outcome`] of `edits` and `actions` asked for by a call on `doc`,
-/// as the document will be when it's applied. `None` if `actions` ask for
-/// GPU work (a filter or colors), which can't be part of one edit.
+/// as the document will be when it's applied.
 pub(crate) fn outcome(
     name: &str,
     actions: Vec<Action>,
     edits: Vec<Edit>,
     doc: &Document,
-) -> Option<Outcome> {
+) -> Outcome {
     let mut sequence = Commands::new(doc);
     let mut commands: Vec<_> = edits.into_iter().map(|e| Some(sequence.edit(e))).collect();
-    let mut status = None;
+    let (mut gpu, mut status) = (Vec::new(), None);
     for action in actions {
         match action {
             Action::Select((indices, mode, label)) => {
                 commands.push(sequence.select(indices, mode.into(), label));
             }
             Action::Status(message) => status = Some(message),
-            Action::SelectByFilter(_) | Action::SetSplatColors(_) => return None,
+            // `@` names the whole action the pattern matched.
+            gpu_work @ (Action::SelectByFilter(_) | Action::SetSplatColors(_)) => {
+                gpu.push(gpu_work)
+            }
         }
     }
-    Some(Outcome {
+    Outcome {
         command: Batch::of(name, commands),
+        gpu,
         status,
-    })
+    }
 }
 
 /// Turns a call's edits and selections into commands, in order.

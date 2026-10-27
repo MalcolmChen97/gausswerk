@@ -676,7 +676,8 @@ impl GausswerkApp {
             .is_some_and(|doc| Arc::strong_count(doc) > 1)
     }
 
-    /// Advances the background job; once it has finished, runs its edit.
+    /// Advances the background job; once it has finished, runs its edit,
+    /// then its follow-up (whose actions are done with this frame's).
     /// Returns its message for the status bar then.
     fn poll_job(&mut self, ctx: &egui::Context) -> Option<String> {
         // A finished job's edit waits until a project save has let go of
@@ -688,7 +689,24 @@ impl GausswerkApp {
         if let Some(command) = finished.command {
             self.execute(command);
         }
+        if let Some(follow_up) = finished.follow_up {
+            self.run_follow_up(follow_up);
+        }
         Some(finished.message)
+    }
+
+    /// Runs a finished job's follow-up with an editor context like a menu
+    /// item's, on the document as the job's edit left it.
+    fn run_follow_up(&mut self, follow_up: gw_plugin_api::FollowUp) {
+        let camera = self.camera_focus();
+        // Worked out again after the edit (and kept for the frame).
+        let target = self.transform_target();
+        let busy = self.pending_selection.is_some();
+        let (Some(doc), Some(target)) = (&self.document, target) else {
+            return;
+        };
+        let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        follow_up(&mut editor);
     }
 
     /// Undoes the active tool's last step if it has a pending edit (like a

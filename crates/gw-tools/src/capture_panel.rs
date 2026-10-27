@@ -84,6 +84,7 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
                 new,
             })),
             message,
+            ..Default::default()
         })
     };
     Some(ctx.run_folder_job("Attach Capture", ATTACH_TITLE, work))
@@ -145,6 +146,7 @@ impl CapturePanel {
             Ok(JobOutput {
                 command: None,
                 message: text,
+                ..Default::default()
             })
         };
         self.job

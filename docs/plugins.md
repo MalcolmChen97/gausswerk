@@ -259,7 +259,7 @@ Grey out your buttons with it.
 | `ctx.compute_values(shader)` | Works out a number per splat on the GPU (`ValuesHandle`, below) |
 | `ctx.set_splat_colors(colors)` | Draws the splats with a WGSL color per splat until set again (below); `None` draws them as they are |
 | `ctx.pick(px)` | The surface point at a viewport pixel, a few frames later (`PickHandle`); `SurfacePicker` wraps it for click-to-pick tools |
-| `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run |
+| `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run (below) |
 | `ctx.run_view_job(name, request, work)` | The same, after the app renders a capture's views' depth |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
@@ -288,6 +288,27 @@ set them).
 Results that come back later (picks, hits, jobs) arrive as handles you keep in your
 struct and check each frame. `widgets::PanelJob` shows a job's progress, a Cancel
 button and its outcome message.
+
+A job's work returns a `JobOutput`: the command to run, the message to show, and,
+optionally, what to do on the UI thread right after the command, with the editor's
+context (`then`), for what the worker thread has no context to ask for, such as GPU work.
+The document is then as the job saw it plus its command, since the app makes no edits
+while a job runs:
+
+```rust
+ctx.run_job("Select Bright", move |progress| {
+    let threshold = brightest_tenth(&colors, progress)?; // copied out before
+    let output = JobOutput {
+        message: format!("Above {threshold}"),
+        ..Default::default()
+    };
+    Ok(output.then(move |ctx| {
+        ctx.select_by_filter(above(threshold), SelectionMode::Set, "Select Bright")
+    }))
+});
+```
+
+Build a `JobOutput` with `..Default::default()` for the fields you leave out.
 
 ## Running a rule on the GPU
 
@@ -659,8 +680,11 @@ UI stays responsive:
 - once that call returns, the app runs the plugin's `run-job(job, input, doc, progress)`
   (the `jobs` export) on a worker thread, and `progress.report(fraction)` moves its bar;
 - what it returns is done when it finishes: its `select`s and edits (see below) as one
-  undoable edit, its last `status` as the message. GPU work (`select-by-filter`,
-  `set-splat-colors`) can't be asked for from a job.
+  undoable edit, then its GPU work (`select-by-filter`, `set-splat-colors`) in the order
+  asked, on the document as that edit left it (a selection by filter is an undo step of
+  its own, as from a menu item), and its last `status` as the message.
+  The example's Select Brightest 10% works out in a job how bright the brightest tenth
+  is (every splat's brightness, partly sorted), and ends with a GPU filter for it.
 
 As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
 and the document, which is a copy of the one when the job started (the app makes no edits
@@ -729,7 +753,7 @@ pointer does rather than handing it a frame to draw:
   whole, edits included;
 - a stroke with `purpose: tool` isn't selected: once it finishes, its hits go to
   `hits(tool, hits, doc)`, whose edits and selections become one undo step (a brush that
-  deletes, hides or recolors what it touches);
+  deletes, hides or recolors what it touches), followed by its GPU work, as a job's;
 - `options(tool)` lists widgets for the options bar (the panels' kinds), and
   `set-option(tool, event)` hears what the user did to them; `deactivate(tool)` says
   another tool was picked;
@@ -803,8 +827,8 @@ Some things still need changes to the app or the renderer:
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
 - sandboxed plugins (above) only add menu items, panels, splat formats, jobs, tools and
-  splat edits so far (no mesh or project formats; jobs can't ask for GPU work, tools
-  can't have Escape), and not in the web build.
+  splat edits so far (no mesh or project formats; tools can't have Escape), and not in
+  the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.
