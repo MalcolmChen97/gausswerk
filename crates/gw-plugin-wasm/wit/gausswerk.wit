@@ -18,7 +18,7 @@
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.1;
+package gausswerk:plugin@0.1.2;
 
 interface types {
     // The app menu an item goes in.
@@ -80,6 +80,9 @@ interface host {
         // Centers in their layer's space, x, y, z per splat, for splats
         // `start..start + count` (clamped to the end).
         positions: func(start: u32, count: u32) -> list<f32>;
+        // Centers in the scene (world space), with each layer's transform
+        // applied, as overlays are drawn. Since 0.1.2.
+        world-positions: func(start: u32, count: u32) -> list<f32>;
         // Opacities as stored: before the sigmoid.
         opacities: func(start: u32, count: u32) -> list<f32>;
         // Base colors as stored: SH DC coefficients, r, g, b per splat.
@@ -220,8 +223,68 @@ world plugin {
     export run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
 }
 
+// Lines and markers a panel draws in the 3D scene: depth tested, in world
+// space, whether or not the panel's tab is open. Since 0.1.2.
+interface overlays {
+    use host.{document};
+
+    // A point in the scene.
+    type point = tuple<f32, f32, f32>;
+    // sRGB-encoded red, green, blue, and alpha (below 1 is see-through), 0
+    // to 1.
+    type rgba = tuple<f32, f32, f32, f32>;
+
+    record line {
+        a: point,
+        b: point,
+        // In points, as the UI's sizes.
+        width: f32,
+        color: rgba,
+    }
+
+    // A round dot facing the camera.
+    record marker {
+        center: point,
+        // In points.
+        radius: f32,
+        color: rgba,
+    }
+
+    variant shape {
+        line(line),
+        marker(marker),
+    }
+
+    // What panel `panel` draws. Asked like `view`: once, then after the
+    // plugin's events and menu items, after the panel's `view`, and
+    // whenever the document changes; kept otherwise, so it needn't be
+    // asked every frame. Same short time limit as `view`. At most 10000
+    // shapes.
+    overlay: func(panel: string, doc: borrow<document>) -> list<shape>;
+}
+
+// A panel's settings, kept between sessions by the app. Since 0.1.2.
+interface settings {
+    // The settings to keep, in whatever form the plugin likes (at most
+    // 64 kB), or none. Asked when the app quits.
+    save-settings: func(panel: string) -> option<string>;
+    // Settings saved in an earlier session, handed back when the plugin
+    // loads. They may be from an older version of the plugin: ignore what
+    // doesn't parse.
+    load-settings: func(panel: string, saved: string);
+}
+
 // A plugin with panels. Since 0.1.1; a guest built for `plugin` still loads.
 world plugin-with-panels {
     include plugin;
     export panels;
+}
+
+// Everything a plugin can export, as of 0.1.2. A guest that needs less can
+// use a smaller world, or declare its own from these interfaces; the host
+// looks for each export on its own.
+world full-plugin {
+    include plugin-with-panels;
+    export overlays;
+    export settings;
 }

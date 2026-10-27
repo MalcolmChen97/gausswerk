@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use gw_plugin_api::egui;
-use gw_plugin_api::glam::{Quat, Vec3};
-use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState};
+use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
+use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState, Trs};
 use gw_plugin_api::{
-    CameraFocus, EditorContext, LightingSettings, Registry, SelectionSettings, ToolAction,
-    TransformSettings, TransformTarget, ViewSettings,
+    CameraFocus, EditorContext, LightingSettings, OverlayContext, Registry, ScenePainter,
+    SelectionSettings, ToolAction, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
@@ -280,6 +281,8 @@ struct App {
     doc: Document,
     /// What the panel asked for, every frame's.
     actions: Vec<ToolAction>,
+    /// What the panels drew in the scene last frame.
+    scene: SceneGeometry,
     panel: &'static str,
 }
 
@@ -291,6 +294,7 @@ impl App {
             registry,
             doc: document(),
             actions: Vec::new(),
+            scene: SceneGeometry::default(),
             panel,
         }
     }
@@ -303,6 +307,22 @@ impl App {
             .find(|p| p.title() == self.panel)
             .expect("the panel is registered");
         with_context(&self.doc, &mut self.actions, |ctx| panel.ui(ui, ctx));
+        // Every panel's overlay, open or not, as the viewport does.
+        let scene = ScenePainter::new(1.0);
+        let ctx = OverlayContext {
+            document: &self.doc,
+            painter: ui.painter(),
+            scene: &scene,
+            rect: ui.max_rect(),
+            view: ViewInfo {
+                view: Mat4::IDENTITY,
+                proj: Mat4::IDENTITY,
+            },
+        };
+        for panel in self.registry.panels_mut() {
+            panel.viewport_overlay(&ctx);
+        }
+        self.scene = scene.take();
     }
 
     /// The edits asked for so far, applied to the document.
@@ -518,4 +538,73 @@ fn a_panel_leaves_slow_work_for_update() {
     let after = ids(&plugin);
     assert!(after.contains(&("count".into(), "2,000,001 of 2,000,001 splats below".into())));
     assert!(!after.iter().any(|(id, _)| id == "recount"));
+}
+
+#[test]
+fn a_panel_draws_in_the_scene_while_its_plugin_says_so() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let mut app = App::new(plugin, "Opacity Filter");
+    // The layer moved up by 10: overlays are in world space.
+    app.doc.layers[0].transform = Trs {
+        translation: Vec3::new(0.0, 10.0, 0.0),
+        ..Trs::IDENTITY
+    };
+    let mut harness = harness(app);
+    harness.run();
+    assert!(harness.state().scene.is_empty(), "nothing until previewing");
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    let lines = &harness.state().scene.lines;
+    // A box around the faint splats: splats 3 to 149,997 along x.
+    assert_eq!(lines.len(), 12);
+    let xs = lines.iter().flat_map(|l| [l.a.x, l.b.x]);
+    let (min, max) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    assert_eq!((min, max), (3.0, 149_997.0));
+    assert!(lines.iter().all(|l| l.a.y == 10.0 && l.b.y == 10.0));
+    assert_eq!(lines[0].color, [255, 38, 26, 255]);
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    assert!(harness.state().scene.is_empty());
+}
+
+#[test]
+fn a_panels_settings_are_kept_between_sessions() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let mut first = harness(App::new(plugin, "Opacity Filter"));
+    first.run();
+    first.get_by_label("Show").click();
+    first.run();
+    let saved = first.state().registry.save_settings();
+    let mine = &saved["panel/Opacity Filter"];
+    assert!(mine.starts_with("1 0.1 0 1 "), "{mine}");
+
+    // The next session: a new instance of the plugin, with the settings.
+    let mut registry = Registry::default();
+    registry.register(load(Limits::default()).unwrap());
+    registry.load_settings(&saved);
+    let mut next = harness(App {
+        registry,
+        ..App::new(load(Limits::default()).unwrap(), "Opacity Filter")
+    });
+    next.run();
+    assert_eq!(next.state().scene.lines.len(), 12, "previewing again");
+
+    // Settings it doesn't understand are left alone.
+    let plugin = load(Limits::default()).unwrap();
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let garbled = [("panel/Opacity Filter".to_owned(), "9 x".to_owned())].into();
+    registry.load_settings(&garbled);
+    let mut other = harness(App {
+        registry,
+        ..App::new(load(Limits::default()).unwrap(), "Opacity Filter")
+    });
+    other.run();
+    assert!(other.state().scene.is_empty());
 }

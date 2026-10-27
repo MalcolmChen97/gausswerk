@@ -1,6 +1,6 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
-Status: phases 1 (menu items) and 2 (panels) are implemented (`gw-plugin-wasm`, example
+Status: phases 1 (menu items) and 2 (panels, their overlays and settings) are implemented (`gw-plugin-wasm`, example
 guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -106,9 +106,20 @@ plugin sandbox, a Web Worker per plugin):
   about 5 µs for a cached view, so the example counts in `view` only up to 2 million
   splats, and in `update` otherwise (when the slider is let go, or with a Count
   button).
+- WIT 0.1.2: the `overlays` interface (`overlay(panel, doc) -> list<shape>`, lines and
+  markers in world space, with `document.world-positions` to put them there) and the
+  `settings` interface (`save-settings` / `load-settings` strings, at most 64 kB), both
+  optional, in the world `full-plugin`. An overlay is cached like a view, keyed by the
+  document's revision and a count of the plugin's state-changing calls (menu items,
+  events, loaded settings), and dropped whenever its panel's view is asked again (the
+  view may change what it shows), with a repaint asked for since the viewport may have
+  been drawn first that frame. The example draws a box around the splats below the
+  threshold while previewing, and keeps its threshold, mode, preview and color.
 - Tests draw panels with egui_kittest without a GPU: clicks become edits, views are
-  cached, bad views are turned away, a slow view switches the plugin off, and a 0.1.0
-  component still loads.
+  cached, bad views are turned away, a slow view switches the plugin off, overlays are
+  in world space, settings come back in a new instance, and a 0.1.0 component still
+  loads. One app test (feature `wasm-plugins`, on the GPU) runs the example in the real
+  app: the panel in the dock, its preview and box rendered, its selection undone.
 
 ## Costs
 
@@ -124,9 +135,6 @@ plugin sandbox, a Web Worker per plugin):
 
 ## Next phases
 
-- **Panel overlays and settings:** `overlay(panel, view) -> list<shape>` for lines and
-  markers in the scene (drawn every frame, so a short time limit too), and
-  `save-settings` / `load-settings` strings, as `Panel` has.
 - **More widgets** as plugins need them: numbers typed in (drag values), multi-line
   text, images, plots. A new case in `widget-kind` changes the type, which components
   built before it no longer match (wasmtime checks that a variant has exactly the cases

@@ -5713,3 +5713,97 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
     );
     assert_eq!(selected(&harness), 3);
 }
+
+/// The example sandboxed plugin (`plugins/wasm-example`), built once per
+/// test run; `None` without the `wasm32-wasip2` target.
+#[cfg(feature = "wasm-plugins")]
+fn wasm_example() -> Option<&'static std::path::Path> {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    static BUILT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+            let sysroot = Command::new(rustc)
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            let sysroot = String::from_utf8(sysroot.stdout).ok()?;
+            if !Path::new(sysroot.trim())
+                .join("lib/rustlib/wasm32-wasip2")
+                .exists()
+            {
+                eprintln!("the wasm32-wasip2 target isn't installed; skipping");
+                return None;
+            }
+            let target_dir = root.join("target/wasm-example-tests");
+            let status = Command::new(env!("CARGO"))
+                .args(["build", "--release", "--target", "wasm32-wasip2"])
+                .arg("--manifest-path")
+                .arg(root.join("plugins/wasm-example/Cargo.toml"))
+                .arg("--target-dir")
+                .arg(&target_dir)
+                .status()
+                .expect("cargo runs");
+            assert!(status.success(), "the example plugin builds");
+            Some(target_dir.join("wasm32-wasip2/release/gw_wasm_example.wasm"))
+        })
+        .as_deref()
+}
+
+/// A sandboxed plugin's panel in the real app: drawn in the dock, its
+/// preview (colors and a box in the scene) rendered, its selection undone.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // The left half of the grid faint (2% opaque).
+    let mut cloud = grid_cloud();
+    for (p, o) in cloud.positions.iter().zip(&mut cloud.opacities) {
+        if p[0] < 0.0 {
+            *o = -4.0;
+        }
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.registry
+        .register(host.load(component).expect("it loads"));
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Opacity Filter".into()),
+        &panels,
+    );
+    harness.run_steps(2);
+    harness.get_by_label("5,000 of 10,000 splats below");
+
+    // The preview's red: the faint splats hardly show, but the box around
+    // them does.
+    let red = [1.0, 0.15, 0.1];
+    let before = pixels_near(&mut harness, red);
+    harness.get_by_label("Show").click();
+    harness.run_steps(3);
+    assert!(harness.state().splat_colors.is_some());
+    let after = pixels_near(&mut harness, red);
+    assert!(after > before + 200, "{before} → {after} red pixels");
+    shot(&mut harness, "sandboxed_panel_preview");
+
+    harness.get_by_label("Select").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).selected_count(), 5_000);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
+
+    harness.get_by_label("Show").click();
+    harness.run_steps(3);
+    assert!(harness.state().splat_colors.is_none());
+    assert!(pixels_near(&mut harness, red) <= before + 20);
+}

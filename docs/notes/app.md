@@ -95,6 +95,16 @@
   get " (plugin name)" (the dock keys tabs by title). The example's count takes ~9 ms per
   million splats in `view` (cached view: ~5 µs, measured on the host's release build), so it
   counts in `view` only up to 2M splats and else in `update` (release, Count button).
+  WIT 0.1.2 adds the optional `overlays` and `settings` exports (world `full-plugin`; the
+  second bindgen is `bindings::optional`, and `load` looks each export up with a small
+  `optional!` macro) and `document.world-positions` (`layer_matrix` per run of one layer).
+  `Instance::changes` counts menu items, events and loaded settings; `WasmPanel` keys its
+  view and overlay by `(host::revision, changes)`, and a view refresh drops the overlay and
+  requests a repaint. `viewport_overlay` draws `check_shapes`-checked lines and markers
+  with `ctx.scene`; `save_settings` drops strings over 64 kB. `call` takes
+  `Option<&Document>` (settings calls lend none). The app test
+  `a_sandboxed_plugins_panel_previews_and_selects_in_the_app` builds the example into
+  `target/wasm-example-tests`.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

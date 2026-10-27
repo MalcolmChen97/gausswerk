@@ -1,6 +1,7 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
+use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::Document;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime::{StoreLimits, error::format_err};
@@ -90,6 +91,33 @@ impl HostDocument for State {
             positions[span(start, count, positions.len())]
                 .as_flattened()
                 .to_vec()
+        })
+    }
+
+    fn world_positions(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> wasmtime::Result<Vec<f32>> {
+        with_document(|doc| {
+            let positions = &doc.splats.positions;
+            let span = span(start, count, positions.len());
+            // Splats come in runs of one layer: its matrix is kept until the
+            // layer changes.
+            let mut layer = None;
+            let mut matrix = glam::Mat4::IDENTITY;
+            let mut out = Vec::with_capacity(span.len() * 3);
+            for i in span {
+                let l = doc.layer_of[i] as usize;
+                if layer != Some(l) {
+                    layer = Some(l);
+                    matrix = doc.layer_matrix(l);
+                }
+                let p = matrix.transform_point3(positions[i].into());
+                out.extend(p.to_array());
+            }
+            out
         })
     }
 

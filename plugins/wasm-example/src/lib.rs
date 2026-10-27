@@ -1,8 +1,9 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built from the
 //! app's WIT file, loaded at run time from the plugins folder. It can only
 //! read the document it's lent and return actions for the app to do. It adds
-//! three menu items and a panel (Opacity Filter), whose UI it describes as
-//! data for the app to draw.
+//! three menu items and a panel (Opacity Filter), whose UI and shapes in the
+//! scene it describes as data for the app to draw, and whose settings the
+//! app keeps between sessions.
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -18,14 +19,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 // `export!` below wires up to `Example`.
 wit_bindgen::generate!({
     path: "../../crates/gw-plugin-wasm/wit",
-    world: "plugin-with-panels",
+    world: "full-plugin",
 });
 
 // `Action`, `Document` and `MenuItem` are in scope already: the world
 // `use`s them.
+use exports::gausswerk::plugin::overlays::{self, Line, Shape};
 use exports::gausswerk::plugin::panels::{
     self, Category, Choice, Event, PanelInfo, Slider, Value, Widget, WidgetKind,
 };
+use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::host::log;
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
@@ -112,6 +115,9 @@ struct Count {
     threshold: f64,
     below: u32,
     selectable: u32,
+    /// The box around the splats below, in the scene: lowest and highest
+    /// corner.
+    bounds: Option<([f32; 3], [f32; 3])>,
 }
 
 struct Example;
@@ -350,6 +356,64 @@ fn filter_update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
     })
 }
 
+impl overlays::Guest for Example {
+    /// While previewing, a box around the splats below, in the preview's
+    /// color. It comes from the last count, so it shows only while that's
+    /// up to date.
+    fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
+        let filter = FILTER.lock().unwrap();
+        let Some(count) = filter.count else {
+            return Vec::new();
+        };
+        let fresh = count.revision == doc.revision() && count.threshold == filter.threshold;
+        let (Some((lo, hi)), true) = (count.bounds, panel == "filter" && filter.preview && fresh)
+        else {
+            return Vec::new();
+        };
+        let (r, g, b) = filter.color;
+        box_edges(lo, hi)
+            .map(|(from, to)| {
+                Shape::Line(Line {
+                    a: from,
+                    b: to,
+                    width: 2.0,
+                    color: (r, g, b, 1.0),
+                })
+            })
+            .collect()
+    }
+}
+
+impl settings::Guest for Example {
+    // A line of numbers, with a version first so a later version of the
+    // plugin can still read it.
+    fn save_settings(panel: String) -> Option<String> {
+        let f = FILTER.lock().unwrap();
+        let (r, g, b) = f.color;
+        (panel == "filter").then(|| {
+            let preview = f.preview as u8;
+            format!("1 {} {} {preview} {r} {g} {b}", f.threshold, f.mode)
+        })
+    }
+
+    fn load_settings(panel: String, saved: String) {
+        let numbers: Vec<f64> = saved
+            .split_whitespace()
+            .map_while(|n| n.parse().ok())
+            .collect();
+        let [1.0, threshold, mode, preview, r, g, b] = numbers[..] else {
+            return log("settings not understood");
+        };
+        if panel == "filter" {
+            let mut f = FILTER.lock().unwrap();
+            f.threshold = threshold.clamp(0.001, 1.0);
+            f.mode = (mode as u32).min(MODES.len() as u32 - 1);
+            f.preview = preview != 0.0;
+            f.color = (r as f32, g as f32, b as f32);
+        }
+    }
+}
+
 impl Filter {
     /// The preview's colors, if it's on.
     fn preview_colors(&self) -> Option<Shader> {
@@ -393,14 +457,54 @@ fn for_each_below(doc: &Document, threshold: f64, mut f: impl FnMut(u32)) -> u32
 }
 
 fn count_below(doc: &Document, threshold: f64, revision: u64) -> Count {
-    let mut below = 0;
-    let selectable = for_each_below(doc, threshold, |_| below += 1);
+    let mut below = Vec::new();
+    let selectable = for_each_below(doc, threshold, |i| below.push(i));
     Count {
         revision,
         threshold,
-        below,
+        below: below.len() as u32,
         selectable,
+        bounds: bounds(doc, &below),
     }
+}
+
+/// The box around splats `indices` (in order) in the scene, reading
+/// positions only for the chunks they're in.
+fn bounds(doc: &Document, indices: &[u32]) -> Option<([f32; 3], [f32; 3])> {
+    let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+    let mut chunk = (u32::MAX, Vec::new());
+    for &i in indices {
+        let start = i / CHUNK * CHUNK;
+        if chunk.0 != start {
+            chunk = (start, doc.world_positions(start, CHUNK));
+        }
+        let k = (i - start) as usize * 3;
+        let p = [chunk.1[k], chunk.1[k + 1], chunk.1[k + 2]];
+        let (lo, hi) = bounds.get_or_insert((p, p));
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    bounds
+}
+
+/// The 12 edges of the box from `lo` to `hi`.
+fn box_edges(
+    lo: [f32; 3],
+    hi: [f32; 3],
+) -> impl Iterator<Item = ((f32, f32, f32), (f32, f32, f32))> {
+    // Corner `c`'s coordinate on axis `a` is `hi` if bit `a` of `c` is set.
+    let corner = move |c: usize| {
+        let pick = |a: usize| if c >> a & 1 == 1 { hi[a] } else { lo[a] };
+        (pick(0), pick(1), pick(2))
+    };
+    // Each edge joins two corners that differ in one bit.
+    (0..8usize).flat_map(move |c| {
+        (0..3)
+            .filter(move |a| c >> a & 1 == 0)
+            .map(move |a| (corner(c), corner(c | 1 << a)))
+    })
 }
 
 /// `1234567` as `1,234,567`.

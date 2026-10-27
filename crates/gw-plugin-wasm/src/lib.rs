@@ -18,7 +18,7 @@
 mod host;
 mod panel;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,12 +33,13 @@ use wasmtime_wasi::WasiCtxBuilder;
 
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Shader};
-use bindings::panels::exports::gausswerk::plugin::panels;
-pub use bindings::panels::exports::gausswerk::plugin::panels::{
+pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker, Shape};
+pub use bindings::optional::exports::gausswerk::plugin::panels::{
     Choice, Event, Slider, Value, Widget, WidgetKind,
 };
+use bindings::optional::exports::gausswerk::plugin::{overlays, panels, settings};
 use host::{LentDocument, State};
-pub use panel::{MAX_WIDGETS, check};
+pub use panel::{MAX_SHAPES, MAX_WIDGETS, check, check_shapes};
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -53,16 +54,17 @@ mod bindings {
         with: { "gausswerk:plugin/host.document": crate::host::LentDocument },
     });
 
-    /// The `plugin-with-panels` world, for its `panels` export only. It has
-    /// its own bindings because it's optional: a component built for the
-    /// `plugin` world must still load, and `Plugin` above would refuse one
-    /// without the export if it were generated from this world. The
-    /// interfaces both worlds use are taken from above rather than
-    /// generated again, so their types are the same.
-    pub mod panels {
+    /// The `full-plugin` world, for its optional exports (`panels`,
+    /// `overlays`, `settings`), each looked up on its own. They have their
+    /// own bindings because a component built for the `plugin` world must
+    /// still load, and `Plugin` above would refuse one without them if it
+    /// were generated from this world. The interfaces both worlds use are
+    /// taken from above rather than generated again, so their types are
+    /// the same.
+    pub mod optional {
         wasmtime::component::bindgen!({
             path: "wit",
-            world: "plugin-with-panels",
+            world: "full-plugin",
             imports: { default: trappable },
             with: {
                 "gausswerk:plugin/types": super::gausswerk::plugin::types,
@@ -159,11 +161,21 @@ impl PluginHost {
         let pre = self.linker.instantiate_pre(&component)?;
         let instance = pre.instantiate(&mut store)?;
         let plugin = bindings::Plugin::new(&mut store, &instance)?;
-        // A component built for the `plugin` world has no panels.
-        let panels = match panels::GuestIndices::new(&pre) {
-            Ok(indices) => Some(indices.load(&mut store, &instance)?),
-            Err(_) => None,
-        };
+        // Each optional export is looked up on its own: a component built
+        // for the `plugin` world has none of them, one for
+        // `plugin-with-panels` no overlays or settings. (A macro, since each
+        // interface's `GuestIndices` is a different type.)
+        macro_rules! optional {
+            ($interface:ident) => {
+                match $interface::GuestIndices::new(&pre) {
+                    Ok(indices) => Some(indices.load(&mut store, &instance)?),
+                    Err(_) => None,
+                }
+            };
+        }
+        let panels = optional!(panels);
+        let overlays = optional!(overlays);
+        let settings = optional!(settings);
         store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
         store.set_epoch_deadline(ticks.0);
@@ -185,9 +197,12 @@ impl PluginHost {
                     store,
                     plugin,
                     panels,
+                    overlays,
+                    settings,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
+                changes: Cell::new(0),
                 broken: OnceCell::new(),
             }),
         })
@@ -219,8 +234,12 @@ struct Instance {
     running: RefCell<Running>,
     /// Each call's time limit, in clock ticks.
     ticks: u64,
-    /// A panel's `view`'s.
+    /// A panel's `view`'s and `overlay`'s.
     view_ticks: u64,
+    /// Counts the calls that may change what the plugin shows (menu
+    /// items, events, loaded settings), so views and overlays kept from
+    /// before can tell they're out of date.
+    changes: Cell<u64>,
     /// Why the plugin was switched off, once it trapped. Never cleared, so
     /// a [`OnceCell`], which can lend out its contents for as long as it
     /// lives (unlike a `RefCell`): `disabled_hint` returns a `&str` of it.
@@ -230,8 +249,10 @@ struct Instance {
 struct Running {
     store: Store<State>,
     plugin: bindings::Plugin,
-    /// The `panels` export, if the component has one.
+    /// The optional exports the component has.
     panels: Option<panels::Guest>,
+    overlays: Option<overlays::Guest>,
+    settings: Option<settings::Guest>,
 }
 
 /// Why a call failed.
@@ -253,12 +274,12 @@ impl std::fmt::Display for CallError {
 }
 
 impl Instance {
-    /// Makes a call into the plugin (`f`) with `doc` lent to it, stopping it
-    /// after `ticks`. A trap switches the plugin off.
+    /// Makes a call into the plugin (`f`) with `doc` lent to it, if any,
+    /// stopping it after `ticks`. A trap switches the plugin off.
     fn call<R>(
         &self,
         ticks: u64,
-        doc: &Document,
+        doc: Option<&Document>,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R>,
     ) -> Result<R, CallError> {
         if let Some(why) = self.broken.get() {
@@ -271,7 +292,10 @@ impl Instance {
         // A borrowed handle: the component model drops it when the call
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
-        let result = host::DOCUMENT.set(doc, || f(running, handle));
+        let result = match doc {
+            Some(doc) => host::DOCUMENT.set(doc, || f(running, handle)),
+            None => f(running, handle),
+        };
         result.map_err(|trap| {
             // `{:#}` includes the cause, e.g. "wasm trap: interrupt".
             let why = format!("{trap:#}");
@@ -280,15 +304,22 @@ impl Instance {
         })
     }
 
+    fn changed(&self) {
+        self.changes.set(self.changes.get() + 1);
+    }
+
     fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
-        self.call(self.ticks, doc, |Running { store, plugin, .. }, doc| {
-            plugin.call_run_menu_item(store, id, doc)
-        })?
+        self.changed();
+        self.call(
+            self.ticks,
+            Some(doc),
+            |Running { store, plugin, .. }, doc| plugin.call_run_menu_item(store, id, doc),
+        )?
         .map_err(CallError::Plugin)
     }
 
     fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
-        self.call(self.view_ticks, doc, |running, doc| {
+        self.call(self.view_ticks, Some(doc), |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect("only panels' plugins have panels");
             panels.call_view(store, panel, doc)
@@ -296,12 +327,55 @@ impl Instance {
     }
 
     fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Vec<Action>, CallError> {
-        self.call(self.ticks, doc, |running, doc| {
+        self.changed();
+        self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect("only panels' plugins have panels");
             panels.call_update(store, panel, event, doc)
         })?
         .map_err(CallError::Plugin)
+    }
+
+    /// Panel `panel`'s shapes in the scene; none if the plugin draws none.
+    fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
+        self.call(self.view_ticks, Some(doc), |running, doc| {
+            let Running {
+                store, overlays, ..
+            } = running;
+            match overlays {
+                Some(overlays) => overlays.call_overlay(store, panel, doc),
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
+    fn has_overlays(&self) -> bool {
+        self.running.borrow().overlays.is_some()
+    }
+
+    fn save_settings(&self, panel: &str) -> Result<Option<String>, CallError> {
+        self.call(self.ticks, None, |running, _| {
+            let Running {
+                store, settings, ..
+            } = running;
+            match settings {
+                Some(settings) => settings.call_save_settings(store, panel),
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn load_settings(&self, panel: &str, saved: &str) -> Result<(), CallError> {
+        self.changed();
+        self.call(self.ticks, None, |running, _| {
+            let Running {
+                store, settings, ..
+            } = running;
+            match settings {
+                Some(settings) => settings.call_load_settings(store, panel, saved),
+                None => Ok(()),
+            }
+        })
     }
 }
 
@@ -336,6 +410,11 @@ impl WasmPlugin {
     /// [`check`]ed).
     pub fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
         self.instance.view(panel, doc)
+    }
+
+    /// Panel `panel`'s shapes in the scene, as the plugin gave them.
+    pub fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
+        self.instance.overlay(panel, doc)
     }
 
     /// Tells panel `panel` what the user did, for the actions it asks for.

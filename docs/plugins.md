@@ -587,6 +587,17 @@ and do slow work (reading every splat of a large cloud) in `update`, which has t
 widgets) shows the reason in place of the panel. A component built for the `plugin`
 world, without panels, still loads.
 
+Two more optional exports go with panels (world `full-plugin`):
+
+- `overlays`: `overlay(panel, doc)` returns lines and markers to draw in the scene, in
+  world space (`doc.world-positions` gives splat centers there), depth tested, whether
+  or not the panel's tab is open. Like `view`, it's asked again only after the plugin's
+  events and menu items, its panel's `view`, or a change to the document, and has the
+  same 50 ms limit; at most 10000 shapes.
+- `settings`: `save-settings(panel)` returns a string the app keeps between sessions
+  (at most 64 kB), handed back to `load-settings(panel, saved)` on the next start.
+  Start it with a version number, since it may come from an older build of the plugin.
+
 Build and run it:
 
 ```sh
@@ -623,9 +634,8 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items and panels so far (no viewport overlays
-  or saved settings for their panels, no tools, formats or jobs), and not in the web
-  build.
+- sandboxed plugins (above) only add menu items and panels so far (no tools, formats or
+  jobs), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.
