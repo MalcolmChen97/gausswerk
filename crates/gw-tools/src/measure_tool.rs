@@ -85,7 +85,7 @@ impl MeasureTool {
             if let (Some(a), Some(b)) = (screen(w[0]), screen(w[1])) {
                 ctx.painter.line_segment([a, b], Stroke::new(2.0, LINE));
                 label(
-                    ctx,
+                    ctx.painter,
                     a.lerp(b, 0.5),
                     &format_length(w[0].distance(w[1]), units),
                 );
@@ -102,7 +102,7 @@ impl MeasureTool {
             ctx.painter
                 .line_segment([a, b], Stroke::new(1.5, LINE.gamma_multiply(0.6)));
             label(
-                ctx,
+                ctx.painter,
                 a.lerp(b, 0.5),
                 &format_length(last.distance(hover), units),
             );
@@ -111,7 +111,7 @@ impl MeasureTool {
             && let Some(end) = self.points.last().and_then(|p| screen(*p))
         {
             let total = format!("Total {}", format_length(self.length(), units));
-            label(ctx, end + egui::vec2(0.0, -18.0), &total);
+            label(ctx.painter, end + egui::vec2(0.0, -18.0), &total);
         }
         self.picker.draw(ctx, LINE);
     }

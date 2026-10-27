@@ -478,6 +478,56 @@ fn edit_menu_items_and_their_shortcuts() {
     );
 }
 
+/// The example Probe tool's pins stay drawn after switching away from it
+/// ([`gw_plugin_api::Tool::viewport_overlay`]).
+#[cfg(feature = "example-plugin")]
+#[test]
+fn an_inactive_tool_draws_its_overlay() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.5, 0.0));
+    // The pin's color (`probe_tool::PIN`) just around `at`: while the tool
+    // is active, the hover ring darkens its very center.
+    let pinned = |h: &mut Harness<'_, GausswerkApp>| {
+        let image = h.render().expect("render");
+        let ppp = h.ctx.pixels_per_point();
+        [[-3.0, 0.0], [3.0, 0.0], [0.0, -3.0], [0.0, 3.0]]
+            .into_iter()
+            .all(|[dx, dy]| {
+                let p = (at + egui::vec2(dx, dy)) * ppp;
+                let [r, g, b, _] = image.get_pixel(p.x as u32, p.y as u32).0;
+                b > 200 && g > 170 && (60..180).contains(&r)
+            })
+    };
+    assert!(!pinned(&mut harness), "no pin yet");
+    let probe = harness
+        .state_mut()
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Probe")
+        .expect("Probe tool");
+    harness.state_mut().set_tool(Some(probe));
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    // The click's pick takes a few frames to come back.
+    harness.run_steps(10);
+    assert!(pinned(&mut harness), "pinned while active");
+    harness.state_mut().set_tool(None);
+    harness.step();
+    assert!(pinned(&mut harness), "still drawn after leaving");
+}
+
 /// The example plugin's panels and menu item, end to end: docked like
 /// built-in ones, their edits undoable. (`cargo test --features
 /// example-plugin`.)

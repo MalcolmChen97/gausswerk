@@ -85,7 +85,11 @@ impl SurfacePicker {
         if self.missed
             && let Some(pos) = ctx.ui.input(|i| i.pointer.latest_pos())
         {
-            label(ctx, pos + egui::vec2(0.0, 20.0), "Nothing solid there");
+            label(
+                ctx.painter,
+                pos + egui::vec2(0.0, 20.0),
+                "Nothing solid there",
+            );
         }
     }
 

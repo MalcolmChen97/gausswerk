@@ -161,6 +161,11 @@ pub trait Tool {
     /// Called every frame while the tool is active and a document is loaded.
     fn update(&mut self, ctx: &mut ToolContext<'_>);
 
+    /// Draws over the viewport every frame a document is shown while the
+    /// tool is *not* active (e.g. points it placed earlier); while active it
+    /// draws in [`Tool::update`]. Over the panels' overlays.
+    fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
+
     /// Called when another tool is chosen; drop any half-finished interaction.
     fn deactivate(&mut self) {}
 
@@ -329,7 +334,7 @@ pub trait Panel {
 
     /// Draws over the viewport, every frame a document is shown, whether
     /// the panel's tab is open or not (e.g. a capture's cameras). Under the
-    /// active tool's overlays.
+    /// tools' overlays.
     fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
 
     /// Settings to keep between sessions, if any, encoded as the plugin
@@ -345,7 +350,7 @@ pub trait Panel {
     fn load_settings(&mut self, _saved: &str) {}
 }
 
-/// What [`Panel::viewport_overlay`] draws with.
+/// What [`Panel::viewport_overlay`] and [`Tool::viewport_overlay`] draw with.
 pub struct OverlayContext<'a> {
     pub document: &'a Document,
     /// Clipped to the viewport.

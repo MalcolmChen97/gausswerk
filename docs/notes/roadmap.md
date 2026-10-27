@@ -17,11 +17,11 @@ Walk: a better scale guess (5.8× too big on a metric 15M-splat scan) or a
 two-point "set scale" measurement; making the source off the UI thread too (~0.3 s for 15M;
 selections bump the revision, so a selection made while walking costs one); faster tiles
 (cluster removal is ~25 % of a tile); smoother voxel-staircase walls.
-Plugin API (`docs/plugins.md`): the seams in place are tools, panels (with viewport
+Plugin API (`docs/plugins.md`): the seams in place are tools and panels (both with viewport
 overlays), menu items, splat formats, WGSL per-splat filters, settings between sessions and
 plugin data in documents. Still missing: plugin render passes and GPU work returning more than a
 bit per splat (per-splat values, e.g. for a custom histogram or a recolor), mesh/project formats,
-inactive tools drawing overlays, and run-time loading (a WASM component host, desktop first). Copy
+and run-time loading (a WASM component host, desktop first). Copy
 / cut / paste and the view keys are still app code.
 Attribute selection: a "connected only" option
 for Select Similar (grow from the click through neighbours, needs a spatial index); an isolation /

@@ -67,11 +67,15 @@ impl LevelTool {
         if let Some((center, _, tilt)) = self.plane(up)
             && let Some(c) = screen(center)
         {
-            label(ctx, c, &format!("Tilted {tilt:.2}°"));
+            label(ctx.painter, c, &format!("Tilted {tilt:.2}°"));
         } else if self.points.len() >= 3
             && let Some(last) = shown.last()
         {
-            label(ctx, *last + egui::vec2(0.0, -18.0), "Spread the points out");
+            label(
+                ctx.painter,
+                *last + egui::vec2(0.0, -18.0),
+                "Spread the points out",
+            );
         }
         self.picker.draw(ctx, LINE);
     }

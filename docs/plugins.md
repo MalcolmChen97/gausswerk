@@ -3,8 +3,10 @@
 Every feature in Gausswerk, built-in or not, is added through the plugin API
 (`crates/gw-plugin-api`). The built-in tools are a plugin too (`gw_tools::BuiltIn`),
 and they use the same API you will. This guide walks through it with
-`crates/gw-plugin-example`, a small plugin that uses every part of the API. Copy it
-to start yours.
+`crates/gw-plugin-example`, a small plugin with one of each thing you can register, plus GPU
+filters, settings and plugin data. Copy it to start yours. For the parts it doesn't show
+(jobs, picks, overlays, gizmos, strokes handed to a tool), the built-in tools in
+`crates/gw-tools` are the examples; this guide names one for each.
 
 ## The shape of a plugin
 
@@ -94,8 +96,49 @@ the viewport, the camera matrices (`view`), and the `EditorContext` (below), whi
 (return `true` if you dropped something, or the app leaves the tool). Switching tools
 calls `take_pending`, then `deactivate`.
 
+While another tool is active, `viewport_overlay(ctx)` lets a tool keep drawing what it
+placed (the example Probe tool's pins). It gets an `OverlayContext`: the document, a
+painter clipped to the viewport, its `rect` and the camera matrices.
+
 Plain-letter `shortcut`s are shared by every tool and menu item, so check the Controls
 window (F1) for free ones. Many plugins are better off without one.
+
+A few flags say which shared options apply while the tool is active, and the options bar
+shows only those: `uses_selection_settings` (mode, "whole Gaussian", depth limit; the
+last two can be turned off on their own with `uses_whole_gaussian` and
+`uses_depth_limit`) and `uses_orientation` (Global / Local axes). `shows_selection`
+returning `false` stops drawing the selection highlighted, for tools that show colors,
+like painting.
+
+#### Strokes handed to the tool
+
+By default a selection stroke (`ctx.select(step)`) changes the selection. A tool can
+keep the hits instead: set the step's `purpose` to `StrokeUse::Tool { preview, faces }`
+and the app calls `receive_hits(hits, faces, doc)` when the stroke ends. `hits` is a
+bit set (bit `i % 32` of word `i / 32` is splat `i`), and the tool returns the edit to
+make, if any. Meanwhile the hit splats are drawn with `preview` (a `PaintPreview`), and
+with `faces: true` the mesh faces the stroke touches are handed over too. The paint
+tool (`paint_tool.rs`) and Select Similar (`similar_tool.rs`) work this way.
+
+A panel or menu item that wants hits without a tool uses `StrokeUse::Handle(handle)`
+and reads them from the `HitsHandle`; `ctx.run_filter` is the shortcut for that.
+
+#### Re-running a selection with other settings
+
+`SelectionStep::amend` makes "adjust last operation" work: give an operation a
+`SelectionKey::new()` and pass it each time the user changes a setting. If the last
+edit is still that operation's selection, the app undoes it before the new one runs,
+so the history keeps one step and the new selection starts from the old starting
+point. The attribute panel and Select Similar use it.
+
+#### Pending edits with steps of their own
+
+A tool that builds an edit over several steps before applying it (the lattice's cage
+moves, the Align tool's point pairs) can take over Ctrl+Z: `undo` / `redo` undo its own
+last step and return `true`, or return `false` to let the app undo the document as
+usual. `take_pending` hands the unfinished edit to the app when the user switches tools,
+so it's applied rather than lost. `lattice_tool.rs` does both; `align_tool.rs` only
+undoes its point pairs (they aren't an edit until Align is pressed).
 
 ### Panels
 
@@ -110,8 +153,10 @@ is open or not. The Capture panel uses it to draw a capture's cameras.
 ### Menu items
 
 A `MenuItem` has a `name`, a `menu` and a `group` (items of a group are listed
-together, groups apart), plus an optional `shortcut` and hints. `enabled(ctx)` decides
-when it's greyed out; the default is "while the document can be edited". `run(ctx)`
+together, groups apart), plus an optional `shortcut` and a `hint` (its tooltip).
+`enabled(ctx)` decides when it's greyed out; the default is "while the document can be
+edited". While greyed out it shows `disabled_hint`, which should say what it waits for
+("Select some splats first"). `run(ctx)`
 runs it when clicked or when its shortcut is pressed. Shortcuts need their modifiers
 exactly, so H doesn't fire on Shift+H. Letter shortcuts don't fire while the user flies
 with the right mouse button, where letters move the camera. The built-in Edit commands
@@ -167,6 +212,9 @@ Grey out your buttons with it.
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer if nothing is selected |
+| `ctx.set_local_axes(axes)` | Sets the selection's local axes (`None`: back to the ones worked out from its shape); not undoable |
+| `ctx.set_active_layer(index)` | Makes a layer the active one; not undoable |
+| `ctx.bake_mesh(request)` | Bakes a mesh layer into splats on the GPU, as a new layer (`JobHandle`) |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU (`ctx.histograms`) |
 | `ctx.open_dialog(mode)` | The file dialog: open, import or environment map |
 | `ctx.set_environment(image)` / `capture_environment()` | Changes the environment map |
@@ -175,7 +223,10 @@ Grey out your buttons with it.
 
 The context also carries the editor's state: `selection` and `transform` (shared tool
 options), `lighting`, `environment`, `target` (what transforms act on), `camera`,
-`counts` and `face_counts`, `running_job` and `selection_busy`.
+`counts` and `face_counts`, `running_job` and `selection_busy`. `tool_preview` is the
+transform the active tool was previewing last frame (so a panel can show a gizmo drag
+live), `histograms` the last ones counted (check their `tag`), and `sh_usage` the SH
+bands each layer uses.
 
 Results that come back later (picks, hits, jobs) arrive as handles you keep in your
 struct and check each frame. `widgets::PanelJob` shows a job's progress, a Cancel
@@ -265,7 +316,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
 
 ## Helpers
 
-- `overlay::to_screen`, `overlay::label`: draw world points and labels over the viewport.
+- `overlay::to_screen`, `overlay::label`: draw world points and labels over the viewport,
+  with any painter (`ctx.painter` in a tool's `update` or an overlay).
 - `SurfacePicker`: hover and click points on the surface (splats or meshes).
 - `gizmo::interact` (plus `row_matrix`, `gizmo_transform`, `matrix`): drive a
   `transform_gizmo_egui` gizmo. Don't use the gizmo crate's own `interact`: it steals
@@ -308,8 +360,6 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own (only per-splat filters run on the GPU), and GPU work
   that returns more than one bit per splat;
 - mesh and project formats (splat formats only);
-- tools drawing over the viewport while another tool is active (panels can, with
-  `viewport_overlay`);
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature

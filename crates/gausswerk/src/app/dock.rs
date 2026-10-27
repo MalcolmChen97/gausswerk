@@ -246,7 +246,7 @@ impl GausswerkApp {
         // filled in once every tab has had its say this frame.
         let slot = ui.painter().add(egui::Shape::Noop);
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
-        self.panel_overlays(ui, rect);
+        self.plugin_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect);
 
@@ -333,9 +333,10 @@ impl GausswerkApp {
         self.frame_actions.extend(actions);
     }
 
-    /// Lets every panel draw over the viewport
-    /// ([`gw_plugin_api::Panel::viewport_overlay`]).
-    fn panel_overlays(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+    /// Lets every panel, then every tool that isn't running, draw over the
+    /// viewport ([`gw_plugin_api::Panel::viewport_overlay`],
+    /// [`gw_plugin_api::Tool::viewport_overlay`]).
+    fn plugin_overlays(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(doc) = &self.document else {
             return;
         };
@@ -353,6 +354,14 @@ impl GausswerkApp {
         };
         for panel in self.registry.panels_mut() {
             panel.viewport_overlay(&ctx);
+        }
+        // While the local axes are edited, their gizmo runs instead of the
+        // active tool, so that tool draws its overlay too.
+        let running = self.active_tool.filter(|_| !self.editing_axes);
+        for (i, tool) in self.registry.tools_mut().iter_mut().enumerate() {
+            if Some(i) != running {
+                tool.viewport_overlay(&ctx);
+            }
         }
     }
 

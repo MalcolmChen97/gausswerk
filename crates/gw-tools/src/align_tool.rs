@@ -292,7 +292,7 @@ impl AlignTool {
                     text += &format!("  {}", format_length(r, units));
                 }
                 let offset = egui::vec2(8.0 + 3.5 * text.len() as f32, -12.0);
-                label(ctx, dot + offset, &text);
+                label(ctx.painter, dot + offset, &text);
             }
         }
         // The pair a click would finish.

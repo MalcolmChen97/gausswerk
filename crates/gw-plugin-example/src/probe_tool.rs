@@ -1,5 +1,6 @@
 //! A viewport tool: shows the coordinates of the surface under the cursor,
-//! and pins clicked points so their coordinates stay on screen.
+//! and pins clicked points so their coordinates stay on screen, also after
+//! switching to another tool ([`Tool::viewport_overlay`]).
 //!
 //! A tool owns the left mouse button while it is active (the camera keeps the
 //! other buttons). Each frame the app calls [`Tool::update`] with a
@@ -11,7 +12,7 @@
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::overlay::{label, to_screen};
-use gw_plugin_api::{SurfacePicker, Tool, ToolContext, ToolGroup, icons};
+use gw_plugin_api::{OverlayContext, SurfacePicker, Tool, ToolContext, ToolGroup, ViewInfo, icons};
 
 const PIN: Color32 = Color32::from_rgb(120, 220, 255);
 
@@ -48,19 +49,18 @@ impl Tool for ProbeTool {
             self.pins.push(point);
         }
         let rect = ctx.response.rect;
-        let above = egui::vec2(0.0, -18.0);
-        for pin in &self.pins {
-            if let Some(pos) = to_screen(&ctx.view, rect, *pin) {
-                ctx.painter.circle_filled(pos, 4.0, PIN);
-                label(ctx, pos + above, &coordinates(*pin));
-            }
-        }
+        self.draw_pins(ctx.painter, &ctx.view, rect);
         if let Some(hover) = self.picker.hover()
             && let Some(pos) = to_screen(&ctx.view, rect, hover)
         {
-            label(ctx, pos + above, &coordinates(hover));
+            label(ctx.painter, pos + ABOVE, &coordinates(hover));
         }
         self.picker.draw(ctx, PIN);
+    }
+
+    /// The pins stay on screen while another tool is active.
+    fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
+        self.draw_pins(ctx.painter, &ctx.view, ctx.rect);
     }
 
     /// Esc first clears the pins; with none left, the app leaves the tool.
@@ -70,6 +70,20 @@ impl Tool for ProbeTool {
 
     fn deactivate(&mut self) {
         self.picker.reset();
+    }
+}
+
+/// Where labels go: just above their point.
+const ABOVE: egui::Vec2 = egui::vec2(0.0, -18.0);
+
+impl ProbeTool {
+    fn draw_pins(&self, painter: &egui::Painter, view: &ViewInfo, rect: egui::Rect) {
+        for pin in &self.pins {
+            if let Some(pos) = to_screen(view, rect, *pin) {
+                painter.circle_filled(pos, 4.0, PIN);
+                label(painter, pos + ABOVE, &coordinates(*pin));
+            }
+        }
     }
 }
 

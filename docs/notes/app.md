@@ -46,7 +46,10 @@
   `capture_environment` (a `JobHandle`), `run_folder_job` (pick a folder, then a job on it),
   `set_status`; `Menu::File` items (listed after Open / Import / Environment map);
   `Panel::viewport_overlay(&OverlayContext)` draws over the viewport every frame for every panel,
-  tab open or not, under tool overlays; `PanelCategory::Setup` (Lighting, Capture) docks with
+  tab open or not, under tool overlays; `Tool::viewport_overlay` the same for every tool but
+  the one running `update` (while the axes editor runs, the active tool counts as not running),
+  over the panels' (both in `dock::plugin_overlays`); `overlay::label` takes a painter so both
+  can use it; `PanelCategory::Setup` (Lighting, Capture) docks with
   the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
   (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
