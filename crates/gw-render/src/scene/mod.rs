@@ -16,6 +16,7 @@ mod bake;
 mod cache;
 pub(crate) mod environment;
 mod face_ids;
+mod geometry;
 mod mipmap;
 mod occlusion;
 mod sky_light;
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use glam::{Mat3, Mat4, Vec3};
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{Id, MeshScene};
+use gw_core::scene_geometry::SceneGeometry;
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
@@ -36,6 +38,7 @@ use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
 use environment::{GpuEnvironment, Prefilter};
 pub use face_ids::FaceIdDraw;
+use geometry::GeometryRenderer;
 use mipmap::MipGenerator;
 pub use occlusion::ContactShadows;
 use occlusion::SkyOcclusion;
@@ -162,6 +165,11 @@ pub struct SceneFrame {
     /// surfaces in front of it are drawn cool gray, those beyond it warm
     /// gray (as `FrameParams::depth_range` does for splats).
     pub depth_range: Option<[f32; 2]>,
+    /// Plugins' lines, markers and meshes: depth tested against the meshes,
+    /// and (opaque ones) hiding the splats behind them like meshes, but left
+    /// out of picks (so a marker at the cursor doesn't pick itself).
+    /// See-through ones are drawn by [`SceneRenderer::paint_over`].
+    pub geometry: SceneGeometry,
 }
 
 /// Some triangles of a draw, highlighted as selected (or locked).
@@ -217,9 +225,12 @@ struct MaskShading {
 }
 
 impl SceneFrame {
-    /// Whether anything is drawn: meshes, or an environment background.
+    /// Whether anything is drawn: meshes, plugin geometry, or an
+    /// environment background.
     pub fn is_active(&self) -> bool {
-        !self.draws.is_empty() || self.lighting.background != Background::Solid
+        !self.draws.is_empty()
+            || !self.geometry.is_empty()
+            || self.lighting.background != Background::Solid
     }
 }
 
@@ -413,6 +424,8 @@ pub struct SceneRenderer {
     sky_light: sky_light::SkyLight,
     /// What the splats relighting's maps draw were listed for.
     relight_listed: Option<sun::SplatKey>,
+    /// [`SceneFrame::geometry`].
+    geometry: GeometryRenderer,
 }
 
 impl SceneRenderer {
@@ -723,6 +736,7 @@ impl SceneRenderer {
             sky_light: Default::default(),
             relight_listed: None,
             face_ids: None,
+            geometry: GeometryRenderer::new(device, target_format),
         }
     }
 
@@ -889,35 +903,64 @@ impl SceneRenderer {
             }
             self.draw_highlights(&mut pass, frame, items);
         }
+        let pick = frame.pick.filter(|_| !self.pick.busy()).map(|[x, y]| {
+            [
+                (x.max(0.0) as u32).min(size[0] - 1),
+                (y.max(0.0) as u32).min(size[1] - 1),
+            ]
+        });
+        let geometry = &frame.geometry;
+        // Picks see the meshes alone: with geometry, the pixel is resolved
+        // before it's drawn over.
+        if !geometry.is_empty()
+            && let Some(px) = pick
         {
-            let view = targets.linear_depth.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mesh depth resolve"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.resolve_pipeline);
-            pass.set_bind_group(0, &targets.resolve_bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            self.resolve_depth(encoder, targets, Some(px));
+            self.pick.copy_texel(encoder, &targets.linear_depth, px);
         }
-        if let Some([x, y]) = frame.pick
-            && !self.pick.busy()
+        let depth = &targets.depth_ms;
+        self.geometry.prepare(
+            device, queue, encoder, geometry, frame.view, proj, size, depth,
+        );
+        self.resolve_depth(encoder, targets, None);
+        if geometry.is_empty()
+            && let Some(px) = pick
         {
-            let x = (x.max(0.0) as u32).min(size[0] - 1);
-            let y = (y.max(0.0) as u32).min(size[1] - 1);
-            self.pick.copy_texel(encoder, &targets.linear_depth, [x, y]);
+            self.pick.copy_texel(encoder, &targets.linear_depth, px);
         }
+    }
+
+    /// Resolves the mesh pass's depth to linear view depth (only at the
+    /// pixel `only`, if given).
+    fn resolve_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        only: Option<[u32; 2]>,
+    ) {
+        let view = targets.linear_depth.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mesh depth resolve"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some([x, y]) = only {
+            pass.set_scissor_rect(x, y, 1, 1);
+        }
+        pass.set_pipeline(&self.resolve_pipeline);
+        pass.set_bind_group(0, &targets.resolve_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// Draws the meshes and background into the viewport (whose area the
@@ -929,6 +972,17 @@ impl SceneRenderer {
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &targets.composite_bind_group, &[]);
         pass.draw(0..3, 0..1);
+        self.geometry.paint(pass);
+    }
+
+    /// Draws see-through plugin geometry ([`SceneFrame::geometry`]) over
+    /// the splats: call after them. Splats have no depth to test against,
+    /// so it shows over all of them, hidden only by meshes and opaque
+    /// geometry in front.
+    pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.active {
+            self.geometry.paint_over(pass);
+        }
     }
 
     /// The mesh depth for the splat shader to test against, if meshes
@@ -1705,6 +1759,8 @@ mod tests {
         needs_masks: bool,
         /// [`SceneFrame::depth_range`].
         depth_range: Option<[f32; 2]>,
+        /// [`SceneFrame::geometry`].
+        geometry: SceneGeometry,
     }
 
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
@@ -1776,6 +1832,7 @@ mod tests {
             pick: None,
             highlights: layers.highlights.clone(),
             depth_range: layers.depth_range,
+            geometry: layers.geometry.clone(),
         };
         let splat_frame = FrameParams {
             view: Mat4::IDENTITY,
@@ -1861,6 +1918,7 @@ mod tests {
             if let (Some(r), Some(gpu)) = (&splat_renderer, &gpu_splats) {
                 r.paint(&mut pass, gpu, scene.occluder());
             }
+            scene.paint_over(&mut pass);
         }
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1928,6 +1986,80 @@ mod tests {
         );
         // The background keeps its solid color where nothing is.
         assert_eq!(pixel(&pixels, 50, 2)[..3], [20, 20, 20]);
+    }
+
+    #[test]
+    fn plugin_geometry_is_hidden_by_meshes_and_hides_splats() {
+        use gw_core::scene_geometry::{GeometryDraw, GeometryLine, GeometryMarker, GeometryMesh};
+        // The red wall over the left half and the two splats behind it, as
+        // above. A green square in front of the right splat, a blue line
+        // behind the wall but in front of the square's row, and a
+        // see-through white dot in front of the wall.
+        let red = Material {
+            base_color: [1.0, 0.0, 0.0, 1.0],
+            unlit: true,
+            ..Default::default()
+        };
+        let wall = quad(-10.0, 0.0, -10.0, 10.0, -5.0, red);
+        let mut splats = SplatCloud::with_capacity(2, 0);
+        for x in [-1.0, 1.0] {
+            splats.positions.push([x, 0.0, -10.0]);
+            splats.scales.push([-1.5; 3]);
+            splats.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            splats.opacities.push(10.0);
+            splats.sh_dc.push([0.0; 3]);
+        }
+        let square = GeometryMesh::new(
+            vec![
+                Vec3::new(0.2, -0.5, 0.0),
+                Vec3::new(3.0, -0.5, 0.0),
+                Vec3::new(3.0, 0.5, 0.0),
+                Vec3::new(0.2, 0.5, 0.0),
+            ],
+            vec![0, 1, 2, 0, 2, 3],
+        );
+        let geometry = SceneGeometry {
+            // y = -1 at depth 7 lands on row 32 + 1 / (7 tan 0.5) × 32 ≈ 40.
+            lines: vec![GeometryLine {
+                a: Vec3::new(-20.0, -1.0, -7.0),
+                b: Vec3::new(20.0, -1.0, -7.0),
+                width_px: 3.0,
+                color: [40, 90, 255, 255],
+            }],
+            // (-1, 1) at depth 4: (17, 17).
+            markers: vec![GeometryMarker {
+                center: Vec3::new(-1.0, 1.0, -4.0),
+                radius_px: 4.0,
+                color: [255, 255, 255, 128],
+            }],
+            meshes: vec![GeometryDraw {
+                mesh: square,
+                model: Mat4::from_translation(Vec3::new(0.0, 0.0, -8.0)),
+                color: [0, 255, 0, 255],
+            }],
+        };
+        let layers = TestLayers {
+            geometry,
+            ..Default::default()
+        };
+        let lighting = Lighting::default();
+        let Some(pixels) = render_layers(&[&wall], Some(&splats), &layers, lighting, 1.0, 0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let wall = pixel(&pixels, 26, 32);
+        assert!(wall[0] > 200 && wall[1] < 40, "{wall:?}");
+        // The square hides the right splat, and isn't tone-mapped.
+        let square = pixel(&pixels, 38, 32);
+        assert!(square[1] > 240 && square[0] < 40, "{square:?}");
+        // The wall hides the line; the line shows on the right.
+        let hidden = pixel(&pixels, 10, 40);
+        assert!(hidden[0] > 200 && hidden[2] < 40, "{hidden:?}");
+        let line = pixel(&pixels, 55, 40);
+        assert!(line[2] > 200 && line[0] < 100, "{line:?}");
+        // Half of the dot's white over the wall.
+        let dot = pixel(&pixels, 17, 17);
+        assert!(dot[0] > 200 && (100..230).contains(&dot[1]), "{dot:?}");
     }
 
     #[test]
@@ -2586,6 +2718,7 @@ mod tests {
             pick: None,
             highlights: Vec::new(),
             depth_range: None,
+            geometry: Default::default(),
         };
         let splat_frame = FrameParams {
             view: frame.view,

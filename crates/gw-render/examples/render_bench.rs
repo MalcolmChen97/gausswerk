@@ -376,6 +376,7 @@ fn time_relight_maps(
         pick: None,
         highlights: Vec::new(),
         depth_range: None,
+        geometry: Default::default(),
     };
     let frame = FrameParams {
         view: glam::Mat4::IDENTITY,

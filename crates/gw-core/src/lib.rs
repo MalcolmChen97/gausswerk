@@ -28,6 +28,7 @@ pub mod plugin_data;
 pub mod primitive;
 pub mod progress;
 pub mod relight;
+pub mod scene_geometry;
 pub mod scene_setup;
 pub mod selection;
 pub mod sh;

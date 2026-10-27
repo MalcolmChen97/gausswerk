@@ -633,6 +633,23 @@ fn the_example_plugins_panels_and_menu_item_work() {
     // The selection back, for the menu item below.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 5000);
+    // The height drawn in the scene: a see-through square on y = 0 across
+    // the splats, with an opaque outline. The edge nearer the camera is in
+    // front of the grid of splats, so it shows.
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(3);
+    let (_, radius) = gw_core::bounds::robust_bounds(&doc(&harness).splats.positions).unwrap();
+    let front = harness.state().camera.eye().z.signum() * radius;
+    let at =
+        screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        r > 200 && (130..230).contains(&g) && b < 120,
+        "outline: {r}, {g}, {b}"
+    );
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(2);
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));

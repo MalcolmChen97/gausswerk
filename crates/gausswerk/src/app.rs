@@ -171,6 +171,9 @@ pub struct GausswerkApp {
     values_waiting: Option<ValuesHandle>,
     /// A plugin's colors for the splats ([`ToolAction::SetSplatColors`]).
     splat_colors: Option<ShaderColors>,
+    /// What plugins draw in the 3D scene this frame, gathered while the
+    /// viewport tab runs them and drawn with the frame.
+    scene_painter: gw_plugin_api::ScenePainter,
     /// The SH bands each layer uses (Layers panel), counted a bit per frame.
     sh_usage: ShUsage,
     /// Finding the surface point at a pixel, for focus or a tool: the pick to
@@ -419,6 +422,7 @@ impl GausswerkApp {
             values_request: None,
             values_waiting: None,
             splat_colors: None,
+            scene_painter: gw_plugin_api::ScenePainter::new(1.0),
             sh_usage: ShUsage::default(),
             pick_request: None,
             pending_pick: None,
@@ -1560,6 +1564,7 @@ impl GausswerkApp {
             histograms: self.histogram_request.take(),
             values: self.next_values_request(),
             splat_colors: self.splat_colors.clone(),
+            geometry: self.scene_painter.take(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);

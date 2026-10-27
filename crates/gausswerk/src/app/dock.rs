@@ -4,7 +4,7 @@ use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
-    CameraFocus, OverlayContext, PanelCategory, ToolAction, ToolContext, ViewInfo,
+    CameraFocus, OverlayContext, PanelCategory, ScenePainter, ToolAction, ToolContext, ViewInfo,
 };
 
 use gw_render::Projection;
@@ -247,6 +247,7 @@ impl GausswerkApp {
         // Reserve the splats' place under any tool overlays; the shape is
         // filled in once every tab has had its say this frame.
         let slot = ui.painter().add(egui::Shape::Noop);
+        self.scene_painter = ScenePainter::new(ui.ctx().pixels_per_point());
         self.viewport_slot = Some((ui.painter().clone(), slot, rect));
         self.plugin_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
@@ -324,6 +325,7 @@ impl GausswerkApp {
             ui,
             response: &response,
             painter: &painter,
+            scene: &self.scene_painter,
             view,
             editor,
         };
@@ -346,6 +348,7 @@ impl GausswerkApp {
         let ctx = OverlayContext {
             document: doc,
             painter: &painter,
+            scene: &self.scene_painter,
             rect,
             view: ViewInfo {
                 view: self.camera.view_matrix(),

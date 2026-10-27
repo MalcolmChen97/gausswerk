@@ -19,13 +19,23 @@
 //! `fn color(i: u32) -> vec4<f32>`, again with the same helpers, and
 //! `ctx.set_splat_colors` draws every splat with it until it's set again
 //! (here a blue to red ramp over the heights measured).
+//!
+//! "Show the plane" draws the height in the 3D scene, in
+//! [`Panel::viewport_overlay`]: a see-through square with
+//! `ctx.scene.mesh` and an outline with `ctx.scene.line_strip`. Unlike the
+//! 2D painter's shapes, these are depth tested: the opaque outline hides
+//! the splats behind it, and meshes in front hide both.
 
 use std::sync::Arc;
 
-use gw_plugin_api::egui;
-use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
-use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory, ValuesHandle, widgets};
+use gw_plugin_api::overlay::GeometryMesh;
+use gw_plugin_api::{
+    EditorContext, HitsHandle, OverlayContext, Panel, PanelCategory, ValuesHandle, widgets,
+};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "
@@ -74,7 +84,26 @@ pub struct HeightPanel {
     ramp: Arc<str>,
     /// "Color by height" is ticked.
     colored: bool,
+    /// "Show the plane" is ticked.
+    show_plane: bool,
+    /// The square drawn for the plane: 2 across, on Y = 0. Kept, so it's
+    /// uploaded to the GPU once.
+    square: Arc<GeometryMesh>,
+    /// Where the plane goes: the scene's up axis, and the splats' center
+    /// and radius, for the document revision they were found for.
+    plane: Option<PlaneFrame>,
 }
+
+#[derive(Clone, Copy)]
+struct PlaneFrame {
+    up: Vec3,
+    center: Vec3,
+    radius: f32,
+    revision: u64,
+}
+
+/// The plane's color.
+const AMBER: Color32 = Color32::from_rgb(255, 190, 40);
 
 impl Default for HeightPanel {
     fn default() -> Self {
@@ -89,6 +118,17 @@ impl Default for HeightPanel {
             extremes: None,
             ramp: RAMP.into(),
             colored: false,
+            show_plane: false,
+            square: GeometryMesh::new(
+                vec![
+                    Vec3::new(-1.0, 0.0, -1.0),
+                    Vec3::new(1.0, 0.0, -1.0),
+                    Vec3::new(1.0, 0.0, 1.0),
+                    Vec3::new(-1.0, 0.0, 1.0),
+                ],
+                vec![0, 1, 2, 0, 2, 3],
+            ),
+            plane: None,
         }
     }
 }
@@ -141,6 +181,15 @@ impl HeightPanel {
         if ctx.splat_colors != Some(&wanted) {
             ctx.set_splat_colors(Some(wanted));
         }
+    }
+}
+
+impl PlaneFrame {
+    /// The plane at `height`, across the splats: the square's placement.
+    fn model(&self, height: f32) -> Mat4 {
+        let center = self.center + self.up * (height - self.center.dot(self.up));
+        let turn = Quat::from_rotation_arc(Vec3::Y, self.up);
+        Mat4::from_scale_rotation_translation(Vec3::splat(self.radius), turn, center)
     }
 }
 
@@ -248,12 +297,48 @@ impl Panel for HeightPanel {
         }
         ui.checkbox(&mut self.colored, "Color by height");
         self.update_colors(ctx);
+        ui.checkbox(&mut self.show_plane, "Show the plane");
+        // The overlay can't see the camera's up axis, and finding the
+        // bounds takes a while on big scenes, so it's worked out here, once
+        // per edit.
+        let revision = ctx.document.revision;
+        let up = ctx.camera.up_frame * Vec3::Y;
+        if self.show_plane
+            && self
+                .plane
+                .is_none_or(|p| p.revision != revision || p.up != up)
+        {
+            self.plane =
+                robust_bounds(&ctx.document.splats.positions).map(|(center, radius)| PlaneFrame {
+                    up,
+                    center,
+                    radius,
+                    revision,
+                });
+        }
+    }
+
+    fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
+        let Some(plane) = self.plane.filter(|_| self.show_plane) else {
+            return;
+        };
+        let model = plane.model(self.height);
+        let see_through = Color32::from_rgba_unmultiplied(255, 190, 40, 60);
+        ctx.scene.mesh(&self.square, model, see_through);
+        let corners = self
+            .square
+            .positions()
+            .iter()
+            .map(|&p| model.transform_point3(p));
+        let corners: Vec<Vec3> = corners.collect();
+        ctx.scene
+            .line_strip(&corners, true, Stroke::new(2.0, AMBER));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{extremes, summarize};
+    use super::*;
 
     #[test]
     fn summaries_leave_out_splats_not_asked_about() {
@@ -265,5 +350,24 @@ mod tests {
         assert_eq!(summarize(vec![f32::NAN]), "No splats to measure");
         assert_eq!(extremes(&[f32::NAN, 2.0, -1.0]), Some((-1.0, 2.0)));
         assert_eq!(extremes(&[f32::NAN]), None);
+    }
+
+    #[test]
+    fn the_plane_goes_at_the_height_across_the_splats() {
+        let plane = PlaneFrame {
+            up: Vec3::NEG_Z,
+            center: Vec3::new(1.0, 2.0, 3.0),
+            radius: 2.0,
+            revision: 0,
+        };
+        let model = plane.model(0.5);
+        let corner = model.transform_point3(Vec3::new(1.0, 0.0, 1.0));
+        assert!((corner.dot(Vec3::NEG_Z) - 0.5).abs() < 1e-5, "{corner}");
+        let middle = model.transform_point3(Vec3::ZERO);
+        assert!(
+            middle.abs_diff_eq(Vec3::new(1.0, 2.0, -0.5), 1e-5),
+            "{middle}"
+        );
+        assert!(((corner - middle).length() - 2.0 * 2f32.sqrt()).abs() < 1e-4);
     }
 }

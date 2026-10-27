@@ -91,7 +91,9 @@ Every trait method that has a default is optional. The doc comments in
 
 A tool is called once a frame while active (`Tool::update`). It gets a `ToolContext`:
 the egui `ui`, the viewport's `response` (hover, clicks, drags), a `painter` clipped to
-the viewport, the camera matrices (`view`), and the `EditorContext` (below), which
+the viewport, a `scene` painter that draws in 3D (see [Drawing in the
+scene](#drawing-in-the-scene)), the camera matrices (`view`), and the `EditorContext`
+(below), which
 `ToolContext` dereferences to. The tool strip shows its `icon` (one of
 `gw_plugin_api::icons`, Phosphor glyphs) in its `group`. The status bar shows its
 `hint`, and its `options_ui` goes in the bar above the viewport. Esc calls `cancel`
@@ -100,7 +102,7 @@ calls `take_pending`, then `deactivate`.
 
 While another tool is active, `viewport_overlay(ctx)` lets a tool keep drawing what it
 placed (the example Probe tool's pins). It gets an `OverlayContext`: the document, a
-painter clipped to the viewport, its `rect` and the camera matrices.
+painter clipped to the viewport, the `scene` painter, its `rect` and the camera matrices.
 
 Plain-letter `shortcut`s are shared by every tool and menu item, so check the Controls
 window (F1) for free ones. Many plugins are better off without one.
@@ -395,6 +397,38 @@ you don't clear someone else's. Setting the same colors each frame costs nothing
 are and the status bar says why, once. `height_panel.rs` has a "Color by height" box that
 draws its ramp over the heights it measured.
 
+## Drawing in the scene
+
+`ctx.painter` draws flat over the viewport, on top of everything. `ctx.scene` (a
+`ScenePainter`, in `ToolContext` and `OverlayContext`) draws lines, markers and meshes in
+the 3D scene instead, depth tested:
+
+```rust
+use gw_plugin_api::overlay::GeometryMesh;
+
+// Once, kept in the panel: uploaded to the GPU the first time it's drawn.
+let square = GeometryMesh::new(corners, vec![0, 1, 2, 0, 2, 3]);
+
+// Every frame, in `viewport_overlay` (or a tool's `update`):
+ctx.scene.mesh(&self.square, model, Color32::from_rgba_unmultiplied(255, 190, 40, 60));
+ctx.scene.line_strip(&outline, true, Stroke::new(2.0, AMBER));
+ctx.scene.marker(point, 4.0, Color32::WHITE);
+```
+
+Like the 2D painter's shapes, they're drawn for one frame, so draw them every frame you
+want them shown. Widths and radii are in points. Lines and markers face the camera and
+are pulled a little towards it, so ones lying on a surface aren't hidden by it. Meshes
+are shaded by how squarely each face looks at the camera. A `GeometryMesh` can't change:
+keep the `Arc` between frames and make a new one for a new shape.
+
+Opaque colors (alpha 255) are drawn with the meshes: meshes in front hide them, and they
+hide the splats behind them. See-through colors are drawn over the splats (which have no
+depth to test against) and are hidden only by meshes and opaque geometry in front; they
+hide nothing. Neither kind goes through the scene's exposure or tone mapping, nor into
+picks (a `SurfacePicker` sees through them), nor into saved images or the document. The
+example Height Filter panel's "Show the plane" draws its cut as a see-through square with
+an opaque outline.
+
 ## Keeping state
 
 **Settings between sessions.** Tools, panels and menu items can implement
@@ -476,8 +510,9 @@ loses focus, so typing a sentence is one undo step, not one per key.
 
 Some things still need changes to the app or the renderer:
 
-- render passes of a plugin's own: on the GPU, plugins run per-splat rules, values and
-  colors, but can't draw geometry of their own (lines and markers go in the 2D overlay);
+- render passes of a plugin's own: plugins run per-splat rules, values and colors on the
+  GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
+  on meshes or the image;
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature

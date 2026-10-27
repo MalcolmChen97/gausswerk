@@ -60,7 +60,9 @@
   tab open or not, under tool overlays; `Tool::viewport_overlay` the same for every tool but
   the one running `update` (while the axes editor runs, the active tool counts as not running),
   over the panels' (both in `dock::plugin_overlays`); `overlay::label` takes a painter so both
-  can use it; `PanelCategory::Setup` (Lighting, Capture) docks with
+  can use it; `ToolContext::scene` / `OverlayContext::scene` (`overlay::ScenePainter`, a
+  `RefCell<SceneGeometry>` so `&OverlayContext` can draw) collect 3D lines, markers and meshes,
+  made fresh each frame in `viewport_tab` and taken into `FrameExtras::geometry`; `PanelCategory::Setup` (Lighting, Capture) docks with
   the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
   (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s

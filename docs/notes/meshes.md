@@ -19,7 +19,16 @@
   The MSAA depth resolves to linear view depth; `splat.wgsl` discards splats behind it (flat
   `depth` varying; `FrameParams::mesh_occlusion`, group 1 `occluder`). The composite pass
   (`post.wgsl`: exposure, PBR Neutral/ACES tone mapping, sRGB) is painted under the splats.
-  Nothing runs with no meshes and a solid background. Mesh GPU data (`scene/cache.rs`) syncs
+  Plugin geometry (`SceneFrame::geometry`, `scene/geometry.rs` + `geometry.wgsl`; lines and
+  markers expanded on screen in the vertex shader, markers as 16-gons so MSAA smooths them)
+  is drawn after the meshes into Rgba8UnormSrgb 4× MSAA targets of its own that load the
+  mesh depth: opaque items write depth, so they're in the resolved occluder and hide splats,
+  and are composited (untone-mapped) right after the scene composite; see-through items
+  (alpha < 255) go in a second pass and target, composited over the splats by
+  `SceneRenderer::paint_over`. Picks resolve their pixel before the geometry pass (a
+  1-pixel scissored resolve), so markers at the cursor don't pick themselves.
+  `GeometryMesh`es are uploaded once by id and dropped when no longer drawn.
+  Nothing runs with no meshes, no plugin geometry and a solid background. Mesh GPU data (`scene/cache.rs`) syncs
   on document edits (`edit::sync_meshes`), textures get GPU mipmaps (`scene/mipmap.rs`).
   Focus picks read the mesh depth too and take the nearer of splats and meshes.
 - Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in

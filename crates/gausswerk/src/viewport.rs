@@ -1,5 +1,5 @@
 //! The 3D viewport: camera input and the egui paint callback that draws the
-//! meshes, background and splats.
+//! meshes, background, plugin geometry and splats.
 
 use crate::walk::{Walk, WalkInput, WalkSettings};
 use eframe::egui;
@@ -134,6 +134,7 @@ impl CallbackTrait for ViewportCallback {
             } else if let Some(splats) = &res.splats {
                 res.renderer.paint(pass, splats, occluder);
             }
+            res.scene.paint_over(pass);
         }
     }
 }
@@ -406,6 +407,8 @@ pub struct FrameExtras {
     pub values: Option<gw_core::ShaderValues>,
     /// A plugin's colors for the splats (see [`FrameParams::colors`]).
     pub splat_colors: Option<gw_core::ShaderColors>,
+    /// Plugins' lines, markers and meshes (see [`SceneFrame::geometry`]).
+    pub geometry: gw_core::scene_geometry::SceneGeometry,
 }
 
 /// The paint callback that renders the meshes, background and splats into `rect`.
@@ -429,6 +432,7 @@ pub fn viewport_shape(
         pick: extras.pick,
         highlights: extras.face_highlights,
         depth_range: extras.depth_range,
+        geometry: extras.geometry,
     };
     let histograms = extras.histograms;
     let values = extras.values;

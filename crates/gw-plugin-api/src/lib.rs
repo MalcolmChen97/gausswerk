@@ -44,6 +44,7 @@ pub use job::{
     ViewDepthRequest, ViewJob, ViewPick, ViewWork,
 };
 pub use lighting::LightingSettings;
+pub use overlay::ScenePainter;
 pub use picker::SurfacePicker;
 pub use view::{CameraMove, StandardView, ViewSettings};
 
@@ -405,6 +406,8 @@ pub struct OverlayContext<'a> {
     pub document: &'a Document,
     /// Clipped to the viewport.
     pub painter: &'a egui::Painter,
+    /// Draws in the 3D scene, depth tested (see [`ScenePainter`]).
+    pub scene: &'a ScenePainter,
     /// The viewport, in points.
     pub rect: egui::Rect,
     pub view: ViewInfo,
@@ -1123,6 +1126,8 @@ pub struct ToolContext<'a> {
     pub response: &'a egui::Response,
     /// Painter clipped to the viewport, for overlays like a selection rectangle.
     pub painter: &'a egui::Painter,
+    /// Draws in the 3D scene, depth tested (see [`ScenePainter`]).
+    pub scene: &'a ScenePainter,
     pub view: ViewInfo,
     pub editor: EditorContext<'a>,
 }
