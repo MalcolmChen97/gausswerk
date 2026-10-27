@@ -3,7 +3,7 @@
 //! read the document it's lent and return actions for the app to do. It adds
 //! three menu items and a panel (Opacity Filter), whose UI and shapes in the
 //! scene it describes as data for the app to draw, and whose settings the
-//! app keeps between sessions.
+//! app keeps between sessions, and a file format (point lists, `points.rs`).
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -31,6 +31,8 @@ use exports::gausswerk::plugin::panels::{
 use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::host::log;
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
+
+mod points;
 
 /// Splats read from the host per call: large enough that calls are few,
 /// small enough that a chunk is a few hundred kB.

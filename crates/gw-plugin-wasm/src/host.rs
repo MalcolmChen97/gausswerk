@@ -9,6 +9,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
 use crate::bindings::gausswerk::plugin::types;
+use crate::format::FileState;
 
 // The document lent to the plugin while one of its functions runs.
 //
@@ -32,6 +33,8 @@ pub(crate) struct State {
     pub wasi: WasiCtx,
     pub table: ResourceTable,
     pub limits: StoreLimits,
+    /// What a format's call reads into or writes (see `format.rs`).
+    pub file: FileState,
 }
 
 impl WasiView for State {
@@ -60,7 +63,7 @@ pub(crate) fn revision(doc: &Document) -> u64 {
 }
 
 /// `start..start + count`, clamped to `len`.
-fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize> {
+pub(crate) fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize> {
     let start = (start as usize).min(len);
     start..start.saturating_add(count as usize).min(len)
 }

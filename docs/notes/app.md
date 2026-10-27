@@ -104,7 +104,16 @@
   with `ctx.scene`; `save_settings` drops strings over 64 kB. `call` takes
   `Option<&Document>` (settings calls lend none). The app test
   `a_sandboxed_plugins_panel_previews_and_selects_in_the_app` builds the example into
-  `target/wasm-example-tests`.
+  `target/wasm-example-tests`. WIT 0.1.3 adds the `formats` export and the imported
+  `splat-io` interface (linked for every plugin with its own `add_to_linker`; its
+  resources map to `format::{Building, Writing, Output}`). `load` keeps the linked
+  component in an `Arc<Template>` (`InstancePre`, limits, `formats::GuestIndices`), which
+  `WasmFormat` (`format.rs`) uses to start a fresh store and instance per file on the
+  calling thread (`Template::file_call`, `Limits::file_time`). The store's `FileState`
+  gathers the cloud read (`add` checks list lengths and SH count, and caps bytes at
+  `Limits::host_memory`) or the bytes written; the cloud written is lent through the
+  scoped thread-local `format::CLOUD`. Extensions are leaked to `&'static str` (the trait
+  hands out `&[&str]`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

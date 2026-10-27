@@ -13,8 +13,10 @@
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
-//! lists its widgets, the host draws them (see `panel.rs`).
+//! lists its widgets, the host draws them (see `panel.rs`). Its file formats
+//! run on worker threads, each call in a fresh instance (see `format.rs`).
 
+mod format;
 mod host;
 mod panel;
 
@@ -27,7 +29,7 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry};
-use wasmtime::component::{Component, HasSelf, Linker, Resource, ResourceTable};
+use wasmtime::component::{Component, HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
@@ -37,7 +39,7 @@ pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker,
 pub use bindings::optional::exports::gausswerk::plugin::panels::{
     Choice, Event, Slider, Value, Widget, WidgetKind,
 };
-use bindings::optional::exports::gausswerk::plugin::{overlays, panels, settings};
+use bindings::optional::exports::gausswerk::plugin::{formats, overlays, panels, settings};
 use host::{LentDocument, State};
 pub use panel::{MAX_SHAPES, MAX_WIDGETS, check, check_shapes};
 
@@ -55,7 +57,7 @@ mod bindings {
     });
 
     /// The `full-plugin` world, for its optional exports (`panels`,
-    /// `overlays`, `settings`), each looked up on its own. They have their
+    /// `overlays`, `settings`, `formats`), each looked up on its own. They have their
     /// own bindings because a component built for the `plugin` world must
     /// still load, and `Plugin` above would refuse one without them if it
     /// were generated from this world. The interfaces both worlds use are
@@ -69,6 +71,9 @@ mod bindings {
             with: {
                 "gausswerk:plugin/types": super::gausswerk::plugin::types,
                 "gausswerk:plugin/host": super::gausswerk::plugin::host,
+                "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
+                "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
+                "gausswerk:plugin/splat-io.output": crate::format::Output,
             },
         });
     }
@@ -84,8 +89,13 @@ pub struct Limits {
     pub time: Duration,
     /// How long a panel's `view` may run: it runs while a frame is drawn.
     pub view_time: Duration,
+    /// How long reading or writing a file may take.
+    pub file_time: Duration,
     /// How much memory the plugin may grow to, in bytes.
     pub memory: usize,
+    /// How much the host holds for the plugin, in bytes: a cloud its format
+    /// reads, a file it writes.
+    pub host_memory: usize,
 }
 
 impl Default for Limits {
@@ -93,7 +103,9 @@ impl Default for Limits {
         Self {
             time: Duration::from_secs(5),
             view_time: Duration::from_millis(50),
+            file_time: Duration::from_secs(60),
             memory: 1 << 30,
+            host_memory: 4 << 30,
         }
     }
 }
@@ -129,6 +141,12 @@ impl PluginHost {
         // `HasSelf<State>`: the host functions are implemented on the store
         // data itself (`|state| state`), rather than on part of it.
         bindings::Plugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+        // The imports only formats use: linked for every plugin, and a
+        // plugin without formats just doesn't import them.
+        bindings::optional::gausswerk::plugin::splat_io::add_to_linker::<_, HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )?;
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
         Ok(Self {
             engine,
@@ -142,23 +160,19 @@ impl PluginHost {
     pub fn load(&self, path: &Path) -> wasmtime::Result<WasmPlugin> {
         let component = Component::from_file(&self.engine, path)?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-        let state = State {
-            name: file_name.into_owned(),
-            // Nothing granted but stderr, so a guest's panic message shows.
-            wasi: WasiCtxBuilder::new().inherit_stderr().build(),
-            table: ResourceTable::new(),
-            limits: StoreLimitsBuilder::new()
-                .memory_size(self.limits.memory)
-                .build(),
-        };
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        let ticks = |time: Duration| time.as_millis().div_ceil(TICK.as_millis()) as u64;
-        let ticks = (ticks(self.limits.time), ticks(self.limits.view_time));
-        store.set_epoch_deadline(ticks.0);
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
         let pre = self.linker.instantiate_pre(&component)?;
+        let template = Arc::new(Template {
+            name: file_name.into_owned(),
+            formats: formats::GuestIndices::new(&pre).ok(),
+            pre,
+            limits: self.limits,
+        });
+        let pre = &template.pre;
+        let mut store = template.store();
+        let ticks = (ticks(self.limits.time), ticks(self.limits.view_time));
+        store.set_epoch_deadline(ticks.0);
         let instance = pre.instantiate(&mut store)?;
         let plugin = bindings::Plugin::new(&mut store, &instance)?;
         // Each optional export is looked up on its own: a component built
@@ -167,7 +181,7 @@ impl PluginHost {
         // interface's `GuestIndices` is a different type.)
         macro_rules! optional {
             ($interface:ident) => {
-                match $interface::GuestIndices::new(&pre) {
+                match $interface::GuestIndices::new(pre) {
                     Ok(indices) => Some(indices.load(&mut store, &instance)?),
                     Err(_) => None,
                 }
@@ -187,11 +201,21 @@ impl PluginHost {
             }
             None => Vec::new(),
         };
+        let format_infos = match &template.formats {
+            Some(indices) => {
+                store.set_epoch_deadline(ticks.0);
+                let formats = indices.load(&mut store, &instance)?;
+                formats.call_formats(&mut store)?
+            }
+            None => Vec::new(),
+        };
         Ok(WasmPlugin {
             name,
             path: path.to_owned(),
             menu_items,
             panels: panel_infos,
+            formats: format_infos,
+            template: Arc::clone(&template),
             instance: Rc::new(Instance {
                 running: RefCell::new(Running {
                     store,
@@ -226,6 +250,71 @@ impl PluginHost {
                 (path, plugin)
             })
             .collect()
+    }
+}
+
+/// Clock ticks in `time`.
+fn ticks(time: Duration) -> u64 {
+    time.as_millis().div_ceil(TICK.as_millis()) as u64
+}
+
+/// What starting an instance of a plugin takes. Unlike an [`Instance`], it
+/// can be shared with worker threads (`Send + Sync`, in an `Arc`), so
+/// formats keep one and start a fresh instance from it for each file.
+pub(crate) struct Template {
+    /// The plugin's file name, to tag its log lines.
+    name: String,
+    /// The component, compiled and linked.
+    pre: InstancePre<State>,
+    limits: Limits,
+    /// Where its `formats` exports are, if it has them.
+    formats: Option<formats::GuestIndices>,
+}
+
+impl Template {
+    /// A store for one instance, with the plugin's limits.
+    fn store(&self) -> Store<State> {
+        let state = State {
+            name: self.name.clone(),
+            // Nothing granted but stderr, so a guest's panic message shows.
+            wasi: WasiCtxBuilder::new().inherit_stderr().build(),
+            table: ResourceTable::new(),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(self.limits.memory)
+                .build(),
+            file: Default::default(),
+        };
+        let mut store = Store::new(self.pre.engine(), state);
+        store.limiter(|state| &mut state.limits);
+        store
+    }
+
+    /// Calls `f` with a fresh instance's `formats` exports, with `file` in
+    /// its store and the time limit for files, and returns what `file`
+    /// holds then. A trap ends only this instance: the plugin's others
+    /// carry on.
+    fn file_call(
+        &self,
+        file: format::FileState,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
+    ) -> Result<format::FileState, String> {
+        let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
+        // A closure, so `?` can be used on wasmtime's errors inside it, and
+        // they be turned into messages in one place below.
+        let run = || -> wasmtime::Result<Result<format::FileState, String>> {
+            let mut store = self.store();
+            store.data_mut().file = file;
+            store.set_epoch_deadline(ticks(self.limits.file_time));
+            let instance = self.pre.instantiate(&mut store)?;
+            let guest = indices.load(&mut store, &instance)?;
+            let result = f(&guest, &mut store)?;
+            Ok(result.map(|()| std::mem::take(&mut store.data_mut().file)))
+        };
+        run().unwrap_or_else(|trap| {
+            let why = format!("{trap:#}");
+            log::error!("{}: {why}", self.name);
+            Err(format!("the plugin stopped: {why}"))
+        })
     }
 }
 
@@ -385,6 +474,8 @@ pub struct WasmPlugin {
     path: PathBuf,
     menu_items: Vec<types::MenuItem>,
     panels: Vec<panels::PanelInfo>,
+    formats: Vec<formats::FormatInfo>,
+    template: Arc<Template>,
     instance: Rc<Instance>,
 }
 
@@ -462,6 +553,12 @@ impl Plugin for WasmPlugin {
             }
             let panel = panel::WasmPanel::new(info, title, Rc::clone(&self.instance));
             registry.register_panel(panel);
+        }
+        for info in &self.formats {
+            if let Some(format) = format::WasmFormat::new(info.clone(), Arc::clone(&self.template))
+            {
+                registry.register_format(format);
+            }
         }
     }
 }

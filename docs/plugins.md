@@ -502,7 +502,7 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items and panels. The contract is
+So far a component adds menu items, panels and splat file formats. The contract is
 `crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
@@ -598,6 +598,44 @@ Two more optional exports go with panels (world `full-plugin`):
   (at most 64 kB), handed back to `load-settings(panel, saved)` on the next start.
   Start it with a version number, since it may come from an older build of the plugin.
 
+### Sandboxed file formats
+
+The `formats` interface (in `full-plugin` too) adds splat formats, offered by File →
+Open, Import and "Save visible splat layers as" next to the app's own:
+
+- `formats()` lists them: an id, a name, extensions, the bytes a file starts with (to
+  recognize one whose extension doesn't say; empty to go by extension), and whether it
+  reads and writes;
+- `read(format, data, out)` gets the whole file and adds its splats to `out` (a
+  `cloud-builder`) a chunk at a time, as 3DGS PLY files store them (log scales,
+  opacities before the sigmoid, SH);
+- `write(format, cloud, out)` reads the visible splats (world space) from `cloud` by
+  range and appends bytes to `out`.
+
+The app reads and writes files on worker threads, and each call runs in a fresh instance
+of the plugin: it sees nothing kept from other calls. Reading or writing has a 60 s limit,
+and the cloud or file the host holds for the plugin at most 4 GB. The example adds point
+lists (`.xyz`: `x y z` or `x y z r g b` per line), each point a small splat:
+
+```rust
+impl formats::Guest for Example {
+    fn formats() -> Vec<FormatInfo> { /* id "xyz", "Point list (.xyz)", ["xyz"], ... */ }
+
+    fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
+        let mut splats = no_splats();
+        for line in std::str::from_utf8(&data).map_err(|e| e.to_string())?.lines() {
+            // parse x y z (r g b), push a splat; every 65536, out.add(&splats)?
+        }
+        out.add(&splats)
+    }
+
+    fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
+        let splats = cloud.splats(0, 65536); // and so on, by range
+        out.write(b"...")
+    }
+}
+```
+
 Build and run it:
 
 ```sh
@@ -634,8 +672,8 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items and panels so far (no tools, formats or
-  jobs), and not in the web build.
+- sandboxed plugins (above) only add menu items, panels and splat formats so far (no
+  tools or jobs, nor mesh or project formats), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

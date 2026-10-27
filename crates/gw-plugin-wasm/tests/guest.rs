@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
@@ -16,7 +16,8 @@ use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState, Trs};
 use gw_plugin_api::{
     CameraFocus, EditorContext, LightingSettings, OverlayContext, Registry, ScenePainter,
-    SelectionSettings, ToolAction, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
+    SelectionSettings, SplatFormat, ToolAction, TransformSettings, TransformTarget, ViewInfo,
+    ViewSettings, format_for,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
@@ -607,4 +608,79 @@ fn a_panels_settings_are_kept_between_sessions() {
     });
     other.run();
     assert!(other.state().scene.is_empty());
+}
+
+#[test]
+fn a_plugins_format_writes_and_reads_files_on_another_thread() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let info = registry.plugins().next().unwrap();
+    assert!(info.formats.contains(&"Point list (.xyz)"));
+    // On a thread of its own, as the app's loader does, while the plugin's
+    // instance stays on this one: each call starts a fresh instance there.
+    let formats: Vec<Arc<dyn SplatFormat>> = registry.formats().to_vec();
+    let (data, read) = std::thread::spawn(move || {
+        let xyz = formats.iter().find(|f| f.name() == "Point list (.xyz)");
+        let mut data = Vec::new();
+        xyz.unwrap().write(&document().splats, false, &mut data)?;
+        let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
+        format.read(&data).map(|read| (data, read))
+    })
+    .join()
+    .unwrap()
+    .expect("written and read");
+    assert!(data.starts_with(b"# x y z r g b\n0 0 0 128 128 128\n1 0 0 255 255 255\n"));
+
+    // Past the plugin's chunks of 65536 splats, positions exactly as they
+    // were, base colors to the nearest of 256 levels.
+    let cloud = document().splats;
+    assert_eq!(read.cloud.positions, cloud.positions);
+    assert!(!read.antialiased);
+    let base = |dc: f32| (0.5 + 0.282_094_8 * dc).clamp(0.0, 1.0);
+    for (a, b) in read.cloud.sh_dc.iter().zip(&cloud.sh_dc) {
+        assert!((base(a[0]) - base(b[0])).abs() < 0.6 / 255.0, "{a:?} {b:?}");
+    }
+    assert!(read.cloud.opacities.iter().all(|&o| o == 3.0));
+}
+
+#[test]
+fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
+    let limits = Limits {
+        file_time: Duration::from_millis(300),
+        host_memory: 64 << 20,
+        ..Limits::default()
+    };
+    let Some(plugin) = load(limits) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let formats = registry.formats().to_vec();
+    let read = |name: &str, data: &[u8]| {
+        let format = format_for(&formats, name, data).expect("a format");
+        format.read(data).err().expect("an error")
+    };
+    assert_eq!(
+        read("a.xyz", b"1 2 3\n4 5\n"),
+        "line 2: 2 numbers, not 3 or 6"
+    );
+    // Found by its first bytes, whatever its name.
+    let lists = read("a.txt", b"misbehave:lists");
+    assert!(lists.contains("don't agree"), "{lists}");
+    let grow = read("a.txt", b"misbehave:grow");
+    assert!(grow.contains("64 MB"), "{grow}");
+    let started = Instant::now();
+    let endless = read("a.txt", b"misbehave:loop");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        endless.contains("stopped") && endless.contains("interrupt"),
+        "{endless}"
+    );
+
+    // Only that file's instance stopped: the plugin carries on.
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
+    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
 }

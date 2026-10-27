@@ -1,0 +1,289 @@
+//! Splat file formats from plugins. A [`WasmFormat`] reads and writes files
+//! on whichever thread asks (the app's loader and saver run on worker
+//! threads), each time in a fresh instance of its plugin started from the
+//! plugin's [`Template`]. The `splat-io` interface is what those calls are
+//! lent: the cloud being built or written, and the file being written.
+
+use std::sync::Arc;
+
+use gw_plugin_api::gw_core::SplatCloud;
+use gw_plugin_api::{SplatFile, SplatFormat};
+use wasmtime::component::Resource;
+use wasmtime::error::format_err;
+
+use crate::Template;
+use crate::bindings::optional::exports::gausswerk::plugin::formats::FormatInfo;
+use crate::bindings::optional::gausswerk::plugin::splat_io::{
+    Host, HostCloud, HostCloudBuilder, HostOutput, Splats,
+};
+use crate::host::{State, span};
+
+// The cloud being written, lent to the call like the document (see
+// `host::DOCUMENT`).
+scoped_tls::scoped_thread_local!(static CLOUD: SplatCloud);
+
+/// The host's side of the `splat-io` handles. Plugins only get borrowed
+/// ones, which name whatever the call is reading into or writing.
+pub struct Building;
+pub struct Writing;
+pub struct Output;
+
+/// Values per splat besides the higher SH coefficients: position, scale,
+/// rotation, opacity and DC color.
+const BASE_VALUES: usize = 3 + 3 + 4 + 1 + 3;
+
+/// What a format call reads into or writes to, in its store.
+#[derive(Default)]
+pub(crate) struct FileState {
+    /// The cloud being read, once the plugin has added splats.
+    cloud: Option<SplatCloud>,
+    antialiased: bool,
+    /// The file being written.
+    output: Vec<u8>,
+    /// How many bytes the plugin may have the host hold: the store's
+    /// memory limit only covers the plugin's own memory.
+    room: usize,
+}
+
+impl FileState {
+    fn new(room: usize) -> Self {
+        Self {
+            room,
+            ..Self::default()
+        }
+    }
+
+    fn add(&mut self, splats: Splats) -> Result<(), String> {
+        let n = splats.opacities.len();
+        if n == 0 {
+            return Ok(());
+        }
+        let sh = splats.sh_rest.len() / n;
+        let agree = splats.positions.len() == 3 * n
+            && splats.scales.len() == 3 * n
+            && splats.rotations.len() == 4 * n
+            && splats.colors.len() == 3 * n
+            && splats.sh_rest.len() == sh * n;
+        if !agree {
+            return Err("the splats' lists don't agree on how many there are".into());
+        }
+        if ![0, 9, 24, 45].contains(&sh) {
+            return Err(format!(
+                "{sh} higher SH coefficients per splat (0, 9, 24 or 45 expected)"
+            ));
+        }
+        let cloud = self
+            .cloud
+            .get_or_insert_with(|| SplatCloud::with_capacity(0, sh));
+        if cloud.sh_rest_count != sh {
+            return Err(format!(
+                "{sh} higher SH coefficients per splat, after {}",
+                cloud.sh_rest_count
+            ));
+        }
+        let bytes = (cloud.len() + n) * (BASE_VALUES + sh) * size_of::<f32>();
+        if bytes > self.room {
+            return Err(too_large(self.room));
+        }
+        // `as_chunks` views a flat list as `[f32; N]` items (the rest, here
+        // empty, is returned too), which is how `SplatCloud` stores them.
+        cloud
+            .positions
+            .extend_from_slice(splats.positions.as_chunks().0);
+        cloud.scales.extend_from_slice(splats.scales.as_chunks().0);
+        cloud
+            .rotations
+            .extend_from_slice(splats.rotations.as_chunks().0);
+        cloud.opacities.extend_from_slice(&splats.opacities);
+        cloud.sh_dc.extend_from_slice(splats.colors.as_chunks().0);
+        cloud.sh_rest.extend_from_slice(&splats.sh_rest);
+        Ok(())
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.output.len() + bytes.len() > self.room {
+            return Err(too_large(self.room));
+        }
+        self.output.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+fn too_large(room: usize) -> String {
+    format!(
+        "larger than the {} MB the host holds for a plugin",
+        room >> 20
+    )
+}
+
+/// `f` with the cloud being written, or a trap if there is none.
+fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> wasmtime::Result<R> {
+    if CLOUD.is_set() {
+        Ok(CLOUD.with(f))
+    } else {
+        Err(format_err!(
+            "the cloud is only lent during a call to `write`"
+        ))
+    }
+}
+
+impl Host for State {}
+
+impl HostCloudBuilder for State {
+    fn add(
+        &mut self,
+        _: Resource<Building>,
+        splats: Splats,
+    ) -> wasmtime::Result<Result<(), String>> {
+        Ok(self.file.add(splats))
+    }
+
+    fn set_antialiased(&mut self, _: Resource<Building>, on: bool) -> wasmtime::Result<()> {
+        self.file.antialiased = on;
+        Ok(())
+    }
+
+    // Only called for owned handles, which plugins never get.
+    fn drop(&mut self, _: Resource<Building>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostCloud for State {
+    fn splat_count(&mut self, _: Resource<Writing>) -> wasmtime::Result<u32> {
+        with_cloud(|cloud| cloud.len() as u32)
+    }
+
+    fn sh_rest_count(&mut self, _: Resource<Writing>) -> wasmtime::Result<u32> {
+        with_cloud(|cloud| cloud.sh_rest_count as u32)
+    }
+
+    fn antialiased(&mut self, _: Resource<Writing>) -> wasmtime::Result<bool> {
+        with_cloud(|_| self.file.antialiased)
+    }
+
+    fn splats(&mut self, _: Resource<Writing>, start: u32, count: u32) -> wasmtime::Result<Splats> {
+        with_cloud(|cloud| {
+            let span = span(start, count, cloud.len());
+            let sh = cloud.sh_rest_count;
+            Splats {
+                positions: cloud.positions[span.clone()].as_flattened().to_vec(),
+                scales: cloud.scales[span.clone()].as_flattened().to_vec(),
+                rotations: cloud.rotations[span.clone()].as_flattened().to_vec(),
+                opacities: cloud.opacities[span.clone()].to_vec(),
+                colors: cloud.sh_dc[span.clone()].as_flattened().to_vec(),
+                sh_rest: cloud.sh_rest[span.start * sh..span.end * sh].to_vec(),
+            }
+        })
+    }
+
+    fn drop(&mut self, _: Resource<Writing>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostOutput for State {
+    fn write(
+        &mut self,
+        _: Resource<Output>,
+        bytes: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        Ok(self.file.write(&bytes))
+    }
+
+    fn drop(&mut self, _: Resource<Output>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+/// One of a plugin's formats, registered like the app's own.
+pub(crate) struct WasmFormat {
+    info: FormatInfo,
+    /// `info.extensions` as the trait hands them out (`&[&str]`). Leaked: a
+    /// format lives as long as the app, and `&str`s borrowed from `info`
+    /// would make the struct borrow from itself, which safe Rust can't
+    /// express.
+    extensions: Vec<&'static str>,
+    template: Arc<Template>,
+}
+
+impl WasmFormat {
+    /// `None` (and a log line) if the format can't be used: it reads and
+    /// writes nothing, or has no extension to save with.
+    pub fn new(info: FormatInfo, template: Arc<Template>) -> Option<Self> {
+        let extensions: Vec<&'static str> = info
+            .extensions
+            .iter()
+            .map(|e| e.trim_start_matches('.').to_lowercase())
+            .filter(|e| !e.is_empty())
+            .map(|e| &*Box::leak(e.into_boxed_str()))
+            .collect();
+        if extensions.is_empty() || !(info.can_read || info.can_write) {
+            log::warn!(
+                "{}: format {} has no extension, or reads and writes nothing",
+                template.name,
+                info.name
+            );
+            return None;
+        }
+        Some(Self {
+            info,
+            extensions,
+            template,
+        })
+    }
+}
+
+impl SplatFormat for WasmFormat {
+    fn name(&self) -> &str {
+        &self.info.name
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &self.extensions
+    }
+
+    fn sniff(&self, data: &[u8]) -> bool {
+        !self.info.magic.is_empty() && data.starts_with(&self.info.magic)
+    }
+
+    fn can_read(&self) -> bool {
+        self.info.can_read
+    }
+
+    fn can_write(&self) -> bool {
+        self.info.can_write
+    }
+
+    fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
+        let file = FileState::new(self.template.limits.host_memory);
+        let file = self.template.file_call(file, |guest, store| {
+            guest.call_read(store, &self.info.id, data, Resource::new_borrow(0))
+        })?;
+        Ok(SplatFile {
+            cloud: file
+                .cloud
+                .unwrap_or_else(|| SplatCloud::with_capacity(0, 0)),
+            antialiased: file.antialiased,
+        })
+    }
+
+    fn write(
+        &self,
+        cloud: &SplatCloud,
+        antialiased: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        let file = FileState {
+            antialiased,
+            ..FileState::new(self.template.limits.host_memory)
+        };
+        let file = CLOUD.set(cloud, || {
+            self.template.file_call(file, |guest, store| {
+                let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                guest.call_write(store, &self.info.id, cloud, output)
+            })
+        })?;
+        out.write_all(&file.output).map_err(|e| e.to_string())
+    }
+}

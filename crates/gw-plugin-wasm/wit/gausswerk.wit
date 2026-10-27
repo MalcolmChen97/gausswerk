@@ -18,7 +18,7 @@
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.2;
+package gausswerk:plugin@0.1.3;
 
 interface types {
     // The app menu an item goes in.
@@ -280,11 +280,97 @@ world plugin-with-panels {
     export panels;
 }
 
-// Everything a plugin can export, as of 0.1.2. A guest that needs less can
+// What a file format is lent: the cloud it reads into, or the cloud and
+// file it writes. Since 0.1.3.
+interface splat-io {
+    // Splats as 3DGS PLY files store them, the same number in each list
+    // (times the values per splat).
+    record splats {
+        // x, y, z per splat.
+        positions: list<f32>,
+        // Log scales: x, y, z per splat.
+        scales: list<f32>,
+        // Unit quaternions: w, x, y, z per splat.
+        rotations: list<f32>,
+        // Before the sigmoid.
+        opacities: list<f32>,
+        // SH DC coefficients: r, g, b per splat.
+        colors: list<f32>,
+        // The higher SH coefficients, the same number per splat: 0, 9, 24
+        // or 45 (bands 1 to 3), in PLY order (all red, then green, then
+        // blue).
+        sh-rest: list<f32>,
+    }
+
+    // The cloud a format reads a file into, a chunk at a time, so it needn't
+    // hold the whole cloud itself.
+    resource cloud-builder {
+        // Adds splats. Every chunk has the same number of SH coefficients
+        // per splat. Fails if the lists disagree, or past the host's limit
+        // on how much it holds for the plugin.
+        add: func(splats: splats) -> result<_, string>;
+        // The file says the scene was trained with anti-aliasing
+        // (Mip-Splatting), so the viewport turns its filter on.
+        set-antialiased: func(on: bool);
+    }
+
+    // The cloud being written: every visible splat, in world space.
+    resource cloud {
+        splat-count: func() -> u32;
+        // Higher SH coefficients per splat (see `splats`).
+        sh-rest-count: func() -> u32;
+        // The viewport's anti-aliasing filter is on, for formats that can
+        // say so.
+        antialiased: func() -> bool;
+        // Splats `start..start + count` (clamped to the end).
+        splats: func(start: u32, count: u32) -> splats;
+    }
+
+    // The file being written: bytes are added to its end.
+    resource output {
+        // Fails past the host's limit on how much it holds for the plugin.
+        write: func(bytes: list<u8>) -> result<_, string>;
+    }
+}
+
+// Splat file formats, read, written or both: offered by File -> Open,
+// Import and "Save visible splat layers as" next to the app's own. Since
+// 0.1.3.
+//
+// Files are read and written on a worker thread, each in a fresh instance
+// of the plugin: `read` and `write` see nothing kept from other calls.
+interface formats {
+    use splat-io.{cloud-builder, cloud, output};
+
+    record format-info {
+        // Passed back to `read` and `write`; unique within the plugin.
+        id: string,
+        // Shown in menus and save dialogs, e.g. "Point list (.xyz)".
+        name: string,
+        // Lower case, without the dot. Files are saved with the first.
+        extensions: list<string>,
+        // The bytes every file of this format starts with, which finds it
+        // for a file whose extension doesn't say; empty to go by extension.
+        magic: list<u8>,
+        can-read: bool,
+        can-write: bool,
+    }
+
+    // Asked once, when the plugin loads.
+    formats: func() -> list<format-info>;
+    // Reads `data` (the whole file) into `out`. An error is shown to the
+    // user. Its time limit is longer than a menu item's.
+    read: func(format: string, data: list<u8>, out: borrow<cloud-builder>) -> result<_, string>;
+    // Writes `cloud` to `out`.
+    write: func(format: string, cloud: borrow<cloud>, out: borrow<output>) -> result<_, string>;
+}
+
+// Everything a plugin can export, as of 0.1.3. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
     include plugin-with-panels;
     export overlays;
     export settings;
+    export formats;
 }

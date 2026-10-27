@@ -1,6 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
-Status: phases 1 (menu items) and 2 (panels, their overlays and settings) are implemented (`gw-plugin-wasm`, example
+Status: phases 1 (menu items), 2 (panels, their overlays and settings) and 3 (splat file
+formats) are implemented (`gw-plugin-wasm`, example
 guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -25,7 +26,7 @@ plugin sandbox, a Web Worker per plugin):
    their bindings from it (`wasmtime::component::bindgen!` on the host,
    `wit_bindgen::generate!` in a guest). The traits in `gw-plugin-api` are Rust-only and
    change with every build; the WIT file is the stable, versioned surface
-   (`package gausswerk:plugin@0.1.1`). Changes are additive; breaking ones bump the
+   (`package gausswerk:plugin@0.1.x`). Changes are additive; breaking ones bump the
    version (see 9 for what counts as additive).
 2. **Capabilities: a plugin can do nothing it isn't handed.** A component can only call
    its imports. It gets the `host` interface and the WASI interfaces Rust's std imports,
@@ -69,6 +70,12 @@ plugin sandbox, a Web Worker per plugin):
     closed, numbers finite and in range, ids unique, at most 1000 widgets) and shows
     the reason instead of a broken panel. Indices, labels and shaders in actions are
     checked the same way as a compiled-in plugin's.
+11. **A store belongs to one thread; work elsewhere gets an instance of its own.** The
+    app reads files on worker threads, but a plugin's instance (its `Store`, behind an
+    `Rc<RefCell<..>>`) stays on the UI thread. What can cross is the compiled, linked
+    component (`InstancePre`, `Send + Sync`), so each file is read in a fresh instance
+    started from it on the worker (cheap: the code was compiled once). The price: that call
+    sees none of the plugin's state, as a Web Worker sees none of its page's.
 
 ## What's in phase 1
 
@@ -121,6 +128,24 @@ plugin sandbox, a Web Worker per plugin):
   loads. One app test (feature `wasm-plugins`, on the GPU) runs the example in the real
   app: the panel in the dock, its preview and box rendered, its selection undone.
 
+## What's in phase 3
+
+- WIT 0.1.3: the `formats` export (`formats`, `read(format, data, borrow<cloud-builder>)`,
+  `write(format, borrow<cloud>, borrow<output>)`) and the imported `splat-io` interface
+  (the `splats` record, as PLY files store them, and the three handles). Each format
+  becomes a `WasmFormat: SplatFormat`, found by extension or by its first bytes (a
+  prefix the plugin declares, so finding the format for a file needs no call).
+- The cloud being read is built in the host a chunk at a time (`cloud-builder.add`), so
+  the plugin only holds the file and one chunk; the host checks each chunk (lists agree,
+  0, 9, 24 or 45 SH coefficients, the same in every chunk) and caps what it holds
+  (`Limits::host_memory`, 4 GB: a store's memory limit covers only the plugin's own
+  memory). The cloud being written is lent like the document; the file's bytes are
+  gathered in the host and written once the call returns.
+- Calls run in a fresh instance on the caller's thread (`Template`, shared in an `Arc`),
+  with their own time limit (`Limits::file_time`, 60 s). A trap fails that file only.
+- The example reads and writes point lists (`.xyz`); its `misbehave` format loops, sends
+  lists that disagree, and grows a cloud without end, for the tests.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -144,7 +169,8 @@ plugin sandbox, a Web Worker per plugin):
   shapes and edits out.
 - **Jobs:** long work on a worker thread, with its own store (a store isn't shared
   between threads).
-- **File formats:** bytes in, a splat cloud out (`SplatFormat`), a natural fit.
+- **Mesh and project formats**, as splat formats are; a resolver import for files a
+  file refers to (an OBJ's materials).
 - **Manifest and permissions:** a plugin declares what it imports (e.g. "writes
   selections", later "reads files it's given"), and the app asks the user on first load.
 - **Web:** browsers run WebAssembly but not components yet; `jco` transpiles a component
