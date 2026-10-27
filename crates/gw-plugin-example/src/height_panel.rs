@@ -8,19 +8,32 @@
 //! undoable edit; `ctx.run_filter` hands back what it keeps without
 //! selecting, a few frames later. A shader that doesn't compile keeps
 //! nothing, and the status bar says why.
+//!
+//! "Measure heights" works out a number per splat instead: a
+//! [`ShaderValues`] defines `fn value(i: u32) -> f32` with the same helpers,
+//! and `ctx.compute_values` hands back a value per splat a few frames later
+//! (NaN for splats that are hidden, locked or deleted), here summed up as
+//! the lowest, median and highest height.
 
 use std::sync::Arc;
 
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::{SelectionMode, ShaderFilter};
-use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory, widgets};
+use gw_plugin_api::gw_core::{SelectionMode, ShaderFilter, ShaderValues};
+use gw_plugin_api::{EditorContext, HitsHandle, Panel, PanelCategory, ValuesHandle, widgets};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "
 fn keep(i: u32) -> bool {
     let up = param(0u);
     return dot(splat_position(i), up.xyz) > up.w;
+}
+";
+
+/// Each splat's height along param 0's `xyz`.
+const HEIGHT: &str = "
+fn value(i: u32) -> f32 {
+    return dot(splat_position(i), param(0u).xyz);
 }
 ";
 
@@ -33,6 +46,12 @@ pub struct HeightPanel {
     /// A count on its way back from the GPU, and the last one.
     counting: Option<HitsHandle>,
     counted: Option<usize>,
+    /// The values shader, shared like `source`.
+    heights: Arc<str>,
+    /// Heights on their way back from the GPU, and what was made of the
+    /// last ones (or why it failed).
+    measuring: Option<ValuesHandle>,
+    measured: Option<Result<String, String>>,
 }
 
 impl Default for HeightPanel {
@@ -42,6 +61,9 @@ impl Default for HeightPanel {
             source: ABOVE.into(),
             counting: None,
             counted: None,
+            heights: HEIGHT.into(),
+            measuring: None,
+            measured: None,
         }
     }
 }
@@ -55,6 +77,32 @@ impl HeightPanel {
             params: vec![up.extend(self.height).to_array()],
         }
     }
+
+    fn heights(&self, ctx: &EditorContext<'_>) -> ShaderValues {
+        let up = ctx.camera.up_frame * Vec3::Y;
+        ShaderValues {
+            source: Arc::clone(&self.heights),
+            params: vec![up.extend(0.0).to_array()],
+        }
+    }
+}
+
+/// "Lowest, median and highest" of the heights, leaving out NaN (splats
+/// that weren't asked about).
+fn summarize(mut heights: Vec<f32>) -> String {
+    heights.retain(|h| !h.is_nan());
+    if heights.is_empty() {
+        return "No splats to measure".into();
+    }
+    heights.sort_by(f32::total_cmp);
+    let n = heights.len();
+    format!(
+        "{} splats: lowest {:.3}, median {:.3}, highest {:.3}",
+        widgets::format_count(n),
+        heights[0],
+        heights[n / 2],
+        heights[n - 1],
+    )
 }
 
 impl Panel for HeightPanel {
@@ -70,6 +118,10 @@ impl Panel for HeightPanel {
         if let Some(hits) = self.counting.as_ref().and_then(HitsHandle::take) {
             self.counted = Some(hits.iter().map(|w| w.count_ones() as usize).sum());
             self.counting = None;
+        }
+        if let Some(answer) = self.measuring.as_ref().and_then(ValuesHandle::take) {
+            self.measured = Some(answer.map(summarize));
+            self.measuring = None;
         }
         ui.label("Splats above a height, along the scene's up axis (a filter run on the GPU).");
         ui.horizontal(|ui| {
@@ -99,5 +151,41 @@ impl Panel for HeightPanel {
         if let Some(n) = self.counted {
             ui.label(format!("{} splats above", widgets::format_count(n)));
         }
+        ui.separator();
+        // Measuring changes nothing, so it doesn't wait for `can_edit`.
+        if ui
+            .add_enabled(
+                self.measuring.is_none(),
+                egui::Button::new("Measure heights"),
+            )
+            .clicked()
+        {
+            let shader = self.heights(ctx);
+            self.measuring = Some(ctx.compute_values(shader));
+        }
+        match &self.measured {
+            Some(Ok(summary)) => {
+                ui.label(summary);
+            }
+            Some(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summarize;
+
+    #[test]
+    fn summaries_leave_out_splats_not_asked_about() {
+        let heights = vec![2.0, f32::NAN, -1.0, 0.5, f32::NAN];
+        assert_eq!(
+            summarize(heights),
+            "3 splats: lowest -1.000, median 0.500, highest 2.000"
+        );
+        assert_eq!(summarize(vec![f32::NAN]), "No splats to measure");
     }
 }

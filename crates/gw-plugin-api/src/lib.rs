@@ -22,7 +22,8 @@ use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderFilter, StateCounts,
+    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderFilter,
+    ShaderValues, StateCounts,
 };
 
 mod format;
@@ -528,6 +529,28 @@ impl HitsHandle {
     }
 }
 
+/// The answer to [`EditorContext::compute_values`]: a value per splat
+/// (indexed like the document's splats, NaN for those not asked about), or
+/// why the shader didn't compile. Clones share the same answer.
+#[derive(Clone, Debug, Default)]
+pub struct ValuesHandle(Arc<Mutex<Option<Values>>>);
+
+/// A value per splat, or why the shader didn't compile.
+pub type Values = Result<Vec<f32>, String>;
+
+impl ValuesHandle {
+    /// The answer once it's back from the GPU, taken: `None` until then,
+    /// and after.
+    pub fn take(&self) -> Option<Values> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// Records the answer. Called by the app.
+    pub fn finish(&self, answer: Values) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
+    }
+}
+
 /// The same handle (not just the same hits).
 impl PartialEq for HitsHandle {
     fn eq(&self, other: &Self) -> bool {
@@ -675,6 +698,9 @@ pub enum ToolAction {
     /// Count histograms of the splats' attributes; they arrive in
     /// [`EditorContext::histograms`] a few frames later.
     RequestHistograms(HistogramRequest),
+    /// Work out a value per splat on the GPU (see
+    /// [`EditorContext::compute_values`]).
+    ComputeValues(ShaderValues, ValuesHandle),
     /// Find the surface point seen at a viewport pixel (see
     /// [`EditorContext::pick`]).
     Pick([f32; 2], PickHandle),
@@ -853,6 +879,18 @@ impl<'a> EditorContext<'a> {
         let handle = HitsHandle::default();
         let purpose = StrokeUse::Handle(handle.clone());
         self.select(filter_step(filter, SelectionMode::Set, purpose, None));
+        handle
+    }
+
+    /// Works out `shader`'s `fn value(i: u32) -> f32` for every splat on the
+    /// GPU and hands the values back a few frames later (see
+    /// [`gw_core::ShaderValues`]). One request runs at a time: a newer one
+    /// waits for it, and replaces one still waiting (whose handle then
+    /// answers with an error).
+    pub fn compute_values(&mut self, shader: ShaderValues) -> ValuesHandle {
+        let handle = ValuesHandle::default();
+        self.actions
+            .push(ToolAction::ComputeValues(shader, handle.clone()));
         handle
     }
 

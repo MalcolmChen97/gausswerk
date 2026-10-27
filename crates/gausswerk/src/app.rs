@@ -55,12 +55,14 @@ use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
     Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
-    SelectionStats, SplatCloud, StateCounts, boxed, transform::rotation_part, transform_command,
+    SelectionStats, ShaderValues, SplatCloud, StateCounts, boxed, transform::rotation_part,
+    transform_command,
 };
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
     SelectionKey, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
+    ValuesHandle,
 };
 use gw_render::{
     FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
@@ -162,6 +164,10 @@ pub struct GausswerkApp {
     /// Histograms a panel asked for this frame, and the last ones counted.
     histogram_request: Option<HistogramRequest>,
     histograms: Option<Histograms>,
+    /// A plugin's per-splat values waiting their turn
+    /// ([`ToolAction::ComputeValues`]), and the ones the GPU works on.
+    values_request: Option<(ShaderValues, ValuesHandle)>,
+    values_waiting: Option<ValuesHandle>,
     /// The SH bands each layer uses (Layers panel), counted a bit per frame.
     sh_usage: ShUsage,
     /// Finding the surface point at a pixel, for focus or a tool: the pick to
@@ -407,6 +413,8 @@ impl GausswerkApp {
             amendable: None,
             histogram_request: None,
             histograms: None,
+            values_request: None,
+            values_waiting: None,
             sh_usage: ShUsage::default(),
             pick_request: None,
             pending_pick: None,
@@ -1070,6 +1078,40 @@ impl GausswerkApp {
         }
     }
 
+    /// The values request to send to the GPU this frame, if none is out.
+    fn next_values_request(&mut self) -> Option<ShaderValues> {
+        if self.values_waiting.is_some() {
+            return None;
+        }
+        let (shader, handle) = self.values_request.take()?;
+        self.values_waiting = Some(handle);
+        Some(shader)
+    }
+
+    /// Hands the values the GPU worked out to whoever asked. The request
+    /// went out with last frame's drawing; if the splats it went to are gone
+    /// (or there were none), it says so.
+    fn receive_values(&mut self, ctx: &egui::Context) {
+        if self.values_waiting.is_none() {
+            return;
+        }
+        let polled = self.with_gpu_splats(|splats, rs| {
+            (splats.poll_values(&rs.device), splats.values_pending())
+        });
+        let answer = match polled {
+            Some((Some(answer), _)) => answer,
+            Some((None, true)) => {
+                // Keep polling the readback even if nothing else moves.
+                ctx.request_repaint();
+                return;
+            }
+            _ => Err("The splats changed before the values came back.".into()),
+        };
+        if let Some(handle) = self.values_waiting.take() {
+            handle.finish(answer);
+        }
+    }
+
     /// Undoes the last edit if it is the selection made with `key` and
     /// nothing changed since: a selection made again with other settings
     /// replaces it (see `SelectionStep::amend`).
@@ -1298,6 +1340,11 @@ impl GausswerkApp {
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
                 },
                 ToolAction::RequestHistograms(request) => self.histogram_request = Some(request),
+                ToolAction::ComputeValues(shader, handle) => {
+                    if let Some((_, replaced)) = self.values_request.replace((shader, handle)) {
+                        replaced.finish(Err("Replaced by a newer request.".into()));
+                    }
+                }
                 ToolAction::Pick(px, handle) => {
                     self.request_tool_pick(px, handle, ctx.pixels_per_point());
                 }
@@ -1506,6 +1553,7 @@ impl GausswerkApp {
             splat_exposure: self.lighting.splat_exposure(),
             relight,
             histograms: self.histogram_request.take(),
+            values: self.next_values_request(),
         };
         let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
         painter.set(slot, shape);
@@ -1926,6 +1974,7 @@ impl eframe::App for GausswerkApp {
         self.receive_selection();
         self.receive_filter_error();
         self.receive_histograms(&ctx);
+        self.receive_values(&ctx);
         self.receive_pick(ctx.pixels_per_point());
         self.step_environment_capture(&ctx);
         self.animate_focus(&ctx);

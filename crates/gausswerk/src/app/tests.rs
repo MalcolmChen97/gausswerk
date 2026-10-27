@@ -606,6 +606,12 @@ fn the_example_plugins_panels_and_menu_item_work() {
         let y = doc(&harness).splats.positions[i][1];
         assert_eq!(doc(&harness).state[i].is_selected(), y < 0.0, "{i}: {y}");
     }
+    // Per-splat values worked out on the GPU: the heights along -Y. Rows
+    // of the grid are 2/99 apart, so the median is the row just above 0.
+    harness.get_by_label("Measure heights").click();
+    settle(&mut harness);
+    harness.run_steps(2);
+    harness.get_by_label("10\u{a0}000 splats: lowest -1.000, median 0.010, highest 1.000");
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));

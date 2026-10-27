@@ -1,9 +1,10 @@
-// Plugins' splat filters (gw_core::ShaderFilter): the helpers a filter's
-// `fn keep(i: u32) -> bool` is written with, and the entry point that runs
-// it over the splats. `filter.rs` assembles a filter as its own source, then
-// `project.wgsl`, then this file (WGSL lets module-scope declarations come in
-// any order, and with the filter's source first its error messages point at
-// its own lines). Names starting with `gw_` are internal.
+// Plugins' per-splat shaders: the helpers a filter's `fn keep(i: u32) -> bool`
+// (gw_core::ShaderFilter) or a `fn value(i: u32) -> f32` (gw_core::ShaderValues)
+// is written with. `filter.rs` assembles a shader as its own source, then
+// `project.wgsl`, then this file, then the entry point that runs it over the
+// splats (`filter_keep.wgsl` or `filter_value.wgsl`; WGSL lets module-scope
+// declarations come in any order, and with the plugin's source first its error
+// messages point at its own lines). Names starting with `gw_` are internal.
 //
 // The helpers, for splat `i`:
 //   splat_count() -> u32              how many splats there are
@@ -35,8 +36,7 @@ struct GwFilterParams {
 @group(0) @binding(3) var<storage, read> gw_sh: array<u32>;
 @group(0) @binding(4) var<storage, read> gw_state: array<u32>;
 @group(0) @binding(5) var<storage, read> gw_layers: array<LayerGpu>;
-// The selection's hit bitset.
-@group(0) @binding(6) var<storage, read_write> gw_hits: array<atomic<u32>>;
+// Binding 6 is the output, declared by the entry point's file.
 
 // `project.wgsl`'s lattice code calls this; filters ignore previews.
 fn lattice_point(i: u32) -> vec3<f32> {
@@ -100,19 +100,14 @@ fn splat_covariance(i: u32) -> mat3x3<f32> {
 // Hidden, locked and deleted splats can't be selected.
 const GW_UNSELECTABLE: u32 = 14u;
 
-@compute @workgroup_size(256)
-fn gw_cs_keep(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
-    let i = (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
-    if i >= gw_params.counts.x {
-        return;
-    }
-    if (state_flags(gw_state[i]) & GW_UNSELECTABLE) != 0u {
-        return;
-    }
-    if !layer_shows(splat_layer(i), gw_centers[i].xyz) {
-        return;
-    }
-    if keep(i) {
-        atomicOr(&gw_hits[i / 32u], 1u << (i % 32u));
-    }
+// The index of the splat this invocation works on.
+fn gw_index(lid: u32, wg: vec3<u32>) -> u32 {
+    return (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
+}
+
+// Whether splat `i` is one plugins' shaders are asked about: selectable, and
+// shown (not cropped away, its layer visible).
+fn gw_asked(i: u32) -> bool {
+    return (state_flags(gw_state[i]) & GW_UNSELECTABLE) == 0u
+        && layer_shows(splat_layer(i), gw_centers[i].xyz);
 }

@@ -4,10 +4,13 @@ use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
-use gw_core::{DepthLimit, SelectionMode, SelectionShape, SplatCloud, SplatState, apply_filter_3d};
+use gw_core::{
+    DepthLimit, SelectionMode, SelectionShape, ShaderValues, SplatCloud, SplatState,
+    apply_filter_3d,
+};
 
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
-use crate::filter::{FilterInputs, FilterPipelines};
+use crate::filter::{self, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
 use crate::radix_sort::{RadixSorter, SortBuffers};
@@ -16,6 +19,7 @@ use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
     SelectionBuffers, SelectionRequest, SurfaceKey,
 };
+use crate::values::SplatValues;
 
 pub(crate) mod sky;
 pub(crate) mod sky_light;
@@ -192,6 +196,8 @@ pub struct GpuSplats {
     pick: PickBuffers,
     /// Selecting by attributes, and histograms of them.
     attributes: AttributeBuffers,
+    /// A plugin's per-splat values being worked out or read back.
+    values: Option<SplatValues>,
     /// Sorts the drawn splats back to front (keys and indices from `cs_compact`).
     sort: SortBuffers,
     /// Shading and listing the drawn splats (`cs_project`, `cs_offsets`,
@@ -998,6 +1004,7 @@ impl SplatRenderer {
             selection,
             pick,
             attributes,
+            values: None,
         }
     }
 
@@ -1076,6 +1083,9 @@ impl SplatRenderer {
         splats.selection.start_readback();
         splats.pick.start_readback();
         splats.attributes.start_readback();
+        if let Some(values) = &mut splats.values {
+            values.start_readback();
+        }
         let select_frame = SelectFrame {
             view: &frame.view,
             proj: &frame.proj,
@@ -1112,7 +1122,7 @@ impl SplatRenderer {
                         sh: &splats.sh,
                         state: &splats.state,
                         layers: &splats.layers,
-                        hits: &splats.selection.hits,
+                        output: &splats.selection.hits,
                     };
                     self.filters
                         .encode(device, queue, encoder, filter, inputs, layout);
@@ -1216,6 +1226,48 @@ impl SplatRenderer {
         splats
             .attributes
             .encode_histograms(queue, encoder, &self.attributes, request, layout);
+    }
+
+    /// Records working out `shader`'s value for every splat, to be read back
+    /// with [`GpuSplats::poll_values`]. Returns `false` (and records
+    /// nothing) while the last values are still being read back. Call after
+    /// [`SplatRenderer::prepare`], which writes the layer table this uses.
+    pub fn values(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        shader: &ShaderValues,
+    ) -> bool {
+        if splats.values.is_some() {
+            return false;
+        }
+        if splats.count == 0 {
+            // Still checked, so a broken shader says so on an empty scene too.
+            let answer = filter::check_values(&shader.source).map(|()| Vec::new());
+            splats.values = Some(SplatValues::answered(device, answer));
+            return true;
+        }
+        let mut values = SplatValues::new(device, splats.count);
+        let inputs = FilterInputs {
+            centers: &splats.centers,
+            covs: &splats.covs,
+            sh: &splats.sh,
+            state: &splats.state,
+            layers: &splats.layers,
+            output: values.output(),
+        };
+        let layout = splats.layout();
+        match self
+            .filters
+            .encode_values(device, queue, encoder, shader, inputs, layout)
+        {
+            Ok(()) => values.copy(encoder),
+            Err(e) => values = SplatValues::answered(device, Err(e)),
+        }
+        splats.values = Some(values);
+        true
     }
 
     /// Draws the surface image (see `selection.rs`) for depth-limited
@@ -1516,6 +1568,20 @@ impl GpuSplats {
     /// Whether histograms are still being counted or read back.
     pub fn histograms_pending(&self) -> bool {
         self.attributes.busy()
+    }
+
+    /// The values asked for with [`SplatRenderer::values`], once they have
+    /// been read back: one per splat (NaN for those not asked about), or
+    /// why the shader didn't compile. Call every frame.
+    pub fn poll_values(&mut self, device: &wgpu::Device) -> Option<Result<Vec<f32>, String>> {
+        let answer = self.values.as_mut()?.poll(device, self.count)?;
+        self.values = None;
+        Some(answer)
+    }
+
+    /// Whether values are being worked out or read back.
+    pub fn values_pending(&self) -> bool {
+        self.values.is_some()
     }
 
     fn layout(&self) -> SplatLayout {

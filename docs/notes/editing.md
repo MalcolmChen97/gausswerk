@@ -175,18 +175,32 @@
   `gw_render::filter` + `filter.wgsl`): the filter's source, then `project.wgsl`, then the prelude
   (helpers `splat_position`/`splat_local_position`/`splat_color`/`splat_opacity`/
   `splat_covariance`/`splat_selected`/`splat_layer(_index)`/`splat_count`/`param`, the bindings
-  as `gw_*`, and `gw_cs_keep`, which asks only selectable splats and sets their hit bits). Source
-  first so naga's line numbers are the plugin's (WGSL allows any declaration order). One explicit
-  bind-group layout for every filter (automatic layouts drop unused bindings). Compiled once per
-  distinct source (≤ 64 cached, failures too); checked with naga before wgpu (`filter::check`:
-  parses, has `keep(u32) -> bool`, validates with `SHADER_FLOAT16_IN_FLOAT32` for
-  `unpack2x16float`), the pipeline made in an error scope polled once with a no-op waker
-  (native: answered at once). A failing filter hits nothing; `SplatRenderer::take_filter_error`
-  → status bar (first line; all of it in the log). Plugins call `ctx.select_by_filter(filter,
-  mode, label)` (a normal one-step selection: undo, modes) or `ctx.run_filter(filter)` →
-  `HitsHandle` (`StrokeUse::Handle`: the hits go to the handle, nothing else changes). Splats
-  only, like attribute filters. Same hits as the attribute filter for the same rule
-  (`filter::tests`). The example's Height Filter panel selects / counts splats above a height.
+  as `gw_*`, `gw_asked` = selectable and shown), then the entry point's file: `filter_keep.wgsl`
+  (`gw_cs_keep` sets the hit bits of the asked splats `keep` keeps) or `filter_value.wgsl` (below).
+  Source first so naga's line numbers are the plugin's (WGSL allows any declaration order). One
+  explicit bind-group layout for every shader, binding 6 the output (automatic layouts drop unused
+  bindings). Compiled once per kind and distinct source (≤ 64 cached, failures too); checked with
+  naga before wgpu (`filter::check_kind`: the signature on source + prelude without the entry
+  point, so a wrong one says so rather than failing where the entry calls it; then the whole
+  shader, validated with `SHADER_FLOAT16_IN_FLOAT32` for `unpack2x16float`), the pipeline made in
+  an error scope polled once with a no-op waker (native: answered at once). A failing filter hits
+  nothing; `SplatRenderer::take_filter_error` → status bar (first line; all of it in the log).
+  Plugins call `ctx.select_by_filter(filter, mode, label)` (a normal one-step selection: undo,
+  modes) or `ctx.run_filter(filter)` → `HitsHandle` (`StrokeUse::Handle`: the hits go to the
+  handle, nothing else changes). Splats only, like attribute filters. Same hits as the attribute
+  filter for the same rule (`filter::tests`). The example's Height Filter panel selects / counts
+  splats above a height.
+- Shader values (`gw_core::ShaderValues`: the same, defining `fn value(i: u32) -> f32`): an `f32`
+  per splat, NaN for those not asked (`gw_cs_value`; WGSL folds constant NaN expressions, so it's
+  `bitcast<f32>(0x7fc00000u)`). `ctx.compute_values(shader)` → `ValuesHandle` with
+  `Result<Vec<f32>, String>` (the compile error instead of values). The app keeps one request
+  waiting (`values_request`; a newer one replaces it, the replaced handle gets an error) and one
+  out (`values_waiting`), sent in `FrameExtras::values` to `SplatRenderer::values` after
+  `prepare`; `gw_render::values::SplatValues` holds the output and readback buffers (4 bytes per
+  splat each) only while a request is out, on `GpuSplats::values`. `receive_values` polls each
+  frame; if the splats it went to are gone (re-uploaded, or none), the handle gets an error.
+  Separate params uniforms for filters and values (both may run in one frame). The example's
+  Height Filter panel measures the lowest, median and highest height.
 - Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
   `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of

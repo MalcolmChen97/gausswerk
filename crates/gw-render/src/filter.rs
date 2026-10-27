@@ -1,17 +1,19 @@
-//! Plugins' splat filters on the GPU: the shader of a
-//! [`gw_core::SelectionShape::Shader`] selection, assembled from the
-//! filter's WGSL and `filter.wgsl`, which writes the selection's hit bitset
-//! like the attribute filter does.
+//! Plugins' per-splat shaders on the GPU, assembled from the plugin's WGSL
+//! and `filter.wgsl`: filters (the shader of a
+//! [`gw_core::SelectionShape::Shader`] selection), which write the
+//! selection's hit bitset like the attribute filter does, and values
+//! ([`gw_core::ShaderValues`]), which write an `f32` per splat.
 //!
-//! A filter that doesn't compile mustn't take the app down (wgpu panics on
+//! A shader that doesn't compile mustn't take the app down (wgpu panics on
 //! errors nobody catches), so each is validated with naga first, and its
-//! pipeline is made inside an error scope. It then hits nothing, and the
-//! reason waits in [`FilterPipelines::take_error`].
+//! pipeline is made inside an error scope. A filter then hits nothing, and
+//! the reason waits in [`FilterPipelines::take_error`]; values get the
+//! reason instead of an answer.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use gw_core::ShaderFilter;
+use gw_core::{ShaderFilter, ShaderValues};
 
 use crate::attributes::SplatLayout;
 
@@ -27,27 +29,90 @@ struct FilterParams {
     values: [[f32; 4]; ShaderFilter::MAX_PARAMS],
 }
 
-/// The splat buffers a filter reads, and the hit bitset it writes.
+/// The splat buffers a shader reads, and what it writes: a filter the hit
+/// bitset, values an `f32` per splat.
 pub(crate) struct FilterInputs<'a> {
     pub centers: &'a wgpu::Buffer,
     pub covs: &'a wgpu::Buffer,
     pub sh: &'a wgpu::Buffer,
     pub state: &'a wgpu::Buffer,
     pub layers: &'a wgpu::Buffer,
-    pub hits: &'a wgpu::Buffer,
+    pub output: &'a wgpu::Buffer,
 }
 
-/// Compiled filters, shared by all clouds.
+/// What a plugin's shader works out per splat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Kind {
+    /// `fn keep(i: u32) -> bool`: a filter.
+    Keep,
+    /// `fn value(i: u32) -> f32`.
+    Value,
+}
+
+impl Kind {
+    fn function(self) -> &'static str {
+        match self {
+            Self::Keep => "keep",
+            Self::Value => "value",
+        }
+    }
+
+    fn signature(self) -> &'static str {
+        match self {
+            Self::Keep => "fn keep(i: u32) -> bool",
+            Self::Value => "fn value(i: u32) -> f32",
+        }
+    }
+
+    fn result(self) -> naga::Scalar {
+        match self {
+            Self::Keep => naga::Scalar::BOOL,
+            Self::Value => naga::Scalar::F32,
+        }
+    }
+
+    /// The entry point's file, appended to the prelude.
+    fn entry_source(self) -> &'static str {
+        match self {
+            Self::Keep => include_str!("filter_keep.wgsl"),
+            Self::Value => include_str!("filter_value.wgsl"),
+        }
+    }
+
+    fn entry_point(self) -> &'static str {
+        match self {
+            Self::Keep => "gw_cs_keep",
+            Self::Value => "gw_cs_value",
+        }
+    }
+}
+
+/// A compiled shader, or why it didn't compile.
+type Compiled = Result<wgpu::ComputePipeline, String>;
+
+/// A plugin's shader, either kind.
+#[derive(Clone, Copy)]
+struct Shader<'a> {
+    kind: Kind,
+    source: &'a Arc<str>,
+    params: &'a [[f32; 4]],
+}
+
+/// Compiled filters and value shaders, shared by all clouds.
 pub(crate) struct FilterPipelines {
-    /// One layout for every filter: an automatic one would leave out the
-    /// bindings a filter doesn't use, and so differ from filter to filter.
+    /// One layout for every shader: an automatic one would leave out the
+    /// bindings a shader doesn't use, and so differ from shader to shader.
     bind_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    /// One per kind: a filter and values may both run in one frame (a
+    /// buffer written twice before a submission holds the last write for
+    /// both).
     params: wgpu::Buffer,
-    /// By source; `Err` (why) for those that don't compile, so they aren't
-    /// tried again every time. A `Mutex` because the renderer is shared
-    /// (`&self`) while filters are compiled on first use.
-    compiled: Mutex<HashMap<Arc<str>, Result<wgpu::ComputePipeline, String>>>,
+    value_params: wgpu::Buffer,
+    /// By kind and source; `Err` (why) for those that don't compile, so
+    /// they aren't tried again every time. A `Mutex` because the renderer
+    /// is shared (`&self`) while shaders are compiled on first use.
+    compiled: Mutex<HashMap<(Kind, Arc<str>), Compiled>>,
     /// Why the last filter run didn't compile.
     error: Mutex<Option<String>>,
 }
@@ -90,16 +155,19 @@ impl FilterPipelines {
             bind_group_layouts: &[Some(&bind_layout)],
             immediate_size: 0,
         });
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("splat filter params"),
-            size: size_of::<FilterParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let params = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<FilterParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
         Self {
             bind_layout,
             pipeline_layout,
-            params,
+            params: params("splat filter params"),
+            value_params: params("splat value params"),
             compiled: Mutex::default(),
             error: Mutex::default(),
         }
@@ -111,8 +179,8 @@ impl FilterPipelines {
     }
 
     /// Records `filter` over the splats, adding those it keeps to the hit
-    /// bitset (cleared first by the selection if it begins a stroke). One
-    /// that doesn't compile records nothing.
+    /// bitset `inputs.output` (cleared first by the selection if it begins a
+    /// stroke). One that doesn't compile records nothing.
     pub fn encode(
         &self,
         device: &wgpu::Device,
@@ -122,28 +190,65 @@ impl FilterPipelines {
         inputs: FilterInputs<'_>,
         splats: SplatLayout,
     ) {
+        let shader = Shader {
+            kind: Kind::Keep,
+            source: &filter.source,
+            params: &filter.params,
+        };
+        if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats) {
+            *lock(&self.error) = Some(e);
+        }
+    }
+
+    /// Records working out `values` for every splat into `inputs.output`
+    /// (an `f32` each). If it doesn't compile, records nothing and says why.
+    pub fn encode_values(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        values: &ShaderValues,
+        inputs: FilterInputs<'_>,
+        splats: SplatLayout,
+    ) -> Result<(), String> {
+        let shader = Shader {
+            kind: Kind::Value,
+            source: &values.source,
+            params: &values.params,
+        };
+        self.run(device, queue, encoder, shader, inputs, splats)
+    }
+
+    fn run(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        shader: Shader<'_>,
+        inputs: FilterInputs<'_>,
+        splats: SplatLayout,
+    ) -> Result<(), String> {
         let mut compiled = lock(&self.compiled);
-        if compiled.len() >= MAX_COMPILED && !compiled.contains_key(&filter.source) {
+        let key = (shader.kind, Arc::clone(shader.source));
+        if compiled.len() >= MAX_COMPILED && !compiled.contains_key(&key) {
             compiled.clear();
         }
         let pipeline = compiled
-            .entry(Arc::clone(&filter.source))
-            .or_insert_with(|| compile(device, &self.pipeline_layout, &filter.source));
-        let pipeline = match pipeline {
-            Ok(pipeline) => pipeline,
-            Err(e) => {
-                *lock(&self.error) = Some(e.clone());
-                return;
-            }
-        };
+            .entry(key)
+            .or_insert_with(|| compile(device, &self.pipeline_layout, shader.kind, shader.source));
+        let pipeline = pipeline.as_ref().map_err(String::clone)?;
         let mut params = FilterParams {
             counts: [splats.count, splats.groups.0, splats.sh_words, 0],
             values: [[0.0; 4]; ShaderFilter::MAX_PARAMS],
         };
-        for (dst, value) in params.values.iter_mut().zip(&filter.params) {
+        for (dst, value) in params.values.iter_mut().zip(shader.params) {
             *dst = *value;
         }
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let params_buffer = match shader.kind {
+            Kind::Keep => &self.params,
+            Kind::Value => &self.value_params,
+        };
+        queue.write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
         // A `fn` rather than a closure: its signature ties the entry's
         // lifetime to the buffer's, which a closure's can't spell out.
         fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
@@ -152,18 +257,18 @@ impl FilterPipelines {
                 resource: buffer.as_entire_binding(),
             }
         }
-        // Made per run: filters run once per selection.
+        // Made per run: these run once per selection or request.
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat filter"),
             layout: &self.bind_layout,
             entries: &[
-                entry(0, &self.params),
+                entry(0, params_buffer),
                 entry(1, inputs.centers),
                 entry(2, inputs.covs),
                 entry(3, inputs.sh),
                 entry(4, inputs.state),
                 entry(5, inputs.layers),
-                entry(6, inputs.hits),
+                entry(6, inputs.output),
             ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -173,6 +278,7 @@ impl FilterPipelines {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
+        Ok(())
     }
 }
 
@@ -182,7 +288,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The whole shader of a filter: its source first, so naga's line numbers
 /// are the filter's own.
-fn assemble(source: &str) -> String {
+fn assemble(kind: Kind, source: &str) -> String {
+    format!("{}\n{}", with_prelude(source), kind.entry_source())
+}
+
+/// The plugin's source and the helpers, without an entry point calling it.
+fn with_prelude(source: &str) -> String {
     format!(
         "{source}\n{}\n{}",
         include_str!("project.wgsl"),
@@ -192,34 +303,49 @@ fn assemble(source: &str) -> String {
 
 /// Checks a filter's shader with naga: it parses, validates and defines
 /// `fn keep(i: u32) -> bool`. The error says what's wrong, with the line.
+#[cfg(test)]
 pub fn check(source: &str) -> Result<(), String> {
-    // Without one, naga would complain about the prelude calling it.
-    if !source.contains("fn keep") {
-        return Err("The filter needs a `fn keep(i: u32) -> bool`.".into());
+    check_kind(Kind::Keep, source)
+}
+
+/// Checks a values shader with naga, like [`check`], for
+/// `fn value(i: u32) -> f32`.
+pub fn check_values(source: &str) -> Result<(), String> {
+    check_kind(Kind::Value, source)
+}
+
+fn check_kind(kind: Kind, source: &str) -> Result<(), String> {
+    let name = kind.function();
+    let missing = || format!("The shader needs a `{}`.", kind.signature());
+    // Without one, naga would complain about the entry point calling it.
+    if !source.contains(&format!("fn {name}")) {
+        return Err(missing());
     }
-    let full = assemble(source);
-    let module = naga::front::wgsl::parse_str(&full).map_err(|e| e.emit_to_string(&full))?;
-    let keep = module
+    let parse = |wgsl: &str| naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl));
+    // The signature first, without the entry point: with it, a wrong one
+    // fails where the entry point calls it, which says less.
+    let module = parse(&with_prelude(source))?;
+    let function = module
         .functions
         .iter()
-        .find(|(_, f)| f.name.as_deref() == Some("keep"));
-    let Some((_, keep)) = keep else {
-        return Err("The filter needs a `fn keep(i: u32) -> bool`.".into());
+        .find(|(_, f)| f.name.as_deref() == Some(name));
+    let Some((_, function)) = function else {
+        return Err(missing());
     };
-    let takes_u32 = keep.arguments.len() == 1
+    let takes_u32 = function.arguments.len() == 1
         && matches!(
-            module.types[keep.arguments[0].ty].inner,
+            module.types[function.arguments[0].ty].inner,
             naga::TypeInner::Scalar(naga::Scalar::U32)
         );
-    let gives_bool = keep.result.as_ref().is_some_and(|r| {
-        matches!(
-            module.types[r.ty].inner,
-            naga::TypeInner::Scalar(naga::Scalar::BOOL)
-        )
-    });
-    if !takes_u32 || !gives_bool {
-        return Err("`keep` must be `fn keep(i: u32) -> bool`.".into());
+    let gives = function
+        .result
+        .as_ref()
+        .is_some_and(|r| module.types[r.ty].inner == naga::TypeInner::Scalar(kind.result()));
+    if !takes_u32 || !gives {
+        return Err(format!("`{name}` must be `{}`.", kind.signature()));
     }
+    let full = assemble(kind, source);
+    let module = parse(&full)?;
     // The prelude reads the SH as packed halves (`unpack2x16float`, core
     // WGSL, which naga counts as a capability).
     let capabilities =
@@ -233,21 +359,22 @@ pub fn check(source: &str) -> Result<(), String> {
 fn compile(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
+    kind: Kind,
     source: &str,
 ) -> Result<wgpu::ComputePipeline, String> {
-    check(source)?;
+    check_kind(kind, source)?;
     // What naga accepts the device may still refuse (limits, say): caught
     // here rather than by wgpu's panicking default handler.
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("splat filter"),
-        source: wgpu::ShaderSource::Wgsl(assemble(source).into()),
+        source: wgpu::ShaderSource::Wgsl(assemble(kind, source).into()),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("splat filter"),
         layout: Some(layout),
         module: &module,
-        entry_point: Some("gw_cs_keep"),
+        entry_point: Some(kind.entry_point()),
         compilation_options: Default::default(),
         cache: None,
     });
@@ -275,9 +402,9 @@ mod tests {
 
     use glam::{Mat4, Vec3};
     use gw_core::attributes::{Attribute, AttributeFilter, OPEN, References, Rule};
-    use gw_core::{SelectionShape, ShaderFilter};
+    use gw_core::{SelectionShape, ShaderFilter, ShaderValues};
 
-    use crate::attributes::tests::{differing, hits_of, random_doc};
+    use crate::attributes::tests::{differing, hits_of, random_doc, values_of};
     use crate::radix_sort::tests::device;
 
     fn shader(source: &str, params: Vec<[f32; 4]>) -> SelectionShape {
@@ -380,5 +507,71 @@ mod tests {
         assert!(missing.contains("fn keep"), "{missing}");
         let wrong = super::check("fn keep(i: f32) -> bool { return true; }").unwrap_err();
         assert!(wrong.contains("fn keep(i: u32) -> bool"), "{wrong}");
+    }
+
+    fn values(source: &str, params: Vec<[f32; 4]>) -> ShaderValues {
+        ShaderValues {
+            source: source.into(),
+            params,
+        }
+    }
+
+    #[test]
+    fn values_are_worked_out_per_splat_and_nan_for_unselectable_ones() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let doc = random_doc(4000);
+        let source = "fn value(i: u32) -> f32 {
+            return splat_position(i).x * param(0u).x + f32(splat_layer_index(i));
+        }";
+        let got = values_of(&device, &queue, &doc, &values(source, vec![[2.0; 4]])).unwrap();
+        assert_eq!(got.len(), doc.splats.len());
+        let mut asked = 0;
+        for (i, &value) in got.iter().enumerate() {
+            if !doc.is_selectable(i) {
+                assert!(value.is_nan(), "{i}: {value}");
+                continue;
+            }
+            asked += 1;
+            let layer = usize::from(doc.layer_of[i]);
+            let model: Mat4 = doc.layers[layer].transform.matrix();
+            let x = model
+                .transform_point3(Vec3::from(doc.splats.positions[i]))
+                .x;
+            let expected = x * 2.0 + layer as f32;
+            assert!(
+                (value - expected).abs() < 1e-3,
+                "{i}: {value} vs {expected}"
+            );
+        }
+        assert!(asked > 3000, "{asked}");
+    }
+
+    #[test]
+    fn values_that_do_not_compile_say_why() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let doc = random_doc(500);
+        let error = values_of(
+            &device,
+            &queue,
+            &doc,
+            &values("fn value(i: u32) -> f32 { return nope; }", vec![]),
+        )
+        .unwrap_err();
+        assert!(error.contains("nope"), "{error}");
+        // A filter's `keep` isn't a `value`.
+        let keep = "fn keep(i: u32) -> bool { return true; }";
+        let error = values_of(&device, &queue, &doc, &values(keep, vec![])).unwrap_err();
+        assert!(error.contains("fn value(i: u32) -> f32"), "{error}");
+        let wrong = super::check_values("fn value(i: u32) -> u32 { return 1u; }").unwrap_err();
+        assert!(wrong.contains("fn value(i: u32) -> f32"), "{wrong}");
+        // Values don't leave an error for filters to report.
+        let renderer = crate::SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        assert!(renderer.take_filter_error().is_none());
     }
 }

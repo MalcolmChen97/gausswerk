@@ -473,6 +473,32 @@ pub(crate) mod tests {
         }
     }
 
+    /// What `shader` works out for every splat of `doc`.
+    pub(crate) fn values_of(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        shader: &gw_core::ShaderValues,
+    ) -> Result<Vec<f32>, String> {
+        let (renderer, mut splats) = upload(device, queue, doc);
+        let frame = frame(doc);
+        for i in 0..2 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.prepare(device, queue, &mut encoder, &mut splats, &frame);
+            if i == 0 {
+                assert!(renderer.values(device, queue, &mut encoder, &mut splats, shader));
+            }
+            queue.submit([encoder.finish()]);
+        }
+        loop {
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if let Some(values) = splats.poll_values(device) {
+                assert!(!splats.values_pending());
+                return values;
+            }
+        }
+    }
+
     pub(crate) fn differing(a: &[u32], b: &[u32]) -> u32 {
         a.iter().zip(b).map(|(x, y)| (x ^ y).count_ones()).sum()
     }

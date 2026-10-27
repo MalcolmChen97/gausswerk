@@ -34,6 +34,7 @@ struct ViewportCallback {
     /// To ask for more frames while contact shadows are worked out.
     ctx: egui::Context,
     histograms: Option<HistogramRequest>,
+    values: Option<gw_core::ShaderValues>,
 }
 
 impl CallbackTrait for ViewportCallback {
@@ -98,6 +99,10 @@ impl CallbackTrait for ViewportCallback {
                 renderer.prepare(device, queue, encoder, splats, &self.frame);
                 if let Some(request) = &self.histograms {
                     renderer.histograms(queue, encoder, splats, request);
+                }
+                if let Some(shader) = &self.values {
+                    // The app asks for one at a time, so it isn't refused.
+                    renderer.values(device, queue, encoder, splats, shader);
                 }
             }
         }
@@ -397,6 +402,8 @@ pub struct FrameExtras {
     pub relight: Option<gw_render::Relight>,
     /// Histograms of the splats' attributes to count this frame.
     pub histograms: Option<HistogramRequest>,
+    /// A plugin's per-splat values to work out this frame.
+    pub values: Option<gw_core::ShaderValues>,
 }
 
 /// The paint callback that renders the meshes, background and splats into `rect`.
@@ -422,6 +429,7 @@ pub fn viewport_shape(
         depth_range: extras.depth_range,
     };
     let histograms = extras.histograms;
+    let values = extras.values;
     let grid = settings.grid.then(|| GridFrame {
         view,
         proj,
@@ -459,6 +467,7 @@ pub fn viewport_shape(
             grid,
             ctx: ctx.clone(),
             histograms,
+            values,
         },
     )
     .into()

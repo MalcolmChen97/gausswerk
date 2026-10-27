@@ -137,6 +137,18 @@ impl ShaderFilter {
     pub const MAX_PARAMS: usize = 16;
 }
 
+/// A per-splat value written in WGSL and worked out on the GPU, for
+/// plugins: like a [`ShaderFilter`], but its `source` defines
+/// `fn value(i: u32) -> f32`, with the same helpers. The answer is a value
+/// per splat, NaN for those a filter wouldn't be asked about (hidden,
+/// locked, deleted, cropped away or in a hidden layer).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderValues {
+    pub source: Arc<str>,
+    /// Up to [`ShaderFilter::MAX_PARAMS`] values, `param(k)` in the shader.
+    pub params: Vec<[f32; 4]>,
+}
+
 /// Which splats a selection command flips, stored as whichever is smaller:
 /// a list of indices or a bitset over all splats.
 enum Flips {

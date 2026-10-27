@@ -219,6 +219,7 @@ Grey out your buttons with it.
 | `ctx.select(step)` | A selection step (screen shapes, attribute filters, clicks); tools send one per frame while dragging |
 | `ctx.select_by_filter(filter, mode, label)` | Selects what a GPU filter keeps (below) |
 | `ctx.run_filter(filter)` | Runs a GPU filter and hands back the hits (`HitsHandle`) without selecting |
+| `ctx.compute_values(shader)` | Works out a number per splat on the GPU (`ValuesHandle`, below) |
 | `ctx.pick(px)` | The surface point at a viewport pixel, a few frames later (`PickHandle`); `SurfacePicker` wraps it for click-to-pick tools |
 | `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run |
 | `ctx.run_view_job(name, request, work)` | The same, after the app renders a capture's views' depth |
@@ -292,6 +293,41 @@ and the status bar shows the first line of the error, with the line number in yo
 source (the whole message goes to the log). The helpers are in
 `crates/gw-render/src/filter.wgsl`, and `height_panel.rs` uses both `select_by_filter`
 and `run_filter`.
+
+### A number per splat
+
+When a yes or no isn't enough (a custom histogram, statistics, a score to sort by),
+a `ShaderValues` works out an `f32` per splat with the same helpers. Its source defines
+`fn value(i: u32) -> f32`:
+
+```rust
+const HEIGHT: &str = "
+fn value(i: u32) -> f32 {
+    return dot(splat_position(i), param(0u).xyz);
+}
+";
+
+// Ask, and keep the handle:
+self.measuring = Some(ctx.compute_values(ShaderValues {
+    source: Arc::clone(&self.heights), // HEIGHT, kept in an Arc
+    params: vec![up.extend(0.0).to_array()],
+}));
+
+// A few frames later, in `ui`:
+if let Some(answer) = self.measuring.as_ref().and_then(ValuesHandle::take) {
+    match answer {
+        Ok(values) => { /* values[i] for splat i */ }
+        Err(error) => { /* the shader didn't compile: show why */ }
+    }
+}
+```
+
+The values are indexed like the document's splats. Splats a filter wouldn't be asked about
+get NaN, so leave those out (`values.iter().filter(|v| !v.is_nan())`). One request runs at a
+time; a newer one waits its turn, replacing one still waiting, whose handle then gets an
+error. The values come back to the CPU (4 bytes per splat), so ask when the user does
+something, not every frame. `height_panel.rs` measures the lowest, median and highest height
+this way.
 
 ## Keeping state
 
@@ -374,8 +410,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
 
 Some things still need changes to the app or the renderer:
 
-- render passes of a plugin's own (only per-splat filters run on the GPU), and GPU work
-  that returns more than one bit per splat;
+- render passes of a plugin's own (only per-splat filters and values run on the GPU), and
+  so drawing what a plugin worked out (a recolor by a value, say);
 - mesh and project formats (splat formats only);
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 
