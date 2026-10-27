@@ -1,24 +1,31 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built from the
 //! app's WIT file, loaded at run time from the plugins folder. It can only
-//! read the document it's lent and return actions for the app to do.
+//! read the document it's lent and return actions for the app to do. It adds
+//! three menu items and a panel (Opacity Filter), whose UI it describes as
+//! data for the app to draw.
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
 //! copy `target/wasm32-wasip2/release/gw_wasm_example.wasm` into a plugins
 //! folder (see `docs/plugins.md`, "Sandboxed plugins").
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // Generates the Rust side of the WIT world: the imported `host` functions
-// and `document` resource, the shared types, and a `Guest` trait for the
-// exports, which `export!` below wires up to `Example`.
+// and `document` resource, the shared types, and a `Guest` trait for each
+// set of exports (the world's own, and the `panels` interface's), which
+// `export!` below wires up to `Example`.
 wit_bindgen::generate!({
     path: "../../crates/gw-plugin-wasm/wit",
-    world: "plugin",
+    world: "plugin-with-panels",
 });
 
 // `Action`, `Document` and `MenuItem` are in scope already: the world
 // `use`s them.
+use exports::gausswerk::plugin::panels::{
+    self, Category, Choice, Event, PanelInfo, Slider, Value, Widget, WidgetKind,
+};
 use gausswerk::plugin::host::log;
 use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
@@ -46,9 +53,66 @@ fn color(i: u32) -> vec4<f32> {
 }
 ";
 
+const BELOW: &str = "
+fn color(i: u32) -> vec4<f32> {
+    if splat_opacity(i) < param(0u).x {
+        return vec4<f32>(param(1u).xyz, 1.0);
+    }
+    return vec4<f32>(0.0);
+}
+";
+
 /// Whether the splats are drawn by opacity. A plugin's memory lives as long
 /// as the app runs it, so state can be kept between calls.
 static BY_OPACITY_ON: AtomicBool = AtomicBool::new(false);
+
+/// How often the Views panel was asked for its widgets.
+static VIEWS: AtomicU32 = AtomicU32::new(0);
+
+/// The Opacity Filter panel's state. The app only ever sees it through
+/// `view`: the panel is drawn from it, and events change it. (A `Mutex`
+/// because statics must be safe to share between threads, though a
+/// component has only one; it never waits.)
+static FILTER: Mutex<Filter> = Mutex::new(Filter {
+    threshold: 0.1,
+    mode: 0,
+    preview: false,
+    color: (1.0, 0.15, 0.1),
+    dragging: false,
+    count: None,
+});
+
+/// Up to how many splats `view` counts (about 18 ms).
+const COUNT_IN_VIEW: u32 = 2_000_000;
+
+const MODES: [(&str, SelectionMode); 3] = [
+    ("Set", SelectionMode::Set),
+    ("Add", SelectionMode::Add),
+    ("Subtract", SelectionMode::Subtract),
+];
+
+struct Filter {
+    /// Opacity, 0 to 1, below which a splat counts.
+    threshold: f64,
+    /// Into `MODES`.
+    mode: u32,
+    /// Whether the splats below are drawn in `color`.
+    preview: bool,
+    color: (f32, f32, f32),
+    /// The threshold's slider is being dragged: the count waits.
+    dragging: bool,
+    /// The last count, and what it was counted for: worked out again only
+    /// when the document or the threshold changes.
+    count: Option<Count>,
+}
+
+#[derive(Clone, Copy)]
+struct Count {
+    revision: u64,
+    threshold: f64,
+    below: u32,
+    selectable: u32,
+}
 
 struct Example;
 
@@ -110,6 +174,246 @@ impl Guest for Example {
             _ => Err(format!("no menu item {id}")),
         }
     }
+}
+
+impl panels::Guest for Example {
+    fn panels() -> Vec<PanelInfo> {
+        let panel = |id: &str, title: &str| PanelInfo {
+            id: id.into(),
+            title: title.into(),
+            category: Category::Edit,
+        };
+        let mut panels = vec![panel("filter", "Opacity Filter")];
+        if cfg!(feature = "misbehave") {
+            panels.extend([
+                panel("views", "Views"),
+                panel("slow", "Slow View"),
+                panel("unclosed", "Unclosed Row"),
+            ]);
+        }
+        panels
+    }
+
+    fn view(panel: String, doc: &Document) -> Vec<Widget> {
+        match panel.as_str() {
+            "filter" => filter_view(doc),
+            // How often the host asks: it should keep the last view until
+            // something changes.
+            "views" if cfg!(feature = "misbehave") => {
+                let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
+                vec![
+                    widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
+                    widget("again", "Again", WidgetKind::Button),
+                ]
+            }
+            "slow" if cfg!(feature = "misbehave") => loop {
+                std::hint::black_box(());
+            },
+            "unclosed" if cfg!(feature = "misbehave") => vec![widget("row", "", WidgetKind::Row)],
+            _ => Vec::new(),
+        }
+    }
+
+    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+        match panel.as_str() {
+            "filter" => filter_update(event, doc),
+            "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
+            _ => Err(format!("no panel {panel}")),
+        }
+    }
+}
+
+fn widget(id: &str, label: &str, kind: WidgetKind) -> Widget {
+    Widget {
+        id: id.into(),
+        label: label.into(),
+        hint: None,
+        enabled: true,
+        kind,
+    }
+}
+
+fn hint(widget: Widget, hint: &str) -> Widget {
+    Widget {
+        hint: Some(hint.into()),
+        ..widget
+    }
+}
+
+fn filter_view(doc: &Document) -> Vec<Widget> {
+    let mut filter = FILTER.lock().unwrap();
+    let (revision, threshold) = (doc.revision(), filter.threshold);
+    let mut fresh = filter
+        .count
+        .is_some_and(|c| c.revision == revision && c.threshold == threshold);
+    // `view` has to be quick (50 ms), and counting takes about 9 ms per
+    // million splats: here only for smaller clouds, else in `update` when
+    // the slider is let go or Count is clicked (5 s).
+    if !fresh && !filter.dragging && doc.splat_count() <= COUNT_IN_VIEW {
+        filter.count = Some(count_below(doc, threshold, revision));
+        fresh = true;
+    }
+    let count = filter.count.map_or("Not counted".into(), |c| {
+        format!(
+            "{} of {} splats below",
+            thousands(c.below),
+            thousands(c.selectable)
+        )
+    });
+    let mut widgets = vec![
+        hint(
+            widget(
+                "threshold",
+                "Opacity",
+                WidgetKind::Slider(Slider {
+                    value: filter.threshold,
+                    min: 0.001,
+                    max: 1.0,
+                    logarithmic: true,
+                }),
+            ),
+            "Splats less opaque than this count",
+        ),
+        widget("count-row", "", WidgetKind::Row),
+        Widget {
+            // Greyed out while it's out of date.
+            enabled: fresh,
+            ..widget("count", &count, WidgetKind::Text)
+        },
+    ];
+    if !fresh && !filter.dragging {
+        widgets.push(widget("recount", "Count", WidgetKind::Button));
+    }
+    widgets.extend([
+        widget("", "", WidgetKind::End),
+        widget("row", "", WidgetKind::Row),
+        widget(
+            "mode",
+            "",
+            WidgetKind::Choice(Choice {
+                options: MODES.iter().map(|(name, _)| name.to_string()).collect(),
+                selected: filter.mode,
+            }),
+        ),
+        hint(
+            widget("select", "Select", WidgetKind::Button),
+            "Selects the splats below, combined with the selection as the mode says",
+        ),
+        widget("", "", WidgetKind::End),
+        widget("preview-group", "Preview", WidgetKind::Collapsing(true)),
+        hint(
+            widget("preview", "Show", WidgetKind::Checkbox(filter.preview)),
+            "Draws the splats below in the color, while the slider moves",
+        ),
+        widget("color", "Color", WidgetKind::Color(filter.color)),
+        widget("", "", WidgetKind::End),
+    ]);
+    widgets
+}
+
+fn filter_update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+    let mut filter = FILTER.lock().unwrap();
+    let preview_changed = match (event.id.as_str(), event.value) {
+        ("threshold", Value::Number(v)) => {
+            filter.threshold = v.clamp(0.001, 1.0);
+            filter.dragging = !event.done;
+            if event.done {
+                filter.count = Some(count_below(doc, filter.threshold, doc.revision()));
+            }
+            true
+        }
+        ("recount", Value::Clicked) => {
+            filter.count = Some(count_below(doc, filter.threshold, doc.revision()));
+            false
+        }
+        ("mode", Value::Picked(k)) => {
+            filter.mode = k.min(MODES.len() as u32 - 1);
+            false
+        }
+        ("preview", Value::Toggled(on)) => {
+            filter.preview = on;
+            // Off draws the splats as they are again.
+            return Ok(vec![Action::SetSplatColors(filter.preview_colors())]);
+        }
+        ("color", Value::Color(color)) => {
+            filter.color = color;
+            true
+        }
+        ("select", Value::Clicked) => return Ok(filter.select(doc)),
+        (id, _) => return Err(format!("no widget {id}")),
+    };
+    // Recolored on every event, even mid-drag: cheap, since the GPU
+    // does it.
+    Ok(match filter.preview_colors() {
+        Some(colors) if preview_changed => vec![Action::SetSplatColors(Some(colors))],
+        _ => Vec::new(),
+    })
+}
+
+impl Filter {
+    /// The preview's colors, if it's on.
+    fn preview_colors(&self) -> Option<Shader> {
+        let (r, g, b) = self.color;
+        self.preview.then(|| Shader {
+            source: BELOW.into(),
+            params: vec![(self.threshold as f32, 0.0, 0.0, 0.0), (r, g, b, 1.0)],
+        })
+    }
+
+    /// One undoable selection of the splats below.
+    fn select(&self, doc: &Document) -> Vec<Action> {
+        let mut below = Vec::new();
+        for_each_below(doc, self.threshold, |i| below.push(i));
+        let (_, mode) = MODES[self.mode as usize];
+        vec![
+            Action::Status(format!("{} splats below", thousands(below.len() as u32))),
+            Action::Select((below, mode, "Select by Opacity".into())),
+        ]
+    }
+}
+
+/// Calls `f` with each selectable splat less opaque than `threshold`.
+fn for_each_below(doc: &Document, threshold: f64, mut f: impl FnMut(u32)) -> u32 {
+    // Compared before the sigmoid, as stored: logit(threshold), worked out
+    // once, rather than a sigmoid per splat.
+    let threshold = threshold.clamp(1e-6, 1.0 - 1e-6);
+    let logit = (threshold / (1.0 - threshold)).ln() as f32;
+    let mut selectable = 0;
+    for (start, count) in chunks(doc.splat_count()) {
+        let opacities = doc.opacities(start, count);
+        let can = doc.selectable(start, count);
+        for (k, (&o, &s)) in opacities.iter().zip(&can).enumerate() {
+            selectable += s as u32;
+            if s && o < logit {
+                f(start + k as u32);
+            }
+        }
+    }
+    selectable
+}
+
+fn count_below(doc: &Document, threshold: f64, revision: u64) -> Count {
+    let mut below = 0;
+    let selectable = for_each_below(doc, threshold, |_| below += 1);
+    Count {
+        revision,
+        threshold,
+        below,
+        selectable,
+    }
+}
+
+/// `1234567` as `1,234,567`.
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (k, c) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Splats `0..n` in chunks: `(start, count)`.

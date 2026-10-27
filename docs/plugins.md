@@ -502,12 +502,13 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items. The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`:
+So far a component adds menu items and panels. The contract is
+`crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
-- `doc` is lent for that call: `splat-count`, and by range (read in chunks of tens of
-  thousands) `positions` (in the layer's space), `opacities` (before the sigmoid),
-  `colors` (SH DC) and `selectable`;
+- `doc` is lent for that call: `splat-count`, `revision` (changes with every edit, undo
+  or file), and by range (read in chunks of tens of thousands) `positions` (in the
+  layer's space), `opacities` (before the sigmoid), `colors` (SH DC) and `selectable`;
 - it returns a list of actions: `select` (splat indices, a mode and an undo label),
   `select-by-filter` (a WGSL rule, as in [Running a rule on the GPU](#running-a-rule-on-the-gpu)),
   `set-splat-colors` and `status`. The app makes them undoable edits as for any
@@ -533,6 +534,58 @@ impl Guest for Example {
 
 export!(Example);
 ```
+
+### Sandboxed panels
+
+A component built for the `plugin-with-panels` world also exports the `panels`
+interface. It can't draw with egui itself, so it describes its UI as data, and the app
+draws it (the Elm architecture):
+
+- `panels()` lists them: an id, a tab title and a category, as for
+  [`Panel::category`](#panels);
+- `view(panel, doc)` returns the panel's widgets as a flat list: `heading`, `text`,
+  `separator`, `button`, `checkbox`, `slider`, `text-input`, `choice`, `color`, and
+  `row` or `collapsing` … `end` for groups (WIT types can't contain themselves, so
+  there is no tree). Each widget has an id, a label, a tooltip and whether it's enabled;
+- `update(panel, event, doc)` is called when the user clicks or changes a widget, with
+  its id and the new value, and returns actions like `run-menu-item`. Then the app asks
+  for the view again.
+
+The plugin owns every value: a slider shows the number `view` gave it, and moving it
+sends an event (if the plugin ignores it, the slider jumps back). An event's `done` is
+false while the user is still dragging or typing, so a plugin can preview on every event
+and make one undoable edit when it's true:
+
+```rust
+impl panels::Guest for Example {
+    fn panels() -> Vec<PanelInfo> { /* id, title, category */ }
+
+    fn view(panel: String, doc: &Document) -> Vec<Widget> {
+        let filter = FILTER.lock().unwrap();
+        vec![
+            widget("threshold", "Opacity", WidgetKind::Slider(Slider {
+                value: filter.threshold, min: 0.001, max: 1.0, logarithmic: true,
+            })),
+            widget("select", "Select", WidgetKind::Button),
+        ]
+    }
+
+    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+        match (event.id.as_str(), event.value) {
+            ("threshold", Value::Number(v)) => { FILTER.lock().unwrap().threshold = v; Ok(vec![]) }
+            ("select", Value::Clicked) => Ok(vec![Action::Select(/* ... */)]),
+            _ => Err("no such widget".into()),
+        }
+    }
+}
+```
+
+The app keeps the last view until an event or a change to the document, so an idle panel
+costs nothing. `view` runs while a frame is drawn and has a 50 ms limit: keep it quick,
+and do slow work (reading every splat of a large cloud) in `update`, which has the usual
+5 s. A view the app can't draw (an unclosed group, the same id twice, more than 1000
+widgets) shows the reason in place of the panel. A component built for the `plugin`
+world, without panels, still loads.
 
 Build and run it:
 
@@ -570,8 +623,9 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items so far: no panels, tools, formats or
-  jobs, and not in the web build.
+- sandboxed plugins (above) only add menu items and panels so far (no viewport overlays
+  or saved settings for their panels, no tools, formats or jobs), and not in the web
+  build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

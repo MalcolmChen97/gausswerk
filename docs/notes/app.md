@@ -78,7 +78,23 @@
   one. A trap sets `broken` (items grey out with it as the disabled hint). Returned actions map
   to `SelectionChange` (`selection_change`, by index), `select_by_filter`, `set_splat_colors`
   and `set_status`. The guest example (`plugins/wasm-example`, own workspace) is built by the
-  host's tests into `CARGO_TARGET_TMPDIR` with its `misbehave` feature.
+  host's tests into `CARGO_TARGET_TMPDIR` with its `misbehave` feature (and its panels).
+  Panels (WIT 0.1.1, interface `panels`, world `plugin-with-panels`): a second `bindgen!`
+  (`bindings::panels`, reusing `types`/`host` through `with`) generates only the optional
+  export; `load` links with `instantiate_pre`, and `panels::GuestIndices::new(&pre)` failing
+  means a component without panels (a 0.1.0 one: `tests/fixtures/example-0.1.0.wasm`).
+  `Instance::call` wraps every call (deadline, lent document, trap → `broken`); `view` gets
+  `Limits::view_time` (50 ms), `update` the 5 s. `WasmPanel` (`panel.rs`) caches the checked
+  view (`check`: balanced `row`/`collapsing`…`end`, at most `MAX_WIDGETS`, finite numbers,
+  unique ids for widgets with state) by `host::revision` (document id << 40 ^ revision, also
+  the guest's `document.revision`), draws it recursively (`split_first_mut` splits a group's
+  opener from its body; each widget under `push_id` of its id), collects `Event`s while
+  drawing and sends them after, then views again at once. Slider events are done on release
+  (`drag_stopped`); a color's when no pointer button is held (a temp flag in egui memory sends
+  the release). The whole panel is disabled while `!can_edit`. Titles taken in the registry
+  get " (plugin name)" (the dock keys tabs by title). The example's count takes ~9 ms per
+  million splats in `view` (cached view: ~5 µs, measured on the host's release build), so it
+  counts in `view` only up to 2M splats and else in `update` (release, Count button).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

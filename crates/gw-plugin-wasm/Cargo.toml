@@ -21,3 +21,7 @@ wasmtime = { version = "50.0.0", default-features = false, features = [
 # The WASI interfaces Rust's std imports (clocks, random, stderr), with no
 # files, network or environment granted.
 wasmtime-wasi = { version = "50.0.0", default-features = false, features = ["p2"] }
+
+[dev-dependencies]
+# Draws panels in tests, without a GPU.
+egui_kittest = "0.36.2"

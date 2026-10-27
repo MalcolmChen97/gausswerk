@@ -1,7 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
-Status: phase 1 is implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`,
-app feature `wasm-plugins`). Desktop only.
+Status: phases 1 (menu items) and 2 (panels) are implemented (`gw-plugin-wasm`, example
+guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
 
@@ -25,8 +25,8 @@ plugin sandbox, a Web Worker per plugin):
    their bindings from it (`wasmtime::component::bindgen!` on the host,
    `wit_bindgen::generate!` in a guest). The traits in `gw-plugin-api` are Rust-only and
    change with every build; the WIT file is the stable, versioned surface
-   (`package gausswerk:plugin@0.1.0`). Changes are additive; breaking ones bump the
-   version.
+   (`package gausswerk:plugin@0.1.1`). Changes are additive; breaking ones bump the
+   version (see 9 for what counts as additive).
 2. **Capabilities: a plugin can do nothing it isn't handed.** A component can only call
    its imports. It gets the `host` interface and the WASI interfaces Rust's std imports,
    with a `WasiCtx` that grants nothing but stderr (no files, network, environment or
@@ -51,8 +51,24 @@ plugin sandbox, a Web Worker per plugin):
    instead of taking down the app; the plugin is switched off for the session (its items
    grey out with the reason), since its state may be half-updated.
 7. **Adapters keep the rest of the app unaware.** A loaded component becomes a
-   `WasmPlugin: gw_plugin_api::Plugin` whose menu items forward to it. The menus, the
-   Plugins window and settings code see an ordinary plugin.
+   `WasmPlugin: gw_plugin_api::Plugin` whose menu items and panels forward to it. The
+   menus, the dock, the Plugins window and settings code see an ordinary plugin.
+8. **UI is data when code can't cross the boundary.** A guest can't hold an
+   `&mut egui::Ui`, so it describes widgets (`view`) and gets events back (`update`):
+   the Elm architecture, and how React Native, Figma's plugin UI and VS Code's webviews
+   talk across their boundaries too. The guest owns every value ("controlled"
+   widgets); the host only remembers a value while the user is changing it.
+9. **Additions don't break old plugins.** New exports go in a new interface and world
+   (`panels`, `plugin-with-panels`), and the host looks them up one by one, treating a
+   missing one as "this plugin has none", the way VS Code treats contribution points
+   an extension doesn't use. The version goes up in the patch (0.1.0 → 0.1.1): the host
+   links a 0.1.0 component against 0.1.1 interfaces, since wasmtime counts 0.1.x as
+   compatible, but would refuse it under 0.2.0. A test loads the example as built for
+   0.1.0 (`tests/fixtures/example-0.1.0.wasm`).
+10. **Never trust what comes back.** The host checks a view before drawing it (groups
+    closed, numbers finite and in range, ids unique, at most 1000 widgets) and shows
+    the reason instead of a broken panel. Indices, labels and shaders in actions are
+    checked the same way as a compiled-in plugin's.
 
 ## What's in phase 1
 
@@ -72,6 +88,28 @@ plugin sandbox, a Web Worker per plugin):
 - The app (feature `wasm-plugins`) loads every `.wasm` in `GAUSSWERK_PLUGIN_DIR`, or in
   `plugins/` next to the executable, after the compiled-in plugins.
 
+## What's in phase 2
+
+- The `panels` interface (WIT 0.1.1) and the world `plugin-with-panels`, plus
+  `document.revision`. Widgets: heading, text, separator, button, checkbox, slider
+  (optionally logarithmic), single-line text input, choice (a combo box), color (sRGB),
+  and `row` / `collapsing` … `end` groups, each with an id, label, tooltip and enabled
+  flag. Events: the widget's id, the value, and `done` (false mid-drag or mid-typing).
+- `WasmPanel: Panel`: caches the checked view until an event or a document change (by
+  revision), draws it, collects events while drawing and sends them afterwards (drawing
+  borrows the widgets that an answer replaces), then asks for the view again in the
+  same frame. `view` has its own time limit (50 ms, `Limits::view_time`), since it runs
+  while a frame is drawn; `update` has the 5 s of a menu item.
+- The example's Opacity Filter panel: an opacity slider whose preview recolors the
+  splats as it moves (on the GPU), a count of the splats below it, and Select with a
+  mode (one undoable edit). Counting takes about 9 ms per million splats, against
+  about 5 µs for a cached view, so the example counts in `view` only up to 2 million
+  splats, and in `update` otherwise (when the slider is let go, or with a Count
+  button).
+- Tests draw panels with egui_kittest without a GPU: clicks become edits, views are
+  cached, bad views are turned away, a slow view switches the plugin off, and a 0.1.0
+  component still loads.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -80,14 +118,20 @@ plugin sandbox, a Web Worker per plugin):
   compile cache could keep them between runs.
 - Calls run on the UI thread: a menu item that reads every splat of a large cloud
   freezes the UI while it runs (its 5 s time limit applies).
+- A slider being dragged calls `update` and `view` once a frame; cheap for the example
+  (a shader parameter changes), but a plugin doing real work per event should wait for
+  `done`.
 
 ## Next phases
 
-- **Panels: UI as data (the Elm architecture).** A guest can't hold `&mut egui::Ui`. It
-  would export `view(state) -> list<widget>` (labels, sliders, buttons, checkboxes with
-  ids) and `update(event)`; the host draws the tree with egui each frame and sends
-  clicks and value changes back. Panel overlays could return scene geometry
-  (`SceneGeometry` is already plain data).
+- **Panel overlays and settings:** `overlay(panel, view) -> list<shape>` for lines and
+  markers in the scene (drawn every frame, so a short time limit too), and
+  `save-settings` / `load-settings` strings, as `Panel` has.
+- **More widgets** as plugins need them: numbers typed in (drag values), multi-line
+  text, images, plots. A new case in `widget-kind` changes the type, which components
+  built before it no longer match (wasmtime checks that a variant has exactly the cases
+  it expects), so more widgets come as a new interface (`panels2`, with its own
+  `widget-kind`) that the host looks for first, keeping `panels` for older plugins.
 - **Tools:** input events in (pointer, keys, viewport pixels), selection shapes, overlay
   shapes and edits out.
 - **Jobs:** long work on a worker thread, with its own store (a store isn't shared

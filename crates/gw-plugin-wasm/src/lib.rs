@@ -11,10 +11,12 @@
 //! and the app carries on.
 //!
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
-//! ([`WasmPlugin`]) whose menu items forward to it, so the rest of the app
-//! doesn't know it's sandboxed.
+//! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
+//! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
+//! lists its widgets, the host draws them (see `panel.rs`).
 
 mod host;
+mod panel;
 
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
@@ -31,7 +33,12 @@ use wasmtime_wasi::WasiCtxBuilder;
 
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Shader};
+use bindings::panels::exports::gausswerk::plugin::panels;
+pub use bindings::panels::exports::gausswerk::plugin::panels::{
+    Choice, Event, Slider, Value, Widget, WidgetKind,
+};
 use host::{LentDocument, State};
+pub use panel::{MAX_WIDGETS, check};
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -45,6 +52,24 @@ mod bindings {
         imports: { default: trappable },
         with: { "gausswerk:plugin/host.document": crate::host::LentDocument },
     });
+
+    /// The `plugin-with-panels` world, for its `panels` export only. It has
+    /// its own bindings because it's optional: a component built for the
+    /// `plugin` world must still load, and `Plugin` above would refuse one
+    /// without the export if it were generated from this world. The
+    /// interfaces both worlds use are taken from above rather than
+    /// generated again, so their types are the same.
+    pub mod panels {
+        wasmtime::component::bindgen!({
+            path: "wit",
+            world: "plugin-with-panels",
+            imports: { default: trappable },
+            with: {
+                "gausswerk:plugin/types": super::gausswerk::plugin::types,
+                "gausswerk:plugin/host": super::gausswerk::plugin::host,
+            },
+        });
+    }
 }
 
 /// How often the engine's clock ticks: the time limits' granularity.
@@ -55,6 +80,8 @@ const TICK: Duration = Duration::from_millis(10);
 pub struct Limits {
     /// How long one call may run before it's stopped.
     pub time: Duration,
+    /// How long a panel's `view` may run: it runs while a frame is drawn.
+    pub view_time: Duration,
     /// How much memory the plugin may grow to, in bytes.
     pub memory: usize,
 }
@@ -63,6 +90,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             time: Duration::from_secs(5),
+            view_time: Duration::from_millis(50),
             memory: 1 << 30,
         }
     }
@@ -123,20 +151,43 @@ impl PluginHost {
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
-        let ticks = self.limits.time.as_millis().div_ceil(TICK.as_millis()) as u64;
-        store.set_epoch_deadline(ticks);
-        let plugin = bindings::Plugin::instantiate(&mut store, &component, &self.linker)?;
-        store.set_epoch_deadline(ticks);
+        let ticks = |time: Duration| time.as_millis().div_ceil(TICK.as_millis()) as u64;
+        let ticks = (ticks(self.limits.time), ticks(self.limits.view_time));
+        store.set_epoch_deadline(ticks.0);
+        // Linked first, then started: the linked component also says which
+        // exports it has, so the optional ones can be looked for.
+        let pre = self.linker.instantiate_pre(&component)?;
+        let instance = pre.instantiate(&mut store)?;
+        let plugin = bindings::Plugin::new(&mut store, &instance)?;
+        // A component built for the `plugin` world has no panels.
+        let panels = match panels::GuestIndices::new(&pre) {
+            Ok(indices) => Some(indices.load(&mut store, &instance)?),
+            Err(_) => None,
+        };
+        store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
-        store.set_epoch_deadline(ticks);
+        store.set_epoch_deadline(ticks.0);
         let menu_items = plugin.call_menu_items(&mut store)?;
+        let panel_infos = match &panels {
+            Some(panels) => {
+                store.set_epoch_deadline(ticks.0);
+                panels.call_panels(&mut store)?
+            }
+            None => Vec::new(),
+        };
         Ok(WasmPlugin {
             name,
             path: path.to_owned(),
             menu_items,
+            panels: panel_infos,
             instance: Rc::new(Instance {
-                running: RefCell::new(Running { store, plugin }),
-                ticks,
+                running: RefCell::new(Running {
+                    store,
+                    plugin,
+                    panels,
+                }),
+                ticks: ticks.0,
+                view_ticks: ticks.1,
                 broken: OnceCell::new(),
             }),
         })
@@ -163,11 +214,13 @@ impl PluginHost {
     }
 }
 
-/// A loaded component, shared by its menu items.
+/// A loaded component, shared by its menu items and panels.
 struct Instance {
     running: RefCell<Running>,
     /// Each call's time limit, in clock ticks.
     ticks: u64,
+    /// A panel's `view`'s.
+    view_ticks: u64,
     /// Why the plugin was switched off, once it trapped. Never cleared, so
     /// a [`OnceCell`], which can lend out its contents for as long as it
     /// lives (unlike a `RefCell`): `disabled_hint` returns a `&str` of it.
@@ -177,6 +230,8 @@ struct Instance {
 struct Running {
     store: Store<State>,
     plugin: bindings::Plugin,
+    /// The `panels` export, if the component has one.
+    panels: Option<panels::Guest>,
 }
 
 /// Why a call failed.
@@ -198,27 +253,55 @@ impl std::fmt::Display for CallError {
 }
 
 impl Instance {
-    fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
+    /// Makes a call into the plugin (`f`) with `doc` lent to it, stopping it
+    /// after `ticks`. A trap switches the plugin off.
+    fn call<R>(
+        &self,
+        ticks: u64,
+        doc: &Document,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R>,
+    ) -> Result<R, CallError> {
         if let Some(why) = self.broken.get() {
             return Err(CallError::Trapped(why.clone()));
         }
-        // `&mut *`: one mutable borrow of the `RefCell`'s contents, split
-        // into its two fields.
-        let Running { store, plugin } = &mut *self.running.borrow_mut();
-        store.set_epoch_deadline(self.ticks);
+        // `&mut *`: a plain mutable reference to the `RefCell`'s contents,
+        // borrowed until the end of this function.
+        let running = &mut *self.running.borrow_mut();
+        running.store.set_epoch_deadline(ticks);
         // A borrowed handle: the component model drops it when the call
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
-        let result = host::DOCUMENT.set(doc, || plugin.call_run_menu_item(&mut *store, id, handle));
-        match result {
-            Ok(answer) => answer.map_err(CallError::Plugin),
-            Err(trap) => {
-                // `{:#}` includes the cause, e.g. "wasm trap: interrupt".
-                let why = format!("{trap:#}");
-                log::error!("{}: {why}", store.data().name);
-                Err(CallError::Trapped(self.broken.get_or_init(|| why).clone()))
-            }
-        }
+        let result = host::DOCUMENT.set(doc, || f(running, handle));
+        result.map_err(|trap| {
+            // `{:#}` includes the cause, e.g. "wasm trap: interrupt".
+            let why = format!("{trap:#}");
+            log::error!("{}: {why}", running.store.data().name);
+            CallError::Trapped(self.broken.get_or_init(|| why).clone())
+        })
+    }
+
+    fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
+        self.call(self.ticks, doc, |Running { store, plugin, .. }, doc| {
+            plugin.call_run_menu_item(store, id, doc)
+        })?
+        .map_err(CallError::Plugin)
+    }
+
+    fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
+        self.call(self.view_ticks, doc, |running, doc| {
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect("only panels' plugins have panels");
+            panels.call_view(store, panel, doc)
+        })
+    }
+
+    fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Vec<Action>, CallError> {
+        self.call(self.ticks, doc, |running, doc| {
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect("only panels' plugins have panels");
+            panels.call_update(store, panel, event, doc)
+        })?
+        .map_err(CallError::Plugin)
     }
 }
 
@@ -227,6 +310,7 @@ pub struct WasmPlugin {
     name: String,
     path: PathBuf,
     menu_items: Vec<types::MenuItem>,
+    panels: Vec<panels::PanelInfo>,
     instance: Rc<Instance>,
 }
 
@@ -239,6 +323,29 @@ impl WasmPlugin {
     /// Runs menu item `id` on `doc`, for the actions it asks for.
     pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
         self.instance.run_menu_item(id, doc)
+    }
+
+    /// Its panels' ids and titles.
+    pub fn panels(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.panels
+            .iter()
+            .map(|p| (p.id.as_str(), p.title.as_str()))
+    }
+
+    /// Panel `panel`'s widgets for `doc`, as the plugin gave them (not
+    /// [`check`]ed).
+    pub fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
+        self.instance.view(panel, doc)
+    }
+
+    /// Tells panel `panel` what the user did, for the actions it asks for.
+    pub fn update(
+        &self,
+        panel: &str,
+        event: &Event,
+        doc: &Document,
+    ) -> Result<Vec<Action>, CallError> {
+        self.instance.update(panel, event, doc)
     }
 
     /// Why it was switched off, if it was.
@@ -258,6 +365,24 @@ impl Plugin for WasmPlugin {
                 item: item.clone(),
                 instance: Rc::clone(&self.instance),
             });
+        }
+        for info in &self.panels {
+            // The dock tells tabs apart by title, so one already taken
+            // (by the app or another plugin) gets the plugin's name.
+            let taken = |registry: &mut Registry, title: &str| {
+                registry.panels_mut().iter().any(|p| p.title() == title)
+            };
+            let mut title = info.title.clone();
+            let mut n = 1;
+            while taken(registry, &title) {
+                title = match n {
+                    1 => format!("{} ({})", info.title, self.name),
+                    n => format!("{} ({} {n})", info.title, self.name),
+                };
+                n += 1;
+            }
+            let panel = panel::WasmPanel::new(info, title, Rc::clone(&self.instance));
+            registry.register_panel(panel);
         }
     }
 }

@@ -55,8 +55,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
-  desktop only, menu items so far). Keep the WIT file additive; see
-  `docs/design/sandboxed-plugins.md`.
+  desktop only, menu items and panels so far). Keep the WIT file additive (never
+  change a type guests use: wasmtime matches variants and records exactly; the header
+  of the WIT file says what is additive), see `docs/design/sandboxed-plugins.md`.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 

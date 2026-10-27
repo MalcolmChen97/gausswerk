@@ -2157,6 +2157,7 @@ dependencies = [
 name = "gw-plugin-wasm"
 version = "0.1.0"
 dependencies = [
+ "egui_kittest",
  "gw-plugin-api",
  "log",
  "scoped-tls",

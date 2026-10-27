@@ -8,10 +8,17 @@
 // document through the `document` resource and asks for edits by returning
 // `action`s, which the host checks and applies through undo.
 //
-// Changes to this file are additive (new functions, new variant cases go at
-// the end); a change that breaks guests bumps the version.
+// Changes to this file are additive and bump the patch version: the host
+// links a 0.1.0 guest against 0.1.x interfaces, since 0.1.x versions count as
+// compatible. Additive means new functions in `host`, new methods on
+// `document`, new types, and new exports in a new interface and world (the
+// host looks each one up, so a guest without it still loads). Changing a
+// type a guest already uses is not: a variant must have exactly the cases
+// the host expects, and a record the fields, so a new `action` or widget
+// kind goes in a new type used by new functions. A change that breaks guests
+// bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.0;
+package gausswerk:plugin@0.1.1;
 
 interface types {
     // The app menu an item goes in.
@@ -81,10 +88,123 @@ interface host {
         // deleted, and in a shown layer).
         selectable: func(start: u32, count: u32) -> list<bool>;
         selected-count: func() -> u32;
+        // Changes whenever the document does (an edit, an undo, another
+        // file), so a plugin can keep what it worked out until then.
+        // Since 0.1.1.
+        revision: func() -> u64;
     }
 
     // A line in the app's log, tagged with the plugin's name.
     log: func(message: string);
+}
+
+// Dockable panels whose UI is data: a plugin describes the widgets
+// (`view`), the host draws them and sends back what the user did
+// (`update`), then asks for the widgets again. The plugin owns every value:
+// a slider shows the number `view` gave it, and moving it sends an event.
+// Since 0.1.1.
+interface panels {
+    use types.{action};
+    use host.{document};
+
+    // Where the panel's tab goes by default.
+    enum category {
+        scene,
+        edit,
+        setup,
+        generate,
+        process,
+        other,
+    }
+
+    record panel-info {
+        // Passed back to `view` and `update`; unique within the plugin.
+        id: string,
+        // The tab title.
+        title: string,
+        category: category,
+    }
+
+    record slider {
+        value: f64,
+        min: f64,
+        max: f64,
+        logarithmic: bool,
+    }
+
+    record choice {
+        options: list<string>,
+        selected: u32,
+    }
+
+    variant widget-kind {
+        // `label` in large type.
+        heading,
+        // `label` as text.
+        text,
+        separator,
+        button,
+        checkbox(bool),
+        slider(slider),
+        text-input(string),
+        choice(choice),
+        // RGB, 0 to 1, sRGB-encoded like the colors shaders return.
+        color(tuple<f32, f32, f32>),
+        // The widgets up to the matching `end` side by side.
+        row,
+        // The widgets up to the matching `end` under a header that opens
+        // and closes; open at first if true.
+        collapsing(bool),
+        // Closes the last `row` or `collapsing`.
+        end,
+    }
+
+    // One widget of a panel, in drawing order. WIT types can't contain
+    // themselves, so a panel is a flat list in which `row` and `collapsing`
+    // open a group and `end` closes it, rather than a tree.
+    record widget {
+        // Names it in events; unique within the panel. Keep it the same
+        // between views, so the host can keep the widget's state (an open
+        // header, a text cursor).
+        id: string,
+        label: string,
+        // Tooltip.
+        hint: option<string>,
+        // Greyed out if false.
+        enabled: bool,
+        kind: widget-kind,
+    }
+
+    // What the user did to a widget.
+    variant value {
+        clicked,
+        toggled(bool),
+        number(f64),
+        text(string),
+        picked(u32),
+        color(tuple<f32, f32, f32>),
+    }
+
+    record event {
+        // The widget's id.
+        id: string,
+        value: value,
+        // False while the user is still at it (dragging a slider, typing),
+        // true once they let go or leave the field: preview on every event,
+        // make an undoable edit when done.
+        done: bool,
+    }
+
+    // Asked once, when the plugin loads.
+    panels: func() -> list<panel-info>;
+    // The panel's widgets now. Asked when the panel is shown, after each
+    // event and whenever the document changes; kept otherwise. It runs
+    // while the app draws a frame, so it should be quick: its time limit is
+    // much shorter than other calls'.
+    view: func(panel: string, doc: borrow<document>) -> list<widget>;
+    // The user changed or clicked a widget. Returns what to do, like
+    // `run-menu-item`; an error is shown in the status bar.
+    update: func(panel: string, event: event, doc: borrow<document>) -> result<list<action>, string>;
 }
 
 world plugin {
@@ -98,4 +218,10 @@ world plugin {
     export menu-items: func() -> list<menu-item>;
     // A menu item was clicked. An error is shown in the status bar.
     export run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
+}
+
+// A plugin with panels. Since 0.1.1; a guest built for `plugin` still loads.
+world plugin-with-panels {
+    include plugin;
+    export panels;
 }

@@ -1,19 +1,26 @@
 //! Runs the example component (`plugins/wasm-example`, built here with its
-//! `misbehave` items) in the host. Skipped when the `wasm32-wasip2` target
-//! isn't installed (`rustup target add wasm32-wasip2`).
+//! `misbehave` items and panels) in the host. Skipped when the
+//! `wasm32-wasip2` target isn't installed (`rustup target add
+//! wasm32-wasip2`). Panels are drawn with egui_kittest, without a GPU.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use gw_plugin_api::egui;
 use gw_plugin_api::glam::{Quat, Vec3};
 use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState};
 use gw_plugin_api::{
     CameraFocus, EditorContext, LightingSettings, Registry, SelectionSettings, ToolAction,
     TransformSettings, TransformTarget, ViewSettings,
 };
-use gw_plugin_wasm::{Action, CallError, Limits, PluginHost, WasmPlugin, selection_change};
+use gw_plugin_wasm::{
+    Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
+    selection_change,
+};
 
 const SPLATS: usize = 150_000;
 
@@ -178,9 +185,13 @@ fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
     }
 }
 
-/// Runs the menu item labelled `label` the way the app does, for the
-/// actions it leaves.
-fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Vec<ToolAction>> {
+/// `f` with an editor context like the app's, whose actions go to
+/// `actions`.
+fn with_context<R>(
+    doc: &Document,
+    actions: &mut Vec<ToolAction>,
+    f: impl FnOnce(&mut EditorContext<'_>) -> R,
+) -> R {
     let (mut selection, mut transform) =
         (SelectionSettings::default(), TransformSettings::default());
     let (mut lighting, mut view) = (LightingSettings::default(), ViewSettings::default());
@@ -197,7 +208,6 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
         eye: Vec3::Z,
         orthographic: false,
     };
-    let mut actions = Vec::new();
     let mut ctx = EditorContext::new(
         doc,
         &mut selection,
@@ -211,17 +221,23 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
         camera,
         None,
         None,
-        &mut actions,
+        actions,
     );
+    f(&mut ctx)
+}
+
+/// Runs the menu item labelled `label` the way the app does, for the
+/// actions it leaves.
+fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Vec<ToolAction>> {
+    let mut actions = Vec::new();
     let item = registry
         .menu_items_mut()
         .iter_mut()
         .find(|m| m.name() == label)?;
-    if !item.enabled(&ctx) {
-        return None;
-    }
-    item.run(&mut ctx);
-    Some(actions)
+    let ran = with_context(doc, &mut actions, |ctx| {
+        item.enabled(ctx).then(|| item.run(ctx)).is_some()
+    });
+    ran.then_some(actions)
 }
 
 #[test]
@@ -255,4 +271,251 @@ fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes
         run_in_app(&mut registry, "Select Faint Splats", &doc).is_none(),
         "greyed out"
     );
+}
+
+/// A plugin's panel in a window of its own, as the app's dock would show
+/// it: the state of an egui_kittest harness.
+struct App {
+    registry: Registry,
+    doc: Document,
+    /// What the panel asked for, every frame's.
+    actions: Vec<ToolAction>,
+    panel: &'static str,
+}
+
+impl App {
+    fn new(plugin: WasmPlugin, panel: &'static str) -> Self {
+        let mut registry = Registry::default();
+        registry.register(plugin);
+        Self {
+            registry,
+            doc: document(),
+            actions: Vec::new(),
+            panel,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let panel = self
+            .registry
+            .panels_mut()
+            .iter_mut()
+            .find(|p| p.title() == self.panel)
+            .expect("the panel is registered");
+        with_context(&self.doc, &mut self.actions, |ctx| panel.ui(ui, ctx));
+    }
+
+    /// The edits asked for so far, applied to the document.
+    fn apply_edits(&mut self) {
+        for action in self.actions.drain(..) {
+            if let ToolAction::Execute(mut command) = action {
+                command.apply(&mut self.doc);
+            }
+        }
+    }
+}
+
+fn harness(app: App) -> Harness<'static, App> {
+    Harness::new_ui_state(|ui, app: &mut App| app.draw(ui), app)
+}
+
+#[test]
+fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let panels: Vec<_> = plugin.panels().map(|(_, title)| title.to_owned()).collect();
+    assert_eq!(panels[0], "Opacity Filter");
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    harness.run();
+    // Counted in the plugin: every third splat is faint, but splat 0 is
+    // hidden.
+    harness.get_by_label("49,999 of 149,999 splats below");
+
+    harness.get_by_label("Select").click();
+    harness.run();
+    let app = harness.state_mut();
+    app.apply_edits();
+    assert_eq!(app.doc.selected_count(), 49_999);
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    let colors = harness.state().actions.iter().find_map(|a| match a {
+        ToolAction::SetSplatColors(colors) => Some(colors.clone()),
+        _ => None,
+    });
+    let colors = colors.flatten().expect("the preview's colors");
+    assert_eq!(colors.params[0][0], 0.1);
+}
+
+#[test]
+fn a_slider_previews_while_dragged_and_counts_when_let_go() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let doc = document();
+    let drag = |value: f64, done: bool| Event {
+        id: "threshold".into(),
+        value: Value::Number(value),
+        done,
+    };
+    let count = |plugin: &WasmPlugin| {
+        let widgets = plugin.view("filter", &doc).unwrap();
+        check(&widgets).unwrap();
+        let count = widgets.into_iter().find(|w| w.id == "count").unwrap();
+        (count.label, count.enabled)
+    };
+    assert_eq!(count(&plugin).0, "49,999 of 149,999 splats below");
+
+    let show = Event {
+        id: "preview".into(),
+        value: Value::Toggled(true),
+        done: true,
+    };
+    plugin.update("filter", &show, &doc).unwrap();
+    // Recolored as the slider moves; the count waits (greyed out).
+    let actions = plugin.update("filter", &drag(0.001, false), &doc).unwrap();
+    assert!(matches!(&actions[..], [Action::SetSplatColors(Some(_))]));
+    assert_eq!(
+        count(&plugin),
+        ("49,999 of 149,999 splats below".into(), false)
+    );
+    plugin.update("filter", &drag(0.001, true), &doc).unwrap();
+    assert_eq!(count(&plugin), ("0 of 149,999 splats below".into(), true));
+}
+
+#[test]
+fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Views"));
+    harness.run();
+    harness.run_steps(5);
+    harness.get_by_label("Viewed 1 times");
+    harness.get_by_label("Again").click();
+    harness.run();
+    harness.get_by_label("Viewed 2 times");
+    // An edit, an undo or another file.
+    harness.state_mut().doc.revision += 1;
+    harness.run();
+    harness.get_by_label("Viewed 3 times");
+}
+
+#[test]
+fn widgets_that_cant_be_drawn_are_turned_away() {
+    let widget = |id: &str, kind| Widget {
+        id: id.into(),
+        label: String::new(),
+        hint: None,
+        enabled: true,
+        kind,
+    };
+    let (row, end) = (
+        || widget("", WidgetKind::Row),
+        || widget("", WidgetKind::End),
+    );
+    let button = |id| widget(id, WidgetKind::Button);
+    assert!(check(&[row(), button("a"), end()]).is_ok());
+    assert!(check(&[row(), button("a")]).is_err(), "not closed");
+    assert!(check(&[button("a"), end()]).is_err(), "nothing to close");
+    assert!(
+        check(&[button("a"), button("a")]).is_err(),
+        "the same id twice"
+    );
+    let slider = |min, max| {
+        widget(
+            "s",
+            WidgetKind::Slider(gw_plugin_wasm::Slider {
+                value: 0.5,
+                min,
+                max,
+                logarithmic: false,
+            }),
+        )
+    };
+    assert!(check(&[slider(0.0, 1.0)]).is_ok());
+    assert!(check(&[slider(1.0, 0.0)]).is_err());
+    assert!(check(&[slider(0.0, f64::NAN)]).is_err());
+    let many: Vec<_> = (0..=gw_plugin_wasm::MAX_WIDGETS)
+        .map(|_| widget("", WidgetKind::Separator))
+        .collect();
+    assert!(check(&many).is_err());
+
+    // A plugin's: the panel says why instead.
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Unclosed Row"));
+    harness.run();
+    harness.get_by_label("a `row` or `collapsing` without an `end`");
+}
+
+#[test]
+fn a_slow_view_switches_the_plugin_off() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let started = Instant::now();
+    let mut harness = harness(App::new(plugin, "Slow View"));
+    harness.run();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stopped after 50 ms"
+    );
+    // "The plugin stopped: … wasm trap: interrupt".
+    harness.get_by_label_contains("The plugin stopped");
+    harness.get_by_label_contains("interrupt");
+    let App { registry, doc, .. } = harness.state_mut();
+    assert!(
+        run_in_app(registry, "Select Faint Splats", doc).is_none(),
+        "its menu items are greyed out too"
+    );
+}
+
+#[test]
+fn a_plugin_built_for_the_first_contract_still_loads() {
+    // The example as built for 0.1.0, before panels (and before
+    // `document.revision`).
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    let host = PluginHost::new(Limits::default()).unwrap();
+    let plugin = host.load(&fixture).expect("it loads");
+    assert_eq!(plugin.panels().count(), 0);
+    let actions = plugin.run_menu_item("faint", &document()).unwrap();
+    assert!(matches!(
+        &actions[..],
+        [Action::Status(_), Action::Select(_)]
+    ));
+}
+
+#[test]
+fn a_panel_leaves_slow_work_for_update() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    // Past what the example counts in `view` (2M splats).
+    let n = 2_000_001;
+    let mut cloud = SplatCloud::with_capacity(n, 0);
+    cloud.positions.resize(n, [0.0; 3]);
+    cloud.scales.resize(n, [-3.0; 3]);
+    cloud.rotations.resize(n, [1.0, 0.0, 0.0, 0.0]);
+    cloud.opacities.resize(n, -5.0);
+    cloud.sh_dc.resize(n, [0.0; 3]);
+    let doc = Document::new(cloud, "large");
+    let ids = |plugin: &WasmPlugin| -> Vec<(String, String)> {
+        let widgets = plugin.view("filter", &doc).unwrap();
+        widgets.into_iter().map(|w| (w.id, w.label)).collect()
+    };
+    let before = ids(&plugin);
+    assert!(before.contains(&("count".into(), "Not counted".into())));
+    assert!(before.iter().any(|(id, _)| id == "recount"));
+    let click = Event {
+        id: "recount".into(),
+        value: Value::Clicked,
+        done: true,
+    };
+    plugin.update("filter", &click, &doc).unwrap();
+    let after = ids(&plugin);
+    assert!(after.contains(&("count".into(), "2,000,001 of 2,000,001 splats below".into())));
+    assert!(!after.iter().any(|(id, _)| id == "recount"));
 }

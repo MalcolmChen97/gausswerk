@@ -52,6 +52,12 @@ fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Result<R> {
     }
 }
 
+/// One number for a state of the document: its id (a small counter, one
+/// per document opened) in the top bits, so it also changes with the file.
+pub(crate) fn revision(doc: &Document) -> u64 {
+    (doc.id.0 << 40) ^ doc.revision
+}
+
 /// `start..start + count`, clamped to `len`.
 fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize> {
     let start = (start as usize).min(len);
@@ -126,6 +132,10 @@ impl HostDocument for State {
 
     fn selected_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
         with_document(|doc| doc.selected_count() as u32)
+    }
+
+    fn revision(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u64> {
+        with_document(revision)
     }
 
     // Only called for owned handles, which plugins never get.
