@@ -568,15 +568,18 @@ export!(Example);
 
 ### Sandboxed panels
 
-A component built for the `plugin-with-panels` world also exports the `panels`
+A component built for the `plugin-with-panels2` world also exports the `panels2`
 interface. It can't draw with egui itself, so it describes its UI as data, and the app
 draws it (the Elm architecture):
 
 - `panels()` lists them: an id, a tab title and a category, as for
   [`Panel::category`](#panels);
 - `view(panel, doc)` returns the panel's widgets as a flat list: `heading`, `text`,
-  `separator`, `button`, `checkbox`, `slider`, `text-input`, `choice`, `color`, and
-  `row` or `collapsing` … `end` for groups (WIT types can't contain themselves, so
+  `separator`, `button`, `checkbox`, `slider`, `number` (dragged or typed in, with
+  optional limits, a speed, decimals and a suffix), `text-input`, `text-area` (several
+  lines), `choice`, `color`, `image` (RGBA pixels, shown at a size in points), `plot`
+  (lines through points, with names, colors and axis labels), `progress` (a bar, 0 to 1),
+  and `row` or `collapsing` … `end` for groups (WIT types can't contain themselves, so
   there is no tree). Each widget has an id, a label, a tooltip and whether it's enabled;
 - `update(panel, event, doc)` is called when the user clicks or changes a widget, with
   its id and the new value, and returns actions like `run-menu-item`. Then the app asks
@@ -588,7 +591,7 @@ false while the user is still dragging or typing, so a plugin can preview on eve
 and make one undoable edit when it's true:
 
 ```rust
-impl panels::Guest for Example {
+impl panels2::Guest for Example {
     fn panels() -> Vec<PanelInfo> { /* id, title, category */ }
 
     fn view(panel: String, doc: &Document) -> Vec<Widget> {
@@ -615,8 +618,21 @@ The app keeps the last view until an event or a change to the document, so an id
 costs nothing. `view` runs while a frame is drawn and has a 50 ms limit: keep it quick,
 and do slow work (reading every splat of a large cloud) in `update`, which has the usual
 5 s. A view the app can't draw (an unclosed group, the same id twice, more than 1000
-widgets) shows the reason in place of the panel. A component built for the `plugin`
-world, without panels, still loads.
+widgets, an image whose pixels don't match its size or larger than 1024 a side, more than
+16 MB of images or 100000 points of plots) shows the reason in place of the panel. A
+component built for the `plugin` world, without panels, still loads.
+
+An image is sent again with every view, but the app uploads it to the GPU only when its
+pixels change (it keeps a hash of them per widget id), so a panel can show one next to a
+slider being dragged. Plots are drawn by the app, every frame: a curve or a histogram to
+look at, without zooming or ticks.
+
+`panels2` is the second version of the older `panels` interface (world
+`plugin-with-panels`), which has the same functions and types but not the newer widgets:
+a WIT variant can't gain a case without breaking the plugins built before, so new widgets
+came as a new interface. Plugins built against `panels` keep working. A plugin built for
+`full-plugin` exports both and gets the panels of both: return none from the one you
+don't use. Tools' options (below) are still `panels`' widgets.
 
 Two more optional exports go with panels (world `full-plugin`):
 
@@ -754,7 +770,7 @@ pointer does rather than handing it a frame to draw:
 - a stroke with `purpose: tool` isn't selected: once it finishes, its hits go to
   `hits(tool, hits, doc)`, whose edits and selections become one undo step (a brush that
   deletes, hides or recolors what it touches), followed by its GPU work, as a job's;
-- `options(tool)` lists widgets for the options bar (the panels' kinds), and
+- `options(tool)` lists widgets for the options bar (the older `panels`' kinds), and
   `set-option(tool, event)` hears what the user did to them; `deactivate(tool)` says
   another tool was picked;
 - `tool-settings` (optional, as `settings` is for panels): `save-tool-settings(tool)`

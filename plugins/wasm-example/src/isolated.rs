@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::exports::gausswerk::plugin::jobs;
-use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::panels2::{Event, Number, Value, Widget, WidgetKind};
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, start_job};
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
@@ -26,14 +26,19 @@ pub fn view() -> Vec<Widget> {
             "Selects splats with no other within the distance, in the background.",
             WidgetKind::Text,
         ),
+        // A number rather than a slider: a scene's size can be anything.
         widget(
             "distance",
             "Distance",
-            WidgetKind::Slider(Slider {
+            WidgetKind::Number(Number {
                 value: distance,
-                min: 0.001,
-                max: 10.0,
-                logarithmic: true,
+                min: Some(0.001),
+                max: Some(1000.0),
+                // A hundredth of the distance per point dragged, whatever
+                // its size.
+                speed: distance / 100.0,
+                decimals: None,
+                suffix: String::new(),
             }),
         ),
         widget("row", "", WidgetKind::Row),
@@ -49,7 +54,7 @@ pub fn view() -> Vec<Widget> {
 pub fn update(event: Event) -> Result<Vec<Action>, String> {
     match (event.id.as_str(), event.value) {
         ("distance", Value::Number(d)) => {
-            *DISTANCE.lock().unwrap() = d.clamp(0.001, 10.0);
+            *DISTANCE.lock().unwrap() = d.clamp(0.001, 1000.0);
             Ok(Vec::new())
         }
         (id @ ("select" | "delete"), Value::Clicked) => {

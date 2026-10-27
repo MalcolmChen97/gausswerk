@@ -170,7 +170,27 @@
   work: `edit::outcome` keeps `select-by-filter` and `set-splat-colors` in `Outcome::gpu`
   (in order) instead of failing; `job::output` hands them over as the `JobOutput`'s
   follow-up, and `WasmTool` keeps them with its status for the next `update`, both done
-  by `lib.rs`'s `apply_gpu` (shared with `apply`).
+  by `lib.rs`'s `apply_gpu` (shared with `apply`). WIT 0.1.11 adds the `panels2` export
+  (world `plugin-with-panels2`, and in `full-plugin`): `panels`' functions and types again,
+  with `number`, `text-area`, `image`, `plot` and `progress` widgets. The host works only
+  with `panels2`'s types: `widget.rs` holds `check` and `draw` (moved from `panel.rs`) and
+  the `From` conversions of an old `panels` widget, event and panel info; `Instance::view`
+  / `update` take the `Panels` (`One` / `Two`) a panel came from (`WasmPlugin::panels`
+  keeps it; `panels2`'s are listed first, a same id in `panels` is dropped with a log
+  line), and tools' options go through the same conversions. `check` adds number ranges
+  and speed, 1–100 text rows, images (1 to `MAX_IMAGE_SIDE` = 1024 a side, pixels =
+  w·h·4, size up to 2048 points, `MAX_IMAGE_BYTES` = 16 MB per view) and plots (finite,
+  height up to 1000, `MAX_PLOT_POINTS` = 100000 per view). `widget::Images` (one per
+  `WasmPanel`) uploads a view's images when it comes in: keyed by widget id with an aHash
+  (`epaint::util::hash`) of size and pixels, a texture is made (`load_texture`, named
+  `<panel title>/<id>`) only when the hash changes, the pixels are then taken out of the
+  cached widgets, and textures of ids no longer shown are dropped. Plots are drawn with
+  the painter (`draw_plot`: frame, end values, labels, legend, the nearest point per
+  series under the pointer), not `egui_plot`. The example's own panels moved to
+  `panels2` (the Opacity Filter's histogram and map, the Isolated Splats' distance as a
+  `number`); its `misbehave` Views, Slow View and Unclosed Row stay on `panels`, so the
+  tests cover both. Tests see texture uploads through `ctx.tex_manager()` (the same
+  `TextureId` while unchanged) and plots through `harness.output().shapes`.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

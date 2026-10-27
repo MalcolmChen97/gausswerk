@@ -26,8 +26,8 @@ use gw_plugin_api::{
     format_for, icons,
 };
 use gw_plugin_wasm::{
-    Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
-    selection_change,
+    Action, CallError, Event, Image, Limits, Number, Plot, PluginHost, Series, TextArea, Value,
+    WasmPlugin, Widget, WidgetKind, check, selection_change,
 };
 
 const SPLATS: usize = 150_000;
@@ -370,6 +370,9 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     // Counted in the plugin: every third splat is faint, but splat 0 is
     // hidden.
     harness.get_by_label("49,999 of 149,999 splats below");
+    // Where they are, as an image the plugin made.
+    harness.get_by_label("Where the splats below are");
+    assert_eq!(textures(&harness, "Opacity Filter/map").len(), 1);
 
     harness.get_by_label("Select").click();
     harness.run();
@@ -626,6 +629,202 @@ fn a_panels_settings_are_kept_between_sessions() {
     });
     other.run();
     assert!(other.state().scene.is_empty());
+}
+
+#[test]
+fn panels_come_from_both_interfaces_and_the_old_ones_still_work() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    // The example's own panels are `panels2`'s; the `misbehave` Views,
+    // Slow View and Unclosed Row (see the tests above) are `panels`'.
+    assert_eq!(plugin.panel_is_new("filter"), Some(true));
+    assert_eq!(plugin.panel_is_new("widgets"), Some(true));
+    assert_eq!(plugin.panel_is_new("views"), Some(false));
+    assert_eq!(plugin.panel_is_new("nothing"), None);
+    // An old panel's widgets come back as the new ones, and its events go
+    // back as its own.
+    let doc = document();
+    let widgets = plugin.view("views", &doc).unwrap();
+    check(&widgets).unwrap();
+    assert!(matches!(widgets[1].kind, WidgetKind::Button));
+    let again = Event {
+        id: "again".into(),
+        value: Value::Clicked,
+        done: true,
+    };
+    assert!(plugin.update("views", &again, &doc).unwrap().is_empty());
+}
+
+/// The ids of the textures named `name` (a panel's title, `/`, an image's
+/// id).
+fn textures<S>(harness: &Harness<'_, S>, name: &str) -> Vec<egui::TextureId> {
+    let manager = harness.ctx.tex_manager();
+    let manager = manager.read();
+    let named = manager.allocated().filter(|(_, meta)| meta.name == name);
+    named.map(|(id, _)| *id).collect()
+}
+
+#[test]
+fn new_widgets_are_drawn_and_send_events() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    harness.get_by_label("Checkerboard");
+    harness.get_by_label("Curve");
+    assert_eq!(textures(&harness, "New Widgets/checker").len(), 1);
+    // The curve, in its color: one path through its five points.
+    let green = egui::Color32::from_rgb(51, 204, 77);
+    let curves = harness.output().shapes.iter().filter(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Path(path)
+            if path.points.len() == 5 && path.stroke.color == egui::epaint::ColorMode::Solid(green))
+    });
+    assert_eq!(curves.count(), 1);
+    let progress = harness.get_by_role(egui::accesskit::Role::ProgressIndicator);
+    assert_eq!(progress.accesskit_node().numeric_value(), Some(25.0));
+
+    // A number dragged: events while it moves, a last one when let go.
+    let number = harness.get_by_role(egui::accesskit::Role::SpinButton);
+    let from = number.rect().center();
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(from + egui::vec2(20.0, 0.0));
+    harness.run();
+    harness.get_by_label_contains(", not done");
+    harness.drop_at(from + egui::vec2(20.0, 0.0));
+    harness.run();
+    harness.get_by_label_contains(", done");
+    assert!(
+        harness.query_by_label("amount 2.5, done").is_none(),
+        "moved"
+    );
+
+    // Text typed over several lines: done once the field is left.
+    harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    harness.run();
+    harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("a\nb");
+    harness.run();
+    harness.get_by_label("notes \"a\\nb\", not done");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.get_by_label("notes \"a\\nb\", done");
+}
+
+#[test]
+fn an_image_is_uploaded_again_only_when_it_changes() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    let first = textures(&harness, "New Widgets/checker");
+    // Asked for again, with the same pixels: the same texture.
+    harness.get_by_label("Again").click();
+    harness.run();
+    harness.get_by_label("again");
+    assert_eq!(textures(&harness, "New Widgets/checker"), first);
+    // Other pixels: a new texture, and the old one gone.
+    harness.get_by_label("Flip").click();
+    harness.run();
+    harness.get_by_label("flipped");
+    let flipped = textures(&harness, "New Widgets/checker");
+    assert_eq!(flipped.len(), 1);
+    assert_ne!(flipped, first);
+}
+
+#[test]
+fn bad_images_and_plots_are_turned_away_with_a_reason() {
+    let widget = |kind| Widget {
+        id: "w".into(),
+        label: String::new(),
+        hint: None,
+        enabled: true,
+        kind,
+    };
+    let image = |side: u32, bytes: usize| {
+        widget(WidgetKind::Image(Image {
+            width: side,
+            height: side,
+            pixels: vec![0; bytes],
+            size: (10.0, 10.0),
+        }))
+    };
+    assert!(check(&[image(2, 16)]).is_ok());
+    assert_eq!(
+        check(&[image(2, 15)]),
+        Err("image w: 15 bytes for 2×2 pixels (16 expected)".into())
+    );
+    let side = gw_plugin_wasm::MAX_IMAGE_SIDE;
+    assert!(check(&[image(side + 1, 0)]).is_err(), "too large a side");
+    assert!(check(&[image(0, 0)]).is_err(), "no pixels");
+    // Each one fits, but not all of them together.
+    let large: Vec<_> = (0..5)
+        .map(|k| Widget {
+            id: k.to_string(),
+            ..image(side, (side * side * 4) as usize)
+        })
+        .collect();
+    assert!(check(&large[..4]).is_ok());
+    assert!(check(&large).is_err(), "more than 16 MB of images");
+
+    let plot = |points: Vec<(f64, f64)>| {
+        widget(WidgetKind::Plot(Plot {
+            series: vec![Series {
+                name: String::new(),
+                color: (1.0, 1.0, 1.0),
+                points,
+            }],
+            x_label: String::new(),
+            y_label: String::new(),
+            height: 50.0,
+        }))
+    };
+    assert!(check(&[plot(vec![(0.0, 1.0)])]).is_ok());
+    assert!(check(&[plot(vec![(0.0, f64::INFINITY)])]).is_err());
+    let many = vec![(0.0, 0.0); gw_plugin_wasm::MAX_PLOT_POINTS + 1];
+    assert!(check(&[plot(many)]).is_err(), "too many points");
+
+    let number = |min, max, speed| {
+        widget(WidgetKind::Number(Number {
+            value: 1.0,
+            min,
+            max,
+            speed,
+            decimals: None,
+            suffix: String::new(),
+        }))
+    };
+    assert!(check(&[number(None, None, 1.0)]).is_ok());
+    assert!(check(&[number(Some(0.0), Some(2.0), 0.1)]).is_ok());
+    assert!(check(&[number(Some(2.0), Some(0.0), 1.0)]).is_err());
+    assert!(check(&[number(Some(f64::NAN), None, 1.0)]).is_err());
+    assert!(check(&[number(None, None, 0.0)]).is_err(), "no speed");
+    let rows = |rows| {
+        widget(WidgetKind::TextArea(TextArea {
+            text: String::new(),
+            rows,
+        }))
+    };
+    assert!(check(&[rows(3)]).is_ok());
+    assert!(check(&[rows(0)]).is_err());
+    assert!(check(&[widget(WidgetKind::Progress(f32::NAN))]).is_err());
+
+    // A plugin's: the panel says why instead.
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut bad_image = harness(App::new(plugin, "Bad Image"));
+    bad_image.run();
+    bad_image.get_by_label("image image: 3 bytes for 4×4 pixels (64 expected)");
+    let mut bad_plot = harness(App::new(load(limits()).unwrap(), "Bad Plot"));
+    bad_plot.run();
+    bad_plot.get_by_label("plot plot: a number that isn't one");
 }
 
 #[test]

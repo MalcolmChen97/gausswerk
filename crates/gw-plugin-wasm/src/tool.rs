@@ -17,15 +17,15 @@ use gw_plugin_api::{
     SelectionSettings, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
 };
 
-use crate::bindings::optional::exports::gausswerk::plugin::panels::Widget;
 use crate::bindings::optional::exports::gausswerk::plugin::tool_keys::KeyEvent;
 use crate::bindings::optional::exports::gausswerk::plugin::tools;
 use crate::bindings::optional::exports::gausswerk::plugin::tools::{
     Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
     ToolInfo,
 };
-use crate::panel::{MAX_SHAPES, color32, draw, kept_settings};
-use crate::{Action, CallError, Instance, apply_gpu, check, edit};
+use crate::panel::{MAX_SHAPES, color32, kept_settings};
+use crate::widget::{Images, draw};
+use crate::{Action, CallError, Instance, Widget, apply_gpu, check, edit};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
@@ -390,7 +390,8 @@ impl Tool for WasmTool {
         };
         let mut events = Vec::new();
         match options {
-            Ok(widgets) => draw(ui, widgets, &mut events),
+            // Options are `panels`' widgets, which have no images.
+            Ok(widgets) => draw(ui, widgets, &Images::default(), &mut events),
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }

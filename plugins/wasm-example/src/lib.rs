@@ -1,9 +1,10 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built from the
 //! app's WIT file, loaded at run time from the plugins folder. It can only
 //! read the document it's lent, and ask the app for actions and edits. It
-//! adds three menu items and a panel (Opacity Filter), whose UI and shapes
-//! in the scene it describes as data for the app to draw, and whose
-//! settings the app keeps between sessions; a menu item whose job ends in
+//! adds three menu items and a panel (Opacity Filter), whose UI (a
+//! histogram and a map among it) and shapes in the scene it describes as
+//! data for the app to draw, and whose settings the app keeps between
+//! sessions; a menu item whose job ends in
 //! GPU work (Select Brightest 10%); menu items that edit splats
 //! (`edits.rs`), one in a job that reads the higher SH; a file format
 //! (point lists, `points.rs`); a panel that runs a background job (Isolated
@@ -21,8 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // Generates the Rust side of the WIT world: the imported `host` functions
 // and `document` resource, the shared types, and a `Guest` trait for each
-// set of exports (the world's own, and the `panels` interface's), which
-// `export!` below wires up to `Example`.
+// set of exports (the world's own, and each interface's, such as
+// `panels2`), which `export!` below wires up to `Example`.
 wit_bindgen::generate!({
     path: "../../crates/gw-plugin-wasm/wit",
     world: "full-plugin",
@@ -31,8 +32,12 @@ wit_bindgen::generate!({
 // `Action`, `Document` and `MenuItem` are in scope already: the world
 // `use`s them.
 use exports::gausswerk::plugin::overlays::{self, Line, Shape};
-use exports::gausswerk::plugin::panels::{
-    self, Category, Choice, Event, PanelInfo, Slider, Value, Widget, WidgetKind,
+// The panels' widgets are `panels2`'s, which has more kinds than the
+// older `panels` (the same names, in another module).
+use exports::gausswerk::plugin::panels;
+use exports::gausswerk::plugin::panels2::{
+    self, Category, Choice, Event, Image, PanelInfo, Plot, Series, Slider, Value, Widget,
+    WidgetKind,
 };
 use exports::gausswerk::plugin::settings;
 use gausswerk::plugin::editing::{StateChange, change_states};
@@ -42,6 +47,7 @@ use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 
 mod edits;
 mod isolated;
+mod misbehave;
 mod points;
 mod tools;
 
@@ -101,6 +107,16 @@ static FILTER: Mutex<Filter> = Mutex::new(Filter {
 /// Up to how many splats `view` counts (about 18 ms).
 const COUNT_IN_VIEW: u32 = 2_000_000;
 
+/// The histogram's bars, evenly spread over log10 opacity from -3 to 0.
+const BARS: usize = 24;
+
+/// The map's pixels a side.
+const MAP: usize = 48;
+
+/// At most how many splats the map is made from: a sample of a larger
+/// count shows the same.
+const MAP_SAMPLE: usize = 1 << 16;
+
 const MODES: [(&str, SelectionMode); 3] = [
     ("Set", SelectionMode::Set),
     ("Add", SelectionMode::Add),
@@ -122,7 +138,6 @@ struct Filter {
     count: Option<Count>,
 }
 
-#[derive(Clone, Copy)]
 struct Count {
     revision: u64,
     threshold: f64,
@@ -131,6 +146,11 @@ struct Count {
     /// The box around the splats below, in the scene: lowest and highest
     /// corner.
     bounds: Option<([f32; 3], [f32; 3])>,
+    /// How many selectable splats fall in each of the histogram's bars.
+    histogram: [u32; BARS],
+    /// The splats below seen from above (x and z in the box), `MAP` by
+    /// `MAP` RGBA pixels: brighter where more of them are.
+    map: Vec<u8>,
 }
 
 struct Example;
@@ -293,22 +313,25 @@ impl Guest for Example {
     }
 }
 
-impl panels::Guest for Example {
+fn panel(id: &str, title: &str) -> PanelInfo {
+    PanelInfo {
+        id: id.into(),
+        title: title.into(),
+        category: Category::Edit,
+    }
+}
+
+impl panels2::Guest for Example {
     fn panels() -> Vec<PanelInfo> {
-        let panel = |id: &str, title: &str| PanelInfo {
-            id: id.into(),
-            title: title.into(),
-            category: Category::Edit,
-        };
         let mut panels = vec![
             panel("filter", "Opacity Filter"),
             panel("isolated", "Isolated Splats"),
         ];
         if cfg!(feature = "misbehave") {
             panels.extend([
-                panel("views", "Views"),
-                panel("slow", "Slow View"),
-                panel("unclosed", "Unclosed Row"),
+                panel("widgets", "New Widgets"),
+                panel("bad-image", "Bad Image"),
+                panel("bad-plot", "Bad Plot"),
             ]);
         }
         panels
@@ -318,6 +341,47 @@ impl panels::Guest for Example {
         match panel.as_str() {
             "filter" => filter_view(doc),
             "isolated" => isolated::view(),
+            "widgets" | "bad-image" | "bad-plot" if cfg!(feature = "misbehave") => {
+                misbehave::view(&panel)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+        match panel.as_str() {
+            "filter" => filter_update(event, doc),
+            "isolated" => isolated::update(event),
+            "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
+            _ => Err(format!("no panel {panel}")),
+        }
+    }
+}
+
+/// The panels of the older `panels` interface, which the world exports
+/// too: only the `misbehave` ones, kept on it so that the host's tests
+/// cover a plugin built against it. A plugin that exports both has the
+/// panels of both, so this has none otherwise.
+impl panels::Guest for Example {
+    fn panels() -> Vec<panels::PanelInfo> {
+        if !cfg!(feature = "misbehave") {
+            return Vec::new();
+        }
+        let old = |id: &str, title: &str| panels::PanelInfo {
+            id: id.into(),
+            title: title.into(),
+            category: panels::Category::Edit,
+        };
+        vec![
+            old("views", "Views"),
+            old("slow", "Slow View"),
+            old("unclosed", "Unclosed Row"),
+        ]
+    }
+
+    fn view(panel: String, _doc: &Document) -> Vec<panels::Widget> {
+        use panels::WidgetKind as Kind;
+        match panel.as_str() {
             // How often the host asks: it should keep the last view until
             // something changes. And a job and an edit asked for at the
             // wrong time.
@@ -328,24 +392,26 @@ impl panels::Guest for Example {
                     .err()
                     .unwrap_or_default();
                 vec![
-                    widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
-                    widget("again", "Again", WidgetKind::Button),
-                    widget("job", &job, WidgetKind::Text),
-                    widget("edit", &edit, WidgetKind::Text),
+                    old_widget("count", &format!("Viewed {n} times"), Kind::Text),
+                    old_widget("again", "Again", Kind::Button),
+                    old_widget("job", &job, Kind::Text),
+                    old_widget("edit", &edit, Kind::Text),
                 ]
             }
             "slow" if cfg!(feature = "misbehave") => loop {
                 std::hint::black_box(());
             },
-            "unclosed" if cfg!(feature = "misbehave") => vec![widget("row", "", WidgetKind::Row)],
+            "unclosed" if cfg!(feature = "misbehave") => vec![old_widget("row", "", Kind::Row)],
             _ => Vec::new(),
         }
     }
 
-    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+    fn update(
+        panel: String,
+        _event: panels::Event,
+        _doc: &Document,
+    ) -> Result<Vec<Action>, String> {
         match panel.as_str() {
-            "filter" => filter_update(event, doc),
-            "isolated" => isolated::update(event),
             "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
             _ => Err(format!("no panel {panel}")),
         }
@@ -354,6 +420,17 @@ impl panels::Guest for Example {
 
 fn widget(id: &str, label: &str, kind: WidgetKind) -> Widget {
     Widget {
+        id: id.into(),
+        label: label.into(),
+        hint: None,
+        enabled: true,
+        kind,
+    }
+}
+
+/// A widget of the older `panels` interface, which tools' options use.
+fn old_widget(id: &str, label: &str, kind: panels::WidgetKind) -> panels::Widget {
+    panels::Widget {
         id: id.into(),
         label: label.into(),
         hint: None,
@@ -374,6 +451,7 @@ fn filter_view(doc: &Document) -> Vec<Widget> {
     let (revision, threshold) = (doc.revision(), filter.threshold);
     let mut fresh = filter
         .count
+        .as_ref()
         .is_some_and(|c| c.revision == revision && c.threshold == threshold);
     // `view` has to be quick (50 ms), and counting takes about 9 ms per
     // million splats: here only for smaller clouds, else in `update` when
@@ -382,7 +460,7 @@ fn filter_view(doc: &Document) -> Vec<Widget> {
         filter.count = Some(count_below(doc, threshold, revision));
         fresh = true;
     }
-    let count = filter.count.map_or("Not counted".into(), |c| {
+    let count = filter.count.as_ref().map_or("Not counted".into(), |c| {
         format!(
             "{} of {} splats below",
             thousands(c.below),
@@ -437,7 +515,63 @@ fn filter_view(doc: &Document) -> Vec<Widget> {
         widget("color", "Color", WidgetKind::Color(filter.color)),
         widget("", "", WidgetKind::End),
     ]);
+    // From the last count, while the document is the same: the histogram
+    // doesn't depend on the threshold, and the map is greyed out while
+    // it's out of date. Sent again with every view; the app uploads the
+    // map only when it changes.
+    if let Some(c) = filter.count.as_ref().filter(|c| c.revision == revision) {
+        widgets.push(hint(
+            histogram(&c.histogram, filter.threshold),
+            "How many splats are how opaque, and the threshold",
+        ));
+        // None when no splat is below.
+        if !c.map.is_empty() {
+            let map = Image {
+                width: MAP as u32,
+                height: MAP as u32,
+                pixels: c.map.clone(),
+                size: (96.0, 96.0),
+            };
+            widgets.push(Widget {
+                enabled: fresh,
+                ..hint(
+                    widget("map", "Where the splats below are", WidgetKind::Image(map)),
+                    "The splats below seen from above, in the box around them",
+                )
+            });
+        }
+    }
     widgets
+}
+
+/// The histogram's bars as a stepped line, and the threshold as an
+/// upright one, over log10 opacity.
+fn histogram(bars: &[u32; BARS], threshold: f64) -> Widget {
+    let x = |k: usize| -3.0 + 3.0 * k as f64 / BARS as f64;
+    let steps = bars.iter().enumerate().flat_map(|(k, &n)| {
+        let n = f64::from(n);
+        [(x(k), n), (x(k + 1), n)]
+    });
+    let top = bars.iter().copied().max().unwrap_or(0).max(1);
+    let at = threshold.log10();
+    let plot = Plot {
+        series: vec![
+            Series {
+                name: "Splats".into(),
+                color: (0.55, 0.7, 1.0),
+                points: steps.collect(),
+            },
+            Series {
+                name: "Threshold".into(),
+                color: (1.0, 0.6, 0.2),
+                points: vec![(at, 0.0), (at, f64::from(top))],
+            },
+        ],
+        x_label: "log10 opacity".into(),
+        y_label: "splats".into(),
+        height: 100.0,
+    };
+    widget("histogram", "", WidgetKind::Plot(plot))
 }
 
 fn filter_update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
@@ -485,7 +619,7 @@ impl overlays::Guest for Example {
     /// up to date.
     fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
         let filter = FILTER.lock().unwrap();
-        let Some(count) = filter.count else {
+        let Some(count) = &filter.count else {
             return Vec::new();
         };
         let fresh = count.revision == doc.revision() && count.threshold == filter.threshold;
@@ -559,57 +693,116 @@ impl Filter {
     }
 }
 
-/// Calls `f` with each selectable splat less opaque than `threshold`.
-fn for_each_below(doc: &Document, threshold: f64, mut f: impl FnMut(u32)) -> u32 {
-    // Compared before the sigmoid, as stored: logit(threshold), worked out
-    // once, rather than a sigmoid per splat.
-    let threshold = threshold.clamp(1e-6, 1.0 - 1e-6);
-    let logit = (threshold / (1.0 - threshold)).ln() as f32;
-    let mut selectable = 0;
+/// An opacity before the sigmoid, as stored: comparing stored opacities
+/// with the logit of a threshold, worked out once, saves a sigmoid per
+/// splat.
+fn logit(opacity: f64) -> f32 {
+    let opacity = opacity.clamp(1e-6, 1.0 - 1e-6);
+    (opacity / (1.0 - opacity)).ln() as f32
+}
+
+/// Calls `f` with each selectable splat (its index and stored opacity),
+/// and whether it's less opaque than `threshold`.
+fn for_each_selectable(doc: &Document, threshold: f64, mut f: impl FnMut(u32, f32, bool)) {
+    let logit = logit(threshold);
     for (start, count) in chunks(doc.splat_count()) {
         let opacities = doc.opacities(start, count);
         let can = doc.selectable(start, count);
         for (k, (&o, &s)) in opacities.iter().zip(&can).enumerate() {
-            selectable += s as u32;
-            if s && o < logit {
-                f(start + k as u32);
+            if s {
+                f(start + k as u32, o, o < logit);
             }
         }
     }
-    selectable
+}
+
+/// Calls `f` with each selectable splat less opaque than `threshold`.
+fn for_each_below(doc: &Document, threshold: f64, mut f: impl FnMut(u32)) {
+    for_each_selectable(doc, threshold, |i, _, below| {
+        if below {
+            f(i)
+        }
+    });
 }
 
 fn count_below(doc: &Document, threshold: f64, revision: u64) -> Count {
-    let mut below = Vec::new();
-    let selectable = for_each_below(doc, threshold, |i| below.push(i));
-    Count {
-        revision,
-        threshold,
-        below: below.len() as u32,
-        selectable,
-        bounds: bounds(doc, &below),
-    }
-}
-
-/// The box around splats `indices` (in order) in the scene, reading
-/// positions only for the chunks they're in.
-fn bounds(doc: &Document, indices: &[u32]) -> Option<([f32; 3], [f32; 3])> {
-    let mut bounds: Option<([f32; 3], [f32; 3])> = None;
-    let mut chunk = (u32::MAX, Vec::new());
-    for &i in indices {
-        let start = i / CHUNK * CHUNK;
-        if chunk.0 != start {
-            chunk = (start, doc.world_positions(start, CHUNK));
+    // The bars' edges as stored opacities, so finding a splat's bar is a
+    // few comparisons.
+    let edges: Vec<f32> = (1..BARS)
+        .map(|k| logit(10f64.powf(-3.0 + 3.0 * k as f64 / BARS as f64)))
+        .collect();
+    let (mut below, mut selectable, mut histogram) = (Vec::new(), 0, [0; BARS]);
+    for_each_selectable(doc, threshold, |i, o, is_below| {
+        selectable += 1;
+        histogram[edges.partition_point(|&e| e <= o)] += 1;
+        if is_below {
+            below.push(i);
         }
-        let k = (i - start) as usize * 3;
-        let p = [chunk.1[k], chunk.1[k + 1], chunk.1[k + 2]];
+    });
+    // One read of the splats' positions for the box and the map: every
+    // `step`th one is kept for the map, so it costs at most `MAP_SAMPLE`
+    // positions' memory.
+    let step = below.len().div_ceil(MAP_SAMPLE).max(1);
+    let (mut bounds, mut sample) = (None, Vec::new());
+    for_each_position(doc, &below, |k, p| {
         let (lo, hi) = bounds.get_or_insert((p, p));
         for a in 0..3 {
             lo[a] = lo[a].min(p[a]);
             hi[a] = hi[a].max(p[a]);
         }
+        if k % step == 0 {
+            sample.push(p);
+        }
+    });
+    Count {
+        revision,
+        threshold,
+        below: below.len() as u32,
+        selectable,
+        histogram,
+        map: bounds.map_or_else(Vec::new, |b| map(&sample, b)),
+        bounds,
     }
-    bounds
+}
+
+/// `positions` seen from above: how many fall on each pixel of a `MAP` by
+/// `MAP` image of the box `(lo, hi)` (x across, z down), as white on
+/// black, brighter where there are more.
+fn map(positions: &[[f32; 3]], (lo, hi): ([f32; 3], [f32; 3])) -> Vec<u8> {
+    let mut counts = vec![0u32; MAP * MAP];
+    let cell = |v: f32, a: usize| {
+        let f = (v - lo[a]) / (hi[a] - lo[a]).max(1e-6);
+        ((f * MAP as f32) as usize).min(MAP - 1)
+    };
+    for p in positions {
+        counts[cell(p[2], 2) * MAP + cell(p[0], 0)] += 1;
+    }
+    // Log-scaled, so a few splats still show next to many.
+    let top = (*counts.iter().max().unwrap_or(&0) as f32)
+        .ln_1p()
+        .max(1e-6);
+    counts
+        .iter()
+        .flat_map(|&n| {
+            let v = (255.0 * (n as f32).ln_1p() / top) as u8;
+            [v, v, v, 255]
+        })
+        .collect()
+}
+
+/// Calls `f` with the place in `indices` and the scene position of each
+/// of splats `indices` (in order), reading positions only for the chunks
+/// they're in.
+fn for_each_position(doc: &Document, indices: &[u32], mut f: impl FnMut(usize, [f32; 3])) {
+    let mut chunk = (u32::MAX, Vec::new());
+    for (n, &i) in indices.iter().enumerate() {
+        let start = i / CHUNK * CHUNK;
+        if chunk.0 != start {
+            chunk = (start, doc.world_positions(start, CHUNK));
+        }
+        let k = (i - start) as usize * 3;
+        f(n, [chunk.1[k], chunk.1[k + 1], chunk.1[k + 2]]);
+    }
 }
 
 /// The 12 edges of the box from `lo` to `hi`.

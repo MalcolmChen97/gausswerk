@@ -8,6 +8,7 @@
 use std::sync::Mutex;
 
 use crate::Example;
+// Tools' options are the older `panels` interface's widgets.
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
 use crate::exports::gausswerk::plugin::tool_keys::{self, KeyEvent};
 use crate::exports::gausswerk::plugin::tool_settings;
@@ -18,7 +19,7 @@ use crate::exports::gausswerk::plugin::tools::{
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::host::log;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
-use crate::{Document, thousands, widget};
+use crate::{Document, old_widget as widget, thousands};
 
 const YELLOW: (f32, f32, f32, f32) = (1.0, 0.8, 0.1, 1.0);
 

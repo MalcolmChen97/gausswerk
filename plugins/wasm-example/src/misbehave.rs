@@ -1,0 +1,137 @@
+//! Panels for the host's tests (feature `misbehave`): one with each of
+//! `panels2`'s new widgets, which says what it last heard from them, and
+//! two whose image and plot the host has to turn away.
+
+use std::sync::Mutex;
+
+use crate::exports::gausswerk::plugin::panels2::{
+    Event, Image, Number, Plot, Series, TextArea, Value, Widget, WidgetKind,
+};
+use crate::gausswerk::plugin::types::Action;
+use crate::widget;
+
+/// The New Widgets panel's state.
+struct Widgets {
+    amount: f64,
+    notes: String,
+    /// Which way round the checkerboard is.
+    flipped: bool,
+    /// What the panel last heard.
+    last: String,
+}
+
+static WIDGETS: Mutex<Widgets> = Mutex::new(Widgets {
+    amount: 2.5,
+    notes: String::new(),
+    flipped: false,
+    last: String::new(),
+});
+
+/// A 4 by 4 checkerboard of red and clear pixels.
+fn checkerboard(flipped: bool) -> Image {
+    let pixels = (0..16)
+        .flat_map(|k| {
+            let on = (k % 4 + k / 4) % 2 == flipped as usize;
+            if on { [255, 0, 0, 255] } else { [0, 0, 0, 0] }
+        })
+        .collect();
+    Image {
+        width: 4,
+        height: 4,
+        pixels,
+        size: (32.0, 32.0),
+    }
+}
+
+fn plot(points: Vec<(f64, f64)>) -> Plot {
+    Plot {
+        series: vec![Series {
+            name: "Squares".into(),
+            color: (0.2, 0.8, 0.3),
+            points,
+        }],
+        x_label: "x".into(),
+        y_label: "x²".into(),
+        height: 80.0,
+    }
+}
+
+pub fn view(panel: &str) -> Vec<Widget> {
+    let w = WIDGETS.lock().unwrap();
+    match panel {
+        "widgets" => vec![
+            widget(
+                "amount",
+                "Amount",
+                WidgetKind::Number(Number {
+                    value: w.amount,
+                    min: Some(0.0),
+                    max: Some(10.0),
+                    speed: 0.1,
+                    decimals: Some(2),
+                    suffix: " m".into(),
+                }),
+            ),
+            widget(
+                "notes",
+                "Notes",
+                WidgetKind::TextArea(TextArea {
+                    text: w.notes.clone(),
+                    rows: 3,
+                }),
+            ),
+            widget(
+                "checker",
+                "Checkerboard",
+                WidgetKind::Image(checkerboard(w.flipped)),
+            ),
+            widget("again", "Again", WidgetKind::Button),
+            widget("flip", "Flip", WidgetKind::Button),
+            widget(
+                "curve",
+                "Curve",
+                WidgetKind::Plot(plot((0..5).map(|x| (x as f64, (x * x) as f64)).collect())),
+            ),
+            widget("progress", "", WidgetKind::Progress(0.25)),
+            widget("last", &w.last, WidgetKind::Text),
+        ],
+        // 3 bytes for 4 pixels.
+        "bad-image" => vec![widget(
+            "image",
+            "",
+            WidgetKind::Image(Image {
+                pixels: vec![0; 3],
+                ..checkerboard(false)
+            }),
+        )],
+        "bad-plot" => vec![widget(
+            "plot",
+            "",
+            WidgetKind::Plot(plot(vec![(0.0, 0.0), (1.0, f64::NAN)])),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+pub fn update(event: Event) -> Result<Vec<Action>, String> {
+    let mut w = WIDGETS.lock().unwrap();
+    let done = if event.done { "done" } else { "not done" };
+    w.last = match (event.id.as_str(), event.value) {
+        ("amount", Value::Number(v)) => {
+            w.amount = v;
+            format!("amount {v}, {done}")
+        }
+        ("notes", Value::Text(text)) => {
+            let last = format!("notes {:?}, {done}", text);
+            w.notes = text;
+            last
+        }
+        ("again", Value::Clicked) => "again".into(),
+        ("flip", Value::Clicked) => {
+            w.flipped = !w.flipped;
+            "flipped".into()
+        }
+        (id, _) => return Err(format!("no widget {id}")),
+    };
+    Ok(Vec::new())
+}

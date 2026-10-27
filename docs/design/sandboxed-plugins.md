@@ -2,9 +2,10 @@
 
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
 formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH), 8
-(tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys) and 11
-(jobs that end in GPU work) are implemented (`gw-plugin-wasm`, example guest
-`plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
+(tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
+(jobs that end in GPU work) and 12 (more widgets: numbers, text areas, images, plots)
+are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
+`wasm-plugins`). Desktop only.
 
 ## Goal
 
@@ -67,9 +68,12 @@ plugin sandbox, a Web Worker per plugin):
    an extension doesn't use. The version goes up in the patch (0.1.0 → 0.1.1): the host
    links a 0.1.0 component against 0.1.1 interfaces, since wasmtime counts 0.1.x as
    compatible, but would refuse it under 0.2.0. A test loads the example as built for
-   0.1.0 (`tests/fixtures/example-0.1.0.wasm`).
+   0.1.0 (`tests/fixtures/example-0.1.0.wasm`). A type can't grow either, so more
+   widgets came as a second version of an interface (`panels2`), which the host
+   reads alongside the first and turns the first's widgets into.
 10. **Never trust what comes back.** The host checks a view before drawing it (groups
-    closed, numbers finite and in range, ids unique, at most 1000 widgets) and shows
+    closed, numbers finite and in range, ids unique, at most 1000 widgets, images as
+    large as their pixels say) and shows
     the reason instead of a broken panel. Indices, labels and shaders in actions are
     checked the same way as a compiled-in plugin's.
 11. **A store belongs to one thread; work elsewhere gets an instance of its own.** The
@@ -356,6 +360,56 @@ plugin sandbox, a Web Worker per plugin):
   colors don't move splats across. Its `misbehave` GPU Job deletes splat 3, then asks for
   colors and a selection; the Mark Test's `hits` asks for both too.
 
+## What's in phase 12
+
+- WIT 0.1.11: the `panels2` export (world `plugin-with-panels2`, and in `full-plugin`).
+  Its `widget-kind` has every case of `panels`' and five more: `number` (a drag value:
+  optional limits, a speed, decimals and a suffix), `text-area` (several lines),
+  `image` (RGBA8 pixels, a width and height, shown at a size in points), `plot` (lines
+  through points, each named and colored, with axis labels and a height) and `progress`
+  (a bar, 0 to 1). The new widgets send the events the old ones did (`number` a
+  slider's, `text-area` a text input's), so `value` and `event` are unchanged.
+- `panels2` is a whole copy of `panels` (the same functions and type names, in their own
+  module in the bindings), not an interface that `use`s `panels`' types or adds only
+  `view2`. Either of those would make a guest export `panels` too, stubs and all; as a
+  copy, a guest moves to it by changing `panels::` to `panels2::`, and exports one
+  interface. The price is a second `category`, `panel-info`, `event` and `value` (the
+  host converts the old ones in three small `From` impls). A guest that exports both
+  (any built for `full-plugin`, which can't drop `panels`: `tools` uses its types) gets
+  the panels of both, `panels2`'s first, rather than the host picking one interface:
+  the example keeps its `misbehave` panels on `panels` that way, so the tests cover a
+  guest built against it, and one that returns no panels from the interface it doesn't
+  use costs nothing.
+- The host works with one widget type, `panels2`'s: an old panel's widgets (and a tool's
+  options, which are `panels`' widgets) are converted where they come in, and its
+  events back where they go out (`widget.rs`), so `check` and `draw` have one widget
+  type to handle. Each panel remembers which interface it came from.
+- `check` turns away a number with limits the wrong way round or no speed, text areas
+  without 1 to 100 rows, images with no pixels, more than 1024 a side, a pixel list that
+  doesn't match the size or shown at more than 2048 points, more than 16 MB of images in
+  a view, plots with numbers that aren't, and more than 100000 points of plots in a view.
+- Images are cached on the GPU: a plugin sends them with every view (after each event,
+  as a slider moves), and the host hashes each one's size and pixels when the view comes
+  in (aHash, the fast hash egui uses), uploading a texture
+  only for a new hash, then drops the pixels from the cached view. A hash rather than a
+  `revision` field the guest bumps: nothing for the guest to get wrong, and an
+  unchanged image still crosses the boundary (a copy), which a revision wouldn't have
+  saved without a way to send no pixels. A cryptographic hash isn't needed: a plugin
+  that makes two of its own images collide only shows itself the wrong one.
+- Plots are drawn with egui's painter (a frame, the lowest and highest values, labels,
+  a legend, and the nearest point of each series under the pointer), not with
+  `egui_plot`: that crate is another dependency to keep in step with egui's version, for
+  zooming and ticks that a panel's small curve doesn't need.
+- No links: a plugin opening URLs is a right the user should grant (see "Manifest and
+  permissions" below), not a widget.
+- The example's Opacity Filter shows a histogram of opacities (24 bars over log10
+  opacity, and the threshold) and a 48 by 48 map of where the splats below are, seen
+  from above (worked out with the count, from at most 65536 of them, so it costs one
+  read of their positions as the box did: the count took about 5% longer in the tests'
+  debug host). Isolated Splats' distance is a `number`, whose speed is a hundredth of
+  the distance. Its `misbehave` New Widgets panel has each new widget and says what it
+  last heard; Bad Image and Bad Plot are turned away.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -375,14 +429,23 @@ plugin sandbox, a Web Worker per plugin):
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
+- A view's images cross the boundary with every view (up to 16 MB copied and hashed),
+  even when the GPU's copy is kept; a plot is drawn every frame (up to 100000 points).
 
 ## Next phases
 
-- **More widgets** as plugins need them: numbers typed in (drag values), multi-line
-  text, images, plots. A new case in `widget-kind` changes the type, which components
-  built before it no longer match (wasmtime checks that a variant has exactly the cases
-  it expects), so more widgets come as a new interface (`panels2`, with its own
-  `widget-kind`) that the host looks for first, keeping `panels` for older plugins.
+- **Tools' options with the new widgets:** `tools.options` returns `panels`' widgets,
+  and can't change; a `tool-options2` interface (`options2`, `set-option2` with
+  `panels2`' types) would let a tool show a number or a progress bar.
+- **More widgets** after these would need a `panels3`, as these needed `panels2`. To
+  avoid that, the next version could leave itself room: a `custom(tuple<string,
+  list<u8>>)` case (a kind's name and its encoded fields) that the host draws if it
+  knows the name and shows a placeholder for if not, so new kinds become new names, as
+  tools' keys are names rather than an enum. The price is a format to define and check
+  by hand instead of WIT's.
+- **More from images:** a guest-held image (a resource the guest updates) so an
+  unchanged one doesn't cross the boundary with every view; clicks on an image or plot
+  (the point under the pointer) as events.
 - **More for tools:** a paint preview of what a `tool` stroke hits, the surface point
   under the pointer (a GPU pick), and a gizmo. Escape for a tool that needs it: the
   tool would have to say whether it used the key (as `Tool::cancel` does), so that the

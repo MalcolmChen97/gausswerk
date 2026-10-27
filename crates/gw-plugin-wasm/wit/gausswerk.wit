@@ -20,8 +20,11 @@
 // bumps the minor version (0.2.0). The patch version also goes up when the
 // host lets guests do more with what they already send: from 0.1.10, jobs
 // and tools' `hits` may ask for GPU work, which failed before.
+//
+// New widgets are the case in point: `widget-kind` can't gain a case, so
+// 0.1.11 adds `panels2`, a copy of `panels` whose `widget-kind` has more.
 
-package gausswerk:plugin@0.1.10;
+package gausswerk:plugin@0.1.11;
 
 interface types {
     // The app menu an item goes in.
@@ -732,7 +735,186 @@ interface tool-keys {
     key: func(tool: string, event: key-event, doc: borrow<document>) -> result<response, string>;
 }
 
-// Everything a plugin can export, as of 0.1.10. A guest that needs less can
+// Panels with more widgets than `panels` has: numbers typed in or dragged,
+// multi-line text, images, plots and progress bars. The same as `panels`
+// otherwise, and a copy of it rather than an addition to it: a variant
+// can't gain a case without breaking the guests built before, so the
+// widgets are a new type, in an interface of their own. It has all of
+// `panels`' functions, and types of the same names, so a guest needs only
+// this one (`plugin-with-panels2`). A guest that exports both (as
+// `full-plugin` does) has the panels of both: return none from the one it
+// doesn't use. Since 0.1.11.
+interface panels2 {
+    use types.{action};
+    use host.{document};
+
+    // Where the panel's tab goes by default.
+    enum category {
+        scene,
+        edit,
+        setup,
+        generate,
+        process,
+        other,
+    }
+
+    record panel-info {
+        // Passed back to `view` and `update`; unique within the plugin
+        // (`panels`' too).
+        id: string,
+        // The tab title.
+        title: string,
+        category: category,
+    }
+
+    record slider {
+        value: f64,
+        min: f64,
+        max: f64,
+        logarithmic: bool,
+    }
+
+    record choice {
+        options: list<string>,
+        selected: u32,
+    }
+
+    // A number dragged sideways or typed in, without a slider's track: for
+    // values with no natural range (a distance, a count).
+    record number {
+        value: f64,
+        // What dragging and typing stop at; none for no limit.
+        min: option<f64>,
+        max: option<f64>,
+        // How much the value changes per point dragged, above 0.
+        speed: f64,
+        // Shown with this many decimals (at most 15); none shows as many
+        // as it needs.
+        decimals: option<u32>,
+        // Shown after the number, e.g. " m" or "%".
+        suffix: string,
+    }
+
+    // Text over several lines.
+    record text-area {
+        text: string,
+        // Its height, in lines of text: 1 to 100.
+        rows: u32,
+    }
+
+    // A picture: `width` times `height` pixels, each red, green, blue and
+    // alpha (sRGB-encoded, not premultiplied), row by row from the top
+    // left. At most 1024 pixels a side, and 16 MB of images in a view. The
+    // host keeps what it uploaded to the GPU while the pixels stay the
+    // same, so a view can send the same image again cheaply (it's still
+    // copied out of the plugin).
+    record image {
+        width: u32,
+        height: u32,
+        pixels: list<u8>,
+        // How large it's shown, in points (the UI's unit): up to 2048 a
+        // side.
+        size: tuple<f32, f32>,
+    }
+
+    // A line through points, in a plot.
+    record series {
+        // Shown in the plot's legend and tooltip.
+        name: string,
+        // RGB, 0 to 1, sRGB-encoded.
+        color: tuple<f32, f32, f32>,
+        // x, y, joined in this order.
+        points: list<tuple<f64, f64>>,
+    }
+
+    // Lines over axes that fit them. At most 100000 points in a view.
+    record plot {
+        series: list<series>,
+        x-label: string,
+        y-label: string,
+        // In points: up to 1000. It's as wide as the panel.
+        height: f32,
+    }
+
+    variant widget-kind {
+        // `label` in large type.
+        heading,
+        // `label` as text.
+        text,
+        separator,
+        button,
+        checkbox(bool),
+        slider(slider),
+        text-input(string),
+        choice(choice),
+        // RGB, 0 to 1, sRGB-encoded like the colors shaders return.
+        color(tuple<f32, f32, f32>),
+        // The widgets up to the matching `end` side by side.
+        row,
+        // The widgets up to the matching `end` under a header that opens
+        // and closes; open at first if true.
+        collapsing(bool),
+        // Closes the last `row` or `collapsing`.
+        end,
+        // New in `panels2`: sends `number` events, as a slider does.
+        number(number),
+        // Sends `text` events, as `text-input` does.
+        text-area(text-area),
+        // `label` is its description (for screen readers).
+        image(image),
+        // `label` is its title, if not empty.
+        plot(plot),
+        // A bar filled from 0 to 1, with `label` in it (empty: the
+        // percentage).
+        progress(f32),
+    }
+
+    // One widget of a panel, in drawing order, as in `panels`.
+    record widget {
+        // Names it in events; unique within the panel. Keep it the same
+        // between views, so the host can keep the widget's state (an open
+        // header, a text cursor, an image on the GPU).
+        id: string,
+        label: string,
+        // Tooltip.
+        hint: option<string>,
+        // Greyed out if false.
+        enabled: bool,
+        kind: widget-kind,
+    }
+
+    // What the user did to a widget.
+    variant value {
+        clicked,
+        toggled(bool),
+        number(f64),
+        text(string),
+        picked(u32),
+        color(tuple<f32, f32, f32>),
+    }
+
+    record event {
+        // The widget's id.
+        id: string,
+        value: value,
+        // False while the user is still at it (dragging, typing), true
+        // once they let go or leave the field.
+        done: bool,
+    }
+
+    // As in `panels`.
+    panels: func() -> list<panel-info>;
+    view: func(panel: string, doc: borrow<document>) -> list<widget>;
+    update: func(panel: string, event: event, doc: borrow<document>) -> result<list<action>, string>;
+}
+
+// A plugin with `panels2`'s panels. Since 0.1.11.
+world plugin-with-panels2 {
+    include plugin;
+    export panels2;
+}
+
+// Everything a plugin can export, as of 0.1.11. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -746,4 +928,5 @@ world full-plugin {
     export tools;
     export tool-settings;
     export tool-keys;
+    export panels2;
 }

@@ -5754,8 +5754,9 @@ fn wasm_example() -> Option<&'static std::path::Path> {
         .as_deref()
 }
 
-/// A sandboxed plugin's panel in the real app: drawn in the dock, its
-/// preview (colors and a box in the scene) rendered, its selection undone.
+/// A sandboxed plugin's panel in the real app: drawn in the dock (with an
+/// image of its own), its preview (colors and a box in the scene)
+/// rendered, its selection undone.
 #[cfg(feature = "wasm-plugins")]
 #[test]
 fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
@@ -5785,6 +5786,8 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     );
     harness.run_steps(2);
     harness.get_by_label("5,000 of 10,000 splats below");
+    // An image the plugin made, uploaded through the app's renderer.
+    harness.get_by_label("Where the splats below are");
 
     // The preview's red: the faint splats hardly show, but the box around
     // them does.
