@@ -13,7 +13,9 @@
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
 //! of the app doesn't know it's sandboxed. A panel's UI is data: the plugin
-//! lists its widgets, the host draws them (see `panel.rs`). Its file formats
+//! lists its widgets, the host draws them (see `panel.rs`). So is a tool's:
+//! the host sends it what the pointer does, and it answers with selection
+//! strokes and marks to draw (see `tool.rs`). Its file formats
 //! and background jobs run on worker threads, each call in a fresh instance
 //! (see `format.rs` and `job.rs`).
 
@@ -22,6 +24,7 @@ mod format;
 mod host;
 mod job;
 mod panel;
+mod tool;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
@@ -31,7 +34,7 @@ use std::time::Duration;
 
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
-use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry};
+use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
 use wasmtime::component::{Component, HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
@@ -42,9 +45,12 @@ pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker,
 pub use bindings::optional::exports::gausswerk::plugin::panels::{
     Choice, Event, Slider, Value, Widget, WidgetKind,
 };
-use bindings::optional::exports::gausswerk::plugin::{formats, jobs, overlays, panels, settings};
+use bindings::optional::exports::gausswerk::plugin::{
+    formats, jobs, overlays, panels, settings, tools,
+};
 use host::{LentDocument, State};
 pub use panel::{MAX_SHAPES, MAX_WIDGETS, check, check_shapes};
+pub use tool::{MAX_POINTS, check_response};
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -60,7 +66,8 @@ mod bindings {
     });
 
     /// The `full-plugin` world, for its optional exports (`panels`,
-    /// `overlays`, `settings`, `formats`, `jobs`), each looked up on its own. They have their
+    /// `overlays`, `settings`, `formats`, `jobs`, `tools`), each looked up
+    /// on its own. They have their
     /// own bindings because a component built for the `plugin` world must
     /// still load, and `Plugin` above would refuse one without them if it
     /// were generated from this world. The interfaces both worlds use are
@@ -203,6 +210,7 @@ impl PluginHost {
         let panels = optional!(panels);
         let overlays = optional!(overlays);
         let settings = optional!(settings);
+        let tools = optional!(tools);
         store.set_epoch_deadline(ticks.0);
         let name = plugin.call_name(&mut store)?;
         store.set_epoch_deadline(ticks.0);
@@ -211,6 +219,13 @@ impl PluginHost {
             Some(panels) => {
                 store.set_epoch_deadline(ticks.0);
                 panels.call_panels(&mut store)?
+            }
+            None => Vec::new(),
+        };
+        let tool_infos = match &tools {
+            Some(tools) => {
+                store.set_epoch_deadline(ticks.0);
+                tools.call_tools(&mut store)?
             }
             None => Vec::new(),
         };
@@ -228,6 +243,7 @@ impl PluginHost {
             menu_items,
             panels: panel_infos,
             formats: format_infos,
+            tools: tool_infos,
             instance: Rc::new(Instance {
                 template: Arc::clone(&template),
                 running: RefCell::new(Running {
@@ -236,6 +252,7 @@ impl PluginHost {
                     panels,
                     overlays,
                     settings,
+                    tools,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
@@ -361,6 +378,7 @@ struct Running {
     panels: Option<panels::Guest>,
     overlays: Option<overlays::Guest>,
     settings: Option<settings::Guest>,
+    tools: Option<tools::Guest>,
 }
 
 /// Why a call failed.
@@ -483,6 +501,79 @@ impl Instance {
         }
     }
 
+    /// What tool `tool` does about `pointer`. A press or release counts as
+    /// a change (for panels' views); moves don't.
+    fn input(
+        &self,
+        tool: &str,
+        pointer: &tools::Pointer,
+        doc: &Document,
+    ) -> Result<tools::Response, CallError> {
+        if matches!(
+            pointer.kind,
+            tools::PointerKind::Press | tools::PointerKind::Release
+        ) {
+            self.changed();
+        }
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            allowing(store, |store| tools.call_input(store, tool, pointer, doc))
+        })?
+        .map_err(CallError::Plugin)
+    }
+
+    /// What tool `tool` does with a stroke's hits: the actions it returns
+    /// and the edits it asked for.
+    fn hits(
+        &self,
+        tool: &str,
+        hits: &[u32],
+        doc: &Document,
+    ) -> Result<(Vec<Action>, Vec<edit::Edit>), CallError> {
+        self.changed();
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            let actions = edit::allowing(store, |store| tools.call_hits(store, tool, hits, doc))?;
+            Ok(actions.map(|actions| (actions, edit::take(store))))
+        })?
+        .map_err(CallError::Plugin)
+    }
+
+    fn deactivate(&self, tool: &str) -> Result<(), CallError> {
+        self.changed();
+        self.call(self.ticks, None, |running, _| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            tools.call_deactivate(store, tool)
+        })
+    }
+
+    fn options(&self, tool: &str) -> Result<Vec<Widget>, CallError> {
+        self.call(self.view_ticks, None, |running, _| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            tools.call_options(store, tool)
+        })
+    }
+
+    fn set_option(&self, tool: &str, event: &Event) -> Result<(), CallError> {
+        self.changed();
+        self.call(self.ticks, None, |running, _| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            tools.call_set_option(store, tool, event)
+        })
+    }
+
+    /// Drops the edits and job the last call asked for, unmade.
+    fn discard(&self) {
+        let store = &mut self.running.borrow_mut().store;
+        edit::take(store);
+        job::take(store);
+    }
+
     fn has_overlays(&self) -> bool {
         self.running.borrow().overlays.is_some()
     }
@@ -520,6 +611,7 @@ pub struct WasmPlugin {
     menu_items: Vec<types::MenuItem>,
     panels: Vec<panels::PanelInfo>,
     formats: Vec<formats::FormatInfo>,
+    tools: Vec<tools::ToolInfo>,
     instance: Rc<Instance>,
 }
 
@@ -598,6 +690,15 @@ impl Plugin for WasmPlugin {
             let panel = panel::WasmPanel::new(info, title, Rc::clone(&self.instance));
             registry.register_panel(panel);
         }
+        for info in &self.tools {
+            let key = info.shortcut.as_deref().and_then(tool::letter_key);
+            let shortcut = key.filter(|&key| !taken(registry, key));
+            if key.is_some() && shortcut.is_none() {
+                log::warn!("{}: the shortcut of {} is taken", self.name, info.name);
+            }
+            let tool = tool::WasmTool::new(info.clone(), shortcut, Rc::clone(&self.instance));
+            registry.register_tool(tool);
+        }
         for info in &self.formats {
             if let Some(format) =
                 format::WasmFormat::new(info.clone(), Arc::clone(&self.instance.template))
@@ -606,6 +707,22 @@ impl Plugin for WasmPlugin {
             }
         }
     }
+}
+
+/// Whether the app or another tool already has `key` (pressed on its own).
+fn taken(registry: &mut Registry, key: egui::Key) -> bool {
+    // Held to edit the selection's axes.
+    let app = [egui::Key::D];
+    let alone = egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
+    app.contains(&key)
+        || registry
+            .tools_mut()
+            .iter()
+            .any(|t| t.shortcut() == Some(key))
+        || registry
+            .menu_items_mut()
+            .iter()
+            .any(|m| m.shortcut() == Some(alone))
 }
 
 /// One of a component's menu items.
@@ -722,6 +839,17 @@ impl From<types::SelectionMode> for SelectionMode {
             types::SelectionMode::Add => Self::Add,
             types::SelectionMode::Subtract => Self::Subtract,
             types::SelectionMode::Intersect => Self::Intersect,
+        }
+    }
+}
+
+impl From<SelectionMode> for types::SelectionMode {
+    fn from(mode: SelectionMode) -> Self {
+        match mode {
+            SelectionMode::Set => Self::Set,
+            SelectionMode::Add => Self::Add,
+            SelectionMode::Subtract => Self::Subtract,
+            SelectionMode::Intersect => Self::Intersect,
         }
     }
 }

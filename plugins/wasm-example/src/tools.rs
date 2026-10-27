@@ -1,0 +1,284 @@
+//! Viewport tools: the app sends each what the pointer does (`input`), and
+//! it answers with a stroke for the GPU to find splats with, and marks to
+//! draw. The Erase Brush has its strokes' hits handed back (`hits`) and
+//! deletes them; Band Select has the app select what its box covers.
+
+use std::sync::Mutex;
+
+use crate::Example;
+use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::tools::{
+    self, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
+    ToolGroup, ToolInfo,
+};
+use crate::gausswerk::plugin::editing::{StateChange, change_states};
+use crate::gausswerk::plugin::types::{Action, SelectionMode};
+use crate::{Document, thousands, widget};
+
+const YELLOW: (f32, f32, f32, f32) = (1.0, 0.8, 0.1, 1.0);
+
+/// The Erase Brush: its options, and where the pointer was at the last
+/// step of the stroke under way.
+struct Brush {
+    /// The radius, in points.
+    size: f64,
+    hide: bool,
+    last: Option<(f32, f32)>,
+}
+
+static BRUSH: Mutex<Brush> = Mutex::new(Brush {
+    size: 20.0,
+    hide: false,
+    last: None,
+});
+
+/// Where Band Select's drag started (y), and the mode it started with.
+static BAND: Mutex<Option<(f32, SelectionMode)>> = Mutex::new(None);
+
+impl tools::Guest for Example {
+    fn tools() -> Vec<ToolInfo> {
+        let mut tools = vec![
+            ToolInfo {
+                id: "erase".into(),
+                name: "Erase Brush".into(),
+                group: ToolGroup::Paint,
+                icon: Some("eraser".into()),
+                hint: Some("Drag over splats to delete them (or hide them)".into()),
+                shortcut: Some("x".into()),
+                selects: false,
+            },
+            ToolInfo {
+                id: "band".into(),
+                name: "Band Select".into(),
+                group: ToolGroup::Select,
+                icon: Some("rows".into()),
+                hint: Some("Drag up or down to select a band across the view".into()),
+                shortcut: None,
+                selects: true,
+            },
+        ];
+        if cfg!(feature = "misbehave") {
+            tools.push(ToolInfo {
+                id: "marks".into(),
+                name: "Mark Test".into(),
+                group: ToolGroup::Other,
+                icon: None,
+                hint: None,
+                // Box Select's.
+                shortcut: Some("Q".into()),
+                selects: false,
+            });
+        }
+        tools
+    }
+
+    fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, String> {
+        match tool.as_str() {
+            "erase" => Ok(erase(&pointer)),
+            "band" => Ok(band(&pointer)),
+            "marks" => marks(&pointer),
+            _ => Err(format!("no tool {tool}")),
+        }
+    }
+
+    fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
+        if tool != "erase" || hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let hide = BRUSH.lock().unwrap().hide;
+        let (change, done) = match hide {
+            true => (StateChange::Hide, "hidden"),
+            false => (StateChange::Delete, "erased"),
+        };
+        change_states(&hits, change, "Erase")?;
+        let n = thousands(hits.len() as u32);
+        Ok(vec![Action::Status(format!("{n} splats {done}"))])
+    }
+
+    fn deactivate(tool: String) {
+        match tool.as_str() {
+            "erase" => BRUSH.lock().unwrap().last = None,
+            "band" => *BAND.lock().unwrap() = None,
+            _ => {}
+        }
+    }
+
+    fn options(tool: String) -> Vec<Widget> {
+        if tool != "erase" {
+            return Vec::new();
+        }
+        let brush = BRUSH.lock().unwrap();
+        vec![
+            widget(
+                "size",
+                "Size",
+                WidgetKind::Slider(Slider {
+                    value: brush.size,
+                    min: 2.0,
+                    max: 200.0,
+                    logarithmic: true,
+                }),
+            ),
+            widget("hide", "Hide instead", WidgetKind::Checkbox(brush.hide)),
+        ]
+    }
+
+    fn set_option(tool: String, event: Event) {
+        let mut brush = BRUSH.lock().unwrap();
+        match (tool.as_str(), event.id.as_str(), event.value) {
+            ("erase", "size", Value::Number(size)) => brush.size = size.clamp(2.0, 200.0),
+            ("erase", "hide", Value::Toggled(on)) => brush.hide = on,
+            _ => {}
+        }
+    }
+}
+
+/// A circle in pixels, outlined.
+fn circle(center: (f32, f32), radius: f32) -> Mark {
+    Mark::Circle(Circle {
+        center,
+        radius,
+        line_width: 1.5,
+        color: YELLOW,
+        fill: None,
+    })
+}
+
+/// A capsule step of a stroke whose hits come back to `hits`.
+fn brush_step(a: (f32, f32), b: (f32, f32), radius: f32, begin: bool, finish: bool) -> Stroke {
+    Stroke {
+        shape: ScreenShape::Capsule((a, b, radius)),
+        mode: SelectionMode::Set,
+        begin,
+        finish,
+        purpose: StrokeUse::Tool,
+    }
+}
+
+/// The Erase Brush: a circle follows the pointer, and a drag sends a
+/// capsule from the last position to this one at every move.
+fn erase(pointer: &Pointer) -> Response {
+    let mut brush = BRUSH.lock().unwrap();
+    let at = pointer.position;
+    let radius = brush.size as f32 * pointer.camera.pixels_per_point;
+    let stroke = match pointer.kind {
+        PointerKind::Press => Some(brush_step(at, at, radius, true, false)),
+        PointerKind::Drag => brush
+            .last
+            .map(|last| brush_step(last, at, radius, false, false)),
+        PointerKind::Release => brush
+            .last
+            .map(|last| brush_step(last, at, radius, false, true)),
+        PointerKind::Hover | PointerKind::Leave => None,
+    };
+    brush.last = match pointer.kind {
+        PointerKind::Press | PointerKind::Drag => Some(at),
+        _ => None,
+    };
+    let marks = match pointer.kind {
+        PointerKind::Leave => Vec::new(),
+        _ => vec![circle(at, radius)],
+    };
+    Response {
+        actions: Vec::new(),
+        stroke,
+        marks,
+    }
+}
+
+/// Band Select: a box across the whole view, from where the drag started
+/// to the pointer, selected again at every move as the app's Box Select
+/// does.
+fn band(pointer: &Pointer) -> Response {
+    let mut band = BAND.lock().unwrap();
+    let (x, y) = pointer.position;
+    let width = pointer.camera.size.0;
+    let line = |y: f32| {
+        Mark::Path(Path {
+            points: vec![(0.0, y), (width, y)],
+            closed: false,
+            line_width: 1.0,
+            color: YELLOW,
+            fill: None,
+        })
+    };
+    if pointer.kind == PointerKind::Press {
+        *band = Some((y, pointer.mode));
+    }
+    let Some((top, mode)) = *band else {
+        let marks = match pointer.kind {
+            PointerKind::Leave => Vec::new(),
+            _ => vec![line(y)],
+        };
+        return Response {
+            actions: Vec::new(),
+            stroke: None,
+            marks,
+        };
+    };
+    let finish = pointer.kind == PointerKind::Release;
+    if finish || pointer.kind == PointerKind::Leave {
+        *band = None;
+    }
+    let corners = [(0.0, top), (width, top), (width, y), (0.0, y)];
+    let mut marks = vec![Mark::Path(Path {
+        points: corners.to_vec(),
+        closed: true,
+        line_width: 1.0,
+        color: YELLOW,
+        fill: Some((1.0, 0.8, 0.1, 0.08)),
+    })];
+    let badge = match mode {
+        SelectionMode::Set => None,
+        SelectionMode::Add => Some("Add"),
+        SelectionMode::Subtract => Some("Subtract"),
+        SelectionMode::Intersect => Some("Intersect"),
+    };
+    if let Some(badge) = badge {
+        marks.push(Mark::Text(((x + 12.0, y + 12.0), badge.into(), YELLOW)));
+    }
+    Response {
+        actions: Vec::new(),
+        // Nothing for a press: a band of no height.
+        stroke: (pointer.kind != PointerKind::Press).then_some(Stroke {
+            shape: ScreenShape::Rect(((0.0, top), (width, y))),
+            mode,
+            begin: true,
+            finish,
+            purpose: StrokeUse::Select,
+        }),
+        marks,
+    }
+}
+
+/// For the host's tests: a press draws one mark of each kind; a drag asks
+/// to delete splat 1 but answers with a mark that isn't a number, so
+/// nothing it asked for may be done; a release fails.
+fn marks(pointer: &Pointer) -> Result<Response, String> {
+    let marks = match pointer.kind {
+        PointerKind::Press => vec![
+            Mark::Path(Path {
+                points: vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
+                closed: true,
+                line_width: 1.0,
+                color: YELLOW,
+                fill: Some(YELLOW),
+            }),
+            circle(pointer.position, 5.0),
+            Mark::Text(((20.0, 20.0), "text".into(), YELLOW)),
+            Mark::SceneLine(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW)),
+            Mark::SceneMarker(((0.0, 1.0, 0.0), 4.0, YELLOW)),
+        ],
+        PointerKind::Drag => {
+            change_states(&[1], StateChange::Delete, "Delete")?;
+            vec![circle((f32::NAN, 0.0), 5.0)]
+        }
+        PointerKind::Release => return Err("released".into()),
+        PointerKind::Hover | PointerKind::Leave => Vec::new(),
+    };
+    Ok(Response {
+        actions: vec![Action::Status(format!("{:?}", pointer.kind))],
+        stroke: None,
+        marks,
+    })
+}

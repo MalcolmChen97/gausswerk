@@ -165,20 +165,17 @@ impl Panel for WasmPanel {
         let Some((_, shapes)) = &self.overlay else {
             return;
         };
-        let color = |(r, g, b, a): (f32, f32, f32, f32)| {
-            let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-            Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
-        };
         let point = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
         for shape in shapes {
             match *shape {
                 Shape::Line(line) => {
-                    let stroke = (line.width, color(line.color));
+                    let stroke = (line.width, color32(line.color));
                     ctx.scene.line(point(line.a), point(line.b), stroke);
                 }
                 Shape::Marker(marker) => {
                     let center = point(marker.center);
-                    ctx.scene.marker(center, marker.radius, color(marker.color));
+                    ctx.scene
+                        .marker(center, marker.radius, color32(marker.color));
                 }
             }
         }
@@ -200,6 +197,12 @@ impl Panel for WasmPanel {
         // A trap has been logged, and has switched the plugin off.
         let _ = self.instance.load_settings(&self.id, saved);
     }
+}
+
+/// An sRGB-encoded color from a plugin, 0 to 1.
+pub(crate) fn color32((r, g, b, a): (f32, f32, f32, f32)) -> Color32 {
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
 }
 
 /// Whether `shapes` can be drawn: not too many, numbers finite, sizes from
@@ -303,7 +306,7 @@ fn group_end(widgets: &[Widget]) -> usize {
 /// Draws `widgets` (a [`check`]ed list, or a group's contents) and adds what
 /// the user did to `events`. Values are changed in place as the user edits
 /// them, so a slider follows the mouse before the plugin answers.
-fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], events: &mut Vec<Event>) {
+pub(crate) fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], events: &mut Vec<Event>) {
     let mut i = 0;
     while i < widgets.len() {
         let end = i + group_end(&widgets[i..]);

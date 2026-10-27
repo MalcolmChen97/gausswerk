@@ -502,8 +502,8 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items, panels, splat file formats and background jobs, and
-edits splats. The contract is
+So far a component adds menu items, panels, splat file formats, background jobs and
+viewport tools, and edits splats. The contract is
 `crates/gw-plugin-wasm/wit/gausswerk.wit`:
 
 - the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
@@ -644,7 +644,8 @@ Work that takes a while (anything that reads every splat of a large cloud more t
 can run as a background job, with its progress shown and a button to cancel it, while the
 UI stays responsive:
 
-- during `run-menu-item` or `update`, the plugin calls `start-job(name, job, input)`
+- during `run-menu-item`, `update` or a tool's `input`, the plugin calls
+  `start-job(name, job, input)`
   (imported from `job-control`): `name` is shown while it runs, `job` is the plugin's own
   name for it, `input` any bytes;
 - once that call returns, the app runs the plugin's `run-job(job, input, doc, progress)`
@@ -675,7 +676,7 @@ impl jobs::Guest for Example {
 ### Sandboxed edits
 
 Besides selecting, a plugin edits the splats themselves by calling the imported `editing`
-interface while `run-menu-item`, `update` or `run-job` runs:
+interface while `run-menu-item`, `update`, `run-job` or a tool's `input` or `hits` runs:
 
 - `change-states(indices, change, label)`: delete, hide, unhide, lock or unlock;
 - `set-splats(indices, values, label)`: new positions, scales, rotations, opacities,
@@ -695,6 +696,51 @@ Isolated button, use them:
 ```rust
 change_states(&faint, StateChange::Delete, "Delete Faint Splats")?;
 set_splats(&selected, &Splats { colors: vec![0.0; 3 * n], ..nothing() }, "Grey Out Selection")?;
+```
+
+### Sandboxed tools
+
+A plugin's tools go in the tool strip next to the app's own (`tools` export). While one
+is active it has the left mouse button in the viewport, and the app tells it what the
+pointer does rather than handing it a frame to draw:
+
+- `tools()` lists them: a name, a group in the strip, a Phosphor icon by name
+  (`"eraser"`), a one-line hint, a letter shortcut (dropped if the app or an earlier tool
+  has it), and whether the shared selection options apply (`selects`);
+- `input(tool, pointer, doc)` is called when the pointer moves or presses (`hover`,
+  `press`, `drag`, `release`, `leave`), with its position in viewport pixels, the keys
+  held, the selection mode they pick (Shift adds, Ctrl subtracts) and the camera. It
+  answers with actions, a step of a selection stroke for the GPU (a box, lasso, capsule
+  or click, as the app's selection tools make), and marks to draw until its next answer
+  (paths, circles and text over the viewport, lines and dots in the scene). It may call
+  `editing` and `start-job` too. An answer with a number that isn't one is turned away
+  whole, edits included;
+- a stroke with `purpose: tool` isn't selected: once it finishes, its hits go to
+  `hits(tool, hits, doc)`, whose edits and selections become one undo step (a brush that
+  deletes, hides or recolors what it touches);
+- `options(tool)` lists widgets for the options bar (the panels' kinds), and
+  `set-option(tool, event)` hears what the user did to them; `deactivate(tool)` says
+  another tool was picked.
+
+The example's Erase Brush and Band Select (`tools.rs`):
+
+```rust
+fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, String> {
+    // The Erase Brush, on a drag: a capsule from the last position to this one.
+    let stroke = Stroke {
+        shape: ScreenShape::Capsule((last, pointer.position, radius)),
+        mode: SelectionMode::Set,
+        begin: false,
+        finish: false,
+        purpose: StrokeUse::Tool,
+    };
+    Ok(Response { actions: vec![], stroke: Some(stroke), marks: vec![circle(pointer.position, radius)] })
+}
+
+fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
+    change_states(&hits, StateChange::Delete, "Erase")?;
+    Ok(vec![])
+}
 ```
 
 Build and run it:
@@ -733,9 +779,10 @@ Some things still need changes to the app or the renderer:
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
   GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
   on meshes or the image;
-- sandboxed plugins (above) only add menu items, panels, splat formats, jobs and splat
-  edits so far (no tools, nor mesh or project formats; jobs can't ask for GPU work, and
-  higher SH can be set but not read), and not in the web build.
+- sandboxed plugins (above) only add menu items, panels, splat formats, jobs, tools and
+  splat edits so far (no mesh or project formats; jobs can't ask for GPU work, tools get
+  no keys but the pointer's modifiers nor save settings, and higher SH can be set but not
+  read), and not in the web build.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

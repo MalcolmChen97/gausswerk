@@ -1,11 +1,11 @@
 //! Background jobs from plugins. A plugin asks for one with `start-job`
-//! while a menu item or panel event runs; once that call returns, the host
+//! while a menu item, panel event or tool's `input` runs; once that call returns, the host
 //! copies what the document resource reads and hands the app a job that
 //! runs `run-job` on a worker thread, in a fresh instance of the plugin
 //! started from its [`Template`].
 
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Batch, Document, SplatCloud};
+use gw_plugin_api::gw_core::{Document, SplatCloud};
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
 use std::sync::Arc;
 use wasmtime::component::Resource;
@@ -13,7 +13,7 @@ use wasmtime::error::format_err;
 use wasmtime::{Store, UpdateDeadline};
 
 use crate::bindings::optional::gausswerk::plugin::job_control::{Host, HostProgress};
-use crate::edit::{self, Commands, Edit};
+use crate::edit::{self, Edit};
 use crate::host::{self, State};
 use crate::{Action, Template};
 
@@ -62,7 +62,7 @@ impl Host for State {
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
         } else if !state.open {
-            Err("jobs can only be started from `run-menu-item` and `update`".into())
+            Err("jobs can only be started from `run-menu-item`, `update` and `input`".into())
         } else if state.request.is_some() {
             Err("a job was started already in this call".into())
         } else {
@@ -89,7 +89,7 @@ impl HostProgress for State {
     }
 }
 
-/// Calls `f` (`run-menu-item` or `update`) with `start-job` allowed. A job
+/// Calls `f` (`run-menu-item`, `update` or `input`) with `start-job` allowed. A job
 /// it asks for is kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
@@ -218,22 +218,10 @@ fn output(
     edits: Vec<Edit>,
     doc: &Document,
 ) -> Result<JobOutput, JobError> {
-    let mut sequence = Commands::new(doc);
-    let mut commands: Vec<_> = edits.into_iter().map(|e| Some(sequence.edit(e))).collect();
-    let mut message = format!("{name} done.");
-    for action in actions {
-        match action {
-            Action::Select((indices, mode, label)) => {
-                commands.push(sequence.select(indices, mode.into(), label));
-            }
-            Action::Status(status) => message = status,
-            Action::SelectByFilter(_) | Action::SetSplatColors(_) => {
-                return Err("a job can't ask for GPU work (a filter or colors)".into());
-            }
-        }
-    }
+    let outcome = edit::outcome(name, actions, edits, doc)
+        .ok_or("a job can't ask for GPU work (a filter or colors)")?;
     Ok(JobOutput {
-        command: Batch::of(name, commands),
-        message,
+        command: outcome.command,
+        message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
     })
 }

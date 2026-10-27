@@ -5928,3 +5928,58 @@ fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
     harness.step();
     assert_eq!(doc(&harness).state_counts().deleted, 0);
 }
+
+/// A sandboxed plugin's tools in the real app: the Erase Brush's strokes
+/// are found on the GPU and handed back to the plugin, which deletes what
+/// they hit; Band Select's box is selected as the app's own tools' are.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    let total = doc(&harness).splats.len();
+
+    // By its shortcut: the strip scrolls, and its button is past the end.
+    key(&mut harness, Key::X, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    let view = harness.state().viewport_rect;
+    let y = view.center().y;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, y),
+        pos2(view.right() - 5.0, y),
+    );
+    let erased = doc(&harness).state_counts().deleted;
+    assert!(erased > 100 && erased < total / 2, "{erased} of {total}");
+    // With a thousands separator from the plugin.
+    let status = harness.state().status.replace(',', "");
+    assert_eq!(status, format!("{erased} splats erased"));
+    assert_eq!(harness.state().history.undo_name(), Some("Erase"));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+
+    let app = harness.state_mut();
+    let tools = app.registry.tools_mut();
+    let band = tools.iter().position(|t| t.name() == "Band Select");
+    app.set_tool(band);
+    harness.step();
+    drag(
+        &mut harness,
+        pos2(view.center().x, y - 20.0),
+        pos2(view.center().x, y + 20.0),
+    );
+    let band = selected(&harness);
+    assert!(band > 100 && band < total / 2, "{band} of {total}");
+    assert_eq!(harness.state().history.undo_name(), Some("Band Select"));
+}

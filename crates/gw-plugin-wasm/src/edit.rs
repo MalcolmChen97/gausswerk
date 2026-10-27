@@ -10,8 +10,8 @@
 //! then leaves out the deleted splats.
 
 use gw_plugin_api::gw_core::{
-    AddLayer, Command, Document, Layer, SelectionChange, SelectionMode, SplatCloud, SplatState,
-    convert_sh_rest,
+    AddLayer, Batch, Command, Document, Layer, SelectionChange, SelectionMode, SplatCloud,
+    SplatState, convert_sh_rest,
 };
 use wasmtime::Store;
 
@@ -19,7 +19,7 @@ use crate::bindings::optional::gausswerk::plugin::editing::{Host, StateChange};
 use crate::bindings::optional::gausswerk::plugin::splat_io::Splats;
 use crate::format::too_large;
 use crate::host::{State, with_document};
-use crate::selection_change;
+use crate::{Action, selection_change};
 
 /// An edit a plugin asked for, checked.
 pub(crate) enum Edit {
@@ -77,7 +77,7 @@ impl EditState {
     fn push(&mut self, edit: Edit, bytes: usize) -> Result<(), String> {
         if !self.open {
             return Err(
-                "edits can only be made during `run-menu-item`, `update` and `run-job`".into(),
+                "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`".into(),
             );
         }
         if self.held + bytes > self.room {
@@ -245,7 +245,8 @@ impl Values {
     }
 }
 
-/// Calls `f` (`run-menu-item`, `update` or `run-job`) with edits allowed.
+/// Calls `f` (`run-menu-item`, `update`, `run-job`, or a tool's `input` or
+/// `hits`) with edits allowed.
 /// They're kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
@@ -269,6 +270,41 @@ pub(crate) fn take(store: &mut Store<State>) -> Vec<Edit> {
     let state = &mut store.data_mut().edit;
     state.held = 0;
     std::mem::take(&mut state.edits)
+}
+
+/// What a finished job or a tool's hits come to: `edits`, then the
+/// selections among `actions`, as one undoable edit named `name`.
+pub(crate) struct Outcome {
+    pub command: Option<Box<dyn Command>>,
+    /// The last status asked for.
+    pub status: Option<String>,
+}
+
+/// The [`Outcome`] of `edits` and `actions` asked for by a call on `doc`,
+/// as the document will be when it's applied. `None` if `actions` ask for
+/// GPU work (a filter or colors), which can't be part of one edit.
+pub(crate) fn outcome(
+    name: &str,
+    actions: Vec<Action>,
+    edits: Vec<Edit>,
+    doc: &Document,
+) -> Option<Outcome> {
+    let mut sequence = Commands::new(doc);
+    let mut commands: Vec<_> = edits.into_iter().map(|e| Some(sequence.edit(e))).collect();
+    let mut status = None;
+    for action in actions {
+        match action {
+            Action::Select((indices, mode, label)) => {
+                commands.push(sequence.select(indices, mode.into(), label));
+            }
+            Action::Status(message) => status = Some(message),
+            Action::SelectByFilter(_) | Action::SetSplatColors(_) => return None,
+        }
+    }
+    Some(Outcome {
+        command: Batch::of(name, commands),
+        status,
+    })
 }
 
 /// Turns a call's edits and selections into commands, in order.

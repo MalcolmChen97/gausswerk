@@ -1,7 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
 Status: phases 1 (menu items), 2 (panels, their overlays and settings), 3 (splat file
-formats), 4 (background jobs) and 5 (splat edits) are implemented (`gw-plugin-wasm`, example
+formats), 4 (background jobs), 5 (splat edits) and 6 (tools) are implemented (`gw-plugin-wasm`, example
 guest `plugins/wasm-example`, app feature `wasm-plugins`). Desktop only.
 
 ## Goal
@@ -90,6 +90,10 @@ plugin sandbox, a Web Worker per plugin):
     its splats (and keeps their old values) on first apply, after those before it: a
     `select` after a delete leaves out the deleted splats, and two selections in one
     call combine as they would one after the other.
+14. **A tool hears events, not frames.** A compiled-in tool is called every frame and
+    draws as it goes; a sandboxed one is called only when the pointer moves or presses,
+    and what it draws (marks) is kept and drawn by the host until it answers again. An
+    idle tool costs no calls, and a moving one one call per move.
 
 ## What's in phase 1
 
@@ -197,6 +201,31 @@ plugin sandbox, a Web Worker per plugin):
   and the Isolated Splats panel's Delete Isolated (a job). Its `misbehave` items make an
   edit that fails its checks and one that deletes before selecting.
 
+## What's in phase 6
+
+- WIT 0.1.6: the `tools` export (`tools`, `input`, `hits`, `deactivate`, `options`,
+  `set-option`), with its own types: `pointer` (kind, viewport pixels, modifiers, the
+  picked selection mode, the camera), `stroke` (a `screen-shape`, mode, begin, finish,
+  purpose), `mark` and `response`. Options reuse `panels`' `widget` and `event`.
+- `WasmTool` (`tool.rs`) is a `Tool`: it works out a pointer event from egui's input
+  (a press only over the viewport, without Alt, while edits can be made; a drag or release
+  followed anywhere until let go), calls `input`, checks the answer
+  (`check_response`: finite numbers, at most 10000 marks and 10000 points), and makes
+  the edits, actions and job (`Instance::finish`) and the stroke's `SelectionStep` (the
+  shared whole-Gaussian and depth settings for a tool that `selects`). A rejected answer
+  drops the edits and job it asked for (`Instance::discard`).
+- A `tool` stroke's hits come back through `Tool::receive_hits`: the bit set becomes
+  indices, `hits` runs with edits allowed (not jobs: there's no context to start one),
+  and `edit::outcome` (shared with jobs) makes its edits and selections one command.
+  Its status is shown at the next frame.
+- Shortcuts are letters, given to a tool only if no earlier tool, unmodified menu
+  shortcut or the app's held D has the key. Icons are looked up in Phosphor's table by
+  name, else a puzzle piece.
+- The example's Erase Brush (a capsule per move, hits deleted or hidden, size and Hide
+  options, X) and Band Select (a box across the view, selected again at every move, in
+  the mode the keys pick). Its `misbehave` Mark Test draws every kind of mark, answers
+  with one that isn't a number, and fails a release.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -209,6 +238,8 @@ plugin sandbox, a Web Worker per plugin):
   on the UI thread when it starts.
 - An edit holds its values twice while it's checked and kept (the plugin's list, the
   host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
+- An active tool is called once per pointer move, on the UI thread, with the 5 s limit
+  of other calls; a hover that does real work (reading the document) slows the UI.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -220,8 +251,9 @@ plugin sandbox, a Web Worker per plugin):
   built before it no longer match (wasmtime checks that a variant has exactly the cases
   it expects), so more widgets come as a new interface (`panels2`, with its own
   `widget-kind`) that the host looks for first, keeping `panels` for older plugins.
-- **Tools:** input events in (pointer, keys, viewport pixels), selection shapes, overlay
-  shapes and edits out.
+- **More for tools:** keys of their own (Enter, Delete, arrows), saved settings, a
+  paint preview of what a `tool` stroke hits, the surface point under the pointer
+  (a GPU pick), and a gizmo.
 - **Jobs that end in GPU work** (a filter or colors), which needs `JobOutput` to carry
   more than an edit.
 - **Reading higher SH** (`set-splats` can set them): a job's copy would need them too,

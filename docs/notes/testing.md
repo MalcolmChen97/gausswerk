@@ -9,10 +9,11 @@
 - `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo; with
-  `--features wasm-plugins`, the example sandboxed plugin's panel, format and jobs, built into
+  `--features wasm-plugins`, the example sandboxed plugin's panel, format, jobs and tools, built into
   `target/wasm-example-tests`). `cargo test -p gw-plugin-wasm` needs no GPU: it draws
   sandboxed panels with egui_kittest alone, reads and writes files with their formats,
-  runs their jobs on threads of their own, and applies and undoes their edits.
+  runs their jobs on threads of their own, applies and undoes their edits, and drives
+  their tools with simulated pointer input.
   `GAUSSWERK_TEST_SHOTS=<dir>` saves frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p
   gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
   real scene. On the 19.8M-splat house scene a small edit costs ~100–150 ms on top of a ~120 ms

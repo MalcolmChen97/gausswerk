@@ -15,11 +15,15 @@ use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 // Renamed: `Command` is std's process builder here.
 use gw_plugin_api::gw_core::Command as Edit;
-use gw_plugin_api::gw_core::{Document, SelectionMode, SplatCloud, SplatState, Trs};
+use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::{
+    Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Trs,
+};
 use gw_plugin_api::{
     CameraFocus, EditorContext, Job, JobError, JobOutput, LightingSettings, OverlayContext,
-    Registry, ScenePainter, SelectionSettings, SplatFormat, ToolAction, TransformSettings,
-    TransformTarget, ViewInfo, ViewSettings, format_for,
+    Registry, ScenePainter, SelectionSettings, SelectionStep, SplatFormat, StrokeUse, Tool,
+    ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
+    format_for, icons,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Value, WasmPlugin, Widget, WidgetKind, check,
@@ -204,7 +208,7 @@ fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
 fn with_context<R>(
     doc: &Document,
     actions: &mut Vec<ToolAction>,
-    f: impl FnOnce(&mut EditorContext<'_>) -> R,
+    f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
     let (mut selection, mut transform) =
         (SelectionSettings::default(), TransformSettings::default());
@@ -222,7 +226,7 @@ fn with_context<R>(
         eye: Vec3::Z,
         orthographic: false,
     };
-    let mut ctx = EditorContext::new(
+    let ctx = EditorContext::new(
         doc,
         &mut selection,
         &mut transform,
@@ -237,7 +241,7 @@ fn with_context<R>(
         None,
         actions,
     );
-    f(&mut ctx)
+    f(ctx)
 }
 
 /// Runs the menu item labelled `label` the way the app does, for the
@@ -248,8 +252,8 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
         .menu_items_mut()
         .iter_mut()
         .find(|m| m.name() == label)?;
-    let ran = with_context(doc, &mut actions, |ctx| {
-        item.enabled(ctx).then(|| item.run(ctx)).is_some()
+    let ran = with_context(doc, &mut actions, |mut ctx| {
+        item.enabled(&ctx).then(|| item.run(&mut ctx)).is_some()
     });
     ran.then_some(actions)
 }
@@ -319,7 +323,9 @@ impl App {
             .iter_mut()
             .find(|p| p.title() == self.panel)
             .expect("the panel is registered");
-        with_context(&self.doc, &mut self.actions, |ctx| panel.ui(ui, ctx));
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            panel.ui(ui, &mut ctx)
+        });
         // Every panel's overlay, open or not, as the viewport does.
         let scene = ScenePainter::new(1.0);
         let ctx = OverlayContext {
@@ -795,11 +801,11 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     let label = |id: &str| &widgets.iter().find(|w| w.id == id).unwrap().label;
     assert_eq!(
         label("job"),
-        "jobs can only be started from `run-menu-item` and `update`"
+        "jobs can only be started from `run-menu-item`, `update` and `input`"
     );
     assert_eq!(
         label("edit"),
-        "edits can only be made during `run-menu-item`, `update` and `run-job`"
+        "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`"
     );
 }
 
@@ -935,4 +941,316 @@ fn a_job_deletes_splats_once_its_done() {
     assert_eq!(app.doc.state_counts().deleted, 1);
     command.revert(&mut app.doc);
     assert_eq!(app.doc.state_counts().deleted, 0);
+}
+
+/// A plugin's tool, active in a viewport of its own under its options, as
+/// the app would show it: the state of an egui_kittest harness.
+struct ToolApp {
+    registry: Registry,
+    doc: Document,
+    /// What the tool asked for, every frame's.
+    actions: Vec<ToolAction>,
+    /// What it drew in the scene last frame.
+    scene: SceneGeometry,
+    tool: &'static str,
+    /// The viewport, in points.
+    viewport: egui::Rect,
+}
+
+impl ToolApp {
+    fn new(registry: Registry, tool: &'static str) -> Self {
+        Self {
+            registry,
+            doc: document(),
+            actions: Vec::new(),
+            scene: SceneGeometry::default(),
+            tool,
+            viewport: egui::Rect::NOTHING,
+        }
+    }
+
+    fn tool(&mut self) -> &mut Box<dyn Tool> {
+        let name = self.tool;
+        self.registry
+            .tools_mut()
+            .iter_mut()
+            .find(|t| t.name() == name)
+            .expect("the tool is registered")
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let name = self.tool;
+        let tool = self
+            .registry
+            .tools_mut()
+            .iter_mut()
+            .find(|t| t.name() == name)
+            .expect("the tool is registered");
+        ui.horizontal_wrapped(|ui| tool.options_ui(ui));
+        let sense = egui::Sense::click_and_drag();
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
+        self.viewport = rect;
+        let painter = ui.painter_at(rect);
+        let scene = ScenePainter::new(1.0);
+        with_context(&self.doc, &mut self.actions, |editor| {
+            let mut ctx = ToolContext {
+                ui,
+                response: &response,
+                painter: &painter,
+                scene: &scene,
+                view: ViewInfo {
+                    view: Mat4::IDENTITY,
+                    proj: Mat4::IDENTITY,
+                },
+                editor,
+            };
+            tool.update(&mut ctx);
+        });
+        self.scene = scene.take();
+    }
+
+    /// A position in the viewport, from viewport pixels (a point each, in
+    /// these tests).
+    fn at(&self, x: f32, y: f32) -> egui::Pos2 {
+        self.viewport.min + egui::vec2(x, y)
+    }
+
+    /// The selection step asked for since the last call, if any.
+    fn step(&mut self) -> Option<SelectionStep> {
+        let k = self
+            .actions
+            .iter()
+            .position(|a| matches!(a, ToolAction::Select(_)))?;
+        match self.actions.remove(k) {
+            ToolAction::Select(step) => Some(step),
+            _ => unreachable!(),
+        }
+    }
+
+    /// The last status message asked for since the last call; drops the
+    /// rest of what was asked for.
+    fn status(&mut self) -> Option<String> {
+        self.actions
+            .drain(..)
+            .filter_map(|a| match a {
+                ToolAction::Status(s) => Some(s),
+                _ => None,
+            })
+            .next_back()
+    }
+
+    /// What the tool makes of a stroke that hit `splats`, as the app hands
+    /// them over: bit `i % 32` of word `i / 32` for splat `i`.
+    fn hits(&mut self, splats: &[usize]) -> Option<Box<dyn Edit>> {
+        let mut bits = vec![0u32; SPLATS.div_ceil(32)];
+        for &i in splats {
+            bits[i / 32] |= 1 << (i % 32);
+        }
+        // The registry and the document borrowed apart (`self.tool()`
+        // would borrow all of `self`).
+        let name = self.tool;
+        let tools = self.registry.tools_mut().iter_mut();
+        let tool = tools.into_iter().find(|t| t.name() == name)?;
+        tool.receive_hits(&bits, &FaceHits::default(), &self.doc)
+    }
+}
+
+fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
+    Harness::new_ui_state(|ui, app: &mut ToolApp| app.draw(ui), app)
+}
+
+/// The circles drawn last frame in the example's yellow: centers and
+/// radii.
+fn yellow_circles<S>(harness: &Harness<'_, S>) -> Vec<(egui::Pos2, f32)> {
+    let yellow = egui::Color32::from_rgb(255, 204, 26);
+    let shapes = &harness.output().shapes;
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Circle(c) if c.stroke.color == yellow => Some((c.center, c.radius)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    harness.run();
+    let tool = harness.state_mut().tool();
+    assert_eq!(tool.icon(), icons::ERASER);
+    assert_eq!(tool.shortcut(), Some(egui::Key::X));
+    assert_eq!(tool.group(), ToolGroup::Paint);
+    assert!(!tool.uses_selection_settings());
+
+    let (a, b) = (
+        harness.state().at(100.0, 100.0),
+        harness.state().at(150.0, 100.0),
+    );
+    harness.hover_at(a);
+    harness.run();
+    // A circle of the brush's size (20 points) follows the pointer.
+    assert_eq!(yellow_circles(&harness), [(a, 20.0)]);
+    assert!(harness.state_mut().step().is_none());
+
+    // A capsule per move, its hits handed to the tool.
+    let capsule = |step: SelectionStep| match step.shape {
+        SelectionShape::Capsule { a, b, radius } => {
+            assert!(matches!(step.purpose, StrokeUse::Tool { .. }));
+            (a, b, radius, step.begin, step.finish)
+        }
+        shape => panic!("not a capsule: {shape:?}"),
+    };
+    harness.drag_at(a);
+    harness.run();
+    let step = harness.state_mut().step().expect("a stroke begins");
+    assert_eq!(capsule(step), ([100.0; 2], [100.0; 2], 20.0, true, false));
+    harness.hover_at(b);
+    harness.run();
+    let step = harness.state_mut().step().expect("it goes on");
+    assert_eq!(
+        capsule(step),
+        ([100.0; 2], [150.0, 100.0], 20.0, false, false)
+    );
+    assert_eq!(yellow_circles(&harness), [(b, 20.0)]);
+    harness.drop_at(b);
+    harness.run();
+    let step = harness.state_mut().step().expect("it ends");
+    assert_eq!(
+        capsule(step),
+        ([150.0, 100.0], [150.0, 100.0], 20.0, false, true)
+    );
+    assert!(yellow_circles(&harness).is_empty(), "gone with the pointer");
+
+    // The GPU found splats 5 and 6.
+    let app = harness.state_mut();
+    let mut command = app.hits(&[5, 6]).expect("an edit");
+    // One edit keeps its label; several would be named after the tool.
+    assert_eq!(command.name(), "Erase");
+    command.apply(&mut app.doc);
+    assert!(app.doc.state[5].is_deleted() && app.doc.state[6].is_deleted());
+    assert_eq!(app.doc.state_counts().deleted, 2);
+    command.revert(&mut app.doc);
+    harness.run();
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("2 splats erased"));
+
+    // Its options.
+    harness.get_by_label("Hide instead").click();
+    harness.run();
+    let app = harness.state_mut();
+    app.hits(&[7]).expect("an edit").apply(&mut app.doc);
+    assert_eq!(app.doc.state[7].0, SplatState::HIDDEN);
+}
+
+#[test]
+fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Band Select"));
+    harness.run();
+    assert!(harness.state_mut().tool().uses_selection_settings());
+    let width = harness.state().viewport.width();
+
+    let (a, b) = (
+        harness.state().at(10.0, 50.0),
+        harness.state().at(30.0, 80.0),
+    );
+    harness.hover_at(a);
+    harness.run();
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    harness.drag_at(a);
+    harness.run();
+    assert!(harness.state_mut().step().is_none(), "no band yet");
+    harness.hover_at(b);
+    harness.run();
+    let step = harness.state_mut().step().expect("a box");
+    let band = SelectionShape::Rect {
+        min: [0.0, 50.0],
+        max: [width, 80.0],
+    };
+    assert_eq!(step.shape, band);
+    assert_eq!(step.mode, SelectionMode::Add, "Shift adds");
+    assert!(step.begin && !step.finish && step.purpose == StrokeUse::Select);
+    harness.drop_at(b);
+    harness.run();
+    let step = harness.state_mut().step().expect("the last box");
+    assert_eq!(step.shape, band);
+    assert!(step.begin && step.finish);
+}
+
+/// A tool of the app's that has Q, as Box Select does.
+struct BoxSelect;
+
+impl Tool for BoxSelect {
+    fn name(&self) -> &str {
+        "Box Select"
+    }
+
+    fn shortcut(&self) -> Option<egui::Key> {
+        Some(egui::Key::Q)
+    }
+
+    fn update(&mut self, _ctx: &mut ToolContext<'_>) {}
+}
+
+#[test]
+fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register_tool(BoxSelect);
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Mark Test"));
+    harness.run();
+    let tool = harness.state_mut().tool();
+    assert_eq!(tool.shortcut(), None, "Box Select has Q");
+    assert_eq!(tool.icon(), icons::PUZZLE_PIECE);
+
+    let (a, b) = (
+        harness.state().at(100.0, 100.0),
+        harness.state().at(150.0, 100.0),
+    );
+    harness.hover_at(a);
+    harness.run();
+    let status = harness.state_mut().status().unwrap();
+    assert!(status.contains("Hover"), "{status}");
+    harness.drag_at(a);
+    harness.run();
+    let status = harness.state_mut().status().unwrap();
+    assert!(status.contains("Press"), "{status}");
+    let scene = &harness.state().scene;
+    assert_eq!((scene.lines.len(), scene.markers.len()), (1, 1));
+    assert_eq!(yellow_circles(&harness), [(a, 5.0)]);
+
+    // A mark that isn't a number: nothing it asked for is done, not even
+    // the edit it asked for first.
+    harness.hover_at(b);
+    harness.run();
+    let app = harness.state_mut();
+    let edits = app.actions.iter();
+    assert!(!edits.clone().any(|a| matches!(a, ToolAction::Execute(_))));
+    let status = app.status().unwrap();
+    assert!(status.contains("isn't a number"), "{status}");
+    assert!(harness.state().scene.is_empty() && yellow_circles(&harness).is_empty());
+
+    // Let go, but still over the viewport.
+    harness.event(egui::Event::PointerButton {
+        pos: b,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("Mark Test: released"));
 }

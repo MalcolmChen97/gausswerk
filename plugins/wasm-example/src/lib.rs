@@ -4,8 +4,9 @@
 //! adds three menu items and a panel (Opacity Filter), whose UI and shapes
 //! in the scene it describes as data for the app to draw, and whose
 //! settings the app keeps between sessions; menu items that edit splats
-//! (`edits.rs`); a file format (point lists, `points.rs`); and a panel that
-//! runs a background job (Isolated Splats, `isolated.rs`).
+//! (`edits.rs`); a file format (point lists, `points.rs`); a panel that
+//! runs a background job (Isolated Splats, `isolated.rs`); and two viewport
+//! tools (Erase Brush and Band Select, `tools.rs`).
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -39,6 +40,7 @@ use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
 mod edits;
 mod isolated;
 mod points;
+mod tools;
 
 /// Splats read from the host per call: large enough that calls are few,
 /// small enough that a chunk is a few hundred kB.

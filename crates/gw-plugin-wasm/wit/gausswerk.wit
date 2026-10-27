@@ -18,7 +18,7 @@
 // kind goes in a new type used by new functions. A change that breaks guests
 // bumps the minor version (0.2.0).
 
-package gausswerk:plugin@0.1.5;
+package gausswerk:plugin@0.1.6;
 
 interface types {
     // The app menu an item goes in.
@@ -387,8 +387,8 @@ interface job-control {
 
     // Asks the app to run job `job` (the plugin's name for it) on `input`
     // once the current call returns, shown as `name` while it runs. Only
-    // during `run-menu-item` and `update`, once per call, and dropped if
-    // the call fails; the error says why not.
+    // during `run-menu-item`, `update` and a tool's `input`, once per call,
+    // and dropped if the call fails; the error says why not.
     start-job: func(name: string, job: string, input: list<u8>) -> result<_, string>;
 }
 
@@ -410,7 +410,7 @@ interface jobs {
 }
 
 // Edits to the splats themselves, asked for while `run-menu-item`,
-// `update` or `run-job` runs. Since 0.1.5.
+// `update`, `run-job` or a tool's `input` or `hits` runs. Since 0.1.5.
 //
 // Each edit is one undoable step named `label`, made once the call returns:
 // in the order asked, before the actions the call returns (so a `select`
@@ -448,7 +448,196 @@ interface editing {
     add-layer: func(name: string, splats: splats, select: bool, label: string) -> result<_, string>;
 }
 
-// Everything a plugin can export, as of 0.1.5. A guest that needs less can
+// Viewport tools, shown in the tool strip next to the app's own. While one
+// is active it has the left mouse button in the viewport (Alt + left still
+// orbits): the host sends it what the pointer does, and it answers with
+// actions, a selection stroke for the GPU, and marks to draw. Since 0.1.6.
+interface tools {
+    use types.{action, selection-mode};
+    use host.{document};
+    use panels.{widget, event};
+
+    // Where a tool goes in the tool strip.
+    enum tool-group {
+        select,
+        transform,
+        deform,
+        paint,
+        other,
+    }
+
+    record tool-info {
+        // Passed back to the tool's calls; unique within the plugin.
+        id: string,
+        // Shown in the tool strip, and the undo label of its strokes.
+        name: string,
+        group: tool-group,
+        // A Phosphor icon's name (phosphoricons.com), e.g. "eraser"; none,
+        // or one the app doesn't know, is a puzzle piece.
+        icon: option<string>,
+        // How to use it, one line in the status bar while it's active.
+        hint: option<string>,
+        // A letter, A to Z, that picks the tool; ignored if the app or an
+        // earlier tool has it.
+        shortcut: option<string>,
+        // Whether the shared selection options (mode, whole Gaussian, depth
+        // limit) are shown with it and apply to its strokes.
+        selects: bool,
+    }
+
+    // A position in the viewport, in pixels from its top-left corner, y
+    // down.
+    type pixel = tuple<f32, f32>;
+    // sRGB-encoded red, green, blue, and alpha, 0 to 1.
+    type rgba = tuple<f32, f32, f32, f32>;
+    // A point in the scene.
+    type point = tuple<f32, f32, f32>;
+
+    // What the pointer did.
+    enum pointer-kind {
+        // Moved over the viewport, with no button held (or held since
+        // before the tool was picked).
+        hover,
+        // The left button went down in the viewport.
+        press,
+        // Moved while the button is held.
+        drag,
+        // The button came up: the press is over.
+        release,
+        // Left the viewport (or the app is busy and the tool can't be
+        // used): drop what follows the pointer.
+        leave,
+    }
+
+    record modifiers {
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+    }
+
+    // How the scene is seen.
+    record camera {
+        // World to view and view to clip space, as 4x4 matrices, column by
+        // column (wgpu's clip space: y up, depth 0 to 1).
+        view: list<f32>,
+        proj: list<f32>,
+        // The viewport's size in pixels.
+        size: pixel,
+        // Pixels per point, the UI's unit, to size marks the way the UI is.
+        pixels-per-point: f32,
+    }
+
+    record pointer {
+        kind: pointer-kind,
+        position: pixel,
+        modifiers: modifiers,
+        // The mode the shared selection setting and the held keys pick
+        // (Shift adds, Ctrl subtracts, both intersect), as the app's
+        // selection tools use it.
+        mode: selection-mode,
+        camera: camera,
+    }
+
+    // A shape in the viewport, in pixels, whose splats the GPU finds.
+    variant screen-shape {
+        // Two corners of a box.
+        rect(tuple<pixel, pixel>),
+        // The inside of a closed polygon (even-odd rule), at most 10000
+        // points.
+        lasso(list<pixel>),
+        // Everything within a radius (in pixels) of the segment between
+        // two points: a brush's step from one position to the next.
+        capsule(tuple<pixel, pixel, f32>),
+        // The one splat seen most at a pixel.
+        click(pixel),
+    }
+
+    // What a stroke's hits are for.
+    enum stroke-use {
+        // Combined with the selection: one undoable edit when it finishes.
+        select,
+        // Handed to the tool's `hits` when it finishes.
+        tool,
+    }
+
+    // One step of a stroke: a shape, sent as the pointer moves, whose hits
+    // add up until the step with `finish`. As the app's selection tools
+    // do, a box can be sent again with `begin` at every move, and a brush
+    // send one capsule per move.
+    record stroke {
+        shape: screen-shape,
+        mode: selection-mode,
+        // Drops the stroke's hits so far, starting it again.
+        begin: bool,
+        // The last step: the hits are used.
+        finish: bool,
+        purpose: stroke-use,
+    }
+
+    // Lines, circles and text over the viewport (`line-width`s in points,
+    // the rest in pixels), or lines and dots in the scene, depth tested.
+    variant mark {
+        // Through `points`, and back to the first if `closed`.
+        path(path),
+        circle(circle),
+        // Text with its top-left corner at a pixel.
+        text(tuple<pixel, string, rgba>),
+        // From one point in the scene to another, a width in points.
+        scene-line(tuple<point, point, f32, rgba>),
+        // A round dot in the scene, a radius in points.
+        scene-marker(tuple<point, f32, rgba>),
+    }
+
+    record path {
+        points: list<pixel>,
+        closed: bool,
+        line-width: f32,
+        color: rgba,
+        // The inside, of a closed path (only convex ones fill right).
+        fill: option<rgba>,
+    }
+
+    record circle {
+        center: pixel,
+        radius: f32,
+        line-width: f32,
+        color: rgba,
+        fill: option<rgba>,
+    }
+
+    // What the tool does about a pointer event.
+    record response {
+        // Done once the call returns, after its edits (`editing`).
+        actions: list<action>,
+        // The next step of a selection stroke.
+        stroke: option<stroke>,
+        // What the tool draws until its next response, which replaces
+        // them. At most 10000.
+        marks: list<mark>,
+    }
+
+    // Asked once, when the plugin loads.
+    tools: func() -> list<tool-info>;
+    // What the pointer did while tool `tool` is active. Asked when it
+    // moves (not every frame), so a tool keeps its own state between
+    // calls. Edits and jobs can be asked for, as in `update`; an error is
+    // shown in the status bar.
+    input: func(tool: string, pointer: pointer, doc: borrow<document>) -> result<response, string>;
+    // The splats a stroke with `purpose: tool` hit, once it finished.
+    // Its edits and `select`s become one undoable edit (named after the
+    // tool if there are several), and its last `status` the message shown;
+    // GPU work (`select-by-filter`, `set-splat-colors`) can't be asked for.
+    hits: func(tool: string, hits: list<u32>, doc: borrow<document>) -> result<list<action>, string>;
+    // Another tool was picked: drop what's half done.
+    deactivate: func(tool: string);
+    // The tool's options, shown above the viewport while it's active (in a
+    // row: keep them short). Asked when it's picked and after each change.
+    options: func(tool: string) -> list<widget>;
+    // The user changed an option.
+    set-option: func(tool: string, event: event);
+}
+
+// Everything a plugin can export, as of 0.1.6. A guest that needs less can
 // use a smaller world, or declare its own from these interfaces; the host
 // looks for each export on its own.
 world full-plugin {
@@ -459,4 +648,5 @@ world full-plugin {
     import job-control;
     export jobs;
     import editing;
+    export tools;
 }

@@ -1,0 +1,488 @@
+//! Sandboxed tools: the host's side of the `tools` interface of
+//! `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the plugin
+//! what the pointer does (`input`, only when something changed), and turns
+//! its answer into the same selection steps and commands a compiled-in tool
+//! would make. What it draws is data too (`mark`s), kept and drawn every
+//! frame until its next answer.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
+use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
+use gw_plugin_api::{
+    SelectionSettings, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
+};
+
+use crate::bindings::optional::exports::gausswerk::plugin::panels::Widget;
+use crate::bindings::optional::exports::gausswerk::plugin::tools;
+use crate::bindings::optional::exports::gausswerk::plugin::tools::{
+    Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
+    ToolInfo,
+};
+use crate::panel::{MAX_SHAPES, color32, draw};
+use crate::{Instance, check, edit};
+
+/// The most points a lasso, or all of a response's paths together, may
+/// have.
+pub const MAX_POINTS: usize = 10_000;
+
+/// One of a component's tools.
+pub(crate) struct WasmTool {
+    info: ToolInfo,
+    icon: &'static str,
+    shortcut: Option<egui::Key>,
+    instance: Rc<Instance>,
+    /// Where the pointer was last sent, and with which keys; `None` while
+    /// it's away (or `leave` was sent).
+    last: Option<([f32; 2], egui::Modifiers)>,
+    /// A press was sent, and its release not yet.
+    pressed: bool,
+    /// What the tool draws, from its last response.
+    marks: Vec<Mark>,
+    /// The options' widgets (or why they can't be shown), and the
+    /// [`Instance::changes`] they're for.
+    options: Option<(u64, Result<Vec<Widget>, String>)>,
+    /// A message for the status bar, shown at the next `update`: `hits`
+    /// can't show one itself.
+    status: Option<String>,
+}
+
+impl WasmTool {
+    /// `shortcut` is the tool's key, if no one else has it.
+    pub fn new(info: ToolInfo, shortcut: Option<egui::Key>, instance: Rc<Instance>) -> Self {
+        Self {
+            icon: icon(info.icon.as_deref()),
+            info,
+            shortcut,
+            instance,
+            last: None,
+            pressed: false,
+            marks: Vec::new(),
+            options: None,
+            status: None,
+        }
+    }
+
+    /// What the pointer did since it was last sent, if anything worth
+    /// sending, and where it is.
+    fn pointer_event(&mut self, ctx: &ToolContext<'_>) -> Option<(PointerKind, [f32; 2])> {
+        let (latest, pressed, down, modifiers) = ctx.ui.input(|i| {
+            let p = &i.pointer;
+            (
+                p.latest_pos(),
+                p.primary_pressed(),
+                p.primary_down(),
+                i.modifiers,
+            )
+        });
+        let hover = ctx.response.hover_pos();
+        let moved = |at: [f32; 2]| self.last != Some((at, modifiers));
+        let (kind, at) = if self.pressed {
+            // Followed outside the viewport too, until it's let go, and let
+            // go where it last was if it's gone.
+            let at = latest.or(hover).map(|p| ctx.to_viewport_px(p));
+            let at = at.or(self.last.map(|(at, _)| at))?;
+            match (down, moved(at)) {
+                (false, _) => (PointerKind::Release, at),
+                (true, true) => (PointerKind::Drag, at),
+                (true, false) => return None,
+            }
+        } else if let (true, Some(pos)) = (ctx.can_edit, hover) {
+            let at = ctx.to_viewport_px(pos);
+            match (pressed && !modifiers.alt, moved(at)) {
+                (true, _) => (PointerKind::Press, at),
+                (false, true) => (PointerKind::Hover, at),
+                (false, false) => return None,
+            }
+        } else {
+            let (at, _) = self.last.take()?;
+            return Some((PointerKind::Leave, at));
+        };
+        self.last = Some((at, modifiers));
+        self.pressed = matches!(kind, PointerKind::Press | PointerKind::Drag);
+        Some((kind, at))
+    }
+
+    /// Asks the plugin what to do about `kind` at `at`, and does it.
+    fn send(&mut self, ctx: &mut ToolContext<'_>, kind: PointerKind, at: [f32; 2]) {
+        let ppp = ctx.ui.ctx().pixels_per_point();
+        let size = ctx.response.rect.size() * ppp;
+        let modifiers = self.last.map_or_else(Default::default, |(_, m)| m);
+        let pointer = Pointer {
+            kind,
+            position: (at[0], at[1]),
+            modifiers: Modifiers {
+                shift: modifiers.shift,
+                ctrl: modifiers.command,
+                alt: modifiers.alt,
+            },
+            mode: ctx.selection.mode_with(modifiers).into(),
+            camera: Camera {
+                view: ctx.view.view.to_cols_array().to_vec(),
+                proj: ctx.view.proj.to_cols_array().to_vec(),
+                size: (size.x, size.y),
+                pixels_per_point: ppp,
+            },
+        };
+        let doc = ctx.document;
+        let response = self
+            .instance
+            .input(&self.info.id, &pointer, doc)
+            .map_err(|e| e.to_string())
+            .and_then(|r| check_response(&r).map(|()| r));
+        let response = match response {
+            Ok(response) => response,
+            Err(e) => {
+                // Nothing it asked for is done.
+                self.instance.discard();
+                self.marks.clear();
+                ctx.set_status(format!("{}: {e}", self.info.name));
+                return;
+            }
+        };
+        self.marks = response.marks;
+        let mut commands = edit::Commands::new(doc);
+        self.instance.finish(response.actions, ctx, &mut commands);
+        if let Some(stroke) = response.stroke {
+            let settings = if self.info.selects {
+                *ctx.selection
+            } else {
+                SelectionSettings::default()
+            };
+            ctx.select(step(stroke, &settings));
+        }
+    }
+
+    /// Draws the marks of the last response.
+    fn draw_marks(&self, ctx: &ToolContext<'_>) {
+        let ppp = ctx.ui.ctx().pixels_per_point();
+        let origin = ctx.response.rect.min;
+        let pos = |(x, y): (f32, f32)| origin + egui::vec2(x, y) / ppp;
+        let painter = ctx.painter;
+        for mark in &self.marks {
+            match mark {
+                Mark::Path(path) => {
+                    let points: Vec<Pos2> = path.points.iter().copied().map(pos).collect();
+                    let stroke = Stroke::new(path.line_width, color32(path.color));
+                    match (path.closed, path.fill) {
+                        (true, fill) => painter.add(egui::Shape::convex_polygon(
+                            points,
+                            fill.map_or(Color32::TRANSPARENT, color32),
+                            stroke,
+                        )),
+                        (false, _) => painter.add(egui::Shape::line(points, stroke)),
+                    };
+                }
+                Mark::Circle(circle) => {
+                    let (center, radius) = (pos(circle.center), circle.radius / ppp);
+                    if let Some(fill) = circle.fill {
+                        painter.circle_filled(center, radius, color32(fill));
+                    }
+                    let stroke = Stroke::new(circle.line_width, color32(circle.color));
+                    painter.circle_stroke(center, radius, stroke);
+                }
+                Mark::Text((at, text, color)) => {
+                    painter.text(
+                        pos(*at),
+                        egui::Align2::LEFT_TOP,
+                        text,
+                        egui::FontId::proportional(13.0),
+                        color32(*color),
+                    );
+                }
+                Mark::SceneLine(((ax, ay, az), (bx, by, bz), width, color)) => {
+                    let (a, b) = (Vec3::new(*ax, *ay, *az), Vec3::new(*bx, *by, *bz));
+                    ctx.scene.line(a, b, (*width, color32(*color)));
+                }
+                Mark::SceneMarker(((x, y, z), radius, color)) => {
+                    ctx.scene
+                        .marker(Vec3::new(*x, *y, *z), *radius, color32(*color));
+                }
+            }
+        }
+    }
+}
+
+impl Tool for WasmTool {
+    fn name(&self) -> &str {
+        &self.info.name
+    }
+
+    fn shortcut(&self) -> Option<egui::Key> {
+        self.shortcut
+    }
+
+    fn icon(&self) -> &str {
+        self.icon
+    }
+
+    fn group(&self) -> ToolGroup {
+        match self.info.group {
+            tools::ToolGroup::Select => ToolGroup::Select,
+            tools::ToolGroup::Transform => ToolGroup::Transform,
+            tools::ToolGroup::Deform => ToolGroup::Deform,
+            tools::ToolGroup::Paint => ToolGroup::Paint,
+            tools::ToolGroup::Other => ToolGroup::Other,
+        }
+    }
+
+    fn hint(&self) -> Option<String> {
+        match self.instance.broken.get() {
+            Some(why) => Some(format!("The plugin stopped: {why}")),
+            None => self.info.hint.clone(),
+        }
+    }
+
+    fn uses_selection_settings(&self) -> bool {
+        self.info.selects
+    }
+
+    fn receive_hits(
+        &mut self,
+        hits: &[u32],
+        _faces: &FaceHits,
+        doc: &Document,
+    ) -> Option<Box<dyn Command>> {
+        let indices = indices(hits, doc.state.len());
+        let outcome = match self.instance.hits(&self.info.id, &indices, doc) {
+            Ok((actions, edits)) => edit::outcome(&self.info.name, actions, edits, doc)
+                .ok_or_else(|| "`hits` can't ask for GPU work (a filter or colors)".into()),
+            Err(e) => Err(e.to_string()),
+        };
+        match outcome {
+            Ok(outcome) => {
+                self.status = outcome.status;
+                outcome.command
+            }
+            Err(e) => {
+                self.status = Some(format!("{}: {e}", self.info.name));
+                None
+            }
+        }
+    }
+
+    fn options_ui(&mut self, ui: &mut egui::Ui) {
+        if self.instance.broken.get().is_some() {
+            return;
+        }
+        let changes = self.instance.changes.get();
+        if self.options.as_ref().is_none_or(|(c, _)| *c != changes) {
+            let widgets = match self.instance.options(&self.info.id) {
+                Ok(widgets) => check(&widgets).map(|()| widgets),
+                Err(e) => Err(e.to_string()),
+            };
+            self.options = Some((changes, widgets));
+        }
+        let Some((_, options)) = &mut self.options else {
+            return;
+        };
+        let mut events = Vec::new();
+        match options {
+            Ok(widgets) => draw(ui, widgets, &mut events),
+            Err(message) => {
+                ui.colored_label(ui.visuals().error_fg_color, message.as_str());
+            }
+        }
+        for event in &events {
+            // A trap has been logged, and has switched the plugin off.
+            let _ = self.instance.set_option(&self.info.id, event);
+        }
+    }
+
+    fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        if let Some(status) = self.status.take() {
+            ctx.set_status(status);
+        }
+        if self.instance.broken.get().is_some() {
+            return;
+        }
+        if let Some((kind, at)) = self.pointer_event(ctx) {
+            self.send(ctx, kind, at);
+        }
+        self.draw_marks(ctx);
+    }
+
+    fn deactivate(&mut self) {
+        self.last = None;
+        self.pressed = false;
+        self.marks.clear();
+        let _ = self.instance.deactivate(&self.info.id);
+    }
+}
+
+/// The glyph of Phosphor icon `name` ("arrows-out" is `ARROWS_OUT`); a
+/// puzzle piece for none, or one that isn't there.
+fn icon(name: Option<&str>) -> &'static str {
+    let wanted = name.map(|n| n.to_uppercase().replace('-', "_"));
+    icons::ICONS
+        .iter()
+        .find(|(n, _)| Some(*n) == wanted.as_deref())
+        .map_or(icons::PUZZLE_PIECE, |&(_, glyph)| glyph)
+}
+
+/// The key of a shortcut `letter`, A to Z.
+pub(crate) fn letter_key(letter: &str) -> Option<egui::Key> {
+    let mut chars = letter.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => {
+            egui::Key::from_name(&c.to_ascii_uppercase().to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The splats set in `hits` (bit `i % 32` of word `i / 32`), below `n`.
+fn indices(hits: &[u32], n: usize) -> Vec<u32> {
+    let mut indices = Vec::new();
+    for (w, &word) in hits.iter().enumerate() {
+        let mut bits = word;
+        while bits != 0 {
+            let i = w * 32 + bits.trailing_zeros() as usize;
+            if i < n {
+                indices.push(i as u32);
+            }
+            // Clears the lowest bit set.
+            bits &= bits - 1;
+        }
+    }
+    indices
+}
+
+/// The selection step `stroke` asks for, with the shared `settings`'
+/// "whole Gaussian" and depth limit.
+fn step(stroke: PluginStroke, settings: &SelectionSettings) -> SelectionStep {
+    let px = |(x, y): (f32, f32)| [x, y];
+    let shape = match stroke.shape {
+        ScreenShape::Rect((a, b)) => SelectionShape::Rect {
+            min: [a.0.min(b.0), a.1.min(b.1)],
+            max: [a.0.max(b.0), a.1.max(b.1)],
+        },
+        ScreenShape::Lasso(points) => {
+            SelectionShape::Lasso(points.into_iter().map(px).collect::<Arc<[_]>>())
+        }
+        ScreenShape::Capsule((a, b, radius)) => SelectionShape::Capsule {
+            a: px(a),
+            b: px(b),
+            radius,
+        },
+        ScreenShape::Click(at) => SelectionShape::Click {
+            at: px(at),
+            behind: 0,
+        },
+    };
+    let purpose = match stroke.purpose {
+        tools::StrokeUse::Select => StrokeUse::Select,
+        tools::StrokeUse::Tool => StrokeUse::Tool {
+            preview: None,
+            faces: false,
+        },
+    };
+    SelectionStep {
+        shape,
+        mode: stroke.mode.into(),
+        whole_gaussian: settings.whole_gaussian,
+        depth: match purpose {
+            StrokeUse::Select => settings.depth,
+            _ => DepthLimit::Off,
+        },
+        begin: stroke.begin,
+        finish: stroke.finish,
+        purpose,
+        label: None,
+        amend: None,
+    }
+}
+
+/// Whether `response` can be used: its stroke's numbers finite, its marks
+/// not too many, numbers finite and sizes in range.
+pub fn check_response(response: &Response) -> Result<(), String> {
+    let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
+    let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
+    if let Some(stroke) = &response.stroke {
+        let ok = match &stroke.shape {
+            ScreenShape::Rect((a, b)) => pixel(*a) && pixel(*b),
+            ScreenShape::Lasso(points) => {
+                if points.len() > MAX_POINTS {
+                    return Err(format!("a lasso of more than {MAX_POINTS} points"));
+                }
+                points.iter().all(|p| pixel(*p))
+            }
+            ScreenShape::Capsule((a, b, r)) => pixel(*a) && pixel(*b) && *r >= 0.0 && r.is_finite(),
+            ScreenShape::Click(at) => pixel(*at),
+        };
+        if !ok {
+            return Err("a stroke with a position that isn't a number".into());
+        }
+    }
+    let marks = &response.marks;
+    if marks.len() > MAX_SHAPES {
+        return Err(format!("more than {MAX_SHAPES} marks"));
+    }
+    let points: usize = marks
+        .iter()
+        .map(|m| match m {
+            Mark::Path(path) => path.points.len(),
+            _ => 0,
+        })
+        .sum();
+    if points > MAX_POINTS {
+        return Err(format!("paths of more than {MAX_POINTS} points"));
+    }
+    let width = |w: f32| (0.0..=100.0).contains(&w);
+    let color = |(r, g, b, a): (f32, f32, f32, f32)| finite(&[r, g, b, a]);
+    let ok = marks.iter().all(|mark| match mark {
+        Mark::Path(p) => {
+            p.points.iter().all(|q| pixel(*q))
+                && width(p.line_width)
+                && color(p.color)
+                && p.fill.is_none_or(color)
+        }
+        Mark::Circle(c) => {
+            pixel(c.center)
+                && c.radius >= 0.0
+                && c.radius.is_finite()
+                && width(c.line_width)
+                && color(c.color)
+                && c.fill.is_none_or(color)
+        }
+        Mark::Text((at, text, c)) => pixel(*at) && text.len() <= 1000 && color(*c),
+        Mark::SceneLine(((ax, ay, az), (bx, by, bz), w, c)) => {
+            finite(&[*ax, *ay, *az, *bx, *by, *bz]) && width(*w) && color(*c)
+        }
+        Mark::SceneMarker(((x, y, z), r, c)) => finite(&[*x, *y, *z]) && width(*r) && color(*c),
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err("a mark with a position that isn't a number, or a size out of range".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_become_indices_below_the_end() {
+        // Splats 0, 31, 32 and 70; 70 is past the end of 64 splats.
+        let hits = [1 | 1 << 31, 1, 1 << 6];
+        assert_eq!(indices(&hits, 64), [0, 31, 32]);
+        assert_eq!(indices(&hits, 71), [0, 31, 32, 70]);
+    }
+
+    #[test]
+    fn icons_and_shortcuts_are_looked_up_by_name() {
+        assert_eq!(icon(Some("eraser")), icons::ERASER);
+        assert_eq!(icon(Some("arrows-out")), icons::ARROWS_OUT);
+        assert_eq!(icon(Some("no such icon")), icons::PUZZLE_PIECE);
+        assert_eq!(icon(None), icons::PUZZLE_PIECE);
+        assert_eq!(letter_key("x"), Some(egui::Key::X));
+        assert_eq!(letter_key("X"), Some(egui::Key::X));
+        assert_eq!(letter_key("XY"), None);
+        assert_eq!(letter_key("1"), None);
+        assert_eq!(letter_key(""), None);
+    }
+}

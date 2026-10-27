@@ -129,8 +129,16 @@
   at once (`selection_change`, so one changing nothing makes no undo step), later ones
   and every edit on first apply (`ChangeStates`, `SetSplats`, `Select`; layers are
   `AddLayer`). A panel shares one `Commands` across a frame's events. The snapshot
-  copies scales, rotations and `sh_rest_count` (with `sh_rest` empty). The host's tests
-  use `limits()` (1 s views: a debug host under parallel tests overran 50 ms).
+  copies scales, rotations and `sh_rest_count` (with `sh_rest` empty). WIT 0.1.6 adds
+  tools (`tool.rs`): a `WasmTool` sends `input` only when the pointer moves, presses or
+  leaves (`pointer_event`), checks the `Response` (`check_response`), applies it through
+  `Instance::finish` plus `ctx.select` for its stroke, and draws its kept marks every
+  frame (2D through `ctx.painter`, 3D through `ctx.scene`). A `tool` stroke's hits go to
+  `hits` from `receive_hits`, made one command by `edit::outcome` (shared with
+  `job::output`). Options are panel widgets (`panel::draw`), asked for again when
+  `Instance::changes` moves. The host's tests use `limits()` (1 s views: a debug host
+  under parallel tests overran 50 ms); `ToolApp` in `tests/guest.rs` puts a tool in a
+  kittest viewport.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as
