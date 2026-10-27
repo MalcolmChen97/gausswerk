@@ -1,7 +1,7 @@
 //! An example Gausswerk plugin, written only against `gw-plugin-api`, to
 //! copy when starting a new plugin: a small tool, three panels (one keeping
 //! settings between sessions, one keeping data in the document, one running
-//! a rule on the GPU), a menu item and a file format.
+//! rules on the GPU), a menu item and two file formats (splats and a mesh).
 //! See `docs/plugins.md`.
 //!
 //! The app loads it with its `example-plugin` Cargo feature:
@@ -10,6 +10,7 @@
 mod halve_menu_item;
 mod height_panel;
 mod notes_panel;
+mod off_format;
 mod probe_tool;
 mod thin_out_panel;
 mod xyz_format;
@@ -19,6 +20,7 @@ use gw_plugin_api::{Plugin, Registry};
 pub use halve_menu_item::HalveSelection;
 pub use height_panel::HeightPanel;
 pub use notes_panel::{NOTE_KEY, NotesPanel};
+pub use off_format::OffFormat;
 pub use probe_tool::ProbeTool;
 pub use thin_out_panel::{ThinOutPanel, thin_out};
 pub use xyz_format::XyzFormat;
@@ -39,5 +41,6 @@ impl Plugin for Example {
         registry.register_panel(HeightPanel::default());
         registry.register_menu_item(HalveSelection::default());
         registry.register_format(XyzFormat);
+        registry.register_mesh_format(OffFormat);
     }
 }

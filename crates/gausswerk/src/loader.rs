@@ -12,10 +12,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
-use gw_core::mesh::{FlatMesh, MeshScene};
-use gw_io::mesh::MeshFormat;
+use gw_core::mesh::MeshScene;
 use gw_io::project::{Project, ProjectSave};
-use gw_plugin_api::SplatFormat;
+use gw_plugin_api::{MeshFormat, Reader, Registry, SplatFormat};
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +57,22 @@ pub enum JobResult {
     ProjectSaved(Result<String, String>),
 }
 
-/// The splat formats the plugins registered, shared with the threads that
-/// read and write files.
-pub type Formats = Arc<[Arc<dyn SplatFormat>]>;
+/// The file formats the plugins registered, shared with the threads that
+/// read and write files. Clones share them.
+#[derive(Clone)]
+pub struct Formats {
+    pub splats: Arc<[Arc<dyn SplatFormat>]>,
+    pub meshes: Arc<[Arc<dyn MeshFormat>]>,
+}
+
+impl Formats {
+    pub fn of(registry: &Registry) -> Self {
+        Self {
+            splats: registry.formats().into(),
+            meshes: registry.mesh_formats().into(),
+        }
+    }
+}
 
 pub struct Loader {
     tx: Sender<JobResult>,
@@ -77,15 +89,17 @@ fn extension(name: &str) -> String {
         .map_or_else(String::new, |(_, ext)| ext.to_ascii_lowercase())
 }
 
-/// Every extension that opens as a scene or a layer: projects, meshes and
-/// the readable splat formats'.
-fn scene_extensions(formats: &[Arc<dyn SplatFormat>]) -> Vec<&str> {
-    let mut exts: Vec<&str> = gw_io::SCENE_EXTENSIONS.to_vec();
-    for format in formats.iter().filter(|f| f.can_read()) {
-        for ext in format.extensions() {
-            if !exts.contains(ext) {
-                exts.push(ext);
-            }
+/// Every extension that opens as a scene or a layer: projects, and the
+/// readable splat and mesh formats'.
+fn scene_extensions(formats: &Formats) -> Vec<&str> {
+    let mut exts = vec![gw_io::project::EXTENSION];
+    let splats = formats.splats.iter().filter(|f| f.can_read());
+    let splats = splats.flat_map(|f| f.extensions().iter().copied());
+    let meshes = formats.meshes.iter().filter(|f| f.can_read());
+    let meshes = meshes.flat_map(|f| f.extensions().iter().copied());
+    for ext in splats.chain(meshes) {
+        if !exts.contains(&ext) {
+            exts.push(ext);
         }
     }
     exts
@@ -93,34 +107,40 @@ fn scene_extensions(formats: &[Arc<dyn SplatFormat>]) -> Vec<&str> {
 
 /// Whether `name` is a file to load by itself, rather than one that another
 /// file refers to (like an OBJ's `.mtl` or a texture).
-fn is_primary(name: &str, formats: &[Arc<dyn SplatFormat>]) -> bool {
+fn is_primary(name: &str, formats: &Formats) -> bool {
     let ext = extension(name);
     scene_extensions(formats).contains(&ext.as_str())
         || gw_io::mesh::ENVIRONMENT_EXTENSIONS.contains(&ext.as_str())
 }
 
-/// Reads splats with the format that recognizes the file (by content, else
-/// by extension).
-fn read_splats(
+/// Reads splats or a mesh with the format that recognizes the file (see
+/// [`gw_plugin_api::reader_for`]).
+fn read_with_formats(
     name: &str,
     bytes: &[u8],
-    formats: &[Arc<dyn SplatFormat>],
+    resolve: gw_io::Resolver,
+    formats: &Formats,
 ) -> Result<Content, String> {
-    let Some(format) = gw_plugin_api::format_for(formats, name, bytes) else {
-        let supported: Vec<String> = scene_extensions(formats)
-            .iter()
-            .map(|e| format!(".{e}"))
-            .collect();
-        return Err(format!(
-            "unknown file type (supported: {})",
-            supported.join(", ")
-        ));
-    };
-    let file = format.read(bytes)?;
-    Ok(Content::Splats {
-        cloud: file.cloud,
-        antialiased: file.antialiased,
-    })
+    match gw_plugin_api::reader_for(&formats.splats, &formats.meshes, name, bytes) {
+        Some(Reader::Splats(format)) => {
+            let file = format.read(bytes)?;
+            Ok(Content::Splats {
+                cloud: file.cloud,
+                antialiased: file.antialiased,
+            })
+        }
+        Some(Reader::Mesh(format)) => format.read(bytes, resolve).map(Content::Mesh),
+        None => {
+            let supported: Vec<String> = scene_extensions(formats)
+                .iter()
+                .map(|e| format!(".{e}"))
+                .collect();
+            Err(format!(
+                "unknown file type (supported: {})",
+                supported.join(", ")
+            ))
+        }
+    }
 }
 
 /// The last component of a path (`/` or `\` separated).
@@ -133,26 +153,18 @@ fn parse(
     bytes: &[u8],
     mode: LoadMode,
     resolve: gw_io::Resolver,
-    formats: &[Arc<dyn SplatFormat>],
+    formats: &Formats,
 ) -> JobResult {
     let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
         gw_io::read_environment(&name, bytes)
             .map(Content::Environment)
             .map_err(|e| e.to_string())
+    } else if extension(&name) == gw_io::project::EXTENSION || gw_io::project::is_project(bytes) {
+        gw_io::project::read_project(bytes)
+            .map(|project| Content::Project(Box::new(project)))
+            .map_err(|e| e.to_string())
     } else {
-        match gw_io::read_scene_file(&name, bytes, resolve) {
-            Some(content) => content
-                .map(|c| match c {
-                    gw_io::Content::Splats(imported) => Content::Splats {
-                        cloud: imported.cloud,
-                        antialiased: imported.antialiased,
-                    },
-                    gw_io::Content::Mesh(scene) => Content::Mesh(scene),
-                    gw_io::Content::Project(project) => Content::Project(project),
-                })
-                .map_err(|e| e.to_string()),
-            None => read_splats(&name, bytes, formats),
-        }
+        read_with_formats(&name, bytes, resolve, formats)
     };
     // Environment maps don't replace or add to the scene.
     let mode = match content {
@@ -176,11 +188,7 @@ fn parse(
 /// Parses every primary file among `files` (name, bytes), resolving the
 /// files they refer to among the others by name.
 #[cfg(target_arch = "wasm32")]
-fn parse_batch(
-    files: &[(String, Vec<u8>)],
-    mode: LoadMode,
-    formats: &[Arc<dyn SplatFormat>],
-) -> Vec<JobResult> {
+fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode, formats: &Formats) -> Vec<JobResult> {
     let resolve = |path: &str| {
         let wanted = base_name(path);
         files
@@ -258,7 +266,7 @@ impl Loader {
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let formats = Arc::clone(&self.formats);
+        let formats = self.formats.clone();
         // `async move` takes ownership of `tx` and `ctx` so the future can
         // outlive this function call.
         wasm_bindgen_futures::spawn_local(async move {
@@ -301,7 +309,7 @@ impl Loader {
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let formats = Arc::clone(&self.formats);
+        let formats = self.formats.clone();
         std::thread::spawn(move || {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -371,7 +379,7 @@ impl Loader {
             self.pending += primaries;
             let tx = self.tx.clone();
             let ctx = ctx.clone();
-            let formats = Arc::clone(&self.formats);
+            let formats = self.formats.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let mut files = Vec::new();
                 for file in dropped {
@@ -410,28 +418,21 @@ impl Loader {
         self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
     }
 
-    /// Asks where to save, then writes `mesh` as `format`.
+    /// Asks where to save, then writes `scene` as `format`.
     pub fn save_mesh_dialog(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
-        format: MeshFormat,
-        mesh: MeshExport,
+        format: Arc<dyn MeshFormat>,
+        scene: MeshScene,
     ) {
-        let filters = [(format.description(), format.extension())];
-        self.save_with(
-            ctx,
-            suggested_name,
-            &filters,
-            JobResult::Saved,
-            move |_, mut out| {
-                match &mesh {
-                    MeshExport::Flat(mesh) => gw_io::mesh::write_mesh(format, mesh, &mut out),
-                    MeshExport::Scene(scene) => gw_io::mesh::write_scene_glb(scene, &mut out),
-                }
-                .map_err(|e| e.to_string())
-            },
-        );
+        let extension = format.extensions().first().copied().unwrap_or("mesh");
+        let filters = [(format.name(), extension)];
+        let write = {
+            let format = Arc::clone(&format);
+            move |_: &str, out: &mut dyn WriteSeek| format.write(&scene, out)
+        };
+        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
     }
 
     /// Writes a project: natively to `path` if there is one, else where the
@@ -543,14 +544,6 @@ pub trait WriteSeek: std::io::Write + std::io::Seek {}
 
 impl<T: std::io::Write + std::io::Seek> WriteSeek for T {}
 
-/// What a mesh save writes.
-pub enum MeshExport {
-    /// Everything in one list of triangles (PLY).
-    Flat(FlatMesh),
-    /// The node hierarchy with materials and textures (glTF).
-    Scene(MeshScene),
-}
-
 /// Makes the browser download `bytes` as a file called `name`.
 #[cfg(target_arch = "wasm32")]
 fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -583,8 +576,10 @@ mod tests {
     fn primary_files_and_names() {
         let mut registry = gw_plugin_api::Registry::default();
         registry.register(gw_tools::BuiltIn);
-        let primary = |name| is_primary(name, registry.formats());
+        let formats = Formats::of(&registry);
+        let primary = |name| is_primary(name, &formats);
         assert!(primary("a/scene.PLY") && primary("sky.hdr") && primary("m.glb"));
+        assert!(primary("m.gltf") && primary("m.obj"));
         assert!(primary("x.spz") && primary("x.gwproj"));
         assert!(!primary("m.mtl") && !primary("tex.png"));
         assert_eq!(base_name("C:\\models\\tex\\wood.png"), "wood.png");

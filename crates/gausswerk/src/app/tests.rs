@@ -639,6 +639,24 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(doc(&harness).splats.len(), 10_000);
 
+    // Its mesh format: an OFF square imported as a mesh layer.
+    let path = std::env::temp_dir().join(format!("gw_square_{}.off", std::process::id()));
+    std::fs::write(&path, "OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n").unwrap();
+    let layers = doc(&harness).layers.len();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Import);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    assert_eq!(d.layers.len(), layers + 1, "{}", harness.state().status);
+    let gw_core::LayerContent::Mesh(scene) = &d.layers[layers].content else {
+        panic!("not a mesh layer");
+    };
+    assert_eq!(scene.stats().triangles, 2);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
     // Its menu item, by shortcut: half of those 5000.
     key(&mut harness, Key::T, Modifiers::ALT);
     harness.step();

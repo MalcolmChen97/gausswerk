@@ -47,6 +47,7 @@ impl Plugin for MyPlugin {
         registry.register_panel(MyPanel::default());
         registry.register_menu_item(MyCommand);
         registry.register_format(MyFormat);
+        registry.register_mesh_format(MyMeshFormat);
     }
 }
 ```
@@ -81,6 +82,7 @@ added.
 | `Panel` | A dockable tab, listed in the Window menu | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in the File, Edit, View or Splats menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat` | A splat file format to open, import and save | `xyz_format.rs` |
+| `MeshFormat` | A mesh file format to open, import and save | `off_format.rs` |
 
 Every trait method that has a default is optional. The doc comments in
 `gw-plugin-api/src/lib.rs` describe each one.
@@ -181,8 +183,20 @@ A `SplatFormat` has a `name`, `extensions` (it saves with the first) and `read` 
 `write` (say which with `can_read` / `can_write`). If the format has a header,
 implement `sniff(data)` so files with the wrong extension still open. Formats are
 tried in registration order. Files are read and written on worker threads, so a
-format must be `Send + Sync` (a plain struct is). Projects, meshes and environment
-maps aren't splat formats; the app reads those itself.
+format must be `Send + Sync` (a plain struct is).
+
+A `MeshFormat` is the same for meshes. `read(data, resolve)` returns a
+`gw_core::mesh::MeshScene` (`MeshScene::single(Mesh::new(name, primitives))` for one
+mesh; `Primitive::new` works out missing normals); `resolve(path)` fetches the files it
+refers to, such as an OBJ's materials or a glTF's buffers. `write(scene, out)` gets the
+visible mesh layers, a root node each, with their transforms, colors and hidden faces
+baked in; `scene.flatten_into(..)` turns it into one list of triangles if that's all the
+format holds. Written files are Y-up unless `writes_y_up` says otherwise.
+
+Which format reads a file: a mesh format that recognizes the content, then a splat
+format that does, then a splat format by extension, then a mesh format by extension.
+So a mesh format sharing an extension with splats (PLY) needs `sniff`. Projects and
+environment maps aren't formats; the app reads those itself.
 
 ## Editing the document
 
@@ -412,7 +426,7 @@ Some things still need changes to the app or the renderer:
 
 - render passes of a plugin's own (only per-splat filters and values run on the GPU), and
   so drawing what a plugin worked out (a recolor by a value, say);
-- mesh and project formats (splat formats only);
+- project formats (splat and mesh formats are seams);
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature

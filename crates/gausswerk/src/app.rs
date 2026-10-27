@@ -376,7 +376,7 @@ impl GausswerkApp {
 
         // Only mutated on native, where a file can be passed on the command line.
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
-        let mut loader = Loader::new(registry.formats().into());
+        let mut loader = Loader::new(crate::loader::Formats::of(&registry));
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args_os().nth(1) {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
@@ -1683,8 +1683,15 @@ impl GausswerkApp {
                             "glTF keeps the node tree, materials and textures; \
                              PLY is one mesh with vertex colors.",
                         );
-                    for format in gw_io::mesh::MeshFormat::ALL {
-                        let label = format!("{}…", format.description());
+                    let mesh_writers: Vec<_> = self
+                        .registry
+                        .mesh_formats()
+                        .iter()
+                        .filter(|f| f.can_write())
+                        .cloned()
+                        .collect();
+                    for format in mesh_writers {
+                        let label = format!("{}…", format.name());
                         if ui.button(label).clicked() {
                             ui.close();
                             self.save_mesh_as(ctx, format);

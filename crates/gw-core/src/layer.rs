@@ -838,6 +838,84 @@ mod tests {
         assert_eq!(flatten(&doc).len(), 0);
     }
 
+    /// Mesh formats get the exported scene; one that writes a flat mesh
+    /// (PLY) flattens it, which must give what `flatten_meshes` does.
+    #[test]
+    fn a_flattened_export_is_the_flattened_document() {
+        use crate::mesh::{Material, Mesh, Primitive};
+        use std::sync::Arc;
+        let material = Arc::new(Material {
+            base_color: [0.8, 0.5, 0.25, 1.0],
+            ..Material::default()
+        });
+        let mut primitive = Primitive::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            None,
+            vec![0, 1, 2, 2, 1, 3],
+            material,
+        );
+        primitive.colors = Some(vec![
+            [1.0, 0.5, 0.5, 1.0],
+            [0.5, 1.0, 0.5, 0.8],
+            [1.0; 4],
+            [0.2; 4],
+        ]);
+        let mut scene = MeshScene::default();
+        let mut parent = MeshNode::new("parent", None, Mat4::from_rotation_z(0.3));
+        parent.tint = Mat3::from_diagonal(Vec3::new(1.0, 0.5, 0.8));
+        scene.nodes.push(parent);
+        let mut child = MeshNode::new("child", Some(0), Mat4::from_translation(Vec3::X));
+        child.mesh = Some(Arc::new(Mesh::new("quad", vec![primitive])));
+        scene.nodes.push(child);
+        let mut layer = Layer::mesh("m", scene);
+        layer.transform = Trs {
+            translation: Vec3::new(1.0, 2.0, 3.0),
+            rotation: glam::Quat::from_rotation_y(0.5),
+            scale: Vec3::splat(2.0),
+        };
+        layer.adjust = ColorAdjust {
+            hue_deg: 30.0,
+            saturation: 0.6,
+            brightness: 1.3,
+            opacity: 0.7,
+        };
+        let doc = Document::with_layer(layer);
+
+        let expected = flatten_meshes(&doc);
+        let mut got = FlatMesh::default();
+        export_meshes(&doc, Mat4::IDENTITY).flatten_into(
+            Mat4::IDENTITY,
+            Mat3::IDENTITY,
+            1.0,
+            &mut got,
+        );
+        assert_eq!(got.indices, expected.indices);
+        let close = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+            a.iter()
+                .flatten()
+                .zip(b.iter().flatten())
+                .all(|(x, y)| (x - y).abs() < 1e-5)
+        };
+        let to4 = |v: &[[f32; 3]]| {
+            v.iter()
+                .map(|p| [p[0], p[1], p[2], 0.0])
+                .collect::<Vec<_>>()
+        };
+        assert!(close(&to4(&got.positions), &to4(&expected.positions)));
+        assert!(close(&to4(&got.normals), &to4(&expected.normals)));
+        assert!(
+            close(&got.colors, &expected.colors),
+            "{:?} vs {:?}",
+            got.colors,
+            expected.colors
+        );
+    }
+
     fn triangle_scene() -> MeshScene {
         use crate::mesh::{Material, Mesh, Primitive};
         let p = Primitive::new(

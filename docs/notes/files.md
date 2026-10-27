@@ -1,8 +1,8 @@
 # Files, formats and projects
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
-file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / SOG), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh` of a `FlatMesh` from `layer::flatten_meshes`: vertex colors only). The pipeline:
-`gw_io::read_scene_file` (projects, meshes) or a splat format → `SplatCloud` or `MeshScene` →
+file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / SOG), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh_ply` of the same scene flattened, in the scene's axes: vertex colors only). The pipeline:
+a project (`gw_io::project`), or a splat or mesh format → `SplatCloud` or `MeshScene` →
 `Document` → `gw_render::SplatRenderer` / `SceneRenderer` → an egui-wgpu paint callback
 (`viewport.rs`: scene passes, then splats).
 
@@ -11,11 +11,22 @@ file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / 
   `Arc<dyn SplatFormat>` so the loader's threads share them). PLY, SPZ, `.splat` and SOG are
   `gw_tools::formats` (adapters over `gw_io::read_format` / `write`); the example plugin adds
   XYZ point clouds (points become round splats half their spacing wide; written as
-  `x y z r g b`). The loader (`Loader::new(formats)`) reads projects and meshes itself
-  (`gw_io::read_scene_file`; a PLY mesh by content), environments too, and otherwise picks
-  `format_for`: the first readable format sniffing the content, else by extension. Open dialog
+  `x y z r g b`).
+- Mesh formats are plugins' too (`gw_plugin_api::MeshFormat`: the same, `read(data, resolve)` →
+  `MeshScene` with a `Resolver` for the files it refers to, `write(&MeshScene)` of
+  `layer::export_meshes`, `writes_y_up` (default) or the scene's axes;
+  `Registry::register_mesh_format`). glTF (`.glb`/`.gltf`, sniffs GLB), PLY (by content only:
+  not a splat PLY, has faces; written as one flattened mesh in the scene's axes) and OBJ (read
+  only) are `gw_tools::formats`; the example plugin adds OFF (polygons fanned into triangles).
+  A flattened export equals `layer::flatten_meshes` (`layer::tests`). The loader
+  (`Loader::new(Formats::of(&registry))`, both lists shared as `Arc`s) reads projects and
+  environments itself, and otherwise picks `gw_plugin_api::reader_for`: a mesh format sniffing
+  the content, then a splat format sniffing it, then a splat format by extension, then a mesh
+  format by extension (so a `.ply` nobody recognizes is read as splats, as before). Open dialog
   filters and dropped-file checks use the formats' extensions; File → "Save visible splat layers
-  as" lists the writable ones, and the save dialog offers just the one chosen.
+  as" and "Save visible mesh layers as" list the writable ones, and the save dialog offers just
+  the one chosen. `gw_io::read_file` / `read_scene_file` still read everything directly, for
+  tools and tests.
 
 - Projects (`.gwproj`, `gw_io::project`, app side `app/project.rs`; design in
   `docs/design/project-files.md`): File → Save Project (Ctrl+S, natively back to the file it was

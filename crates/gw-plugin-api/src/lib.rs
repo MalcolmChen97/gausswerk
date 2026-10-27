@@ -34,7 +34,7 @@ pub mod overlay;
 mod picker;
 mod view;
 pub mod widgets;
-pub use format::{SplatFile, SplatFormat, format_for};
+pub use format::{MeshFormat, Reader, Resolver, SplatFile, SplatFormat, format_for, reader_for};
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
     FolderJob, FolderWork, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, MapSize,
@@ -1144,6 +1144,7 @@ pub struct Registry {
     menu_items: Vec<Box<dyn MenuItem>>,
     /// Shared with the threads that read and write files.
     formats: Vec<Arc<dyn SplatFormat>>,
+    mesh_formats: Vec<Arc<dyn MeshFormat>>,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -1153,6 +1154,7 @@ struct Registered {
     panels: Range<usize>,
     menu_items: Range<usize>,
     formats: Range<usize>,
+    mesh_formats: Range<usize>,
 }
 
 /// What one plugin added, for listing it.
@@ -1161,6 +1163,7 @@ pub struct PluginInfo<'a> {
     pub tools: Vec<&'a str>,
     pub panels: Vec<&'a str>,
     pub menu_items: Vec<&'a str>,
+    /// Splat formats, then mesh formats.
     pub formats: Vec<&'a str>,
 }
 
@@ -1173,6 +1176,7 @@ impl Registry {
             self.panels.len(),
             self.menu_items.len(),
             self.formats.len(),
+            self.mesh_formats.len(),
         );
         plugin.register(self);
         self.plugins.push(Registered {
@@ -1181,9 +1185,11 @@ impl Registry {
             panels: start.1..self.panels.len(),
             menu_items: start.2..self.menu_items.len(),
             formats: start.3..self.formats.len(),
+            mesh_formats: start.4..self.mesh_formats.len(),
         });
     }
 
+    /// Adds a splat file format.
     pub fn register_format(&mut self, format: impl SplatFormat + 'static) {
         self.formats.push(Arc::new(format));
     }
@@ -1192,6 +1198,17 @@ impl Registry {
     /// decides which reads a file that several recognize).
     pub fn formats(&self) -> &[Arc<dyn SplatFormat>] {
         &self.formats
+    }
+
+    /// Adds a mesh file format.
+    pub fn register_mesh_format(&mut self, format: impl MeshFormat + 'static) {
+        self.mesh_formats.push(Arc::new(format));
+    }
+
+    /// The registered mesh formats, in registration order; see
+    /// [`reader_for`] for which reads a file.
+    pub fn mesh_formats(&self) -> &[Arc<dyn MeshFormat>] {
+        &self.mesh_formats
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -1225,6 +1242,11 @@ impl Registry {
             formats: self.formats[p.formats.clone()]
                 .iter()
                 .map(|f| f.name())
+                .chain(
+                    self.mesh_formats[p.mesh_formats.clone()]
+                        .iter()
+                        .map(|f| f.name()),
+                )
                 .collect(),
         })
     }
