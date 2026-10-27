@@ -2,7 +2,7 @@
 
 Splat and mesh files open (File → Open / Import… as a layer / drag and drop / `cargo run --
 file`); splats save (File → Save visible splat layers as PLY / SPZ / .splat / SOG), visible mesh layers as GLB (`gw_io::mesh::write_scene_glb` of `layer::export_meshes`: a root node per layer, turned to Y-up, node tree, materials, PNG textures; colour adjustments/tints baked by `gw_core::tint::TintBaker`) or PLY (`write_mesh_ply` of the same scene flattened, in the scene's axes: vertex colors only). The pipeline:
-a project (`gw_io::project`), or a splat or mesh format → `SplatCloud` or `MeshScene` →
+a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
 `Document` → `gw_render::SplatRenderer` / `SceneRenderer` → an egui-wgpu paint callback
 (`viewport.rs`: scene passes, then splats).
 
@@ -18,22 +18,35 @@ a project (`gw_io::project`), or a splat or mesh format → `SplatCloud` or `Mes
   `Registry::register_mesh_format`). glTF (`.glb`/`.gltf`, sniffs GLB), PLY (by content only:
   not a splat PLY, has faces; written as one flattened mesh in the scene's axes) and OBJ (read
   only) are `gw_tools::formats`; the example plugin adds OFF (polygons fanned into triangles).
-  A flattened export equals `layer::flatten_meshes` (`layer::tests`). The loader
-  (`Loader::new(Formats::of(&registry))`, both lists shared as `Arc`s) reads projects and
-  environments itself, and otherwise picks `gw_plugin_api::reader_for`: a mesh format sniffing
-  the content, then a splat format sniffing it, then a splat format by extension, then a mesh
-  format by extension (so a `.ply` nobody recognizes is read as splats, as before). Open dialog
-  filters and dropped-file checks use the formats' extensions; File → "Save visible splat layers
-  as" and "Save visible mesh layers as" list the writable ones, and the save dialog offers just
-  the one chosen. `gw_io::read_file` / `read_scene_file` still read everything directly, for
+  A flattened export equals `layer::flatten_meshes` (`layer::tests`).
+- Project formats too (`gw_plugin_api::ProjectFormat`: `read` → `Scene` = `Arc<Document>` plus
+  optional camera (`SceneCamera`: the orbit camera's target, yaw, pitch, distance, fov,
+  orthographic, `gw_core::UpAxis`, fly speed; `looking_from(eye, ..)` / `eye()` convert), view,
+  lighting and environment; `write(&Scene, &mut dyn WriteSeek)`;
+  `Registry::register_project_format`). `.gwproj` is `gw_tools::GwProject` (below); the example
+  plugin adds `.xyzs` (layers of XYZ points and a camera line).
+  The loader (`Loader::new(Formats::of(&registry))`, `Formats` = `gw_plugin_api::FileFormats`,
+  the three lists shared as `Arc`s) reads environments itself, and otherwise picks
+  `FileFormats::reader_for`: a project, mesh, then splat format sniffing the content, then a
+  project, splat, then mesh format by extension (so a `.ply` nobody recognizes is read as
+  splats, as before). Open dialog filters and dropped-file checks use the formats'
+  extensions (`readable_extensions`); File → "Save visible splat layers as" and "Save visible
+  mesh layers as" list the writable ones, "Export scene as" (only shown if there are any) the
+  writable project formats but `.gwproj`, and the save dialog offers just the one chosen. `gw_io::read_file` / `read_scene_file` still read everything directly, for
   tools and tests.
 
-- Projects (`.gwproj`, `gw_io::project`, app side `app/project.rs`; design in
-  `docs/design/project-files.md`): File → Save Project (Ctrl+S, natively back to the file it was
-  opened from / saved as, `project_path`) / Save Project As… (Ctrl+Shift+S); opened like any
-  file (always replaces the scene). A zip (crate `zip`) of stored entries: `project.json`
-  (layers with unbaked transform/adjust, active layer, the app's camera/view/lighting as opaque
-  `settings` JSON), `splats/<n>.ply` (format version 2: one per splat layer, with only the SH
+- Projects (`.gwproj`, `gw_io::project`, the `ProjectFormat` `gw_tools::GwProject`, app side
+  `app/project.rs`; design in `docs/design/project-files.md`): File → Save Project (Ctrl+S,
+  natively back to the file it was opened from / saved as, `project_path`; the registered
+  format whose extension is `gwproj`, `loader::is_native`) / Save Project As… (Ctrl+Shift+S);
+  opened like any file (always replaces the scene; `project_path` is only set for `.gwproj`,
+  so a plugin's scene format is never overwritten by Save Project). Exports (`export_scene`)
+  share the document the same way but leave `saved` and `project_path` alone. A scene a format
+  read must be the only holder of its document (`Arc::try_unwrap`), else it isn't opened. A zip
+  (crate `zip`) of stored entries: `project.json` (layers with unbaked transform/adjust, active
+  layer, the camera/view/lighting as `settings` JSON that `GwProject` maps to the `Scene`'s
+  fields: `camera` {target, yaw, pitch, distance, fov_degrees, orthographic, up_axis index,
+  fly_speed}, `view`, `lighting`; settings that don't parse are dropped), `splats/<n>.ply` (format version 2: one per splat layer, with only the SH
   bands its live splats use (`sh_bands::layer_bands`), extra float property `gw_state` =
   selected/hidden/locked; `ply::write_splat_ply_rows` with an SH count; read by parsing every
   header first (`ply::SplatPly`), then `read_into` one cloud in the widest layout; version 1's
@@ -45,8 +58,8 @@ a project (`gw_io::project`), or a splat or mesh format → `SplatCloud` or `Mes
   key, `Layer::plugin_data`; the scene's `Document::plugin_data` is a top-level `plugin_data`;
   both left out when empty). Stored entries are read straight from the bytes.
   Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're
-  skipped while writing). No copy: the app holds the document as `Arc<Document>`, a
-  `ProjectSave` shares it with the worker, and edits take it with `Arc::get_mut`, so while a
+  skipped while writing). No copy: the app holds the document as `Arc<Document>`, the `Scene`
+  being written shares it with the worker, and edits take it with `Arc::get_mut`, so while a
   save runs (`is_saving`: strong count > 1) `can_edit` is false and job results / selection
   readbacks wait. House (13.3M splats, SH 0): save 0.5 s (1 GB), open 0.5 s. House project
   (23.5M splats, one SH-3 layer of 3.8M): 2.4 GB instead of 6.0 GB, save 1.3 s, open 2.6 s.

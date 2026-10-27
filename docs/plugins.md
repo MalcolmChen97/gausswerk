@@ -193,10 +193,24 @@ visible mesh layers, a root node each, with their transforms, colors and hidden 
 baked in; `scene.flatten_into(..)` turns it into one list of triangles if that's all the
 format holds. Written files are Y-up unless `writes_y_up` says otherwise.
 
-Which format reads a file: a mesh format that recognizes the content, then a splat
-format that does, then a splat format by extension, then a mesh format by extension.
-So a mesh format sharing an extension with splats (PLY) needs `sniff`. Projects and
-environment maps aren't formats; the app reads those itself.
+A `ProjectFormat` reads and writes whole scenes: `read(data, resolve)` returns a
+`Scene`, which is the `document` (all layers, as an `Arc<Document>`) and, optionally,
+the `camera` (`SceneCamera`; `SceneCamera::looking_from(eye, target, up, fov)` makes
+one from an eye position), `view` settings, `lighting` and `environment` map. Leave
+out what your format doesn't have, and the app keeps its own. Opening one replaces the
+scene, as a `.gwproj` does; the built-in `.gwproj` is a `ProjectFormat` too. Other
+formats that can write are listed under File → "Export scene as", and `write(scene,
+out)` gets the whole scene. Its document still holds deleted splats and removed layers
+(for undo), so skip those (`state[i].is_deleted()`, `layer.removed`). `out` can seek,
+as zip writers need. Exporting doesn't count as saving: the scene stays unsaved, and
+Save Project still writes a `.gwproj`. `xyz_scene_format.rs` reads and writes layers of
+XYZ points with a camera.
+
+Which format reads a file: a project, mesh or splat format that recognizes the content,
+in that order, then a project, splat or mesh format by extension. So a mesh format
+sharing an extension with splats (PLY) needs `sniff`, and a project format's `sniff`
+must be sure (a zip is only yours if it holds your manifest). Environment maps aren't
+formats; the app reads those itself.
 
 ## Editing the document
 
@@ -301,9 +315,9 @@ The source defines `fn keep(i: u32) -> bool` and may use these helpers, for spla
 | `splat_layer_index(i)` / `splat_layer(i)` | its layer: the index, or its GPU record (`model`, `color`, `params`) |
 
 Only selectable splats are asked: not ones that are hidden, locked, deleted, cropped
-away or in a hidden layer (colors, below, ask every drawn splat). Each distinct source is compiled once, so put values that
-change in `params`, not in the source. Share one `Arc<str>` source so it isn't copied
-each time.
+away or in a hidden layer (colors, below, ask every drawn splat). Each distinct source
+is compiled once, so put values that change in `params`, not in the source. Share one
+`Arc<str>` source so it isn't copied each time.
 
 A filter is checked before the GPU sees it. If it doesn't compile, it selects nothing
 and the status bar shows the first line of the error, with the line number in your
@@ -464,7 +478,6 @@ Some things still need changes to the app or the renderer:
 
 - render passes of a plugin's own: on the GPU, plugins run per-splat rules, values and
   colors, but can't draw geometry of their own (lines and markers go in the 2D overlay);
-- project formats (splat and mesh formats are seams);
 - loading plugins at run time: plugins are compiled in, behind Cargo features.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature

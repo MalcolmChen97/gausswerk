@@ -1,13 +1,18 @@
-//! File formats: what File → Open, Import and dropped files read splats and
-//! meshes with, and what File → "Save visible splat layers as" and "Save
-//! visible mesh layers as" offer. The built-in PLY, SPZ, `.splat` and SOG
-//! splats and glTF, OBJ and PLY meshes are registered this way too. Projects
-//! and environment maps aren't; the app reads those itself.
+//! File formats: what File → Open, Import and dropped files read splats,
+//! meshes and whole scenes with, and what File → "Save visible splat layers
+//! as", "Save visible mesh layers as" and "Export scene as" offer. The
+//! built-in PLY, SPZ, `.splat` and SOG splats, glTF, OBJ and PLY meshes and
+//! `.gwproj` projects are registered this way too. Environment maps aren't;
+//! the app reads those itself.
 
 use std::sync::Arc;
 
-use gw_core::SplatCloud;
+use glam::{Quat, Vec3};
+use gw_core::environment::HdrImage;
 use gw_core::mesh::MeshScene;
+use gw_core::{Document, SplatCloud, UpAxis};
+
+use crate::{LightingSettings, Registry, ViewSettings};
 
 /// A splat file as read.
 pub struct SplatFile {
@@ -112,6 +117,131 @@ pub trait MeshFormat: Send + Sync {
     }
 }
 
+/// A whole scene, as a [`ProjectFormat`] reads or writes it: the layers and
+/// what the app shows them with. Everything but the document is optional
+/// when read; the app keeps its own for what's left out.
+pub struct Scene {
+    /// Shared rather than copied: big scenes are gigabytes. While a scene is
+    /// being written, the app doesn't edit the document.
+    pub document: Arc<Document>,
+    /// `None`: the default sky.
+    pub environment: Option<Arc<HdrImage>>,
+    pub camera: Option<SceneCamera>,
+    pub view: Option<ViewSettings>,
+    pub lighting: Option<LightingSettings>,
+}
+
+impl Scene {
+    /// Just the document, with nothing else.
+    pub fn new(document: Document) -> Self {
+        Self {
+            document: Arc::new(document),
+            environment: None,
+            camera: None,
+            view: None,
+            lighting: None,
+        }
+    }
+}
+
+/// The viewport's camera, which orbits `target`: turned by `yaw` about the
+/// up axis and raised by `pitch` above the horizon (radians), `distance`
+/// away. [`SceneCamera::looking_from`] makes one from an eye position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneCamera {
+    pub target: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    /// Vertical field of view in radians; an orthographic view shows what a
+    /// perspective one shows at `target`'s depth.
+    pub fov_y: f32,
+    pub orthographic: bool,
+    /// Which world axis points up on screen.
+    pub up: UpAxis,
+    /// Flying speed, in orbit distances per second.
+    pub fly_speed: f32,
+}
+
+impl SceneCamera {
+    /// A perspective camera at `eye` looking at `target`, with `up` up.
+    pub fn looking_from(eye: Vec3, target: Vec3, up: UpAxis, fov_y: f32) -> Self {
+        // `eye()` backwards: the offset in the frame where `up` is +Y.
+        let offset = up.to_y_up() * (eye - target);
+        let distance = offset.length().max(1e-6);
+        Self {
+            target,
+            yaw: offset.x.atan2(offset.z),
+            pitch: (offset.y / distance).clamp(-1.0, 1.0).asin(),
+            distance,
+            fov_y,
+            orthographic: false,
+            up,
+            fly_speed: 1.0,
+        }
+    }
+
+    /// Where the camera is, in world space.
+    pub fn eye(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let offset = Vec3::new(sy * cp, sp, cy * cp) * self.distance;
+        self.target + self.up.to_y_up().inverse() * offset
+    }
+
+    /// A rotation whose +Y is the scene's up direction (as
+    /// [`crate::CameraFocus::up_frame`]).
+    pub fn up_frame(&self) -> Quat {
+        self.up.to_y_up().inverse()
+    }
+}
+
+/// A file being written that can also seek, as zip writers need.
+pub trait WriteSeek: std::io::Write + std::io::Seek {}
+
+impl<T: std::io::Write + std::io::Seek> WriteSeek for T {}
+
+/// A format for whole scenes (several layers, with their transforms, and
+/// what they're shown with), read, written or both. Opening one replaces
+/// the scene, as File → Open does. Like [`SplatFormat`], used on worker
+/// threads, hence `Send + Sync`.
+pub trait ProjectFormat: Send + Sync {
+    /// Shown in menus and save dialogs, e.g. "Gausswerk project".
+    fn name(&self) -> &str;
+
+    /// File extensions, lower case, without the dot. Files are saved with
+    /// the first.
+    fn extensions(&self) -> &[&str];
+
+    /// Whether `data` (a whole file) is in this format by its content; see
+    /// [`SplatFormat::sniff`]. Project formats are asked first, so be sure:
+    /// a zip, say, is only yours if it holds your manifest.
+    fn sniff(&self, _data: &[u8]) -> bool {
+        false
+    }
+
+    fn can_read(&self) -> bool {
+        false
+    }
+
+    fn can_write(&self) -> bool {
+        false
+    }
+
+    /// Reads a file; `resolve` fetches the files it refers to. Only called
+    /// if [`Self::can_read`].
+    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
+        Err(format!("{} files can't be read", self.name()))
+    }
+
+    /// Writes `scene`. Its document still holds deleted splats and removed
+    /// layers (for undo): leave those out ([`gw_core::SplatState::is_deleted`],
+    /// [`gw_core::Layer::removed`]). Only called if [`Self::can_write`].
+    fn write(&self, _scene: &Scene, _out: &mut dyn WriteSeek) -> Result<(), String> {
+        Err(format!("{} files can't be written", self.name()))
+    }
+}
+
 /// The splat format to read the file `name` with: the first readable one
 /// that recognizes its content, else the first whose extension it has.
 pub fn format_for<'a>(
@@ -126,33 +256,76 @@ pub fn format_for<'a>(
         .or_else(|| readable().find(|f| f.extensions().contains(&ext.as_str())))
 }
 
-/// What reads a file: a splat or a mesh format.
+/// What reads a file: a splat, mesh or project format.
 pub enum Reader<'a> {
     Splats(&'a Arc<dyn SplatFormat>),
     Mesh(&'a Arc<dyn MeshFormat>),
+    Project(&'a Arc<dyn ProjectFormat>),
 }
 
-/// The format to read the file `name` with, splats or mesh: one that
-/// recognizes its content (mesh formats first), else one whose extension it
-/// has (splat formats first, so a `.ply` that neither recognizes is read as
-/// splats).
-pub fn reader_for<'a>(
-    splats: &'a [Arc<dyn SplatFormat>],
-    meshes: &'a [Arc<dyn MeshFormat>],
-    name: &str,
-    data: &[u8],
-) -> Option<Reader<'a>> {
-    let meshes = || meshes.iter().filter(|f| f.can_read());
-    let ext = extension(name);
-    if let Some(mesh) = meshes().find(|f| f.sniff(data)) {
-        return Some(Reader::Mesh(mesh));
+/// Every registered file format, shared (clones share them) with the
+/// threads that read and write files.
+#[derive(Clone)]
+pub struct FileFormats {
+    pub splats: Arc<[Arc<dyn SplatFormat>]>,
+    pub meshes: Arc<[Arc<dyn MeshFormat>]>,
+    pub projects: Arc<[Arc<dyn ProjectFormat>]>,
+}
+
+impl FileFormats {
+    pub fn of(registry: &Registry) -> Self {
+        Self {
+            splats: registry.formats().into(),
+            meshes: registry.mesh_formats().into(),
+            projects: registry.project_formats().into(),
+        }
     }
-    if let Some(format) = format_for(splats, name, data) {
-        return Some(Reader::Splats(format));
+
+    /// The format to read the file `name` with: one that recognizes its
+    /// content (project formats first, then mesh, then splat formats), else
+    /// one whose extension it has (project, then splat, then mesh formats,
+    /// so a `.ply` that nothing recognizes is read as splats).
+    pub fn reader_for(&self, name: &str, data: &[u8]) -> Option<Reader<'_>> {
+        let projects = || self.projects.iter().filter(|f| f.can_read());
+        let meshes = || self.meshes.iter().filter(|f| f.can_read());
+        let ext = extension(name);
+        let has_ext = |exts: &[&str]| exts.contains(&ext.as_str());
+        if let Some(project) = projects().find(|f| f.sniff(data)) {
+            return Some(Reader::Project(project));
+        }
+        if let Some(mesh) = meshes().find(|f| f.sniff(data)) {
+            return Some(Reader::Mesh(mesh));
+        }
+        let readable_splats = || self.splats.iter().filter(|f| f.can_read());
+        if let Some(format) = readable_splats().find(|f| f.sniff(data)) {
+            return Some(Reader::Splats(format));
+        }
+        if let Some(project) = projects().find(|f| has_ext(f.extensions())) {
+            return Some(Reader::Project(project));
+        }
+        if let Some(format) = format_for(&self.splats, name, data) {
+            return Some(Reader::Splats(format));
+        }
+        meshes().find(|f| has_ext(f.extensions())).map(Reader::Mesh)
     }
-    meshes()
-        .find(|f| f.extensions().contains(&ext.as_str()))
-        .map(Reader::Mesh)
+
+    /// The extensions of every format that reads, each once: projects',
+    /// then splats', then meshes'.
+    pub fn readable_extensions(&self) -> Vec<&str> {
+        let projects = self.projects.iter().filter(|f| f.can_read());
+        let projects = projects.flat_map(|f| f.extensions().iter().copied());
+        let splats = self.splats.iter().filter(|f| f.can_read());
+        let splats = splats.flat_map(|f| f.extensions().iter().copied());
+        let meshes = self.meshes.iter().filter(|f| f.can_read());
+        let meshes = meshes.flat_map(|f| f.extensions().iter().copied());
+        let mut exts = Vec::new();
+        for ext in projects.chain(splats).chain(meshes) {
+            if !exts.contains(&ext) {
+                exts.push(ext);
+            }
+        }
+        exts
+    }
 }
 
 fn extension(name: &str) -> String {
@@ -183,6 +356,21 @@ mod tests {
         }
     }
 
+    impl ProjectFormat for Ext {
+        fn name(&self) -> &str {
+            "project"
+        }
+        fn extensions(&self) -> &[&str] {
+            self.0
+        }
+        fn sniff(&self, data: &[u8]) -> bool {
+            self.1.is_some_and(|h| data.starts_with(h))
+        }
+        fn can_read(&self) -> bool {
+            true
+        }
+    }
+
     impl MeshFormat for Ext {
         fn name(&self) -> &str {
             "mesh"
@@ -199,24 +387,51 @@ mod tests {
     }
 
     #[test]
-    fn content_comes_first_then_splat_extensions_then_mesh_ones() {
-        let splats: Vec<Arc<dyn SplatFormat>> = vec![Arc::new(Ext(&["ply"], Some(b"ply splats")))];
-        let meshes: Vec<Arc<dyn MeshFormat>> = vec![
-            Arc::new(Ext(&["ply"], Some(b"ply mesh"))),
-            Arc::new(Ext(&["obj"], None)),
-        ];
-        let is_mesh = |name, data: &[u8]| match reader_for(&splats, &meshes, name, data) {
-            Some(Reader::Mesh(_)) => Some(true),
-            Some(Reader::Splats(_)) => Some(false),
+    fn content_comes_first_then_project_splat_and_mesh_extensions() {
+        let formats = FileFormats {
+            splats: [Arc::new(Ext(&["ply", "zip"], Some(b"ply splats"))) as Arc<dyn SplatFormat>]
+                .into(),
+            meshes: [
+                Arc::new(Ext(&["ply"], Some(b"ply mesh"))) as Arc<dyn MeshFormat>,
+                Arc::new(Ext(&["obj"], None)),
+            ]
+            .into(),
+            projects: [Arc::new(Ext(&["proj"], Some(b"PK project"))) as Arc<dyn ProjectFormat>]
+                .into(),
+        };
+        let kind = |name, data: &[u8]| match formats.reader_for(name, data) {
+            Some(Reader::Project(_)) => Some("project"),
+            Some(Reader::Mesh(_)) => Some("mesh"),
+            Some(Reader::Splats(_)) => Some("splats"),
             None => None,
         };
-        assert_eq!(is_mesh("a.ply", b"ply mesh"), Some(true));
-        assert_eq!(is_mesh("a.ply", b"ply splats"), Some(false));
+        assert_eq!(kind("a.ply", b"ply mesh"), Some("mesh"));
+        assert_eq!(kind("a.ply", b"ply splats"), Some("splats"));
         // Neither recognizes it: the splat format's extension wins.
-        assert_eq!(is_mesh("a.ply", b"ply other"), Some(false));
+        assert_eq!(kind("a.ply", b"ply other"), Some("splats"));
         // Content over a lying extension.
-        assert_eq!(is_mesh("a.obj", b"ply splats"), Some(false));
-        assert_eq!(is_mesh("A.OBJ", b"v 0 0 0"), Some(true));
-        assert_eq!(is_mesh("a.txt", b"v 0 0 0"), None);
+        assert_eq!(kind("a.obj", b"ply splats"), Some("splats"));
+        assert_eq!(kind("A.OBJ", b"v 0 0 0"), Some("mesh"));
+        assert_eq!(kind("a.txt", b"v 0 0 0"), None);
+        // Projects by content before anything else, then by extension.
+        assert_eq!(kind("a.zip", b"PK project"), Some("project"));
+        assert_eq!(kind("a.proj", b"PK other"), Some("project"));
+        assert_eq!(kind("a.proj", b"ply splats"), Some("splats"));
+        assert_eq!(formats.readable_extensions(), ["proj", "ply", "zip", "obj"]);
+    }
+
+    #[test]
+    fn a_camera_looking_from_an_eye_is_there() {
+        for up in UpAxis::ALL {
+            let target = Vec3::new(1.0, -2.0, 0.5);
+            let eye = Vec3::new(-3.0, 4.0, 2.0);
+            let camera = SceneCamera::looking_from(eye, target, up, 1.0);
+            assert!(
+                camera.eye().abs_diff_eq(eye, 1e-4),
+                "{up:?}: {}",
+                camera.eye()
+            );
+            assert!((camera.distance - eye.distance(target)).abs() < 1e-4);
+        }
     }
 }

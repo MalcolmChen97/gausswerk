@@ -1,19 +1,17 @@
-//! Saving and opening projects (`.gwproj`, see `gw_io::project`): the
-//! document plus the app's own settings for the scene (camera, view and
-//! lighting), which `gw-io` stores as opaque JSON. Also keeping track of
+//! Saving and opening projects: Save Project writes a `.gwproj` (the
+//! built-in `ProjectFormat`, over `gw_io::project`) with the document and the
+//! app's camera, view and lighting; plugins' project formats open the same
+//! way and are written by File → Export scene as. Also keeping track of
 //! unsaved changes, and asking about them before they'd be lost.
 
 use std::sync::Arc;
 
 use eframe::egui;
-use glam::Vec3;
-use gw_io::project::{Project, ProjectSave};
-use gw_render::{OrbitCamera, Projection, UpAxis};
+use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
+use gw_render::{OrbitCamera, Projection};
 
 use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, edit};
-use crate::loader::Loaded;
-use crate::viewport::ViewSettings;
-use gw_plugin_api::LightingSettings;
+use crate::loader::{JobResult, Loaded, is_native};
 
 /// What to do once the user has answered about unsaved changes.
 pub(super) enum AfterPrompt {
@@ -36,71 +34,47 @@ enum Answer {
     Cancel,
 }
 
-/// The app's part of a project. Fields added later need defaults, so older
-/// projects still open.
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-#[serde(default)]
-struct ProjectSettings {
-    camera: Option<CameraSettings>,
-    view: Option<ViewSettings>,
-    lighting: Option<LightingSettings>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct CameraSettings {
-    target: [f32; 3],
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    fov_degrees: f32,
-    orthographic: bool,
-    /// Index into [`UpAxis::ALL`].
-    up_axis: usize,
-    fly_speed: f32,
-}
-
-impl CameraSettings {
-    fn new(camera: &OrbitCamera) -> Self {
-        Self {
-            target: camera.target.into(),
-            yaw: camera.yaw,
-            pitch: camera.pitch,
-            distance: camera.distance,
-            fov_degrees: camera.fov_y.to_degrees(),
-            orthographic: camera.projection == Projection::Orthographic,
-            up_axis: UpAxis::ALL
-                .iter()
-                .position(|a| *a == camera.up)
-                .unwrap_or(1),
-            fly_speed: camera.fly_speed,
-        }
+/// The camera as a project keeps it.
+fn scene_camera(camera: &OrbitCamera) -> SceneCamera {
+    SceneCamera {
+        target: camera.target,
+        yaw: camera.yaw,
+        pitch: camera.pitch,
+        distance: camera.distance,
+        fov_y: camera.fov_y,
+        orthographic: camera.projection == Projection::Orthographic,
+        up: camera.up,
+        fly_speed: camera.fly_speed,
     }
+}
 
-    fn apply(&self, camera: &mut OrbitCamera) {
-        let target = Vec3::from(self.target);
-        if !target.is_finite()
-            || !self.distance.is_finite()
-            || self.distance <= 0.0
-            || !self.yaw.is_finite()
-            || !self.pitch.is_finite()
-        {
-            return;
-        }
-        camera.target = target;
-        camera.yaw = self.yaw;
-        camera.pitch = self.pitch;
-        camera.distance = self.distance;
-        camera.fov_y = self
-            .fov_degrees
-            .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
-            .to_radians();
-        camera.projection = if self.orthographic {
-            Projection::Orthographic
-        } else {
-            Projection::Perspective
-        };
-        camera.up = UpAxis::ALL.get(self.up_axis).copied().unwrap_or_default();
-        camera.fly_speed = self.fly_speed;
+/// Moves `camera` to where a project's was.
+fn apply_camera(saved: &SceneCamera, camera: &mut OrbitCamera) {
+    let finite = saved.target.is_finite()
+        && saved.distance.is_finite()
+        && saved.distance > 0.0
+        && saved.yaw.is_finite()
+        && saved.pitch.is_finite();
+    if !finite {
+        return;
+    }
+    camera.target = saved.target;
+    camera.yaw = saved.yaw;
+    camera.pitch = saved.pitch;
+    camera.distance = saved.distance;
+    camera.fov_y = saved
+        .fov_y
+        .to_degrees()
+        .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
+        .to_radians();
+    camera.projection = if saved.orthographic {
+        Projection::Orthographic
+    } else {
+        Projection::Perspective
+    };
+    camera.up = saved.up;
+    if saved.fly_speed.is_finite() && saved.fly_speed > 0.0 {
+        camera.fly_speed = saved.fly_speed;
     }
 }
 
@@ -113,61 +87,82 @@ impl GausswerkApp {
             .is_some_and(|doc| self.saved != Some((doc.id, doc.revision)))
     }
 
-    /// Saves the scene as a project: natively back to the project it was
-    /// opened from or last saved as, unless `save_as` (or there's none).
-    /// Returns whether it's being saved. Edits wait until it's written: the
-    /// save shares the document instead of copying it.
-    pub(super) fn save_project(&mut self, ctx: &egui::Context, save_as: bool) -> bool {
-        if self.document.is_none() || self.is_saving() {
-            return false;
+    /// The whole scene, for a project format to write. Edits wait until
+    /// it's written: it shares the document instead of copying it.
+    fn scene_to_save(&mut self) -> Option<Scene> {
+        if self.is_saving() {
+            return None;
         }
         // Mirror edits marked since the last sync now: the document can't
         // change (not even its dirty marks) while it's shared.
         self.sync_gpu();
-        let settings = ProjectSettings {
-            camera: Some(CameraSettings::new(&self.camera)),
+        Some(Scene {
+            document: Arc::clone(self.document.as_ref()?),
+            environment: self.environment.clone(),
+            camera: Some(scene_camera(&self.camera)),
             view: Some(self.view_settings.clone()),
             lighting: Some(self.lighting.clone()),
-        };
-        let settings = match serde_json::to_value(&settings) {
-            Ok(settings) => settings,
-            Err(e) => {
-                self.status = format!("Can't save the project settings: {e}");
-                return false;
-            }
-        };
-        let Some(doc) = &self.document else {
+        })
+    }
+
+    /// The scene's name with `format`'s extension, to suggest when saving.
+    fn suggested_name(&self, format: &dyn ProjectFormat) -> String {
+        let extension = format.extensions().first().copied().unwrap_or("scene");
+        let stem = edit::file_stem(&self.file_name)
+            .trim()
+            .replace(['/', '\\'], "_");
+        let stem = if stem.is_empty() { "scene" } else { &stem };
+        format!("{stem}.{extension}")
+    }
+
+    /// Saves the scene as a project: natively back to the project it was
+    /// opened from or last saved as, unless `save_as` (or there's none).
+    /// Returns whether it's being saved.
+    pub(super) fn save_project(&mut self, ctx: &egui::Context, save_as: bool) -> bool {
+        let format = self
+            .registry
+            .project_formats()
+            .iter()
+            .find(|f| is_native(&***f));
+        let Some(format) = format.cloned() else {
+            self.status = "No plugin saves Gausswerk projects.".into();
             return false;
         };
-        let state = (doc.id, doc.revision);
-        let save = ProjectSave {
-            document: Arc::clone(doc),
-            environment: self.environment.clone(),
-            settings,
+        let Some(scene) = self.scene_to_save() else {
+            return false;
         };
-        let name = format!(
-            "{}.{}",
-            edit::file_stem(&self.file_name)
-                .trim()
-                .replace(['/', '\\'], "_"),
-            gw_io::project::EXTENSION
-        );
-        let name = if name.starts_with('.') {
-            format!("scene{name}")
-        } else {
-            name
-        };
+        let state = (scene.document.id, scene.document.revision);
+        let name = self.suggested_name(&*format);
         let path = if save_as {
             None
         } else {
             self.project_path.clone()
         };
-        let started = self.loader.save_project(ctx, &name, path, save);
+        let done = JobResult::ProjectSaved;
+        let started = self
+            .loader
+            .save_scene(ctx, &name, path, format, scene, done);
         if started {
             self.saving = Some(state);
             self.status = "Saving the project…".into();
         }
         started
+    }
+
+    /// Writes the whole scene as `format` (File → Export scene as): unlike
+    /// Save Project, it's still unsaved afterwards, and Save Project still
+    /// writes where it did.
+    pub(super) fn export_scene(&mut self, ctx: &egui::Context, format: Arc<dyn ProjectFormat>) {
+        let Some(scene) = self.scene_to_save() else {
+            return;
+        };
+        let name = self.suggested_name(&*format);
+        if self
+            .loader
+            .save_scene(ctx, &name, None, format, scene, JobResult::Saved)
+        {
+            self.status = "Exporting the scene…".into();
+        }
     }
 
     /// A project save has finished.
@@ -317,31 +312,37 @@ impl GausswerkApp {
     }
 
     /// Replaces the scene with a project's, with its camera and settings.
+    /// `path`: where Save Project writes it back (`None` for a format other
+    /// than Gausswerk's own).
     pub(super) fn open_project(
         &mut self,
         name: String,
         path: Option<std::path::PathBuf>,
-        project: Project,
+        scene: Scene,
     ) {
-        let Project {
+        let Scene {
             document,
             environment,
-            settings,
-        } = project;
-        let settings: ProjectSettings = serde_json::from_value(settings).unwrap_or_else(|e| {
-            log::warn!("{name}: project settings ignored: {e}");
-            ProjectSettings::default()
-        });
-        if let Some(view) = settings.view {
+            camera,
+            view,
+            lighting,
+        } = scene;
+        // A format that kept a share of what it read would keep the
+        // document from ever being edited.
+        let Ok(document) = Arc::try_unwrap(document) else {
+            self.status = format!("{name}: the format kept the scene it read; not opened");
+            return;
+        };
+        if let Some(view) = view {
             self.view_settings = view;
         }
-        if let Some(lighting) = settings.lighting {
+        if let Some(lighting) = lighting {
             self.lighting = lighting;
         }
         self.set_document(name, document);
         // After `set_document`, which frames the scene.
-        if let Some(camera) = settings.camera {
-            camera.apply(&mut self.camera);
+        if let Some(camera) = camera {
+            apply_camera(&camera, &mut self.camera);
         }
         self.set_environment(environment);
         self.project_path = path;

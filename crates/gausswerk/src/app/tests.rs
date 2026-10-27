@@ -689,6 +689,53 @@ fn the_example_plugins_panels_and_menu_item_work() {
     );
 }
 
+/// The example plugin's project format: a file of two layers and a camera
+/// opens as a scene, and File → "Export scene as" offers it.
+#[cfg(feature = "example-plugin")]
+#[test]
+fn the_example_project_format_opens_a_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("gw_scene_{}.xyzs", std::process::id()));
+    let scene = "XYZ scene
+camera 0 -2 5 0 0 0 +Z
+layer Red
+0 0 0 255 0 0
+1 0 0 255 0 0
+layer Blue
+0 1 0 0 0 255
+";
+    std::fs::write(&path, scene).unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    let names: Vec<_> = d.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Red", "Blue"], "{}", harness.state().status);
+    assert_eq!(d.splats.len(), 3);
+    let app = harness.state();
+    assert_eq!(app.camera.up, gw_render::UpAxis::PosZ);
+    let eye = app.camera.eye();
+    assert!(
+        eye.abs_diff_eq(glam::Vec3::new(0.0, -2.0, 5.0), 1e-3),
+        "{eye}"
+    );
+    // Not a Gausswerk project: Save Project asks where.
+    assert!(app.project_path.is_none());
+    assert!(!app.has_unsaved_changes());
+
+    harness.get_by_label("File").click();
+    harness.run_steps(2);
+    harness.get_by_label("Export scene as");
+    harness.get_by_label("XYZ scene…");
+}
+
 #[test]
 fn right_drag_flies_with_wasd() {
     let Some(mut harness) = harness() else {
@@ -1092,7 +1139,7 @@ fn real_mesh_renders() {
             "sun at azimuth {:.0}°, elevation {:.0}°",
             app.lighting.sun_azimuth, app.lighting.sun_elevation
         );
-        app.set_environment(Some(image));
+        app.set_environment(Some(Arc::new(image)));
     }
     harness.step();
     harness.step();
@@ -5122,7 +5169,11 @@ fn real_project_pick_latency() {
         eprintln!("GAUSSWERK_TEST_PROJECT not set");
         return;
     };
-    let project = gw_io::project::read_project(&std::fs::read(&path).unwrap()).unwrap();
+    use gw_plugin_api::ProjectFormat as _;
+    let data = std::fs::read(&path).unwrap();
+    let project = gw_tools::GwProject
+        .read(&data, &gw_io::mesh::no_files)
+        .unwrap();
     let Some(mut harness) = harness() else {
         return;
     };

@@ -35,6 +35,7 @@ pub mod sh_bands;
 mod state;
 pub mod tint;
 pub mod transform;
+mod up_axis;
 pub mod visibility;
 
 pub use cloud::{SplatCloud, apply_filter_3d, convert_sh_rest};
@@ -51,3 +52,4 @@ pub use selection::{
 };
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};
+pub use up_axis::UpAxis;

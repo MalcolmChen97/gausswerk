@@ -1,7 +1,8 @@
 //! An example Gausswerk plugin, written only against `gw-plugin-api`, to
 //! copy when starting a new plugin: a small tool, three panels (one keeping
 //! settings between sessions, one keeping data in the document, one running
-//! rules on the GPU), a menu item and two file formats (splats and a mesh).
+//! rules and colors on the GPU), a menu item and three file formats (splats,
+//! a mesh and whole scenes).
 //! See `docs/plugins.md`.
 //!
 //! The app loads it with its `example-plugin` Cargo feature:
@@ -14,6 +15,7 @@ mod off_format;
 mod probe_tool;
 mod thin_out_panel;
 mod xyz_format;
+mod xyz_scene_format;
 
 use gw_plugin_api::{Plugin, Registry};
 
@@ -24,6 +26,7 @@ pub use off_format::OffFormat;
 pub use probe_tool::ProbeTool;
 pub use thin_out_panel::{ThinOutPanel, thin_out};
 pub use xyz_format::XyzFormat;
+pub use xyz_scene_format::XyzSceneFormat;
 
 /// The plugin: what the app registers. A unit struct is enough when the
 /// plugin has no state of its own; what it registers keeps its own.
@@ -42,5 +45,6 @@ impl Plugin for Example {
         registry.register_menu_item(HalveSelection::default());
         registry.register_format(XyzFormat);
         registry.register_mesh_format(OffFormat);
+        registry.register_project_format(XyzSceneFormat);
     }
 }

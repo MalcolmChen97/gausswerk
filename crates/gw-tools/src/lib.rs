@@ -36,6 +36,7 @@ pub use capture_panel::CapturePanel;
 pub use crop_tool::CropTool;
 pub use decimate_panel::DecimatePanel;
 pub use fill_panel::FillPanel;
+pub use formats::GwProject;
 pub use lattice_tool::LatticeTool;
 pub use layers_panel::LayersPanel;
 pub use level_tool::LevelTool;

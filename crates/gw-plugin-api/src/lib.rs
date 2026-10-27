@@ -34,7 +34,10 @@ pub mod overlay;
 mod picker;
 mod view;
 pub mod widgets;
-pub use format::{MeshFormat, Reader, Resolver, SplatFile, SplatFormat, format_for, reader_for};
+pub use format::{
+    FileFormats, MeshFormat, ProjectFormat, Reader, Resolver, Scene, SceneCamera, SplatFile,
+    SplatFormat, WriteSeek, format_for,
+};
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use job::{
     FolderJob, FolderWork, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork, MapSize,
@@ -1163,6 +1166,7 @@ pub struct Registry {
     /// Shared with the threads that read and write files.
     formats: Vec<Arc<dyn SplatFormat>>,
     mesh_formats: Vec<Arc<dyn MeshFormat>>,
+    project_formats: Vec<Arc<dyn ProjectFormat>>,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -1173,6 +1177,7 @@ struct Registered {
     menu_items: Range<usize>,
     formats: Range<usize>,
     mesh_formats: Range<usize>,
+    project_formats: Range<usize>,
 }
 
 /// What one plugin added, for listing it.
@@ -1181,7 +1186,7 @@ pub struct PluginInfo<'a> {
     pub tools: Vec<&'a str>,
     pub panels: Vec<&'a str>,
     pub menu_items: Vec<&'a str>,
-    /// Splat formats, then mesh formats.
+    /// Splat formats, then mesh formats, then project formats.
     pub formats: Vec<&'a str>,
 }
 
@@ -1195,6 +1200,7 @@ impl Registry {
             self.menu_items.len(),
             self.formats.len(),
             self.mesh_formats.len(),
+            self.project_formats.len(),
         );
         plugin.register(self);
         self.plugins.push(Registered {
@@ -1204,6 +1210,7 @@ impl Registry {
             menu_items: start.2..self.menu_items.len(),
             formats: start.3..self.formats.len(),
             mesh_formats: start.4..self.mesh_formats.len(),
+            project_formats: start.5..self.project_formats.len(),
         });
     }
 
@@ -1224,9 +1231,19 @@ impl Registry {
     }
 
     /// The registered mesh formats, in registration order; see
-    /// [`reader_for`] for which reads a file.
+    /// [`FileFormats::reader_for`] for which reads a file.
     pub fn mesh_formats(&self) -> &[Arc<dyn MeshFormat>] {
         &self.mesh_formats
+    }
+
+    /// Adds a project (whole scene) file format.
+    pub fn register_project_format(&mut self, format: impl ProjectFormat + 'static) {
+        self.project_formats.push(Arc::new(format));
+    }
+
+    /// The registered project formats, in registration order.
+    pub fn project_formats(&self) -> &[Arc<dyn ProjectFormat>] {
+        &self.project_formats
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -1262,6 +1279,11 @@ impl Registry {
                 .map(|f| f.name())
                 .chain(
                     self.mesh_formats[p.mesh_formats.clone()]
+                        .iter()
+                        .map(|f| f.name()),
+                )
+                .chain(
+                    self.project_formats[p.project_formats.clone()]
                         .iter()
                         .map(|f| f.name()),
                 )

@@ -13,8 +13,8 @@ use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::MeshScene;
-use gw_io::project::{Project, ProjectSave};
-use gw_plugin_api::{MeshFormat, Reader, Registry, SplatFormat};
+pub use gw_plugin_api::FileFormats as Formats;
+use gw_plugin_api::{MeshFormat, ProjectFormat, Reader, Scene, SplatFormat, WriteSeek};
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,13 @@ pub enum Content {
     },
     Mesh(MeshScene),
     Environment(HdrImage),
-    Project(Box<Project>),
+    /// A whole scene, from a project format.
+    Project {
+        scene: Box<Scene>,
+        /// It's a Gausswerk project (`.gwproj`), which Save Project writes
+        /// back to.
+        native: bool,
+    },
 }
 
 pub struct Loaded {
@@ -57,23 +63,6 @@ pub enum JobResult {
     ProjectSaved(Result<String, String>),
 }
 
-/// The file formats the plugins registered, shared with the threads that
-/// read and write files. Clones share them.
-#[derive(Clone)]
-pub struct Formats {
-    pub splats: Arc<[Arc<dyn SplatFormat>]>,
-    pub meshes: Arc<[Arc<dyn MeshFormat>]>,
-}
-
-impl Formats {
-    pub fn of(registry: &Registry) -> Self {
-        Self {
-            splats: registry.formats().into(),
-            meshes: registry.mesh_formats().into(),
-        }
-    }
-}
-
 pub struct Loader {
     tx: Sender<JobResult>,
     rx: Receiver<JobResult>,
@@ -89,39 +78,28 @@ fn extension(name: &str) -> String {
         .map_or_else(String::new, |(_, ext)| ext.to_ascii_lowercase())
 }
 
-/// Every extension that opens as a scene or a layer: projects, and the
-/// readable splat and mesh formats'.
-fn scene_extensions(formats: &Formats) -> Vec<&str> {
-    let mut exts = vec![gw_io::project::EXTENSION];
-    let splats = formats.splats.iter().filter(|f| f.can_read());
-    let splats = splats.flat_map(|f| f.extensions().iter().copied());
-    let meshes = formats.meshes.iter().filter(|f| f.can_read());
-    let meshes = meshes.flat_map(|f| f.extensions().iter().copied());
-    for ext in splats.chain(meshes) {
-        if !exts.contains(&ext) {
-            exts.push(ext);
-        }
-    }
-    exts
+/// Whether `format` is Gausswerk's own projects.
+pub fn is_native(format: &dyn ProjectFormat) -> bool {
+    format.extensions().contains(&gw_io::project::EXTENSION)
 }
 
 /// Whether `name` is a file to load by itself, rather than one that another
 /// file refers to (like an OBJ's `.mtl` or a texture).
 fn is_primary(name: &str, formats: &Formats) -> bool {
     let ext = extension(name);
-    scene_extensions(formats).contains(&ext.as_str())
+    formats.readable_extensions().contains(&ext.as_str())
         || gw_io::mesh::ENVIRONMENT_EXTENSIONS.contains(&ext.as_str())
 }
 
-/// Reads splats or a mesh with the format that recognizes the file (see
-/// [`gw_plugin_api::reader_for`]).
+/// Reads splats, a mesh or a whole scene with the format that recognizes
+/// the file (see [`Formats::reader_for`]).
 fn read_with_formats(
     name: &str,
     bytes: &[u8],
     resolve: gw_io::Resolver,
     formats: &Formats,
 ) -> Result<Content, String> {
-    match gw_plugin_api::reader_for(&formats.splats, &formats.meshes, name, bytes) {
+    match formats.reader_for(name, bytes) {
         Some(Reader::Splats(format)) => {
             let file = format.read(bytes)?;
             Ok(Content::Splats {
@@ -130,8 +108,15 @@ fn read_with_formats(
             })
         }
         Some(Reader::Mesh(format)) => format.read(bytes, resolve).map(Content::Mesh),
+        Some(Reader::Project(format)) => {
+            format.read(bytes, resolve).map(|scene| Content::Project {
+                scene: Box::new(scene),
+                native: is_native(&**format),
+            })
+        }
         None => {
-            let supported: Vec<String> = scene_extensions(formats)
+            let supported: Vec<String> = formats
+                .readable_extensions()
                 .iter()
                 .map(|e| format!(".{e}"))
                 .collect();
@@ -158,10 +143,6 @@ fn parse(
     let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
         gw_io::read_environment(&name, bytes)
             .map(Content::Environment)
-            .map_err(|e| e.to_string())
-    } else if extension(&name) == gw_io::project::EXTENSION || gw_io::project::is_project(bytes) {
-        gw_io::project::read_project(bytes)
-            .map(|project| Content::Project(Box::new(project)))
             .map_err(|e| e.to_string())
     } else {
         read_with_formats(&name, bytes, resolve, formats)
@@ -238,7 +219,10 @@ impl Loader {
                 exts.extend(PANORAMA_EXTENSIONS);
                 ("Environment maps", exts)
             }
-            _ => ("Splats and meshes", scene_extensions(&self.formats)),
+            _ => (
+                "Scenes, splats and meshes",
+                self.formats.readable_extensions(),
+            ),
         }
     }
 
@@ -435,34 +419,34 @@ impl Loader {
         self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write);
     }
 
-    /// Writes a project: natively to `path` if there is one, else where the
-    /// user picks (on the web it's downloaded). Returns whether it's being
-    /// saved (not if the user cancelled); a [`JobResult::ProjectSaved`]
-    /// follows then.
-    pub fn save_project(
+    /// Writes `scene` as `format`: natively to `path` if there is one, else
+    /// where the user picks (on the web it's downloaded). Returns whether
+    /// it's being saved (not if the user cancelled); `done(..)` follows then
+    /// ([`JobResult::ProjectSaved`] for Save Project, else
+    /// [`JobResult::Saved`]).
+    pub fn save_scene(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
         path: Option<std::path::PathBuf>,
-        project: ProjectSave,
+        format: Arc<dyn ProjectFormat>,
+        scene: Scene,
+        done: fn(Result<String, String>) -> JobResult,
     ) -> bool {
-        let filters = [("Gausswerk project", gw_io::project::EXTENSION)];
-        let write =
-            move |_: &str, out: &mut dyn WriteSeek| project.write(out).map_err(|e| e.to_string());
+        let extension = format.extensions().first().copied().unwrap_or("scene");
+        let filters = [(format.name(), extension)];
+        let write = {
+            let format = Arc::clone(&format);
+            move |_: &str, out: &mut dyn WriteSeek| format.write(&scene, out)
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = path {
-            self.write_to(ctx, path, JobResult::ProjectSaved, write);
+            self.write_to(ctx, path, done, write);
             return true;
         }
         #[cfg(target_arch = "wasm32")]
         let _ = path;
-        self.save_with(
-            ctx,
-            suggested_name,
-            &filters,
-            JobResult::ProjectSaved,
-            write,
-        )
+        self.save_with(ctx, suggested_name, &filters, done, write)
     }
 
     /// Asks where to save (offering `filters`: description, extension), then
@@ -539,11 +523,6 @@ impl Loader {
     }
 }
 
-/// A file being written: writers like zip's need to seek back and forth.
-pub trait WriteSeek: std::io::Write + std::io::Seek {}
-
-impl<T: std::io::Write + std::io::Seek> WriteSeek for T {}
-
 /// Makes the browser download `bytes` as a file called `name`.
 #[cfg(target_arch = "wasm32")]
 fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -581,6 +560,7 @@ mod tests {
         assert!(primary("a/scene.PLY") && primary("sky.hdr") && primary("m.glb"));
         assert!(primary("m.gltf") && primary("m.obj"));
         assert!(primary("x.spz") && primary("x.gwproj"));
+        assert!(formats.projects.iter().any(|f| is_native(&**f)));
         assert!(!primary("m.mtl") && !primary("tex.png"));
         assert_eq!(base_name("C:\\models\\tex\\wood.png"), "wood.png");
         assert_eq!(base_name("tex/wood.png"), "wood.png");

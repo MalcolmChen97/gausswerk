@@ -529,7 +529,7 @@ impl GausswerkApp {
     fn replaces_scene(&self, loaded: &Loaded) -> bool {
         match loaded.content {
             Content::Environment(_) => false,
-            Content::Project(_) => true,
+            Content::Project { .. } => true,
             Content::Splats { .. } | Content::Mesh(_) => {
                 loaded.mode != LoadMode::Import || self.document.is_none()
             }
@@ -560,10 +560,11 @@ impl GausswerkApp {
                     self.set_document(loaded.name, Document::with_layer(layer));
                 }
             }
-            Content::Environment(image) => self.set_environment(Some(image)),
+            Content::Environment(image) => self.set_environment(Some(Arc::new(image))),
             // Projects always replace the scene.
-            Content::Project(project) => {
-                self.open_project(loaded.name, loaded.path, *project);
+            Content::Project { scene, native } => {
+                let path = loaded.path.filter(|_| native);
+                self.open_project(loaded.name, path, *scene);
             }
         }
     }
@@ -576,8 +577,7 @@ impl GausswerkApp {
 
     /// Uses `image` as the environment map (`None`: the default sky), also
     /// as the base of environment captures.
-    fn set_environment(&mut self, image: Option<HdrImage>) {
-        let image = image.map(Arc::new);
+    fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
         self.environment_base = image.clone();
         self.use_environment(image);
     }
@@ -1701,6 +1701,28 @@ impl GausswerkApp {
                         if ui.button(label).clicked() {
                             ui.close();
                             self.save_mesh_as(ctx, format);
+                        }
+                    }
+                    // Plugins' project formats; Save Project writes Gausswerk's.
+                    let scene_writers: Vec<_> = self
+                        .registry
+                        .project_formats()
+                        .iter()
+                        .filter(|f| f.can_write() && !crate::loader::is_native(&***f))
+                        .cloned()
+                        .collect();
+                    if !scene_writers.is_empty() {
+                        ui.separator();
+                        ui.label(egui::RichText::new("Export scene as").weak())
+                            .on_hover_text(
+                                "The whole scene, in another program's format: what it                                  keeps depends on the format. Save Project keeps everything.",
+                            );
+                    }
+                    for format in scene_writers {
+                        let label = format!("{}…", format.name());
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.export_scene(ctx, format);
                         }
                     }
                 });
