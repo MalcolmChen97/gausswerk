@@ -9,6 +9,8 @@ mod app;
 mod icon;
 mod lighting;
 mod loader;
+#[cfg(target_arch = "wasm32")]
+mod pointer_lock;
 mod theme;
 mod viewport;
 mod walk;
@@ -105,6 +107,7 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    pointer_lock::install();
 
     wasm_bindgen_futures::spawn_local(async {
         let canvas = web_sys::window()

@@ -337,8 +337,13 @@
   `SetUnits` (`GausswerkApp::commit_units_per_meter`), so it's undoable and saved in the project.
   Larger = more units per meter = a bigger player. Physics runs only while right-dragging.
   Mouse look (`viewport::Navigation`, both fly and walk): right-drag locks and hides the cursor
-  (`CursorGrab::Confined` then `Locked`; the web ignores it) and turns by egui's raw
-  `pointer.motion()` (unaccelerated counts; falls back to `delta()` × ppp), eased in over
+  (`CursorGrab::Confined` then `Locked`) and turns by egui's raw
+  `pointer.motion()` (unaccelerated counts; falls back to `delta()` × ppp). eframe's web
+  backend ignores cursor commands (it only logs them), so on the web `pointer_lock.rs` calls
+  the Pointer Lock API itself (`unadjustedMovement` where Chrome has it, else a plain lock; a
+  lock granted after the drag ended is released on `pointerlockchange`) and turns the
+  document's `mousemove` `movementX/Y` (× devicePixelRatio unless unadjusted; only while a
+  button is down or locked) into `Event::MouseMoved` in `raw_input_hook`. Eased in over
   `look_smoothing` (default 30 ms); fly/walk velocities ease in and out (`viewport::approach`,
   ~0.1 s). `NavigationSettings` (persisted, Scene panel): look/orbit speed, smoothing, invert Y. `CollisionGrid::build`
   (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)

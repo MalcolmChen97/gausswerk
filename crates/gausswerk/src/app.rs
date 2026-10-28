@@ -2229,6 +2229,8 @@ impl eframe::App for GausswerkApp {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::walk::intercept_tab(&mut self.walk, raw_input);
+        #[cfg(target_arch = "wasm32")]
+        crate::pointer_lock::push_motion(raw_input);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

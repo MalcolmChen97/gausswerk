@@ -43,6 +43,8 @@ web-sys = { version = "0.3.106", features = [
     "Window",
     "Document",
     "Element",
+    "EventTarget",
+    "MouseEvent",
     "HtmlCanvasElement",
     "HtmlAnchorElement",
     "Blob",

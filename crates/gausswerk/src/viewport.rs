@@ -205,6 +205,18 @@ impl Navigation {
             return;
         }
         self.cursor_locked = lock;
+        // eframe's web backend ignores (and logs) cursor commands.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            crate::pointer_lock::set_locked(lock);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Self::grab_cursor(ctx, lock);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn grab_cursor(ctx: &egui::Context, lock: bool) {
         use egui::{ViewportCommand, viewport::CursorGrab};
         if lock {
             // Locked isn't available everywhere (X11): Confined then stays,
