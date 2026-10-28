@@ -143,6 +143,15 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 - Fewer full CPU passes per edit on huge scenes (incremental counts, selection bounds).
 - Chunked buffers beyond the per-binding limit.
 
+## Web
+
+- Background jobs freeze the page: with no threads, `jobs::Background` runs the whole job in
+  one frame, so progress and Cancel never show. Plan: an optional threaded web build (the
+  single-threaded one stays as the fallback) that runs jobs on Web Workers sharing the wasm
+  memory. Needs nightly (`-Z build-std` with `+atomics,+bulk-memory`), cross-origin isolation
+  (COOP/COEP headers, or a service-worker shim on hosts that can't set them, such as GitHub
+  Pages), and a worker spawn behind `Background::spawn`; follow-ups already run on the UI thread.
+
 ## Editing tools
 
 - Gizmo snapping and orientation.

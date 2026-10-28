@@ -265,7 +265,7 @@ pub struct GausswerkApp {
     show_licenses: bool,
     /// The Plugins window (Help → Plugins) is open.
     show_plugins: bool,
-    /// The command palette (Ctrl+K).
+    /// The command palette (Ctrl+K or Ctrl+Shift+P).
     palette: palette::Palette,
     /// Panels open as floating dialogs.
     dialogs: dialogs::Dialogs,
@@ -1911,7 +1911,7 @@ impl GausswerkApp {
             });
             ui.menu_button("Help", |ui| {
                 let find = egui::Button::new("Find a Command…")
-                    .shortcut_text(ctx.format_shortcut(&palette::OPEN_PALETTE));
+                    .shortcut_text(ctx.format_shortcut(&palette::shortcut()));
                 if ui.add(find).clicked() {
                     self.palette.open();
                     ui.close();
@@ -1938,7 +1938,7 @@ impl GausswerkApp {
             });
             // At the right end: where to look when you don't know where to look.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let keys = ctx.format_shortcut(&palette::OPEN_PALETTE);
+                let keys = ctx.format_shortcut(&palette::shortcut());
                 let search = egui::Button::new(format!(
                     "{}  Search commands",
                     gw_plugin_api::icons::MAGNIFYING_GLASS

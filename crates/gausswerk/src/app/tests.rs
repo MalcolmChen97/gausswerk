@@ -481,6 +481,12 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Box Select")
     );
+    // Ctrl+Shift+P too, for browsers that take Ctrl+K: it opens and closes it.
+    let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    key(&mut harness, Key::P, ctrl_shift);
+    assert!(harness.state().palette.is_open());
+    key(&mut harness, Key::P, ctrl_shift);
+    assert!(!harness.state().palette.is_open());
 }
 
 #[test]

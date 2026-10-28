@@ -87,7 +87,7 @@ added.
 Every trait method that has a default is optional. The doc comments in
 `gw-plugin-api/src/lib.rs` describe each one.
 
-Every tool, panel and menu item is also listed in the command palette (Ctrl+K, or
+Every tool, panel and menu item is also listed in the command palette (Ctrl+K or Ctrl+Shift+P, or
 Search at the right of the menu bar), which matches its name, where it lives and its
 hint. Give it `keywords()` too: the words a user who doesn't know its name would type
 ("reduce" for Decimate, "trim" for Crop). A panel's `hint()` is its description there.

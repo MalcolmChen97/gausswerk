@@ -315,7 +315,10 @@ impl GausswerkApp {
                         "Select the splat seen there; again: the one behind",
                     ),
                     ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
-                    ("Ctrl+K", "Find any command, tool or panel by name"),
+                    (
+                        "Ctrl+K / Ctrl+Shift+P",
+                        "Find any command, tool or panel by name",
+                    ),
                 ];
                 // The other menu items' shortcuts (clipboard, selection, plugins').
                 editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));

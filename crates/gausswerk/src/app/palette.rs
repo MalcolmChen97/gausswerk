@@ -1,4 +1,4 @@
-//! The command palette (Ctrl+K, or the menu bar's Search button): one search
+//! The command palette (Ctrl+K or Ctrl+Shift+P, or the menu bar's Search button): one search
 //! box over everything the app can do, so nobody has to know which menu,
 //! panel or tool strip group a feature lives in. It lists the app's own
 //! commands, every plugin's menu items, tools and panels, matched by name,
@@ -11,9 +11,21 @@ use gw_plugin_api::{PanelCategory, icons};
 use super::dock::{self, Tab};
 use super::{GausswerkApp, LoadMode, Theme, panel_infos};
 
-/// Opens and closes the palette.
-pub(super) const OPEN_PALETTE: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+/// Open and close the palette. Ctrl+K, unless the browser takes it (Chrome
+/// and Edge focus their address bar), so Ctrl+Shift+P too.
+const OPEN_PALETTE: [egui::KeyboardShortcut; 2] = [
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K),
+    egui::KeyboardShortcut::new(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::P,
+    ),
+];
+
+/// The palette's shortcut to show in menus and hints: the one that works
+/// here (on the web, browsers take Ctrl+K).
+pub(super) fn shortcut() -> egui::KeyboardShortcut {
+    OPEN_PALETTE[usize::from(cfg!(target_arch = "wasm32"))]
+}
 
 /// How many commands run from the palette it remembers, to list first.
 const RECENT_LEN: usize = 8;
@@ -583,7 +595,9 @@ impl GausswerkApp {
     /// Opens the palette on its shortcut, and draws it while it's open.
     /// Runs what the user picks.
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
-        if super::menus::consume_exact(ctx, OPEN_PALETTE) {
+        // Both consumed (`any` would stop at the first one pressed).
+        let pressed = OPEN_PALETTE.map(|s| super::menus::consume_exact(ctx, s));
+        if pressed.contains(&true) {
             if self.palette.is_open() {
                 self.palette.open = false;
             } else {
@@ -691,9 +705,10 @@ impl GausswerkApp {
                 });
                 ui.weak(
                     egui::RichText::new(format!(
-                        "{}{} choose · Enter run · Esc close · Ctrl+K anywhere",
+                        "{}{} choose · Enter run · Esc close · {} anywhere",
                         icons::ARROW_UP,
-                        icons::ARROW_DOWN
+                        icons::ARROW_DOWN,
+                        ctx.format_shortcut(&shortcut())
                     ))
                     .small(),
                 );

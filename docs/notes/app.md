@@ -386,7 +386,8 @@
   rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
   which squeezed the scroll area so its floating bar covered the widgets). The status bar's right
   end shows the active tool's hint. Help → Controls (F1) lists every control. The command palette
-  (`app/palette.rs`; Ctrl+K, Help → Find a Command…, or Search at the menu bar's right
+  (`app/palette.rs`; Ctrl+K or Ctrl+Shift+P, the one menus show on the web, where Chrome
+  and Edge take Ctrl+K; Help → Find a Command…, or Search at the menu bar's right
   end) is an `egui::Modal` listing the tools (and Navigate), every closable tab, every
   plugin menu item (enabled, checked and with its `disabled_hint` as in its menu) and the
   app's own menu entries (`AppCommand`: open/import/save/export per format, undo/redo,
