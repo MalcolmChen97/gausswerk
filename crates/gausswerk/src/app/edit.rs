@@ -10,6 +10,7 @@ use gw_plugin_api::widgets::format_count;
 use gw_render::LayerParams;
 
 use super::GausswerkApp;
+use super::toasts::Notice;
 use crate::viewport::ViewportResources;
 
 /// Frees the GPU copy of the document, so the next [`sync`] uploads afresh.
@@ -282,7 +283,7 @@ impl GausswerkApp {
         let scene = export_meshes(doc, root);
         let triangles = scene.stats().triangles;
         if triangles == 0 {
-            self.status = "No visible mesh layer to save.".into();
+            self.notify(Notice::Info, "No visible mesh layer to save.");
             return;
         }
         let stem = self

@@ -10,6 +10,7 @@ use eframe::egui;
 use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
+use super::toasts::Notice;
 use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, edit};
 use crate::loader::{JobResult, Loaded, Saving, is_native};
 
@@ -125,7 +126,7 @@ impl GausswerkApp {
             .iter()
             .find(|f| is_native(&***f));
         let Some(format) = format.cloned() else {
-            self.status = "No plugin saves Gausswerk projects.".into();
+            self.notify(Notice::Error, "No plugin saves Gausswerk projects.");
             return false;
         };
         let Some(scene) = self.scene_to_save() else {
@@ -177,7 +178,7 @@ impl GausswerkApp {
                     self.project_path = Some(path.clone().into());
                 }
                 self.file_name = file_name(&path).to_owned();
-                self.status = format!("Saved {path}");
+                self.notify(Notice::Done, format!("Saved {path}"));
                 if let Some(prompt) = self.unsaved_prompt.take_if(|p| p.saving) {
                     self.after_prompt(prompt.action);
                 }
@@ -196,7 +197,7 @@ impl GausswerkApp {
     /// was waiting for it to quit.
     pub(super) fn save_failed(&mut self, msg: String) {
         log::error!("{msg}");
-        self.status = msg;
+        self.notify(Notice::Error, msg);
         self.close_after_saves = false;
     }
 
@@ -397,7 +398,10 @@ impl GausswerkApp {
         // A format that kept a share of what it read would keep the
         // document from ever being edited.
         let Ok(document) = Arc::try_unwrap(document) else {
-            self.status = format!("{name}: the format kept the scene it read; not opened");
+            self.notify(
+                Notice::Info,
+                format!("{name}: the format kept the scene it read; not opened"),
+            );
             return;
         };
         if let Some(view) = view {

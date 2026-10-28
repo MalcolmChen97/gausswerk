@@ -45,6 +45,7 @@ mod project;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
 mod sandboxed;
 mod selection_ui;
+mod toasts;
 mod toolbar;
 
 use std::collections::{BTreeMap, HashMap};
@@ -83,6 +84,7 @@ use crate::viewport::{
 };
 use crate::walk::{Walk, WalkSettings};
 use dock::Tab;
+use toasts::Notice;
 
 /// Key for the UI state saved between sessions.
 const STORAGE_KEY: &str = "gausswerk_ui_v1";
@@ -270,6 +272,8 @@ pub struct GausswerkApp {
     palette: palette::Palette,
     /// Panels open as floating dialogs.
     dialogs: dialogs::Dialogs,
+    /// Notices at the viewport's corner.
+    toasts: toasts::Toasts,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
     /// given; tests answer it themselves.
     pick_folder: FolderPicker,
@@ -420,10 +424,11 @@ impl GausswerkApp {
         let sandboxed =
             sandboxed::SandboxedPlugins::load_from_folder(&mut registry, &mut plugin_approvals);
 
-        // Only mutated on native, where a file can be passed on the command line.
-        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+        // Only mutated on native, where a file can be passed on the command
+        // line (not in tests, whose arguments are the test runner's).
+        #[cfg_attr(any(target_arch = "wasm32", test), expect(unused_mut))]
         let mut loader = Loader::new(crate::loader::Formats::of(&registry));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", test)))]
         if let Some(path) = std::env::args_os().nth(1) {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
         }
@@ -502,6 +507,7 @@ impl GausswerkApp {
             show_plugins: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
+            toasts: toasts::Toasts::default(),
             pick_folder: Box::new(pick_folder),
             status,
             summary: String::new(),
@@ -560,14 +566,14 @@ impl GausswerkApp {
                         self.apply_loaded(loaded);
                     }
                 }
-                JobResult::Saved(Ok(path)) => self.status = format!("Saved {path}"),
+                JobResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
                 JobResult::ProjectSaved(result) => self.project_saved(result),
                 // An empty message means the dialog was cancelled.
                 JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) if msg.is_empty() => {}
                 JobResult::Saved(Err(msg)) => self.save_failed(msg),
                 JobResult::Loaded(Err(msg)) => {
                     log::error!("{msg}");
-                    self.status = msg;
+                    self.notify(Notice::Error, msg);
                 }
             }
         }
@@ -723,8 +729,8 @@ impl GausswerkApp {
 
     /// Advances the background job; once it has finished, runs its edit,
     /// then its follow-up (whose actions are done with this frame's).
-    /// Returns its message for the status bar then.
-    fn poll_job(&mut self, ctx: &egui::Context) -> Option<String> {
+    /// Returns its message (and how it ended) then.
+    fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String)> {
         // A finished job's edit waits until a project save has let go of
         // the document.
         if self.is_saving() {
@@ -737,7 +743,13 @@ impl GausswerkApp {
         if let Some(follow_up) = finished.follow_up {
             self.run_follow_up(follow_up);
         }
-        Some(finished.message)
+        Some((finished.notice, finished.message))
+    }
+
+    /// Shows `message` in the status bar and as a toast.
+    pub(super) fn notify(&mut self, notice: Notice, message: impl Into<String>) {
+        self.status = message.into();
+        self.toasts.push(notice, self.status.clone());
     }
 
     /// Runs a finished job's follow-up with an editor context like a menu
@@ -1127,7 +1139,11 @@ impl GausswerkApp {
         };
         log::warn!("plugin shader: {error}");
         let first = error.lines().next().unwrap_or_default();
-        self.status = format!("A plugin's shader doesn't compile: {first} (details in the log)");
+        let message = format!("A plugin's shader doesn't compile: {first} (details in the log)");
+        // Not `notify`, which would borrow all of `self` while the renderer
+        // (holding `error`) still is.
+        self.status = message.clone();
+        self.toasts.push(Notice::Error, message);
     }
 
     /// Takes histograms the GPU has read back, for panels to show.
@@ -1256,7 +1272,7 @@ impl GausswerkApp {
                 }
             }
             Ok(None) => {}
-            Err(e) => self.status = e,
+            Err(e) => self.notify(Notice::Error, e),
         }
     }
 
@@ -2116,8 +2132,8 @@ impl eframe::App for GausswerkApp {
             ctx.request_repaint();
         }
         // After the sync, which shows the scene summary when splats change.
-        if let Some(message) = job_message {
-            self.status = message;
+        if let Some((notice, message)) = job_message {
+            self.notify(notice, message);
         }
         self.frame_target = self.transform_target();
         self.tool_preview = self.next_tool_preview.take();
@@ -2208,6 +2224,7 @@ impl eframe::App for GausswerkApp {
             });
 
         self.dialogs_ui(&ctx);
+        self.toasts.ui(&ctx, self.viewport_rect);
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
         self.plugins_window(&ctx);

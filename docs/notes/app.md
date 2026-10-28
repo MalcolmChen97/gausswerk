@@ -408,7 +408,18 @@
   the count and Frame Selection, Undo/Redo, the Edit menu's plugin items and Find a
   Command. Right drags fly, and with the cursor locked egui sees no movement, so
   `Navigation::flew` (more than `CLICK_COUNTS` mouse counts, any key down or a scroll
-  since the press) keeps their release from opening it. Default layout:
+  since the press) keeps their release from opening it. Toasts (`app/toasts.rs`):
+  `GausswerkApp::notify(Notice, message)` sets the status bar and pushes a toast, for
+  what happens out of sight: saves (`Done`), failed loads/saves, GPU sync errors, plugin
+  shader and start-up errors, capture failures (`Error`), and every finished job
+  (`jobs::Finished::notice`: done, failed, or `Info` when cancelled). Routine messages
+  (scene summary, tool hints, `ToolAction::Status`) stay in the status bar only. Up to
+  four stack in an `Order::Foreground` area at the viewport's bottom-right; the same text
+  again restarts its toast. They stay 4 s (errors 10 s), counted in `InputState::time`
+  from their first frame, held while hovered, fade over the last 0.4 s, and can be
+  dismissed; repaints are asked for only when the next fade starts. The area is placed by
+  its corner from last frame's size, so a size change `request_discard`s the frame.
+  Tests don't open `args_os().nth(1)` (it's the test filter there). Default layout:
   viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
   panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
   the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by

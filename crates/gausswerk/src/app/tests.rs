@@ -2529,8 +2529,8 @@ fn fill_holes_patches_the_selected_surface() {
     finish_job(&mut harness);
     // The panel shows how it went (it learns that a frame later).
     harness.step();
-    // In the panel and the status bar.
-    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 2);
+    // In the panel, the status bar and a toast.
+    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 3);
 
     let d = doc(&harness);
     assert_eq!(d.layers.len(), 2);
@@ -2623,6 +2623,9 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
     assert_eq!(handle.outcome(), Some(JobOutcome::Done("Done!".into())));
     assert_eq!(selected(&harness), doc(&harness).splats.len());
     assert_eq!(harness.state().status, "Done!");
+    // And as a toast.
+    harness.step();
+    harness.get_by_label("Done!");
 
     // Cancelled: no edit.
     harness.state_mut().undo_document();
@@ -2633,6 +2636,20 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
     finish_job(&mut harness);
     assert_eq!(handle.outcome(), Some(JobOutcome::Cancelled));
     assert_eq!(selected(&harness), 0);
+    assert_eq!(
+        harness.state().toasts.texts(),
+        ["Done!", "Test Job cancelled."]
+    );
+    shot(&mut harness, "toasts");
+    // Each can be dismissed (nothing is selected, so these are the only ✕);
+    // the oldest is on top.
+    harness
+        .get_all_by_label(icons::X)
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().toasts.texts(), ["Test Job cancelled."]);
 }
 
 /// Drags with `button` from `a` to `b` without first moving the pointer
@@ -5194,9 +5211,9 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     assert!(report.starts_with("Depth from 8 views"), "{report}");
     assert!(!report.contains("priors"), "{report}");
     harness.step();
-    // In the panel and the status bar.
+    // In the panel, the status bar and a toast.
     let shown = harness.query_all_by_label_contains("Depth from 8 views");
-    assert_eq!(shown.count(), 2);
+    assert_eq!(shown.count(), 3);
 
     shot(&mut harness, "capture_panel");
     // Hidden from the panel, then the attach is undone.

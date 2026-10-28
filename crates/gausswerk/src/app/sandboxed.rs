@@ -15,6 +15,7 @@ use gw_plugin_api::{Plugin, Registry};
 use gw_plugin_wasm::{PluginHost, Prepared, Right, WasmPlugin};
 
 use super::plugins::{Approval, Approvals};
+use super::toasts::Notice;
 use super::{GausswerkApp, dock, panel_infos};
 
 /// The keys of `rights`, as approvals keep them.
@@ -391,7 +392,9 @@ impl GausswerkApp {
                 self.status = format!("Loaded the plugin {}.", plugin.name());
                 self.register_late(plugin);
             }
-            Some(Err(why)) => self.status = format!("The plugin couldn't start: {why}"),
+            Some(Err(why)) => {
+                self.notify(Notice::Error, format!("The plugin couldn't start: {why}"));
+            }
             None => {}
         }
     }

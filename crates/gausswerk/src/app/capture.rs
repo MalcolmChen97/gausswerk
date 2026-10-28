@@ -9,6 +9,7 @@ use gw_plugin_api::{JobHandle, JobOutcome};
 use gw_render::FrameParams;
 use gw_render::probe::ProbeCapture;
 
+use super::toasts::Notice;
 use super::{GausswerkApp, edit};
 use crate::viewport::ViewportResources;
 
@@ -58,7 +59,10 @@ impl GausswerkApp {
             }
             Err(e) => {
                 let message = format!("Can't capture the environment: {e}");
+                // `notify` would borrow all of `self`, and the renderer
+                // still is: its two fields are set apart instead.
                 self.status = message.clone();
+                self.toasts.push(Notice::Error, message.clone());
                 handle.finish(JobOutcome::Failed(message));
             }
         }
@@ -128,6 +132,7 @@ impl GausswerkApp {
                 capture.handle.finish(JobOutcome::Failed(message.into()));
                 self.environment_capture = None;
                 self.status = message.into();
+                self.toasts.push(Notice::Error, message);
                 return;
             };
             let done = capture

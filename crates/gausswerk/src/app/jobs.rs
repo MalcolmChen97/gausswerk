@@ -102,6 +102,8 @@ pub struct Finished {
     pub command: Option<Box<dyn Command>>,
     pub follow_up: Option<FollowUp>,
     pub message: String,
+    /// Whether it was done, failed or was cancelled.
+    pub notice: super::toasts::Notice,
 }
 
 impl Jobs {
@@ -251,6 +253,7 @@ impl Jobs {
                     command: output.command,
                     follow_up: output.follow_up,
                     message: output.message,
+                    notice: super::toasts::Notice::Done,
                 },
             ),
             Err(JobError::Failed(message)) => (
@@ -259,6 +262,7 @@ impl Jobs {
                     command: None,
                     follow_up: None,
                     message,
+                    notice: super::toasts::Notice::Error,
                 },
             ),
             Err(JobError::Cancelled) => (
@@ -267,6 +271,7 @@ impl Jobs {
                     command: None,
                     follow_up: None,
                     message: format!("{} cancelled.", running.name),
+                    notice: super::toasts::Notice::Info,
                 },
             ),
         };
