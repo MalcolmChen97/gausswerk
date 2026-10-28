@@ -536,6 +536,85 @@ fn edit_menu_items_and_their_shortcuts() {
     );
 }
 
+/// The selection bar shows while something is selected and runs the Edit
+/// menu's commands; a right click (but not a right drag, which flies) opens
+/// the Edit menu in the viewport.
+#[test]
+fn selection_bar_and_right_click_menu() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // By its Hide button: the Transform panel says "… splats selected" too.
+    let hide_label = format!("{} Hide", icons::EYE_SLASH);
+    let bar_shown =
+        |harness: &Harness<'_, GausswerkApp>| harness.query_by_label(&hide_label).is_some();
+    let menu_open = |harness: &Harness<'_, GausswerkApp>| {
+        harness
+            .query_all_by_label_contains("Find a Command")
+            .next()
+            .is_some()
+    };
+    assert!(!bar_shown(&harness));
+
+    // Box-select a patch off-centre, and frame it.
+    run_from_palette(&mut harness, "bs");
+    let (a, b) = (glam::vec3(0.2, 0.2, 0.0), glam::vec3(0.9, 0.9, 0.0));
+    let (pa, pb) = (screen_pos(&harness, a), screen_pos(&harness, b));
+    drag(&mut harness, pa.min(pb), pa.max(pb));
+    let patch = selected(&harness);
+    assert!((1000..3000).contains(&patch), "selected {patch}");
+    harness.run_steps(2);
+    assert!(bar_shown(&harness));
+    shot(&mut harness, "selection_bar");
+    run_from_palette(&mut harness, "frame selection");
+    let target = harness.state().camera.target;
+    let middle = (a + b) * 0.5;
+    assert!(
+        target.distance(middle) < 0.1,
+        "framed {target}, patch around {middle}"
+    );
+
+    // A right drag turns the camera, and opens nothing.
+    let center = harness.state().viewport_rect.center();
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    drag_with(
+        &mut harness,
+        PointerButton::Secondary,
+        center,
+        center + egui::vec2(40.0, 0.0),
+    );
+    harness.run_steps(2);
+    assert!(!menu_open(&harness));
+
+    // A right click opens the Edit menu where it was clicked.
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    harness.event(right_button(false));
+    harness.run_steps(3);
+    assert!(menu_open(&harness));
+    shot(&mut harness, "viewport_menu");
+    harness.get_by_label_contains("Invert Selection").click();
+    harness.run_steps(2);
+    assert!(!menu_open(&harness));
+    assert_eq!(selected(&harness), 10_000 - patch);
+
+    // The bar's buttons are the menu's items.
+    harness.get_by_label(&hide_label).click();
+    harness.run_steps(2);
+    assert_eq!(hidden(&harness), 10_000 - patch);
+    assert_eq!(bar_shown(&harness), selected(&harness) > 0);
+}
+
 /// The example Probe tool's pins stay drawn after switching away from it
 /// ([`gw_plugin_api::Tool::viewport_overlay`]).
 #[cfg(feature = "example-plugin")]

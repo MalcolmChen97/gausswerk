@@ -306,6 +306,7 @@ impl GausswerkApp {
                 section(ui, "Tools", &tool_rows);
                 let mut editing = vec![
                     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                    ("Right click", "Edit menu, and Frame Selection"),
                     (
                         "Shift / Ctrl",
                         "While selecting: add / subtract (both: intersect)",

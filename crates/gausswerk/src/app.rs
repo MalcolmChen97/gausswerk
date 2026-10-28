@@ -44,6 +44,7 @@ mod plugins;
 mod project;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
 mod sandboxed;
+mod selection_ui;
 mod toolbar;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1804,29 +1805,7 @@ impl GausswerkApp {
                 });
             });
             ui.menu_button("Edit", |ui| {
-                let can_edit = self.can_edit();
-                let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
-                let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
-                let item = |ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool| {
-                    ui.add_enabled(enabled, egui::Button::new(text).shortcut_text(shortcut))
-                        .clicked()
-                };
-                if item(
-                    ui,
-                    undo.as_deref().unwrap_or("Undo"),
-                    "Ctrl+Z",
-                    can_edit && undo.is_some(),
-                ) {
-                    self.undo();
-                }
-                if item(
-                    ui,
-                    redo.as_deref().unwrap_or("Redo"),
-                    "Ctrl+Y",
-                    can_edit && redo.is_some(),
-                ) {
-                    self.redo();
-                }
+                self.undo_redo_items(ui);
                 // Cut, copy and paste come first (`gw_tools::clipboard_menu`).
                 self.menu_items_ui(ui, Menu::Edit);
             });

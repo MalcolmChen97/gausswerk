@@ -398,7 +398,17 @@
   entry. Recent commands (`Persisted::palette_recent`, ids like `tool/Crop`,
   `menu/Select All`) get +15 and are listed first when nothing is typed; disabled ones
   get −30. It runs before the panels draw and takes ↑/↓/Enter first; while it's open
-  the app's and menu items' shortcuts are off. Default layout:
+  the app's and menu items' shortcuts are off. `app/selection_ui.rs`: while anything is
+  selected (and not while flying) a selection bar floats at the viewport's bottom centre
+  (an `egui::Area`, `CENTER_BOTTOM` pivot, constrained to the viewport): the count, Frame
+  Selection (`frame_selection`: the `target_stats` box, at least 1 % of the scene radius;
+  also in the palette) and the Edit menu items in `BAR_ITEMS`, found by name and run with
+  an `EditorContext` like the menu runs them (missing items are skipped). A right click in
+  the viewport opens `viewport_menu` (`Popup::context_menu` with its own open command):
+  the count and Frame Selection, Undo/Redo, the Edit menu's plugin items and Find a
+  Command. Right drags fly, and with the cursor locked egui sees no movement, so
+  `Navigation::flew` (more than `CLICK_COUNTS` mouse counts, any key down or a scroll
+  since the press) keeps their release from opening it. Default layout:
   viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
   panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
   the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by

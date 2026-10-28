@@ -178,6 +178,9 @@ impl NavigationSettings {
 
 /// Radians turned per mouse count (raw motion) at look speed 1.
 const LOOK_PER_COUNT: f32 = 0.003;
+/// Mouse counts a right-button press can move before it's a look rather
+/// than a click: the cursor is locked, so egui sees no movement itself.
+const CLICK_COUNTS: f32 = 6.0;
 /// How quickly flying and walking reach the speed asked for (and stop), per
 /// second: about 0.1 s to full speed instead of jumping to it.
 const MOVE_RESPONSE: f32 = 25.0;
@@ -194,9 +197,20 @@ pub struct Navigation {
     fly_velocity: glam::Vec3,
     /// The cursor is locked and hidden for mouse look.
     cursor_locked: bool,
+    /// Mouse counts turned by since the right button went down.
+    held_motion: f32,
+    /// The camera moved while the right button was held: letting it go
+    /// ends a flight rather than being a right click.
+    flew: bool,
 }
 
 impl Navigation {
+    /// Whether the last right-button press moved the camera (looked, flew
+    /// or walked), so its release isn't a click to open the context menu.
+    pub fn flew(&self) -> bool {
+        self.flew
+    }
+
     /// Locks the cursor in place and hides it while right-dragging, so mouse
     /// look turns as far as the mouse moves (raw motion keeps coming), and
     /// shows it again afterwards where it was.
@@ -302,12 +316,20 @@ pub fn navigate(
         nav.fly_velocity = glam::Vec3::ZERO;
     }
     walk.navigating = navigating;
+    if navigating && !nav.cursor_locked {
+        // Just pressed.
+        nav.held_motion = 0.0;
+        nav.flew = false;
+    }
     nav.lock_cursor(ui.ctx(), navigating);
     if navigating {
         // Raw mouse motion: unaccelerated, and it keeps coming while the
         // cursor is locked. Integrations without it (the web, tests) give
         // the cursor's movement, in pixels to roughly match.
         let counts = motion.unwrap_or(pointer_delta * ppp);
+        nav.held_motion += counts.length();
+        let keys_down = ui.input(|i| !i.keys_down.is_empty());
+        nav.flew |= nav.held_motion > CLICK_COUNTS || keys_down || scroll != 0.0;
         let mut turn = counts * LOOK_PER_COUNT * nav.settings.look_speed;
         if nav.settings.invert_y {
             turn.y = -turn.y;

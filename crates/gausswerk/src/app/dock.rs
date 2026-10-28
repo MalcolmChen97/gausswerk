@@ -283,6 +283,8 @@ impl GausswerkApp {
             &mut self.walk_settings,
             self.document.as_deref(),
         );
+        self.viewport_menu(&response);
+        self.selection_bar(ui.ctx(), rect);
         if self.walk.navigating {
             self.navigation_hint(ui, rect);
         } else if self.walk.rescaled && self.commit_units_per_meter() {
