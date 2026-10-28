@@ -86,6 +86,14 @@ impl Panel for FillPanel {
         "Fill Holes"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Patch holes in a selected, roughly flat surface")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["gaps", "patch", "repair", "inpaint"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Generate
     }

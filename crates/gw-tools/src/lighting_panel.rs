@@ -22,6 +22,14 @@ impl Panel for LightingPanel {
         "Lighting"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Sun, sky and environment lighting, shadows and relighting")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["sun", "sky", "environment", "hdri", "shadows", "relight"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Setup
     }

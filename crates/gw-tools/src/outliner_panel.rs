@@ -89,6 +89,14 @@ impl Panel for OutlinerPanel {
         "Outliner"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("The mesh layers' node trees")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["tree", "hierarchy", "nodes", "meshes"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Scene
     }

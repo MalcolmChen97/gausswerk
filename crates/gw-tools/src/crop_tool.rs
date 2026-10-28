@@ -310,6 +310,10 @@ impl Tool for CropTool {
         "Crop"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["trim", "cut", "clip", "bounds", "box"]
+    }
+
     fn shortcut(&self) -> Option<egui::Key> {
         Some(egui::Key::C)
     }

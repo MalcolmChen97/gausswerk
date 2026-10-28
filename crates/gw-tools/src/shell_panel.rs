@@ -89,6 +89,14 @@ impl Panel for ShellPanel {
         "Outer Shell"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Select the faces of a mesh that can't be seen from outside")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["interior", "inside", "hidden faces", "clean up"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Process
     }

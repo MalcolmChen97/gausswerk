@@ -107,6 +107,12 @@ pub trait Tool {
         None
     }
 
+    /// Other words to find it by in the command palette (Ctrl+K), such as
+    /// "trim" for Crop. Its name is always searched.
+    fn keywords(&self) -> &[&str] {
+        &[]
+    }
+
     /// Whether the shared selection options (mode, "whole Gaussian") apply.
     fn uses_selection_settings(&self) -> bool {
         false
@@ -334,6 +340,12 @@ pub trait MenuItem {
         None
     }
 
+    /// Other words to find it by in the command palette (Ctrl+K). Its name
+    /// and hint are always searched.
+    fn keywords(&self) -> &[&str] {
+        &[]
+    }
+
     /// Tooltip while it's greyed out: what it waits for.
     fn disabled_hint(&self) -> Option<&str> {
         None
@@ -388,6 +400,18 @@ pub trait Panel {
 
     fn category(&self) -> PanelCategory {
         PanelCategory::Other
+    }
+
+    /// What it is for, in a sentence: the command palette's (Ctrl+K)
+    /// description of it.
+    fn hint(&self) -> Option<&str> {
+        None
+    }
+
+    /// Other words to find it by in the command palette, such as "reduce"
+    /// for Decimate. Its title and hint are always searched.
+    fn keywords(&self) -> &[&str] {
+        &[]
     }
 
     /// Draws the panel. Only called while a document is loaded.

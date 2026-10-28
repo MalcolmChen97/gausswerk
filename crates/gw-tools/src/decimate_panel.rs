@@ -104,6 +104,16 @@ impl Panel for DecimatePanel {
         "Decimate"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Reduce the number of splats while keeping the look")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &[
+            "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
+        ]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Process
     }

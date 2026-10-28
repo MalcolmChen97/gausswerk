@@ -324,6 +324,10 @@ impl Tool for LatticeTool {
         "Lattice"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["deform", "warp", "bend", "cage", "free-form"]
+    }
+
     fn shortcut(&self) -> Option<egui::Key> {
         Some(egui::Key::T)
     }

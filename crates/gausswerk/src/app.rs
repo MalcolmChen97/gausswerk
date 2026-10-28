@@ -38,6 +38,7 @@ mod jobs;
 mod licenses;
 mod menus;
 mod orientation;
+mod palette;
 mod plugins;
 mod project;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
@@ -112,6 +113,9 @@ struct Persisted {
     /// The rights the user allowed sandboxed plugins, by file name.
     #[serde(default)]
     plugin_approvals: plugins::Approvals,
+    /// The commands last run from the command palette, most recent first.
+    #[serde(default)]
+    palette_recent: Vec<String>,
 }
 
 /// Bumped when the default layout changes enough that saved layouts should
@@ -260,6 +264,8 @@ pub struct GausswerkApp {
     show_licenses: bool,
     /// The Plugins window (Help → Plugins) is open.
     show_plugins: bool,
+    /// The command palette (Ctrl+K).
+    palette: palette::Palette,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
     /// given; tests answer it themselves.
     pick_folder: FolderPicker,
@@ -490,6 +496,7 @@ impl GausswerkApp {
             show_controls: false,
             show_licenses: false,
             show_plugins: false,
+            palette: palette::Palette::default(),
             pick_folder: Box::new(pick_folder),
             status,
             summary: String::new(),
@@ -515,6 +522,7 @@ impl GausswerkApp {
             app.navigation.settings = saved.navigation;
             app.registry.load_settings(&saved.plugin_settings);
             app.plugin_settings = saved.plugin_settings;
+            app.palette.recent = saved.palette_recent;
         }
         app.theme.apply(&cc.egui_ctx);
         gw_plugin_api::install_icons(&cc.egui_ctx);
@@ -1890,6 +1898,12 @@ impl GausswerkApp {
                 });
             });
             ui.menu_button("Help", |ui| {
+                let find = egui::Button::new("Find a Command…")
+                    .shortcut_text(ctx.format_shortcut(&palette::OPEN_PALETTE));
+                if ui.add(find).clicked() {
+                    self.palette.open();
+                    ui.close();
+                }
                 if ui
                     .add(egui::Button::new("Controls").shortcut_text("F1"))
                     .clicked()
@@ -1908,6 +1922,22 @@ impl GausswerkApp {
                 if ui.button("Licenses").clicked() {
                     self.show_licenses = true;
                     ui.close();
+                }
+            });
+            // At the right end: where to look when you don't know where to look.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let keys = ctx.format_shortcut(&palette::OPEN_PALETTE);
+                let search = egui::Button::new(format!(
+                    "{}  Search commands",
+                    gw_plugin_api::icons::MAGNIFYING_GLASS
+                ))
+                .shortcut_text(egui::RichText::new(keys).weak());
+                if ui
+                    .add(search)
+                    .on_hover_text("Find any command, tool or panel by name")
+                    .clicked()
+                {
+                    self.palette.open();
                 }
             });
         });
@@ -2080,8 +2110,9 @@ impl eframe::App for GausswerkApp {
         self.receive_pick(ctx.pixels_per_point());
         self.step_environment_capture(&ctx);
         self.animate_focus(&ctx);
-        // The unsaved-changes dialog takes the keyboard (Escape, Enter).
-        if self.unsaved_prompt.is_none() {
+        // The unsaved-changes dialog and the command palette take the
+        // keyboard (Escape, Enter).
+        if self.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.handle_shortcuts(&ctx);
         }
         self.update_axes_editing(&ctx);
@@ -2098,8 +2129,13 @@ impl eframe::App for GausswerkApp {
         }
         self.frame_target = self.transform_target();
         self.tool_preview = self.next_tool_preview.take();
-        if self.unsaved_prompt.is_none() {
+        if self.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
+        }
+        // Before the panels, so the keys it takes (arrows, Enter) don't reach
+        // them, and what it runs shows this frame.
+        if self.unsaved_prompt.is_none() {
+            self.palette_ui(&ctx);
         }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx));
@@ -2217,6 +2253,7 @@ impl eframe::App for GausswerkApp {
                 settings
             },
             plugin_approvals: self.plugin_approvals.clone(),
+            palette_recent: self.palette.recent.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

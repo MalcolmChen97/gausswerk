@@ -126,6 +126,10 @@ impl Tool for BoxSelect {
         "Box Select"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["rectangle", "marquee"]
+    }
+
     fn icon(&self) -> &str {
         icons::SELECTION
     }
@@ -236,6 +240,10 @@ impl Default for BrushSelect {
 impl Tool for BrushSelect {
     fn name(&self) -> &str {
         "Brush Select"
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["circle", "paint selection"]
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -365,6 +373,10 @@ const LASSO_STEP: f32 = 2.0;
 impl Tool for LassoSelect {
     fn name(&self) -> &str {
         "Lasso Select"
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["freehand", "polygon", "outline"]
     }
 
     fn icon(&self) -> &str {

@@ -45,6 +45,14 @@ impl Panel for BakePanel {
         "Mesh to Splats"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Bake a lit mesh layer into a splat layer")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["bake", "convert"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Generate
     }

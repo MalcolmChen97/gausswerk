@@ -86,6 +86,10 @@ impl Tool for LevelTool {
         "Level"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["floor", "ground", "horizon", "straighten", "up axis"]
+    }
+
     fn icon(&self) -> &str {
         icons::ANGLE
     }

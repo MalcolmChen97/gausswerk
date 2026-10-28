@@ -279,6 +279,14 @@ impl Panel for MeshPanel {
         "Splats to Mesh"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Turn splats into a smooth, closed mesh layer")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["mesh", "surface", "reconstruct", "convert", "meshing"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Process
     }

@@ -431,6 +431,56 @@ fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
 /// The Edit menu's commands are menu items registered by `gw-tools`; their
 /// shortcuts need their modifiers exactly, and letters don't fire while
 /// flying.
+/// Opens the command palette, types `query` and runs the best match.
+fn run_from_palette(harness: &mut Harness<'_, GausswerkApp>, query: &str) {
+    key(harness, Key::K, Modifiers::COMMAND);
+    assert!(harness.state().palette.is_open());
+    harness.event(Event::Text(query.into()));
+    harness.step();
+    key(harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    assert!(!harness.state().palette.is_open());
+}
+
+#[test]
+fn the_command_palette_finds_tools_panels_and_menu_items() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A tool by its initials.
+    run_from_palette(&mut harness, "bs");
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    // A panel by a keyword.
+    run_from_palette(&mut harness, "reduce");
+    let active = harness
+        .state_mut()
+        .dock
+        .find_active_focused()
+        .map(|(_, t)| t.clone());
+    assert_eq!(active, Some(dock::Tab::Panel("Decimate".into())));
+    // A menu item, by words of its name; it's remembered as recent.
+    run_from_palette(&mut harness, "select all");
+    assert_eq!(selected(&harness), 10_000);
+    assert_eq!(harness.state().palette.recent[0], "menu/Select All");
+    // Escape closes it without running anything, and the tool stays.
+    key(&mut harness, Key::K, Modifiers::COMMAND);
+    harness.event(Event::Text("invert".into()));
+    harness.run_steps(2);
+    shot(&mut harness, "command_palette");
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.step();
+    assert!(!harness.state().palette.is_open());
+    assert_eq!(selected(&harness), 10_000);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+}
+
 #[test]
 fn edit_menu_items_and_their_shortcuts() {
     let Some(mut harness) = harness_with(grid_cloud()) else {

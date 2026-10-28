@@ -326,6 +326,10 @@ impl Tool for AlignTool {
         "Align"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["register", "match", "point pairs", "fit"]
+    }
+
     fn icon(&self) -> &str {
         icons::GIT_DIFF
     }

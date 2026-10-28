@@ -375,7 +375,19 @@
   View menu has them too), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
   rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
   which squeezed the scroll area so its floating bar covered the widgets). The status bar's right
-  end shows the active tool's hint. Help → Controls (F1) lists every control. Default layout:
+  end shows the active tool's hint. Help → Controls (F1) lists every control. The command palette
+  (`app/palette.rs`; Ctrl+K, Help → Find a Command…, or Search at the menu bar's right
+  end) is an `egui::Modal` listing the tools (and Navigate), every closable tab, every
+  plugin menu item (enabled, checked and with its `disabled_hint` as in its menu) and the
+  app's own menu entries (`AppCommand`: open/import/save/export per format, undo/redo,
+  view toggles, reset layout, themes, Help windows). `score` ranks each query word by
+  its best match: name start (100), a word start in the name (70), initials ("bs" → Box
+  Select, 60), a keyword (`Tool`/`Panel`/`MenuItem::keywords`, 50), name substring (40),
+  place (20), hint (10), letters in order (5); a word that matches nothing drops the
+  entry. Recent commands (`Persisted::palette_recent`, ids like `tool/Crop`,
+  `menu/Select All`) get +15 and are listed first when nothing is typed; disabled ones
+  get −30. It runs before the panels draw and takes ↑/↓/Enter first; while it's open
+  the app's and menu items' shortcuts are off. Default layout:
   viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
   panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
   the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by

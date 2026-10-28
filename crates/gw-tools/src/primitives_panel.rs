@@ -390,6 +390,16 @@ impl Panel for PrimitivesPanel {
         "Primitives"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Add planes, discs, boxes, spheres and cylinders")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &[
+            "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
+        ]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Generate
     }

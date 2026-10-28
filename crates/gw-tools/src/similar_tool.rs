@@ -130,6 +130,10 @@ impl Tool for SimilarSelect {
         "Select Similar"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["color", "magic wand", "sky", "like this"]
+    }
+
     fn icon(&self) -> &str {
         icons::MAGIC_WAND
     }

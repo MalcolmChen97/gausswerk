@@ -278,6 +278,14 @@ impl Panel for CapturePanel {
         "Capture"
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("A COLMAP capture's cameras and images, for meshing and alignment")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["colmap", "cameras", "images", "photos", "dataset"]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Setup
     }

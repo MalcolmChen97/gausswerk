@@ -114,6 +114,14 @@ impl Tool for TransformTool {
         }
     }
 
+    fn keywords(&self) -> &[&str] {
+        match self.kind {
+            TransformKind::Move => &["translate", "grab", "position", "gizmo"],
+            TransformKind::Rotate => &["turn", "orient", "spin", "gizmo"],
+            TransformKind::Scale => &["resize", "size", "gizmo"],
+        }
+    }
+
     fn uses_orientation(&self) -> bool {
         true
     }
@@ -584,6 +592,21 @@ fn layer_summary(ui: &mut egui::Ui, doc: &gw_core::Document) {
 impl Panel for TransformPanel {
     fn title(&self) -> &str {
         "Transform"
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some("Exact position, rotation and scale of the selection or layer")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &[
+            "numbers",
+            "position",
+            "rotation",
+            "scale",
+            "pivot",
+            "level scene",
+        ]
     }
 
     fn category(&self) -> PanelCategory {

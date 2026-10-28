@@ -138,6 +138,10 @@ impl Tool for MeasureTool {
         "Measure"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["distance", "ruler", "length", "units", "scale"]
+    }
+
     fn shortcut(&self) -> Option<egui::Key> {
         Some(egui::Key::U)
     }

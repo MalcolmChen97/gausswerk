@@ -321,6 +321,10 @@ impl Tool for PaintTool {
         "Paint"
     }
 
+    fn keywords(&self) -> &[&str] {
+        &["color", "tint", "brush"]
+    }
+
     fn save_settings(&self) -> Option<String> {
         serde_json::to_string(&Settings::from(self)).ok()
     }

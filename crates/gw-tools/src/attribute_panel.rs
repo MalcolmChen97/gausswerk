@@ -467,6 +467,22 @@ impl Panel for AttributePanel {
         TITLE
     }
 
+    fn hint(&self) -> Option<&str> {
+        Some("Select splats by opacity, size, color or position, with histograms")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &[
+            "filter",
+            "opacity",
+            "size",
+            "color",
+            "histogram",
+            "floaters",
+            "transparent",
+        ]
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Edit
     }

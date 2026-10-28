@@ -52,8 +52,18 @@ fn is_fly_key(key: egui::Key) -> bool {
     key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphanumeric())
 }
 
+/// The menu's name in the menu bar.
+pub(super) fn label(menu: Menu) -> &'static str {
+    match menu {
+        Menu::File => "File",
+        Menu::Edit => "Edit",
+        Menu::View => "View",
+        Menu::Splats => "Splats",
+    }
+}
+
 /// The keys an item runs on, if any: its shortcut, or its clipboard command's.
-fn item_shortcut(item: &dyn MenuItem) -> Option<egui::KeyboardShortcut> {
+pub(super) fn item_shortcut(item: &dyn MenuItem) -> Option<egui::KeyboardShortcut> {
     item.shortcut()
         .or_else(|| item.clipboard().map(ClipboardCommand::shortcut))
 }
