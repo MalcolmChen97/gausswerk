@@ -329,6 +329,10 @@ impl GausswerkApp {
                     Some("What the scene holds, and render and camera options".to_owned()),
                     vec!["info".into(), "statistics".into(), "settings".into()],
                 ),
+                Tab::Properties => (
+                    Some("The selection's and active layer's settings, and the tool's".to_owned()),
+                    vec!["inspector".into(), "settings".into(), "details".into()],
+                ),
                 Tab::History => (
                     Some("The undo history: click a step to go back to it".to_owned()),
                     vec!["undo".into(), "redo".into(), "steps".into()],
@@ -350,6 +354,20 @@ impl GausswerkApp {
                     format!("Panel · {}", category.label()),
                     icons::SIDEBAR_SIMPLE,
                     Action::Tab(tab),
+                )
+            });
+        }
+        // Sections of Properties open it at the section.
+        for (panel, (hint, keywords)) in panels.iter().zip(&hints).filter(|(p, _)| p.section) {
+            out.push(Entry {
+                hint: hint.clone(),
+                keywords: keywords.clone(),
+                ..Entry::new(
+                    format!("panel/{}", panel.title),
+                    panel.title.clone(),
+                    format!("Properties {} {}", icons::CARET_RIGHT, panel.title),
+                    icons::SIDEBAR_SIMPLE,
+                    Action::Tab(Tab::Panel(panel.title.clone())),
                 )
             });
         }

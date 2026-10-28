@@ -171,6 +171,13 @@ menu (as "Decimate…") or the command palette instead of taking a dock tab, and
 open after running so its job's progress shows. Its `ui` is the same either way.
 Sandboxed panels are always tabs so far.
 
+A panel about what's being worked on (the selection, the active layer) returns `true`
+from `in_properties()`: it's then a section of the Properties tab, under a header with
+its title that can be folded, instead of a tab of its own, so those settings are found
+in one place. Transform and Layer are such sections. Sections are listed in
+registration order; asking for one (palette, `ToolAction::ShowPanel`) shows the
+Properties tab with it unfolded.
+
 `viewport_overlay` lets a panel draw over the viewport every frame, whether its tab
 is open or not. The Capture panel uses it to draw a capture's cameras.
 

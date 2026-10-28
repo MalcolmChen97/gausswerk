@@ -12,6 +12,7 @@ mod edit_menu;
 mod fill_panel;
 mod formats;
 mod lattice_tool;
+mod layer_properties;
 mod layers_panel;
 mod level_tool;
 mod lighting_panel;
@@ -75,6 +76,7 @@ impl Plugin for BuiltIn {
         registry.register_tool(LevelTool::default());
         registry.register_panel(TransformPanel::default());
         registry.register_panel(LayersPanel::default());
+        registry.register_panel(layer_properties::LayerProperties::default());
         registry.register_panel(AttributePanel::default());
         registry.register_panel(OutlinerPanel);
         registry.register_panel(PrimitivesPanel::default());

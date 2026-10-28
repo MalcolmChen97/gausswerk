@@ -423,6 +423,15 @@ pub trait Panel {
         false
     }
 
+    /// Whether it's a section of the Properties panel instead of a tab of
+    /// its own: for what belongs to what's being worked on (the selection,
+    /// the active layer), so it's found in one place. Sections are listed
+    /// in registration order, each under a header with its title that can
+    /// be folded. Ignored for dialogs.
+    fn in_properties(&self) -> bool {
+        false
+    }
+
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 

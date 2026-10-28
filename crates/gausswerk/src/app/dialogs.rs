@@ -40,12 +40,17 @@ fn layer(id: egui::Id) -> egui::LayerId {
 }
 
 impl GausswerkApp {
-    /// Shows `tab`: a dialog panel opens (or comes to the front), any other
-    /// tab becomes the active one of its dock group.
+    /// Shows `tab`: a dialog panel opens (or comes to the front), a section
+    /// of Properties shows that tab with the section unfolded, any other tab
+    /// becomes the active one of its dock group.
     pub(super) fn show_tab(&mut self, tab: Tab) {
         let panels = panel_infos(&mut self.registry);
         match &tab {
             Tab::Panel(title) if dock::is_dialog(&panels, title) => self.dialogs.open(title),
+            Tab::Panel(title) if dock::is_section(&panels, title) => {
+                self.reveal_section = Some(title.clone());
+                dock::show_tab(&mut self.dock, Tab::Properties, &panels);
+            }
             _ => dock::show_tab(&mut self.dock, tab, &panels),
         }
     }

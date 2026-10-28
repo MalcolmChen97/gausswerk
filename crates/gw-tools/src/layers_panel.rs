@@ -1,19 +1,16 @@
 //! The Layers panel: the layers in the order they're shown, with visibility,
 //! the active layer, renaming, reordering and merging by drag and drop,
-//! a menu per layer, and the active layer's color adjustment.
+//! and a menu per layer. The active layer's settings are a section of the
+//! Properties panel ([`crate::layer_properties`]).
 
 use gw_core::mesh::Id;
 use gw_core::sh_bands::{self, BandCounts, ReduceShBands};
-use gw_core::{
-    AddLayer, ColorAdjust, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder,
-};
+use gw_core::{AddLayer, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, icons, widgets};
 
 #[derive(Default)]
 pub struct LayersPanel {
-    /// Color settings being dragged: (layer, current value).
-    color_edit: Option<(usize, ColorAdjust)>,
     /// The layer being renamed in its row, and the name typed so far.
     renaming: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer, for the document state
@@ -84,7 +81,7 @@ impl LayersPanel {
         counts
     }
 
-    fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {
+    pub(crate) fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {
         let old = ctx.document.layers[index].clone();
         if old != new {
             ctx.execute(SetLayer {
@@ -521,131 +518,6 @@ impl LayersPanel {
             });
         }
     }
-
-    fn properties(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let index = ctx.document.active_layer;
-        let layer = ctx.document.layers[index].clone();
-
-        // Color: previewed while dragging, one undo step per drag. The
-        // document keeps the old value until the drag ends.
-        let mut adjust = self
-            .color_edit
-            .filter(|(i, _)| *i == index)
-            .map_or(layer.adjust, |(_, current)| current);
-        let mut changed = false;
-        let mut active = false;
-        egui::Grid::new("layer color")
-            .num_columns(2)
-            .show(ui, |ui| {
-                let mut row =
-                    |ui: &mut egui::Ui, label: &str, value: &mut f32, range, suffix: &str| {
-                        ui.label(label);
-                        let r = ui.add(egui::Slider::new(value, range).suffix(suffix));
-                        changed |= r.changed();
-                        active |= r.dragged() || r.has_focus();
-                        ui.end_row();
-                    };
-                row(ui, "Hue", &mut adjust.hue_deg, -180.0..=180.0, "°");
-                row(ui, "Saturation", &mut adjust.saturation, 0.0..=2.0, "");
-                row(ui, "Brightness", &mut adjust.brightness, 0.0..=2.0, "");
-                row(ui, "Opacity", &mut adjust.opacity, 0.0..=1.0, "");
-            });
-        // Keep the matrix invertible, so merging layers can be undone.
-        adjust.saturation = adjust.saturation.max(0.01);
-        adjust.brightness = adjust.brightness.max(0.01);
-        adjust.opacity = adjust.opacity.max(0.01);
-        if changed {
-            self.color_edit = Some((index, adjust));
-        }
-        if self.color_edit.is_some_and(|(i, _)| i == index) {
-            if active {
-                ctx.preview_layer(
-                    index,
-                    Layer {
-                        adjust,
-                        ..layer.clone()
-                    },
-                );
-            } else {
-                self.color_edit = None;
-                Self::set_layer(
-                    ctx,
-                    index,
-                    "Adjust Layer Color",
-                    Layer {
-                        adjust,
-                        ..layer.clone()
-                    },
-                );
-            }
-        }
-        if ui
-            .add_enabled(
-                layer.adjust != ColorAdjust::IDENTITY,
-                egui::Button::new("Reset color"),
-            )
-            .clicked()
-        {
-            Self::set_layer(
-                ctx,
-                index,
-                "Reset Layer Color",
-                Layer {
-                    adjust: ColorAdjust::IDENTITY,
-                    ..layer.clone()
-                },
-            );
-        }
-
-        ui.label(egui::RichText::new("Contact shadows").strong())
-            .on_hover_text(
-                "Soft shadows from the sky between meshes and splats \
-                 (turned on in the Lighting tab).",
-            );
-        let mut contact = layer.contact_shadows;
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut contact.casts, "Casts").on_hover_text(
-                "Blocks the sky for the layers around it. Turning this off for big or \
-                     far-away layers (like the rest of a neighborhood) also makes contact \
-                     shadows faster, and for meshes keeps the shadow maps sharp.",
-            );
-            ui.checkbox(&mut contact.receives, "Receives")
-                .on_hover_text("Gets darker where something blocks its sky.");
-            if !layer.is_mesh() {
-                ui.checkbox(&mut contact.captured, "Part of the capture")
-                    .on_hover_text(
-                        "Captured together with what's around it, so how those splats shade \
-                         each other is in their colors already and isn't added again. Turn it \
-                         off for splats added to the scene (like a model baked to splats): \
-                         they then shade the captured splats, and are shaded by everything, \
-                         as meshes are.",
-                    );
-            }
-        });
-        if contact != layer.contact_shadows {
-            Self::set_layer(
-                ctx,
-                index,
-                "Contact Shadow Settings",
-                Layer {
-                    contact_shadows: contact,
-                    ..layer.clone()
-                },
-            );
-        }
-
-        if !layer.is_mesh() {
-            let mut relit = layer.relit;
-            ui.checkbox(&mut relit, "Relit").on_hover_text(
-                "Follows the environment and the sun when splats are relit (Lighting tab). \
-                 Turn it off for splats that aren't lit surfaces, like a sky, or that \
-                 already have the scene's light (like a mesh baked to splats).",
-            );
-            if relit != layer.relit {
-                Self::set_layer(ctx, index, "Relit", Layer { relit, ..layer });
-            }
-        }
-    }
 }
 
 impl Panel for LayersPanel {
@@ -690,7 +562,11 @@ impl Panel for LayersPanel {
         for action in actions {
             self.run(ctx, action);
         }
-        self.properties(ui, ctx);
+        ui.label(
+            egui::RichText::new("Its color and shading are under Properties.")
+                .small()
+                .weak(),
+        );
         ui.label(
             egui::RichText::new(
                 "Copy (Ctrl+C) / Paste (Ctrl+V) / Duplicate (Ctrl+D) put splats in a new layer.",

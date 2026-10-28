@@ -428,6 +428,58 @@ fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
     harness.state().counts.hidden
 }
 
+/// The Properties tab follows what's being worked on: the layer, the
+/// selection, the tool. Asking for one of its sections unfolds it there.
+#[test]
+fn properties_follow_the_layer_selection_and_tool() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let active_tab = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness
+            .state_mut()
+            .dock
+            .find_active_focused()
+            .map(|(_, t)| t.clone())
+    };
+    // The layer's settings and transform, with nothing selected.
+    run_from_palette(&mut harness, "properties");
+    harness.run_steps(2);
+    assert_eq!(active_tab(&mut harness), Some(dock::Tab::Properties));
+    harness.get_by_label("Hue");
+    harness.get_by_label("Layer: test");
+    // Not in the Layers panel any more.
+    assert!(
+        harness
+            .query_by_label("Its color and shading are under Properties.")
+            .is_some()
+    );
+
+    // The selection.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Layer: test").is_none());
+    harness.get_by_label("Relative to the selection's center; preview, then Apply.");
+
+    // A folded section unfolds when asked for, by the palette too.
+    harness.get_by_label("Layer").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Hue").is_none());
+    run_from_palette(&mut harness, "saturation");
+    harness.run_steps(2);
+    harness.get_by_label("Hue");
+
+    // The tool, with a way back to navigating.
+    run_from_palette(&mut harness, "bs");
+    harness.run_steps(2);
+    shot(&mut harness, "properties");
+    harness.get_by_label("Leave Tool").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state_mut().active_tool_name(), None);
+    assert!(harness.query_by_label("Leave Tool").is_none());
+}
+
 /// The Edit menu's commands are menu items registered by `gw-tools`; their
 /// shortcuts need their modifiers exactly, and letters don't fire while
 /// flying.
@@ -5155,6 +5207,30 @@ fn dialog_panels_stay_out_of_the_dock() {
     let dock = dock::with_panels(old, &panels);
     assert!(dock.find_tab(&decimate).is_none());
     assert!(dock.find_tab(&dock::Tab::History).is_some());
+}
+
+/// Layouts saved while Transform was a tab get Properties in its place.
+#[test]
+fn an_old_transform_tab_becomes_properties_in_place() {
+    let mut registry = plugins::registry();
+    let panels = panel_infos(&mut registry);
+    let transform = dock::Tab::Panel("Transform".into());
+    assert!(dock::is_section(&panels, "Transform"));
+    assert!(!dock::closable_tabs(&panels).contains(&transform));
+    let new = dock::default_layout(&panels);
+    assert!(new.find_tab(&transform).is_none());
+    assert!(new.find_tab(&dock::Tab::Properties).is_some());
+    let mut old = DockState::new(vec![dock::Tab::Viewport]);
+    old.main_surface_mut().split_right(
+        egui_dock::NodeIndex::root(),
+        0.7,
+        vec![dock::Tab::History, transform.clone()],
+    );
+    let dock = dock::with_panels(old, &panels);
+    assert!(dock.find_tab(&transform).is_none());
+    let properties = dock.find_tab(&dock::Tab::Properties).expect("properties");
+    let history = dock.find_tab(&dock::Tab::History).expect("history");
+    assert_eq!(properties.node_path(), history.node_path());
 }
 
 /// Pixels in the frustums' amber.

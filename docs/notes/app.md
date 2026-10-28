@@ -295,6 +295,14 @@
   first placed at the viewport's top, vscroll past 80 % of the screen height), opened by
   `GausswerkApp::show_tab` (Splats menu, palette, `ToolAction::ShowPanel`), which docks any
   other tab. `dock::with_panels` drops their tabs from layouts saved when they still docked.
+  Panels with `Panel::in_properties` (Transform, and Layer: the active layer's color,
+  contact shadows and relighting, split out of the Layers panel) are sections of the
+  app's Properties tab instead (`app/properties.rs`, `PanelInfo::section`): each in a
+  `CollapsingHeader`, under one for the active tool (its hint and Leave Tool; its options
+  stay in the options bar). `show_tab` turns a request for a section into the Properties
+  tab and `reveal_section`, which unfolds it next frame; the palette lists sections as
+  "Properties › title". `with_panels` puts Properties where a layout's first section tab
+  was (saved layouts had Transform) and drops section tabs.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front

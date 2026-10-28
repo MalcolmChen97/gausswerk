@@ -613,6 +613,10 @@ impl Panel for TransformPanel {
         PanelCategory::Edit
     }
 
+    fn in_properties(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let target = ctx.target;
         if !target.is_selection() {

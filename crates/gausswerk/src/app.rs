@@ -42,6 +42,7 @@ mod orientation;
 mod palette;
 mod plugins;
 mod project;
+mod properties;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
 mod sandboxed;
 mod selection_ui;
@@ -176,6 +177,9 @@ pub struct GausswerkApp {
     dock: DockState<Tab>,
     /// Index into `registry.tools_mut()`; `None` = plain navigation.
     active_tool: Option<usize>,
+    /// A section of the Properties tab to unfold next frame, by title: it
+    /// was asked for (from the palette, the Window menu or a tool).
+    reveal_section: Option<String>,
     /// The selection stroke being gathered on the GPU or read back from it.
     pending_selection: Option<PendingSelection>,
     /// The last edit, if it is a selection made with a key (see
@@ -463,6 +467,7 @@ impl GausswerkApp {
             theme: Theme::default(),
             dock: dock::default_layout(&panels),
             active_tool: None,
+            reveal_section: None,
             pending_selection: None,
             amendable: None,
             histogram_request: None,
@@ -2096,6 +2101,7 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {
             title: p.title().to_owned(),
             category: p.category(),
             dialog: p.is_dialog(),
+            section: p.in_properties() && !p.is_dialog(),
         })
         .collect()
 }

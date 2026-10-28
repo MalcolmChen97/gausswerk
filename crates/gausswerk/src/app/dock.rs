@@ -20,6 +20,9 @@ pub enum Tab {
     Tools,
     Scene,
     History,
+    /// What belongs to what's being worked on: the active tool, and the
+    /// plugin panels that are its sections (Transform, Layer).
+    Properties,
     /// No longer shown: lighting is a plugin panel now ("Lighting"), which
     /// [`with_panels`] puts in its place. Kept so layouts saved with it
     /// still load.
@@ -36,6 +39,9 @@ pub struct PanelInfo {
     /// It opens as a floating dialog, never in the dock
     /// ([`gw_plugin_api::Panel::is_dialog`]).
     pub dialog: bool,
+    /// It's a section of the Properties tab, never a tab of its own
+    /// ([`gw_plugin_api::Panel::in_properties`]). Never true for a dialog.
+    pub section: bool,
 }
 
 impl Tab {
@@ -45,6 +51,7 @@ impl Tab {
             Self::Tools => "Tools",
             Self::Scene => "Scene",
             Self::History => "History",
+            Self::Properties => "Properties",
             Self::Lighting => "Lighting",
             Self::Panel(title) => title,
         }
@@ -56,7 +63,7 @@ impl Tab {
             Self::Viewport | Self::Tools => return None,
             Self::Scene => PanelCategory::Scene,
             Self::Lighting => PanelCategory::Setup,
-            Self::History => PanelCategory::Edit,
+            Self::History | Self::Properties => PanelCategory::Edit,
             Self::Panel(title) => panels
                 .iter()
                 .find(|p| p.title == *title)
@@ -66,13 +73,14 @@ impl Tab {
 }
 
 /// Every tab that can be closed and opened again, panels in registration
-/// order. Not the dialogs, which are never in the dock.
+/// order. Not the dialogs and sections of Properties, which are never in
+/// the dock.
 pub fn closable_tabs(panels: &[PanelInfo]) -> Vec<Tab> {
-    let mut tabs = vec![Tab::Scene, Tab::History];
+    let mut tabs = vec![Tab::Properties, Tab::Scene, Tab::History];
     tabs.extend(
         panels
             .iter()
-            .filter(|p| !p.dialog)
+            .filter(|p| !p.dialog && !p.section)
             .map(|p| Tab::Panel(p.title.clone())),
     );
     tabs
@@ -83,19 +91,25 @@ pub fn is_dialog(panels: &[PanelInfo], title: &str) -> bool {
     panels.iter().any(|p| p.title == title && p.dialog)
 }
 
+/// Whether `title` is a panel shown as a section of the Properties tab.
+pub fn is_section(panels: &[PanelInfo], title: &str) -> bool {
+    panels.iter().any(|p| p.title == title && p.section)
+}
+
 /// The viewport on the left; on the right the scene panels (layers,
-/// outliner), then exact edits and setup (lighting, captures) with info and
-/// history, then the panels that make or process splats.
+/// outliner), then properties, exact edits and setup (lighting, captures)
+/// with info and history, then the panels that make or process splats.
 pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     let tabs_of = |categories: &[PanelCategory]| -> Vec<Tab> {
         panels
             .iter()
-            .filter(|p| !p.dialog && categories.contains(&p.category))
+            .filter(|p| !p.dialog && !p.section && categories.contains(&p.category))
             .map(|p| Tab::Panel(p.title.clone()))
             .collect()
     };
     let scene = tabs_of(&[PanelCategory::Scene]);
-    let mut edit = tabs_of(&[PanelCategory::Edit, PanelCategory::Setup]);
+    let mut edit = vec![Tab::Properties];
+    edit.extend(tabs_of(&[PanelCategory::Edit, PanelCategory::Setup]));
     edit.extend([Tab::Scene, Tab::History]);
     let operations = tabs_of(&[
         PanelCategory::Generate,
@@ -108,7 +122,7 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     // `fraction` is the share of the left or upper node.
     let [_viewport, mut edit_node] = surface.split_right(NodeIndex::root(), 0.74, edit);
     if !scene.is_empty() {
-        [edit_node, _] = surface.split_above(edit_node, 0.34, scene);
+        [edit_node, _] = surface.split_above(edit_node, 0.25, scene);
     }
     if !operations.is_empty() {
         surface.split_below(edit_node, 0.45, operations);
@@ -116,8 +130,9 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     dock
 }
 
-/// A saved layout, without the old Tools tab or panels that are dialogs now,
-/// and with any panels it doesn't know about yet (added since it was saved).
+/// A saved layout, without the old Tools tab or panels that are dialogs or
+/// sections of Properties now, and with any panels it doesn't know about
+/// yet (added since it was saved).
 pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<Tab> {
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
@@ -137,7 +152,21 @@ pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<
     if let Some(path) = dock.find_tab(&Tab::Lighting) {
         dock.remove_tab(path);
     }
-    for panel in panels.iter().filter(|p| p.dialog) {
+    // Panels that became sections of Properties: it goes where the first
+    // of them was.
+    let sections: Vec<Tab> = panels
+        .iter()
+        .filter(|p| p.section)
+        .map(|p| Tab::Panel(p.title.clone()))
+        .collect();
+    if dock.find_tab(&Tab::Properties).is_none()
+        && let Some((_, tab)) = dock
+            .iter_all_tabs_mut()
+            .find(|(_, tab)| sections.contains(tab))
+    {
+        *tab = Tab::Properties;
+    }
+    for panel in panels.iter().filter(|p| p.dialog || p.section) {
         if let Some(path) = dock.find_tab(&Tab::Panel(panel.title.clone())) {
             dock.remove_tab(path);
         }
@@ -209,6 +238,7 @@ impl TabViewer for GausswerkApp {
             Tab::Tools | Tab::Lighting => {}
             Tab::Scene => self.scene_tab(ui),
             Tab::History => self.history_tab(ui),
+            Tab::Properties => self.properties_tab(ui),
             Tab::Panel(title) => self.plugin_panel_tab(ui, title),
         }
     }
