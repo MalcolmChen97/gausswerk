@@ -33,6 +33,9 @@ pub enum Tab {
 pub struct PanelInfo {
     pub title: String,
     pub category: PanelCategory,
+    /// It opens as a floating dialog, never in the dock
+    /// ([`gw_plugin_api::Panel::is_dialog`]).
+    pub dialog: bool,
 }
 
 impl Tab {
@@ -62,11 +65,22 @@ impl Tab {
     }
 }
 
-/// Every tab that can be closed and opened again, panels in registration order.
+/// Every tab that can be closed and opened again, panels in registration
+/// order. Not the dialogs, which are never in the dock.
 pub fn closable_tabs(panels: &[PanelInfo]) -> Vec<Tab> {
     let mut tabs = vec![Tab::Scene, Tab::History];
-    tabs.extend(panels.iter().map(|p| Tab::Panel(p.title.clone())));
+    tabs.extend(
+        panels
+            .iter()
+            .filter(|p| !p.dialog)
+            .map(|p| Tab::Panel(p.title.clone())),
+    );
     tabs
+}
+
+/// Whether `title` is a panel that opens as a dialog.
+pub fn is_dialog(panels: &[PanelInfo], title: &str) -> bool {
+    panels.iter().any(|p| p.title == title && p.dialog)
 }
 
 /// The viewport on the left; on the right the scene panels (layers,
@@ -76,7 +90,7 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     let tabs_of = |categories: &[PanelCategory]| -> Vec<Tab> {
         panels
             .iter()
-            .filter(|p| categories.contains(&p.category))
+            .filter(|p| !p.dialog && categories.contains(&p.category))
             .map(|p| Tab::Panel(p.title.clone()))
             .collect()
     };
@@ -102,8 +116,8 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     dock
 }
 
-/// A saved layout, without the old Tools tab and with any panels it doesn't
-/// know about yet (added since it was saved).
+/// A saved layout, without the old Tools tab or panels that are dialogs now,
+/// and with any panels it doesn't know about yet (added since it was saved).
 pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<Tab> {
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
@@ -122,6 +136,11 @@ pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<
     }
     if let Some(path) = dock.find_tab(&Tab::Lighting) {
         dock.remove_tab(path);
+    }
+    for panel in panels.iter().filter(|p| p.dialog) {
+        if let Some(path) = dock.find_tab(&Tab::Panel(panel.title.clone())) {
+            dock.remove_tab(path);
+        }
     }
     for tab in closable_tabs(panels) {
         if dock.find_tab(&tab).is_none() {
@@ -489,7 +508,8 @@ impl GausswerkApp {
         }
     }
 
-    fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
+    /// Draws the plugin panel `title`, in its tab or its dialog.
+    pub(super) fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
         let busy = self.pending_selection.is_some();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {

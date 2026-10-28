@@ -414,6 +414,15 @@ pub trait Panel {
         &[]
     }
 
+    /// Whether it opens as a floating dialog (from the Splats menu or the
+    /// command palette) instead of a tab in the dock: for operations that
+    /// are set up and run now and then, such as Decimate, which needn't
+    /// take dock space all the time. A dialog stays open after running, to
+    /// show the job's progress and run it again.
+    fn is_dialog(&self) -> bool {
+        false
+    }
+
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 

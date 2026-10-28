@@ -101,6 +101,10 @@ impl Panel for ShellPanel {
         PanelCategory::Process
     }
 
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
         let index = doc.active_layer;

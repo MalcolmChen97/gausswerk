@@ -290,6 +290,11 @@
   `icon_toggle`/`icon_value`), rarely changed ones in `widgets::more_options` (a popup). A
   panel's `PanelCategory` (Scene / Edit / Generate / Process / Other) groups the Window menu,
   places it in the default layout, and Generate/Process panels are listed in the Splats menu.
+  Panels with `Panel::is_dialog` (the six built-in Generate/Process ones) never dock:
+  `app/dialogs.rs` draws each open one as an `egui::Window` (`plugin_panel_tab` inside,
+  first placed at the viewport's top, vscroll past 80 % of the screen height), opened by
+  `GausswerkApp::show_tab` (Splats menu, palette, `ToolAction::ShowPanel`), which docks any
+  other tab. `dock::with_panels` drops their tabs from layouts saved when they still docked.
 - Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
   active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front

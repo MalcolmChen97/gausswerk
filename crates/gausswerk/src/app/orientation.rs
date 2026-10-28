@@ -15,8 +15,8 @@ const AXIS_LENGTH: f32 = 70.0;
 const CUBE_HALF: f32 = 26.0;
 /// Room the cube takes in the viewport's corner (it reaches √3 × its half
 /// edge from its center when seen corner-on), and its gap to the edges.
-const CUBE_AREA: f32 = 96.0;
-const CUBE_MARGIN: f32 = 8.0;
+pub(super) const CUBE_AREA: f32 = 96.0;
+pub(super) const CUBE_MARGIN: f32 = 8.0;
 
 /// Where the view cube goes in the viewport `rect`.
 pub(super) fn view_cube_area(rect: Rect) -> Rect {

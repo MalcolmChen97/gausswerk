@@ -291,6 +291,10 @@ impl Panel for MeshPanel {
         PanelCategory::Process
     }
 
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if !self.job.ui(ui) {
             let doc = ctx.document;

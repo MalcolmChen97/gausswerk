@@ -98,6 +98,10 @@ impl Panel for FillPanel {
         PanelCategory::Generate
     }
 
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let has_selection = ctx.target.selected > 0;
         if !self.job.ui(ui) {

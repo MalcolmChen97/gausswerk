@@ -340,6 +340,19 @@ impl GausswerkApp {
                 )
             });
         }
+        for (panel, (hint, keywords)) in panels.iter().zip(hints).filter(|(p, _)| p.dialog) {
+            out.push(Entry {
+                hint,
+                keywords,
+                ..Entry::new(
+                    format!("panel/{}", panel.title),
+                    panel.title.clone(),
+                    format!("Splats {} {}", icons::CARET_RIGHT, panel.category.label()),
+                    icons::APP_WINDOW,
+                    Action::Tab(Tab::Panel(panel.title.clone())),
+                )
+            });
+        }
 
         // The menu items, enabled and checked as their menus would show them.
         // In a block: the editor context borrows fields of `self` until it ends.
@@ -701,10 +714,7 @@ impl GausswerkApp {
     fn run_palette_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Tool(tool) => self.set_tool(tool),
-            Action::Tab(tab) => {
-                let panels = panel_infos(&mut self.registry);
-                dock::show_tab(&mut self.dock, tab, &panels);
-            }
+            Action::Tab(tab) => self.show_tab(tab),
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
                 let busy = self.pending_selection.is_some();

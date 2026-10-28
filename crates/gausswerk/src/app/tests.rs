@@ -454,14 +454,16 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Box Select")
     );
-    // A panel by a keyword.
-    run_from_palette(&mut harness, "reduce");
+    // A tab by its name, and a dialog by a keyword.
+    run_from_palette(&mut harness, "history");
     let active = harness
         .state_mut()
         .dock
         .find_active_focused()
         .map(|(_, t)| t.clone());
-    assert_eq!(active, Some(dock::Tab::Panel("Decimate".into())));
+    assert_eq!(active, Some(dock::Tab::History));
+    run_from_palette(&mut harness, "reduce");
+    assert!(harness.state().dialogs.is_open("Decimate"));
     // A menu item, by words of its name; it's remembered as recent.
     run_from_palette(&mut harness, "select all");
     assert_eq!(selected(&harness), 10_000);
@@ -2312,13 +2314,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     let half = selected(&harness);
     let (min, max) = doc(&harness).selection_bounds().unwrap();
 
-    // Show the Primitives tab (it shares its dock slot with other panels).
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Primitives".into()))
-        .expect("Primitives tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    open_panel(&mut harness, "Primitives");
     harness.get_by_label("Create Plane").click();
     harness.step();
     harness.step();
@@ -2440,12 +2436,7 @@ fn fill_holes_patches_the_selected_surface() {
     let before = doc(&harness).splats.len();
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Fill Holes".into()))
-        .expect("Fill Holes tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    open_panel(&mut harness, "Fill Holes");
     shot(&mut harness, "50_hole");
     harness.get_by_label("Fill holes").click();
     harness.step();
@@ -3527,13 +3518,29 @@ fn splat_sphere(r: f32, count: usize) -> SplatCloud {
     cloud
 }
 
+/// Shows the panel `title`: its tab, or its dialog (whose first frame is
+/// a sizing pass, so two steps).
 fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel(title.into()))
-        .unwrap_or_else(|| panic!("{title} tab"));
-    dock.set_active_tab(path).expect("tab exists");
+    harness.state_mut().show_tab(dock::Tab::Panel(title.into()));
+    harness.run_steps(2);
+}
+
+/// Closes the dialog `title`, which in the small test window covers the
+/// middle of the viewport.
+fn close_dialog(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
+    harness.state_mut().dialogs.close(title);
     harness.step();
+}
+
+/// Drags the dialog `title` by its title bar as far right as it goes (over
+/// the dock), off the middle of the viewport in the small test window.
+fn move_dialog_aside(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
+    // The window's node: its title bar is at the top.
+    let window = harness
+        .get_by_role_and_label(egui::accesskit::Role::Window, title)
+        .rect();
+    let bar = egui::pos2(window.center().x, window.top() + 12.0);
+    drag(harness, bar, bar + egui::vec2(400.0, 0.0));
 }
 
 #[test]
@@ -3560,6 +3567,7 @@ fn splats_convert_to_a_mesh_layer() {
     let stats = scene.stats();
     assert!(stats.triangles > 1000, "{stats:?}");
     // The mesh covers the sphere, in the splats' color.
+    close_dialog(&mut harness, "Splats to Mesh");
     shot(&mut harness, "61_mesh_sphere");
     assert!(is_red(pixel_at(&mut harness, center)));
 
@@ -3637,6 +3645,8 @@ fn outer_shell_selects_the_inside() {
     }
     harness.step();
     let center = screen_pos(&harness, target);
+    // The preview shows while the panel does.
+    move_dialog_aside(&mut harness, "Outer Shell");
     shot(&mut harness, "outer_shell_preview");
     assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
     // The panel is small in the test window: scroll to the checkbox (animated).
@@ -4130,8 +4140,12 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
         return;
     };
     open_panel(&mut harness, "Decimate");
+    shot(&mut harness, "decimate_dialog");
+    move_dialog_aside(&mut harness, "Decimate");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
-    harness.get_by_label("Decimate").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate")
+        .click();
     harness.step();
     harness.step();
     finish_job(&mut harness);
@@ -5018,6 +5032,27 @@ fn an_old_lighting_tab_becomes_the_panel_in_place() {
         .expect("panel");
     let history = dock.find_tab(&dock::Tab::History).expect("history");
     assert_eq!(lighting.node_path(), history.node_path());
+}
+
+/// Panels that are dialogs stay out of the dock: new layouts, the Window
+/// menu's tabs, and layouts saved while they were still tabs.
+#[test]
+fn dialog_panels_stay_out_of_the_dock() {
+    let mut registry = plugins::registry();
+    let panels = panel_infos(&mut registry);
+    let decimate = dock::Tab::Panel("Decimate".into());
+    assert!(dock::is_dialog(&panels, "Decimate"));
+    assert!(dock::default_layout(&panels).find_tab(&decimate).is_none());
+    assert!(!dock::closable_tabs(&panels).contains(&decimate));
+    let mut old = DockState::new(vec![dock::Tab::Viewport]);
+    old.main_surface_mut().split_right(
+        egui_dock::NodeIndex::root(),
+        0.7,
+        vec![dock::Tab::History, decimate.clone()],
+    );
+    let dock = dock::with_panels(old, &panels);
+    assert!(dock.find_tab(&decimate).is_none());
+    assert!(dock.find_tab(&dock::Tab::History).is_some());
 }
 
 /// Pixels in the frustums' amber.

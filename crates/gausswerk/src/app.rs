@@ -32,6 +32,7 @@ macro_rules! editor_context {
 }
 
 mod capture;
+mod dialogs;
 mod dock;
 mod edit;
 mod jobs;
@@ -266,6 +267,8 @@ pub struct GausswerkApp {
     show_plugins: bool,
     /// The command palette (Ctrl+K).
     palette: palette::Palette,
+    /// Panels open as floating dialogs.
+    dialogs: dialogs::Dialogs,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
     /// given; tests answer it themselves.
     pick_folder: FolderPicker,
@@ -497,6 +500,7 @@ impl GausswerkApp {
             show_licenses: false,
             show_plugins: false,
             palette: palette::Palette::default(),
+            dialogs: dialogs::Dialogs::default(),
             pick_folder: Box::new(pick_folder),
             status,
             summary: String::new(),
@@ -1415,10 +1419,7 @@ impl GausswerkApp {
                 ToolAction::Pick(px, handle) => {
                     self.request_tool_pick(px, handle, ctx.pixels_per_point());
                 }
-                ToolAction::ShowPanel(title) => {
-                    let panels = panel_infos(&mut self.registry);
-                    dock::show_tab(&mut self.dock, Tab::Panel(title), &panels);
-                }
+                ToolAction::ShowPanel(title) => self.show_tab(Tab::Panel(title)),
                 ToolAction::OpenDialog(mode) => {
                     let mode = match mode {
                         OpenMode::Open => LoadMode::Open,
@@ -1842,17 +1843,28 @@ impl GausswerkApp {
                 self.view_settings_ui(ui, true);
             });
             let panels = panel_infos(&mut self.registry);
-            // Panels that make or process splats, to bring up from a menu.
+            // The dialogs, and any panels that make or process splats.
             ui.menu_button("Splats", |ui| {
-                for category in [PanelCategory::Generate, PanelCategory::Process] {
+                for category in PanelCategory::ALL {
+                    let operation =
+                        matches!(category, PanelCategory::Generate | PanelCategory::Process);
+                    let listed: Vec<_> = panels
+                        .iter()
+                        .filter(|p| p.category == category && (p.dialog || operation))
+                        .collect();
+                    if listed.is_empty() {
+                        continue;
+                    }
                     ui.label(egui::RichText::new(category.label()).weak());
-                    for panel in panels.iter().filter(|p| p.category == category) {
-                        if ui.button(&panel.title).clicked() {
-                            dock::show_tab(
-                                &mut self.dock,
-                                Tab::Panel(panel.title.clone()),
-                                &panels,
-                            );
+                    for panel in listed {
+                        // The ellipsis: it asks for settings before it runs.
+                        let name = if panel.dialog {
+                            format!("{}…", panel.title)
+                        } else {
+                            panel.title.clone()
+                        };
+                        if ui.button(name).clicked() {
+                            self.show_tab(Tab::Panel(panel.title.clone()));
                             ui.close();
                         }
                     }
@@ -2088,6 +2100,7 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {
         .map(|p| dock::PanelInfo {
             title: p.title().to_owned(),
             category: p.category(),
+            dialog: p.is_dialog(),
         })
         .collect()
 }
@@ -2215,6 +2228,7 @@ impl eframe::App for GausswerkApp {
                 self.dock = dock;
             });
 
+        self.dialogs_ui(&ctx);
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
         self.plugins_window(&ctx);

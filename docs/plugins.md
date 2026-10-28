@@ -165,6 +165,12 @@ groups it in the Window menu and places it in the default layout: `Scene` (layer
 nodes), `Edit` (exact edits), `Setup` (lighting, captures), `Generate`, `Process` or
 `Other`. Generate and Process panels are also listed in the Splats menu.
 
+A panel for an operation that is set up and run now and then (Decimate, Fill Holes)
+returns `true` from `is_dialog()`: it then opens as a floating window from the Splats
+menu (as "Decimate…") or the command palette instead of taking a dock tab, and stays
+open after running so its job's progress shows. Its `ui` is the same either way.
+Sandboxed panels are always tabs so far.
+
 `viewport_overlay` lets a panel draw over the viewport every frame, whether its tab
 is open or not. The Capture panel uses it to draw a capture's cameras.
 

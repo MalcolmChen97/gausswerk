@@ -118,6 +118,10 @@ impl Panel for DecimatePanel {
         PanelCategory::Process
     }
 
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let selected = ctx.target.selected;
         let available = self.available(ctx.document, selected);

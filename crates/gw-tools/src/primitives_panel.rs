@@ -404,6 +404,10 @@ impl Panel for PrimitivesPanel {
         PanelCategory::Generate
     }
 
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if !self.sized {
             // Start at a size that fits the view.
