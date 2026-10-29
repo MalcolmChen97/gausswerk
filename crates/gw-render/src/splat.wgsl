@@ -166,6 +166,11 @@ const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
 const NEAR_GRAY = vec3<f32>(0.85, 0.95, 1.15);
 const FAR_GRAY = vec3<f32>(1.1, 0.95, 0.8);
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, MAX_LAYERS - 1u)];
+}
+
 fn lattice_point(i: u32) -> vec3<f32> {
     return u.lattice[i].xyz;
 }

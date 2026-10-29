@@ -68,6 +68,11 @@ struct AttributeParams {
 // counts of the selected ones.
 @group(0) @binding(7) var<storage, read_write> histogram: array<atomic<u32>>;
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, arrayLength(&layers) - 1u)];
+}
+
 // `project.wgsl`'s lattice code calls this; attributes ignore previews.
 fn lattice_point(i: u32) -> vec3<f32> {
     return vec3<f32>(0.0);

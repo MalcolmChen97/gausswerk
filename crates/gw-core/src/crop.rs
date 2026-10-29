@@ -1,7 +1,9 @@
-//! Crop volumes: a box or sphere per layer outside which its splats are
-//! treated as hidden everywhere (drawing, picking, selecting, export,
-//! collision), until the crop is applied (the cut splats become deleted)
-//! or removed. See `docs/design/scene-setup.md`.
+//! Crops: boxes and spheres per layer that hide some of its splats
+//! everywhere (drawing, picking, selecting, export, collision), until the
+//! crop is applied (the cut splats become deleted) or removed. A crop is a
+//! list of volumes, each keeping what's inside it or cutting it away, so
+//! several boxes can trim a layer that no single box fits. See
+//! `docs/design/scene-setup.md`.
 
 use glam::Vec3;
 
@@ -25,22 +27,20 @@ impl CropShape {
     }
 }
 
-/// A layer's crop volume.
+/// One box or sphere of a crop.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Crop {
+pub struct CropVolume {
     pub shape: CropShape,
     /// The unit volume (the cube from −1 to 1, or the unit sphere) to layer
     /// space: its scale is the half size. In layer space, so the crop moves
     /// with the layer.
     pub volume: Trs,
-    /// Keep the outside instead (cut a hole).
-    pub invert: bool,
-    /// Turned off, the crop is kept but cuts nothing.
-    pub enabled: bool,
+    /// Cuts away what's inside instead of keeping it.
+    pub cut: bool,
 }
 
-impl Crop {
-    /// A crop of `shape` around the layer-space box `min`..`max`.
+impl CropVolume {
+    /// A keeping volume of `shape` around the layer-space box `min`..`max`.
     pub fn around(shape: CropShape, min: Vec3, max: Vec3) -> Self {
         let half = ((max - min) * 0.5).max(Vec3::splat(1e-6));
         // A sphere round the box reaches its corners.
@@ -55,8 +55,7 @@ impl Crop {
                 rotation: glam::Quat::IDENTITY,
                 scale: half,
             },
-            invert: false,
-            enabled: true,
+            cut: false,
         }
     }
 
@@ -66,17 +65,59 @@ impl Crop {
         (v.rotation.inverse() * (local - v.translation)) / v.scale
     }
 
+    /// Whether the layer-space point `local` is inside.
+    pub fn contains(&self, local: Vec3) -> bool {
+        let u = self.to_unit(local);
+        match self.shape {
+            CropShape::Box => u.abs().max_element() <= 1.0,
+            CropShape::Sphere => u.length_squared() <= 1.0,
+        }
+    }
+}
+
+/// A layer's crop: a splat is kept if it's inside one of the keeping
+/// volumes (or there are none) and inside none of the cutting ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crop {
+    pub volumes: Vec<CropVolume>,
+    /// Turned off, the crop is kept but cuts nothing.
+    pub enabled: bool,
+}
+
+impl Crop {
+    /// A crop of one volume.
+    pub fn new(volume: CropVolume) -> Self {
+        Self {
+            volumes: vec![volume],
+            enabled: true,
+        }
+    }
+
+    /// A crop keeping what's in a `shape` around the layer-space box
+    /// `min`..`max`.
+    pub fn around(shape: CropShape, min: Vec3, max: Vec3) -> Self {
+        Self::new(CropVolume::around(shape, min, max))
+    }
+
     /// Whether a splat centered at `local` (layer space) is kept.
     pub fn keeps(&self, local: Vec3) -> bool {
         if !self.enabled {
             return true;
         }
-        let u = self.to_unit(local);
-        let inside = match self.shape {
-            CropShape::Box => u.abs().max_element() <= 1.0,
-            CropShape::Sphere => u.length_squared() <= 1.0,
-        };
-        inside != self.invert
+        let mut any_keep = false;
+        let mut kept = false;
+        for v in &self.volumes {
+            let inside = v.contains(local);
+            if v.cut {
+                if inside {
+                    return false;
+                }
+            } else {
+                any_keep = true;
+                kept |= inside;
+            }
+        }
+        kept || !any_keep
     }
 }
 
@@ -121,7 +162,7 @@ pub struct ApplyCrop {
 impl ApplyCrop {
     /// `None` if layer `layer` has no crop turned on.
     pub fn new(doc: &Document, layer: usize) -> Option<Self> {
-        let crop = doc.layers[layer].crop.filter(|c| c.enabled)?;
+        let crop = doc.layers[layer].crop.clone().filter(|c| c.enabled)?;
         let cut = doc
             .layer_indices(layer)
             .into_iter()
@@ -154,7 +195,7 @@ impl Command for ApplyCrop {
             doc.state[i as usize].set(SplatState::DELETED, false);
         }
         doc.dirty.state.mark_indices(&self.cut);
-        doc.layers[self.layer].crop = Some(self.crop);
+        doc.layers[self.layer].crop = Some(self.crop.clone());
     }
 }
 
@@ -163,30 +204,33 @@ mod tests {
     use super::*;
     use crate::SplatCloud;
 
-    fn crop(shape: CropShape) -> Crop {
-        Crop {
+    fn volume(shape: CropShape) -> CropVolume {
+        CropVolume {
             shape,
             volume: Trs {
                 translation: Vec3::new(1.0, 0.0, 0.0),
                 rotation: glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_4),
                 scale: Vec3::new(2.0, 1.0, 1.0),
             },
-            invert: false,
-            enabled: true,
+            cut: false,
         }
     }
 
     #[test]
     fn a_turned_box_keeps_what_is_inside() {
-        let c = crop(CropShape::Box);
+        let c = Crop::new(volume(CropShape::Box));
         // Along the box's long axis (turned 45°), 1.9 from its center.
         let along = Vec3::new(1.0, 1.0, 0.0).normalize() * 1.9;
         assert!(c.keeps(Vec3::new(1.0, 0.0, 0.0) + along));
         // Not as far across it.
         let across = Vec3::new(-1.0, 1.0, 0.0).normalize() * 1.1;
         assert!(!c.keeps(Vec3::new(1.0, 0.0, 0.0) + across));
-        let inverted = Crop { invert: true, ..c };
-        assert!(!inverted.keeps(Vec3::new(1.0, 0.0, 0.0)));
+        let cut = Crop::new(CropVolume {
+            cut: true,
+            ..volume(CropShape::Box)
+        });
+        assert!(!cut.keeps(Vec3::new(1.0, 0.0, 0.0)));
+        assert!(cut.keeps(Vec3::splat(100.0)));
         let off = Crop {
             enabled: false,
             ..c
@@ -202,6 +246,39 @@ mod tests {
         let b = Crop::around(CropShape::Box, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
         assert!(b.keeps(Vec3::new(1.99, 0.01, 1.0)));
         assert!(!b.keeps(Vec3::new(2.01, 1.0, 1.0)));
+    }
+
+    #[test]
+    fn keeping_volumes_add_up_and_cutting_ones_take_away() {
+        let unit = |x: f32, cut| CropVolume {
+            cut,
+            ..CropVolume::around(
+                CropShape::Box,
+                Vec3::new(x, 0.0, 0.0),
+                Vec3::new(x + 1.0, 1.0, 1.0),
+            )
+        };
+        // Keep 0..1 and 2..3 along x, cut 2.5..3.5.
+        let crop = Crop {
+            volumes: vec![unit(0.0, false), unit(2.0, false), unit(2.5, true)],
+            enabled: true,
+        };
+        let at = |x| crop.keeps(Vec3::new(x, 0.5, 0.5));
+        assert!(at(0.5) && at(2.2));
+        assert!(!at(1.5) && !at(2.7) && !at(3.2) && !at(5.0));
+        // Only cuts: everything else stays.
+        let holes = Crop {
+            volumes: vec![unit(0.0, true), unit(2.0, true)],
+            enabled: true,
+        };
+        assert!(!holes.keeps(Vec3::new(0.5, 0.5, 0.5)));
+        assert!(holes.keeps(Vec3::new(1.5, 0.5, 0.5)) && holes.keeps(Vec3::splat(-9.0)));
+        // No volumes cut nothing.
+        let empty = Crop {
+            volumes: vec![],
+            enabled: true,
+        };
+        assert!(empty.keeps(Vec3::ZERO));
     }
 
     #[test]

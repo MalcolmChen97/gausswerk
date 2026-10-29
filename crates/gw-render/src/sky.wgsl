@@ -66,6 +66,11 @@ const SELECTED: u32 = 1u;
 // Each direction adds a weight of at most 1, and there are at most 64.
 const SUM_SCALE: f32 = 1000.0;
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, arrayLength(&layers) - 1u)];
+}
+
 fn lattice_point(i: u32) -> vec3<f32> {
     return sky.lattice[i].xyz;
 }

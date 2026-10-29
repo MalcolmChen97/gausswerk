@@ -329,12 +329,11 @@ impl BakeTask {
                 gw_render::scene::collect_draws(s, p, &mut casters);
             }
         }
-        let params = all[request.layer];
+        let params = all[request.layer].clone();
         let spacing = request.spacing;
+        let model = params.model;
         // Cloning a scene only clones `Arc`s to its meshes, so it's cheap.
-        let placing = Background::spawn(ctx, move || {
-            gw_core::bake::place(&scene, params.model, spacing)
-        });
+        let placing = Background::spawn(ctx, move || gw_core::bake::place(&scene, model, spacing));
         Ok(Self {
             phase: BakePhase::Placing(placing),
             layer: layer.clone(),

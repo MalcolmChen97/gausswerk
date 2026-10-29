@@ -123,7 +123,9 @@ fn ellipse_axes(cov: vec3<f32>) -> EllipseAxes {
     return e;
 }
 
-// Per-layer settings, one entry per layer in the `layers` storage buffer.
+// Per-layer settings, one entry per layer in the `layers` buffer, followed by
+// an entry per crop volume (`placement.rs`'s `layer_table`). Each shader
+// reads entries through its own `layer_entry(i)`.
 struct LayerGpu {
     // Local to world.
     model: mat4x4<f32>,
@@ -131,13 +133,16 @@ struct LayerGpu {
     // Color adjustment (hue, saturation, brightness) applied to linear RGB.
     color: mat3x3<f32>,
     // x: opacity multiplier, y: 1 if visible, z: flags (CONTACT_CASTS |
-    // CONTACT_RECEIVES | CONTACT_CAPTURED | LAYER_RELIT), w: crop shape (0:
-    // none, 1: box, 2: sphere; negative: inverted, keeping the outside).
+    // CONTACT_RECEIVES | CONTACT_CAPTURED | LAYER_RELIT). A crop volume's
+    // entry: w is its shape (1: box, 2: sphere; negative: it cuts).
     params: vec4<f32>,
-    // Layer space to the crop's unit volume: the rows of an affine transform.
+    // A crop volume's entry: layer space to its unit volume, the rows of an
+    // affine transform.
     crop_x: vec4<f32>,
     crop_y: vec4<f32>,
     crop_z: vec4<f32>,
+    // x: the entry of the layer's first crop volume, y: how many it has.
+    crops: vec4<f32>,
 };
 
 const CONTACT_CASTS: u32 = 1u;
@@ -155,21 +160,34 @@ fn layer_relit(layer: LayerGpu) -> bool {
 }
 
 // Whether a splat centered at `local` (layer space) is left by the layer's
-// crop. Mirrors `gw_core::crop::Crop::keeps`.
+// crop: inside one of its keeping volumes (or there are none) and inside none
+// of its cutting ones. Mirrors `gw_core::crop::Crop::keeps`.
 fn layer_keeps(layer: LayerGpu, local: vec3<f32>) -> bool {
-    let shape = layer.params.w;
-    if shape == 0.0 {
-        return true;
-    }
+    let first = u32(layer.crops.x);
+    let count = u32(layer.crops.y);
     let p = vec4<f32>(local, 1.0);
-    let u = vec3<f32>(dot(layer.crop_x, p), dot(layer.crop_y, p), dot(layer.crop_z, p));
-    var inside: bool;
-    if abs(shape) == 2.0 {
-        inside = dot(u, u) <= 1.0;
-    } else {
-        inside = all(abs(u) <= vec3<f32>(1.0));
+    var any_keep = false;
+    var kept = false;
+    for (var k = 0u; k < count; k++) {
+        let volume = layer_entry(first + k);
+        let shape = volume.params.w;
+        let u = vec3<f32>(dot(volume.crop_x, p), dot(volume.crop_y, p), dot(volume.crop_z, p));
+        var inside: bool;
+        if abs(shape) == 2.0 {
+            inside = dot(u, u) <= 1.0;
+        } else {
+            inside = all(abs(u) <= vec3<f32>(1.0));
+        }
+        if shape < 0.0 {
+            if inside {
+                return false;
+            }
+        } else {
+            any_keep = true;
+            kept = kept || inside;
+        }
     }
-    return inside != (shape < 0.0);
+    return kept || !any_keep;
 }
 
 // Whether a splat of `layer` centered at `local` is drawn as far as its layer

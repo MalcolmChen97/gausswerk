@@ -59,8 +59,11 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   single padded `splats.ply` with `gw_layer` still reads),
   `meshes/<n>.glb` (`write_scene_glb`; node visibility/tint/opacity in `extras.gausswerk`, read
   back by `read_gltf`), `environment.hdr`. Layer records hold name, visibility, transform, colour, contact
-  shadows, relit, capture folder and `crop` (shape `"box"`/`"sphere"`, volume, invert, enabled;
-  an unknown shape or invalid volume reads as no crop), and `plugin_data` (plugins' strings by
+  shadows, relit, capture folder and `crop` (its first volume's shape `"box"`/`"sphere"`,
+  volume and invert (= cuts), then enabled, and the other volumes in `more` (same three
+  fields), so a one-volume crop is written as before multi-volume crops and older versions
+  read the first volume; volumes with an unknown shape or invalid transform are left out, a
+  crop with none left reads as no crop), and `plugin_data` (plugins' strings by
   key, `Layer::plugin_data`; the scene's `Document::plugin_data` is a top-level `plugin_data`;
   both left out when empty). Stored entries are read straight from the bytes.
   Deleted splats, removed layers and undo history aren't saved (the session keeps them; they're

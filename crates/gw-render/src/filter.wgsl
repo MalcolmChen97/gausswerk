@@ -42,6 +42,11 @@ struct GwFilterParams {
 @group(0) @binding(5) var<storage, read> gw_layers: array<LayerGpu>;
 // Binding 6 is the output, declared by the entry point's file.
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return gw_layers[min(i, arrayLength(&gw_layers) - 1u)];
+}
+
 // `project.wgsl`'s lattice code calls this; filters ignore previews.
 fn lattice_point(i: u32) -> vec3<f32> {
     return vec3<f32>(0.0);

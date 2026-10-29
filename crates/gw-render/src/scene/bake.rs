@@ -706,7 +706,7 @@ impl SceneRenderer {
         BakeJob {
             baked: vec![0.0; placement.samples.len() * BAKED_FLOATS],
             placement,
-            layer: *layer,
+            layer: layer.clone(),
             settings: *settings,
             exposure: lighting.exposure.exp2(),
             tone: crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,

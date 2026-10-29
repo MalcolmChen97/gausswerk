@@ -749,7 +749,7 @@ mod tests {
             .map(|l| LayerParams {
                 model: l.transform.matrix(),
                 visible: l.is_shown(),
-                crop: l.crop,
+                crop: l.crop.clone(),
                 ..Default::default()
             })
             .collect();

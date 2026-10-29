@@ -56,6 +56,11 @@ struct SelectParams {
 // 1 inside the lasso, per viewport pixel.
 @group(1) @binding(1) var mask: texture_2d<u32>;
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, arrayLength(&layers) - 1u)];
+}
+
 fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
 }

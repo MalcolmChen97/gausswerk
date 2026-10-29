@@ -24,7 +24,7 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use gw_core::crop::{Crop, CropShape};
+use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::environment::HdrImage;
 use gw_core::plugin_data::PluginData;
 use gw_core::{
@@ -486,7 +486,7 @@ impl LayerEntry {
                 .as_ref()
                 .filter(|c| c.frame != gw_core::capture::Similarity::IDENTITY)
                 .map(|c| FrameEntry::from(c.frame)),
-            crop: layer.crop.map(CropEntry::from),
+            crop: layer.crop.as_ref().and_then(CropEntry::new),
             plugin_data: layer.plugin_data.clone(),
         }
     }
@@ -601,41 +601,74 @@ impl FrameEntry {
     }
 }
 
-/// A layer's crop volume (`gw_core::crop::Crop`).
+/// A layer's crop (`gw_core::crop::Crop`). Its first volume is in the
+/// entry itself, as when a crop had only one, the others in `more`.
 #[derive(Serialize, Deserialize)]
 struct CropEntry {
+    #[serde(flatten)]
+    first: CropVolumeEntry,
+    #[serde(default = "yes")]
+    enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    more: Vec<CropVolumeEntry>,
+}
+
+/// A crop volume (`gw_core::crop::CropVolume`).
+#[derive(Serialize, Deserialize)]
+struct CropVolumeEntry {
     /// `"box"` or `"sphere"`.
     shape: String,
     volume: TrsEntry,
-    #[serde(default)]
-    invert: bool,
-    #[serde(default = "yes")]
-    enabled: bool,
+    /// Cuts away what's inside.
+    #[serde(default, rename = "invert")]
+    cut: bool,
 }
 
-impl From<Crop> for CropEntry {
-    fn from(c: Crop) -> Self {
+impl From<&CropVolume> for CropVolumeEntry {
+    fn from(v: &CropVolume) -> Self {
         Self {
-            shape: c.shape.label().to_lowercase(),
-            volume: c.volume.into(),
-            invert: c.invert,
-            enabled: c.enabled,
+            shape: v.shape.label().to_lowercase(),
+            volume: v.volume.into(),
+            cut: v.cut,
         }
     }
 }
 
-impl CropEntry {
-    /// `None` for a shape this version doesn't know or an unusable volume
-    /// (the layer then just isn't cropped).
-    fn to_crop(&self) -> Option<Crop> {
+impl CropVolumeEntry {
+    /// `None` for a shape this version doesn't know or an unusable volume.
+    fn to_volume(&self) -> Option<CropVolume> {
         let shape = CropShape::ALL
             .into_iter()
             .find(|s| s.label().eq_ignore_ascii_case(&self.shape))?;
         let volume = self.volume.to_trs();
-        volume.is_valid().then_some(Crop {
+        volume.is_valid().then_some(CropVolume {
             shape,
             volume,
-            invert: self.invert,
+            cut: self.cut,
+        })
+    }
+}
+
+impl CropEntry {
+    /// `None` for a crop without volumes.
+    fn new(c: &Crop) -> Option<Self> {
+        let (first, more) = c.volumes.split_first()?;
+        Some(Self {
+            first: first.into(),
+            enabled: c.enabled,
+            more: more.iter().map(CropVolumeEntry::from).collect(),
+        })
+    }
+
+    /// Leaves out volumes this version can't use; `None` if none are left
+    /// (the layer then just isn't cropped).
+    fn to_crop(&self) -> Option<Crop> {
+        let volumes: Vec<CropVolume> = std::iter::once(&self.first)
+            .chain(&self.more)
+            .filter_map(CropVolumeEntry::to_volume)
+            .collect();
+        (!volumes.is_empty()).then_some(Crop {
+            volumes,
             enabled: self.enabled,
         })
     }
@@ -734,10 +767,12 @@ mod tests {
         doc.layers[0].contact_shadows.captured = false;
         doc.layers[0].contact_shadows.receives = false;
         doc.layers[0].relit = false;
-        doc.layers[0].crop = Some(Crop {
-            invert: true,
-            ..Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE)
+        let mut crop = Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE);
+        crop.volumes.push(CropVolume {
+            cut: true,
+            ..CropVolume::around(CropShape::Box, Vec3::ZERO, Vec3::splat(0.5))
         });
+        doc.layers[0].crop = Some(crop);
         let mut mesh = Layer::mesh("mesh", mesh_scene());
         mesh.visible = false;
         mesh.transform.scale = Vec3::splat(2.0);
@@ -828,6 +863,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let read = round_trip(&doc, None);
         assert!(last(&read).capture.is_none());
+    }
+
+    #[test]
+    fn a_crop_from_before_crops_had_several_volumes_reads() {
+        let json = r#"{"shape": "sphere", "invert": true,
+            "volume": {"translation": [1, 2, 3], "rotation": [0, 0, 0, 1], "scale": [2, 2, 2]}}"#;
+        let entry: CropEntry = serde_json::from_str(json).unwrap();
+        let crop = entry.to_crop().unwrap();
+        assert!(crop.enabled);
+        assert_eq!(crop.volumes.len(), 1);
+        let v = crop.volumes[0];
+        assert!(v.cut && v.shape == CropShape::Sphere);
+        assert_eq!(v.volume.translation, Vec3::new(1.0, 2.0, 3.0));
+        // And a crop of one volume is written as before.
+        let written = serde_json::to_value(CropEntry::new(&crop).unwrap()).unwrap();
+        assert!(written.get("more").is_none() && written["invert"] == true);
     }
 
     #[test]

@@ -257,18 +257,27 @@
   only see what's drawn, so overlapping scans can be paired. `ToolAction::PreviewLayer` can
   now be sent for several layers per frame.
 - Crop (C, `gw_tools::CropTool`, data in `gw_core::crop`): a per-layer `Crop` (`Layer::crop`:
-  Box or Sphere (an ellipsoid when scaled unevenly), `volume` = unit volume → layer space as a
-  `Trs`, so it moves with the layer; `invert` keeps the outside; `enabled`). Cropped splats
+  `volumes` + `enabled`). Each `CropVolume` is a Box or Sphere (an ellipsoid when scaled
+  unevenly), `volume` = unit volume → layer space as a `Trs`, so it moves with the layer, and
+  Keep or `cut`. A splat is kept if it's inside some keeping volume (or there are none) and in
+  no cutting one, so several boxes trim what no single box fits (a door and steps cut out of a
+  facade), and the Layers panel toggle shows the layer whole again. Cropped splats
   count as hidden everywhere: `Document::is_kept` / `is_drawn` on the CPU (selection and
   counts, export `flatten`, meshing, collision, framing, walk scale guess) and `layer_shows` in
   every shader (draw, pick, select, attributes, sky maps, relighting). Changing it is a
-  `SetLayer`; the layer table is rewritten every frame, so no GPU resync. The tool: Add box /
-  sphere (`crop::fit_box`: 2nd–98th percentile box of the layer's splats, `even_range`), six
-  face dots dragged along their axis in screen space (`resized`: the opposite face stays),
-  a translate + rotate gizmo for the whole volume (world ↔ layer space through the layer's
-  `Trs`; exact for uniformly scaled layers), previews via `PreviewLayer`, one edit on release.
-  Options: shape, Invert, On, Fit to selection, Apply crop (`ApplyCrop`: the cut splats
-  become `DELETED`, the crop is removed; one undo step), Remove crop. The Layers panel shows a
+  `SetLayer`; the layer table is rewritten every frame, so no GPU resync. The tool edits one
+  volume at a time (`CropTool::active`): the first Add box / sphere keeps
+  (`crop::fit_box`: 2nd–98th percentile box of the layer's splats, `even_range`); later ones
+  cut, fitted to the selection if there is one, else half the size of the edited volume in
+  its middle. Six face dots per volume dragged along their axis in screen space (`resized`:
+  the opposite face stays; pressing another volume's dot edits that volume), a translate +
+  rotate gizmo for the edited volume (world ↔ layer space through the layer's `Trs`; exact
+  for uniformly scaled layers), previews via `PreviewLayer`, one edit on release. Keeping
+  volumes are drawn orange, cutting ones red, the others dimmer. Options (icons, so Apply
+  crop stays in view in a 900 px window): Add box / sphere, the edited volume (a list once
+  there are several), shape, Keep / Cut, On, Apply crop (`ApplyCrop`: the cut splats become
+  `DELETED`, the crop is removed; one undo step); More options: Fit to selection, Remove
+  volume, Remove crop. The Layers panel shows a
   crop toggle on cropped layers. Not done: drawing the cut part ghosted while the tool is
   active (it's just hidden), crops on mesh layers.
 - Measure (U, `gw_tools::MeasureTool`): two clicked points make a segment, a further plain

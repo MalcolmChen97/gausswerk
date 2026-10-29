@@ -29,6 +29,11 @@ struct PickParams {
 @group(0) @binding(4) var<storage, read_write> picks: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, arrayLength(&layers) - 1u)];
+}
+
 fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
 }

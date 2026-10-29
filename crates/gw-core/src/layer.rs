@@ -117,8 +117,8 @@ pub struct Layer {
     /// Splat layers: the capture (COLMAP cameras, priors) the splats were
     /// trained from, in the layer's local space, if one is attached.
     pub capture: Option<CaptureRef>,
-    /// Splat layers: a crop volume outside which the splats count as hidden
-    /// (see [`crate::crop`]).
+    /// Splat layers: crop volumes that hide the splats outside them (or
+    /// inside cutting ones), see [`crate::crop`].
     pub crop: Option<Crop>,
     /// Deleted layers stay in [`Document::layers`] so indices stay stable.
     pub removed: bool,
@@ -157,7 +157,7 @@ impl Layer {
     /// Whether a splat of this layer centered at `local` (layer space) is
     /// left by its crop, if it has one.
     pub fn keeps(&self, local: glam::Vec3) -> bool {
-        self.crop.is_none_or(|c| c.keeps(local))
+        self.crop.as_ref().is_none_or(|c| c.keeps(local))
     }
 
     /// Exists and is visible.

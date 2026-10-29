@@ -99,6 +99,11 @@ fn args() {
 // Sums reach the run's direction count (64) at most: 16 bits hold 128.
 const SUM_SCALE: f32 = 256.0;
 
+// `project.wgsl`'s crop code reads crop volumes through this.
+fn layer_entry(i: u32) -> LayerGpu {
+    return layers[min(i, arrayLength(&layers) - 1u)];
+}
+
 fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
 }

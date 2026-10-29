@@ -121,7 +121,10 @@ impl LayersPanel {
             Action::SetCropEnabled(index, enabled) => {
                 let old = &doc.layers[index];
                 let layer = Layer {
-                    crop: old.crop.map(|c| gw_core::crop::Crop { enabled, ..c }),
+                    crop: old
+                        .crop
+                        .clone()
+                        .map(|c| gw_core::crop::Crop { enabled, ..c }),
                     ..old.clone()
                 };
                 let name = if enabled { "Crop On" } else { "Crop Off" };
@@ -336,7 +339,7 @@ impl LayersPanel {
                 {
                     actions.push(Action::SetVisible(index, visible));
                 }
-                if let Some(crop) = layer.crop
+                if let Some(crop) = &layer.crop
                     && widgets::icon_toggle(ui, crop.enabled, icons::CROP, "Crop")
                         .on_hover_text("Turn the layer's crop on or off (Crop tool, C)")
                         .clicked()

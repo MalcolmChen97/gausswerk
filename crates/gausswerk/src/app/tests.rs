@@ -5940,17 +5940,20 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.get_by_label("Add box").click();
     harness.step();
     harness.step();
-    let crop = doc(&harness).layers[0].crop.expect("a crop");
+    let crop = doc(&harness).layers[0].crop.clone().expect("a crop");
     // Around the whole grid: nothing cut yet.
     assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), 10_000);
 
     // Drag the +X face to the middle: the half with x > 0 is cut.
-    let face = crop.volume.matrix().transform_point3(glam::Vec3::X);
+    let face = crop.volumes[0]
+        .volume
+        .matrix()
+        .transform_point3(glam::Vec3::X);
     let middle = glam::Vec3::new(0.0, face.y, face.z);
     let (from, to) = (screen_pos(&harness, face), screen_pos(&harness, middle));
     drag(&mut harness, from, to);
     harness.step();
-    let crop = doc(&harness).layers[0].crop.expect("still a crop");
+    let crop = doc(&harness).layers[0].crop.clone().expect("still a crop");
     assert!(crop.keeps(glam::Vec3::new(-0.5, 0.0, 0.0)));
     assert!(!crop.keeps(glam::Vec3::new(0.5, 0.0, 0.0)));
     let kept = gw_core::layer::flatten(doc(&harness)).len();
@@ -6000,6 +6003,39 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let d = doc(&harness);
     assert!(d.layers[0].crop.is_some());
     assert_eq!(d.live_count(), 10_000);
+
+    // A second volume, with nothing selected: a sphere half the size of the
+    // box, in its middle, cutting. The kept half loses about π/16 of itself.
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.get_by_label("Add sphere").click();
+    harness.step();
+    harness.step();
+    let crop = doc(&harness).layers[0].crop.clone().expect("a crop");
+    assert_eq!(crop.volumes.len(), 2);
+    assert!(crop.volumes[1].cut && crop.volumes[1].shape == gw_core::crop::CropShape::Sphere);
+    let holed = gw_core::layer::flatten(doc(&harness)).len();
+    let expected = kept as f32 * (1.0 - std::f32::consts::PI / 16.0);
+    assert!(
+        (holed as f32 - expected).abs() < 200.0,
+        "export keeps {holed}, about {expected} expected"
+    );
+    // The GPU agrees: drawn pixels and a box selection over the view.
+    let lit_holed = lit_pixels(&mut harness);
+    let ratio = lit_holed as f32 / lit as f32;
+    assert!((0.7..0.9).contains(&ratio), "{lit_holed} of {lit} lit");
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    drag(
+        &mut harness,
+        view.left_top() + egui::vec2(5.0, 5.0),
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    );
+    settle(&mut harness);
+    let boxed = selected(&harness);
+    assert!(
+        boxed.abs_diff(holed) < 100,
+        "box selected {boxed} of {holed}"
+    );
 }
 
 /// Viewport pixels whose color is close to `color` (sRGB).

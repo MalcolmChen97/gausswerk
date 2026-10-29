@@ -12,7 +12,7 @@ use gw_core::{
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
 use crate::filter::{self, ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
-use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement};
+use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement, layer_table};
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
@@ -267,8 +267,9 @@ struct ProjectKey {
     colors: Option<ShaderColors>,
 }
 
-/// Layers beyond this many share the last one's settings when drawn. Must
-/// match `MAX_LAYERS` in `splat.wgsl`, which binds them as a uniform (at most
+/// Entries in the layer table (layers and their crop volumes): layers
+/// beyond this many share the last one's settings when drawn. Must match
+/// `MAX_LAYERS` in `splat.wgsl`, which binds them as a uniform (at most
 /// 64 KiB).
 const MAX_LAYERS: usize = 256;
 
@@ -1628,12 +1629,7 @@ impl GpuSplats {
 
 /// Writes `frame`'s layer table for `splats`, and returns it.
 fn write_layers(queue: &wgpu::Queue, splats: &GpuSplats, frame: &FrameParams) -> Vec<LayerGpu> {
-    let layers: Vec<LayerGpu> = frame
-        .layers
-        .iter()
-        .take(MAX_LAYERS)
-        .map(LayerGpu::from)
-        .collect();
+    let layers = layer_table(&frame.layers, MAX_LAYERS);
     if !layers.is_empty() {
         queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
     }
@@ -2849,7 +2845,7 @@ mod tests {
                     &queue,
                     &renderer,
                     &mut splats,
-                    layer,
+                    layer.clone(),
                     Previews {
                         lattice: Some(lattice.clone()),
                         ..Default::default()
