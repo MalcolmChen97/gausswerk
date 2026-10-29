@@ -184,6 +184,8 @@ const CLICK_COUNTS: f32 = 6.0;
 /// How quickly flying and walking reach the speed asked for (and stop), per
 /// second: about 0.1 s to full speed instead of jumping to it.
 const MOVE_RESPONSE: f32 = 25.0;
+/// How far the grid reaches from the orbit target, in orbit distances.
+const GRID_REACH: f32 = 6.0;
 
 /// Navigation state between frames.
 #[derive(Default)]
@@ -475,6 +477,8 @@ pub fn viewport_shape(
         proj,
         up: camera.up,
         mesh_occlusion: scene.is_active(),
+        // A few times the view's distance: zooming out shows more of it.
+        focus: Some((camera.target, camera.distance * GRID_REACH)),
     });
     let frame = FrameParams {
         view,

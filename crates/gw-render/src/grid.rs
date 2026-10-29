@@ -2,7 +2,8 @@
 //! with the two horizontal world axes in color. It's drawn straight into the
 //! viewport after the meshes and background, between the splats beyond the
 //! ground and those in front of it (`SplitPart`, splitting by each splat's
-//! center), and meshes hide it where they're in front.
+//! center), and meshes hide it where they're in front. It fades out around
+//! the point looked at ([`GridFrame::focus`]).
 
 use glam::{Mat4, Vec3, Vec4};
 
@@ -24,6 +25,9 @@ pub struct GridFrame {
     pub up: UpAxis,
     /// Hide the grid behind the meshes (pass their depth to [`GridRenderer::paint`]).
     pub mesh_occlusion: bool,
+    /// Where the grid is strongest (the orbit target) and how far from it,
+    /// along the ground, it has faded out; `None` shows it to the horizon.
+    pub focus: Option<(Vec3, f32)>,
 }
 
 impl GridFrame {
@@ -57,6 +61,7 @@ struct GridUniform {
     v_color: [f32; 4],
     line_color: [f32; 4],
     flags: [f32; 4],
+    fade: [f32; 4],
 }
 
 pub struct GridRenderer {
@@ -164,6 +169,9 @@ impl GridRenderer {
                 0.0,
                 0.0,
             ],
+            fade: frame
+                .focus
+                .map_or([0.0; 4], |(center, radius)| center.extend(radius).to_array()),
         };
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
     }

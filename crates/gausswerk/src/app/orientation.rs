@@ -17,6 +17,11 @@ const CUBE_HALF: f32 = 26.0;
 /// edge from its center when seen corner-on), and its gap to the edges.
 pub(super) const CUBE_AREA: f32 = 96.0;
 pub(super) const CUBE_MARGIN: f32 = 8.0;
+/// How much of each face's half edge is drawn: the rest is a gap along the
+/// edges, which reads as a softly bevelled cube.
+const FACE_INSET: f32 = 0.86;
+/// The cube's opacity while the pointer is elsewhere (fully opaque on hover).
+const CUBE_IDLE_OPACITY: f32 = 0.6;
 
 /// Where the view cube goes in the viewport `rect`.
 pub(super) fn view_cube_area(rect: Rect) -> Rect {
@@ -160,7 +165,10 @@ impl GausswerkApp {
             let t2 = normal.cross(t1);
             let corners: Vec<Pos2> = [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)]
                 .into_iter()
-                .map(|(a, b)| to_screen(canonical_to_view(&self.camera, normal + t1 * a + t2 * b)))
+                .map(|(a, b)| {
+                    let corner = normal + (t1 * a + t2 * b) * FACE_INSET;
+                    to_screen(canonical_to_view(&self.camera, corner))
+                })
                 .collect();
             faces.push((view, facing, corners));
         }
@@ -184,26 +192,55 @@ impl GausswerkApp {
             self.camera.set_standard_view(view);
         }
 
+        // Quiet until the pointer comes near, then it eases in.
+        let hot = ui.ctx().animate_bool(
+            response.id.with("hot"),
+            response.hovered() || response.dragged(),
+        );
+        let opacity = egui::lerp(CUBE_IDLE_OPACITY..=1.0, hot);
+
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
-        let edge = Stroke::new(1.0, Color32::from_gray(150));
+        // A faint disc behind it on hover, so it stands out from the scene.
+        painter.circle_filled(
+            center,
+            CUBE_AREA * 0.5,
+            visuals.extreme_bg_color.gamma_multiply(0.45 * hot),
+        );
+        // Faces in the theme's widget colors, lighter the more they face the
+        // viewer, with a hairline edge.
+        let dim = visuals.extreme_bg_color;
+        let bright = visuals.widgets.hovered.bg_fill;
+        let edge = Stroke::new(
+            1.0,
+            visuals.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6 * opacity),
+        );
         for (view, facing, corners) in &faces {
-            let fill = if hovered == Some(*view) {
+            let is_hovered = hovered == Some(*view);
+            let fill = if is_hovered {
                 visuals.selection.bg_fill
             } else {
-                // Faces turned away from the viewer are darker.
-                Color32::from_gray((45.0 + 45.0 * facing) as u8).gamma_multiply(0.9)
+                dim.lerp_to_gamma(bright, 0.35 + 0.65 * facing.min(1.0))
             };
-            painter.add(egui::Shape::convex_polygon(corners.clone(), fill, edge));
+            painter.add(egui::Shape::convex_polygon(
+                corners.clone(),
+                fill.gamma_multiply(0.92 * opacity),
+                edge,
+            ));
             // Labels on faces seen nearly edge-on would spill over.
             if *facing > 0.35 {
                 let mid = corners.iter().fold(Pos2::ZERO, |s, p| s + p.to_vec2()) / 4.0;
+                let text = if is_hovered {
+                    visuals.selection.stroke.color
+                } else {
+                    visuals.strong_text_color()
+                };
                 painter.text(
                     mid,
                     egui::Align2::CENTER_CENTER,
                     view.label(),
                     egui::FontId::proportional(10.0),
-                    Color32::from_gray(235).gamma_multiply(facing.min(1.0)),
+                    text.gamma_multiply(facing.min(1.0) * opacity),
                 );
             }
         }
@@ -221,7 +258,8 @@ impl GausswerkApp {
             if seen {
                 let from = to_screen(canonical_to_view(&self.camera, corner));
                 let to = to_screen(canonical_to_view(&self.camera, corner + 2.0 * d));
-                painter.line_segment([from, to], Stroke::new(2.5, axis_color(i, 230)));
+                let alpha = (230.0 * opacity) as u8;
+                painter.line_segment([from, to], Stroke::new(2.0, axis_color(i, alpha)));
             }
         }
     }

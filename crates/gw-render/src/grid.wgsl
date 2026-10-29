@@ -3,7 +3,8 @@
 // plane (through the origin, across the up axis); lines are anti-aliased by
 // their size on screen, and the spacing steps by
 // powers of ten with the pixel's footprint, so the grid stays evenly dense
-// at any scene scale and distance.
+// at any scene scale and distance. It fades out around the point the camera
+// looks at, so it has no hard edge and doesn't crowd the distance.
 
 struct Grid {
     // Clip to world space of the camera.
@@ -21,6 +22,9 @@ struct Grid {
     // x: 1 to hide the grid behind meshes (`mesh_depth`); y: 1 if the target
     // is sRGB (expects linear output).
     flags: vec4<f32>,
+    // xyz: where the grid is strongest (on or off the plane); w: how far from
+    // it the grid is gone, or 0 for no fade.
+    fade: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> grid: Grid;
@@ -105,6 +109,12 @@ fn fs_main(in: Fullscreen) -> @location(0) vec4<f32> {
     // Fade towards the horizon, where lines crowd together.
     let facing = abs(along) / max(length(ray), 1e-30);
     alpha *= smoothstep(0.0, 0.15, facing);
+    // And away from the point looked at, measured along the plane.
+    if grid.fade.w > 0.0 {
+        let offset = hit - grid.fade.xyz;
+        let dist = length(offset - n * dot(offset, n)) / grid.fade.w;
+        alpha *= 1.0 - smoothstep(0.25, 1.0, dist);
+    }
     let valid = t >= 0.0 && t <= 1.0 && abs(along) > 1e-12;
     if !valid {
         alpha = 0.0;

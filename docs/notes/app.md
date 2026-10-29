@@ -332,11 +332,15 @@
   group). Each pixel's ray (unprojected near/far points, so ortho works too) meets the plane
   through the origin across the up axis; line spacing steps by powers of ten from the pixel's
   footprint on the plane (`dpdx`/`dpdy`; finest lines ≥ 12 px apart, fading out over a
-  decade), so it suits any scene scale without settings; it fades towards the horizon. The
+  decade), so it suits any scene scale without settings; it fades towards the horizon and,
+  along the ground, away from the orbit target (`GridFrame::focus`: gone at 6 orbit
+  distances, `GRID_REACH` in `viewport.rs`), so it has no hard edge. The
   two horizontal world axes are drawn on it in `grid::AXIS_COLORS`. Origin axes and the view
   cube are egui shapes (`app/orientation.rs`): the axes are 70 points long on screen; the
   cube (top-right, hidden in small viewports) shows the faces of `StandardView` (`direction()`
-  in the canonical Y-up frame) plus the world axes along its edges. It's an `interact` widget
+  in the canonical Y-up frame) plus the world axes along its edges. It's drawn in the
+  theme's colors, faces inset (`FACE_INSET`) so the gaps read as bevels, at 60% opacity
+  until hovered (`animate_bool`), with a faint disc behind it on hover. It's an `interact` widget
   registered after the viewport, so it takes clicks (set the standard view, no easing, as
   the 1/3/7 keys) and drags (orbit) from under the viewport and tools.
 - Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging
