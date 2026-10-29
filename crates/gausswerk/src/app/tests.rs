@@ -98,12 +98,18 @@ fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
     gpu.clone().map(WgpuSetup::Existing)
 }
 
-fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
+/// The app as it starts, with nothing open.
+fn empty_harness() -> Option<Harness<'static, GausswerkApp>> {
     let mut harness = Harness::builder()
         .with_size([900.0, 600.0])
         .wgpu_setup(shared_gpu()?)
         .build_eframe(|cc| GausswerkApp::new(cc));
     harness.set_render_every_step(true);
+    Some(harness)
+}
+
+fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
+    let mut harness = empty_harness()?;
     harness.state_mut().set_cloud("test".into(), cloud);
     // The grid and orientation overlays would show up in pixel checks (and
     // the view cube take clicks); their own tests turn them on.
@@ -478,6 +484,140 @@ fn properties_follow_the_layer_selection_and_tool() {
     harness.run_steps(2);
     assert_eq!(harness.state_mut().active_tool_name(), None);
     assert!(harness.query_by_label("Leave Tool").is_none());
+}
+
+/// Before a file is open, the viewport says how to open one and lists the
+/// recent files; one that's gone is said so and dropped.
+#[test]
+fn the_welcome_screen_opens_files() {
+    let Some(mut harness) = empty_harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let gone = std::env::temp_dir()
+        .join("gausswerk-test-gone")
+        .join("scan.ply");
+    harness.state_mut().remember_file(gone.clone());
+    harness.run_steps(2);
+    harness.get_by_label_contains("Open a File");
+    harness.get_by_label("Recent");
+    shot(&mut harness, "welcome");
+    harness.get_by_label_contains("scan.ply").click();
+    harness.run_steps(2);
+    assert!(harness.state().recent_files.is_empty());
+    assert_eq!(
+        harness.state().toasts.texts(),
+        [format!("{} is no longer there", gone.display())]
+    );
+    assert!(harness.query_by_label("Recent").is_none());
+    // Gone once a file is open.
+    harness.state_mut().set_cloud("a.ply".into(), grid_cloud());
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Open a File").is_none());
+}
+
+/// Workspaces switch layouts and keep the changes made to each until it's
+/// reset; new ones copy the current layout.
+#[test]
+fn workspaces_keep_their_layouts() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let tabs = |harness: &Harness<'_, GausswerkApp>| harness.state().dock.iter_all_tabs().count();
+    let has = |harness: &Harness<'_, GausswerkApp>, tab: dock::Tab| {
+        harness.state().dock.find_tab(&tab).is_some()
+    };
+    harness.run_steps(2);
+    let editing = tabs(&harness);
+    assert!(has(&harness, dock::Tab::Properties));
+    // Close History in Editing.
+    let history = harness
+        .state()
+        .dock
+        .find_tab(&dock::Tab::History)
+        .expect("history");
+    harness.state_mut().dock.remove_tab(history);
+    harness.run_steps(2);
+
+    harness.get_by_label("Viewing").click();
+    harness.run_steps(2);
+    assert_eq!(tabs(&harness), 1);
+    // Back, and on to Scene Setup, by keys.
+    key(&mut harness, Key::PageDown, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert_eq!(harness.state().workspaces.active, 0);
+    assert_eq!(tabs(&harness), editing - 1);
+    assert!(!has(&harness, dock::Tab::History));
+    key(&mut harness, Key::PageDown, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert!(has(&harness, dock::Tab::Panel("Lighting".into())));
+    assert!(has(&harness, dock::Tab::History));
+    shot(&mut harness, "workspace-setup");
+
+    run_from_palette(&mut harness, "workspace editing");
+    harness.run_steps(2);
+    assert!(!has(&harness, dock::Tab::History));
+    run_from_palette(&mut harness, "reset layout");
+    harness.run_steps(2);
+    assert_eq!(tabs(&harness), editing);
+
+    run_from_palette(&mut harness, "new workspace");
+    harness.run_steps(2);
+    let workspaces = &harness.state().workspaces;
+    assert_eq!(workspaces.active, workspaces.list.len() - 1);
+    assert_eq!(workspaces.list[workspaces.active].name, "Workspace 2");
+    assert_eq!(tabs(&harness), editing);
+    harness.get_by_label("Workspace 2");
+}
+
+/// A layout saved with the tabs there were remembers which ones were
+/// closed, and still gets panels added since.
+#[test]
+fn a_closed_tab_stays_closed() {
+    let mut registry = plugins::registry();
+    let panels = panel_infos(&mut registry);
+    let mut layout = dock::default_layout(&panels);
+    let history = layout.find_tab(&dock::Tab::History).expect("history");
+    layout.remove_tab(history);
+    let lighting = dock::Tab::Panel("Lighting".into());
+    let path = layout.find_tab(&lighting).expect("lighting");
+    layout.remove_tab(path);
+    // Lighting is new since it was saved; History was closed.
+    let known: Vec<String> = dock::known_tabs(&panels)
+        .into_iter()
+        .filter(|t| t != "Lighting")
+        .collect();
+    let restored = dock::with_panels(layout.clone(), &panels, Some(&known));
+    assert!(restored.find_tab(&dock::Tab::History).is_none());
+    assert!(restored.find_tab(&lighting).is_some());
+    // Saved before that was kept: every tab.
+    let old = dock::with_panels(layout, &panels, None);
+    assert!(old.find_tab(&dock::Tab::History).is_some());
+}
+
+/// Saved workspaces come back, with any built-in one missing; state from before workspaces gets the built-in ones, its layout
+/// the first's.
+#[test]
+fn workspaces_are_saved() {
+    let mut registry = plugins::registry();
+    let panels = panel_infos(&mut registry);
+    let workspaces = workspaces::Workspaces::new(&panels);
+    let viewing = DockState::new(vec![dock::Tab::Viewport]);
+    let mut saved = workspaces.to_save(&viewing, &panels);
+    saved.truncate(2);
+    let (restored, layout) =
+        workspaces::Workspaces::restore(saved, 0, dock::default_layout(&panels), &panels);
+    // Viewing was missing, so added back.
+    assert_eq!(restored.list.len(), 3);
+    assert_eq!(restored.list[2].name, "Viewing");
+    assert_eq!(layout.iter_all_tabs().count(), 1);
+
+    let legacy = DockState::new(vec![dock::Tab::Viewport, dock::Tab::History]);
+    let (restored, layout) = workspaces::Workspaces::restore(Vec::new(), 5, legacy, &panels);
+    assert_eq!(restored.active, 0);
+    assert_eq!(restored.list.len(), 3);
+    assert!(layout.find_tab(&dock::Tab::Properties).is_some());
 }
 
 /// The Edit menu's commands are menu items registered by `gw-tools`; their
@@ -5179,7 +5319,7 @@ fn an_old_lighting_tab_becomes_the_panel_in_place() {
         0.7,
         vec![dock::Tab::History, dock::Tab::Lighting],
     );
-    let dock = dock::with_panels(old, &panels);
+    let dock = dock::with_panels(old, &panels, None);
     assert!(dock.find_tab(&dock::Tab::Lighting).is_none());
     let lighting = dock
         .find_tab(&dock::Tab::Panel("Lighting".into()))
@@ -5204,7 +5344,7 @@ fn dialog_panels_stay_out_of_the_dock() {
         0.7,
         vec![dock::Tab::History, decimate.clone()],
     );
-    let dock = dock::with_panels(old, &panels);
+    let dock = dock::with_panels(old, &panels, None);
     assert!(dock.find_tab(&decimate).is_none());
     assert!(dock.find_tab(&dock::Tab::History).is_some());
 }
@@ -5226,7 +5366,7 @@ fn an_old_transform_tab_becomes_properties_in_place() {
         0.7,
         vec![dock::Tab::History, transform.clone()],
     );
-    let dock = dock::with_panels(old, &panels);
+    let dock = dock::with_panels(old, &panels, None);
     assert!(dock.find_tab(&transform).is_none());
     let properties = dock.find_tab(&dock::Tab::Properties).expect("properties");
     let history = dock.find_tab(&dock::Tab::History).expect("history");

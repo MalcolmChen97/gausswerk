@@ -428,9 +428,27 @@
   dismissed; repaints are asked for only when the next fade starts. The area is placed by
   its corner from last frame's size, so a size change `request_discard`s the frame.
   Tests don't open `args_os().nth(1)` (it's the test filter there). Default layout:
-  viewport | Layers + Outliner / Transform, Lighting, Scene, History / Generate + Process
-  panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced once by
-  the default; `Tab::Tools` is kept only so old layouts deserialize. Tests find strip buttons by
+  viewport | Layers + Outliner / Properties, Lighting, Capture, Scene, History / Generate +
+  Process panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced
+  once by the default; `Tab::Tools` is kept only so old layouts deserialize.
+  Workspaces (`app/workspaces.rs`): named layouts as tabs at the menu bar's end, also in the
+  palette and on Ctrl+PageUp/PageDown. Built in: Editing (the default layout), Scene Setup
+  (`dock::setup_layout`: Setup panels over the rest, in a wider column), Viewing (the
+  viewport alone); none named like a menu, which tests find by label. `GausswerkApp::dock`
+  is the active one's layout, swapped in and out of `Workspaces::list` on a switch; each
+  keeps its changes, and Window → Reset layout rebuilds a built-in one or restores the copy
+  a user's one was made from ("+" or Window → New Workspace copies the current layout;
+  right-click a tab to rename, reset or delete). Saved in `Persisted::workspaces`, with
+  `Persisted::dock` still the active layout (state from before them restores into Editing;
+  built-in ones added later are appended). Each saves `dock::known_tabs`, so `with_panels`
+  adds only tabs added since and a closed tab stays closed (before, every missing tab came
+  back at start-up). serde_json can't round-trip a `DockState` (infinite rects); eframe's
+  RON can.
+  Welcome screen (`app/welcome.rs`): the viewport without a document shows a column with
+  Open a File (Ctrl+O, new), the readable extensions from the registry's formats, the recent
+  files (natively: `Persisted::recent_files`, eight, added by `apply_loaded` for anything
+  but imports and environment maps and by a project save; a missing one is dropped with an
+  error toast), Search commands and Controls. File → Open Recent lists the same. Tests find strip buttons by
   their accessible label ("Box Select (Q)"); options in a `more_options` popup need the bar
   scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup

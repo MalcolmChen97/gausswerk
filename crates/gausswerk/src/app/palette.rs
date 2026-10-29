@@ -95,6 +95,9 @@ enum AppCommand {
     OriginAxes,
     ViewCube,
     ResetLayout,
+    NewWorkspace,
+    /// Index into the workspaces.
+    Workspace(usize),
     Theme(Theme),
     Controls,
     Plugins,
@@ -445,6 +448,7 @@ impl GausswerkApp {
         out.extend([
             Entry::app("Open", "File menu", icons::FOLDER_OPEN, AppCommand::Open)
                 .hint("Replace the scene with a splat, mesh or project file")
+                .keys(ctx.format_shortcut(&super::OPEN))
                 .keywords(&["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"]),
             Entry::app("Import", "File menu", icons::FILE_PLUS, AppCommand::Import)
                 .hint("Add a file to the scene as a new layer")
@@ -578,9 +582,34 @@ impl GausswerkApp {
                 icons::LAYOUT,
                 AppCommand::ResetLayout,
             )
-            .hint("Put every panel back where it was at first")
+            .hint("Put the workspace's panels back where they were at first")
             .keywords(&["panels", "dock", "default", "restore"]),
+            Entry::app(
+                "New Workspace",
+                "Window menu",
+                icons::PLUS,
+                AppCommand::NewWorkspace,
+            )
+            .hint("A workspace with this layout, to change as you like")
+            .keywords(&["layout", "panels", "add"]),
         ]);
+        let workspaces = &self.workspaces;
+        for (i, ws) in workspaces.list.iter().enumerate() {
+            out.push(
+                Entry {
+                    hint: Some(ws.hint().to_owned()),
+                    ..Entry::new(
+                        format!("workspace/{}", ws.name),
+                        format!("Workspace: {}", ws.name),
+                        "Workspace",
+                        icons::LAYOUT,
+                        Action::App(AppCommand::Workspace(i)),
+                    )
+                }
+                .keywords(&["layout", "switch", "panels"])
+                .checked(i == workspaces.active),
+            );
+        }
         for theme in Theme::ALL {
             out.push(
                 Entry::app(
@@ -804,10 +833,9 @@ impl GausswerkApp {
             AppCommand::Grid => self.view_settings.grid ^= true,
             AppCommand::OriginAxes => self.view_settings.origin_axes ^= true,
             AppCommand::ViewCube => self.view_settings.view_cube ^= true,
-            AppCommand::ResetLayout => {
-                let panels = panel_infos(&mut self.registry);
-                self.dock = dock::default_layout(&panels);
-            }
+            AppCommand::ResetLayout => self.reset_layout(),
+            AppCommand::NewWorkspace => self.new_workspace(),
+            AppCommand::Workspace(i) => self.switch_workspace(i),
             AppCommand::Theme(theme) => {
                 self.theme = theme;
                 theme.apply(ctx);

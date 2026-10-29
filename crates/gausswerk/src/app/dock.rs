@@ -100,13 +100,7 @@ pub fn is_section(panels: &[PanelInfo], title: &str) -> bool {
 /// outliner), then properties, exact edits and setup (lighting, captures)
 /// with info and history, then the panels that make or process splats.
 pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
-    let tabs_of = |categories: &[PanelCategory]| -> Vec<Tab> {
-        panels
-            .iter()
-            .filter(|p| !p.dialog && !p.section && categories.contains(&p.category))
-            .map(|p| Tab::Panel(p.title.clone()))
-            .collect()
-    };
+    let tabs_of = |categories: &[PanelCategory]| tabs_of(panels, categories);
     let scene = tabs_of(&[PanelCategory::Scene]);
     let mut edit = vec![Tab::Properties];
     edit.extend(tabs_of(&[PanelCategory::Edit, PanelCategory::Setup]));
@@ -130,10 +124,63 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     dock
 }
 
+/// For setting the scene up: the setup panels (lighting, captures) take the
+/// upper part of a wider right column, the scene panels and properties the
+/// rest. The default layout if there are no setup panels.
+pub fn setup_layout(panels: &[PanelInfo]) -> DockState<Tab> {
+    let setup = tabs_of(panels, &[PanelCategory::Setup]);
+    if setup.is_empty() {
+        return default_layout(panels);
+    }
+    let mut rest = vec![Tab::Properties];
+    rest.extend(tabs_of(
+        panels,
+        &[
+            PanelCategory::Scene,
+            PanelCategory::Edit,
+            PanelCategory::Generate,
+            PanelCategory::Process,
+            PanelCategory::Other,
+        ],
+    ));
+    rest.extend([Tab::Scene, Tab::History]);
+    let mut dock = DockState::new(vec![Tab::Viewport]);
+    let surface = dock.main_surface_mut();
+    let [_viewport, rest_node] = surface.split_right(NodeIndex::root(), 0.66, rest);
+    surface.split_above(rest_node, 0.6, setup);
+    dock
+}
+
+/// The docked panels (not dialogs or sections) of `categories`, in
+/// registration order.
+fn tabs_of(panels: &[PanelInfo], categories: &[PanelCategory]) -> Vec<Tab> {
+    panels
+        .iter()
+        .filter(|p| !p.dialog && !p.section && categories.contains(&p.category))
+        .map(|p| Tab::Panel(p.title.clone()))
+        .collect()
+}
+
+/// The titles of every tab that can be closed, to save with a layout: on
+/// loading it, [`with_panels`] adds only tabs that aren't among them.
+pub fn known_tabs(panels: &[PanelInfo]) -> Vec<String> {
+    closable_tabs(panels)
+        .iter()
+        .map(|t| t.title().to_owned())
+        .collect()
+}
+
 /// A saved layout, without the old Tools tab or panels that are dialogs or
 /// sections of Properties now, and with any panels it doesn't know about
-/// yet (added since it was saved).
-pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<Tab> {
+/// yet (added since it was saved). `known`: the tabs there were when it was
+/// saved ([`known_tabs`]); a tab among them that the layout lacks was closed
+/// and stays closed. `None` for layouts saved before that was kept: they
+/// get every tab they lack.
+pub fn with_panels(
+    mut dock: DockState<Tab>,
+    panels: &[PanelInfo],
+    known: Option<&[String]>,
+) -> DockState<Tab> {
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
     }
@@ -172,7 +219,8 @@ pub fn with_panels(mut dock: DockState<Tab>, panels: &[PanelInfo]) -> DockState<
         }
     }
     for tab in closable_tabs(panels) {
-        if dock.find_tab(&tab).is_none() {
+        let closed = known.is_some_and(|known| known.iter().any(|t| t == tab.title()));
+        if !closed && dock.find_tab(&tab).is_none() {
             add_tab(&mut dock, tab, panels);
         }
     }
@@ -283,6 +331,10 @@ impl GausswerkApp {
         self.viewport_rect = rect;
         ui.painter()
             .rect_filled(rect, 0.0, egui::Color32::from_gray(20));
+        if self.render_state.is_some() && self.document.is_none() {
+            self.welcome(ui, rect);
+            return;
+        }
         if self.render_state.is_none() || self.document.is_none() {
             ui.painter().text(
                 rect.center(),

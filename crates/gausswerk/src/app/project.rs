@@ -176,6 +176,7 @@ impl GausswerkApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     self.project_path = Some(path.clone().into());
+                    self.remember_file(path.clone().into());
                 }
                 self.file_name = file_name(&path).to_owned();
                 self.notify(Notice::Done, format!("Saved {path}"));

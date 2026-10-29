@@ -48,6 +48,8 @@ mod sandboxed;
 mod selection_ui;
 mod toasts;
 mod toolbar;
+mod welcome;
+mod workspaces;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -121,6 +123,16 @@ struct Persisted {
     /// The commands last run from the command palette, most recent first.
     #[serde(default)]
     palette_recent: Vec<String>,
+    /// Every workspace, the active one's layout also in `dock` (which
+    /// builds from before workspaces read). Empty if saved before them.
+    #[serde(default)]
+    workspaces: Vec<workspaces::Workspace>,
+    /// Index of the active one.
+    #[serde(default)]
+    workspace: usize,
+    /// Files opened and projects saved, most recent first (natively).
+    #[serde(default)]
+    recent_files: Vec<std::path::PathBuf>,
 }
 
 /// Bumped when the default layout changes enough that saved layouts should
@@ -174,7 +186,12 @@ pub struct GausswerkApp {
     tool_preview: Option<Mat4>,
     next_tool_preview: Option<Mat4>,
     theme: Theme,
+    /// The active workspace's layout.
     dock: DockState<Tab>,
+    workspaces: workspaces::Workspaces,
+    /// Files opened and projects saved, most recent first, for the welcome
+    /// screen and File → Open Recent (natively).
+    recent_files: Vec<std::path::PathBuf>,
     /// Index into `registry.tools_mut()`; `None` = plain navigation.
     active_tool: Option<usize>,
     /// A section of the Properties tab to unfold next frame, by title: it
@@ -340,6 +357,8 @@ struct FocusAnim {
 const MIN_FOV_DEGREES: f32 = 10.0;
 const MAX_FOV_DEGREES: f32 = 120.0;
 
+const OPEN: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 const SAVE_PROJECT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
 const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
@@ -379,10 +398,8 @@ type MovedFaces = ((u64, Mat4), Vec<(usize, MeshScene)>);
 
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut status = String::from(
-            "Open a splat file (.ply, .spz, .splat, .sog) or a mesh (.obj, .ply, .gltf, .glb) \
-             with File → Open… or drag and drop.",
-        );
+        // The welcome screen says how to open one.
+        let mut status = String::from("No file open.");
 
         let render_state = cc.wgpu_render_state.clone().filter(|rs| {
             let info = rs.adapter.get_info();
@@ -466,6 +483,8 @@ impl GausswerkApp {
             next_tool_preview: None,
             theme: Theme::default(),
             dock: dock::default_layout(&panels),
+            workspaces: workspaces::Workspaces::new(&panels),
+            recent_files: Vec::new(),
             active_tool: None,
             reveal_section: None,
             pending_selection: None,
@@ -520,8 +539,14 @@ impl GausswerkApp {
         };
         if let Some(saved) = saved {
             if saved.layout_version >= LAYOUT_VERSION {
-                app.dock = dock::with_panels(saved.dock, &panels);
+                (app.workspaces, app.dock) = workspaces::Workspaces::restore(
+                    saved.workspaces,
+                    saved.workspace,
+                    saved.dock,
+                    &panels,
+                );
             }
+            app.recent_files = saved.recent_files;
             app.theme = saved.theme;
             app.view_settings = saved.view;
             app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
@@ -599,6 +624,12 @@ impl GausswerkApp {
     /// Opens or imports a loaded file.
     fn apply_loaded(&mut self, loaded: Box<Loaded>) {
         let import = loaded.mode == LoadMode::Import && self.document.is_some();
+        if !import
+            && !matches!(loaded.content, Content::Environment(_))
+            && let Some(path) = &loaded.path
+        {
+            self.remember_file(path.clone());
+        }
         match loaded.content {
             Content::Splats { cloud, antialiased } => {
                 // The file says it was trained with anti-aliasing; without
@@ -1687,6 +1718,14 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::F1)) {
             self.show_controls ^= true;
         }
+        if pressed(OPEN) {
+            self.loader.open_dialog(ctx, LoadMode::Open);
+        }
+        if pressed(S::new(M::COMMAND, Key::PageDown)) {
+            self.cycle_workspace(1);
+        } else if pressed(S::new(M::COMMAND, Key::PageUp)) {
+            self.cycle_workspace(-1);
+        }
         if pressed(S::new(M::NONE, Key::Escape)) {
             if self.transform_settings.edit_axes {
                 self.transform_settings.edit_axes = false;
@@ -1718,14 +1757,12 @@ impl GausswerkApp {
     fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                if ui
-                    .button("Open…")
-                    .on_hover_text("Replace the scene")
-                    .clicked()
-                {
+                let open = egui::Button::new("Open…").shortcut_text(ctx.format_shortcut(&OPEN));
+                if ui.add(open).on_hover_text("Replace the scene").clicked() {
                     ui.close();
                     self.loader.open_dialog(ctx, LoadMode::Open);
                 }
+                self.open_recent_menu(ui, ctx);
                 let has_doc = self.document.is_some();
                 if ui
                     .add_enabled(has_doc, egui::Button::new("Import…"))
@@ -1894,8 +1931,20 @@ impl GausswerkApp {
                     }
                 }
                 ui.separator();
-                if ui.button("Reset layout").clicked() {
-                    self.dock = dock::default_layout(&panels);
+                if ui
+                    .button("Reset layout")
+                    .on_hover_text("Put the workspace's layout back as it was")
+                    .clicked()
+                {
+                    self.reset_layout();
+                    ui.close();
+                }
+                if ui
+                    .button("New Workspace")
+                    .on_hover_text("A workspace with this layout, to change as you like")
+                    .clicked()
+                {
+                    self.new_workspace();
                     ui.close();
                 }
                 ui.separator();
@@ -1936,6 +1985,8 @@ impl GausswerkApp {
                     ui.close();
                 }
             });
+            ui.separator();
+            self.workspace_tabs(ui);
             // At the right end: where to look when you don't know where to look.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let keys = ctx.format_shortcut(&palette::shortcut());
@@ -2272,6 +2323,11 @@ impl eframe::App for GausswerkApp {
             },
             plugin_approvals: self.plugin_approvals.clone(),
             palette_recent: self.palette.recent.clone(),
+            workspaces: self
+                .workspaces
+                .to_save(&self.dock, &panel_infos(&mut self.registry)),
+            workspace: self.workspaces.active,
+            recent_files: self.recent_files.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }
