@@ -340,7 +340,10 @@
   cube (top-right, hidden in small viewports) shows the faces of `StandardView` (`direction()`
   in the canonical Y-up frame) plus the world axes along its edges. It's drawn in the
   theme's colors, faces inset (`FACE_INSET`) so the gaps read as bevels, at 60% opacity
-  until hovered (`animate_bool`), with a faint disc behind it on hover. It's an `interact` widget
+  until hovered (`animate_bool`), with a faint disc behind it on hover. Faces nearly edge-on
+  (`MIN_FACING`) are left out and fade in after it: their slanted slivers have corners of
+  almost 180°, and egui joins a polygon outline's corners with an unlimited miter
+  (`epaint` `add_line_loop`), which shot lines across the viewport. It's an `interact` widget
   registered after the viewport, so it takes clicks (set the standard view, no easing, as
   the 1/3/7 keys) and drags (orbit) from under the viewport and tools.
 - Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging

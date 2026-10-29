@@ -169,9 +169,9 @@ impl GridRenderer {
                 0.0,
                 0.0,
             ],
-            fade: frame
-                .focus
-                .map_or([0.0; 4], |(center, radius)| center.extend(radius).to_array()),
+            fade: frame.focus.map_or([0.0; 4], |(center, radius)| {
+                center.extend(radius).to_array()
+            }),
         };
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
     }

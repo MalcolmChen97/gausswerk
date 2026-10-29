@@ -6099,6 +6099,57 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
 }
 
 #[test]
+fn view_cube_faces_seen_edge_on_stay_inside_it() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Square to the front but looking down, or level and turned: a side or
+    // the top face is a slanted sliver, with corners of nearly 180° that
+    // egui's outline (a miter join with no limit) would stretch into lines.
+    let views = [0.002, 0.005, 0.01, 0.02, 0.04]
+        .into_iter()
+        .flat_map(|turn| [(turn, 0.45), (0.6, turn)]);
+    for theme in [crate::theme::Theme::Light, crate::theme::Theme::Graphite] {
+        theme.apply(&harness.ctx);
+        harness.state_mut().theme = theme;
+        for (yaw, pitch) in views.clone() {
+            let camera = &mut harness.state_mut().camera;
+            camera.yaw = yaw;
+            camera.pitch = pitch;
+            harness.state_mut().view_settings.view_cube = false;
+            harness.step();
+            let without = harness.render().expect("render");
+            harness.state_mut().view_settings.view_cube = true;
+            harness.step();
+            shot(
+                &mut harness,
+                &format!("view_cube_edge_on_{}_{yaw}_{pitch}", theme.label()),
+            );
+            let with = harness.render().expect("render");
+            let ppp = harness.ctx.pixels_per_point();
+            let view = harness.state().viewport_rect * ppp;
+            let cube = orientation::view_cube_area(harness.state().viewport_rect).expand(2.0) * ppp;
+            // In the viewport, but not on the cube (the options bar's
+            // toggle lights up too).
+            let changed = with
+                .enumerate_pixels()
+                .filter(|&(x, y, p)| {
+                    let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
+                    view.contains(at) && !cube.contains(at) && *p != *without.get_pixel(x, y)
+                })
+                .count();
+            assert_eq!(
+                changed,
+                0,
+                "{} theme, yaw {yaw}, pitch {pitch}: the cube changed {changed} pixels outside its area",
+                theme.label()
+            );
+        }
+    }
+}
+
+#[test]
 fn view_toggles_sit_in_the_options_bar_for_every_tool() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

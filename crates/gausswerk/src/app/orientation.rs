@@ -22,6 +22,14 @@ pub(super) const CUBE_MARGIN: f32 = 8.0;
 const FACE_INSET: f32 = 0.86;
 /// The cube's opacity while the pointer is elsewhere (fully opaque on hover).
 const CUBE_IDLE_OPACITY: f32 = 0.6;
+/// Faces turned less than this towards the viewer (the cosine of the angle
+/// between their normal and the view direction) are left out, and they fade
+/// in over the next [`FACE_FADE`]. A face seen nearly edge-on is a sliver
+/// with corners of almost 180°, and egui pushes a polygon's outline out at
+/// each corner by more the sharper it is, with no limit: its outline would
+/// shoot out as a long line.
+const MIN_FACING: f32 = 0.06;
+const FACE_FADE: f32 = 0.1;
 
 /// Where the view cube goes in the viewport `rect`.
 pub(super) fn view_cube_area(rect: Rect) -> Rect {
@@ -154,7 +162,7 @@ impl GausswerkApp {
         for view in StandardView::ALL {
             let normal = view.direction();
             let facing = canonical_to_view(&self.camera, normal).z;
-            if facing <= 1e-3 {
+            if facing <= MIN_FACING {
                 continue;
             }
             let t1 = if normal.y.abs() > 0.5 {
@@ -213,7 +221,12 @@ impl GausswerkApp {
         let bright = visuals.widgets.hovered.bg_fill;
         let edge = Stroke::new(
             1.0,
-            visuals.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6 * opacity),
+            visuals
+                .widgets
+                .noninteractive
+                .bg_stroke
+                .color
+                .gamma_multiply(0.6 * opacity),
         );
         for (view, facing, corners) in &faces {
             let is_hovered = hovered == Some(*view);
@@ -222,9 +235,11 @@ impl GausswerkApp {
             } else {
                 dim.lerp_to_gamma(bright, 0.35 + 0.65 * facing.min(1.0))
             };
+            let shown = ((facing - MIN_FACING) / FACE_FADE).min(1.0);
+            let edge = Stroke::new(edge.width, edge.color.gamma_multiply(shown));
             painter.add(egui::Shape::convex_polygon(
                 corners.clone(),
-                fill.gamma_multiply(0.92 * opacity),
+                fill.gamma_multiply(0.92 * opacity * shown),
                 edge,
             ));
             // Labels on faces seen nearly edge-on would spill over.
@@ -253,7 +268,7 @@ impl GausswerkApp {
             // The edge's two faces: the corner's other two sides.
             let seen = (0..3).filter(|&k| d[k] == 0.0).any(|k| {
                 let normal = Vec3::AXES[k] * corner[k];
-                canonical_to_view(&self.camera, normal).z > 1e-3
+                canonical_to_view(&self.camera, normal).z > MIN_FACING
             });
             if seen {
                 let from = to_screen(canonical_to_view(&self.camera, corner));
