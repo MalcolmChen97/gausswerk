@@ -55,7 +55,7 @@ impl GausswerkApp {
             if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
                 self.frame_scene();
             }
-            ui.separator();
+            ui.add(strip_separator());
             egui::ScrollArea::vertical()
                 .id_salt("tool strip")
                 .auto_shrink([false, false])
@@ -86,7 +86,7 @@ impl GausswerkApp {
             if members.peek().is_none() {
                 continue;
             }
-            ui.separator();
+            ui.add(strip_separator());
             for i in members {
                 let tool = &tools[i];
                 let label = match tool.shortcut() {
@@ -329,6 +329,11 @@ impl GausswerkApp {
                 section(ui, "Editing", &editing);
             });
     }
+}
+
+/// A line between the tool strip's groups, tighter than egui's.
+fn strip_separator() -> egui::Separator {
+    egui::Separator::default().spacing(4.0)
 }
 
 /// A tool strip button: an icon, with `label` as its tooltip and its

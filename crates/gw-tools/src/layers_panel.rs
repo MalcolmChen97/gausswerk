@@ -525,6 +525,10 @@ impl Panel for LayersPanel {
         "Layers"
     }
 
+    fn icon(&self) -> &str {
+        icons::STACK
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("The scene's splat and mesh layers: visibility, order, merging, SH bands")
     }

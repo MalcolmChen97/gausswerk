@@ -104,6 +104,10 @@ impl Panel for DecimatePanel {
         "Decimate"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::ARROWS_IN
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Reduce the number of splats while keeping the look")
     }

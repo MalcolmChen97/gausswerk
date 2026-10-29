@@ -45,6 +45,10 @@ impl Panel for BakePanel {
         "Mesh to Splats"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::DROP
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Bake a lit mesh layer into a splat layer")
     }

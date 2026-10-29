@@ -278,6 +278,10 @@ impl Panel for CapturePanel {
         "Capture"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::CAMERA
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("A COLMAP capture's cameras and images, for meshing and alignment")
     }

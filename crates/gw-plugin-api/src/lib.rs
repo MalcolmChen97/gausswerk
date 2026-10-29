@@ -282,6 +282,18 @@ impl PanelCategory {
             Self::Other => "Other",
         }
     }
+
+    /// The icon of its panels that don't pick their own ([`Panel::icon`]).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Scene => icons::STACK,
+            Self::Edit => icons::SLIDERS_HORIZONTAL,
+            Self::Setup => icons::SUN,
+            Self::Generate => icons::SPARKLE,
+            Self::Process => icons::MAGIC_WAND,
+            Self::Other => icons::PUZZLE_PIECE,
+        }
+    }
 }
 
 /// The app menus that plugins add items to.
@@ -406,6 +418,12 @@ pub trait Panel {
 
     fn category(&self) -> PanelCategory {
         PanelCategory::Other
+    }
+
+    /// Shown before its title on its tab and in the command palette: one of
+    /// [`icons`]. By default its category's.
+    fn icon(&self) -> &str {
+        self.category().icon()
     }
 
     /// What it is for, in a sentence: the command palette's (Ctrl+K)

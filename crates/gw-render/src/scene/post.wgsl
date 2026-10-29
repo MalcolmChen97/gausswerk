@@ -6,8 +6,10 @@
 struct Post {
     // Clip to view space of the (reversed-depth) mesh projection.
     inv_proj: mat4x4<f32>,
-    // rgb: the solid background color, sRGB-encoded.
+    // rgb: the solid background color at the view's bottom, sRGB-encoded.
     background: vec4<f32>,
+    // rgb: the same at the view's top.
+    background_top: vec4<f32>,
     // x: exposure multiplier, y: tone mapping (0 neutral, 1 ACES, 2 none),
     // z: 1 if the target is sRGB (expects linear output).
     params: vec4<f32>,
@@ -60,7 +62,8 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     // Colors are premultiplied by coverage; the solid background fills the rest.
     let coverage = clamp(c.a, 0.0, 1.0);
     let hdr = c.rgb / max(c.a, 1e-4);
-    var out = mix(post.background.rgb, display_color(hdr, post.params.x, u32(post.params.y)), coverage);
+    let background = mix(post.background_top.rgb, post.background.rgb, in.uv.y);
+    var out = mix(background, display_color(hdr, post.params.x, u32(post.params.y)), coverage);
     if post.params.z != 0.0 {
         out = srgb_to_linear(out);
     }

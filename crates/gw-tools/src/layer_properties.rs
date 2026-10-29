@@ -18,6 +18,10 @@ impl Panel for LayerProperties {
         "Layer"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::PAINT_BUCKET
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("The active layer's color, contact shadows and relighting")
     }

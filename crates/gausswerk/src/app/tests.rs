@@ -468,7 +468,10 @@ fn properties_follow_the_layer_selection_and_tool() {
     assert!(harness.query_by_label("Layer: test").is_none());
     harness.get_by_label("Relative to the selection's center; preview, then Apply.");
 
-    // A folded section unfolds when asked for, by the palette too.
+    // A folded section unfolds when asked for, by the palette too. (Transform
+    // folded first: in the small test window it pushes Layer out of view.)
+    harness.get_by_label("Transform").click();
+    harness.run_steps(2);
     harness.get_by_label("Layer").click();
     harness.run_steps(2);
     assert!(harness.query_by_label("Hue").is_none());

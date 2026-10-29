@@ -92,7 +92,8 @@ Search at the right of the menu bar), which matches its name, where it lives and
 hint. Give it `keywords()` too: the words a user who doesn't know its name would type
 ("reduce" for Decimate, "trim" for Crop). A panel's `hint()` is its description there;
 a tool's is its `description()`, the one sentence on what it does that its tool strip
-tooltip also shows above its `hint()` (how to use it).
+tooltip also shows above its `hint()` (how to use it). A panel's `icon()` (one of
+`icons`; by default its category's) shows on its tab and in the palette.
 Sandboxed plugins can't give keywords yet (the WIT has no field for them); their
 names and hints are searched.
 

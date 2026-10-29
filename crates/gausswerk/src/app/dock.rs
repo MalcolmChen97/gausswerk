@@ -5,11 +5,12 @@ use egui_dock::{DockState, NodeIndex, TabViewer};
 use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     CameraFocus, OverlayContext, PanelCategory, ScenePainter, ToolAction, ToolContext, ViewInfo,
+    icons,
 };
 
 use gw_render::Projection;
 
-use super::GausswerkApp;
+use super::{GausswerkApp, panel_infos};
 use crate::viewport;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,6 +43,8 @@ pub struct PanelInfo {
     /// It's a section of the Properties tab, never a tab of its own
     /// ([`gw_plugin_api::Panel::in_properties`]). Never true for a dialog.
     pub section: bool,
+    /// [`gw_plugin_api::Panel::icon`].
+    pub icon: String,
 }
 
 impl Tab {
@@ -69,6 +72,22 @@ impl Tab {
                 .find(|p| p.title == *title)
                 .map_or(PanelCategory::Other, |p| p.category),
         })
+    }
+
+    /// Shown before its title on its tab and in the command palette.
+    pub fn icon<'a>(&self, panels: &'a [PanelInfo]) -> &'a str {
+        match self {
+            Self::Viewport => icons::CUBE,
+            Self::Tools => icons::WRENCH,
+            Self::Scene => icons::INFO,
+            Self::Lighting => icons::SUN,
+            Self::History => icons::CLOCK_COUNTER_CLOCKWISE,
+            Self::Properties => icons::SLIDERS,
+            Self::Panel(title) => panels
+                .iter()
+                .find(|p| p.title == *title)
+                .map_or(PanelCategory::Other.icon(), |p| p.icon.as_str()),
+        }
     }
 }
 
@@ -273,7 +292,8 @@ impl TabViewer for GausswerkApp {
     type Tab = Tab;
 
     fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
-        tab.title().into()
+        let panels = panel_infos(&mut self.registry);
+        format!("{}  {}", tab.icon(&panels), tab.title()).into()
     }
 
     fn id(&mut self, tab: &mut Tab) -> egui::Id {
@@ -329,8 +349,18 @@ impl GausswerkApp {
         let response = viewport::allocate(ui);
         let rect = response.rect;
         self.viewport_rect = rect;
-        ui.painter()
-            .rect_filled(rect, 0.0, egui::Color32::from_gray(20));
+        // The background behind splats (the scene renderer paints the same
+        // over it when it draws meshes or an environment).
+        let (bottom, top) = self.theme.viewport_background();
+        let color = |[r, g, b]: [u8; 3]| egui::Color32::from_rgb(r, g, b);
+        let mut gradient = egui::Mesh::default();
+        gradient.colored_vertex(rect.left_top(), color(top));
+        gradient.colored_vertex(rect.right_top(), color(top));
+        gradient.colored_vertex(rect.right_bottom(), color(bottom));
+        gradient.colored_vertex(rect.left_bottom(), color(bottom));
+        gradient.add_triangle(0, 1, 2);
+        gradient.add_triangle(0, 2, 3);
+        ui.painter().add(gradient);
         if self.render_state.is_some() && self.document.is_none() {
             self.welcome(ui, rect);
             return;

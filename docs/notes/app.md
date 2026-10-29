@@ -382,7 +382,18 @@
   the 15M-splat scan (2.5M splats reach it): ~0.4 s; app peak 3.7 GB walking it at 0.1 m.
   `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
   (`ALL=1`: every tile) and prints timing, memory and ground samples.
-- UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. App-side editing
+- UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. Every theme
+  sets the same spacing (rows 5 points apart, buttons padded 6 × 3, 20 high: roomier than
+  egui up and down, as dense sideways for the options bar), 4-point corners (menus 6,
+  windows 8), and the dock's look (`Theme::dock_style`: tabs on a bar in `extreme_bg_color`,
+  the active one in the panel's color, inactive ones weak; 8-point panel margins; 2-point
+  gaps that light up in the accent when dragged). Tabs and palette entries show an icon:
+  `Panel::icon` (by default its category's, `PanelCategory::icon`) or `Tab::icon`. The
+  viewport's background is a dark vertical gradient tinted per theme
+  (`Theme::viewport_background`): painted by egui behind the splats in `viewport_tab`, and by
+  the scene renderer's composite (`Lighting::background_top`) when it draws meshes or an
+  environment. Its top stays at most 40 in the dark themes, which `lit_pixels` in the tests
+  takes as background. Other renders (bakes, captures) keep a flat `BACKGROUND_GRAY`. App-side editing
   helpers (import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
   (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
   window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the

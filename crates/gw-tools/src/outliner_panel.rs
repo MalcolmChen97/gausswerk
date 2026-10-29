@@ -89,6 +89,10 @@ impl Panel for OutlinerPanel {
         "Outliner"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::TREE_STRUCTURE
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("The mesh layers' node trees")
     }

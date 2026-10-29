@@ -279,6 +279,10 @@ impl Panel for MeshPanel {
         "Splats to Mesh"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::POLYGON
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Turn splats into a smooth, closed mesh layer")
     }
@@ -423,11 +427,10 @@ impl MeshPanel {
                     .on_hover_text("Blurs the splats' opacity before finding the surface.");
                 ui.end_row();
             });
-        ui.checkbox(&mut s.fit, "Fit to splats")
-            .on_hover_text(
-                "Move the surface into the middle of the splats it wraps. Without it, \
+        ui.checkbox(&mut s.fit, "Fit to splats").on_hover_text(
+            "Move the surface into the middle of the splats it wraps. Without it, \
                  surfaces lie around their outermost splats and come out puffed up.",
-            );
+        );
         ui.checkbox(&mut self.hide_splats, "Hide the splats")
             .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
         ui.checkbox(&mut self.unlit, "Unlit").on_hover_text(

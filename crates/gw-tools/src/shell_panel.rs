@@ -89,6 +89,10 @@ impl Panel for ShellPanel {
         "Outer Shell"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::CUBE_TRANSPARENT
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Select the faces of a mesh that can't be seen from outside")
     }

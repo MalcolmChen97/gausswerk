@@ -79,8 +79,12 @@ pub struct Lighting {
     /// is up): the scene's up axis and a turn of the map.
     pub environment_rotation: Mat3,
     pub background: Background,
-    /// sRGB-encoded color (0–1) of a solid background.
+    /// sRGB-encoded color (0–1) of a solid background, at the bottom of the
+    /// view.
     pub background_color: [f32; 3],
+    /// The solid background's color at the top of the view, which it
+    /// blends to from the bottom's: a soft gradient, as in most 3D tools.
+    pub background_top: [f32; 3],
     pub sun: Option<Sun>,
     /// Exposure in stops (EV): each step doubles the brightness.
     pub exposure: f32,
@@ -97,6 +101,7 @@ impl Default for Lighting {
             environment_rotation: Mat3::IDENTITY,
             background: Background::Solid,
             background_color: [20.0 / 255.0; 3],
+            background_top: [20.0 / 255.0; 3],
             sun: None,
             exposure: 0.0,
             tone_mapping: ToneMapping::Neutral,
@@ -274,6 +279,7 @@ struct FrameUniform {
 struct PostUniform {
     inv_proj: [[f32; 4]; 4],
     background: [f32; 4],
+    background_top: [f32; 4],
     params: [f32; 4],
 }
 
@@ -846,6 +852,12 @@ impl SceneRenderer {
                 lighting.background_color[0],
                 lighting.background_color[1],
                 lighting.background_color[2],
+                1.0,
+            ],
+            background_top: [
+                lighting.background_top[0],
+                lighting.background_top[1],
+                lighting.background_top[2],
                 1.0,
             ],
             params: [

@@ -358,7 +358,7 @@ impl GausswerkApp {
                     format!("panel/{title}"),
                     title,
                     format!("Panel · {}", category.label()),
-                    icons::SIDEBAR_SIMPLE,
+                    tab.icon(&panels),
                     Action::Tab(tab),
                 )
             });
@@ -372,7 +372,7 @@ impl GausswerkApp {
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
                     format!("Properties {} {}", icons::CARET_RIGHT, panel.title),
-                    icons::SIDEBAR_SIMPLE,
+                    &panel.icon,
                     Action::Tab(Tab::Panel(panel.title.clone())),
                 )
             });
@@ -385,7 +385,7 @@ impl GausswerkApp {
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
                     format!("Splats {} {}", icons::CARET_RIGHT, panel.category.label()),
-                    icons::APP_WINDOW,
+                    &panel.icon,
                     Action::Tab(Tab::Panel(panel.title.clone())),
                 )
             });

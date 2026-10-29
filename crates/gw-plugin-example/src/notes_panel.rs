@@ -26,6 +26,10 @@ impl Panel for NotesPanel {
         "Notes"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::NOTEPAD
+    }
+
     fn category(&self) -> PanelCategory {
         PanelCategory::Scene
     }

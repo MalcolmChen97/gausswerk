@@ -86,6 +86,10 @@ impl Panel for FillPanel {
         "Fill Holes"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::BANDAIDS
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Patch holes in a selected, roughly flat surface")
     }

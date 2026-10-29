@@ -605,6 +605,10 @@ impl Panel for TransformPanel {
         "Transform"
     }
 
+    fn icon(&self) -> &str {
+        icons::ARROWS_OUT_CARDINAL
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Exact position, rotation and scale of the selection or layer")
     }

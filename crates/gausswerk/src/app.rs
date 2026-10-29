@@ -755,6 +755,17 @@ impl GausswerkApp {
             && !self.is_saving()
     }
 
+    /// The lighting the viewport renders with: the scene's, on the theme's
+    /// background.
+    fn viewport_lighting(&self) -> gw_render::Lighting {
+        let mut lighting = lighting::to_render(&self.lighting, self.camera.up);
+        let (bottom, top) = self.theme.viewport_background();
+        let srgb = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
+        lighting.background_color = srgb(bottom);
+        lighting.background_top = srgb(top);
+        lighting
+    }
+
     /// Why [`Self::can_edit`] is false, for disabled items' tooltips.
     fn why_no_edit(&self) -> Option<String> {
         if self.document.is_none() {
@@ -1685,7 +1696,7 @@ impl GausswerkApp {
             depth_range: self.shown_depth_range(),
             mesh_draws,
             face_highlights: highlights,
-            lighting: lighting::to_render(&self.lighting, self.camera.up),
+            lighting: self.viewport_lighting(),
             splat_exposure: self.lighting.splat_exposure(),
             relight,
             histograms: self.histogram_request.take(),
@@ -2170,6 +2181,7 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {
             category: p.category(),
             dialog: p.is_dialog(),
             section: p.in_properties() && !p.is_dialog(),
+            icon: p.icon().to_owned(),
         })
         .collect()
 }
@@ -2291,7 +2303,7 @@ impl eframe::App for GausswerkApp {
                 // state out for the duration sidesteps the double borrow.
                 let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
                 egui_dock::DockArea::new(&mut dock)
-                    .style(egui_dock::Style::from_egui(ui.style()))
+                    .style(Theme::dock_style(ui.style()))
                     .show_close_buttons(true)
                     .show_inside(ui, self);
                 self.dock = dock;

@@ -392,6 +392,10 @@ impl Panel for PrimitivesPanel {
         "Primitives"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::SHAPES
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Add planes, discs, boxes, spheres and cylinders")
     }

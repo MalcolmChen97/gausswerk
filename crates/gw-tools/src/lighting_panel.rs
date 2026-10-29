@@ -22,6 +22,10 @@ impl Panel for LightingPanel {
         "Lighting"
     }
 
+    fn icon(&self) -> &str {
+        gw_plugin_api::icons::SUN
+    }
+
     fn hint(&self) -> Option<&str> {
         Some("Sun, sky and environment lighting, shadows and relighting")
     }

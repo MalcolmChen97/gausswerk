@@ -9,7 +9,10 @@ use gw_plugin_api::LightingSettings;
 use gw_render::relight::{IrradianceSh, irradiance_sh};
 use gw_render::{Background, ContactShadows, Lighting, Relight, Sun, UpAxis};
 
-/// Color of the viewport behind everything when no environment is shown.
+/// Color behind everything when no environment is shown, in renders other
+/// than the viewport's (which takes the theme's, [`Theme::viewport_background`]).
+///
+/// [`Theme::viewport_background`]: crate::theme::Theme::viewport_background
 pub const BACKGROUND_GRAY: u8 = 20;
 
 /// World direction → environment direction: the scene's up axis turned
@@ -42,6 +45,7 @@ pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
             Background::Solid
         },
         background_color: [f32::from(BACKGROUND_GRAY) / 255.0; 3],
+        background_top: [f32::from(BACKGROUND_GRAY) / 255.0; 3],
         sun: settings.sun.then(|| Sun {
             // The rotation is orthonormal: its transpose is its inverse.
             direction: rotation.transpose() * in_env,
