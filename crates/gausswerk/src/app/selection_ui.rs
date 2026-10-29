@@ -2,7 +2,8 @@
 //! right-click menu: the commands for what's selected, where the mouse is.
 
 use eframe::egui;
-use gw_plugin_api::widgets::format_count;
+use gw_plugin_api::widgets::{self, format_count};
+
 use gw_plugin_api::{Menu, icons};
 
 use super::{GausswerkApp, edit, palette};
@@ -102,9 +103,9 @@ impl GausswerkApp {
                                 Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
                                 None => name.to_owned(),
                             };
-                            let enabled = item.enabled(&editor);
-                            if ui
-                                .add_enabled(enabled, egui::Button::new(text))
+                            let why_not = (!item.enabled(&editor))
+                                .then(|| super::menus::why_disabled(item.as_ref(), Some(&editor)));
+                            if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new(text))
                                 .on_hover_text(hint)
                                 .clicked()
                             {
@@ -121,28 +122,23 @@ impl GausswerkApp {
 
     /// Undo and Redo, named after what they'd undo or redo.
     pub(super) fn undo_redo_items(&mut self, ui: &mut egui::Ui) {
-        let can_edit = self.can_edit();
+        let why_not = self.why_no_edit();
         let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
         let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
-        let item = |ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool| {
-            ui.add_enabled(enabled, egui::Button::new(text).shortcut_text(shortcut))
-                .clicked()
+        let item = |ui: &mut egui::Ui, text: &str, shortcut: &str, why_not: Option<String>| {
+            let button = egui::Button::new(text).shortcut_text(shortcut);
+            widgets::add_unless(ui, why_not.as_deref(), button).clicked()
         };
-        if item(
-            ui,
-            undo.as_deref().unwrap_or("Undo"),
-            "Ctrl+Z",
-            can_edit && undo.is_some(),
-        ) {
+        let why_no_undo = why_not
+            .clone()
+            .or_else(|| undo.is_none().then(|| "There's nothing to undo.".into()));
+        if item(ui, undo.as_deref().unwrap_or("Undo"), "Ctrl+Z", why_no_undo) {
             ui.close();
             self.undo();
         }
-        if item(
-            ui,
-            redo.as_deref().unwrap_or("Redo"),
-            "Ctrl+Y",
-            can_edit && redo.is_some(),
-        ) {
+        let why_no_redo =
+            why_not.or_else(|| redo.is_none().then(|| "There's nothing to redo.".into()));
+        if item(ui, redo.as_deref().unwrap_or("Redo"), "Ctrl+Y", why_no_redo) {
             ui.close();
             self.redo();
         }

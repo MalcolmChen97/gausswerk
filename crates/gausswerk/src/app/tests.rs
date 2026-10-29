@@ -516,6 +516,31 @@ fn the_welcome_screen_opens_files() {
     assert!(harness.query_by_label_contains("Open a File").is_none());
 }
 
+/// Tooltips say what a tool does and why a control is greyed out, and
+/// rarely changed settings wait in a closed Advanced section.
+#[test]
+fn the_ui_explains_itself() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness
+        .ctx
+        .all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    harness.get_by_label_contains("Box Select").hover();
+    harness.run_steps(2);
+    harness.get_by_label("Selects the splats inside a dragged rectangle.");
+
+    open_panel(&mut harness, "Fill Holes");
+    harness.get_by_label("Fill holes").hover();
+    harness.run_steps(2);
+    harness.get_by_label("Select the area around the holes first.");
+    assert!(harness.query_by_label("Surface depth").is_none());
+    harness.get_by_label("Advanced").click();
+    harness.run_steps(2);
+    harness.get_by_label("Surface depth");
+}
+
 /// Workspaces switch layouts and keep the changes made to each until it's
 /// reset; new ones copy the current layout.
 #[test]

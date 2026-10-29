@@ -393,7 +393,8 @@
   View menu has them too), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
   rest, in a top-down child as before (`egui::Sides` centers its sides in a fixed height,
   which squeezed the scroll area so its floating bar covered the widgets). The status bar's right
-  end shows the active tool's hint. Help → Controls (F1) lists every control. The command palette
+  end shows the active tool's hint. A tool strip button's tooltip has the tool's name and
+  key, its `description()` and its hint, one control per line. Help → Controls (F1) lists every control. The command palette
   (`app/palette.rs`; Ctrl+K or Ctrl+Shift+P, the one menus show on the web, where Chrome
   and Edge take Ctrl+K; Help → Find a Command…, or Search at the menu bar's right
   end) is an `egui::Modal` listing the tools (and Navigate), every closable tab, every
@@ -448,7 +449,16 @@
   Open a File (Ctrl+O, new), the readable extensions from the registry's formats, the recent
   files (natively: `Persisted::recent_files`, eight, added by `apply_loaded` for anything
   but imports and environment maps and by a project save; a missing one is dropped with an
-  error toast), Search commands and Controls. File → Open Recent lists the same. Tests find strip buttons by
+  error toast), Search commands and Controls. File → Open Recent lists the same.
+  Disabled controls say why in their tooltip: `widgets::add_unless`, or
+  `on_disabled_hover_text` where the condition is plain. Reasons that depend on the app's
+  state come from `GausswerkApp::why_no_edit` (no document, a job, a pending selection, a
+  save) and, in panels, `EditorContext::why_no_edit`/`why_no_job`; menu items and the
+  selection bar go through `menus::why_disabled` (that first, then the item's
+  `disabled_hint`). Panels keep rarely changed settings in `widgets::advanced` sections,
+  closed by default: Splats to Mesh (color detail, relax, surface opacity, gaps, pieces,
+  faint splats), Bake (sun size, splat look), Fill (surface depth, splat look) and
+  Primitives (splat look). Tests find strip buttons by
   their accessible label ("Box Select (Q)"); options in a `more_options` popup need the bar
   scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup

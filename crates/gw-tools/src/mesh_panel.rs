@@ -13,7 +13,7 @@ use gw_plugin_api::{
     ViewPick,
 };
 
-use gw_plugin_api::widgets::{PanelJob, format_count};
+use gw_plugin_api::widgets::{self, PanelJob, format_count};
 
 /// What the splats show, which decides where empty space is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,11 +301,10 @@ impl Panel for MeshPanel {
             let selected = ctx.target.selected;
             let has_splats = selected > 0 || !doc.splats.is_empty();
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        has_splats && ctx.running_job.is_none(),
-                        egui::Button::new("Convert to mesh"),
-                    )
+                let why_not = ctx
+                    .why_no_job()
+                    .or((!has_splats).then(|| "There are no splats to convert.".into()));
+                if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Convert to mesh"))
                     .on_hover_text(
                         "Makes a smooth mesh of the splats' surface as a new layer. Undo, \
                          change settings and convert again to tweak.",
@@ -419,58 +418,12 @@ impl MeshPanel {
                      flat areas get large triangles. 0 keeps them all.",
                 );
                 ui.end_row();
-                ui.label("Color detail");
-                ui.add_enabled(
-                    s.simplify > 0.0,
-                    egui::Slider::new(&mut s.color_detail, 0.0..=4.0),
-                )
-                .on_hover_text(
-                    "How much color changes hold back simplifying: higher keeps more \
-                     triangles where colors change, 0 simplifies by shape alone.",
-                );
-                ui.end_row();
                 ui.label("Smoothing");
                 ui.add(egui::Slider::new(&mut s.smoothing, 0.0..=4.0).suffix(" cells"))
                     .on_hover_text("Blurs the splats' opacity before finding the surface.");
                 ui.end_row();
-                ui.label("Relax");
-                ui.add(egui::Slider::new(&mut s.relax, 0..=50).suffix(" steps"))
-                    .on_hover_text("Evens out the mesh's faces without shrinking it.");
-                ui.end_row();
-                ui.label("Surface opacity");
-                ui.add(egui::Slider::new(&mut s.level, 0.05..=0.95))
-                    .on_hover_text(
-                        "How opaque the splats must be where the surface lies. Lower \
-                         makes the mesh fuller and follows fainter splats.",
-                    );
-                ui.end_row();
-                ui.label("Close gaps");
-                ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
-                    .on_hover_text(
-                        "Holes about twice this wide are closed when filling the inside \
-                         (Object and Room).",
-                    );
-                ui.end_row();
-                ui.label("Drop pieces under");
-                ui.add(
-                    egui::Slider::new(&mut s.min_piece, 0.0..=0.5)
-                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                        .custom_parser(|t| {
-                            t.trim_end_matches('%')
-                                .trim()
-                                .parse::<f64>()
-                                .ok()
-                                .map(|v| v / 100.0)
-                        }),
-                )
-                .on_hover_text("Pieces smaller than this share of the largest are floaters.");
-                ui.end_row();
-                ui.label("Ignore splats under");
-                ui.add(egui::Slider::new(&mut s.min_opacity, 0.0..=0.5))
-                    .on_hover_text("Fainter splats are left out: haze and floaters.");
-                ui.end_row();
             });
-        ui.checkbox(&mut self.settings.fit, "Fit to splats")
+        ui.checkbox(&mut s.fit, "Fit to splats")
             .on_hover_text(
                 "Move the surface into the middle of the splats it wraps. Without it, \
                  surfaces lie around their outermost splats and come out puffed up.",
@@ -481,6 +434,59 @@ impl MeshPanel {
             "Show the splats' colors as they are. Untick to light the mesh like other \
                  meshes, which shows its shape better.",
         );
+        widgets::advanced(ui, "mesh advanced", |ui| {
+            egui::Grid::new("mesh advanced settings")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("Color detail");
+                    ui.add_enabled(
+                        s.simplify > 0.0,
+                        egui::Slider::new(&mut s.color_detail, 0.0..=4.0),
+                    )
+                    .on_hover_text(
+                        "How much color changes hold back simplifying: higher keeps more \
+                         triangles where colors change, 0 simplifies by shape alone.",
+                    )
+                    .on_disabled_hover_text("Only when simplifying.");
+                    ui.end_row();
+                    ui.label("Relax");
+                    ui.add(egui::Slider::new(&mut s.relax, 0..=50).suffix(" steps"))
+                        .on_hover_text("Evens out the mesh's faces without shrinking it.");
+                    ui.end_row();
+                    ui.label("Surface opacity");
+                    ui.add(egui::Slider::new(&mut s.level, 0.05..=0.95))
+                        .on_hover_text(
+                            "How opaque the splats must be where the surface lies. Lower \
+                             makes the mesh fuller and follows fainter splats.",
+                        );
+                    ui.end_row();
+                    ui.label("Close gaps");
+                    ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
+                        .on_hover_text(
+                            "Holes about twice this wide are closed when filling the inside \
+                             (Object and Room).",
+                        );
+                    ui.end_row();
+                    ui.label("Drop pieces under");
+                    ui.add(
+                        egui::Slider::new(&mut s.min_piece, 0.0..=0.5)
+                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                            .custom_parser(|t| {
+                                t.trim_end_matches('%')
+                                    .trim()
+                                    .parse::<f64>()
+                                    .ok()
+                                    .map(|v| v / 100.0)
+                            }),
+                    )
+                    .on_hover_text("Pieces smaller than this share of the largest are floaters.");
+                    ui.end_row();
+                    ui.label("Ignore splats under");
+                    ui.add(egui::Slider::new(&mut s.min_opacity, 0.0..=0.5))
+                        .on_hover_text("Fainter splats are left out: haze and floaters.");
+                    ui.end_row();
+                });
+        });
     }
 }
 

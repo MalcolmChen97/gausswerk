@@ -146,15 +146,18 @@ impl Panel for ShellPanel {
             if running {
                 return;
             }
-            if ui
-                .add_enabled(ctx.running_job.is_none(), egui::Button::new("Measure"))
-                .on_hover_text(
-                    "Looks at the layer from every direction and counts, for each face, \
+            if widgets::add_unless(
+                ui,
+                ctx.why_no_job().as_deref(),
+                egui::Button::new("Measure"),
+            )
+            .on_hover_text(
+                "Looks at the layer from every direction and counts, for each face, \
                      the directions it's seen from outside: from the sky, or from below \
                      out of a place open to the sky (so eaves seen from the patio count, \
                      but not ceilings seen through an open underside).",
-                )
-                .clicked()
+            )
+            .clicked()
             {
                 self.measure(ctx, key.clone());
             }
@@ -307,6 +310,7 @@ impl ShellPanel {
                     "Selects the hidden faces. Fix the selection up with the selection \
                      tools (a click picks a face), then split them off or delete them.",
                 )
+                .on_disabled_hover_text("No face is hidden from outside.")
                 .clicked();
             if select
                 && let Some(change) = FaceChange::from_hits(

@@ -74,6 +74,8 @@ impl LightingPanel {
             }
             if ui
                 .add_enabled(ctx.environment.is_some(), egui::Button::new("Default sky"))
+                .on_hover_text("Go back to the built-in sky")
+                .on_disabled_hover_text("The default sky is in use.")
                 .clicked()
             {
                 ctx.set_environment(None);
@@ -89,7 +91,7 @@ impl LightingPanel {
                      loaded before shows where there are no splats, usually the sky. Splat \
                      layers that aren't part of the capture (Layers panel) are left out.",
                 )
-                .on_disabled_hover_text("Needs splats.")
+                .on_disabled_hover_text("There are no splats to capture.")
                 .clicked()
             {
                 self.capture.start(ctx.capture_environment());
@@ -121,7 +123,8 @@ impl LightingPanel {
         ui.add_enabled(
             settings.show_environment,
             egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
-        );
+        )
+        .on_disabled_hover_text("Only when shown as background.");
     }
 }
 

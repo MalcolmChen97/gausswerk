@@ -146,6 +146,12 @@ impl Tool for SimilarSelect {
         Some(egui::Key::K)
     }
 
+    fn description(&self) -> Option<&str> {
+        Some(
+            "Selects every splat like the one clicked: by color, and optionally size, opacity and distance.",
+        )
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Click a splat to select all splats like it · change the tolerances to adjust · \

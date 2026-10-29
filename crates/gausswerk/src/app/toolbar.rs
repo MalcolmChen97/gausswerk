@@ -94,7 +94,10 @@ impl GausswerkApp {
                     None => tool.name().to_owned(),
                 };
                 let active = self.active_tool == Some(i);
-                if strip_button(ui, active, tool.icon(), &label).clicked() {
+                let response = strip_button_with(ui, active, tool.icon(), &label, |ui| {
+                    tool_tooltip(ui, tool.as_ref(), &label);
+                });
+                if response.clicked() {
                     chosen = Some(Some(i));
                 }
             }
@@ -331,6 +334,20 @@ impl GausswerkApp {
 /// A tool strip button: an icon, with `label` as its tooltip and its
 /// accessible name.
 fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> egui::Response {
+    strip_button_with(ui, selected, icon, label, |ui| {
+        ui.label(label);
+    })
+}
+
+/// A tool strip button with the tooltip `tooltip` draws; `label` is its
+/// accessible name.
+fn strip_button_with(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: &str,
+    label: &str,
+    tooltip: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let button = egui::Button::selectable(selected, RichText::new(icon).size(STRIP_ICON))
         .min_size(egui::vec2(STRIP_BUTTON, STRIP_BUTTON));
     let response = ui.add(button);
@@ -342,7 +359,20 @@ fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> e
             label,
         )
     });
-    response.on_hover_text(label)
+    response.on_hover_ui(tooltip)
+}
+
+/// A tool's tooltip: its name and key (`label`), what it does and how to
+/// use it.
+fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
+    ui.set_max_width(280.0);
+    ui.label(RichText::new(label).strong());
+    if let Some(description) = tool.description() {
+        ui.label(description);
+    }
+    if let Some(hint) = tool.hint() {
+        ui.label(RichText::new(hint.replace(" · ", "\n")).weak().small());
+    }
 }
 
 /// The viewport toggles at the options bar's right end, right to left:

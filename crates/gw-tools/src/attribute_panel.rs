@@ -393,6 +393,7 @@ impl AttributePanel {
                     if ui
                         .add_enabled(ctx.target.selected > 0, egui::Button::new("Selection's"))
                         .on_hover_text("The average color of the selected splats.")
+                        .on_disabled_hover_text("Select some splats first.")
                         .clicked()
                     {
                         let indices = ctx.document.selected_indices();

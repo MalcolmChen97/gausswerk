@@ -150,6 +150,10 @@ impl Tool for MeasureTool {
         icons::RULER
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Measures distances, and scales the scene to a known length.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Click two points to measure · Shift+click: chain · Set length scales the scene · \

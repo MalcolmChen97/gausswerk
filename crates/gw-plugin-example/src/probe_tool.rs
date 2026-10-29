@@ -38,6 +38,10 @@ impl Tool for ProbeTool {
         ToolGroup::Other
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Shows the coordinates of the surface under the cursor.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Hover: the surface point's coordinates · Click: pin them · Esc: clear the pins".into(),

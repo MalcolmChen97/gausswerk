@@ -43,7 +43,9 @@ impl GausswerkApp {
                     self.recent_files.clear();
                 }
             });
-        });
+        })
+        .response
+        .on_disabled_hover_text("No files opened yet.");
     }
 
     /// There are no paths to files in a browser.

@@ -16,7 +16,7 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{
     EditorContext, Orientation, Panel, PanelCategory, Tool, ToolContext, ToolGroup,
-    TransformSettings, TransformTarget, icons,
+    TransformSettings, TransformTarget, icons, widgets,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +145,14 @@ impl Tool for TransformTool {
 
     fn group(&self) -> ToolGroup {
         ToolGroup::Transform
+    }
+
+    fn description(&self) -> Option<&str> {
+        Some(match self.kind {
+            TransformKind::Move => "Moves the selection, or the active layer, with a gizmo.",
+            TransformKind::Rotate => "Turns the selection, or the active layer, with a gizmo.",
+            TransformKind::Scale => "Scales the selection, or the active layer, with a gizmo.",
+        })
     }
 
     fn hint(&self) -> Option<String> {
@@ -439,7 +447,9 @@ pub fn orientation_row(
                 .button("Auto")
                 .on_hover_text("Go back to the axes worked out from the selection's shape.")
                 .clicked();
-        });
+        })
+        .response
+        .on_disabled_hover_text("Only for a selection's local axes. Select something first.");
     });
     auto
 }
@@ -502,15 +512,16 @@ impl TransformPanel {
             ctx.preview_transform(delta);
         }
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(pending, egui::Button::new("Apply"))
+            let unchanged = (!pending).then_some("Change the values above first.");
+            if widgets::add_unless(ui, unchanged, egui::Button::new("Apply"))
+                .on_hover_text("Move, turn and scale the selection by the values above")
                 .clicked()
             {
                 ctx.commit_transform(delta, "Transform Selection");
                 self.relative = TrsFields::IDENTITY;
             }
-            if ui
-                .add_enabled(pending, egui::Button::new("Clear"))
+            if widgets::add_unless(ui, unchanged, egui::Button::new("Clear"))
+                .on_hover_text("Set the values back to no change")
                 .clicked()
             {
                 self.relative = TrsFields::IDENTITY;

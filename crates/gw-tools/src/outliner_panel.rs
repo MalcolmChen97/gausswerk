@@ -119,6 +119,7 @@ impl Panel for OutlinerPanel {
         let hidden = scene.nodes.iter().filter(|n| !n.visible).count();
         if ui
             .add_enabled(hidden > 0, egui::Button::new("Show all"))
+            .on_disabled_hover_text("No node is hidden.")
             .clicked()
         {
             let mut shown = scene.clone();

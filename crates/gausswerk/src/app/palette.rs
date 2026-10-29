@@ -300,7 +300,10 @@ impl GausswerkApp {
             out.push(
                 Entry {
                     keys: tool.shortcut().map(|k| k.name().to_owned()),
-                    hint: tool.hint(),
+                    hint: tool
+                        .description()
+                        .map(str::to_owned)
+                        .or_else(|| tool.hint()),
                     ..Entry::new(
                         format!("tool/{name}"),
                         name,

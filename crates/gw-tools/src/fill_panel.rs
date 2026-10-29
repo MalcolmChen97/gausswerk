@@ -7,8 +7,8 @@ use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
-use crate::primitives_panel::splat_style_ui;
-use gw_plugin_api::widgets::PanelJob;
+use crate::primitives_panel::{splat_style_ui, variation_ui};
+use gw_plugin_api::widgets::{self, PanelJob};
 
 pub struct FillPanel {
     settings: FillSettings,
@@ -115,11 +115,10 @@ impl Panel for FillPanel {
 impl FillPanel {
     fn actions_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, has_selection: bool) {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    has_selection && ctx.running_job.is_none(),
-                    egui::Button::new("Fill holes"),
-                )
+            let why_not = ctx
+                .why_no_job()
+                .or((!has_selection).then(|| "Select the area around the holes first.".into()));
+            if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Fill holes"))
                 .on_hover_text(
                     "Adds splats where the selected surface is see-through, as a new \
                      layer. Undo, change settings and fill again to tweak.",
@@ -152,7 +151,8 @@ impl FillPanel {
                             .range(1e-5..=f32::MAX)
                             .max_decimals(5),
                     )
-                    .on_hover_text("Holes are found on a grid of cells; each gets one splat.");
+                    .on_hover_text("Holes are found on a grid of cells; each gets one splat.")
+                    .on_disabled_hover_text("Set by Match splats.");
                     ui.checkbox(&mut self.match_cell, "Match splats")
                         .on_hover_text("Set the cell size from the size of the selected splats.");
                 });
@@ -164,26 +164,23 @@ impl FillPanel {
                          Raise it to fill thin spots too.",
                     );
                 ui.end_row();
-                ui.label("Surface depth");
-                ui.add(egui::Slider::new(&mut s.band, 0.5..=10.0).suffix(" cells"))
-                    .on_hover_text(
-                        "How far splats may lie above or below the surface and still \
-                         count as part of it. Floaters further away are ignored.",
-                    );
-                ui.end_row();
             });
         ui.checkbox(&mut s.enclosed_only, "Only enclosed holes")
             .on_hover_text(
                 "Leave gaps that reach the edge of the selected area alone; untick to \
                  also fill along the edges, e.g. where the scan ends.",
             );
-        ui.separator();
-
-        splat_style_ui(ui, "fill style", &mut s.style, &mut s.jitter);
-        ui.horizontal(|ui| {
-            ui.label("Variation");
-            ui.add(egui::Slider::new(&mut s.variation, 0.0..=0.5))
-                .on_hover_text("Random brightness changes per splat.");
+        widgets::advanced(ui, "fill advanced", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Surface depth");
+                ui.add(egui::Slider::new(&mut s.band, 0.5..=10.0).suffix(" cells"))
+                    .on_hover_text(
+                        "How far splats may lie above or below the surface and still \
+                         count as part of it. Floaters further away are ignored.",
+                    );
+            });
+            splat_style_ui(ui, "fill style", &mut s.style, &mut s.jitter);
+            variation_ui(ui, &mut s.variation);
         });
     }
 }

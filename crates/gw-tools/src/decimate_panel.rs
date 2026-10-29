@@ -7,7 +7,7 @@ use gw_core::mesh::Id;
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory};
 
-use gw_plugin_api::widgets::{PanelJob, format_count};
+use gw_plugin_api::widgets::{self, PanelJob, format_count};
 
 pub struct DecimatePanel {
     /// `settings.budget` is set from the fields below when decimating.
@@ -127,11 +127,10 @@ impl Panel for DecimatePanel {
         let available = self.available(ctx.document, selected);
         if !self.job.ui(ui) {
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        available > 1 && ctx.running_job.is_none(),
-                        egui::Button::new("Decimate"),
-                    )
+                let why_not = ctx
+                    .why_no_job()
+                    .or((available <= 1).then(|| "There's nothing to merge.".into()));
+                if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Decimate"))
                     .on_hover_text(
                         "Merges neighbouring splats until the budget is met, starting \
                          with the merges that change the look least. Merged-away splats \

@@ -326,6 +326,10 @@ impl Tool for CropTool {
         ToolGroup::Transform
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Hides the layer's splats outside a box or sphere; Apply crop deletes them.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Drag the dots to resize the crop, the gizmo to move and turn it · Apply crop deletes \

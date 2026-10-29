@@ -138,6 +138,10 @@ impl Tool for BoxSelect {
         ToolGroup::Select
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Selects the splats inside a dragged rectangle.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(format!(
             "Drag a box · Click: the splat seen there, again: the one behind · {MODE_KEYS}"
@@ -267,6 +271,10 @@ impl Tool for BrushSelect {
         ToolGroup::Select
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Selects the splats painted over with a round brush.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(format!("Drag to brush · [ / ]: radius · {MODE_KEYS}"))
     }
@@ -385,6 +393,10 @@ impl Tool for LassoSelect {
 
     fn group(&self) -> ToolGroup {
         ToolGroup::Select
+    }
+
+    fn description(&self) -> Option<&str> {
+        Some("Selects the splats inside a shape drawn around them.")
     }
 
     fn hint(&self) -> Option<String> {

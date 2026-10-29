@@ -13,7 +13,7 @@ use gw_core::{Document, Layer, SetLayer};
 use gw_io::capture::{CaptureError, export_moved, prior_depth, read_capture};
 use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
-use gw_plugin_api::widgets::PanelJob;
+use gw_plugin_api::widgets::{self, PanelJob};
 use gw_plugin_api::{
     EditorContext, JobError, JobHandle, JobOutput, MapSize, Menu, MenuItem, OverlayContext, Panel,
     PanelCategory, Registry, ViewDepthRequest, ViewPick,
@@ -339,6 +339,12 @@ impl Panel for CapturePanel {
         }
         let busy = self.job.ui(ui);
         let can_edit = ctx.can_edit && !busy;
+        let why_not = if busy {
+            Some("Wait for the capture's job to finish.".to_owned())
+        } else {
+            ctx.why_no_edit()
+        };
+        let why_not = why_not.as_deref();
         ui.horizontal(|ui| {
             let attach_button = ui
                 .add_enabled(
@@ -357,8 +363,8 @@ impl Panel for CapturePanel {
                 self.job.start(handle);
             }
             if capture.is_some()
-                && ui
-                    .add_enabled(can_edit, egui::Button::new("Detach"))
+                && widgets::add_unless(ui, why_not, egui::Button::new("Detach"))
+                    .on_hover_text("Remove the dataset from the layer")
                     .clicked()
             {
                 detach(ctx);
@@ -368,8 +374,7 @@ impl Panel for CapturePanel {
             return;
         };
         ui.checkbox(&mut self.show_cameras, "Show cameras");
-        let check = ui
-            .add_enabled(can_edit, egui::Button::new("Compare depth"))
+        let check = widgets::add_unless(ui, why_not, egui::Button::new("Compare depth"))
             .on_hover_text(
                 "Render the splats' depth from some of the capture's views: how much of \
                  each view they cover as surface, and how well that agrees with the \
@@ -391,8 +396,7 @@ impl Panel for CapturePanel {
         ui.horizontal_wrapped(|ui| {
             ui.label("Frame:");
             let mut how = None;
-            if ui
-                .add_enabled(can_edit, egui::Button::new("Find"))
+            if widgets::add_unless(ui, why_not, egui::Button::new("Find"))
                 .on_hover_text(
                     "Turn, move and scale the capture to fit the layer's splats: for \
                      splats turned (Y-up to Z-up), recentred or rescaled after training",
@@ -402,8 +406,7 @@ impl Panel for CapturePanel {
                 how = Some(Reframe::Find);
             }
             for (label, axis) in [("X", DVec3::X), ("Y", DVec3::Y), ("Z", DVec3::Z)] {
-                if ui
-                    .add_enabled(can_edit, egui::Button::new(format!("{label} 90°")))
+                if widgets::add_unless(ui, why_not, egui::Button::new(format!("{label} 90°")))
                     .on_hover_text(format!(
                         "Turn the capture a quarter turn about the layer's {label} axis"
                     ))
@@ -412,11 +415,9 @@ impl Panel for CapturePanel {
                     how = Some(Reframe::Turn(axis));
                 }
             }
-            if ui
-                .add_enabled(
-                    can_edit && capture.frame != Similarity::IDENTITY,
-                    egui::Button::new("Reset"),
-                )
+            let why_not = why_not.or((capture.frame == Similarity::IDENTITY)
+                .then_some("It's in the dataset's own frame."));
+            if widgets::add_unless(ui, why_not, egui::Button::new("Reset"))
                 .on_hover_text("Back to the dataset's own frame")
                 .clicked()
             {

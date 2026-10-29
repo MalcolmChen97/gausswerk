@@ -344,6 +344,10 @@ impl Tool for LatticeTool {
         ToolGroup::Deform
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Bends the selection by moving the points of a cage around it.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Drag points to bend the selection · Click: pick · Shift+click: pick more · \
@@ -368,8 +372,8 @@ impl Tool for LatticeTool {
             }
         }
         ui.separator();
-        if ui
-            .add_enabled(edited, egui::Button::new("Apply"))
+        let unedited = (!edited).then_some("Move some of the lattice's points first.");
+        if widgets::add_unless(ui, unedited, egui::Button::new("Apply"))
             .on_hover_text("Enter")
             .clicked()
         {
@@ -377,15 +381,18 @@ impl Tool for LatticeTool {
             // The viewport may have been drawn already this frame.
             ui.ctx().request_repaint();
         }
-        if ui
-            .add_enabled(edited, egui::Button::new("Reset"))
+        if widgets::add_unless(ui, unedited, egui::Button::new("Reset"))
             .on_hover_text("Esc")
             .clicked()
         {
             self.reset();
         }
-        if ui
-            .add_enabled(self.session.is_some(), egui::Button::new("Pick all"))
+        let no_lattice = self
+            .session
+            .is_none()
+            .then_some("Select splats to put a lattice around first.");
+        if widgets::add_unless(ui, no_lattice, egui::Button::new("Pick all"))
+            .on_hover_text("Pick every point of the lattice, to move them together")
             .clicked()
             && let Some(s) = &mut self.session
         {

@@ -356,6 +356,10 @@ impl Tool for PaintTool {
         ToolGroup::Paint
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Paints color or opacity onto splats and mesh faces with a brush.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Drag to paint · Ctrl+click: pick up the color under the brush · [ / ]: radius · \
@@ -393,6 +397,11 @@ impl Tool for PaintTool {
         if ui
             .add_enabled(self.paint.is_active(), egui::Button::new("Paint Selection"))
             .on_hover_text("Paint every selected splat and mesh face at the set strength.")
+            .on_disabled_hover_text(if self.paint.strength > 0.0 {
+                "Turn on Color, or Change opacity (more options), first."
+            } else {
+                "Raise the strength first."
+            })
             .clicked()
         {
             self.paint_selection = true;
@@ -408,7 +417,8 @@ impl Tool for PaintTool {
             ui.add_enabled(
                 self.paint.set_opacity,
                 egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
-            );
+            )
+            .on_disabled_hover_text("Turn on Change opacity first.");
             ui.separator();
             let mut flatten = self.paint.flatten > 0.0;
             ui.add_enabled(
@@ -418,7 +428,8 @@ impl Tool for PaintTool {
             .on_hover_text(
                 "Fade the color that changes with the viewing angle (higher SH bands) as \
                  much as the base color is painted. Stray sky reflections often live there.",
-            );
+            )
+            .on_disabled_hover_text("Turn on Color first.");
             self.paint.flatten = if flatten { 1.0 } else { 0.0 };
             ui.checkbox(&mut self.only_selected, "Only inside the selection")
                 .on_hover_text("With a selection, paint only selected splats.");

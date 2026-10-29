@@ -101,6 +101,12 @@ pub trait Tool {
         ToolGroup::Other
     }
 
+    /// What the tool does, in one sentence, for its tooltip in the tool strip
+    /// (under its name) and the command palette.
+    fn description(&self) -> Option<&str> {
+        None
+    }
+
     /// How to use the tool (mouse buttons, keys), shown in the status bar
     /// while it is active. Keep it to one line.
     fn hint(&self) -> Option<String> {
@@ -907,6 +913,26 @@ impl<'a> EditorContext<'a> {
             pasted: None,
             actions,
         }
+    }
+
+    /// Why edits don't run now (`None` when [`Self::can_edit`]), for the
+    /// tooltip of a disabled button: see [`widgets::add_unless`].
+    pub fn why_no_edit(&self) -> Option<String> {
+        if self.can_edit {
+            None
+        } else if self.running_job.is_some() {
+            self.why_no_job()
+        } else if self.selection_busy {
+            Some("Wait for the selection to finish.".into())
+        } else {
+            Some("Wait for the project to be saved.".into())
+        }
+    }
+
+    /// Why no background job can start now: another one runs.
+    pub fn why_no_job(&self) -> Option<String> {
+        self.running_job
+            .map(|job| format!("{job} is running. Wait for it to finish."))
     }
 
     /// Runs an edit through the undo history.

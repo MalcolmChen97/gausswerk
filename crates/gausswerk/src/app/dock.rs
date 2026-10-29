@@ -565,10 +565,10 @@ impl GausswerkApp {
     fn history_tab(&mut self, ui: &mut egui::Ui) {
         let done: Vec<String> = self.history.done_names().map(str::to_owned).collect();
         let undone: Vec<String> = self.history.undone_names().map(str::to_owned).collect();
-        let enabled = self.can_edit();
+        let why_not = self.why_no_edit();
         // Clicking an entry undoes or redoes up to and including it.
         let mut target: Option<isize> = None;
-        ui.add_enabled_ui(enabled, |ui| {
+        let list = ui.add_enabled_ui(why_not.is_none(), |ui| {
             if ui.selectable_label(done.is_empty(), "Original").clicked() {
                 target = Some(-(done.len() as isize));
             }
@@ -585,6 +585,10 @@ impl GausswerkApp {
                 }
             }
         });
+        if let Some(why) = why_not {
+            list.response.on_disabled_hover_text(why);
+        }
+
         match target {
             Some(steps) if steps < 0 => (0..-steps).for_each(|_| self.undo_document()),
             Some(steps) => (0..steps).for_each(|_| self.redo_document()),

@@ -108,6 +108,7 @@ impl Panel for LayerProperties {
                 layer.adjust != ColorAdjust::IDENTITY,
                 egui::Button::new("Reset color"),
             )
+            .on_disabled_hover_text("The color isn't changed.")
             .clicked()
         {
             LayersPanel::set_layer(

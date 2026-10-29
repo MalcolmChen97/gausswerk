@@ -94,6 +94,10 @@ impl Tool for LevelTool {
         icons::ANGLE
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Turns the scene so the floor is level, from points clicked on it.")
+    }
+
     fn hint(&self) -> Option<String> {
         Some(
             "Click three or more points on the floor, then Level (Enter) · Ctrl+Z: last point · \

@@ -203,7 +203,8 @@ impl PrimitivesPanel {
                     .speed(speed)
                     .range(1e-4..=f32::MAX)
                     .max_decimals(4),
-            );
+            )
+            .on_disabled_hover_text("Fitted to the selection.");
             ui.end_row();
         };
         match self.kind {
@@ -254,6 +255,7 @@ impl PrimitivesPanel {
                     egui::Button::new(format!("Create {}", self.kind.label())),
                 )
                 .on_hover_text("Adds it as a new layer. Move it with the transform tools.")
+                .on_disabled_hover_text("Too many. Make it smaller or coarser.")
                 .clicked()
             {
                 self.create(ctx);
@@ -448,7 +450,9 @@ impl Panel for PrimitivesPanel {
                         .on_hover_text("Set the spacing from the size of the selected splats.");
                 }
             });
-        });
+        })
+        .response
+        .on_disabled_hover_text("Only when placed at the selection.");
         let fitted = self.at_selection && has_selection;
 
         egui::Grid::new("primitive size")
@@ -468,15 +472,13 @@ impl Panel for PrimitivesPanel {
                         .range(1e-5..=f32::MAX)
                         .max_decimals(5),
                 )
-                .on_hover_text("Distance between neighbouring splats.");
+                .on_hover_text("Distance between neighbouring splats.")
+                .on_disabled_hover_text("Matched to the selected splats.");
                 ui.end_row();
             });
         ui.separator();
 
-        if !mesh {
-            splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
-            ui.separator();
-        } else if self.color_mode == ColorMode::Texture {
+        if mesh && self.color_mode == ColorMode::Texture {
             // A mesh primitive has one color.
             self.color_mode = ColorMode::Average;
         }
@@ -504,13 +506,21 @@ impl Panel for PrimitivesPanel {
             );
         }
         if !mesh {
-            ui.horizontal(|ui| {
-                ui.label("Variation");
-                ui.add(egui::Slider::new(&mut self.variation, 0.0..=0.5))
-                    .on_hover_text("Random brightness changes per splat.");
+            widgets::advanced(ui, "primitive advanced", |ui| {
+                splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
+                variation_ui(ui, &mut self.variation);
             });
         }
     }
+}
+
+/// Random brightness changes per splat, for the panels that make splats.
+pub(crate) fn variation_ui(ui: &mut egui::Ui, variation: &mut f32) {
+    ui.horizontal(|ui| {
+        ui.label("Variation");
+        ui.add(egui::Slider::new(variation, 0.0..=0.5))
+            .on_hover_text("Random brightness changes per splat.");
+    });
 }
 
 /// Settings for how generated splats look, shared by the panels that make them.

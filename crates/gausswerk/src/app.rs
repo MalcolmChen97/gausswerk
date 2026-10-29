@@ -68,7 +68,7 @@ use gw_core::{
     SelectionStats, ShaderColors, ShaderValues, SplatCloud, StateCounts, boxed,
     transform::rotation_part, transform_command,
 };
-use gw_plugin_api::widgets::format_count;
+use gw_plugin_api::widgets::{self, format_count};
 use gw_plugin_api::{
     CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
     SelectionKey, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
@@ -753,6 +753,21 @@ impl GausswerkApp {
             && self.pending_selection.is_none()
             && !self.jobs.is_busy()
             && !self.is_saving()
+    }
+
+    /// Why [`Self::can_edit`] is false, for disabled items' tooltips.
+    fn why_no_edit(&self) -> Option<String> {
+        if self.document.is_none() {
+            Some("Open a file first.".into())
+        } else if let Some((job, _)) = self.jobs.running() {
+            Some(format!("{job} is running. Wait for it to finish."))
+        } else if self.pending_selection.is_some() {
+            Some("Wait for the selection to finish.".into())
+        } else if self.is_saving() {
+            Some("Wait for the project to be saved.".into())
+        } else {
+            None
+        }
     }
 
     /// Whether a project save is writing the document, which then can't
@@ -1764,8 +1779,8 @@ impl GausswerkApp {
                 }
                 self.open_recent_menu(ui, ctx);
                 let has_doc = self.document.is_some();
-                if ui
-                    .add_enabled(has_doc, egui::Button::new("Import…"))
+                let no_doc = (!has_doc).then_some("Open a file first.");
+                if widgets::add_unless(ui, no_doc, egui::Button::new("Import…"))
                     .on_hover_text("Add a file to the scene as a new layer")
                     .clicked()
                 {
@@ -1860,7 +1875,9 @@ impl GausswerkApp {
                             self.export_scene(ctx, format);
                         }
                     }
-                });
+                })
+                .response
+                .on_disabled_hover_text("Open a file first.");
             });
             ui.menu_button("Edit", |ui| {
                 self.undo_redo_items(ui);

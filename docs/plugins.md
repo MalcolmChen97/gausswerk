@@ -90,7 +90,9 @@ Every trait method that has a default is optional. The doc comments in
 Every tool, panel and menu item is also listed in the command palette (Ctrl+K or Ctrl+Shift+P, or
 Search at the right of the menu bar), which matches its name, where it lives and its
 hint. Give it `keywords()` too: the words a user who doesn't know its name would type
-("reduce" for Decimate, "trim" for Crop). A panel's `hint()` is its description there.
+("reduce" for Decimate, "trim" for Crop). A panel's `hint()` is its description there;
+a tool's is its `description()`, the one sentence on what it does that its tool strip
+tooltip also shows above its `hint()` (how to use it).
 Sandboxed plugins can't give keywords yet (the WIT has no field for them); their
 names and hints are searched.
 
@@ -187,7 +189,8 @@ A `MenuItem` has a `name`, a `menu` and a `group` (items of a group are listed
 together, groups apart), plus an optional `shortcut` and a `hint` (its tooltip).
 `enabled(ctx)` decides when it's greyed out; the default is "while the document can be
 edited". While greyed out it shows `disabled_hint`, which should say what it waits for
-("Select some splats first"). `run(ctx)`
+("Select some splats first"); while the document can't be edited, the app says why
+instead (a job runs, a project is being saved). `run(ctx)`
 runs it when clicked or when its shortcut is pressed. Shortcuts need their modifiers
 exactly, so H doesn't fire on Shift+H. Letter and digit shortcuts don't fire while the
 user flies with the right mouse button, where letters move the camera. The built-in Edit
@@ -301,7 +304,8 @@ The context also carries the editor's state: `selection` and `transform` (shared
 options), `lighting`, `view_settings` (the View menu's render options, such as the Mip
 filter), `environment`, `target` (what transforms act on), `camera` (including whether
 the view is `orthographic`),
-`counts` and `face_counts`, `running_job` and `selection_busy`. `tool_preview` is the
+`counts` and `face_counts`, `running_job` and `selection_busy` (`why_no_edit()` and
+`why_no_job()` put them into words for a disabled button). `tool_preview` is the
 transform the active tool was previewing last frame (so a panel can show a gizmo drag
 live), `histograms` the last ones counted (check their `tag`), `sh_usage` the SH
 bands each layer uses, and `splat_colors` the colors the splats are drawn with (whoever
@@ -528,7 +532,11 @@ loses focus, so typing a sentence is one undo step, not one per key.
   tool that draws the gizmo later in the frame than it feeds it the pointer.
 - `widgets`: compact toggles and value fields for the options bar, `more_options`,
   `selection_mode`, `PanelJob`, and `format_count` for splat/triangle counts
-  ("1 234 567"), so every panel writes them alike.
+  ("1 234 567"), so every panel writes them alike. Two keep panels approachable:
+  `add_unless(ui, why_not, widget)` greys a control out with the reason as its tooltip
+  (a disabled control should always say what it waits for), and `advanced(ui, id, ..)`
+  is a closed "Advanced" section for the settings most people leave alone, so a panel
+  shows the few that matter first.
 
 ## Testing
 

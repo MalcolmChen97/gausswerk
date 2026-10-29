@@ -338,6 +338,10 @@ impl Tool for AlignTool {
         ToolGroup::Transform
     }
 
+    fn description(&self) -> Option<&str> {
+        Some("Moves, turns and scales one part to fit another, from pairs of matching points.")
+    }
+
     fn hint(&self) -> Option<String> {
         if self.preview {
             return Some("Previewing · turn Preview off to place or move points".into());

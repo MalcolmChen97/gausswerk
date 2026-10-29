@@ -8,7 +8,7 @@ use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory};
 
-use gw_plugin_api::widgets::{PanelJob, format_count};
+use gw_plugin_api::widgets::{self, PanelJob, format_count};
 
 pub struct BakePanel {
     /// About this many splats.
@@ -97,17 +97,20 @@ impl Panel for BakePanel {
             if running {
                 return;
             }
-            if ui
-                .add_enabled(
-                    area > 0.0 && ctx.running_job.is_none(),
-                    egui::Button::new("Convert to splats"),
-                )
-                .on_hover_text(
-                    "Bakes the layer's look under the current lighting (environment, \
+            let why_not = ctx
+                .why_no_job()
+                .or((area <= 0.0).then(|| "The mesh has no surface to bake.".into()));
+            if widgets::add_unless(
+                ui,
+                why_not.as_deref(),
+                egui::Button::new("Convert to splats"),
+            )
+            .on_hover_text(
+                "Bakes the layer's look under the current lighting (environment, \
                      sun, shadows, exposure, tone mapping) into a new splat layer and \
                      hides the mesh layer. Undo to change settings and bake again.",
-                )
-                .clicked()
+            )
+            .clicked()
             {
                 let handle = ctx.bake_mesh(BakeRequest {
                     layer: index,
@@ -161,6 +164,16 @@ impl Panel for BakePanel {
                          contact shadows don't block it.",
                 );
                 ui.end_row();
+            });
+        widgets::advanced(ui, "bake advanced", |ui| self.advanced_ui(ui));
+    }
+}
+
+impl BakePanel {
+    fn advanced_ui(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("bake advanced settings")
+            .num_columns(2)
+            .show(ui, |ui| {
                 ui.label("Sun size");
                 ui.add(
                     egui::Slider::new(&mut self.sun_size, 0.0..=10.0)

@@ -68,6 +68,18 @@ pub(super) fn item_shortcut(item: &dyn MenuItem) -> Option<egui::KeyboardShortcu
         .or_else(|| item.clipboard().map(ClipboardCommand::shortcut))
 }
 
+/// What a disabled item waits for: the document to be editable again, or
+/// what the item itself says (its `disabled_hint`).
+pub(super) fn why_disabled(item: &dyn MenuItem, editor: Option<&EditorContext<'_>>) -> String {
+    match editor {
+        None => "Open a file first.".into(),
+        Some(editor) => editor
+            .why_no_edit()
+            .or_else(|| item.disabled_hint().map(str::to_owned))
+            .unwrap_or_else(|| "Not available now.".into()),
+    }
+}
+
 /// Draws one item: a checkbox for an on/off setting, else a button. Runs it
 /// when clicked.
 fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<EditorContext<'_>>) {
@@ -94,9 +106,10 @@ fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<Edito
     if let Some(hint) = item.hint() {
         response = response.on_hover_text(hint);
     }
-    if let Some(hint) = item.disabled_hint() {
-        response = response.on_disabled_hover_text(hint);
+    if !enabled {
+        response = response.on_disabled_hover_text(why_disabled(item, editor.as_ref()));
     }
+
     if response.clicked()
         && let Some(editor) = editor
     {

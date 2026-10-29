@@ -23,6 +23,18 @@ pub fn format_count(n: usize) -> String {
     out
 }
 
+/// Adds `widget`, disabled if there's a reason it can't be used now; the
+/// reason is then its tooltip. A disabled control should always say what
+/// it's waiting for. With several reasons, chain them with `Option::or`:
+/// `ctx.why_no_job().or((n == 0).then(|| "Select something first.".into()))`.
+pub fn add_unless(ui: &mut Ui, why_not: Option<&str>, widget: impl egui::Widget) -> Response {
+    let response = ui.add_enabled(why_not.is_none(), widget);
+    match why_not {
+        Some(why) => response.on_disabled_hover_text(why),
+        None => response,
+    }
+}
+
 /// A toggle button showing `icon`. `label` is its tooltip and its accessible
 /// name (what screen readers and UI tests find it by); a further
 /// `on_hover_text` adds lines to the tooltip.
@@ -86,6 +98,21 @@ pub fn more_options<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> 
         .layout(egui::Layout::top_down(egui::Align::Min))
         .show(add_contents)
         .map(|r| r.inner)
+}
+
+/// A section for settings most people leave alone, closed until opened:
+/// keeps a panel down to the few settings that matter. egui remembers
+/// whether it's open, per `id_salt`.
+pub fn advanced<R>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    egui::CollapsingHeader::new("Advanced")
+        .id_salt(id_salt)
+        .default_open(false)
+        .show(ui, add_contents)
+        .body_returned
 }
 
 /// Set / Add / Subtract / Intersect as icon toggles. `keys` adds the
