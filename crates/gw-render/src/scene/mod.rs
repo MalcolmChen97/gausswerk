@@ -2345,6 +2345,36 @@ mod tests {
     }
 
     #[test]
+    fn walls_under_eaves_keep_their_bounce_light() {
+        // A splat wall under a splat eave, with a mesh porch roof below the
+        // eave in front: the wall under the eave saw little sky, and the roof
+        // blocks most of that, but its light from below (ground, bounce) is
+        // left. It darkens some, not to black.
+        let roof = floor(-6.0, 6.0, -7.5, -3.0, 0.9);
+        // Front and back walls, and a roof over them that sticks out 1.5 at
+        // the front.
+        let mut house = SplatCloud::with_capacity(0, 0);
+        splat_sheet(&mut house, 2, -9.0, [-8.0, 8.0], [-2.0, 1.0], 0.1);
+        splat_sheet(&mut house, 2, -13.0, [-8.0, 8.0], [-2.0, 1.0], 0.1);
+        splat_sheet(&mut house, 1, 1.0, [-8.0, 8.0], [-13.0, -7.5], 0.1);
+        let Some(on) = render(&[&roof], Some(&house), contact_lighting(true), 1.2) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let off = render(&[&roof], Some(&house), contact_lighting(false), 1.2).unwrap();
+        // (0, 0.5, -9), under the eave.
+        let (under, under_off) = (luma(pixel(&on, 32, 29)), luma(pixel(&off, 32, 29)));
+        assert!(
+            under < under_off * 0.97 && under > under_off * 0.7,
+            "under the eave {under}, without {under_off}"
+        );
+        // Lower down, (0, -0.5, -9), the wall saw more sky, which the roof
+        // blocks: no darker under the eave than there.
+        let lower = luma(pixel(&on, 32, 34));
+        assert!(under >= lower, "under the eave {under}, lower {lower}");
+    }
+
+    #[test]
     fn translucent_splats_cast_shadows_together() {
         // A wall of splats that are each only 30 % opaque, but overlap into
         // a nearly opaque surface (as captured walls often are): it shades the

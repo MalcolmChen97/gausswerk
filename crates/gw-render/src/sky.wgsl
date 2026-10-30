@@ -9,10 +9,15 @@
 // Captured splats have their occlusion by other captured splats baked in,
 // so only what meshes (and added splat layers, drawn into the mesh maps) add
 // counts: per direction, `seen` is whether the sky is open past the captured
-// splats, and the darkening is 1 − Σ w·seen·open past meshes / Σ w·seen.
-// Directions the captured splats block drop out of both sums; a splat no
-// mesh shades keeps exactly its color. Added splats are shaded like meshes:
-// by everything, every direction counting.
+// splats, and the darkening is Σ w·seen·(1 − open past meshes) / (Σ w·seen +
+// bounce). Directions the captured splats block drop out of both sums; a
+// splat no mesh shades keeps exactly its color. Added splats are shaded like
+// meshes: by everything, every direction counting.
+//
+// `bounce` is the light a splat got from below the horizon (off the ground
+// and what's around), which no sky direction stands for and meshes above
+// don't block: without it, a wall under eaves, which sees little sky, would
+// lose nearly all its light to a mesh that blocks the little it sees.
 
 struct SkyParams {
     // World to each direction's depth map (orthographic, depth 0–1).
@@ -25,6 +30,8 @@ struct SkyParams {
     counts: vec4<u32>,
     // Each direction's depth-map texel size in world units.
     texels: vec4<f32>,
+    // xyz: the scene's up.
+    up: vec4<f32>,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -34,7 +41,8 @@ struct SkyParams {
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 @group(0) @binding(3) var<storage, read> state: array<u32>;
 @group(0) @binding(4) var<storage, read> layers: array<LayerGpu>;
-// Per listed splat: Σ w·seen·open (low 16 bits) and Σ w·seen (high), × SUM_SCALE.
+// Per listed splat, two words × SUM_SCALE: Σ w·seen·open (low 16 bits) and
+// Σ w·seen (high), then Σ w over every direction.
 @group(0) @binding(5) var<storage, read_write> sums: array<u32>;
 // Per splat, four to a word: the darkening × 255. Cleared before the last
 // batch, which ORs in the listed splats' bytes.
@@ -65,6 +73,9 @@ const DELETED: u32 = 8u;
 const SELECTED: u32 = 1u;
 // Each direction adds a weight of at most 1, and there are at most 64.
 const SUM_SCALE: f32 = 1000.0;
+// Light from below the horizon on a wall, relative to what the sky above
+// gives it unblocked: ground and surroundings bounce about this much.
+const BOUNCE: f32 = 0.5;
 
 // `project.wgsl`'s crop code reads crop volumes through this.
 fn layer_entry(i: u32) -> LayerGpu {
@@ -147,16 +158,19 @@ fn args() {
 // Listed splat `slot`'s darkening (0–255), after adding this batch to its sums.
 fn update(slot: u32, i: u32) -> u32 {
     let first = (sky.counts.y & 1u) != 0u;
-    var sum = select(sums[slot], 0u, first);
+    var sum = select(sums[2u * slot], 0u, first);
+    var all = select(sums[2u * slot + 1u], 0u, first);
+    var axis = vec4<f32>(0.0);
     var placed: Placed;
     var contact = 0u;
     if placed_splat(i, &placed, &contact) && (contact & CONTACT_RECEIVES) != 0u {
         // Added splats (not captured) are drawn into the mesh maps, as
         // meshes: they're in the way of themselves there.
         let captured = (contact & CONTACT_CAPTURED) != 0u;
-        let axis = thinnest_axis(placed.cov);
+        axis = thinnest_axis(placed.cov);
         var open = f32(sum & 0xffffu) / SUM_SCALE;
         var seen = f32(sum >> 16u) / SUM_SCALE;
+        var total = f32(all) / SUM_SCALE;
         for (var j = 0u; j < sky.counts.x; j++) {
             let dir = sky.dirs[j];
             let texel = sky.texels[j];
@@ -175,20 +189,29 @@ fn update(slot: u32, i: u32) -> u32 {
             // Lambert's cosine for flat splats; round ones face every way.
             let w = mix(1.0, abs(dot(axis.xyz, dir.xyz)), axis.w);
             open += w * past_splats * past_meshes;
+            total += w;
             // Captured splats: the directions captured splats block are
             // in their colors already, so they don't count. Added ones
             // lose those too.
             seen += select(w, w * past_splats, captured);
         }
         sum = u32(round(open * SUM_SCALE)) | (u32(round(seen * SUM_SCALE)) << 16u);
+        all = u32(round(total * SUM_SCALE));
     }
-    sums[slot] = sum;
+    sums[2u * slot] = sum;
+    sums[2u * slot + 1u] = all;
     let open = f32(sum & 0xffffu);
     let seen = f32(sum >> 16u);
     if seen < 0.05 * SUM_SCALE {
         return 0u;
     }
-    return u32(round(clamp(1.0 - open / seen, 0.0, 1.0) * 255.0));
+    // Light from below over light from above, for a surface that tilts
+    // c = |n·up| (as the mesh shader's (1 − c) / (1 + c)); round splats
+    // get as much from below as from above.
+    let c = abs(dot(axis.xyz, sky.up.xyz));
+    let below = mix(1.0, (1.0 - c) / (1.0 + c), axis.w);
+    let bounce = BOUNCE * below * f32(all);
+    return u32(round(clamp((seen - open) / (seen + bounce), 0.0, 1.0) * 255.0));
 }
 
 // One listed splat per invocation (dispatched indirectly).

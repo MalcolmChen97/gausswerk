@@ -79,9 +79,15 @@
   sees take part: at a run's start `sky.wgsl`'s `cull` lists them (world box of all maps, then
   each map with a 3σ margin; atomic append), `args` writes indirect draw/dispatch arguments, and
   the occluder passes bind the list in place of the depth order. Splats (compute, `main`,
-  per listed splat): Σ w·past_splats·past_meshes / Σ w·past_splats, w = Lambert on the
-  thinnest axis blended by flatness, so occlusion by splats (already in the capture) cancels and
-  only meshes add any; u16+u16 sums per listed splat, a darkening byte per splat (`sky_shade`,
+  per listed splat): darkening = Σ w·past_splats·(1 − past_meshes) / (Σ w·past_splats +
+  bounce), w = Lambert on the thinnest axis blended by flatness, so occlusion by splats (already
+  in the capture) cancels and only meshes add any. bounce = `BOUNCE` (0.5) × Σ w (every
+  direction) × (1 − c)/(1 + c), c = |axis·up| (round splats: 1): the light from below the horizon,
+  which no direction stands for and meshes above don't block. Without it a wall under eaves,
+  which saw little sky, went black where a mesh blocked that little (house porch: blotches under
+  the eave, the wall behind the porch black at the top; `walls_under_eaves_keep_their_bounce_light`,
+  `real_project_contact_shadows` renders a project's view with/without and the darkening).
+  u16+u16 sums and a u32 Σ w per listed splat, a darkening byte per splat (`sky_shade`,
   binding 8; cleared, then atomically ORed after the last batch) applied in linear light.
   Splat layers never widen the maps: only mesh bounds do. `contact_shadow_timing` (ignored)
   times a run on a big synthetic scene against an empty submission: 4M ground splats around a

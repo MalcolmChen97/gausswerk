@@ -488,8 +488,10 @@ impl SceneRenderer {
 
         let last = first + n == DIRECTIONS;
         if let Some((renderer, splats)) = splats {
+            let up = self.sky.key.as_ref().map_or(Vec3::Z, |k| k.up);
             let batch = SkyBatch {
                 views: &views,
+                up,
                 first: first == 0,
                 last,
                 mesh_maps: &gpu.mesh_temp.array,

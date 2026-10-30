@@ -39,6 +39,8 @@ impl SkyView {
 /// A batch of directions to add to the splats' sums.
 pub(crate) struct SkyBatch<'a> {
     pub views: &'a [SkyView],
+    /// The scene's up: the sky's directions are around it.
+    pub up: Vec3,
     /// Start the sums from zero.
     pub first: bool,
     /// Turn the sums into the darkening that's drawn.
@@ -58,6 +60,8 @@ struct SkyParams {
     dirs: [[f32; 4]; MAX_BATCH],
     counts: [u32; 4],
     texels: [f32; MAX_BATCH],
+    /// The scene's up (xyz); only batches set it.
+    up: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -181,7 +185,7 @@ impl SplatRenderer {
                 })
                 .collect();
             SplatSky {
-                sums: super::storage_buffer(device, "splat sky sums", u64::from(*capacity) * 4),
+                sums: super::storage_buffer(device, "splat sky sums", u64::from(*capacity) * 8),
                 params: buffer(
                     "splat sky params",
                     size_of::<SkyParams>() as u64,
@@ -212,6 +216,7 @@ impl SplatRenderer {
             dirs: [[0.0; 4]; MAX_BATCH],
             counts: [0, 0, splats.count, groups_x],
             texels: [0.0; MAX_BATCH],
+            up: [0.0; 4],
             place,
             lattice,
         }
@@ -403,6 +408,7 @@ impl SplatRenderer {
         let mut params = self.sky_params(splats, frame);
         params.counts[0] = batch.views.len().min(MAX_BATCH) as u32;
         params.counts[1] = batch.first as u32 | (batch.last as u32) << 1;
+        params.up = batch.up.extend(0.0).to_array();
         for (j, view) in batch.views.iter().take(MAX_BATCH).enumerate() {
             params.matrices[j] = view.matrix().to_cols_array_2d();
             params.dirs[j] = view.dir.extend(1.0 / view.far).to_array();

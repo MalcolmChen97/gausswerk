@@ -5739,6 +5739,69 @@ fn real_project_pick_latency() {
     eprintln!("after a sweep: {frames} frames, {ms:.0} ms");
 }
 
+/// A real project's contact shadows, from its saved camera, into
+/// `GAUSSWERK_TEST_SHOTS`: with them (`contact_on`), without
+/// (`contact_off`), and how much they darken each viewport pixel
+/// (`contact_dark`, black = untouched, white = 50 % darker or more):
+/// `GAUSSWERK_TEST_PROJECT=scene.gwproj GAUSSWERK_TEST_SHOTS=dir cargo test
+/// --release -p gausswerk -- --ignored real_project_contact_shadows --nocapture`.
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PROJECT"]
+fn real_project_contact_shadows() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PROJECT") else {
+        eprintln!("GAUSSWERK_TEST_PROJECT not set");
+        return;
+    };
+    use gw_plugin_api::ProjectFormat as _;
+    let data = std::fs::read(&path).unwrap();
+    let project = gw_tools::GwProject
+        .read(&data, &gw_io::mesh::no_files)
+        .unwrap();
+    drop(data);
+    let Some(mut harness) = harness() else {
+        return;
+    };
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness
+        .state_mut()
+        .open_project("scene".into(), Some(path.into()), project);
+    let lighting = &harness.state().lighting;
+    eprintln!(
+        "contact shadows {}, strength {}, reach {}",
+        lighting.contact_shadows, lighting.contact_strength, lighting.contact_reach
+    );
+    harness.state_mut().lighting.contact_shadows = true;
+    // A run is 64 directions, 4 a frame.
+    for _ in 0..40 {
+        harness.step();
+    }
+    let on = harness.render().expect("render");
+    shot(&mut harness, "contact_on");
+    harness.state_mut().lighting.contact_shadows = false;
+    for _ in 0..3 {
+        harness.step();
+    }
+    let off = harness.render().expect("render");
+    shot(&mut harness, "contact_off");
+
+    let rect = harness.state().viewport_rect;
+    let ppp = harness.ctx.pixels_per_point();
+    let (x0, y0) = ((rect.left() * ppp) as u32, (rect.top() * ppp) as u32);
+    let (w, h) = ((rect.width() * ppp) as u32, (rect.height() * ppp) as u32);
+    let luma = |p: &image::Rgba<u8>| {
+        0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+    };
+    let dark = image::GrayImage::from_fn(w, h, |x, y| {
+        let (a, b) = (on.get_pixel(x0 + x, y0 + y), off.get_pixel(x0 + x, y0 + y));
+        let d = 1.0 - luma(a) / luma(b).max(1.0);
+        image::Luma([(d.clamp(0.0, 0.5) * 2.0 * 255.0) as u8])
+    });
+    if let Ok(dir) = std::env::var("GAUSSWERK_TEST_SHOTS") {
+        dark.save(std::path::Path::new(&dir).join("contact_dark.png"))
+            .unwrap();
+    }
+}
+
 #[test]
 fn measure_hover_keeps_up_with_a_moving_cursor() {
     let Some(mut harness) = harness() else {
