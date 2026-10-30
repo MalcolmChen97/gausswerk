@@ -2,9 +2,11 @@
 //! with metallic-roughness PBR materials.
 //!
 //! Supported extensions: `KHR_texture_transform`,
-//! `KHR_materials_emissive_strength` and `KHR_materials_unlit`. Files that
-//! *require* others (such as Draco compression) are refused; optional ones
-//! are ignored. Animations, skins, cameras and lights are ignored too.
+//! `KHR_materials_emissive_strength` and `KHR_materials_unlit`, plus
+//! `KHR_materials_transmission` approximated as alpha blending (see
+//! [`transmission_alpha`]). Files that *require* others (such as Draco
+//! compression) are refused; optional ones are ignored with a warning.
+//! Animations, skins, cameras and lights are ignored too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,6 +43,13 @@ pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
             "glTF extension(s) {}",
             unsupported.join(", ")
         )));
+    }
+    let ignored: Vec<&str> = gltf
+        .extensions_used()
+        .filter(|e| !SUPPORTED_REQUIRED.contains(e) && *e != "KHR_materials_transmission")
+        .collect();
+    if !ignored.is_empty() {
+        log::warn!("glTF: ignoring extension(s) {}", ignored.join(", "));
     }
 
     let buffers = gltf
@@ -211,11 +220,28 @@ impl Reader<'_> {
         }
         let pbr = material.pbr_metallic_roughness();
         let emissive_strength = material.emissive_strength().unwrap_or(1.0);
+        let mut alpha_mode = match material.alpha_mode() {
+            gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
+            gltf::material::AlphaMode::Mask => {
+                AlphaMode::Mask(material.alpha_cutoff().unwrap_or(0.5))
+            }
+            gltf::material::AlphaMode::Blend => AlphaMode::Blend,
+        };
+        let mut base_color = pbr.base_color_factor();
+        let transmission = material
+            .transmission()
+            .map_or(0.0, |t| t.transmission_factor().clamp(0.0, 1.0));
+        // Masked materials keep their cutout: as alpha is also what the cutout
+        // tests, lowering it would cut the glass away.
+        if transmission > 0.0 && !matches!(alpha_mode, AlphaMode::Mask(_)) {
+            base_color[3] *= transmission_alpha(transmission, pbr.roughness_factor());
+            alpha_mode = AlphaMode::Blend;
+        }
         let out = Arc::new(Material {
             name: material
                 .name()
                 .map_or_else(|| format!("Material {index}"), str::to_owned),
-            base_color: pbr.base_color_factor(),
+            base_color,
             base_color_texture: pbr.base_color_texture().and_then(|t| self.texture(&t)),
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
@@ -234,13 +260,7 @@ impl Reader<'_> {
             occlusion_strength: material.occlusion_texture().map_or(1.0, |t| t.strength()),
             emissive: material.emissive_factor().map(|c| c * emissive_strength),
             emissive_texture: material.emissive_texture().and_then(|t| self.texture(&t)),
-            alpha_mode: match material.alpha_mode() {
-                gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
-                gltf::material::AlphaMode::Mask => {
-                    AlphaMode::Mask(material.alpha_cutoff().unwrap_or(0.5))
-                }
-                gltf::material::AlphaMode::Blend => AlphaMode::Blend,
-            },
+            alpha_mode,
             double_sided: material.double_sided(),
             unlit: material.unlit(),
             ..Default::default()
@@ -336,6 +356,14 @@ impl Reader<'_> {
 
 /// Applies the node settings that [`super::gltf_write`] keeps in a node's
 /// `extras` (visibility, tint, opacity). Anything else there is ignored.
+/// The opacity that stands in for `KHR_materials_transmission`, which would
+/// need the scene behind the surface (blurred by its roughness) to render.
+/// Fully transmissive clear glass becomes 15 % opaque, fully rough (frosted)
+/// glass 60 %, so frosting still hides most of what's behind it.
+fn transmission_alpha(transmission: f32, roughness: f32) -> f32 {
+    1.0 - transmission * (0.85 - 0.45 * roughness.clamp(0.0, 1.0))
+}
+
 fn read_node_extras(node: &mut MeshNode, extras: &str) {
     let Ok(serde_json::Value::Object(extras)) = serde_json::from_str(extras) else {
         return;
@@ -384,6 +412,17 @@ mod tests {
     /// A GLB holding one triangle with a red, double-sided material, under
     /// a parent node that moves it up by 2.
     pub fn triangle_glb() -> Vec<u8> {
+        triangle_glb_with(
+            r#"{"name": "red", "doubleSided": true,
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1], "metallicFactor": 0.25},
+                "emissiveFactor": [1, 1, 1],
+                "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 3}}}"#,
+            r#"["KHR_materials_emissive_strength"]"#,
+        )
+    }
+
+    /// [`triangle_glb`] with another material and `extensionsUsed` (JSON).
+    fn triangle_glb_with(material: &str, extensions_used: &str) -> Vec<u8> {
         let mut bin: Vec<u8> = Vec::new();
         for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
             bin.extend(v.to_le_bytes());
@@ -401,11 +440,8 @@ mod tests {
                 {"name": "tri", "mesh": 0}
             ],
             "meshes": [{"name": "m", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
-            "materials": [{"name": "red", "doubleSided": true,
-                "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1], "metallicFactor": 0.25},
-                "emissiveFactor": [1, 1, 1],
-                "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 3}}}],
-            "extensionsUsed": ["KHR_materials_emissive_strength"],
+            "materials": [MATERIAL],
+            "extensionsUsed": EXTENSIONS,
             "accessors": [
                 {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
                  "min": [0, 0, 0], "max": [1, 1, 0]},
@@ -416,8 +452,10 @@ mod tests {
                 {"buffer": 0, "byteOffset": 36, "byteLength": 6}
             ],
             "buffers": [{"byteLength": 44}]
-        }"#;
-        let mut json = json.as_bytes().to_vec();
+        }"#
+        .replace("MATERIAL", material)
+        .replace("EXTENSIONS", extensions_used);
+        let mut json = json.into_bytes();
         while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
@@ -454,6 +492,24 @@ mod tests {
         assert_eq!(m.metallic, 0.25);
         assert!(m.double_sided);
         assert_eq!(m.emissive, [3.0; 3]);
+    }
+
+    #[test]
+    fn transmission_becomes_blending() {
+        // As Blender exports frosted glass.
+        let data = triangle_glb_with(
+            r#"{"name": "glass",
+                "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.9, 0.9, 1], "roughnessFactor": 0.4},
+                "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}}"#,
+            r#"["KHR_materials_transmission"]"#,
+        );
+        let scene = read_gltf(&data, &crate::mesh::no_files).unwrap();
+        let m = &scene.nodes[1].mesh.as_ref().unwrap().primitives[0].material;
+        assert_eq!(m.alpha_mode, AlphaMode::Blend);
+        assert!((m.base_color[3] - 0.33).abs() < 1e-5, "{}", m.base_color[3]);
+        assert_eq!(m.base_color[..3], [0.9; 3]);
+        assert!(transmission_alpha(1.0, 0.0) < transmission_alpha(1.0, 1.0));
+        assert_eq!(transmission_alpha(0.0, 0.5), 1.0);
     }
 
     #[test]

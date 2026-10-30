@@ -121,7 +121,10 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   - `house/splats/DefaultFilename.ply` (1.2M, SH degree 3 but all zero): 9.9 MB in 0.25 s vs
     3.9 MB; colour p99 0.005 vs 0.010.
   Meshes (`gw_io::mesh`; written as GLB by `write_scene_glb`, PLY flattened): glTF/GLB (`gltf` crate; external/data-URI buffers;
-  `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`; files
+  `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`,
+  `KHR_materials_transmission` as alpha blending (15 % opaque for clear glass up to 60 % for fully
+  rough, frosted glass; masked materials keep their cutout); other optional extensions are
+  ignored with a log warning; files
   *requiring* other extensions are refused), OBJ+MTL (`tobj`; Phong mapped to PBR, `Pr`/`Pm`/
   `map_Pr`/`norm` used, `map_Bump` only if it looks like a normal map), PLY meshes (same
   parser as splats: `is_splat_ply` decides; normals, colors, per-vertex or per-corner UVs,
