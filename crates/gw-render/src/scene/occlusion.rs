@@ -21,11 +21,10 @@
 
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
-use gw_core::lattice::Lattice;
 use gw_core::mesh::Id;
 
+use super::sun::SplatKey;
 use super::{DrawUniform, MeshDraw, SceneFrame, SceneRenderer, draw_buffer, frame_bind_group};
-use crate::placement::LayerParams;
 use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
@@ -99,16 +98,6 @@ struct SkyKey {
     up: Vec3,
     reach: f32,
     splats: Option<SplatKey>,
-}
-
-#[derive(PartialEq)]
-struct SplatKey {
-    id: u64,
-    generation: u64,
-    layers: Vec<LayerParams>,
-    transform: Option<Mat4>,
-    lattice: Option<Lattice>,
-    mip_filter: bool,
 }
 
 /// A depth texture array, with a view of each layer and of all of them.
@@ -343,14 +332,9 @@ impl SceneRenderer {
             casters: casters.key.clone(),
             up,
             reach: settings.reach,
-            splats: splats.as_ref().map(|(_, gpu)| SplatKey {
-                id: gpu.id(),
-                generation: gpu.generation(),
-                layers: splat_frame.layers.clone(),
-                transform: splat_frame.selection_transform,
-                lattice: splat_frame.selection_lattice.clone(),
-                mip_filter: splat_frame.mip_filter,
-            }),
+            splats: splats
+                .as_ref()
+                .map(|(_, gpu)| SplatKey::new(gpu, splat_frame)),
         };
         if self.sky.key.as_ref() != Some(&key) {
             self.sky.key = Some(key);

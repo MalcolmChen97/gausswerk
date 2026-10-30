@@ -219,6 +219,12 @@ pub struct GpuSplats {
     projected_for: Option<ProjectKey>,
     /// Bumped by every change of the splats or their state.
     generation: u64,
+    /// Bumped by changes that can move, show or hide splats, but not by
+    /// selecting or locking: what shadow maps of the splats depend on.
+    placement: u64,
+    /// Tells [`GpuSplats::write_state`] whether a write changed more than
+    /// the selection.
+    state_hashes: StateHashes,
     /// Per-layer settings, rewritten every frame.
     layers: wgpu::Buffer,
     /// Contact shadows: per splat, four to a word, how much meshes darken
@@ -284,6 +290,64 @@ const RECORD_BYTES: u64 = 24;
 fn sh_words(degree: u32) -> u32 {
     let coeffs = (degree + 1) * (degree + 1);
     (coeffs * 3).div_ceil(2)
+}
+
+/// Splats per hash in [`GpuSplats::state_hashes`]: the app's dirty chunks,
+/// so its writes cover whole chunks.
+const STATE_CHUNK: usize = gw_core::DirtyChunks::CHUNK;
+
+/// Per [`STATE_CHUNK`] splats, a hash of their state without the selected
+/// and locked flags.
+#[derive(Default)]
+struct StateHashes(Vec<u64>);
+
+impl StateHashes {
+    /// Rehashes the chunks of `n` splats that `range` covers; returns whether
+    /// any of them changed in more than the selected and locked flags. A
+    /// range that doesn't cover whole chunks counts as changed: the chunks'
+    /// other splats may not have been written yet.
+    fn update(
+        &mut self,
+        n: usize,
+        state: &[SplatState],
+        layer_of: &[u16],
+        range: Range<usize>,
+    ) -> bool {
+        let aligned = range.start.is_multiple_of(STATE_CHUNK)
+            && (range.end.is_multiple_of(STATE_CHUNK) || range.end == n)
+            && state.len() >= n
+            && layer_of.len() >= n;
+        let chunks = n.div_ceil(STATE_CHUNK);
+        // Chunks never hashed get a value no hash is likely to match.
+        self.0.resize(chunks, u64::MAX);
+        if !aligned {
+            for chunk in range.start / STATE_CHUNK..range.end.div_ceil(STATE_CHUNK) {
+                self.0[chunk] = u64::MAX;
+            }
+            return true;
+        }
+        let mut changed = false;
+        for chunk in range.start / STATE_CHUNK..range.end.div_ceil(STATE_CHUNK) {
+            let splats = chunk * STATE_CHUNK..((chunk + 1) * STATE_CHUNK).min(n);
+            let hash = state_hash(&state[splats.clone()], &layer_of[splats]);
+            changed |= self.0[chunk] != hash;
+            self.0[chunk] = hash;
+        }
+        changed
+    }
+}
+
+/// FNV-1a over the splats' layers and flags, leaving out the flags that
+/// don't change what shadow maps see.
+fn state_hash(state: &[SplatState], layer_of: &[u16]) -> u64 {
+    let ignored = SplatState::SELECTED | SplatState::LOCKED;
+    state
+        .iter()
+        .zip(layer_of)
+        .fold(0xcbf2_9ce4_8422_2325, |h, (s, &layer)| {
+            let word = u64::from(s.0 & !ignored) | (u64::from(layer) << 8);
+            (h ^ word).wrapping_mul(0x0000_0100_0000_01b3)
+        })
 }
 
 /// Highest SH degree fully present in `sh_rest_count` extra coefficients.
@@ -1007,6 +1071,8 @@ impl SplatRenderer {
             projected,
             projected_for: None,
             generation: 0,
+            placement: 0,
+            state_hashes: StateHashes::default(),
             state,
             layers,
             selection,
@@ -1503,10 +1569,17 @@ impl GpuSplats {
         self.generation += 1;
     }
 
+    /// Splats moved, appeared or vanished: [`GpuSplats::changed`], and
+    /// shadow maps of them are out of date too.
+    fn moved(&mut self) {
+        self.changed();
+        self.placement += 1;
+    }
+
     fn set_count(&mut self, count: u32) {
         if count != self.count {
             self.count = count;
-            self.changed();
+            self.moved();
         }
     }
 
@@ -1537,7 +1610,7 @@ impl GpuSplats {
             if sh_bytes > 0 {
                 queue.write_buffer(&self.sh, first * sh_bytes, bytemuck::cast_slice(&packed.sh));
             }
-            self.changed();
+            self.moved();
         }
     }
 
@@ -1565,6 +1638,12 @@ impl GpuSplats {
             );
             // Selected splats may sort differently while a transform is previewed.
             self.changed();
+            if self
+                .state_hashes
+                .update(self.len(), state, layer_of, range.clone())
+            {
+                self.placement += 1;
+            }
         }
     }
 
@@ -1679,6 +1758,35 @@ mod tests {
             (c[0] - 1.0).abs() < 1e-5 && (c[3] - 4.0).abs() < 1e-5,
             "{c:?}"
         );
+    }
+
+    #[test]
+    fn state_hashes_ignore_selecting_and_locking() {
+        // Two and a half chunks.
+        let n = STATE_CHUNK * 5 / 2;
+        let mut state = vec![SplatState::default(); n];
+        let mut layer_of = vec![0u16; n];
+        let mut hashes = StateHashes::default();
+        assert!(hashes.update(n, &state, &layer_of, 0..n), "first write");
+        assert!(!hashes.update(n, &state, &layer_of, 0..n), "same state");
+
+        // What the app writes: whole chunks, the last one cut short.
+        let last = 2 * STATE_CHUNK..n;
+        state[n - 1].set(SplatState::SELECTED, true);
+        state[n - 2].set(SplatState::LOCKED, true);
+        assert!(!hashes.update(n, &state, &layer_of, last.clone()));
+        state[n - 1].set(SplatState::HIDDEN, true);
+        assert!(hashes.update(n, &state, &layer_of, last.clone()));
+        state[0].set(SplatState::DELETED, true);
+        assert!(hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
+        layer_of[STATE_CHUNK] = 1;
+        assert!(hashes.update(n, &state, &layer_of, STATE_CHUNK..2 * STATE_CHUNK));
+
+        // Part of a chunk: its other splats may be written later, so it
+        // counts as changed, and so does the next whole write of it.
+        assert!(hashes.update(n, &state, &layer_of, 1..2));
+        assert!(hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
+        assert!(!hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
     }
 
     #[test]

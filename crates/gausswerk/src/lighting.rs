@@ -59,6 +59,8 @@ pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
             strength: settings.contact_strength,
             reach: settings.contact_reach,
         }),
+        // The app sets it from the document (`ShadowRegion`).
+        splat_shadow_region: None,
     }
 }
 
@@ -107,7 +109,8 @@ impl IrradianceCache {
     }
 }
 
-/// Where the sun casts shadows on relit splats: a sphere around the bulk of
+/// Where splats take part in the sun's shadows (cast on meshes, or on each
+/// other while relit): a sphere around the bulk of
 /// the scene (`edit::scene_sphere`), found again only when the document
 /// changes.
 #[derive(Default)]

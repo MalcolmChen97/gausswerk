@@ -472,4 +472,10 @@ impl GpuSplats {
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
+
+    /// Bumped by changes that move, show or hide splats, but not by
+    /// selecting or locking them.
+    pub(crate) fn placement(&self) -> u64 {
+        self.placement
+    }
 }

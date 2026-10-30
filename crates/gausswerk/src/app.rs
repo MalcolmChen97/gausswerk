@@ -1673,12 +1673,14 @@ impl GausswerkApp {
                 })
             })
             .collect();
+        let shadow_region = self
+            .shadow_region
+            .get(doc, || edit::scene_sphere(doc, None));
         let relight = lighting::relight(
             &self.lighting,
             self.camera.up,
             self.environment_irradiance.get(self.environment.as_deref()),
-            self.shadow_region
-                .get(doc, || edit::scene_sphere(doc, None)),
+            shadow_region,
         );
         let extras = FrameExtras {
             selection: request,
@@ -1696,7 +1698,10 @@ impl GausswerkApp {
             depth_range: self.shown_depth_range(),
             mesh_draws,
             face_highlights: highlights,
-            lighting: self.viewport_lighting(),
+            lighting: gw_render::Lighting {
+                splat_shadow_region: shadow_region,
+                ..self.viewport_lighting()
+            },
             splat_exposure: self.lighting.splat_exposure(),
             relight,
             histograms: self.histogram_request.take(),

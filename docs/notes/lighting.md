@@ -37,7 +37,9 @@
   stated: `gw_core::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
   `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting
   tab above 5 %. `render_bench` takes `RELIGHT=1`. Sun shadows (`scene/sun.rs`, `splat/sun.rs`;
-  with Hard shadows and `Relight::region` = the app's cached `scene_sphere`): a 4096²
+  with Hard shadows and `Relight::region` = the app's cached `scene_sphere`, or without
+  relighting `Lighting::splat_shadow_region` (the same sphere) while a shown splat layer casts
+  and there is a mesh, so unrelit splats shade meshes): a 4096²
   Depth32 map of casting splat layers (occluder pipeline, `sky.z` = 3, redrawn
   only on splat/sun changes; both maps draw `GpuSplats::relight_list` indirectly: shown splats
   of casting or relit layers, listed by `sky_light.wgsl`'s `list` when `SplatKey` changes,
@@ -51,8 +53,12 @@
   (`draw_casting_occluders`, one uniform slot per map) + meshes; per listed relit splat 16-bit sums →
   open share + octahedral bent normal in an R32Uint texture (4096 wide; group 2 binding 2,
   `sky_open`). Gain = (A·E_sky(bent) + sun) / (A·E_captured(bent)), A floored at 0.2: A cancels
-  for the sky, so only the sun/sky balance changes. Restarts on any splat change (generation),
-  like contact shadows. Timing (`render_bench RELIGHT=1`, house project, 23.5M splats on the GPU
+  for the sky, so only the sun/sky balance changes. Restarts on splat changes but not on
+  selecting or locking, like contact shadows (`SplatKey` in `scene/sun.rs`, shared by all three
+  maps: `GpuSplats::placement`, bumped by splat writes, count changes and state writes that
+  change more than the selected/locked flags (`StateHashes`: an FNV hash per 1024-splat dirty
+  chunk; a write of part of a chunk counts as a change); the full `generation` only while a
+  transform or lattice preview moves the selection). Timing (`render_bench RELIGHT=1`, house project, 23.5M splats on the GPU
   / 9.9M shown, RTX 4070 Ti SUPER, quiet GPU): per frame +0.2–0.4 ms of shading (lookups), draw
   unchanged; sun map 15.5 ms incl. listing (9.3 ms with only the shown splats uploaded); sky
   occlusion 32 frames × 12.4 ms (11.9 ms), 0.41 s per run (before the list and 2 directions per
@@ -88,7 +94,8 @@
   in `Surface::sky`: diffuse env = irradiance(bent) × visible, reflections × Lagarde's specular
   occlusion (`contact_shadows_light_meshes_from_the_open_sky`; the `Sky` uniform holds up to
   `MAX_DIRECTIONS` = 128 for the bake; viewport within 0.01 of a CPU ray cast). Results are double-buffered and swap in when complete; any
-  change (`GpuSplats` id/generation, layers, previews, caster draws, up, reach) restarts.
+  change (`GpuSplats` id/placement, layers, previews, caster draws, up, reach) restarts;
+  selecting or locking splats doesn't.
   ~70 MB GPU while on. Per layer (`Layer::contact_shadows`: `ContactShadowSettings` casts /
   receives / captured, Layers panel, saved in projects; `LayerParams` → `LayerGpu::params.z`
   bits `CONTACT_*`, `MeshDraw::casts/receives` → `Draw::params.y`): non-casting meshes aren't

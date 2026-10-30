@@ -27,10 +27,14 @@ struct SplatMapKey {
 }
 
 /// Everything about the splats that a depth map of them depends on.
+/// Selecting splats changes none of it, unless a transform or lattice
+/// preview moves the selection.
 #[derive(PartialEq)]
 pub(super) struct SplatKey {
     id: u64,
-    generation: u64,
+    placement: u64,
+    /// The splats' generation while a preview moves the selected ones.
+    selection: Option<u64>,
     layers: Vec<LayerParams>,
     transform: Option<Mat4>,
     lattice: Option<Lattice>,
@@ -41,7 +45,9 @@ impl SplatKey {
     pub(super) fn new(splats: &GpuSplats, frame: &FrameParams) -> Self {
         Self {
             id: splats.id(),
-            generation: splats.generation(),
+            placement: splats.placement(),
+            selection: (frame.selection_transform.is_some() || frame.selection_lattice.is_some())
+                .then(|| splats.generation()),
             layers: frame.layers.clone(),
             transform: frame.selection_transform,
             lattice: frame.selection_lattice.clone(),
@@ -161,9 +167,10 @@ impl SceneRenderer {
     }
 
     /// Keeps the sun's shadow map of splats and meshes up to date while
-    /// splats are relit with a sun that casts shadows
-    /// ([`crate::Relight::region`] and `sun_shadows` set), and drops it
-    /// otherwise.
+    /// the sun casts shadows and either splats are relit
+    /// ([`crate::Relight::region`] and `sun_shadows` set) or splats can
+    /// shade meshes ([`crate::Lighting::splat_shadow_region`], a shown
+    /// casting splat layer and a mesh), and drops it otherwise.
     /// Call once a frame before [`SceneRenderer::prepare`] and
     /// [`SplatRenderer::prepare`].
     pub fn update_sun_shadows(
@@ -175,10 +182,24 @@ impl SceneRenderer {
         mut splats: Option<(&SplatRenderer, &mut GpuSplats)>,
         splat_frame: &FrameParams,
     ) {
-        let region = splat_frame
+        let relit = splat_frame
             .relight
             .filter(|r| r.sun_shadows)
             .and_then(|r| r.region);
+        let shade_meshes = || {
+            let casting = splats.as_ref().is_some_and(|(_, gpu)| !gpu.is_empty())
+                && splat_frame
+                    .layers
+                    .iter()
+                    .any(|l| l.visible && l.contact_shadows.casts);
+            casting && !frame.draws.is_empty()
+        };
+        let region = relit.or_else(|| {
+            frame
+                .lighting
+                .splat_shadow_region
+                .filter(|_| shade_meshes())
+        });
         let sun = frame.lighting.sun.filter(|s| s.shadows);
         let (Some((center, radius)), Some(sun)) = (region, sun) else {
             if let Some((renderer, gpu)) = splats {

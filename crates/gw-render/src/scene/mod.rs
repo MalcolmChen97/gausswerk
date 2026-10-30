@@ -92,6 +92,11 @@ pub struct Lighting {
     /// Soft shadows from the sky between meshes and splats; see
     /// [`SceneRenderer::update_contact_shadows`].
     pub contact_shadows: Option<ContactShadows>,
+    /// The sphere (center, radius) around the scene that the sun's shadow
+    /// map of splats covers when splats aren't relit: casting splat layers
+    /// in it shade meshes. `None`: only meshes cast the sun's shadows,
+    /// unless relighting's own region ([`crate::Relight::region`]) is set.
+    pub splat_shadow_region: Option<(Vec3, f32)>,
 }
 
 impl Default for Lighting {
@@ -106,6 +111,7 @@ impl Default for Lighting {
             exposure: 0.0,
             tone_mapping: ToneMapping::Neutral,
             contact_shadows: None,
+            splat_shadow_region: None,
         }
     }
 }
@@ -2519,19 +2525,36 @@ mod tests {
             under < aside - 15.0,
             "under the roof {under}, aside {aside}"
         );
-        // Without relighting, meshes keep their own map, of meshes alone.
+        // Without relighting or a splat shadow region, meshes keep their own
+        // map, of meshes alone.
         let lighting = relit_under_sun(true).0;
-        let plain = render_layers(
-            &[&floor],
-            Some(&roof),
-            &TestLayers::default(),
-            lighting,
-            1.2,
-            0,
-        )
-        .unwrap();
-        let (under, aside) = (luma(pixel(&plain, 32, 45)), luma(pixel(&plain, 12, 45)));
+        let plain = |lighting| {
+            render_layers(
+                &[&floor],
+                Some(&roof),
+                &TestLayers::default(),
+                lighting,
+                1.2,
+                0,
+            )
+            .unwrap()
+        };
+        let meshes_only = plain(lighting.clone());
+        let (under, aside) = (
+            luma(pixel(&meshes_only, 32, 45)),
+            luma(pixel(&meshes_only, 12, 45)),
+        );
         assert!((under - aside).abs() < 3.0, "{under} vs {aside}");
+        // With one, unrelit splats shade meshes too.
+        let shaded = plain(Lighting {
+            splat_shadow_region: Some((Vec3::new(0.0, -1.0, -8.0), 10.0)),
+            ..lighting
+        });
+        let (under, aside) = (luma(pixel(&shaded, 32, 45)), luma(pixel(&shaded, 12, 45)));
+        assert!(
+            under < aside - 15.0,
+            "unrelit: under the roof {under}, aside {aside}"
+        );
     }
     #[test]
     fn contact_shadows_darken_meshes_next_to_splats() {

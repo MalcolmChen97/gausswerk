@@ -18,14 +18,11 @@ Open work, roughly by area. Move items out as they land.
 
 - Map clusters for far-apart meshes.
 - A high-quality stills mode.
-- Fewer restarts on selection-only changes.
 
 ### Relighting
 
 Design: `docs/design/relighting.md`.
 
-- Fewer sky occlusion / sun map restarts on selection-only changes (key on placement, not
-  `generation`).
 - Detect sunny captures. Luminance vs normal needs the normal's sign: try orienting by the
   scene up, or outward from local centroids.
 - Relit splats in "Capture from splats".
@@ -177,7 +174,6 @@ Notes: `docs/notes/cli.md`.
 - Picking/selecting nodes in the viewport, and per-node transforms in the Outliner.
 - Alpha-masked shadow casters.
 - Soft shadows / cascades for large scenes.
-- Splats casting shadows.
 - Persist the HDRI path.
 
 ### Mesh editing

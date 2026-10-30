@@ -162,8 +162,9 @@ fn sun_ui(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         });
         ui.checkbox(&mut settings.shadows, "Hard shadows")
             .on_hover_text(
-                "Meshes cast shadows in the sunlight. With relit splats, splats and meshes \
-                 shade each other.",
+                "Meshes cast shadows in the sunlight, and so do splat layers that cast \
+                 contact shadows (Layers panel: Casts). With relit splats, splats and \
+                 meshes shade each other.",
             );
     });
 }
