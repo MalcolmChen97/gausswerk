@@ -229,7 +229,7 @@ pub struct GpuSplats {
     layers: wgpu::Buffer,
     /// Contact shadows: per splat, four to a word, how much meshes darken
     /// it (0–255). Written by the sky occlusion; drawn with `sky_strength`.
-    sky_shade: wgpu::Buffer,
+    pub(crate) sky_shade: wgpu::Buffer,
     pub(crate) sky_strength: f32,
     /// The sky occlusion's working buffers, made on first use.
     sky: Option<sky::SplatSky>,

@@ -4,7 +4,13 @@
 // only those are drawn into the maps and shaded. `args` turns their count
 // into indirect draw and dispatch arguments. `main` adds one batch of sky
 // directions to each listed splat's running sums and, after the last batch,
-// turns them into the darkening the splat shader applies.
+// works out its own darkening and adds what it lost and kept to the cells
+// around it. `pool` then gives each the darkening of its neighbourhood (or
+// its own, with no cells), which the splat shader applies.
+//
+// The neighbourhood evens out neighbours that face different ways or that
+// the capture's other splats half hide: each counts as much as it saw of the
+// sky, so splats that saw little take on the darkening around them.
 //
 // Captured splats have their occlusion by other captured splats baked in,
 // so only what meshes (and added splat layers, drawn into the mesh maps) add
@@ -32,6 +38,8 @@ struct SkyParams {
     texels: vec4<f32>,
     // xyz: the scene's up.
     up: vec4<f32>,
+    // x: the neighbourhood cells' size (0: each splat keeps its own).
+    pool: vec4<f32>,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -45,7 +53,7 @@ struct SkyParams {
 // Σ w·seen (high), then Σ w over every direction.
 @group(0) @binding(5) var<storage, read_write> sums: array<u32>;
 // Per splat, four to a word: the darkening × 255. Cleared before the last
-// batch, which ORs in the listed splats' bytes.
+// batch; `pool` ORs in the listed splats' bytes.
 @group(0) @binding(6) var<storage, read_write> shade: array<atomic<u32>>;
 // This batch's depth maps of the meshes alone and of the splats alone.
 @group(0) @binding(7) var mesh_maps: texture_depth_2d_array;
@@ -67,6 +75,19 @@ struct CullParams {
 // Indirect arguments: a draw (4 vertices, an instance per listed splat),
 // then a dispatch over the listed splats.
 @group(0) @binding(13) var<storage, read_write> indirect: array<u32>;
+// The neighbourhood cells: a hash table of POOL_SLOTS entries, three words
+// each: a key (0: empty), then Σ blocked and Σ light × POOL_SCALE.
+@group(0) @binding(14) var<storage, read_write> cells: array<atomic<u32>>;
+
+// Must match `POOL_SLOTS` in `splat/sky.rs`.
+const POOL_SLOTS: u32 = 2097152u;
+// Slots tried for a cell before giving up on it.
+const POOL_PROBES: u32 = 16u;
+const POOL_SCALE: f32 = 4096.0;
+// Less light than this in a splat's cells (× POOL_SCALE): it keeps its own.
+const POOL_MIN: f32 = 0.01 * POOL_SCALE;
+// In `sums` after the last batch: the splat doesn't receive contact shadows.
+const NOT_RECEIVING: u32 = 0xffffffffu;
 
 const HIDDEN: u32 = 2u;
 const DELETED: u32 = 8u;
@@ -155,18 +176,22 @@ fn args() {
     indirect[6] = 1u;
 }
 
-// Listed splat `slot`'s darkening (0–255), after adding this batch to its sums.
-fn update(slot: u32, i: u32) -> u32 {
+// Adds this batch to listed splat `slot`'s sums. After the last batch, its
+// second word holds its own darkening (0–255, or NOT_RECEIVING), and what it
+// lost and kept goes into the cells around it.
+fn update(slot: u32, i: u32) {
     let first = (sky.counts.y & 1u) != 0u;
+    let last = (sky.counts.y & 2u) != 0u;
     var sum = select(sums[2u * slot], 0u, first);
     var all = select(sums[2u * slot + 1u], 0u, first);
     var axis = vec4<f32>(0.0);
     var placed: Placed;
     var contact = 0u;
-    if placed_splat(i, &placed, &contact) && (contact & CONTACT_RECEIVES) != 0u {
-        // Added splats (not captured) are drawn into the mesh maps, as
-        // meshes: they're in the way of themselves there.
-        let captured = (contact & CONTACT_CAPTURED) != 0u;
+    let receives = placed_splat(i, &placed, &contact) && (contact & CONTACT_RECEIVES) != 0u;
+    // Added splats (not captured) are drawn into the mesh maps, as meshes:
+    // they're in the way of themselves there.
+    let captured = (contact & CONTACT_CAPTURED) != 0u;
+    if receives {
         axis = thinnest_axis(placed.cov);
         var open = f32(sum & 0xffffu) / SUM_SCALE;
         var seen = f32(sum >> 16u) / SUM_SCALE;
@@ -199,19 +224,118 @@ fn update(slot: u32, i: u32) -> u32 {
         all = u32(round(total * SUM_SCALE));
     }
     sums[2u * slot] = sum;
-    sums[2u * slot + 1u] = all;
+    if !last {
+        sums[2u * slot + 1u] = all;
+        return;
+    }
+    if !receives {
+        sums[2u * slot + 1u] = NOT_RECEIVING;
+        return;
+    }
     let open = f32(sum & 0xffffu);
     let seen = f32(sum >> 16u);
-    if seen < 0.05 * SUM_SCALE {
-        return 0u;
-    }
+    let total = f32(all);
     // Light from below over light from above, for a surface that tilts
     // c = |n·up| (as the mesh shader's (1 − c) / (1 + c)); round splats
     // get as much from below as from above.
     let c = abs(dot(axis.xyz, sky.up.xyz));
     let below = mix(1.0, (1.0 - c) / (1.0 + c), axis.w);
-    let bounce = BOUNCE * below * f32(all);
-    return u32(round(clamp((seen - open) / (seen + bounce), 0.0, 1.0) * 255.0));
+    let blocked = max(seen - open, 0.0);
+    let light = seen + BOUNCE * below * total;
+    var own = 0u;
+    if seen >= 0.05 * SUM_SCALE {
+        own = u32(round(clamp(blocked / light, 0.0, 1.0) * 255.0));
+    }
+    sums[2u * slot + 1u] = own;
+    if sky.pool.x > 0.0 && seen > 0.0 {
+        // Per unit of sky looked at, weighted by the share of it seen and
+        // by opacity: splats the capture half hides hardly count.
+        let weight = centers[i].w * seen / (total * total);
+        add_to_cells(placed.center, captured, blocked * weight, light * weight);
+    }
+}
+
+fn hash_u32(v: u32) -> u32 {
+    // PCG (O'Neill), as in `splat.wgsl`.
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// The table slot of cell `c` (of captured layers or of added ones), made if
+// `make`; -1 if it isn't there, or the table is too full around it.
+fn cell_slot(c: vec3<i32>, captured: bool, make: bool) -> i32 {
+    let z = bitcast<u32>(c.z) * 2u + u32(captured);
+    let h = hash_u32(bitcast<u32>(c.x) ^ hash_u32(bitcast<u32>(c.y) ^ hash_u32(z)));
+    let key = hash_u32(h ^ 0x9e3779b9u) | 1u;
+    for (var k = 0u; k < POOL_PROBES; k++) {
+        let s = (h + k) & (POOL_SLOTS - 1u);
+        var old = atomicLoad(&cells[3u * s]);
+        if old == 0u && make {
+            // The weak exchange can fail without another writer: try again.
+            loop {
+                let r = atomicCompareExchangeWeak(&cells[3u * s], 0u, key);
+                if r.exchanged {
+                    return i32(s);
+                }
+                if r.old_value != 0u {
+                    old = r.old_value;
+                    break;
+                }
+            }
+        }
+        if old == key {
+            return i32(s);
+        }
+        if old == 0u {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+// Corner `k` (0–7) of the 8 cells around `p`, and its trilinear weight.
+fn cell_corner(p: vec3<f32>, k: u32, weight: ptr<function, f32>) -> vec3<i32> {
+    let f = p / sky.pool.x - 0.5;
+    let base = floor(f);
+    let t = f - base;
+    let o = vec3<u32>(k & 1u, (k >> 1u) & 1u, (k >> 2u) & 1u);
+    let w = select(vec3<f32>(1.0) - t, t, o == vec3<u32>(1u));
+    *weight = w.x * w.y * w.z;
+    return vec3<i32>(base) + vec3<i32>(o);
+}
+
+fn add_to_cells(p: vec3<f32>, captured: bool, blocked: f32, light: f32) {
+    for (var k = 0u; k < 8u; k++) {
+        var w = 0.0;
+        let c = cell_corner(p, k, &w);
+        if w <= 0.0 {
+            continue;
+        }
+        let s = cell_slot(c, captured, true);
+        if s < 0 {
+            continue;
+        }
+        atomicAdd(&cells[3u * u32(s) + 1u], u32(round(w * blocked * POOL_SCALE)));
+        atomicAdd(&cells[3u * u32(s) + 2u], u32(round(w * light * POOL_SCALE)));
+    }
+}
+
+// Σ blocked and Σ light of the cells around `p`, weighted as they were added.
+fn read_cells(p: vec3<f32>, captured: bool) -> vec2<f32> {
+    var sum = vec2<f32>(0.0);
+    for (var k = 0u; k < 8u; k++) {
+        var w = 0.0;
+        let c = cell_corner(p, k, &w);
+        let s = cell_slot(c, captured, false);
+        if w <= 0.0 || s < 0 {
+            continue;
+        }
+        let blocked = f32(atomicLoad(&cells[3u * u32(s) + 1u]));
+        let light = f32(atomicLoad(&cells[3u * u32(s) + 2u]));
+        sum += w * vec2<f32>(blocked, light);
+    }
+    return sum;
 }
 
 // One listed splat per invocation (dispatched indirectly).
@@ -221,9 +345,35 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     if slot >= atomicLoad(&candidate_count) {
         return;
     }
+    update(slot, candidates[slot]);
+}
+
+// After the last batch's `main`: each listed splat's darkening, from its
+// neighbourhood's cells.
+@compute @workgroup_size(256)
+fn pool(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let slot = gid.x + gid.y * groups.x * 256u;
+    if slot >= atomicLoad(&candidate_count) {
+        return;
+    }
     let i = candidates[slot];
-    let dark = update(slot, i);
-    if (sky.counts.y & 2u) != 0u && dark != 0u {
+    let own = sums[2u * slot + 1u];
+    if own == NOT_RECEIVING {
+        return;
+    }
+    var dark = own;
+    if sky.pool.x > 0.0 {
+        let word = state[i];
+        let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
+        let selected = (state_flags(word) & SELECTED) != 0u;
+        let center = place_center(sky.place, layer, selected, centers[i].xyz);
+        let captured = (layer_contact(layer) & CONTACT_CAPTURED) != 0u;
+        let sum = read_cells(center, captured);
+        if sum.y > POOL_MIN {
+            dark = u32(round(clamp(sum.x / sum.y, 0.0, 1.0) * 255.0));
+        }
+    }
+    if dark != 0u {
         atomicOr(&shade[i / 4u], dark << (8u * (i % 4u)));
     }
 }

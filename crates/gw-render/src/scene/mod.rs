@@ -2374,6 +2374,124 @@ mod tests {
         assert!(under >= lower, "under the eave {under}, lower {lower}");
     }
 
+    /// Each splat's contact shadow darkening (0–255) once a run over
+    /// `scenes` (seen as the contact shadow tests see them) is done.
+    fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
+        let (device, queue) = device()?;
+        let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        scene.sync_meshes(&device, &queue, scenes.iter().copied(), &[]);
+        let renderer = SplatRenderer::new(&device, FORMAT);
+        let mut gpu = renderer.upload(&device, &queue, cloud).unwrap();
+        let n = cloud.len();
+        gpu.write_state(
+            &queue,
+            &vec![SplatState::default(); n],
+            &vec![0; n],
+            &[0..n],
+        );
+        let mut draws = Vec::new();
+        for s in scenes {
+            collect_draws(s, &LayerParams::default(), &mut draws);
+        }
+        let proj = glam::camera::rh::proj::directx::perspective(1.2, 1.0, 0.1, 100.0);
+        let frame = SceneFrame {
+            view: Mat4::IDENTITY,
+            proj,
+            viewport_px: [SIZE as f32; 2],
+            draws,
+            lighting: contact_lighting(true),
+            pick: None,
+            highlights: Vec::new(),
+            depth_range: None,
+            geometry: Default::default(),
+        };
+        let splat_frame = FrameParams {
+            view: Mat4::IDENTITY,
+            proj,
+            viewport_px: [SIZE as f32; 2],
+            max_sh_degree: 0,
+            mip_filter: false,
+            selection: None,
+            selection_preview: None,
+            tint_locked: false,
+            layers: vec![LayerParams::default()],
+            selection_transform: None,
+            selection_lattice: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            only_selected: false,
+            rings: false,
+            mesh_occlusion: true,
+            exposure: 1.0,
+            relight: None,
+            split_plane: None,
+            colors: None,
+        };
+        loop {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let busy = scene.update_contact_shadows(
+                &device,
+                &queue,
+                &mut encoder,
+                &frame,
+                Some((&renderer, &mut gpu)),
+                &splat_frame,
+            );
+            queue.submit([encoder.finish()]);
+            if !busy {
+                break;
+            }
+        }
+        let words =
+            crate::radix_sort::tests::read_u32s(&device, &queue, &gpu.sky_shade, n.div_ceil(4));
+        Some(
+            (0..n)
+                .map(|i| (words[i / 4] >> (8 * (i % 4))) as u8)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn contact_shadows_even_out_over_neighbours() {
+        // Ground splats in front of a mesh wall, every other one tilted 60°
+        // (a capture's splats face every which way): the tilted ones weigh
+        // the low directions the wall blocks more, but they and their flat
+        // neighbours get the same darkening.
+        let white = Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-1.0, 1.0, -2.0, 0.0, -8.0, white);
+        let mut ground = SplatCloud::with_capacity(0, 0);
+        // Denser than the maps' texels, as captures are.
+        splat_sheet(&mut ground, 1, -2.0, [-1.0, 1.0], [-7.98, -6.5], 0.02);
+        let half = 30f32.to_radians();
+        for r in ground.rotations.iter_mut().skip(1).step_by(2) {
+            *r = [half.cos(), half.sin(), 0.0, 0.0];
+        }
+        let Some(shade) = contact_shade(&[&wall], &ground) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // Within 1 in front of the wall.
+        let (mut flat, mut tilted) = (Vec::new(), Vec::new());
+        for (k, p) in ground.positions.iter().enumerate() {
+            if p[0].abs() < 0.8 && p[2] > -7.95 && p[2] < -7.0 {
+                let side = if k % 2 == 0 { &mut flat } else { &mut tilted };
+                side.push(f32::from(shade[k]));
+            }
+        }
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        let (flat, tilted) = (mean(&flat), mean(&tilted));
+        assert!(flat > 10.0, "flat {flat}");
+        assert!(
+            (tilted - flat).abs() < 0.1 * flat,
+            "flat {flat}, tilted {tilted}"
+        );
+    }
+
     #[test]
     fn translucent_splats_cast_shadows_together() {
         // A wall of splats that are each only 30 % opaque, but overlap into
@@ -2846,13 +2964,8 @@ mod tests {
             .collect();
         empty.sort_by(f64::total_cmp);
         eprintln!("an empty submission: median {:.1} ms", empty[4]);
-        // An edit (rewriting the state, as a selection does) starts over.
-        gpu.write_state(
-            &queue,
-            &vec![SplatState::default(); count],
-            &vec![0; count],
-            &[0..count],
-        );
+        // An edit of the splats starts over (selecting them doesn't).
+        gpu.write_splats(&queue, &cloud, &[0..count]);
         let times = run(&mut scene, &mut gpu);
         let total: f64 = times.iter().sum();
         eprintln!(

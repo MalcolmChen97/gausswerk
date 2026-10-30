@@ -300,6 +300,17 @@ pub(super) fn sky_views(
         .collect()
 }
 
+/// Splats' contact shadows are evened out over cells this many map texels
+/// wide.
+const POOL_TEXELS: f32 = 4.0;
+
+/// The size of the cells splats' contact shadows are evened out over, for a
+/// run of `views`.
+fn pool_cell(views: &[SkyView]) -> f32 {
+    let mean = views.iter().map(|v| v.texel).sum::<f32>() / views.len().max(1) as f32;
+    mean * POOL_TEXELS
+}
+
 impl SceneRenderer {
     /// Works on the contact shadows ([`super::Lighting::contact_shadows`])
     /// for `frame`'s meshes and, if given, the splats as `splat_frame` draws
@@ -492,6 +503,7 @@ impl SceneRenderer {
             let batch = SkyBatch {
                 views: &views,
                 up,
+                cell: pool_cell(&self.sky.views),
                 first: first == 0,
                 last,
                 mesh_maps: &gpu.mesh_temp.array,

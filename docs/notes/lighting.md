@@ -87,7 +87,17 @@
   which saw little sky, went black where a mesh blocked that little (house porch: blotches under
   the eave, the wall behind the porch black at the top; `walls_under_eaves_keep_their_bounce_light`,
   `real_project_contact_shadows` renders a project's view with/without and the darkening).
-  u16+u16 sums and a u32 Σ w per listed splat, a darkening byte per splat (`sky_shade`,
+  Evened out over neighbourhoods (`pool` in `sky.wgsl`, after the last batch's `main`): each
+  splat adds blocked/Σw and light/Σw, weighted by opacity × seen/Σw (so splats the capture half
+  hides hardly count), trilinearly into the 8 cells around it (cells `POOL_TEXELS` = 4 mean map
+  texels wide, `pool_cell`; a 2²¹-slot open-addressing hash table of key + two u32 sums × 4096,
+  24 MB, cleared each run; captured and added layers keyed apart), then reads them back the
+  same way: darkening = Σ blocked / Σ light around it, its own if no cell has light (full
+  table). Splats facing different ways, or half hidden, no longer differ from their neighbours
+  (house: the brick pattern in the darkening went; 8 texels (23 cm) bled past edges); test
+  `contact_shadows_even_out_over_neighbours` (cells must be wider than the splat spacing). Cost
+  not measurable in `contact_shadow_timing`. u16+u16 sums and a u32 Σ w per listed splat (the
+  second word holds the splat's own darkening after the last batch), a darkening byte per splat (`sky_shade`,
   binding 8; cleared, then atomically ORed after the last batch) applied in linear light.
   Splat layers never widen the maps: only mesh bounds do. `contact_shadow_timing` (ignored)
   times a run on a big synthetic scene against an empty submission: 4M ground splats around a

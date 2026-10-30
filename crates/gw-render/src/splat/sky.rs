@@ -41,6 +41,9 @@ pub(crate) struct SkyBatch<'a> {
     pub views: &'a [SkyView],
     /// The scene's up: the sky's directions are around it.
     pub up: Vec3,
+    /// Splats take the darkening of the cells this size around them; 0:
+    /// each keeps its own. The same for every batch of a run.
+    pub cell: f32,
     /// Start the sums from zero.
     pub first: bool,
     /// Turn the sums into the darkening that's drawn.
@@ -62,6 +65,8 @@ struct SkyParams {
     texels: [f32; MAX_BATCH],
     /// The scene's up (xyz); only batches set it.
     up: [f32; 4],
+    /// The neighbourhood cells' size (x); only batches set it.
+    pool: [f32; 4],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -83,7 +88,12 @@ pub(super) struct SkyPipelines {
     cull: wgpu::ComputePipeline,
     args: wgpu::ComputePipeline,
     main: wgpu::ComputePipeline,
+    pool: wgpu::ComputePipeline,
 }
+
+/// Slots in the neighbourhood cells' hash table (`POOL_SLOTS` in
+/// `sky.wgsl`), three words each.
+const POOL_SLOTS: u64 = 1 << 21;
 
 impl SkyPipelines {
     pub(super) fn new(device: &wgpu::Device) -> Self {
@@ -107,6 +117,7 @@ impl SkyPipelines {
             cull: pipeline("cull"),
             args: pipeline("args"),
             main: pipeline("main"),
+            pool: pipeline("pool"),
         }
     }
 }
@@ -122,6 +133,8 @@ pub(super) struct SplatSky {
     candidate_count: wgpu::Buffer,
     /// Indirect draw (bytes 0–15) and dispatch (16–27) arguments.
     indirect: wgpu::Buffer,
+    /// The neighbourhood cells (`cells` in `sky.wgsl`, 24 MB).
+    cells: wgpu::Buffer,
     /// Uniforms and bind group for each of a batch's occluder passes (two
     /// per view: captured and added layers): all are written before the
     /// passes run, so each needs its own.
@@ -199,6 +212,7 @@ impl SplatRenderer {
                 candidates,
                 candidate_count: buffer("splat sky candidate count", 16, U::STORAGE | U::COPY_DST),
                 indirect: buffer("splat sky indirect", 32, U::STORAGE | U::INDIRECT),
+                cells: super::storage_buffer(device, "splat sky cells", POOL_SLOTS * 12),
                 occluders,
             }
         });
@@ -217,6 +231,7 @@ impl SplatRenderer {
             counts: [0, 0, splats.count, groups_x],
             texels: [0.0; MAX_BATCH],
             up: [0.0; 4],
+            pool: [0.0; 4],
             place,
             lattice,
         }
@@ -409,6 +424,7 @@ impl SplatRenderer {
         params.counts[0] = batch.views.len().min(MAX_BATCH) as u32;
         params.counts[1] = batch.first as u32 | (batch.last as u32) << 1;
         params.up = batch.up.extend(0.0).to_array();
+        params.pool = [batch.cell, 0.0, 0.0, 0.0];
         for (j, view) in batch.views.iter().take(MAX_BATCH).enumerate() {
             params.matrices[j] = view.matrix().to_cols_array_2d();
             params.dirs[j] = view.dir.extend(1.0 / view.far).to_array();
@@ -421,6 +437,7 @@ impl SplatRenderer {
             // Splats no longer listed get no shadow; the listed ones are
             // ORed in below.
             encoder.clear_buffer(&splats.sky_shade, 0, None);
+            encoder.clear_buffer(&sky.cells, 0, None);
             // The splats look different now.
             splats.projected_for = None;
         }
@@ -434,7 +451,6 @@ impl SplatRenderer {
                 buffer(3, &splats.state),
                 buffer(4, &splats.layers),
                 buffer(5, &sky.sums),
-                buffer(6, &splats.sky_shade),
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(batch.mesh_maps),
@@ -449,6 +465,7 @@ impl SplatRenderer {
                 },
                 buffer(10, &sky.candidates),
                 buffer(11, &sky.candidate_count),
+                buffer(14, &sky.cells),
             ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -458,6 +475,26 @@ impl SplatRenderer {
         pass.set_pipeline(&self.sky.main);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.dispatch_workgroups_indirect(&sky.indirect, 16);
+        if batch.last {
+            let pool_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("splat contact shadow pool"),
+                layout: &self.sky.pool.get_bind_group_layout(0),
+                entries: &[
+                    buffer(0, &sky.params),
+                    buffer(1, &splats.centers),
+                    buffer(3, &splats.state),
+                    buffer(4, &splats.layers),
+                    buffer(5, &sky.sums),
+                    buffer(6, &splats.sky_shade),
+                    buffer(10, &sky.candidates),
+                    buffer(11, &sky.candidate_count),
+                    buffer(14, &sky.cells),
+                ],
+            });
+            pass.set_pipeline(&self.sky.pool);
+            pass.set_bind_group(0, &pool_group, &[]);
+            pass.dispatch_workgroups_indirect(&sky.indirect, 16);
+        }
     }
 }
 
