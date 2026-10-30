@@ -143,6 +143,17 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 - Fewer full CPU passes per edit on huge scenes (incremental counts, selection bounds).
 - Chunked buffers beyond the per-binding limit.
 
+## Command line
+
+Notes: `docs/notes/cli.md`.
+
+- Cleanup steps: apply a project's crops, delete by attribute rules (opacity, scale, …),
+  crop by box/sphere.
+- Formats through the plugin registry (plugins' formats too), once it can be built without
+  egui.
+- Recipe files that replay a list of steps, and recording one from the app's history.
+- Mesh inputs and mesh outputs (glTF/PLY) for projects with mesh layers.
+
 ## Web
 
 - Background jobs freeze the page: with no threads, `jobs::Background` runs the whole job in

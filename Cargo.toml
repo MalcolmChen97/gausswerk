@@ -1,6 +1,19 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Everything but gw-cli, whose `gwcli` binary would leave plain `cargo run`
+# unable to pick between it and the app. Run it with `cargo run -p gw-cli`;
+# `--workspace` (clippy, test) still covers it. Add new crates here too.
+default-members = [
+    "crates/gausswerk",
+    "crates/gw-core",
+    "crates/gw-io",
+    "crates/gw-plugin-api",
+    "crates/gw-plugin-example",
+    "crates/gw-plugin-wasm",
+    "crates/gw-render",
+    "crates/gw-tools",
+]
 
 [workspace.package]
 version = "0.1.0"

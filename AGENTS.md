@@ -43,6 +43,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest example in `plugins/wasm-example` (outside the workspace). |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
+| `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `default-members` in the root `Cargo.toml`. |
 
 ## Architecture rules
 
@@ -84,8 +85,10 @@ its copyright notice in a comment.
 
 ```sh
 cargo run                         # native app
+cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
 cargo clippy --workspace
+cargo test --workspace            # plain `cargo test` leaves out gw-cli
 cargo fmt --all
 cargo deny check                  # dependency licenses, advisories, sources
 cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
@@ -142,5 +145,6 @@ keep it up to date when you change that area. Longer designs are in `docs/design
 | `lighting.md` | Lighting panel, environment capture, relighting, sun/sky occlusion, contact shadows |
 | `meshing.md` | Splats to mesh, COLMAP captures, view depth, meshing with views and depth priors |
 | `app.md` | Background jobs, plugin API, focus, camera, walk + collision, UI/dock/toolbar, Windows, icon, web |
+| `cli.md` | `gwcli`: info, run steps and their order, batches, merging, outputs |
 | `testing.md` | Test setup and the real-scene test commands |
 | `roadmap.md` | Next steps and open work |

@@ -17,6 +17,7 @@ Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egu
 | `gw-plugin-example` | A small plugin to start new ones from (`--features example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
 | `gausswerk` | The app shell (native + web entry points). |
+| `gw-cli` | `gwcli`: inspect, convert and process splat files from the command line. |
 
 ## Running
 
@@ -24,6 +25,13 @@ Native:
 
 ```sh
 cargo run
+```
+
+Command line (convert, decimate, reduce SH, transform, batches):
+
+```sh
+cargo run -p gw-cli --release -- run scan.ply --decimate 1M --sh 1 -o scan.sog
+cargo run -p gw-cli --release -- --help
 ```
 
 Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown-unknown`):

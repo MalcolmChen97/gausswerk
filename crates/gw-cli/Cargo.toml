@@ -1,0 +1,18 @@
+[package]
+name = "gw-cli"
+description = "Gausswerk on the command line: inspect, convert and process splat files without the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gwcli"
+path = "src/main.rs"
+
+[dependencies]
+gw-core.workspace = true
+gw-io.workspace = true
+glam.workspace = true
+clap = { version = "4.6.7", features = ["derive"] }
+glob = "0.3.2"
+serde_json = "1.0.140"

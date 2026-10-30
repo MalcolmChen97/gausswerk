@@ -1,0 +1,60 @@
+//! `gwcli`: Gausswerk without a window. Inspects, converts and processes
+//! splat files and projects with the code the app uses (`gw-core`, `gw-io`),
+//! for scripts and batches.
+//!
+//! ```sh
+//! gwcli info scan.ply
+//! gwcli run scan.ply --decimate 1M --sh 1 -o scan_web.sog
+//! gwcli run "scans/*.ply" --up=-y:+z -o "out/{stem}.spz"
+//! ```
+
+mod info;
+mod run;
+mod scene;
+mod steps;
+
+use std::process::ExitCode;
+
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "gwcli",
+    version,
+    about = "Gausswerk on the command line: inspect, convert and process Gaussian splat files"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Print what files hold: splat counts, SH bands, bounds, layers.
+    Info(info::InfoArgs),
+    /// Read files, apply steps in the order given and write the result.
+    /// With no steps, converts between formats.
+    #[command(visible_alias = "convert")]
+    Run(run::RunArgs),
+}
+
+fn main() -> ExitCode {
+    // Parsed in two stages: the steps' order is only in the raw matches
+    // (see `steps::StepArgs::ordered`), so they're kept beside the struct.
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let result = match &cli.command {
+        Commands::Info(args) => info::run(args),
+        Commands::Run(args) => {
+            let (_, run_matches) = matches.subcommand().expect("clap requires a subcommand");
+            run::run(args, args.steps.ordered(run_matches))
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
