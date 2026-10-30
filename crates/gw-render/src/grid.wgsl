@@ -28,8 +28,10 @@ struct Grid {
 };
 
 @group(0) @binding(0) var<uniform> grid: Grid;
-// View depth of the meshes drawn under the splats, per viewport pixel.
+// View depth of the meshes drawn under the splats, per viewport pixel, and
+// the depth the grid must be beyond (as for the splats, see `splat.wgsl`).
 @group(1) @binding(0) var mesh_depth: texture_2d<f32>;
+@group(1) @binding(1) var near_depth: texture_2d<f32>;
 
 // The finest lines shown are at least this many pixels apart.
 const MIN_SPACING_PX: f32 = 12.0;
@@ -123,7 +125,10 @@ fn fs_main(in: Fullscreen) -> @location(0) vec4<f32> {
         let size = textureDimensions(mesh_depth);
         let texel = min(vec2<u32>(in.uv * vec2<f32>(size)), size - 1u);
         let depth = -(dot(grid.view_z.xyz, hit) + grid.view_z.w);
-        if depth > textureLoad(mesh_depth, texel, 0).r {
+        let near_size = textureDimensions(near_depth);
+        let near_texel = min(vec2<u32>(in.uv * vec2<f32>(near_size)), near_size - 1u);
+        if depth > textureLoad(mesh_depth, texel, 0).r
+            || depth <= textureLoad(near_depth, near_texel, 0).r {
             alpha = 0.0;
         }
     }

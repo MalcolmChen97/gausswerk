@@ -363,10 +363,21 @@ struct Targets {
     color: wgpu::TextureView,
     depth_ms: wgpu::TextureView,
     linear_depth: wgpu::Texture,
+    linear_view: wgpu::TextureView,
     resolve_bind_group: wgpu::BindGroup,
     composite_bind_group: wgpu::BindGroup,
     /// The linear depth, bound for the splat shader.
     occluder: wgpu::BindGroup,
+    /// See-through meshes, drawn on their own over a transparent clear.
+    glass_ms: wgpu::TextureView,
+    glass: wgpu::TextureView,
+    glass_composite_bind_group: wgpu::BindGroup,
+    /// The linear depth of the nearest surface, see-through or not.
+    glass_depth: wgpu::TextureView,
+    /// Bound for the splat shader with see-through meshes: the splats
+    /// between them and the opaque surfaces, and those in front of them.
+    behind_glass: wgpu::BindGroup,
+    before_glass: wgpu::BindGroup,
 }
 
 /// A mesh pipeline variant.
@@ -398,6 +409,10 @@ pub struct SceneRenderer {
     shadow_frame_layout: wgpu::BindGroupLayout,
     resolve_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    /// [`SceneRenderer::paint_glass`].
+    glass_composite_pipeline: wgpu::RenderPipeline,
+    /// Writing the depth of see-through meshes, by their pipelines' keys.
+    depth_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     frame_layout: wgpu::BindGroupLayout,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
@@ -425,6 +440,8 @@ pub struct SceneRenderer {
     pick_empty: bool,
     /// Whether the last [`SceneRenderer::prepare`] drew anything.
     active: bool,
+    /// Whether it drew see-through meshes.
+    glass: bool,
     /// The mesh-to-splat bake, made on first use.
     baker: Option<bake::Baker>,
     /// Images of the face seen per pixel, made on first use.
@@ -624,7 +641,7 @@ impl SceneRenderer {
             cache: None,
         });
         let shadow_pipeline = shadow_pipeline(device, &shadow_layout, &shadow_module, DEPTH_FORMAT);
-        let post_pipeline = |label, entry, format: wgpu::TextureFormat| {
+        let post_pipeline = |label, entry, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: None,
@@ -641,15 +658,30 @@ impl SceneRenderer {
                     module: &post_module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let resolve_pipeline =
-            post_pipeline("depth resolve", "fs_resolve_depth", LINEAR_DEPTH_FORMAT);
-        let composite_pipeline = post_pipeline("scene composite", "fs_composite", target_format);
+        let resolve_pipeline = post_pipeline(
+            "depth resolve",
+            "fs_resolve_depth",
+            LINEAR_DEPTH_FORMAT,
+            None,
+        );
+        let composite_pipeline =
+            post_pipeline("scene composite", "fs_composite", target_format, None);
+        let glass_composite_pipeline = post_pipeline(
+            "glass composite",
+            "fs_composite_glass",
+            target_format,
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene frame"),
@@ -719,6 +751,8 @@ impl SceneRenderer {
             shadow_frame_layout,
             resolve_pipeline,
             composite_pipeline,
+            glass_composite_pipeline,
+            depth_pipelines: HashMap::new(),
             frame_layout,
             frame_buffer,
             frame_bind_group,
@@ -742,6 +776,7 @@ impl SceneRenderer {
             pick: Readback::new(device, "mesh pick readback", 256),
             pick_empty: false,
             active: false,
+            glass: false,
             baker: None,
             sky,
             sun: Default::default(),
@@ -829,12 +864,21 @@ impl SceneRenderer {
         let draws = self.write_draws(device, queue, &frame.draws, eye);
         for item in &draws.items {
             if !self.mesh_pipelines.contains_key(&item.key) {
-                let pipeline = self.create_mesh_pipeline(device, item.key);
+                let pipeline = self.create_mesh_pipeline(device, item.key, false);
                 self.mesh_pipelines.insert(item.key, pipeline);
+            }
+            if item.key.blend && !self.depth_pipelines.contains_key(&item.key) {
+                let pipeline = self.create_mesh_pipeline(device, item.key, true);
+                self.depth_pipelines.insert(item.key, pipeline);
             }
         }
         self.prepare_highlights(device, frame, &draws.items);
-        let items = draws.items.as_slice();
+        // See-through draws (last) go in a pass of their own, so the
+        // splats behind them can be drawn before them.
+        let (opaque, glass) = draws
+            .items
+            .split_at(draws.items.partition_point(|i| !i.key.blend));
+        self.glass = !glass.is_empty();
         let lighting = &frame.lighting;
         // While splats are relit, the sun's map of splats and meshes.
         let shadow = match self.sun.shown() {
@@ -905,21 +949,8 @@ impl SceneRenderer {
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_pipeline(&self.background_pipeline);
             pass.draw(0..3, 0..1);
-            let mut current = None;
-            for item in items {
-                if current != Some(item.key) {
-                    pass.set_pipeline(&self.mesh_pipelines[&item.key]);
-                    current = Some(item.key);
-                }
-                let p = &self.cache.primitives[&item.primitive];
-                let material = &self.cache.materials[&p.material];
-                pass.set_bind_group(1, &material.bind_group, &[]);
-                pass.set_bind_group(2, &self.draw_bind_group, &[item.offset]);
-                pass.set_vertex_buffer(0, p.vertices.slice(..));
-                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.index_count, 0, 0..1);
-            }
-            self.draw_highlights(&mut pass, frame, items);
+            self.draw_items(&mut pass, opaque, &self.mesh_pipelines);
+            self.draw_highlights(&mut pass, frame, opaque);
         }
         let pick = frame.pick.filter(|_| !self.pick.busy()).map(|[x, y]| {
             [
@@ -933,34 +964,91 @@ impl SceneRenderer {
         if !geometry.is_empty()
             && let Some(px) = pick
         {
-            self.resolve_depth(encoder, targets, Some(px));
+            self.resolve_depth(encoder, targets, &targets.linear_view, Some(px));
             self.pick.copy_texel(encoder, &targets.linear_depth, px);
         }
         let depth = &targets.depth_ms;
         self.geometry.prepare(
             device, queue, encoder, geometry, frame.view, proj, size, depth,
         );
-        self.resolve_depth(encoder, targets, None);
+        self.resolve_depth(encoder, targets, &targets.linear_view, None);
         if geometry.is_empty()
             && let Some(px) = pick
         {
             self.pick.copy_texel(encoder, &targets.linear_depth, px);
         }
+        if glass.is_empty() {
+            return;
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("see-through meshes"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.glass_ms,
+                    depth_slice: None,
+                    resolve_target: Some(&targets.glass),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth_ms,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_bind_group, &[]);
+            self.draw_items(&mut pass, glass, &self.mesh_pipelines);
+            self.draw_highlights(&mut pass, frame, glass);
+            // Then their depth, for the splats in front of them.
+            self.draw_items(&mut pass, glass, &self.depth_pipelines);
+        }
+        self.resolve_depth(encoder, targets, &targets.glass_depth, None);
     }
 
-    /// Resolves the mesh pass's depth to linear view depth (only at the
-    /// pixel `only`, if given).
+    /// Records `items` with their pipelines from `pipelines`.
+    fn draw_items(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        items: &[Item],
+        pipelines: &HashMap<PipelineKey, wgpu::RenderPipeline>,
+    ) {
+        let mut current = None;
+        for item in items {
+            if current != Some(item.key) {
+                pass.set_pipeline(&pipelines[&item.key]);
+                current = Some(item.key);
+            }
+            let p = &self.cache.primitives[&item.primitive];
+            let material = &self.cache.materials[&p.material];
+            pass.set_bind_group(1, &material.bind_group, &[]);
+            pass.set_bind_group(2, &self.draw_bind_group, &[item.offset]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.index_count, 0, 0..1);
+        }
+    }
+
+    /// Resolves the mesh pass's depth to linear view depth in `into` (only
+    /// at the pixel `only`, if given).
     fn resolve_depth(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
+        into: &wgpu::TextureView,
         only: Option<[u32; 2]>,
     ) {
-        let view = targets.linear_depth.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mesh depth resolve"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: into,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1004,12 +1092,40 @@ impl SceneRenderer {
     }
 
     /// The mesh depth for the splat shader to test against, if meshes
-    /// were drawn this frame.
+    /// were drawn this frame. With see-through meshes
+    /// ([`SceneRenderer::behind_glass`]), it keeps only the splats in front
+    /// of them.
     pub fn occluder(&self) -> Option<&wgpu::BindGroup> {
+        let targets = self.targets.as_ref().filter(|_| self.active)?;
+        Some(if self.glass {
+            &targets.before_glass
+        } else {
+            &targets.occluder
+        })
+    }
+
+    /// If see-through meshes were drawn this frame: an occluder keeping the
+    /// splats between them and the surfaces behind them. Paint the splats
+    /// with it, then [`SceneRenderer::paint_glass`], then the splats again
+    /// with [`SceneRenderer::occluder`], so the meshes go between the two.
+    /// Exact with one see-through surface in front of a pixel's splats;
+    /// splats between two of them count as behind both.
+    pub fn behind_glass(&self) -> Option<&wgpu::BindGroup> {
         self.targets
             .as_ref()
-            .filter(|_| self.active)
-            .map(|t| &t.occluder)
+            .filter(|_| self.active && self.glass)
+            .map(|t| &t.behind_glass)
+    }
+
+    /// Blends the see-through meshes over the viewport: see
+    /// [`SceneRenderer::behind_glass`].
+    pub fn paint_glass(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(targets) = self.targets.as_ref().filter(|_| self.active && self.glass) else {
+            return;
+        };
+        pass.set_pipeline(&self.glass_composite_pipeline);
+        pass.set_bind_group(0, &targets.glass_composite_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// Once a pick ([`SceneFrame::pick`]) has been read back: the view depth
@@ -1208,14 +1324,16 @@ impl SceneRenderer {
         })
     }
 
+    /// A pipeline drawing meshes, or with `depth_only` writing (see-through)
+    /// meshes' depth and nothing else.
     fn create_mesh_pipeline(
         &self,
         device: &wgpu::Device,
         key: PipelineKey,
+        depth_only: bool,
     ) -> wgpu::RenderPipeline {
-        let blend = key
-            .blend
-            .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let blend =
+            (key.blend && !depth_only).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mesh"),
             layout: Some(&self.mesh_layout),
@@ -1237,7 +1355,7 @@ impl SceneRenderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 // Blended surfaces don't hide what's behind them.
-                depth_write_enabled: Some(!key.blend),
+                depth_write_enabled: Some(!key.blend || depth_only),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -1248,12 +1366,20 @@ impl SceneRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.mesh_module,
-                entry_point: Some(if key.blend { "fs_blend" } else { "fs_opaque" }),
+                entry_point: Some(match (depth_only, key.blend) {
+                    (true, _) => "fs_depth_only",
+                    (false, true) => "fs_blend",
+                    (false, false) => "fs_opaque",
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
                     blend,
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: if depth_only {
+                        wgpu::ColorWrites::empty()
+                    } else {
+                        wgpu::ColorWrites::ALL
+                    },
                 })],
             }),
             multiview_mask: None,
@@ -1312,6 +1438,44 @@ impl SceneRenderer {
             U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::COPY_SRC,
         );
         let linear_view = linear_depth.create_view(&Default::default());
+        let glass_ms = texture(
+            "see-through meshes (MSAA)",
+            COLOR_FORMAT,
+            SAMPLES,
+            U::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        let glass = texture(
+            "see-through meshes",
+            COLOR_FORMAT,
+            1,
+            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
+        let glass_depth = texture(
+            "see-through mesh linear depth",
+            LINEAR_DEPTH_FORMAT,
+            1,
+            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
+        // Zero: no splats are hidden for being too near.
+        let no_near = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no near depth"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LINEAR_DEPTH_FORMAT,
+                usage: U::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         let bind = |pipeline: &wgpu::RenderPipeline, label, view: &wgpu::TextureView, binding| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -1330,23 +1494,48 @@ impl SceneRenderer {
         };
         let resolve_bind_group = bind(&self.resolve_pipeline, "depth resolve", &depth_ms, 1);
         let composite_bind_group = bind(&self.composite_pipeline, "scene composite", &color, 2);
-        let occluder = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat occluder"),
-            layout: occluder_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&linear_view),
-            }],
-        });
+        let glass_composite_bind_group =
+            bind(&self.glass_composite_pipeline, "glass composite", &glass, 2);
+        let occluder = |label, far: &wgpu::TextureView, near: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: occluder_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(far),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(near),
+                    },
+                ],
+            })
+        };
         Targets {
             size,
             color_ms,
             color,
             depth_ms,
+            occluder: occluder("splat occluder", &linear_view, &no_near),
+            behind_glass: occluder(
+                "splats behind see-through meshes",
+                &linear_view,
+                &glass_depth,
+            ),
+            before_glass: occluder(
+                "splats in front of see-through meshes",
+                &glass_depth,
+                &no_near,
+            ),
             linear_depth,
+            linear_view,
             resolve_bind_group,
             composite_bind_group,
-            occluder,
+            glass_ms,
+            glass,
+            glass_composite_bind_group,
+            glass_depth,
         }
     }
 
@@ -1710,7 +1899,7 @@ fn frame_bind_group(
 mod tests {
     use std::sync::Arc;
 
-    use gw_core::mesh::{Material, Mesh, Primitive};
+    use gw_core::mesh::{AlphaMode, Material, Mesh, Primitive};
     use gw_core::{SplatCloud, SplatState};
 
     use super::*;
@@ -1821,8 +2010,8 @@ mod tests {
             None => {
                 own_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: None,
-                    entries: &[wgpu::BindGroupLayoutEntry {
-                        binding: 0,
+                    entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                        binding,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: false },
@@ -1830,7 +2019,7 @@ mod tests {
                             multisampled: false,
                         },
                         count: None,
-                    }],
+                    }),
                 });
                 &own_layout
             }
@@ -1933,7 +2122,14 @@ mod tests {
                 ..Default::default()
             });
             scene.paint(&mut pass);
-            if let (Some(r), Some(gpu)) = (&splat_renderer, &gpu_splats) {
+            let splats = splat_renderer.as_ref().zip(gpu_splats.as_ref());
+            if let Some(behind) = scene.behind_glass() {
+                if let Some((r, gpu)) = splats {
+                    r.paint(&mut pass, gpu, Some(behind));
+                }
+                scene.paint_glass(&mut pass);
+            }
+            if let Some((r, gpu)) = splats {
                 r.paint(&mut pass, gpu, scene.occluder());
             }
             scene.paint_over(&mut pass);
@@ -2004,6 +2200,46 @@ mod tests {
         );
         // The background keeps its solid color where nothing is.
         assert_eq!(pixel(&pixels, 50, 2)[..3], [20, 20, 20]);
+    }
+
+    #[test]
+    fn see_through_meshes_go_between_the_splats_behind_and_in_front() {
+        // Half-transparent red glass over the left half of the view, two
+        // gray splats behind it (depth 10) and one in front of it (depth 3).
+        let red = Material {
+            base_color: [1.0, 0.0, 0.0, 0.5],
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..Default::default()
+        };
+        let glass = quad(-10.0, 0.0, -10.0, 10.0, -5.0, red);
+        let mut splats = SplatCloud::with_capacity(3, 0);
+        for p in [[-1.0, 0.0, -10.0], [1.0, 0.0, -10.0], [-0.82, 0.0, -3.0]] {
+            splats.positions.push(p);
+            splats.scales.push([-1.5; 3]);
+            splats.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            splats.opacities.push(10.0);
+            splats.sh_dc.push([0.0; 3]);
+        }
+        let Some(pixels) = render(&[&glass], Some(&splats), Lighting::default(), 1.0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // Behind the glass: tinted by it, but still showing.
+        let behind = pixel(&pixels, 26, 32);
+        assert!(behind[0] > behind[1] + 60 && behind[1] > 25, "{behind:?}");
+        // Beside it and in front of it (x = -0.82 at depth 3 lands at 16):
+        // untinted.
+        for (x, y) in [(38, 32), (16, 32)] {
+            let shown = pixel(&pixels, x, y);
+            assert!(
+                shown[0] > 90 && shown[0].abs_diff(shown[1]) < 8,
+                "{x}: {shown:?}"
+            );
+        }
+        // Over the background, the glass blends as before.
+        let over = pixel(&pixels, 10, 4);
+        assert!(over[0] > 100 && over[1] < 30, "{over:?}");
     }
 
     #[test]

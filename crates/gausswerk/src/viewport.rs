@@ -117,24 +117,41 @@ impl CallbackTrait for ViewportCallback {
     ) {
         if let Some(res) = resources.get::<ViewportResources>() {
             res.scene.paint(pass);
-            let occluder = res.scene.occluder();
-            if self.grid.is_some() {
-                // The grid goes between the splats beyond the ground and
-                // those in front of it (`FrameParams::split_plane`).
-                if let Some(splats) = &res.splats {
-                    res.renderer
-                        .paint_part(pass, splats, occluder, SplitPart::Beyond);
-                }
-                res.grid
-                    .paint(pass, occluder.unwrap_or(res.renderer.no_occluder()));
-                if let Some(splats) = &res.splats {
-                    res.renderer
-                        .paint_part(pass, splats, occluder, SplitPart::Front);
-                }
-            } else if let Some(splats) = &res.splats {
-                res.renderer.paint(pass, splats, occluder);
+            // See-through meshes go between the splats (and grid) behind
+            // them and those in front.
+            if let Some(behind) = res.scene.behind_glass() {
+                self.paint_splats(pass, res, Some(behind));
+                res.scene.paint_glass(pass);
             }
+            self.paint_splats(pass, res, res.scene.occluder());
             res.scene.paint_over(pass);
+        }
+    }
+}
+
+impl ViewportCallback {
+    /// Paints the splats, and the grid between those beyond the ground and
+    /// those in front of it (`FrameParams::split_plane`), hidden by
+    /// `occluder` as the splat shader does.
+    fn paint_splats(
+        &self,
+        pass: &mut wgpu::RenderPass<'static>,
+        res: &ViewportResources,
+        occluder: Option<&wgpu::BindGroup>,
+    ) {
+        if self.grid.is_some() {
+            if let Some(splats) = &res.splats {
+                res.renderer
+                    .paint_part(pass, splats, occluder, SplitPart::Beyond);
+            }
+            res.grid
+                .paint(pass, occluder.unwrap_or(res.renderer.no_occluder()));
+            if let Some(splats) = &res.splats {
+                res.renderer
+                    .paint_part(pass, splats, occluder, SplitPart::Front);
+            }
+        } else if let Some(splats) = &res.splats {
+            res.renderer.paint(pass, splats, occluder);
         }
     }
 }

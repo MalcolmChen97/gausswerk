@@ -19,6 +19,15 @@
   The MSAA depth resolves to linear view depth; `splat.wgsl` discards splats behind it (flat
   `depth` varying; `FrameParams::mesh_occlusion`, group 1 `occluder`). The composite pass
   (`post.wgsl`: exposure, PBR Neutral/ACES tone mapping, sRGB) is painted under the splats.
+  See-through (blended) draws go in a pass of their own after that resolve: colors into a
+  second MSAA target over a transparent clear (no depth writes, far to near), then their depth
+  again (`fs_depth_only`, color masked) for a second linear depth, the nearest surface's. The
+  occluder group has a near depth too (binding 1; splats at or in front of it are discarded,
+  and the grid likewise), so the viewport paints the splats and grid with
+  `SceneRenderer::behind_glass` (opaque depth, glass depth as near), then `paint_glass`
+  (`fs_composite_glass`: tone-mapped, premultiplied over the viewport), then again with
+  `occluder` (glass depth, no near). Exact with one see-through surface per pixel; splats
+  between two count as behind both. The glass is blended in display space, not HDR.
   Plugin geometry (`SceneFrame::geometry`, `scene/geometry.rs` + `geometry.wgsl`; lines and
   markers expanded on screen in the vertex shader, markers as 16-gons so MSAA smooths them)
   is drawn after the meshes into Rgba8UnormSrgb 4× MSAA targets of its own that load the

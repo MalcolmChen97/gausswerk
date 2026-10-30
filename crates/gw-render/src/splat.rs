@@ -601,18 +601,19 @@ impl SplatRenderer {
             ],
         });
 
+        let depth_texture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let occluder_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("splat occluder layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &[depth_texture(0), depth_texture(1)],
         });
         let no_occluder_view = device
             .create_texture(&wgpu::TextureDescriptor {
@@ -633,10 +634,10 @@ impl SplatRenderer {
         let no_occluder = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("no occluder"),
             layout: &occluder_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+            entries: &[0, 1].map(|binding| wgpu::BindGroupEntry {
+                binding,
                 resource: wgpu::BindingResource::TextureView(&no_occluder_view),
-            }],
+            }),
         });
 
         let sun_layout = sun::layout(device);
@@ -1519,15 +1520,17 @@ impl SplatRenderer {
         pass.draw_indirect(&splats.draw_args, 0);
     }
 
-    /// The layout of the bind group given to [`SplatRenderer::paint`] as
-    /// `occluder`: binding 0 is an `R32Float` texture of view depths at the
-    /// viewport's pixels.
     /// Why the last plugin filter ([`SelectionShape::Shader`]) didn't
     /// compile, once: it hit nothing.
     pub fn take_filter_error(&self) -> Option<String> {
         self.filters.take_error()
     }
 
+    /// The layout of the bind group given to [`SplatRenderer::paint`] as
+    /// `occluder`: bindings 0 and 1 are `R32Float` textures of view depths
+    /// at the viewport's pixels (of any size: they're scaled to it). Splats
+    /// beyond the first are hidden, and so are those at or in front of the
+    /// second (zero to keep them all).
     pub fn occluder_layout(&self) -> &wgpu::BindGroupLayout {
         &self.occluder_layout
     }

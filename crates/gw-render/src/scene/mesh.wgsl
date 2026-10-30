@@ -160,6 +160,14 @@ fn fs_blend(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     return vec4<f32>(ranged(s.color, in.world) * s.alpha, s.alpha);
 }
 
+// See-through surfaces' depth, written after their colors (no color: the
+// pipeline masks it out), as the nearest depth the splats in front of them
+// are drawn from.
+@fragment
+fn fs_depth_only() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
 // The selection's color (the splats' highlight, in linear RGB) and how much
 // of it covers a selected face.
 const FACE_SELECTION_TINT = vec3<f32>(1.0, 0.58, 0.006);

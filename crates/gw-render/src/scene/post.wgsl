@@ -69,3 +69,22 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(out, 1.0);
 }
+
+// See-through meshes (`SceneRenderer::paint_glass`), drawn on their own
+// (premultiplied, over a transparent clear) to go between the splats behind
+// them and those in front: blended over the viewport.
+@fragment
+fn fs_composite_glass(in: Fullscreen) -> @location(0) vec4<f32> {
+    let size = textureDimensions(color);
+    let texel = min(vec2<u32>(in.uv * vec2<f32>(size)), size - 1u);
+    let c = textureLoad(color, texel, 0);
+    let alpha = clamp(c.a, 0.0, 1.0);
+    if alpha <= 0.0 {
+        discard;
+    }
+    var out = display_color(c.rgb / c.a, post.params.x, u32(post.params.y));
+    if post.params.z != 0.0 {
+        out = srgb_to_linear(out);
+    }
+    return vec4<f32>(out * alpha, alpha);
+}

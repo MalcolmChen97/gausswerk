@@ -131,8 +131,12 @@ const NOT_DRAWN: u32 = 0xffffffffu;
 const FRONT: u32 = 1u;
 const RECORD_WORDS: u32 = 6u;
 
-// View depth of the meshes drawn under the splats, per viewport pixel.
+// View depth of the meshes drawn under the splats, per viewport pixel:
+// splats beyond it are hidden. Splats at or in front of `near_depth` are
+// hidden too: drawing those behind see-through meshes, then the meshes, then
+// those in front (`SceneRenderer::behind_glass`) layers them in depth order.
 @group(1) @binding(0) var mesh_depth: texture_2d<f32>;
+@group(1) @binding(1) var near_depth: texture_2d<f32>;
 
 // The sun's shadow map of the splats and meshes, for relighting (a 1 × 1
 // stand-in without one).
@@ -779,7 +783,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if u.occlusion.x != 0.0 {
         let size = textureDimensions(mesh_depth);
         let texel = min(vec2<u32>(in.screen * vec2<f32>(size)), size - 1u);
-        if in.depth > textureLoad(mesh_depth, texel, 0).r {
+        let near_size = textureDimensions(near_depth);
+        let near_texel = min(vec2<u32>(in.screen * vec2<f32>(near_size)), near_size - 1u);
+        if in.depth > textureLoad(mesh_depth, texel, 0).r
+            || in.depth <= textureLoad(near_depth, near_texel, 0).r {
             discard;
         }
     }
