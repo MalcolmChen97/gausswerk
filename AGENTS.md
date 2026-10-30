@@ -93,6 +93,7 @@ cargo fmt --all
 cargo deny check                  # dependency licenses, advisories, sources
 cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
 cd crates/gausswerk && trunk serve --open   # web app
+git tag v0.1.0 && git push origin v0.1.0    # release: .github/workflows/release.yml builds Windows/Linux/web zips
 ```
 
 ## Environment
