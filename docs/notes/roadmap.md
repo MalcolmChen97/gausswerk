@@ -155,10 +155,8 @@ Notes: `docs/notes/cli.md`.
 
 - The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
   parallel loops on a rayon pool of workers; see `app.md`) is in place. Open:
-  - Each spawn still starts a worker of its own and instantiates the module (some ms).
   - The UI thread's parallel loops (SH bands, splat packing, face selection) run on it
     alone on the web.
-  - Collision built at walk start (`walk.rs::build_now`) still blocks a frame on the web.
   - Sandboxed plugins on the web (see Plugins above).
 
 ## Editing tools

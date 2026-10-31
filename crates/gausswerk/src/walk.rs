@@ -159,7 +159,7 @@ impl Collision {
     }
 
     /// Builds the tiles needed at `at` right away, side by side (natively;
-    /// on the web the UI thread builds them all).
+    /// in the single-threaded web build the UI thread builds them all).
     fn build_now(&mut self, at: Vec3) {
         let missing: Vec<TileKey> = self
             .tiles_near(at, NEEDED_CELLS)
@@ -371,8 +371,11 @@ impl Walk {
             let source = Arc::new(CollisionSource::new(doc, frame, &params));
             self.generation += 1;
             let mut next = Collision::new(key, source, self.generation);
-            if self.collision.is_none() {
-                // Nothing to walk on meanwhile: build what's needed now.
+            // Nothing to walk on meanwhile: build what's needed now. In the
+            // threaded web build that would hold up the UI thread (its
+            // parallel loops run on it alone), so `request` below builds
+            // those tiles on workers while walking waits for them.
+            if self.collision.is_none() && !cfg!(all(target_arch = "wasm32", threads)) {
                 next.build_now(at);
             }
             self.next = Some(next);

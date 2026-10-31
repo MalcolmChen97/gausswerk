@@ -382,8 +382,9 @@
   ½ radius (bridges holes) within step range; walls push out horizontally, ceilings down;
   moves split to ½ cell; nothing below at all = hover ("No ground below"). App side
   (`walk.rs`, `Collision`): tiles within 16 cells of the walker must be built before it moves
-  (built at once in parallel when walking starts, on the UI thread alone on the web, after a frame showing "Building
-  collision…"), tiles within one tile are built ahead on background threads (≤ 4 at once,
+  (built at once in parallel when walking starts, after a frame showing "Building
+  collision…"; on the UI thread alone in the single-threaded web build, on workers in the
+  threaded one while the note stays up), tiles within one tile are built ahead on background threads (≤ 4 at once,
   sent back over a channel, tagged with a generation), tiles beyond two are dropped. A new
   source is made when the document revision, up axis or scale (> 30 %) changes; walking goes
   on over the old grid until the new one has the tiles around the walker. Densest tile of
@@ -511,8 +512,10 @@
   - On the web `worker.js` starts a module worker on its own URL, which imports the
     wasm-bindgen glue (its URL from an `import.meta.url` static in the glue), instantiates
     `wasm_bindgen::module()` on `wasm_bindgen::memory()` (wasm-bindgen runs `main` on the
-    first thread only), runs the boxed closure through `gw_threads_run`, frees the thread's
-    stack (`__wbindgen_thread_destroy`) and reports back. The pool's threads are workers too
+    first thread only), runs the boxed closure through `gw_threads_run` and reports back.
+    A job's worker that finished waits for the next job (up to one idle per core; others
+    free their stack with `__wbindgen_thread_destroy` and close), which saves starting a
+    worker and instantiating the module (some ms); one that failed is terminated. The pool's threads are workers too
     (rayon's `spawn_handler`), started from the UI thread (a worker's own would end with it);
     rayon's global pool there is the UI thread alone (`use_current_thread`), so the UI's
     parallel loops run inline and it never waits for a worker. rayon's `web_spin_lock`

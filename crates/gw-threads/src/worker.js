@@ -1,7 +1,7 @@
 // Web Workers for the threaded web build (see lib.rs). This file is both the
 // page's helper (`spawn_worker`) and each worker's script: a worker loads the
 // wasm-bindgen glue, instantiates the page's module on its shared memory and
-// runs one piece of work.
+// runs pieces of work.
 
 export function hardware_concurrency() {
   return navigator.hardwareConcurrency || 4;
@@ -11,15 +11,29 @@ export function hardware_concurrency() {
 // the background pool's), each as the function that ends it.
 const jobs = new Set();
 
+// Job workers that finished their work and wait for more: starting a worker
+// and instantiating the module takes some milliseconds.
+const idle = [];
+
 export function spawn_worker(glue, module, memory, work, done, job) {
   let finished = false;
-  const worker = new Worker(import.meta.url, { type: "module", name: "Gausswerk worker" });
+  const worker =
+    (job && idle.pop()) || new Worker(import.meta.url, { type: "module", name: "Gausswerk worker" });
   const end = (ok) => {
     // A worker that fails to load may fire `error` after `message`.
     if (!finished) {
       finished = true;
       jobs.delete(end);
-      worker.terminate();
+      worker.onmessage = worker.onerror = null;
+      if (!ok) {
+        // It may have trapped half way: never run anything on it again.
+        worker.terminate();
+      } else if (job && idle.length < hardware_concurrency()) {
+        idle.push(worker);
+      } else {
+        // Frees its stack and thread-locals, then closes.
+        worker.postMessage("close");
+      }
       done(ok);
       // A pool worker that failed leaves the jobs waiting on it hanging.
       if (!ok && !job) {
@@ -41,17 +55,26 @@ export function spawn_worker(glue, module, memory, work, done, job) {
 }
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
+  // The glue and the module's instance on this thread, made for the first
+  // piece of work.
+  let ready;
   self.onmessage = async (event) => {
+    if (event.data === "close") {
+      const [, wasm] = await ready;
+      wasm.__wbindgen_thread_destroy();
+      self.close();
+      return;
+    }
     const [glue, module, memory, work] = event.data;
     let ok = false;
     try {
-      const bindings = await import(glue);
       // wasm-bindgen runs `main` on the first thread only.
-      const wasm = await bindings.default({ module_or_path: module, memory });
+      ready ??= import(glue).then(async (bindings) => [
+        bindings,
+        await bindings.default({ module_or_path: module, memory }),
+      ]);
+      const [bindings] = await ready;
       ok = bindings.gw_threads_run(work);
-      // Frees this thread's stack and thread-locals. Skipped after a trap:
-      // the worker may have died holding the allocator's lock.
-      wasm.__wbindgen_thread_destroy();
     } catch (e) {
       console.error("Gausswerk worker:", e);
     }

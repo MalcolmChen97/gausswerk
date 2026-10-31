@@ -110,8 +110,9 @@ mod web {
         static GLUE: String;
     }
 
-    /// Runs `work` on a new worker, then `done` on this thread. `job`: a
-    /// worker for [`super::spawn`] (one that isn't is the pool's).
+    /// Runs `work` on a worker, then `done` on this thread. `job`: a worker
+    /// for [`super::spawn`], which may be one an earlier job left idle (one
+    /// that isn't is the pool's, always new).
     pub fn spawn(work: Work, done: Done, job: bool) {
         let work = Box::into_raw(Box::new(work)) as usize;
         // Called once, on this thread, when the worker has finished (`ok`)
