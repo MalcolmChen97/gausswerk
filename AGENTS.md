@@ -95,6 +95,7 @@ cargo deny check                  # dependency licenses, advisories, sources
 cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
+trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
 git tag v0.1.0 && git push origin v0.1.0    # release: .github/workflows/release.yml builds Windows/Linux/web zips
 ```
 

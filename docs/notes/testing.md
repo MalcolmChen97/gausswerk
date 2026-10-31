@@ -29,6 +29,32 @@
   (same variables plus `GAUSSWERK_TEST_SHOTS`) renders the project's saved view with and without
   contact shadows, and `contact_dark.png`: how much they darken each pixel (white = 50 %+);
   house debug project ~3 GB peak.
+- Driving the web app (`automation.rs`, feature `automation`: `trunk serve --features
+  automation`, also with `trunk-threads.sh`): `window.gausswerk` reads the UI through egui's
+  AccessKit tree, queried with `kittest` as the egui_kittest tests do (an egui `Plugin` copies
+  each frame's tree, which eframe's web runner otherwise drops, and adds queued input at the
+  start of a frame). AccessKit is on from start-up in that build (~1 ms per 1000 widgets
+  natively). Coordinates are in points (CSS pixels at zoom 1). From the console:
+  - `gausswerk.nodes(filter?)`: the matching nodes as `{role, label, value, rect, disabled,
+    focused, toggled, selected}`. A filter has any of `label` (exact), `contains`, `role`
+    (AccessKit's, camelCase, as egui maps its widgets in `Response::fill_accesskit_node_from_widget_info`:
+    `"button"` (menu entries and selectable labels too), `"checkBox"`, `"slider"`,
+    `"spinButton"` (drag values), `"textInput"`, `"comboBox"`, `"window"`) and `value`.
+  - `gausswerk.click(target, {button, modifiers}?)` and `drag([from, to], ..)`: a target is
+    a label, a filter matching one node (else it throws, saying how many matched), or
+    `[x, y]`. `button`: `"primary"`, `"secondary"`, `"middle"`; `modifiers`: any of
+    `"alt"`, `"ctrl"`, `"shift"`, `"command"`. A drag moves in 10 frames.
+  - `gausswerk.key("Enter", {modifiers}?)` (egui key names: `"A"`, `"Escape"`, `"F2"`, ..),
+    `gausswerk.type("text")` (into the focused field: click it first), and
+    `gausswerk.events([...])`: raw `egui::Event`s in serde's JSON, e.g.
+    `{"MouseWheel": {"unit": "Line", "delta": {"x": 0, "y": -3}, "phase": "Move",
+    "modifiers": {"alt": false, "ctrl": false, "shift": false, "mac_cmd": false,
+    "command": false}}}`.
+  - Actions queue input, a batch per frame, and return a promise that resolves two frames
+    after the last (a menu's first frame only sizes it). `gausswerk.frames(n = 1)` waits for
+    frames (egui passes): poll `nodes` with it to wait for a job, e.g. until no progress bar
+    or spinner shows: `while (gausswerk.nodes({role: "progressIndicator"}).length) await
+    gausswerk.frames(10)`.
 - The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
   the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other

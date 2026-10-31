@@ -488,7 +488,8 @@
   `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the
   web favicon) and `assets/icon.png`; rerun it after changing the drawing.
 - Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving writes to memory,
-  then downloads via a Blob link (`Loader::poll`, as only the UI thread can).
+  then downloads via a Blob link (`Loader::poll`, as only the UI thread can). With feature
+  `automation`, `window.gausswerk` drives the app from JavaScript (`testing.md`).
 - Web dependencies: on wasm32, `gausswerk` takes eframe without its `wgpu` feature
   (`wgpu_no_default_features`, plus wgpu's `webgpu` and `webgl` directly), because that
   feature turns on egui-wgpu's `fragile-send-sync-non-atomic-wasm`, whose callback

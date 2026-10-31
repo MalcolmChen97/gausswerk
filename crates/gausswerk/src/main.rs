@@ -6,6 +6,8 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 mod app;
+#[cfg(all(target_arch = "wasm32", feature = "automation"))]
+mod automation;
 mod icon;
 mod lighting;
 mod loader;
@@ -127,7 +129,11 @@ fn main() {
             .start(
                 canvas,
                 options,
-                Box::new(|cc| Ok(Box::new(GausswerkApp::new(cc)))),
+                Box::new(|cc| {
+                    #[cfg(feature = "automation")]
+                    automation::install(&cc.egui_ctx);
+                    Ok(Box::new(GausswerkApp::new(cc)))
+                }),
             )
             .await;
 

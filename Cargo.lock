@@ -1886,6 +1886,7 @@ dependencies = [
  "gw-tools",
  "image",
  "js-sys",
+ "kittest",
  "log",
  "pollster 0.4.0",
  "rayon",
