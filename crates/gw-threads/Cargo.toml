@@ -4,6 +4,7 @@ description = "Gausswerk threads: background work and parallel loops, natively a
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 rayon.workspace = true

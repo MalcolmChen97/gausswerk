@@ -594,7 +594,7 @@ impl GausswerkApp {
                     if self.replaces_scene(&loaded) && self.has_unsaved_changes() {
                         self.ask_about_unsaved(project::AfterPrompt::Open(loaded));
                     } else {
-                        self.apply_loaded(loaded);
+                        self.apply_loaded(*loaded);
                     }
                 }
                 JobResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
@@ -623,7 +623,7 @@ impl GausswerkApp {
     }
 
     /// Opens or imports a loaded file.
-    fn apply_loaded(&mut self, loaded: Box<Loaded>) {
+    fn apply_loaded(&mut self, loaded: Loaded) {
         let import = loaded.mode == LoadMode::Import && self.document.is_some();
         if !import
             && !matches!(loaded.content, Content::Environment(_))

@@ -777,7 +777,7 @@ mod tests {
         let rest: [f32; SAMPLES] = std::array::from_fn(|k| 0.6 + 0.4 * (k % 7) as f32 / 7.0);
         let p = Params::new(Vec2::new(-0.05, 0.1), [0.08, -0.01, 0.1], 0.5);
         let (_, _, jtr) = evaluate(&frame, &target, &rest, &p);
-        for k in 0..6 {
+        for (k, jtr_k) in jtr.into_iter().enumerate() {
             let h = 1e-3;
             let (mut a, mut b) = (p, p);
             a.0[k] += h;
@@ -786,7 +786,7 @@ mod tests {
                 - evaluate(&frame, &target, &rest, &b).0)
                 / (2.0 * f64::from(h));
             // err = Σ r², so its gradient is 2 Jᵀr.
-            let analytic = 2.0 * jtr[k];
+            let analytic = 2.0 * jtr_k;
             assert!(
                 (numeric - analytic).abs() < 1e-2 * analytic.abs().max(1e-2),
                 "{k}: {numeric} vs {analytic}"

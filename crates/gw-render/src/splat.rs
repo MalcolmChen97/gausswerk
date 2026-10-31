@@ -321,18 +321,18 @@ impl StateHashes {
         let chunks = n.div_ceil(STATE_CHUNK);
         // Chunks never hashed get a value no hash is likely to match.
         self.0.resize(chunks, u64::MAX);
+        let first = range.start / STATE_CHUNK;
+        let hashes = &mut self.0[first..range.end.div_ceil(STATE_CHUNK)];
         if !aligned {
-            for chunk in range.start / STATE_CHUNK..range.end.div_ceil(STATE_CHUNK) {
-                self.0[chunk] = u64::MAX;
-            }
+            hashes.fill(u64::MAX);
             return true;
         }
         let mut changed = false;
-        for chunk in range.start / STATE_CHUNK..range.end.div_ceil(STATE_CHUNK) {
+        for (chunk, old) in (first..).zip(hashes) {
             let splats = chunk * STATE_CHUNK..((chunk + 1) * STATE_CHUNK).min(n);
             let hash = state_hash(&state[splats.clone()], &layer_of[splats]);
-            changed |= self.0[chunk] != hash;
-            self.0[chunk] = hash;
+            changed |= *old != hash;
+            *old = hash;
         }
         changed
     }

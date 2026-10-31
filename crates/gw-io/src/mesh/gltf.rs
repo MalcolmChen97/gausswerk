@@ -194,9 +194,9 @@ impl Reader<'_> {
         let normals = reader.read_normals().map(|n| n.collect());
         let material = self.material(&primitive.material());
         let mut out = Primitive::new(positions, normals, indices, material);
-        for set in 0..2 {
-            out.uvs[set] = reader
-                .read_tex_coords(set as u32)
+        for (set, uvs) in (0..).zip(&mut out.uvs) {
+            *uvs = reader
+                .read_tex_coords(set)
                 .map(|t| t.into_f32().collect())
                 .filter(|t: &Vec<_>| t.len() == n as usize);
         }

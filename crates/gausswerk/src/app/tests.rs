@@ -2900,7 +2900,7 @@ fn look_speed_scales_mouse_look_and_smoothing_finishes_the_turn() {
     };
     let center = harness.state().viewport_rect.center();
     let (a, b) = (center, center + egui::vec2(40.0, 0.0));
-    let mut turn = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
+    let turn = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
         harness.state_mut().navigation.settings.look_speed = speed;
         harness.event(Event::PointerMoved(a));
         harness.step();

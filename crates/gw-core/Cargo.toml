@@ -4,6 +4,7 @@ description = "Gausswerk core data model: splat clouds, selection, commands and 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 bytemuck.workspace = true

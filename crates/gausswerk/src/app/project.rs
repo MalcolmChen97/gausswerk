@@ -212,7 +212,7 @@ impl GausswerkApp {
 
     fn after_prompt(&mut self, action: AfterPrompt) {
         match action {
-            AfterPrompt::Open(loaded) => self.apply_loaded(loaded),
+            AfterPrompt::Open(loaded) => self.apply_loaded(*loaded),
             AfterPrompt::Close => self.close_confirmed = true,
         }
     }
