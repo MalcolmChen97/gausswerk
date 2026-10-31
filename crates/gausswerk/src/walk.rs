@@ -14,6 +14,7 @@ use gw_core::collision::{
 };
 use gw_core::mesh::Id;
 use gw_render::{OrbitCamera, UpAxis};
+use rayon::prelude::*;
 
 /// Walking options, saved between sessions (except the scene's scale).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -119,6 +120,7 @@ struct Collision {
 
 /// The channel background tile builds send their tiles back on.
 struct Built {
+    #[cfg_attr(not(threads), expect(dead_code))]
     sender: mpsc::Sender<(u64, Tile)>,
     receiver: mpsc::Receiver<(u64, Tile)>,
 }
@@ -156,8 +158,8 @@ impl Collision {
             .all(|key| self.grid.has_tile(key))
     }
 
-    /// Builds the tiles needed at `at` right away, side by side on scoped
-    /// threads (natively).
+    /// Builds the tiles needed at `at` right away, side by side (natively;
+    /// on the web the UI thread builds them all).
     fn build_now(&mut self, at: Vec3) {
         let missing: Vec<TileKey> = self
             .tiles_near(at, NEEDED_CELLS)
@@ -165,23 +167,18 @@ impl Collision {
             .filter(|&key| !self.grid.has_tile(key))
             .collect();
         let source = &*self.source;
-        #[cfg(not(target_arch = "wasm32"))]
-        let tiles: Vec<Tile> = std::thread::scope(|scope| {
-            let handles: Vec<_> = missing
-                .iter()
-                .map(|&key| scope.spawn(move || source.build_tile(key)))
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
-        });
-        #[cfg(target_arch = "wasm32")]
-        let tiles: Vec<Tile> = missing.iter().map(|&key| source.build_tile(key)).collect();
+        let tiles: Vec<Tile> = missing
+            .par_iter()
+            .map(|&key| source.build_tile(key))
+            .collect();
         for tile in tiles {
             self.grid.insert(tile);
         }
     }
 
     /// Starts building the missing tiles near `at`, nearest first, in the
-    /// background (on the web: one per frame, on this thread).
+    /// background (in the single-threaded web build: one per frame, on this
+    /// thread).
     fn request(&mut self, ctx: &egui::Context, built: &Built, at: Vec3) {
         for key in self.tiles_near(at, AHEAD_CELLS) {
             if self.building.len() >= MAX_BUILDS {
@@ -190,21 +187,25 @@ impl Collision {
             if self.grid.has_tile(key) || self.building.contains(&key) {
                 continue;
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(threads)]
             {
                 self.building.insert(key);
                 let source = Arc::clone(&self.source);
                 let sender = built.sender.clone();
-                let ctx = ctx.clone();
                 let generation = self.generation;
-                std::thread::spawn(move || {
-                    let tile = source.build_tile(key);
-                    // The walk may have ended (and the receiver with it).
-                    let _ = sender.send((generation, tile));
-                    ctx.request_repaint();
-                });
+                // A tile whose build crashed stays "building": it isn't
+                // tried again during this walk.
+                crate::threads::spawn(
+                    ctx,
+                    move || {
+                        let tile = source.build_tile(key);
+                        // The walk may have ended (and the receiver with it).
+                        let _ = sender.send((generation, tile));
+                    },
+                    || {},
+                );
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(threads))]
             {
                 let _ = (ctx, built);
                 self.grid.insert(self.source.build_tile(key));

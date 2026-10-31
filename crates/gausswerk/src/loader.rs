@@ -63,9 +63,9 @@ pub enum JobResult {
     ProjectSaved(Result<String, String>),
 }
 
-/// A file being written (natively), whole or not at all: to a temporary
-/// file renamed over the target once it's complete (`gw_io::atomic`).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+/// A file being written: natively whole or not at all, to a temporary file
+/// renamed over the target once it's complete (`gw_io::atomic`); on the web
+/// to memory, then downloaded.
 pub struct Saving {
     id: u64,
     /// The file's name, without its folder.
@@ -91,10 +91,21 @@ pub struct Loader {
     /// Jobs started and not polled yet, saves included.
     pending: usize,
     saves: Vec<Saving>,
-    /// The web downloads saves at once, without listing them.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     next_save: u64,
     formats: Formats,
+    /// Files written to memory, for `poll` to download.
+    #[cfg(target_arch = "wasm32")]
+    downloads: (Sender<Download>, Receiver<Download>),
+}
+
+/// A file written to memory on the web, to be downloaded on the UI thread.
+#[cfg(target_arch = "wasm32")]
+struct Download {
+    /// The [`Saving`] it finishes.
+    id: u64,
+    name: String,
+    bytes: Result<Vec<u8>, String>,
+    done: fn(Result<String, String>) -> JobResult,
 }
 
 /// Image formats that can be environment maps (besides the HDR ones).
@@ -214,6 +225,42 @@ fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode, formats: &Formats) -
         .collect()
 }
 
+/// Parses `files` with [`parse_batch`] and sends what `finish` makes of the
+/// results (as many as the caller counted in `pending`: `count`). In the
+/// threaded web build that's on a worker; if parsing crashes there, `count`
+/// errors are sent instead.
+#[cfg(target_arch = "wasm32")]
+fn parse_in_background(
+    ctx: &egui::Context,
+    tx: Sender<(Option<u64>, JobResult)>,
+    files: Vec<(String, Vec<u8>)>,
+    mode: LoadMode,
+    formats: Formats,
+    count: usize,
+    finish: impl FnOnce(Vec<JobResult>) -> Vec<JobResult> + Send + 'static,
+) {
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let crash_message = format!("{}: the reader crashed", names.join(", "));
+    let crash_tx = tx.clone();
+    let parse = move || {
+        for result in finish(parse_batch(&files, mode, &formats)) {
+            let _ = tx.send((None, result));
+        }
+    };
+    #[cfg(threads)]
+    crate::threads::spawn(ctx, parse, move || {
+        for _ in 0..count {
+            let _ = crash_tx.send((None, JobResult::Loaded(Err(crash_message.clone()))));
+        }
+    });
+    #[cfg(not(threads))]
+    {
+        let _ = (crash_tx, crash_message, count);
+        parse();
+        ctx.request_repaint();
+    }
+}
+
 impl Loader {
     pub fn new(formats: Formats) -> Self {
         let (tx, rx) = channel();
@@ -224,6 +271,8 @@ impl Loader {
             saves: Vec::new(),
             next_save: 0,
             formats,
+            #[cfg(target_arch = "wasm32")]
+            downloads: channel(),
         }
     }
 
@@ -265,6 +314,21 @@ impl Loader {
 
     /// Returns a finished job, if any.
     pub fn poll(&mut self) -> Option<JobResult> {
+        // Only the UI thread can make the browser download a file.
+        #[cfg(target_arch = "wasm32")]
+        while let Ok(Download {
+            id,
+            name,
+            bytes,
+            done,
+        }) = self.downloads.1.try_recv()
+        {
+            let result = bytes
+                .and_then(|bytes| download(&name, &bytes))
+                .map(|()| name.clone())
+                .map_err(|e| format!("{name}: {e}"));
+            let _ = self.tx.send((Some(id), done(result)));
+        }
         let (save, result) = self.rx.try_recv().ok()?;
         self.pending -= 1;
         if let Some(id) = save {
@@ -331,11 +395,9 @@ impl Loader {
             for file in picked {
                 files.push((file.file_name(), file.read().await));
             }
-            let _ = tx.send((
-                None,
-                Self::batch_result(parse_batch(&files, mode, &formats)),
-            ));
-            ctx.request_repaint();
+            parse_in_background(&ctx, tx, files, mode, formats, 1, |results| {
+                vec![Self::batch_result(results)]
+            });
         });
     }
 
@@ -443,13 +505,19 @@ impl Loader {
                         Err(e) => log::warn!("{name}: {e}"),
                     }
                 }
-                let mut results = parse_batch(&files, mode, &formats);
-                // Balance `pending` if some file had no data.
-                results.resize_with(primaries, || JobResult::Loaded(Err(String::new())));
-                for result in results {
-                    let _ = tx.send((None, result));
-                }
-                ctx.request_repaint();
+                parse_in_background(
+                    &ctx,
+                    tx,
+                    files,
+                    mode,
+                    formats,
+                    primaries,
+                    move |mut results| {
+                        // Balance `pending` if some file had no data.
+                        results.resize_with(primaries, || JobResult::Loaded(Err(String::new())));
+                        results
+                    },
+                );
             });
         }
     }
@@ -584,23 +652,55 @@ impl Loader {
         });
     }
 
-    /// On the web, "saving" downloads the file under `name`.
+    /// On the web, "saving" downloads the file under `name`: `write` writes
+    /// it to memory (on a worker in the threaded build), then `poll`
+    /// downloads it.
     #[cfg(target_arch = "wasm32")]
     fn save_with(
         &mut self,
-        _ctx: &egui::Context,
+        ctx: &egui::Context,
         name: &str,
         _filters: &[(&str, &str)],
         done: fn(Result<String, String>) -> JobResult,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) -> bool {
+        let id = self.next_save;
+        self.next_save += 1;
+        self.saves.push(Saving {
+            id,
+            name: name.to_owned(),
+        });
         self.pending += 1;
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        let result = write(name, &mut bytes)
-            .and_then(|()| download(name, bytes.get_ref()))
-            .map(|()| name.to_owned())
-            .map_err(|e| format!("{name}: {e}"));
-        let _ = self.tx.send((None, done(result)));
+        let tx = self.downloads.0.clone();
+        // A closure is `Clone` when what it captures is (a `Sender`, a `u64`,
+        // a `fn`): the work and the crash report each get one.
+        let send = move |name: String, bytes| {
+            let _ = tx.send(Download {
+                id,
+                name,
+                bytes,
+                done,
+            });
+        };
+        let name = name.to_owned();
+        let encode = {
+            let send = send.clone();
+            let name = name.clone();
+            move || {
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                let written = write(&name, &mut bytes).map(|()| bytes.into_inner());
+                send(name, written);
+            }
+        };
+        #[cfg(threads)]
+        crate::threads::spawn(ctx, encode, move || {
+            send(name, Err("the format failed (it crashed)".into()));
+        });
+        #[cfg(not(threads))]
+        {
+            let _ = (ctx, send, name);
+            encode();
+        }
         true
     }
 }

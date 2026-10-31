@@ -261,12 +261,15 @@ impl CapturePanel {
                 .least_covered
                 .map(|(k, _)| capture.views[maps.view(k)].name.clone());
             let text = depth_report(&summary, least.as_deref());
-            *report.lock().unwrap_or_else(|e| e.into_inner()) = Some((capture, text.clone()));
+            let checked = (capture, text.clone());
+            // Stored from the UI thread, which reads `report` every frame:
+            // on the web it mustn't wait for a lock a worker holds.
             Ok(JobOutput {
                 command: None,
                 message: text,
                 ..Default::default()
-            })
+            }
+            .then(move |_| *report.lock().unwrap_or_else(|e| e.into_inner()) = Some(checked)))
         };
         self.job
             .start(ctx.run_view_job("Compare Depth", request, work));

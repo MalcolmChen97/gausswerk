@@ -20,33 +20,38 @@ use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
 use super::edit::layer_params;
 use crate::viewport::ViewportResources;
 
-/// Work running away from the UI thread: on a worker thread natively, or on
-/// the web (no threads) on the UI thread one poll after it was started, so
-/// the frame in between shows that it's running.
+/// Work running away from the UI thread: on a worker thread (`crate::threads`),
+/// or in the single-threaded web build on the UI thread one poll after it
+/// was started, so the frame in between shows that it's running.
 pub struct Background<T> {
-    #[cfg(not(target_arch = "wasm32"))]
-    rx: std::sync::mpsc::Receiver<T>,
-    #[cfg(target_arch = "wasm32")]
+    /// The result, or `None` if the work crashed.
+    #[cfg(threads)]
+    rx: std::sync::mpsc::Receiver<Option<T>>,
+    #[cfg(not(threads))]
     work: Option<Box<dyn FnOnce() -> T>>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(threads))]
     deferred: bool,
 }
 
 impl<T: Send + 'static> Background<T> {
-    /// Starts `work`. Natively, it wakes the UI up when it's done.
+    /// Starts `work`. With threads, it wakes the UI up when it's done.
     pub fn spawn(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(threads)]
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                // If `work` panics, `tx` is dropped unsent, which `poll` notices.
-                let _ = tx.send(work());
-                ctx.request_repaint();
-            });
+            let crash = tx.clone();
+            crate::threads::spawn(
+                ctx,
+                move || {
+                    let _ = tx.send(Some(work()));
+                },
+                move || {
+                    let _ = crash.send(None);
+                },
+            );
             Self { rx }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(threads))]
         {
             ctx.request_repaint();
             Self {
@@ -58,16 +63,16 @@ impl<T: Send + 'static> Background<T> {
 
     /// The result, once there is one; `Err` if the work crashed.
     pub fn poll(&mut self) -> Option<Result<T, String>> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(threads)]
         {
             use std::sync::mpsc::TryRecvError;
             match self.rx.try_recv() {
-                Ok(result) => Some(Ok(result)),
+                Ok(Some(result)) => Some(Ok(result)),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("The job crashed.".into())),
+                Ok(None) | Err(TryRecvError::Disconnected) => Some(Err("The job crashed.".into())),
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(threads))]
         {
             if std::mem::take(&mut self.deferred) {
                 return None;

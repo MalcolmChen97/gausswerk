@@ -43,9 +43,9 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use glam::{DQuat, DVec2, DVec3, Mat4, Vec3};
 
 use super::field::Grid;
-use super::parallel::{parallel, thread_count};
 use crate::capture::depth::{MIN_FACING, PriorPixel, ViewMap, ViewMaps};
 use crate::progress::{Cancelled, Span};
+use rayon::prelude::*;
 
 /// Rays per view for free space, evenly picked from its surface pixels.
 const CARVE_RAYS: usize = 4096;
@@ -320,7 +320,7 @@ pub(super) fn free_space(
     let mut views = placed(maps);
     let total = views.len().max(1);
     let done = AtomicUsize::new(0);
-    parallel(&mut views, |view| {
+    views.par_iter_mut().try_for_each(|view| {
         let lens = &view.map.lens;
         let surface = view.map.solid_pixels();
         let stride = (surface / CARVE_RAYS).max(1);
@@ -567,61 +567,63 @@ pub(super) fn tsdf(
         .into_iter()
         .map(|p| (p, Default::default()))
         .collect();
-    parallel(&mut per_view, |(view, (rays, prior))| {
-        progress.check()?;
-        let Some((from, to)) = view.pixels_of_box(lo, hi) else {
-            return Ok(());
-        };
-        for y in from[1]..to[1] {
-            for x in from[0]..to[0] {
-                let Some(p) = view.surface(x, y) else {
-                    continue;
-                };
-                if !inside(p) {
-                    continue;
-                }
-                let dir = (p - view.center).normalize_or_zero();
-                let Some(normal) = view.normal(x, y, p, dir, grid.cell) else {
-                    continue;
-                };
-                // Grazing as the normal prior sees it counts too: on noisy
-                // depth, the depth's normal tends to face the camera.
-                let facing = -normal.dot(dir);
-                let mut weight = facing;
-                if let Some(n) = view.map.normal((y * view.map.lens.width + x) as usize) {
-                    weight = weight.min(-view.to_world(n).dot(dir));
-                    if weight < MIN_FACING {
+    per_view
+        .par_iter_mut()
+        .try_for_each(|(view, (rays, prior))| {
+            progress.check()?;
+            let Some((from, to)) = view.pixels_of_box(lo, hi) else {
+                return Ok(());
+            };
+            for y in from[1]..to[1] {
+                for x in from[0]..to[0] {
+                    let Some(p) = view.surface(x, y) else {
+                        continue;
+                    };
+                    if !inside(p) {
                         continue;
                     }
+                    let dir = (p - view.center).normalize_or_zero();
+                    let Some(normal) = view.normal(x, y, p, dir, grid.cell) else {
+                        continue;
+                    };
+                    // Grazing as the normal prior sees it counts too: on noisy
+                    // depth, the depth's normal tends to face the camera.
+                    let facing = -normal.dot(dir);
+                    let mut weight = facing;
+                    if let Some(n) = view.map.normal((y * view.map.lens.width + x) as usize) {
+                        weight = weight.min(-view.to_world(n).dot(dir));
+                        if weight < MIN_FACING {
+                            continue;
+                        }
+                    }
+                    rays.push(Ray {
+                        point: p,
+                        dir,
+                        normal,
+                        facing,
+                        weight,
+                    });
                 }
-                rays.push(Ray {
-                    point: p,
-                    dir,
-                    normal,
-                    facing,
-                    weight,
-                });
             }
-        }
-        if let Some(gate) = gate {
-            for px in view.prior_in(from, to) {
-                let Some(p) = view
-                    .prior_point(px)
-                    .filter(|&p| inside(p) && gate.allows(p))
-                else {
-                    continue;
-                };
-                prior.push(Ray {
-                    point: p,
-                    dir: (p - view.center).normalize_or_zero(),
-                    normal: view.to_world(px.normal),
-                    facing: px.facing,
-                    weight: px.facing,
-                });
+            if let Some(gate) = gate {
+                for px in view.prior_in(from, to) {
+                    let Some(p) = view
+                        .prior_point(px)
+                        .filter(|&p| inside(p) && gate.allows(p))
+                    else {
+                        continue;
+                    };
+                    prior.push(Ray {
+                        point: p,
+                        dir: (p - view.center).normalize_or_zero(),
+                        normal: view.to_world(px.normal),
+                        facing: px.facing,
+                        weight: px.facing,
+                    });
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
     let (rays, prior): (Vec<Vec<Ray>>, Vec<Vec<Ray>>) =
         per_view.into_iter().map(|(_, r)| r).unzip();
     let (rays, prior): (Vec<Ray>, Vec<Ray>) = (rays.concat(), prior.concat());
@@ -644,7 +646,7 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
         weight: vec![0.0; grid.len()],
     };
     let nz = grid.n[2];
-    let per = nz.div_ceil(thread_count() * 4).max(1);
+    let per = nz.div_ceil(rayon::current_num_threads() * 4).max(1);
     let bands = nz.div_ceil(per);
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); bands];
     let plane_of = |z: f32| ((z - grid.origin.z) / grid.cell).round();
@@ -685,7 +687,7 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
     let done = AtomicUsize::new(0);
     let band_span = progress;
     let n = grid.n.map(|v| v as i64);
-    parallel(&mut work, |band| {
+    work.par_iter_mut().try_for_each(|band| {
         let Band {
             z0,
             sum,
@@ -883,7 +885,7 @@ pub(super) fn sharpen(
     if per_view.is_empty() {
         return Ok(0);
     }
-    parallel(&mut per_view, |(view, samples)| {
+    per_view.par_iter_mut().try_for_each(|(view, samples)| {
         progress.check()?;
         let Some((from, to)) = view.pixels_of_box(lo, hi) else {
             return Ok(());

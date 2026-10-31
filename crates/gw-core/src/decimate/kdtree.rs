@@ -5,6 +5,9 @@ use glam::Vec3;
 /// Ranges this short are searched point by point.
 const LEAF: usize = 8;
 
+/// Ranges at least this long build their two halves side by side.
+const PARALLEL: usize = 1 << 14;
+
 /// A balanced k-d tree stored as one array: the middle point of every range
 /// splits it (along `axes[mid]`) into the points before and after it.
 pub(crate) struct KdTree {
@@ -13,12 +16,10 @@ pub(crate) struct KdTree {
 }
 
 impl KdTree {
-    /// Builds the tree over `points` (position, id), on `threads` threads.
-    pub fn new(mut points: Vec<(Vec3, u32)>, threads: usize) -> Self {
+    /// Builds the tree over `points` (position, id).
+    pub fn new(mut points: Vec<(Vec3, u32)>) -> Self {
         let mut axes = vec![0; points.len()];
-        // Each level of spawning doubles the threads at work.
-        let spawn_depth = threads.max(1).next_power_of_two().trailing_zeros();
-        build(&mut points, &mut axes, spawn_depth);
+        build(&mut points, &mut axes);
         Self { points, axes }
     }
 
@@ -29,7 +30,7 @@ impl KdTree {
     }
 }
 
-fn build(points: &mut [(Vec3, u32)], axes: &mut [u8], spawn_depth: u32) {
+fn build(points: &mut [(Vec3, u32)], axes: &mut [u8]) {
     if points.len() <= LEAF {
         return;
     }
@@ -37,19 +38,17 @@ fn build(points: &mut [(Vec3, u32)], axes: &mut [u8], spawn_depth: u32) {
     let mid = points.len() / 2;
     points.select_nth_unstable_by(mid, |a, b| a.0[axis].total_cmp(&b.0[axis]));
     axes[mid] = axis as u8;
+    let parallel = points.len() >= PARALLEL;
     let (left, rest) = points.split_at_mut(mid);
     let (left_axes, rest_axes) = axes.split_at_mut(mid);
     let (right, right_axes) = (&mut rest[1..], &mut rest_axes[1..]);
-    if spawn_depth > 0 {
+    if parallel {
         // `split_at_mut` gave two slices that don't overlap, so the borrow
         // checker lets another thread fill one while this one fills the other.
-        std::thread::scope(|scope| {
-            scope.spawn(|| build(left, left_axes, spawn_depth - 1));
-            build(right, right_axes, spawn_depth - 1);
-        });
+        rayon::join(|| build(left, left_axes), || build(right, right_axes));
     } else {
-        build(left, left_axes, 0);
-        build(right, right_axes, 0);
+        build(left, left_axes);
+        build(right, right_axes);
     }
 }
 
@@ -182,7 +181,7 @@ mod tests {
                 (p * p * Vec3::new(4.0, 1.0, 2.0), i)
             })
             .collect();
-        let tree = KdTree::new(points.clone(), 4);
+        let tree = KdTree::new(points.clone());
         for &(q, id) in points.iter().step_by(37) {
             let mut nearest = Nearest::<6>::default();
             tree.nearest(q, id, &mut nearest);

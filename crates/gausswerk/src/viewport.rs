@@ -19,6 +19,10 @@ pub struct ViewportResources {
     /// Meshes, environment lighting and the background.
     pub scene: SceneRenderer,
     pub grid: GridRenderer,
+    /// To ask for more frames while contact shadows are worked out. Kept
+    /// here rather than in the callback, which must be `Send`: a `Context`
+    /// isn't in the threaded web build.
+    pub ctx: egui::Context,
 }
 
 /// User-facing render options, set from the View menu (rendered with
@@ -31,8 +35,6 @@ struct ViewportCallback {
     frame: FrameParams,
     scene: SceneFrame,
     grid: Option<GridFrame>,
-    /// To ask for more frames while contact shadows are worked out.
-    ctx: egui::Context,
     histograms: Option<HistogramRequest>,
     values: Option<gw_core::ShaderValues>,
 }
@@ -54,6 +56,7 @@ impl CallbackTrait for ViewportCallback {
                 splats,
                 scene,
                 grid,
+                ctx,
             } = res;
             let busy = scene.update_contact_shadows(
                 device,
@@ -64,7 +67,7 @@ impl CallbackTrait for ViewportCallback {
                 &self.frame,
             );
             if busy {
-                self.ctx.request_repaint();
+                ctx.request_repaint();
             }
             scene.update_sun_shadows(
                 device,
@@ -83,7 +86,7 @@ impl CallbackTrait for ViewportCallback {
                 &self.frame,
             );
             if busy {
-                self.ctx.request_repaint();
+                ctx.request_repaint();
             }
             scene.prepare(
                 device,
@@ -527,7 +530,6 @@ pub fn viewport_shape(
             frame,
             scene,
             grid,
-            ctx: ctx.clone(),
             histograms,
             values,
         },

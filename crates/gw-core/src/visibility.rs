@@ -32,8 +32,8 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::faces::{FaceHits, PlacedPrimitive};
 use crate::mesh::{Mesh, MeshScene};
-use crate::meshing::parallel::{parallel, thread_count};
 use crate::progress::{Cancelled, Span};
+use rayon::prelude::*;
 
 /// How [`face_visibility`] looks at the mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -342,54 +342,60 @@ fn measure(
     // Each worker takes every `workers`-th direction, with views and counts
     // of its own: at most 8, as each holds 8 bytes per pixel and layer and
     // 8 to 16 per triangle.
-    let workers = |dirs: &[Vec3]| thread_count().clamp(1, 8).min(dirs.len().max(1));
+    let workers = |dirs: &[Vec3]| {
+        rayon::current_num_threads()
+            .clamp(1, 8)
+            .min(dirs.len().max(1))
+    };
 
     // From the sky: the faces' sides and ground texels each view shows.
     let k = workers(&sky);
     let mut parts: Vec<(usize, Vec<[u32; 2]>, Vec<u32>)> =
         (0..k).map(|w| (w, Vec::new(), Vec::new())).collect();
-    parallel(&mut parts, |(first, sides, texels)| {
-        let mut raster = Raster::new(resolution, 1);
-        *sides = vec![[0; 2]; n];
-        *texels = vec![0; GROUND_TEXELS * GROUND_TEXELS];
-        // Bit `side` is set once a face side is counted in this view.
-        let mut counted = vec![0u8; n];
-        for &dir in sky.iter().skip(*first).step_by(k) {
-            let view = View::new(&frame, dir, resolution);
-            raster.draw(mesh, &view);
-            for &id in &raster.ids {
-                // Seen (nearly) edge on, neither side counts.
-                if id != NO_TRIANGLE
-                    && let Some(s) = mesh.facing(id, dir)
-                {
-                    let bit = 1 << s;
-                    if counted[id as usize] & bit == 0 {
-                        counted[id as usize] |= bit;
-                        sides[id as usize][s] += 1;
+    parts
+        .par_iter_mut()
+        .try_for_each(|(first, sides, texels)| {
+            let mut raster = Raster::new(resolution, 1);
+            *sides = vec![[0; 2]; n];
+            *texels = vec![0; GROUND_TEXELS * GROUND_TEXELS];
+            // Bit `side` is set once a face side is counted in this view.
+            let mut counted = vec![0u8; n];
+            for &dir in sky.iter().skip(*first).step_by(k) {
+                let view = View::new(&frame, dir, resolution);
+                raster.draw(mesh, &view);
+                for &id in &raster.ids {
+                    // Seen (nearly) edge on, neither side counts.
+                    if id != NO_TRIANGLE
+                        && let Some(s) = mesh.facing(id, dir)
+                    {
+                        let bit = 1 << s;
+                        if counted[id as usize] & bit == 0 {
+                            counted[id as usize] |= bit;
+                            sides[id as usize][s] += 1;
+                        }
                     }
                 }
-            }
-            for &id in &raster.ids {
-                if id != NO_TRIANGLE {
-                    counted[id as usize] = 0;
+                for &id in &raster.ids {
+                    if id != NO_TRIANGLE {
+                        counted[id as usize] = 0;
+                    }
                 }
-            }
-            // A ground texel is open if no mesh is in front of it at or
-            // next to its pixel (seen at a grazing angle, a pixel row
-            // spans a wide strip of ground, and one past the foot of a
-            // wall would see through it), with a couple of pixels'
-            // leeway for meshed ground right on it.
-            let leeway = 2.0 / view.scale;
-            for (t, count) in texels.iter_mut().enumerate() {
-                let p = view.project(ground.point(t));
-                if raster.nearest_around(p) > p.z - leeway {
-                    *count += 1;
+                // A ground texel is open if no mesh is in front of it at or
+                // next to its pixel (seen at a grazing angle, a pixel row
+                // spans a wide strip of ground, and one past the foot of a
+                // wall would see through it), with a couple of pixels'
+                // leeway for meshed ground right on it.
+                let leeway = 2.0 / view.scale;
+                for (t, count) in texels.iter_mut().enumerate() {
+                    let p = view.project(ground.point(t));
+                    if raster.nearest_around(p) > p.z - leeway {
+                        *count += 1;
+                    }
                 }
+                step()?;
             }
-            step()?;
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
     let mut sky_seen = vec![[0u32; 2]; n];
     let mut ground_seen = vec![0u32; GROUND_TEXELS * GROUND_TEXELS];
     for (_, sides, texels) in parts {
@@ -420,7 +426,7 @@ fn measure(
     // in 1/255ths, the most it gets anywhere in a view.
     let k = workers(&below);
     let mut parts: Vec<(usize, Vec<[u32; 2]>)> = (0..k).map(|w| (w, Vec::new())).collect();
-    parallel(&mut parts, |(first, sides)| {
+    parts.par_iter_mut().try_for_each(|(first, sides)| {
         let mut raster = Raster::new(low_resolution, LAYERS);
         *sides = vec![[0; 2]; n];
         let mut best = vec![[0u8; 2]; n];

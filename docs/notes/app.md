@@ -6,8 +6,9 @@
   message, and a `follow_up`, set with `.then(|ctx| ..)`: a `FollowUp`, `Box<dyn for<'a>
   FnOnce(&mut EditorContext<'a>) + Send>`, for GPU work and other things only the UI
   thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
-  shows it in a panel). Natively a worker thread (`Background`), on the web run on the UI
-  thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
+  shows it in a panel). On a worker thread (`Background`, through `threads::spawn` over
+  `gw_threads::spawn`: a Web Worker in the threaded web build), with its parallel loops on
+  the background pool; in the single-threaded web build on the UI thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
   built against the document it started from); opening a scene cancels it. The status bar
   shows progress and Cancel (after any files being saved, which come first in the accent
   color; see `files.md`), else "Loading…" while a file is read (`Loader::is_loading`). `poll_job` (start of the frame) executes the command, then
@@ -366,7 +367,7 @@
   button is down or locked) into `Event::MouseMoved` in `raw_input_hook`. Eased in over
   `look_smoothing` (default 30 ms); fly/walk velocities ease in and out (`viewport::approach`,
   ~0.1 s). `NavigationSettings` (persisted, Scene panel): look/orbit speed, smoothing, invert Y. `CollisionGrid::build`
-  (in the up-axis frame, scoped threads natively): splats spread α·2π|a×b| (two longest axes)
+  (in the up-axis frame, in parallel with rayon): splats spread α·2π|a×b| (two longest axes)
   over cells (0.1 m), coverage ≥ 0.5 = solid, 26-connected clusters < 64 cells dropped,
   mesh triangles solid; 8³ bit bricks in a hash map, plus per cell the mean height of its
   content (u8), so ground reads the real surface, not cell tops. Built in tiles (`TILE` = 64²
@@ -381,7 +382,7 @@
   ½ radius (bridges holes) within step range; walls push out horizontally, ceilings down;
   moves split to ½ cell; nothing below at all = hover ("No ground below"). App side
   (`walk.rs`, `Collision`): tiles within 16 cells of the walker must be built before it moves
-  (built at once on scoped threads when walking starts, after a frame showing "Building
+  (built at once in parallel when walking starts, on the UI thread alone on the web, after a frame showing "Building
   collision…"), tiles within one tile are built ahead on background threads (≤ 4 at once,
   sent back over a channel, tagged with a generation), tiles beyond two are dropped. A new
   source is made when the document revision, up axis or scale (> 30 %) changes; walking goes
@@ -485,5 +486,52 @@
   size (window icon rendered at startup). `cargo run -p gausswerk --example icon` writes
   `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the
   web favicon) and `assets/icon.png`; rerun it after changing the drawing.
-- Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving downloads via a Blob link.
+- Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving writes to memory,
+  then downloads via a Blob link (`Loader::poll`, as only the UI thread can).
+- Web dependencies: on wasm32, `gausswerk` takes eframe without its `wgpu` feature
+  (`wgpu_no_default_features`, plus wgpu's `webgpu` and `webgl` directly), because that
+  feature turns on egui-wgpu's `fragile-send-sync-non-atomic-wasm`, whose callback
+  resources must be `Send`, which wgpu's types aren't with atomics. An `egui::Context` isn't
+  `Send` with atomics either (dropped-file handles), so the viewport callback (which must be)
+  finds the context in `ViewportResources`.
+- Threaded web build (`crates/gausswerk/trunk-threads.sh serve --open`, from Git Bash):
+  - Nightly, std rebuilt with `+atomics,+bulk-memory` (`-Z build-std` through
+    `CARGO_UNSTABLE_BUILD_STD`), the memory shared, imported and up to 4 GB (linker
+    arguments in the script, which replace `.cargo/config.toml`'s flags for the target and so
+    repeat the getrandom one), its own `target/web-threads`. Entry page
+    `index-threads.html` (keep it in step with `index.html`).
+  - `build.rs` (the app's and gw-threads') sets `cfg(threads)` natively and when `atomics` is
+    on; code that needs another thread checks it, the single-threaded fallback does the work
+    on the UI thread.
+  - The `gw-threads` crate: `spawn(work, done)` runs `work` inside the background pool's
+    `install` (a rayon pool, a thread per core, started by the first spawn) on a new thread
+    and calls `done(Result<(), Crashed>)`: natively on that thread, after `catch_unwind`; on
+    the web on the UI thread (`MaybeSend`: `done` needn't be `Send` there, so it can hold the
+    `egui::Context`). The app's `threads::spawn(ctx, work, crashed)` adds the repaint.
+  - On the web `worker.js` starts a module worker on its own URL, which imports the
+    wasm-bindgen glue (its URL from an `import.meta.url` static in the glue), instantiates
+    `wasm_bindgen::module()` on `wasm_bindgen::memory()` (wasm-bindgen runs `main` on the
+    first thread only), runs the boxed closure through `gw_threads_run`, frees the thread's
+    stack (`__wbindgen_thread_destroy`) and reports back. The pool's threads are workers too
+    (rayon's `spawn_handler`), started from the UI thread (a worker's own would end with it);
+    rayon's global pool there is the UI thread alone (`use_current_thread`), so the UI's
+    parallel loops run inline and it never waits for a worker. rayon's `web_spin_lock`
+    makes its locks spin on the UI thread anyway.
+  - Panics: natively rayon carries a panic back to `install` and `catch_unwind`. The web
+    build aborts on panic (a trap): wasm-bindgen 0.2.129 can unwind (`-C panic=unwind`,
+    `+exception-handling`) only if every closure it wraps is `UnwindSafe`, which wgpu's
+    aren't. A pool worker that traps would leave the jobs waiting on it hanging, so
+    `worker.js` ends every job worker running as crashed, and the next spawn starts a new
+    pool (the old one's threads are leaked).
+  - Used by `Background` (jobs, bake placement, view work), the loader's web reading and
+    saving (`parse_in_background`, `save_with`) and walk tiles. Parallel loops (gw-core,
+    gw-io, gw-render) use rayon: on the background pool in those, else on the global pool.
+  - The UI thread may not wait (the browser traps `memory.atomic.wait` there): the allocator
+    spins, which is fine, but a `Mutex` the UI locks must not be shared with a worker. Jobs
+    hand results back through channels or `JobOutput::then` (the Shell and Capture panels do).
+  - Cross-origin isolation (needed for shared memory): the root `Trunk.toml` sends
+    COOP/COEP for `trunk serve`; elsewhere `web/isolation.js` registers
+    `web/isolation-sw.js`, a service worker adding the headers, and reloads once. If that
+    can't work (no service workers, plain http), it opens `single-thread/`, where the release
+    zip puts the single-threaded build, or says what the page needs.
 

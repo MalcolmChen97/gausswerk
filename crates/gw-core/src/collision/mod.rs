@@ -28,6 +28,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use glam::{IVec2, IVec3, Quat, Vec3};
+use rayon::prelude::*;
 
 use crate::Document;
 
@@ -438,35 +439,22 @@ fn set_bit(map: &mut CellMap<Bits>, c: IVec3) {
     map.entry(key).or_insert([0; BRICK_CELLS / 64])[index / 64] |= 1 << (index % 64);
 }
 
-/// Runs `work` on `0..n` split into one chunk per thread (natively, when
-/// there are at least `min` items; on the web, on this thread). Scoped threads
-/// may borrow from the caller's stack, which is what lets them all read the
-/// document without copying it.
+/// Runs `work` on `0..n` split into a chunk per thread (at most 8, and at
+/// least `min` items each), side by side.
 fn parallel_chunks<T: Send>(
     n: usize,
     min: usize,
     work: impl Fn(std::ops::Range<usize>) -> T + Sync,
 ) -> Vec<T> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |t| t.get())
-            .min(8)
-            .min(n);
-        if threads > 1 && n >= min {
-            let chunk = n.div_ceil(threads);
-            let work = &work;
-            return std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..threads)
-                    .map(|t| scope.spawn(move || work(t * chunk..((t + 1) * chunk).min(n))))
-                    .collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    let _ = min;
-    vec![work(0..n)]
+    let chunk = n
+        .div_ceil(rayon::current_num_threads().min(8))
+        .max(min)
+        .max(1);
+    let starts: Vec<usize> = (0..n).step_by(chunk).collect();
+    starts
+        .into_par_iter()
+        .map(|start| work(start..(start + chunk).min(n)))
+        .collect()
 }
 
 /// A hash map keyed by cell or brick indices, with a hash that is much

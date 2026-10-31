@@ -8,7 +8,7 @@
   coarse cells attached to it, `bulk_bounds`, so a selected house keeps its chimney), worked
   through in tiles (`TilePlan`, ≤ 320 samples per side with margins; `MeshSettings::tile` forces
   a size). Per tile: opacity field `1 − ∏(1 − αG)` (splats widened ½ cell, rows solved
-  analytically, z-slabs on scoped threads; 1 thread on wasm) → fill inside: samples ≥ level are
+  analytically, z-slabs in parallel) → fill inside: samples ≥ level are
   solid; a flood fill (through gaps > `close_gaps`, then grown back) seeded where a *coarse*
   whole-lattice pass (`empty_space`, factor ≥ 2, ≤ 16M samples, from the padding = Object or the
   camera eye = Room) found samples deep in empty space; unreached → 1 (Open skips carving) →
@@ -18,7 +18,7 @@
   → simplify with seams locked. Vertices carry their lattice cube id (`cube_id`); seam vertices
   are the cropped mesh's boundary and are merged by id (`Stitched`), so tiles join watertight
   (`tiles_stitch_into_one_closed_surface`: identical to untiled). Each tile's colors + simplify
-  run on a scoped worker while the next tile's field is made (≤ 2 in flight). Then: drop pieces
+  run while the next tile's field is made (`rayon::join`, one tile in flight). Then: drop pieces
   under `min_piece` × the largest *area* → one more simplify pass for the seams.
   Splats get the Mip-Splatting 3D filter as rendered (`apply_filter_3d`, shared with
   gw-render: widened *and dimmed*). Colors (`color.rs`): per vertex, splats within 3 cells along

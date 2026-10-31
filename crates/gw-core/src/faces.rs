@@ -19,12 +19,12 @@ use std::sync::Arc;
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::mesh::{Id, Mesh, MeshScene, Primitive};
-use crate::meshing::parallel::{parallel, thread_count};
 use crate::selection::rasterize_polygon;
 use crate::{
     AddLayer, Batch, Command, DepthLimit, Document, LayerContent, SelectionMode, SelectionShape,
     SetLayer,
 };
+use rayon::prelude::*;
 
 /// A primitive where a node of a mesh layer places it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -993,11 +993,10 @@ fn par_map<T: Send + Clone + Default>(n: usize, f: impl Fn(usize) -> T + Sync) -
         .enumerate()
         .map(|(i, c)| (i * CHUNK_TRIANGLES, c))
         .collect();
-    let _ = parallel(&mut chunks, |(start, chunk)| {
+    chunks.par_iter_mut().for_each(|(start, chunk)| {
         for (k, v) in chunk.iter_mut().enumerate() {
             *v = f(*start + k);
         }
-        Ok(())
     });
     out
 }
@@ -1200,7 +1199,7 @@ impl FaceStroke {
             }
         }
         let region = &region;
-        let _ = parallel(&mut chunks, |chunk| {
+        chunks.par_iter_mut().for_each(|chunk| {
             let end = (chunk.first + chunk.hits.len() * 32).min(chunk.centroids.len());
             for t in chunk.first..end {
                 let c = chunk.centroids[t];
@@ -1220,7 +1219,6 @@ impl FaceStroke {
                     chunk.hits[i / 32] |= 1 << (i % 32);
                 }
             }
-            Ok(())
         });
     }
 
@@ -1506,7 +1504,7 @@ pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u3
     // reach into it: sorted into bands first, in chunks on several threads
     // (keeping their order, so the nearer of two faces at the same depth is
     // always the same one).
-    let rows = h.div_ceil(thread_count() * 2).max(1);
+    let rows = h.div_ceil(rayon::current_num_threads() * 2).max(1);
     let mut bands: Vec<Band> = (0..h)
         .step_by(rows)
         .map(|y0| Band::new(y0, (y0 + rows).min(h), w))
@@ -1516,7 +1514,7 @@ pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u3
         .step_by(CHUNK_TRIANGLES)
         .map(|first| (first, Vec::new()))
         .collect();
-    let _ = parallel(&mut binned, |(first, lists)| {
+    binned.par_iter_mut().for_each(|(first, lists)| {
         *lists = vec![Vec::new(); band_count];
         let end = (*first + CHUNK_TRIANGLES).min(triangles.len());
         for (id, t) in triangles.iter().enumerate().take(end).skip(*first) {
@@ -1534,9 +1532,8 @@ pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u3
                 list.push(id as u32);
             }
         }
-        Ok(())
     });
-    let _ = parallel(&mut bands, |band| {
+    bands.par_iter_mut().for_each(|band| {
         let index = band.y0 / rows;
         for (_, lists) in &binned {
             for &id in &lists[index] {
@@ -1547,7 +1544,6 @@ pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u3
                 band.triangle(id, a, b, c);
             }
         }
-        Ok(())
     });
     bands.into_iter().flat_map(|b| b.ids).collect()
 }

@@ -353,16 +353,19 @@ impl ShellPanel {
                 format_count(sorted.len()),
                 settings.directions
             );
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Measured {
+            let measured = Measured {
                 key,
                 visibility,
                 sorted,
-            });
+            };
+            // Stored from the UI thread, which reads `slot` every frame:
+            // on the web it mustn't wait for a lock a worker holds.
             Ok(JobOutput {
                 command: None,
                 message,
                 ..Default::default()
-            })
+            }
+            .then(move |_| *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(measured)))
         });
         self.job.start(handle);
     }

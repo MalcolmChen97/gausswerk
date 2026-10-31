@@ -4,11 +4,10 @@
 //! for higher-order SH.
 
 use std::io::{Cursor, Write};
-use std::sync::Mutex;
 
 use gw_core::SplatCloud;
-use gw_core::meshing::parallel::parallel;
 use image_webp::{ColorType, EncoderParams, WebPEncoder};
+use rayon::prelude::*;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -262,17 +261,7 @@ pub fn write_sog(
         images.push(label_image);
     }
 
-    // The threads share the closure, so it can't assign to a plain local.
-    let failed = Mutex::new(None);
-    let _ = parallel(&mut images, |image| {
-        if let Err(e) = image.encode() {
-            *failed.lock().unwrap() = Some(e);
-        }
-        Ok(())
-    });
-    if let Some(e) = failed.into_inner().unwrap() {
-        return Err(e);
-    }
+    images.par_iter_mut().try_for_each(|image| image.encode())?;
 
     let mut meta = serde_json::json!({
         "version": 2,

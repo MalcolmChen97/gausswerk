@@ -22,20 +22,36 @@ gw-io.workspace = true
 gw-render.workspace = true
 gw-plugin-api.workspace = true
 gw-tools.workspace = true
+gw-threads.workspace = true
 gw-plugin-example = { workspace = true, optional = true }
-eframe = { version = "0.36.2", features = ["persistence"] }
 log = "0.4.34"
 rfd = "0.17.2"
 glam.workspace = true
+rayon.workspace = true
 egui_dock = { version = "0.21.1", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.140"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.36.2", features = ["persistence"] }
 env_logger = "0.11.11"
 gw-plugin-wasm = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# eframe's defaults less its `wgpu`, which turns on egui-wgpu's
+# `fragile-send-sync-non-atomic-wasm`: that makes egui-wgpu's callback
+# resources need `Send`, which wgpu's types aren't in the threaded web build.
+# The wgpu backends it brought (WebGPU, and WebGL to say what's missing)
+# are asked for directly.
+eframe = { version = "0.36.2", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "links",
+    "web_screen_reader",
+    "wgpu_no_default_features",
+    "persistence",
+] }
+wgpu = { workspace = true, features = ["webgpu", "webgl"] }
 wasm-bindgen-futures = "0.4.79"
 # See .cargo/config.toml.
 getrandom = { version = "0.3", features = ["wasm_js"] }

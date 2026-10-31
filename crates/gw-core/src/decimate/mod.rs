@@ -34,7 +34,9 @@ use glam::{Mat3, Quat, Vec3};
 
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
 use self::kdtree::{KdTree, Nearest};
-use crate::meshing::parallel::{for_each_chunk, parallel, thread_count};
+use rayon::prelude::*;
+
+use crate::meshing::parallel::for_each_chunk;
 use crate::primitive::{logit, sigmoid};
 use crate::progress::{Cancelled, Progress, Span};
 use crate::transform::{MIN_SCALE, decompose_covariance};
@@ -319,7 +321,6 @@ impl DecimateSource {
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let mut active = parent.clone();
         let mut used = vec![false; n];
-        let threads = thread_count();
         // Progress by the share of the merges done.
         let done = |left: usize| (n - left) as f32 / (n - target) as f32 * 0.6;
         while active.len() > target {
@@ -340,7 +341,7 @@ impl DecimateSource {
                     .unwrap_or(active.len() - start);
                 let run = &active[start..start + len];
                 let points = run.iter().map(|&i| (blobs[i as usize].mean, i)).collect();
-                let tree = KdTree::new(points, threads);
+                let tree = KdTree::new(points);
                 let blobs = &blobs;
                 for_each_chunk(
                     &mut best[start..start + len],
@@ -557,7 +558,7 @@ impl DecimateSplats {
             let mut chunks: Vec<(usize, &mut [f32])> =
                 rest.chunks_mut(SLOTS * n).enumerate().collect();
             let (members, weights, offsets) = (&self.members, &self.weights, &self.offsets);
-            let _ = parallel(&mut chunks, |(chunk, out)| {
+            chunks.par_iter_mut().for_each(|(chunk, out)| {
                 for (k, dst) in out.chunks_mut(n).enumerate() {
                     let s = *chunk * SLOTS + k;
                     let range = offsets[s] as usize..offsets[s + 1] as usize;
@@ -570,7 +571,6 @@ impl DecimateSplats {
                         }
                     }
                 }
-                Ok(())
             });
         }
         self.merged.sh_rest = rest;

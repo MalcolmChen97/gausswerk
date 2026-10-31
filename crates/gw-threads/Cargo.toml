@@ -1,0 +1,16 @@
+[package]
+name = "gw-threads"
+description = "Gausswerk threads: background work and parallel loops, natively and on the web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+log = "0.4.34"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Its locks spin instead of waiting on the browser's UI thread, which traps
+# a wait (only the threaded web build has more than one thread).
+rayon = { workspace = true, features = ["web_spin_lock"] }
+wasm-bindgen = "0.2.129"

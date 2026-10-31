@@ -395,10 +395,8 @@ impl MeshSource {
         let busy: Vec<usize> = (0..lists.len()).filter(|&t| !lists[t].is_empty()).collect();
 
         // Tiles one after another; each tile's colors and simplifying (much
-        // of it on one thread) run on a worker while the next tile's field
-        // is made. At most `IN_FLIGHT` tiles wait for that, which bounds the
-        // memory they hold.
-        const IN_FLIGHT: usize = 2;
+        // of it on one thread) run while the next tile's field is made. One
+        // tile at a time waits for that, which bounds the memory they hold.
         let tiles_span = progress.span(0.1, 0.9);
         let jobs: Vec<(TileJob, Span)> = busy
             .iter()
@@ -422,31 +420,21 @@ impl MeshSource {
             })
             .collect();
         let mut stitched = Stitched::default();
-        if parallel::thread_count() == 1 {
-            for (job, span) in &jobs {
-                if let Some(surface) = job.surface(*span)? {
-                    stitched.add(job.finish(surface, *span)?);
-                }
+        // The last tile's surface, finished while the next one's is made.
+        let mut last: Option<(TileSurface, &TileJob, Span)> = None;
+        for (job, span) in &jobs {
+            let finish = last.take();
+            let (piece, surface) = rayon::join(
+                || finish.map(|(surface, job, span)| job.finish(surface, span)),
+                || job.surface(*span),
+            );
+            if let Some(piece) = piece {
+                stitched.add(piece?);
             }
-        } else {
-            // A scoped thread can borrow the jobs: the scope waits for it.
-            std::thread::scope(|scope| -> Result<(), Cancelled> {
-                let mut waiting = std::collections::VecDeque::new();
-                for (job, span) in &jobs {
-                    let Some(surface) = job.surface(*span)? else {
-                        continue;
-                    };
-                    waiting.push_back(scope.spawn(move || job.finish(surface, *span)));
-                    while waiting.len() > IN_FLIGHT {
-                        let handle = waiting.pop_front().expect("not empty");
-                        stitched.add(handle.join().expect("meshing thread panicked")?);
-                    }
-                }
-                for handle in waiting {
-                    stitched.add(handle.join().expect("meshing thread panicked")?);
-                }
-                Ok(())
-            })?;
+            last = surface?.map(|surface| (surface, job, *span));
+        }
+        if let Some((surface, job, span)) = last {
+            stitched.add(job.finish(surface, span)?);
         }
         let Stitched {
             mut positions,

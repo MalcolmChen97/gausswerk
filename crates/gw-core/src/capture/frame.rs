@@ -11,7 +11,6 @@ use glam::{DMat3, DQuat, DVec3, Vec3};
 use super::{Capture, Similarity};
 use crate::align::fit_pairs;
 use crate::decimate::kdtree::{KdTree, Nearest};
-use crate::meshing::parallel::thread_count;
 use crate::progress::{Cancelled, Span};
 
 /// Points each candidate is first scored with.
@@ -171,7 +170,7 @@ pub fn find_frame(
         .map(|(i, &p)| (p, i as u32))
         .collect();
     let splats = Splats {
-        tree: KdTree::new(indexed, thread_count()),
+        tree: KdTree::new(indexed),
         positions,
     };
     progress.set(0.2)?;

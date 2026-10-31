@@ -7,8 +7,8 @@
 //! that brought them in shrinks the layout again.
 
 use crate::mesh::Id;
-use crate::meshing::parallel::parallel;
 use crate::{Command, Dirty, DirtyChunks, Document};
+use rayon::prelude::*;
 
 /// The highest SH band (degree) Gausswerk renders and stores.
 pub const MAX_BAND: u8 = 3;
@@ -81,13 +81,12 @@ pub fn layer_bands(doc: &Document) -> Vec<u8> {
                 *band = (*band).max(highest_band(&rest[i * n..(i + 1) * n]));
             }
         }
-        Ok(())
     };
-    let _ = if work.len() >= PARALLEL_CHUNKS {
-        parallel(&mut work, read)
+    if work.len() >= PARALLEL_CHUNKS {
+        work.par_iter_mut().for_each(read);
     } else {
-        work.iter_mut().try_for_each(read)
-    };
+        work.iter_mut().for_each(read);
+    }
     work.iter().fold(vec![0; layers], |mut all, (_, bands)| {
         for (a, &b) in all.iter_mut().zip(bands) {
             *a = (*a).max(b);
@@ -246,13 +245,12 @@ impl ShUsage {
                 let i = start + k;
                 *band = highest_band(&rest[i * n..(i + 1) * n]);
             }
-            Ok(())
         };
-        let _ = if work.len() >= PARALLEL_CHUNKS {
-            parallel(&mut work, read)
+        if work.len() >= PARALLEL_CHUNKS {
+            work.par_iter_mut().for_each(read);
         } else {
-            work.iter_mut().try_for_each(read)
-        };
+            work.iter_mut().for_each(read);
+        }
         let done: Vec<usize> = work.into_iter().map(|(c, _)| c).collect();
         for c in done {
             self.bands_stale[c] = false;
@@ -288,13 +286,12 @@ impl ShUsage {
                     }
                 }
             }
-            Ok(())
         };
-        let _ = if work.len() >= PARALLEL_CHUNKS {
-            parallel(&mut work, count)
+        if work.len() >= PARALLEL_CHUNKS {
+            work.par_iter_mut().for_each(count);
         } else {
-            work.iter_mut().try_for_each(count)
-        };
+            work.iter_mut().for_each(count);
+        }
         let done: Vec<usize> = work.into_iter().map(|(c, _)| c).collect();
         self.changed |= !done.is_empty();
         for c in done {
@@ -372,7 +369,7 @@ impl Command for ReduceShBands {
             .collect();
         {
             let doc = &*doc;
-            let _ = parallel(&mut work, |(start, out, needed)| {
+            work.par_iter_mut().for_each(|(start, out, needed)| {
                 for (k, band) in out.iter_mut().enumerate() {
                     let i = *start + k;
                     *band = highest_band(&doc.splats.sh_rest[i * n..(i + 1) * n]);
@@ -383,7 +380,6 @@ impl Command for ReduceShBands {
                         *needed = (*needed).max(kept);
                     }
                 }
-                Ok(())
             });
         }
         let needed = work.iter().map(|w| w.2).max().unwrap_or(0);

@@ -15,7 +15,9 @@ use glam::{Mat3, Vec2, Vec3};
 
 use super::kdtree::{KdTree, Nearest};
 use super::{Blob, Own, SH_C0, Sym};
-use crate::meshing::parallel::{for_each_chunk, parallel, thread_count};
+use rayon::prelude::*;
+
+use crate::meshing::parallel::for_each_chunk;
 use crate::progress::{Cancelled, Span};
 use crate::transform::{MIN_SCALE, decompose_covariance};
 
@@ -341,7 +343,7 @@ pub(super) fn refine(
     let points = (0..total)
         .map(|u| (kept.gaussian(fitted, u).mean, u as u32))
         .collect();
-    let tree = KdTree::new(points, thread_count());
+    let tree = KdTree::new(points);
     let mut hoods = vec![Neighbourhood::default(); merged];
     let setup = progress.span(0.0, 0.3);
     for_each_chunk(&mut hoods, setup, |first, out| {
@@ -387,7 +389,7 @@ pub(super) fn refine(
                 .enumerate()
                 .map(|(k, c)| (k * PASS_CHUNK, c))
                 .collect();
-            parallel(&mut chunks, |(first, out)| {
+            chunks.par_iter_mut().try_for_each(|(first, out)| {
                 for (k, g) in out.iter_mut().enumerate() {
                     let s = class[*first + k] as usize;
                     *g = refine_one(kept, now, s, &hoods[s]);

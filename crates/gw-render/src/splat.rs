@@ -8,6 +8,7 @@ use gw_core::{
     DepthLimit, SelectionMode, SelectionShape, ShaderColors, ShaderValues, SplatCloud, SplatState,
     apply_filter_3d,
 };
+use rayon::prelude::*;
 
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
 use crate::filter::{self, ColorDraw, FilterInputs, FilterPipelines};
@@ -401,8 +402,7 @@ struct Packed {
     sh: Vec<u16>,
 }
 
-/// Converts splats `range` of `cloud` to the GPU layout, in parallel where
-/// threads are available.
+/// Converts splats `range` of `cloud` to the GPU layout, in parallel.
 fn pack(cloud: &SplatCloud, range: Range<usize>, sh_degree: u32) -> Packed {
     let (start, n) = (range.start, range.len());
     let halves = sh_words(sh_degree) as usize * 2;
@@ -412,34 +412,16 @@ fn pack(cloud: &SplatCloud, range: Range<usize>, sh_degree: u32) -> Packed {
         sh: vec![0; n * halves],
     };
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
-        let chunk = n.div_ceil(threads).max(4096);
-        // `thread::scope` lets the threads borrow `cloud` and the output
-        // slices, because it guarantees they finish before the scope ends.
-        std::thread::scope(|scope| {
-            let parts = packed
-                .centers
-                .chunks_mut(chunk)
-                .zip(packed.covs.chunks_mut(chunk))
-                .zip(packed.sh.chunks_mut(chunk * halves.max(1)));
-            for (k, ((centers, covs), sh)) in parts.enumerate() {
-                scope.spawn(move || {
-                    pack_range(cloud, start + k * chunk, centers, covs, sh, sh_degree)
-                });
-            }
+    let chunk = n.div_ceil(rayon::current_num_threads()).max(4096);
+    packed
+        .centers
+        .par_chunks_mut(chunk)
+        .zip(packed.covs.par_chunks_mut(chunk))
+        .zip(packed.sh.par_chunks_mut(chunk * halves.max(1)))
+        .enumerate()
+        .for_each(|(k, ((centers, covs), sh))| {
+            pack_range(cloud, start + k * chunk, centers, covs, sh, sh_degree)
         });
-    }
-    #[cfg(target_arch = "wasm32")]
-    pack_range(
-        cloud,
-        start,
-        &mut packed.centers,
-        &mut packed.covs,
-        &mut packed.sh,
-        sh_degree,
-    );
 
     packed
 }

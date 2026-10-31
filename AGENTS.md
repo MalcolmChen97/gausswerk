@@ -42,6 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-tools` | Built-in tools and panels: the `gw_tools::BuiltIn` plugin. |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest example in `plugins/wasm-example` (outside the workspace). |
+| `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `default-members` in the root `Cargo.toml`. |
 
@@ -92,14 +93,16 @@ cargo test --workspace            # plain `cargo test` leaves out gw-cli
 cargo fmt --all
 cargo deny check                  # dependency licenses, advisories, sources
 cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
-cd crates/gausswerk && trunk serve --open   # web app
+cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
+crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 git tag v0.1.0 && git push origin v0.1.0    # release: .github/workflows/release.yml builds Windows/Linux/web zips
 ```
 
 ## Environment
 
 Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, `wasm32-unknown-unknown`
-and `wasm32-wasip2` targets installed, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
+and `wasm32-wasip2` targets installed, nightly with `rust-src` and `wasm32-unknown-unknown` (for
+the threaded web build), trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
 parallel builds can run out of virtual memory ("paging file too small"); use fewer `-j` jobs.
 
 ## Testing
@@ -124,6 +127,11 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - egui_kittest: a menu's first frame is a sizing pass (buttons disabled), so step twice after
   opening one.
 - Don't drive the native app with OS-level input (SendInput/PostMessage).
+- Threaded web build: the UI thread can't wait for a lock (browsers trap it), so don't share a
+  `Mutex` between a job or worker and the UI; hand results back through a channel or
+  `JobOutput::then`. Gate code that needs another thread on `cfg(threads)`, not `target_arch`.
+  Write parallel loops with rayon, never `std::thread::spawn`/`scope` (no threads on the web).
+  Don't block inside a rayon task waiting for another one (it may never be run).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
   (perl treats it as alternation); use the editor tool instead.
 - glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.

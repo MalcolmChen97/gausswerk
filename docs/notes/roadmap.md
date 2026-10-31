@@ -153,12 +153,13 @@ Notes: `docs/notes/cli.md`.
 
 ## Web
 
-- Background jobs freeze the page: with no threads, `jobs::Background` runs the whole job in
-  one frame, so progress and Cancel never show. Plan: an optional threaded web build (the
-  single-threaded one stays as the fallback) that runs jobs on Web Workers sharing the wasm
-  memory. Needs nightly (`-Z build-std` with `+atomics,+bulk-memory`), cross-origin isolation
-  (COOP/COEP headers, or a service-worker shim on hosts that can't set them, such as GitHub
-  Pages), and a worker spawn behind `Background::spawn`; follow-ups already run on the UI thread.
+- The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
+  parallel loops on a rayon pool of workers; see `app.md`) is in place. Open:
+  - Each spawn still starts a worker of its own and instantiates the module (some ms).
+  - The UI thread's parallel loops (SH bands, splat packing, face selection) run on it
+    alone on the web.
+  - Collision built at walk start (`walk.rs::build_now`) still blocks a frame on the web.
+  - Sandboxed plugins on the web (see Plugins above).
 
 ## Editing tools
 

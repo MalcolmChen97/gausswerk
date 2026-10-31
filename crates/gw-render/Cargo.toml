@@ -9,6 +9,7 @@ license.workspace = true
 gw-core.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+rayon.workspace = true
 half.workspace = true
 log = "0.4.34"
 # Checks plugins' WGSL before wgpu sees it (wgpu panics on errors nobody

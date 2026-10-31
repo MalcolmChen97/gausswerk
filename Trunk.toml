@@ -3,3 +3,10 @@
 [build]
 target = "crates/gausswerk/index.html"
 dist = "crates/gausswerk/dist"
+
+# The threaded web build (crates/gausswerk/trunk-threads.sh) shares wasm memory
+# between Web Workers, which browsers allow only in cross-origin isolated
+# pages. The single-threaded build doesn't need these headers, nor mind them.
+[serve.headers]
+"Cross-Origin-Opener-Policy" = "same-origin"
+"Cross-Origin-Embedder-Policy" = "require-corp"

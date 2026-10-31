@@ -1,7 +1,7 @@
 //! Clustering for SOG's codebooks (256 values) and SH palette (up to 65536
 //! sets of coefficients).
 
-use gw_core::meshing::parallel::parallel;
+use rayon::prelude::*;
 
 /// Entries in a codebook.
 pub const CODEBOOK: usize = 256;
@@ -235,20 +235,8 @@ const NEAR: usize = 4;
 /// Lloyd iterations of [`refine`].
 const REFINE_ITERATIONS: usize = 1;
 
-/// Runs `work` on each item, over threads if `threaded` (the top level of
-/// [`split`]; the levels below already run on those threads).
-fn each<T: Send>(items: &mut [T], threaded: bool, work: impl Fn(&mut T) + Sync) {
-    if threaded {
-        let _ = parallel(items, |item| {
-            work(item);
-            Ok(())
-        });
-    } else {
-        items.iter_mut().for_each(work);
-    }
-}
-
-fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec<u32>) {
+/// `top`: the top level, which refines what the levels below found.
+fn split(points: &[f32], dim: usize, k: usize, top: bool) -> (Vec<f32>, Vec<u32>) {
     let n = points.len() / dim;
     if n <= k {
         return (points.to_vec(), (0..n as u32).collect());
@@ -275,7 +263,7 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
         .enumerate()
         .map(|(c, labels)| (c * CHUNK, labels))
         .collect();
-    each(&mut chunks, threaded, |(start, labels)| {
+    chunks.par_iter_mut().for_each(|(start, labels)| {
         for (j, label) in labels.iter_mut().enumerate() {
             let i = *start + j;
             *label = nearest(&points[i * dim..(i + 1) * dim], &coarse, dim) as u32;
@@ -317,7 +305,7 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
         .collect();
     // Biggest first, so no thread is left with a big group at the end.
     groups.sort_by_key(|g| std::cmp::Reverse(g.members.len() * g.k));
-    each(&mut groups, threaded, |g| {
+    groups.par_iter_mut().for_each(|g| {
         let gathered: Vec<f32> = g
             .members
             .iter()
@@ -342,7 +330,7 @@ fn split(points: &[f32], dim: usize, k: usize, threaded: bool) -> (Vec<f32>, Vec
             labels[i as usize] = (offset + label as usize) as u32;
         }
     }
-    if threaded {
+    if top {
         refine(points, dim, &coarse, &ranges, &mut centroids, &mut labels);
     }
     (centroids, labels)
@@ -366,7 +354,7 @@ fn refine(
             .map(|(c, labels)| (c * CHUNK, labels))
             .collect();
         let centroids_now = &*centroids;
-        let _ = parallel(&mut chunks, |(start, labels)| {
+        chunks.par_iter_mut().for_each(|(start, labels)| {
             for (j, label) in labels.iter_mut().enumerate() {
                 let i = *start + j;
                 let p = &points[i * dim..(i + 1) * dim];
@@ -391,7 +379,6 @@ fn refine(
                 }
                 *label = best.1 as u32;
             }
-            Ok(())
         });
         update(points, dim, labels, centroids);
     }

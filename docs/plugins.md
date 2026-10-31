@@ -337,6 +337,11 @@ ctx.run_job("Select Bright", move |progress| {
 
 Build a `JobOutput` with `..Default::default()` for the fields you leave out.
 
+Hand a job's results to your panel or tool through `then` (or a channel), not through an
+`Arc<Mutex<..>>` that your `ui` locks every frame: in the threaded web build the job runs
+in a Web Worker, and a browser's UI thread traps if it has to wait for a lock a worker
+holds. A `then` closure runs on the UI thread, so a lock it takes is never contended.
+
 ## Running a rule on the GPU
 
 Work over millions of splats belongs on the GPU. A plugin can't add its own render
@@ -952,8 +957,11 @@ can't yet say why it needs a right.
 - egui is 0.36, whose API differs from most examples online; see the notes in
   `AGENTS.md`.
 - The web build is part of the app: `cargo check --target wasm32-unknown-unknown -p
-  gausswerk --features my-plugin`. There are no threads there (jobs run on the UI
-  thread), no folders, and memory is capped at 4 GB.
+  gausswerk --features my-plugin`. There are no folders, memory is capped at 4 GB, and
+  `std::thread` doesn't work: jobs, file reading and saving run on Web Workers in the
+  threaded web build, and on the UI thread in the single-threaded one. For parallel loops
+  use rayon (`par_iter`, `rayon::join`): in a job they run on the background pool, also on
+  the web.
 - Edits go through commands. Heavy per-splat work goes on the GPU (a filter) or in a
   job, never in a panel's `ui`.
 

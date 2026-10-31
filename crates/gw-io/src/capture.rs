@@ -26,8 +26,8 @@ use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, Distance, PriorS
 use gw_core::capture::depth::{self, ViewMap};
 use gw_core::capture::normals::{self, NormalSample};
 use gw_core::capture::{Capture, DepthReading, Lens, Priors, View};
-use gw_core::meshing::parallel::parallel;
 use gw_core::progress::{Cancelled, Span};
+use rayon::prelude::*;
 
 use crate::IoError;
 use crate::colmap;
@@ -401,7 +401,7 @@ pub fn add_priors(
     let total = jobs.len().max(1);
     let done = AtomicUsize::new(0);
     let (depth_dropped, normals_dropped) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    parallel(&mut jobs, |(view, map)| {
+    jobs.par_iter_mut().try_for_each(|(view, map)| {
         let drop = |count: &AtomicUsize| count.fetch_add(1, Ordering::Relaxed);
         if kinds.depth {
             let added = match prior_depth(capture, view, &map.lens) {
@@ -497,7 +497,7 @@ fn anchor_depths(
     let total = jobs.len();
     let capture_ref = &*capture;
     let first = progress.span(0.0, 0.4);
-    parallel(&mut jobs, |(i, samples)| {
+    jobs.par_iter_mut().try_for_each(|(i, samples)| {
         let view = &capture_ref.views[*i];
         let path = root.join(view.depth.as_deref().unwrap_or_default());
         // A broken file just leaves its view out.
@@ -535,7 +535,7 @@ fn anchor_depths(
     let done = Mutex::new(0usize);
     let rest = progress.span(0.4, 1.0);
     let capture_ref = &*capture;
-    parallel(&mut all, |(i, anchor)| {
+    all.par_iter_mut().try_for_each(|(i, anchor)| {
         let view = &capture_ref.views[*i];
         let path = root.join(view.depth.as_deref().unwrap_or_default());
         if let Ok(depth) = read_prior(&path, 1) {
@@ -633,11 +633,11 @@ fn detect_normals(
     let reading = capture.priors.depth.map(|(r, _)| r);
     let mut jobs: Vec<(usize, Vec<NormalSample>)> =
         sampled.iter().map(|&i| (i, Vec::new())).collect();
-    parallel(&mut jobs, |(i, samples)| {
+    jobs.par_iter_mut().for_each(|(i, samples)| {
         let view = &capture.views[*i];
         let Ok(normal) = read_prior(&root.join(view.normal.as_deref().unwrap_or_default()), 3)
         else {
-            return Ok(());
+            return;
         };
         let depth = match (&view.depth, view.anchor, reading) {
             (Some(file), Some(anchor), Some(reading)) => read_prior(&root.join(file), 1)
@@ -646,8 +646,7 @@ fn detect_normals(
             _ => None,
         };
         *samples = normal_samples(capture, view, &normal, depth.as_ref());
-        Ok(())
-    })?;
+    });
     let samples: Vec<NormalSample> = jobs.into_iter().flat_map(|(_, s)| s).collect();
     Ok(normals::detect(&samples))
 }

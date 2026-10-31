@@ -424,6 +424,7 @@ impl GausswerkApp {
                     splats: None,
                     scene,
                     grid,
+                    ctx: cc.egui_ctx.clone(),
                 });
         }
 

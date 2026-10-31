@@ -12,6 +12,8 @@ mod loader;
 #[cfg(target_arch = "wasm32")]
 mod pointer_lock;
 mod theme;
+#[cfg(threads)]
+mod threads;
 mod viewport;
 mod walk;
 

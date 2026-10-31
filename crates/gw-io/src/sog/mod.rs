@@ -26,7 +26,7 @@
 use std::io::{Cursor, Read};
 
 use gw_core::SplatCloud;
-use gw_core::meshing::parallel::parallel;
+use rayon::prelude::*;
 use serde::Deserialize;
 use zip::ZipArchive;
 
@@ -174,7 +174,7 @@ impl Archive<'_> {
         for name in names {
             jobs.push((name.as_str(), self.bytes(name)?, None));
         }
-        let _ = parallel(&mut jobs, |(name, bytes, out)| {
+        jobs.par_iter_mut().for_each(|(name, bytes, out)| {
             *out = Some(
                 image::load_from_memory(bytes)
                     .map_err(|e| IoError::Invalid(format!("SOG image {name}: {e}")))
@@ -187,7 +187,6 @@ impl Archive<'_> {
                         }
                     }),
             );
-            Ok(())
         });
         jobs.into_iter()
             .enumerate()
