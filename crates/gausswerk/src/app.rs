@@ -241,6 +241,12 @@ pub struct GausswerkApp {
     /// The local axes are being turned (Edit axes on, or D held) this frame.
     editing_axes: bool,
     axes_editor: gw_tools::AxesEditor,
+    /// The left button was held down in the viewport last frame: Escape
+    /// then cancels that drag rather than the tool.
+    viewport_press: bool,
+    /// Escape cancelled the press still held (or released this frame): the
+    /// tool gets [`gw_plugin_api::Tool::cancel_drag`] instead of `update`.
+    press_cancelled: bool,
     /// Where the splats get drawn this frame: the viewport's painter, a shape
     /// slot reserved under the tool overlays, and the viewport rectangle.
     viewport_slot: Option<(egui::Painter, egui::layers::ShapeIdx, egui::Rect)>,
@@ -508,6 +514,8 @@ impl GausswerkApp {
             frames: Vec::new(),
             target_stats: None,
             editing_axes: false,
+            viewport_press: false,
+            press_cancelled: false,
             axes_editor: gw_tools::AxesEditor::default(),
             viewport_slot: None,
             viewport_rect: egui::Rect::NOTHING,
@@ -1759,7 +1767,17 @@ impl GausswerkApp {
             self.cycle_workspace(-1);
         }
         if pressed(S::new(M::NONE, Key::Escape)) {
-            if self.transform_settings.edit_axes {
+            // One layer per press: the drag in progress, then the tool's
+            // pending edit (or the axes editor), then the tool itself.
+            let has_tool = self.editing_axes || self.active_tool.is_some();
+            if self.viewport_press && has_tool {
+                // The tool hears of it in `viewport_tab`, which has its context.
+                self.press_cancelled = true;
+                // A stroke the tool won't finish would keep the selection busy.
+                if self.pending_selection.as_ref().is_some_and(|p| !p.finished) {
+                    self.pending_selection = None;
+                }
+            } else if self.transform_settings.edit_axes {
                 self.transform_settings.edit_axes = false;
             } else if !self.active_tool_mut().is_some_and(|t| t.cancel()) {
                 self.set_tool(None);

@@ -12,6 +12,8 @@ struct EditCommand {
     name: &'static str,
     group: &'static str,
     shortcut: Option<KeyboardShortcut>,
+    /// More keys for it: see [`MenuItem::alt_shortcuts`].
+    alt_shortcuts: &'static [KeyboardShortcut],
     hint: Option<&'static str>,
     disabled_hint: Option<&'static str>,
     /// Whether there's anything to act on (besides the document being
@@ -35,6 +37,10 @@ impl MenuItem for EditCommand {
 
     fn shortcut(&self) -> Option<KeyboardShortcut> {
         self.shortcut
+    }
+
+    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
+        self.alt_shortcuts
     }
 
     fn hint(&self) -> Option<&str> {
@@ -107,6 +113,7 @@ pub(crate) fn register(registry: &mut Registry) {
         name,
         group,
         shortcut,
+        alt_shortcuts: &[],
         hint: None,
         disabled_hint: None,
         applies,
@@ -128,21 +135,28 @@ pub(crate) fn register(registry: &mut Registry) {
             )
         },
     ));
-    registry.register_menu_item(edit(
-        "Select None",
-        select,
-        shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
-        always,
-        |doc| {
-            Batch::of(
-                "Select None",
-                [
-                    boxed(SelectionChange::select_none(doc)),
-                    boxed(FaceChange::select_none(doc)),
-                ],
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        // Blender's, next to Alt+H and Alt+L. (Ctrl+D, Photoshop's, duplicates.)
+        alt_shortcuts: &[KeyboardShortcut {
+            modifiers: Modifiers::ALT,
+            logical_key: Key::A,
+        }],
+        ..edit(
+            "Select None",
+            select,
+            shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
+            always,
+            |doc| {
+                Batch::of(
+                    "Select None",
+                    [
+                        boxed(SelectionChange::select_none(doc)),
+                        boxed(FaceChange::select_none(doc)),
+                    ],
+                )
+            },
+        )
+    });
     registry.register_menu_item(edit(
         "Invert Selection",
         select,
@@ -164,21 +178,28 @@ pub(crate) fn register(registry: &mut Registry) {
         group: select,
         hint: "Select splats by color, opacity, size, shape or position",
     });
-    registry.register_menu_item(edit(
-        "Delete Selected",
-        delete,
-        shortcut(Modifiers::NONE, Key::Delete),
-        has_selection,
-        |doc| {
-            Batch::of(
-                "Delete",
-                [
-                    boxed(FlagSelected::delete(doc)),
-                    boxed(faces::delete_selected_faces(doc)),
-                ],
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        // What a Mac's delete key sends.
+        alt_shortcuts: &[KeyboardShortcut {
+            modifiers: Modifiers::NONE,
+            logical_key: Key::Backspace,
+        }],
+        ..edit(
+            "Delete Selected",
+            delete,
+            shortcut(Modifiers::NONE, Key::Delete),
+            has_selection,
+            |doc| {
+                Batch::of(
+                    "Delete",
+                    [
+                        boxed(FlagSelected::delete(doc)),
+                        boxed(faces::delete_selected_faces(doc)),
+                    ],
+                )
+            },
+        )
+    });
     registry.register_menu_item(EditCommand {
         hint: Some("Moves the selected mesh faces to a new layer of their own"),
         disabled_hint: Some("Select some mesh faces first."),

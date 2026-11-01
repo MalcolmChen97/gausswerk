@@ -202,13 +202,14 @@ impl GausswerkApp {
                     editor.pasted = None;
                 }
             }
-            let Some(shortcut) = item.shortcut() else {
-                continue;
-            };
-            if flying && is_fly_key(shortcut.logical_key) {
-                continue;
-            }
-            if consume_exact(ctx, shortcut) && item.enabled(&editor) {
+            // `any` stops at the first key pressed, so one press runs it once.
+            let pressed = item
+                .shortcut()
+                .iter()
+                .chain(item.alt_shortcuts())
+                .filter(|s| !(flying && is_fly_key(s.logical_key)))
+                .any(|&s| consume_exact(ctx, s));
+            if pressed && item.enabled(&editor) {
                 item.run(&mut editor);
             }
         }
@@ -223,7 +224,12 @@ impl GausswerkApp {
             .menu_items_mut()
             .iter()
             .filter_map(|item| {
-                let keys = ctx.format_shortcut(&item_shortcut(item.as_ref())?);
+                let main = item_shortcut(item.as_ref())?;
+                let keys = std::iter::once(&main)
+                    .chain(item.alt_shortcuts())
+                    .map(|s| ctx.format_shortcut(s))
+                    .collect::<Vec<_>>()
+                    .join(" / ");
                 Some((item.menu(), keys, item.name().to_owned()))
             })
             .collect()

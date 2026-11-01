@@ -204,10 +204,24 @@ pub trait Tool {
         None
     }
 
-    /// Escape was pressed. Return `true` if the tool dropped a pending edit;
-    /// otherwise the app leaves the tool.
+    /// Escape was pressed while no drag was in progress. Return `true` if the
+    /// tool dropped a pending edit; otherwise the app leaves the tool. So
+    /// the first Escape cancels what the tool is doing, the next leaves it.
     fn cancel(&mut self) -> bool {
         false
+    }
+
+    /// Escape was pressed while the left button was held down in the
+    /// viewport: drop the drag in progress (a box, a stroke, a gizmo drag)
+    /// and put back what it changed, but stay active. From then until the
+    /// frame the button goes up, the app calls this instead of
+    /// [`Tool::update`], so the rest of the press (and its release, which
+    /// would be a click) never reaches the tool. Called every frame, so it
+    /// must not mind being called again; a tool that previews or draws
+    /// something (a bent lattice) keeps doing so here, without reading the
+    /// pointer. By default [`Tool::deactivate`], which draws nothing.
+    fn cancel_drag(&mut self, _ctx: &mut ToolContext<'_>) {
+        self.deactivate();
     }
 
     /// Undo was asked for. A tool with a pending edit of several steps can
@@ -330,6 +344,13 @@ pub trait MenuItem {
     /// [`MenuItem::clipboard`].
     fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
         None
+    }
+
+    /// More keys that run it, as [`MenuItem::shortcut`] does, for the
+    /// conventions of other platforms or programs (e.g. Backspace for Delete,
+    /// which is what a Mac's delete key sends). Menus show only the main one.
+    fn alt_shortcuts(&self) -> &[egui::KeyboardShortcut] {
+        &[]
     }
 
     /// The platform's copy, cut or paste command (Ctrl+C, Ctrl+X, Ctrl+V,

@@ -296,7 +296,8 @@
   click / Shift / Ctrl, box-pick on empty space, view-plane drag, or a gizmo on the picked
   points. Preview runs in the shaders (`Placement` lattice header + a 256-point uniform array
   read via each shader's `lattice_point`); Enter or switching tools applies a `DeformSplats`
-  command (stores the old subset for exact undo), Esc resets, Ctrl+Z/Y step inside the
+  command (stores the old subset for exact undo), Esc resets (Esc during a drag only puts that drag's points back),
+  Ctrl+Z/Y step inside the
   pending edit (`Tool::undo/redo/cancel/take_pending`). Apply costs ~0.7 s per 1M SH-3 splats.
 - Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
   that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's

@@ -315,6 +315,59 @@ fn box_and_brush_selection_with_modes_and_undo() {
     assert_eq!(selected(&harness), intersected);
 }
 
+/// Escape during a drag cancels just the drag; the next one leaves the tool.
+/// Backspace deletes (a Mac's delete key) and Alt+A selects nothing.
+#[test]
+fn escape_cancels_the_drag_first_and_alternative_keys() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::Q, Modifiers::NONE);
+    let view = harness.state().viewport_rect;
+    let (a, b) = (view.left_top() + egui::vec2(5.0, 5.0), view.center());
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(a));
+    harness.step();
+    harness.event(press(a, true));
+    harness.step();
+    for k in 1..=4 {
+        harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 4.0)));
+        harness.step();
+    }
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    // The rest of the press does nothing, its release included.
+    harness.event(Event::PointerMoved(
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    ));
+    harness.step();
+    harness.event(press(b, false));
+    harness.step();
+    settle(&mut harness);
+    assert_eq!(selected(&harness), 0, "the cancelled box selected");
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    // The next drag works as usual.
+    drag(&mut harness, a, b);
+    assert!(selected(&harness) > 0);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(harness.state_mut().active_tool_name(), None);
+    assert!(selected(&harness) > 0, "Escape cleared the selection");
+
+    key(&mut harness, Key::A, Modifiers::ALT);
+    assert_eq!(selected(&harness), 0);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::Backspace, Modifiers::NONE);
+    assert_eq!(harness.state().document.as_ref().unwrap().live_count(), 0);
+}
+
 #[test]
 fn help_menu_shows_licenses() {
     let Some(mut harness) = harness() else { return };

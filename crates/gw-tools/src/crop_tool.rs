@@ -609,11 +609,14 @@ impl Tool for CropTool {
         self.pending = None;
     }
 
-    fn cancel(&mut self) -> bool {
-        let dragging = self.gizmo_drag.is_some() || self.face_drag.is_some();
+    fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
         self.gizmo_drag = None;
         self.face_drag = None;
-        dragging
+        // A new gizmo forgets the handle it had. Drags only start when the
+        // button goes down, so `update` takes nothing from the rest of the
+        // press (and the tool takes no clicks in the viewport).
+        self.gizmo = Gizmo::default();
+        self.update(ctx);
     }
 }
 

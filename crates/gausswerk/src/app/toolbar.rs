@@ -303,7 +303,10 @@ impl GausswerkApp {
                     .chain(view_keys.iter().map(|(k, n)| (k.as_str(), n.as_str())))
                     .collect::<Vec<_>>(),
                 );
-                let mut tool_rows = vec![("Esc", "Navigate (or cancel the tool's edit)")];
+                let mut tool_rows = vec![(
+                    "Esc",
+                    "Cancel the drag, then the tool's edit, then back to Navigate",
+                )];
                 tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
                 tool_rows.push(("D (hold)", "Edit the selection's local axes"));
                 section(ui, "Tools", &tool_rows);

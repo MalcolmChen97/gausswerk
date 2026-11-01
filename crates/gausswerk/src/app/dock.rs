@@ -349,6 +349,18 @@ impl GausswerkApp {
         let response = viewport::allocate(ui);
         let rect = response.rect;
         self.viewport_rect = rect;
+        let (primary_down, primary_released, alt) = ui.input(|i| {
+            (
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.modifiers.alt,
+            )
+        });
+        // Alt + left drag orbits: Escape then isn't about the tool's drag.
+        self.viewport_press = primary_down && !alt && response.is_pointer_button_down_on();
+        // Over once the button is up, after the frame it went up in (whose
+        // release would otherwise be a click).
+        self.press_cancelled &= primary_down || primary_released;
         // The background behind splats (the scene renderer paints the same
         // over it when it draws meshes or an environment).
         let (bottom, top) = self.theme.viewport_background();
@@ -462,7 +474,11 @@ impl GausswerkApp {
             view,
             editor,
         };
-        tool.update(&mut ctx);
+        if self.press_cancelled {
+            tool.cancel_drag(&mut ctx);
+        } else {
+            tool.update(&mut ctx);
+        }
         self.next_tool_preview = actions.iter().find_map(|a| match a {
             ToolAction::PreviewTransform(delta) => Some(*delta),
             _ => None,

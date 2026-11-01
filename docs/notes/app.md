@@ -41,7 +41,12 @@
   go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
   moved to the plugin API for it). `MenuItem::checked` draws an item as a checkbox (its keys in
   the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,
-  F1 and Esc stay in the app. Before any of them, `handle_shortcuts` calls the active
+  F1 and Esc stay in the app. Esc peels one layer per press: a drag held in the viewport
+  (`viewport_press`; the tool gets `Tool::cancel_drag` instead of `update` until the frame the
+  button goes up, `press_cancelled`), then the axes editor, then the tool's `cancel`, then the
+  tool itself (back to Navigate). It never clears the selection (Select None: Ctrl+Shift+A or
+  Alt+A, `MenuItem::alt_shortcuts`; Delete Selected also takes Backspace, a Mac's delete key;
+  the Align tool claims Backspace while a point is under the cursor). Before any of them, `handle_shortcuts` calls the active
   tool's `Tool::claim_keys(ctx)` (with a document, not while flying or editing axes), so
   a tool can consume keys that must win over the app's (sandboxed tools' declared keys;
   `a_tools_claimed_keys_win_over_the_apps_shortcuts`). Shortcuts run in

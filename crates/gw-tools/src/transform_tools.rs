@@ -237,6 +237,12 @@ impl Tool for TransformTool {
         self.drag = None;
         self.uniform_drag = None;
     }
+
+    fn cancel_drag(&mut self, _ctx: &mut ToolContext<'_>) {
+        self.deactivate();
+        // Forget the handle it had, so it doesn't drag again on its own.
+        self.gizmo = Gizmo::default();
+    }
 }
 
 /// The smallest scale the Transform panel's fields go down to.

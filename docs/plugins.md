@@ -106,9 +106,19 @@ scene](#drawing-in-the-scene)), the camera matrices (`view`), and the `EditorCon
 (below), which
 `ToolContext` dereferences to. The tool strip shows its `icon` (one of
 `gw_plugin_api::icons`, Phosphor glyphs) in its `group`. The status bar shows its
-`hint`, and its `options_ui` goes in the bar above the viewport. Esc calls `cancel`
-(return `true` if you dropped something, or the app leaves the tool). Switching tools
+`hint`, and its `options_ui` goes in the bar above the viewport. Switching tools
 calls `take_pending`, then `deactivate`.
+
+Escape peels off one layer per press; say "Esc: cancel" in the hint if your tool has
+something to cancel:
+1. While the left button is held down in the viewport, it cancels that drag: the app
+   calls `cancel_drag(ctx)` instead of `update` until the frame the button goes up (so
+   the release isn't a click). Drop the drag and put back what it moved; a tool that
+   previews or draws something keeps doing so there, without reading the pointer (the
+   lattice and crop tools call their own `update`, whose drags only start when the
+   button goes down, after resetting their gizmo). The default calls `deactivate`.
+2. Otherwise it calls `cancel`: return `true` if you dropped a pending edit (the
+   lattice's bend, the measure tool's points), or the app leaves the tool.
 
 Keys: read them in `update` (`ctx.ui.input(|i| i.key_pressed(..))`), as the brushes'
 [ and ] are. By then the app has run its own shortcuts (Delete, H, the tools' letters),
@@ -193,7 +203,10 @@ edited". While greyed out it shows `disabled_hint`, which should say what it wai
 ("Select some splats first"); while the document can't be edited, the app says why
 instead (a job runs, a project is being saved). `run(ctx)`
 runs it when clicked or when its shortcut is pressed. Shortcuts need their modifiers
-exactly, so H doesn't fire on Shift+H. Letter and digit shortcuts don't fire while the
+exactly, so H doesn't fire on Shift+H. `alt_shortcuts` adds more keys for it, for
+other platforms' or programs' habits (Delete Selected also takes Backspace, a Mac's
+delete key; Select None also takes Alt+A, Blender's); menus show only `shortcut`, the
+Controls window all of them. Letter and digit shortcuts don't fire while the
 user flies with the right mouse button, where letters move the camera. The built-in Edit
 and View commands are menu items too (`gw_tools::edit_menu`, `clipboard_menu`,
 `view_menu`).

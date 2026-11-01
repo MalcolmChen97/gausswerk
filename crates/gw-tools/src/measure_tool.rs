@@ -157,7 +157,7 @@ impl Tool for MeasureTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Click two points to measure · Shift+click: chain · Set length scales the scene · \
-             Esc: clear"
+             Esc: cancel"
                 .into(),
         )
     }

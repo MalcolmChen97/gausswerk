@@ -1151,7 +1151,7 @@ fn taken(registry: &mut Registry, key: egui::Key) -> bool {
         || registry
             .menu_items_mut()
             .iter()
-            .any(|m| m.shortcut() == Some(alone))
+            .any(|m| m.shortcut() == Some(alone) || m.alt_shortcuts().contains(&alone))
 }
 
 /// One of a component's menu items.

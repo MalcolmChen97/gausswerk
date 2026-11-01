@@ -1,7 +1,7 @@
 //! Turning the selection's local axes without moving the selection, for when
 //! the automatic ones don't match what the user has in mind.
 
-use glam::{Mat4, Vec3, Vec4Swizzles as _};
+use glam::{Mat4, Quat, Vec3, Vec4Swizzles as _};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -24,6 +24,8 @@ pub struct AxesEditor {
     gizmo: Gizmo,
     /// The gizmo transform as the drag in progress left it.
     drag: Option<Transform>,
+    /// The axes before that drag, to put back if it's cancelled.
+    start: Option<Quat>,
 }
 
 impl Tool for AxesEditor {
@@ -70,18 +72,42 @@ impl Tool for AxesEditor {
         let mut axes = target.orientation;
         match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
+                if self.drag.is_none() {
+                    self.start = Some(target.orientation);
+                }
                 self.drag = Some(new[0]);
                 axes = matrix(&new[0]).to_scale_rotation_translation().1;
                 ctx.set_local_axes(Some(axes));
             }
             None if down && self.drag.is_some() => {}
-            None => self.drag = None,
+            None => {
+                self.drag = None;
+                self.start = None;
+            }
+        }
+        draw_axes(ctx, target.pivot, axes);
+    }
+
+    fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
+        self.drag = None;
+        self.gizmo = Gizmo::default();
+        let target = ctx.target;
+        if !target.is_selection() {
+            self.start = None;
+            return;
+        }
+        // The axes turn as the gizmo does: turn them back. (`target` still
+        // has the turned ones this frame.)
+        let axes = self.start.unwrap_or(target.orientation);
+        if self.start.take().is_some() {
+            ctx.set_local_axes(Some(axes));
         }
         draw_axes(ctx, target.pivot, axes);
     }
 
     fn deactivate(&mut self) {
         self.drag = None;
+        self.start = None;
     }
 }
 

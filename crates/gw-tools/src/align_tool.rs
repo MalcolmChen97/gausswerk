@@ -57,6 +57,13 @@ impl Pair {
         }
     }
 
+    fn get(&self, side: Side) -> Option<Vec3> {
+        match side {
+            Side::Subject => Some(self.subject),
+            Side::Reference => self.reference,
+        }
+    }
+
     fn set(&mut self, side: Side, p: Vec3) {
         match side {
             Side::Subject => self.subject = p,
@@ -70,6 +77,8 @@ impl Pair {
 struct Drag {
     pair: usize,
     side: Side,
+    /// Where the point was, to put it back if the drag is cancelled.
+    from: Vec3,
     /// The button is up; waiting for the pick at the cursor's last place.
     released: bool,
 }
@@ -100,6 +109,12 @@ pub struct AlignTool {
     apply: bool,
     /// What the last Align did.
     note: Option<String>,
+    /// A point was under the cursor last frame: Backspace is for it, not
+    /// for deleting the selection.
+    point_hovered: bool,
+    /// Backspace was pressed with a point under the cursor (taken in
+    /// `claim_keys`).
+    backspace: bool,
 }
 
 impl Default for AlignTool {
@@ -118,6 +133,8 @@ impl Default for AlignTool {
             highlighted: None,
             apply: false,
             note: None,
+            point_hovered: false,
+            backspace: false,
         }
     }
 }
@@ -349,7 +366,7 @@ impl Tool for AlignTool {
         let n = self.pairs.len() + usize::from(self.next_side() == Side::Subject);
         Some(format!(
             "Click point {n} on the {} · Drag a point to move it · Ctrl+click or Backspace: \
-             remove its pair · Enter: Align · Ctrl+Z: last point · Esc: clear",
+             remove its pair · Enter: Align · Ctrl+Z: last point · Esc: cancel",
             self.next_side().name()
         ))
     }
@@ -451,10 +468,10 @@ impl Tool for AlignTool {
         self.units_per_meter = ctx.document.units_per_meter;
 
         // Not while typing into a field elsewhere.
-        let (enter, backspace, pointer, modifiers) = ctx.ui.input(|i| {
+        let backspace = std::mem::take(&mut self.backspace);
+        let (enter, pointer, modifiers) = ctx.ui.input(|i| {
             (
                 i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Backspace),
                 i.pointer.latest_pos(),
                 i.modifiers,
             )
@@ -469,8 +486,8 @@ impl Tool for AlignTool {
         let hovered = pointer
             .filter(|p| editable && ctx.response.rect.contains(*p))
             .and_then(|p| self.point_at(ctx, p));
-        let remove = hovered
-            .filter(|_| (backspace && !typing) || (ctx.response.clicked() && modifiers.command));
+        self.point_hovered = hovered.is_some();
+        let remove = hovered.filter(|_| backspace || (ctx.response.clicked() && modifiers.command));
         if let Some((i, _)) = remove {
             self.pairs.remove(i);
             self.note = None;
@@ -480,10 +497,12 @@ impl Tool for AlignTool {
                 && !modifiers.alt
                 && let Some(origin) = ctx.ui.input(|i| i.pointer.press_origin())
                 && let Some((pair, side)) = self.point_at(ctx, origin)
+                && let Some(from) = self.pairs.get(pair).and_then(|p| p.get(side))
             {
                 self.drag = Some(Drag {
                     pair,
                     side,
+                    from,
                     released: false,
                 });
             }
@@ -523,9 +542,37 @@ impl Tool for AlignTool {
         self.draw(ctx, hovered);
     }
 
+    /// Backspace removes the pair of the point under the cursor; elsewhere
+    /// it's the app's (Delete Selected).
+    fn claim_keys(&mut self, ctx: &egui::Context) {
+        if self.point_hovered && !self.preview {
+            self.backspace |=
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
+        }
+    }
+
     fn deactivate(&mut self) {
         self.picker.reset();
         self.drag = None;
+        self.point_hovered = false;
+    }
+
+    fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
+        if let Some(drag) = self.drag.take()
+            && let Some(pair) = self.pairs.get_mut(drag.pair)
+        {
+            pair.set(drag.side, drag.from);
+        }
+        self.picker.reset();
+        // What `update` shows, without the pointer.
+        self.refit();
+        if self.preview
+            && let Some(fit) = self.ok_fit()
+        {
+            ctx.preview_transform(fit.motion.matrix());
+        }
+        self.isolate(ctx);
+        self.draw(ctx, None);
     }
 
     fn cancel(&mut self) -> bool {

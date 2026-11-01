@@ -351,7 +351,7 @@ impl Tool for LatticeTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Drag points to bend the selection · Click: pick · Shift+click: pick more · \
-             Drag on empty space: pick in a box · Enter: apply · Esc: reset · Ctrl+Z: step back"
+             Drag on empty space: pick in a box · Enter: apply · Esc: cancel · Ctrl+Z: step back"
                 .into(),
         )
     }
@@ -648,6 +648,26 @@ impl Tool for LatticeTool {
 
     fn deactivate(&mut self) {
         self.drag = None;
+    }
+
+    fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
+        // Dragged points go back where they were.
+        if let Some(
+            Drag::Points { start, .. }
+            | Drag::Gizmo {
+                start_points: start,
+                ..
+            },
+        ) = self.drag.take()
+            && let Some(s) = &mut self.session
+        {
+            s.lattice.points = start;
+        }
+        // A new gizmo forgets the handle it had; it only takes one again
+        // when the button goes down. The press it had began long ago, and
+        // the rest of it does nothing else in `update`.
+        self.gizmo = Gizmo::default();
+        self.update(ctx);
     }
 
     fn take_pending(&mut self) -> Option<Box<dyn Command>> {

@@ -101,7 +101,7 @@ impl Tool for LevelTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Click three or more points on the floor, then Level (Enter) · Ctrl+Z: last point · \
-             Esc: clear"
+             Esc: cancel"
                 .into(),
         )
     }
