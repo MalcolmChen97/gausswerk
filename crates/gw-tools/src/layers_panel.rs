@@ -5,9 +5,11 @@
 
 use gw_core::mesh::Id;
 use gw_core::sh_bands::{self, BandCounts, ReduceShBands};
-use gw_core::{AddLayer, Layer, MergeLayer, RemoveLayer, SelectionChange, SetLayer, SetLayerOrder};
+use gw_core::{
+    AddLayer, Layer, MergeLayer, RemoveLayer, SelectionMode, SetLayer, SetLayerOrder, select_layer,
+};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, icons, widgets};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, icons, modifier_mode, widgets};
 
 #[derive(Default)]
 pub struct LayersPanel {
@@ -32,7 +34,9 @@ enum Action {
     StartRename(usize),
     Rename(usize, String),
     Duplicate(usize),
-    Select(usize),
+    /// Select the layer's contents: replace the selection, or combine them
+    /// with it as the modifier keys held on the click ask.
+    Select(usize, SelectionMode),
     Delete(usize),
     /// Clear the layer's SH bands above the given one.
     ReduceSh(usize, u8),
@@ -161,11 +165,9 @@ impl LayersPanel {
                     ctx.execute(AddLayer::new("Duplicate Layer", data, copy, false));
                 }
             }
-            Action::Select(index) => {
-                if let Some(change) = SelectionChange::from_fn("Select Layer", doc, |i, _| {
-                    doc.layer_of[i] as usize == index
-                }) {
-                    ctx.execute(change);
+            Action::Select(index, mode) => {
+                if let Some(command) = select_layer(doc, index, mode) {
+                    ctx.execute(command);
                 }
             }
             Action::Delete(index) => ctx.execute(RemoveLayer::new(index)),
@@ -211,13 +213,17 @@ impl LayersPanel {
             actions.push(Action::Duplicate(index));
             ui.close();
         }
+        let what = if layer.is_mesh() { "face" } else { "splat" };
         if ui
-            .add_enabled(!layer.is_mesh(), egui::Button::new("Select contents"))
-            .on_hover_text("Select every splat in the layer")
-            .on_disabled_hover_text("Mesh layers have no splats to select.")
+            .add_enabled(layer.is_shown(), egui::Button::new("Select contents"))
+            .on_hover_text(format!(
+                "Select every {what} in the layer, instead of what was selected ·                  Shift: add · Ctrl: subtract · Shift+Ctrl: intersect"
+            ))
+            .on_disabled_hover_text("The layer is hidden: show it first.")
             .clicked()
         {
-            actions.push(Action::Select(index));
+            let mode = modifier_mode(ui.input(|i| i.modifiers)).unwrap_or(SelectionMode::Set);
+            actions.push(Action::Select(index, mode));
             ui.close();
         }
         Self::merge_menu(ui, ctx, index, actions);

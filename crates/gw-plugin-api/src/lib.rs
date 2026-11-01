@@ -547,12 +547,21 @@ impl SelectionSettings {
     /// The mode to use given held modifier keys: Shift adds, Ctrl subtracts,
     /// both intersect, none uses [`SelectionSettings::mode`].
     pub fn mode_with(&self, modifiers: egui::Modifiers) -> SelectionMode {
-        match (modifiers.shift, modifiers.command) {
-            (true, true) => SelectionMode::Intersect,
-            (true, false) => SelectionMode::Add,
-            (false, true) => SelectionMode::Subtract,
-            (false, false) => self.mode,
-        }
+        modifier_mode(modifiers).unwrap_or(self.mode)
+    }
+}
+
+/// The selection mode held modifier keys ask for: Shift adds, Ctrl
+/// subtracts, both intersect; `None` with neither. For one-off selections
+/// such as a layer's "Select contents", which replace the selection
+/// without them (rather than follow the Selection panel's mode, as the
+/// tools do, see [`SelectionSettings::mode_with`]).
+pub fn modifier_mode(modifiers: egui::Modifiers) -> Option<SelectionMode> {
+    match (modifiers.shift, modifiers.command) {
+        (true, true) => Some(SelectionMode::Intersect),
+        (true, false) => Some(SelectionMode::Add),
+        (false, true) => Some(SelectionMode::Subtract),
+        (false, false) => None,
     }
 }
 

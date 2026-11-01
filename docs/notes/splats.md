@@ -15,7 +15,11 @@
   (`egui::DragAndDrop` payload, drop line / outline + hint drawn on a foreground layer);
   double-click renames in place; right-click (or the "Layer ⏷" menu for the active layer):
   Rename, Duplicate (splat layers copy their splats in layer space), Select contents, Merge into ▸,
-  Delete. Panel actions are collected while drawing and run afterwards. Tests: a menu's
+  Delete. Select contents (`gw_core::select_layer`, splats or mesh faces, one undo step) replaces
+  the whole selection, faces and splats of other layers included; Shift adds, Ctrl subtracts,
+  both intersect (`gw_plugin_api::modifier_mode`, not the Selection panel's sticky mode, which
+  would make a menu item act differently depending on how a brush was last used). Disabled for
+  hidden layers. Panel actions are collected while drawing and run afterwards. Tests: a menu's
   first frame is a sizing pass (buttons disabled), so step twice after opening one.
 - SH bands per layer (`gw_core::sh_bands`): all splats share one SH layout, so one SH-3 layer
   pads SH-0 ones with zeros (the house project: 6 GB, 1.5M of 23.5M splats really SH 3).

@@ -405,6 +405,20 @@ impl FaceChange {
         Self::select("Select All", doc, |_, old| vec![!0; old.len()])
     }
 
+    /// Combines the faces of `layer` (as if a stroke had hit them all) with
+    /// the current selection using `mode`; see [`crate::select_layer`].
+    pub fn select_layer(
+        name: impl Into<String>,
+        doc: &Document,
+        layer: usize,
+        mode: SelectionMode,
+    ) -> Option<Self> {
+        Self::select(name, doc, |placed, old| {
+            let hit = if placed.key.layer == layer { !0 } else { 0 };
+            old.iter().map(|&s| mode.combine_bits(s, hit)).collect()
+        })
+    }
+
     pub fn select_none(doc: &Document) -> Option<Self> {
         Self::select("Select None", doc, |_, old| vec![0; old.len()])
     }

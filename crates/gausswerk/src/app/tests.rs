@@ -368,6 +368,60 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
     assert_eq!(harness.state().document.as_ref().unwrap().live_count(), 0);
 }
 
+/// A layer's "Select contents" replaces the selection, splats and mesh
+/// faces alike; with Shift it adds.
+#[test]
+fn select_contents_of_mesh_and_splat_layers() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let triangle = gw_core::mesh::Primitive::new(
+        vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        None,
+        vec![0, 1, 2],
+        Default::default(),
+    );
+    let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![triangle]));
+    harness
+        .state_mut()
+        .execute(Box::new(gw_core::AddLayer::mesh(
+            "Import",
+            gw_core::Layer::mesh("Mesh", scene),
+        )));
+    harness.step();
+    let faces =
+        |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();
+    // The Layer menu acts on the active layer. A menu's first frame only
+    // measures it (its buttons are disabled).
+    let select_contents = |h: &mut Harness<'_, GausswerkApp>, modifiers| {
+        h.get_by_label("Layer ⏷").click();
+        h.step();
+        h.step();
+        set_modifiers(h, modifiers);
+        h.get_by_label("Select contents").click();
+        h.step();
+        set_modifiers(h, Modifiers::NONE);
+        settle(h);
+    };
+
+    // The mesh layer, just added, is the active one.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!((selected(&harness), faces(&harness)), (0, 1));
+
+    // The splat layer, made active directly (the Layers panel's rows are
+    // covered elsewhere).
+    let doc = harness.state_mut().document.as_mut().unwrap();
+    std::sync::Arc::get_mut(doc).unwrap().active_layer = 0;
+    harness.step();
+    select_contents(&mut harness, Modifiers::SHIFT);
+    assert_eq!((selected(&harness), faces(&harness)), (10_000, 1));
+    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!((selected(&harness), faces(&harness)), (10_000, 0));
+}
+
 #[test]
 fn help_menu_shows_licenses() {
     let Some(mut harness) = harness() else { return };
