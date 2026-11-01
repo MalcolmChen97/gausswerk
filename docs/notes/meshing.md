@@ -40,7 +40,7 @@
 - Captures (stages 1–4 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
   `gw_io::capture`; UI in `gw_tools::CapturePanel`): a splat layer can hold the COLMAP dataset it
   was trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
-  layer's local space. Capture panel (category Setup: Attach… / Replace… / Detach, Show cameras)
+  layer's local space. Capture section of Properties (category Setup, `in_properties`: Attach… / Replace… / Detach, Show cameras)
   or File → Attach Capture (COLMAP)… (a `Menu::File` item; desktop only: picks the dataset folder
   or its `sparse/0`): `ctx.run_folder_job` (`ToolAction::RunFolderJob`: the app asks for the
   folder with `GausswerkApp::pick_folder`, which tests replace, then runs the job), ending in an

@@ -178,21 +178,28 @@ groups it in the Window menu and places it in the default layout: `Scene` (layer
 nodes), `Edit` (exact edits), `Setup` (lighting, captures), `Generate`, `Process` or
 `Other`. Generate and Process panels are also listed in the Splats menu.
 
-A panel for an operation that is set up and run now and then (Decimate, Fill Holes)
-returns `true` from `is_dialog()`: it then opens as a floating window from the Splats
-menu (as "Decimate…") or the command palette instead of taking a dock tab, and stays
-open after running so its job's progress shows. Its `ui` is the same either way.
+A panel for an operation that is set up and run now and then (Decimate, Fill Holes,
+Select by Attributes, the example's Thin Out and Height Filter) returns `true` from
+`is_dialog()`: it then opens as a floating window from the Splats menu (as
+"Decimate…", under its category) or the command palette instead of taking a dock tab,
+and stays open after running so its job's progress shows. Its `ui` is the same either
+way. Choose by what the panel is for, not by how much it shows: a tab for what's
+watched or changed all along (layers, lighting), a section of Properties (below) for
+what belongs to the active layer or the selection, a dialog for something the user
+does and then closes, even with live previews and histograms to set it up with.
 Sandboxed panels are always tabs so far.
 
 A panel about what's being worked on (the selection, the active layer) returns `true`
 from `in_properties()`: it's then a section of the Properties tab, under a header with
 its title that can be folded, instead of a tab of its own, so those settings are found
-in one place. Transform and Layer are such sections. Sections are listed in
+in one place. Transform, Layer, Capture and the example's Notes are such sections. Sections are listed in
 registration order; asking for one (palette, `ToolAction::ShowPanel`) shows the
 Properties tab with it unfolded.
 
-`viewport_overlay` lets a panel draw over the viewport every frame, whether its tab
-is open or not. The Capture panel uses it to draw a capture's cameras.
+`viewport_overlay` lets a panel draw over the viewport every frame, whether it's
+open or not. The Capture section uses it to draw a capture's cameras. What only goes
+with a dialog's settings should check `OverlayContext::open` (its dialog, tab or
+Properties tab is open), as the Height Filter's plane does.
 
 ### Menu items
 
@@ -500,7 +507,7 @@ depth to test against) and are hidden only by meshes and opaque geometry in fron
 hide nothing. Neither kind goes through the scene's exposure or tone mapping, nor into
 picks (a `SurfacePicker` sees through them), nor into saved images or the document. The
 example Height Filter panel's "Show the plane" draws its cut as a see-through square with
-an opaque outline.
+an opaque outline, while its dialog is open.
 
 ## Keeping state
 

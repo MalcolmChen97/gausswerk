@@ -21,7 +21,8 @@
 //! (here a blue to red ramp over the heights measured).
 //!
 //! "Show the plane" draws the height in the 3D scene, in
-//! [`Panel::viewport_overlay`]: a see-through square with
+//! [`Panel::viewport_overlay`] while the dialog is open
+//! ([`OverlayContext::open`]): a see-through square with
 //! `ctx.scene.mesh` and an outline with `ctx.scene.line_strip`. Unlike the
 //! 2D painter's shapes, these are depth tested: the opaque outline hides
 //! the splats behind it, and meshes in front hide both.
@@ -227,6 +228,11 @@ impl Panel for HeightPanel {
         PanelCategory::Edit
     }
 
+    /// A selection operation: a floating dialog (Splats → Height Filter…).
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if let Some(hits) = self.counting.as_ref().and_then(HitsHandle::take) {
             self.counted = Some(hits.iter().map(|w| w.count_ones() as usize).sum());
@@ -319,7 +325,8 @@ impl Panel for HeightPanel {
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
-        let Some(plane) = self.plane.filter(|_| self.show_plane) else {
+        // Only while the dialog is open: closed, its settings aren't in view.
+        let Some(plane) = self.plane.filter(|_| self.show_plane && ctx.open) else {
             return;
         };
         let model = plane.model(self.height);

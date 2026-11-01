@@ -19,7 +19,7 @@
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
   `app/plugins.rs::registry()` loads `gw_tools::BuiltIn`, then each plugin crate behind its
   Cargo feature of `gausswerk` (`example-plugin` → `crates/gw-plugin-example`, a Probe tool
-  and a Thin Out panel, written only against `gw-plugin-api`). The API re-exports `gw_core`,
+  a Thin Out dialog, a Height Filter dialog and a Notes section of Properties, written only against `gw-plugin-api`). The API re-exports `gw_core`,
   `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
   `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
   (`interact`, or its halves `update` and `draw`; `row_matrix`, `gizmo_transform`,
@@ -289,7 +289,12 @@
   `EditorContext::splat_colors`, not saved), sent with every frame as `FrameExtras::splat_colors`. Tools with a
   pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
   Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
-  Splats and Splats to Mesh.
+  Splats and Splats to Mesh. Tab, section or dialog by what it's for (`docs/plugins.md`,
+  Panels): Select by Attributes is a dialog (an operation, opened from Edit → Select by
+  Attributes… or Splats), Capture a Properties section (the active layer's).
+  `OverlayContext::open` tells a panel's `viewport_overlay` whether it's open (the app keeps
+  the dock's tabs in `GausswerkApp::docked`, as the dock is taken out of `self` while drawn;
+  closing a dialog repaints).
   A tool gives the tool strip an `icon` (a Phosphor glyph from `gw_plugin_api::icons`, crate
   `egui-phosphor`, installed by `install_icons`) and a `ToolGroup`, the status bar a `hint`, and
   draws `options_ui` into the one-row options bar: compact widgets (`widgets::value_field`,

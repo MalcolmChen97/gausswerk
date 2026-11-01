@@ -297,6 +297,11 @@ impl Panel for CapturePanel {
         PanelCategory::Setup
     }
 
+    /// The active layer's capture: with that layer's other properties.
+    fn in_properties(&self) -> bool {
+        true
+    }
+
     fn save_settings(&self) -> Option<String> {
         serde_json::to_string(&self.show_cameras).ok()
     }

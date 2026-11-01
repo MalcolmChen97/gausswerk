@@ -481,8 +481,9 @@ pub trait Panel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 
     /// Draws over the viewport, every frame a document is shown, whether
-    /// the panel's tab is open or not (e.g. a capture's cameras). Under the
-    /// tools' overlays.
+    /// the panel is open or not (e.g. a capture's cameras): check
+    /// [`OverlayContext::open`] to draw only while it is. Under the tools'
+    /// overlays.
     fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
 
     /// Settings to keep between sessions, if any, encoded as the plugin
@@ -508,6 +509,11 @@ pub struct OverlayContext<'a> {
     /// The viewport, in points.
     pub rect: egui::Rect,
     pub view: ViewInfo,
+    /// For [`Panel::viewport_overlay`]: whether the panel is open (its
+    /// dialog, its tab in the dock even behind another tab, or the
+    /// Properties tab it's a section of). A dialog's settings usually draw
+    /// only while it's open. Always `true` for tools.
+    pub open: bool,
 }
 
 /// What a file dialog opened by [`EditorContext::open_dialog`] does with

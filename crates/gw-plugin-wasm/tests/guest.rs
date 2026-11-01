@@ -340,6 +340,7 @@ impl App {
                 view: Mat4::IDENTITY,
                 proj: Mat4::IDENTITY,
             },
+            open: true,
         };
         for panel in self.registry.panels_mut() {
             panel.viewport_overlay(&ctx);

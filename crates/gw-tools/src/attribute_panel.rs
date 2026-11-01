@@ -488,6 +488,12 @@ impl Panel for AttributePanel {
         PanelCategory::Edit
     }
 
+    /// An operation: set up, run (live) and closed, as Decimate is. Its
+    /// histograms are there to set it up with.
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let up = ctx.camera.up_frame * Vec3::Y;
         if !up.abs_diff_eq(self.references.up, 1e-4) {

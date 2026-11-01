@@ -494,7 +494,7 @@ impl GausswerkApp {
             return;
         };
         let painter = ui.painter_at(rect);
-        let ctx = OverlayContext {
+        let mut ctx = OverlayContext {
             document: doc,
             painter: &painter,
             scene: &self.scene_painter,
@@ -505,10 +505,22 @@ impl GausswerkApp {
                     .camera
                     .projection_matrix(rect.width() / rect.height().max(1.0)),
             },
+            open: true,
         };
         for panel in self.registry.panels_mut() {
+            ctx.open = if panel.is_dialog() {
+                self.dialogs.is_open(panel.title())
+            } else if panel.in_properties() {
+                self.docked.contains(&Tab::Properties)
+            } else {
+                let title = panel.title();
+                self.docked
+                    .iter()
+                    .any(|t| matches!(t, Tab::Panel(t) if t == title))
+            };
             panel.viewport_overlay(&ctx);
         }
+        ctx.open = true;
         // While the local axes are edited, their gizmo runs instead of the
         // active tool, so that tool draws its overlay too.
         let running = self.active_tool.filter(|_| !self.editing_axes);

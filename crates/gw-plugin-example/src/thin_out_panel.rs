@@ -36,10 +36,16 @@ impl Panel for ThinOutPanel {
         "Thin Out"
     }
 
-    /// Edit panels go with the exact edits (like Transform) in the default
-    /// layout and the Window menu.
+    /// Listed with the operations that process splats (Decimate) in the
+    /// Splats menu.
     fn category(&self) -> PanelCategory {
-        PanelCategory::Edit
+        PanelCategory::Process
+    }
+
+    /// Set up and run now and then: a floating dialog (Splats → Thin Out…)
+    /// rather than a tab taking dock space all the time.
+    fn is_dialog(&self) -> bool {
+        true
     }
 
     fn save_settings(&self) -> Option<String> {

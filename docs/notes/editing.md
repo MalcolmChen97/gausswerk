@@ -157,8 +157,8 @@
   doc id, revision), the app undoes it first, so re-running with new settings replaces its undo
   step and starts from the selection it started from (exact previews in every mode).
   `SelectionStep::label` names the undo step. A tool switch drops a stroke that never finished
-  (`PendingSelection::finished`). Select by Attributes panel (`gw_tools::AttributePanel`, Edit
-  category, also Edit → Select by Attributes…): own mode, presets (Sky, Large, Faint, Needles,
+  (`PendingSelection::finished`). Select by Attributes dialog (`gw_tools::AttributePanel`, Edit
+  category, `is_dialog`; Edit → Select by Attributes… or Splats): own mode, presets (Sky, Large, Faint, Needles,
   Far away, Shiny; quantiles from the histograms), rules with a histogram each (log bar heights,
   selected share in amber, passing bins brighter, color strip for color attributes; drag = new
   range from the press origin, near an end = that end, past an edge = open, double-click =
@@ -188,7 +188,7 @@
   Plugins call `ctx.select_by_filter(filter, mode, label)` (a normal one-step selection: undo,
   modes) or `ctx.run_filter(filter)` → `HitsHandle` (`StrokeUse::Handle`: the hits go to the
   handle, nothing else changes). Splats only, like attribute filters. Same hits as the attribute
-  filter for the same rule (`filter::tests`). The example's Height Filter panel selects / counts
+  filter for the same rule (`filter::tests`). The example's Height Filter dialog selects / counts
   splats above a height.
 - Shader values (`gw_core::ShaderValues`: the same, defining `fn value(i: u32) -> f32`): an `f32`
   per splat, NaN for those not asked (`gw_cs_value`; WGSL folds constant NaN expressions, so it's

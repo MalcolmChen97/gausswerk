@@ -34,6 +34,12 @@ impl Panel for NotesPanel {
         PanelCategory::Scene
     }
 
+    /// The note is the active layer's: a section of the Properties tab,
+    /// with that layer's other properties, rather than a tab of its own.
+    fn in_properties(&self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let layer = ctx.document.active_layer;
         let Some(active) = ctx.document.layers.get(layer) else {

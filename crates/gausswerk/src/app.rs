@@ -299,6 +299,11 @@ pub struct GausswerkApp {
     palette: palette::Palette,
     /// Panels open as floating dialogs.
     dialogs: dialogs::Dialogs,
+    /// The tabs in the dock this frame, for [`OverlayContext::open`] (the
+    /// dock itself is taken out of `self` while it's drawn).
+    ///
+    /// [`OverlayContext::open`]: gw_plugin_api::OverlayContext::open
+    docked: Vec<dock::Tab>,
     /// Notices at the viewport's corner.
     toasts: toasts::Toasts,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
@@ -540,6 +545,7 @@ impl GausswerkApp {
             show_plugins: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
+            docked: Vec::new(),
             toasts: toasts::Toasts::default(),
             pick_folder: Box::new(pick_folder),
             status,
@@ -2326,6 +2332,9 @@ impl eframe::App for GausswerkApp {
                 // borrowing the dock state, which lives in `self`. Taking the
                 // state out for the duration sidesteps the double borrow.
                 let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
+                self.docked.clear();
+                self.docked
+                    .extend(dock.iter_all_tabs().map(|(_, tab)| tab.clone()));
                 egui_dock::DockArea::new(&mut dock)
                     .style(Theme::dock_style(ui.style()))
                     .show_close_buttons(true)

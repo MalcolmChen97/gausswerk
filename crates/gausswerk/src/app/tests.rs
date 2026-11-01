@@ -992,8 +992,8 @@ fn an_inactive_tool_draws_its_overlay() {
     assert!(pinned(&mut harness), "still drawn after leaving");
 }
 
-/// The example plugin's panels and menu item, end to end: docked like
-/// built-in ones, their edits undoable. (`cargo test --features
+/// The example plugin's panels and menu item, end to end: dialogs and a
+/// Properties section like built-in ones, their edits undoable. (`cargo test --features
 /// example-plugin`.)
 #[cfg(feature = "example-plugin")]
 #[test]
@@ -1004,29 +1004,25 @@ fn the_example_plugins_panels_and_menu_item_work() {
     };
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Thin Out".into()))
-        .expect("Thin Out tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    let panels = panel_infos(&mut harness.state_mut().registry);
+    assert!(dock::is_dialog(&panels, "Thin Out"));
+    assert!(dock::is_dialog(&panels, "Height Filter"));
+    assert!(dock::is_section(&panels, "Notes"));
+    open_panel(&mut harness, "Thin Out");
     harness.get_by_label("Thin out selection").click();
     harness.run_steps(2);
     let kept = selected(&harness);
     assert!((4_500..5_500).contains(&kept), "kept {kept}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
+    close_dialog(&mut harness, "Thin Out");
 
-    // Its Notes panel keeps a note on the layer, as one undo step.
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Notes".into()))
-        .expect("Notes tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
-    harness
-        .get_by_role(egui::accesskit::Role::MultilineTextInput)
-        .click();
+    // Its Notes section of Properties keeps a note on the layer, as one
+    // undo step.
+    open_panel(&mut harness, "Notes");
+    let field = egui::accesskit::Role::MultilineTextInput;
+    scroll_into_view(&mut harness, |h| h.get_by_role(field));
+    harness.get_by_role(field).click();
     harness.step();
     harness.event(Event::Text("the porch".into()));
     harness.step();
@@ -1046,12 +1042,9 @@ fn the_example_plugins_panels_and_menu_item_work() {
     // Its Height Filter panel: a WGSL rule run on the GPU, counting
     // without selecting, then selecting. The grid is the plane z = 0,
     // y from -1 to 1; the default up axis is -Y.
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Height Filter".into()))
-        .expect("Height Filter tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    open_panel(&mut harness, "Height Filter");
+    // Off the splats, whose colors are looked at below.
+    move_dialog_aside(&mut harness, "Height Filter");
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.get_by_label("Count above").click();
     settle(&mut harness);
@@ -1112,8 +1105,19 @@ fn the_example_plugins_panels_and_menu_item_work() {
         r > 200 && (130..230).contains(&g) && b < 120,
         "outline: {r}, {g}, {b}"
     );
+    // Drawn only while the dialog is open.
+    close_dialog(&mut harness, "Height Filter");
+    harness.run_steps(2);
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        !(r > 200 && (130..230).contains(&g) && b < 120),
+        "outline still drawn: {r}, {g}, {b}"
+    );
+    open_panel(&mut harness, "Height Filter");
     harness.get_by_label("Show the plane").click_accesskit();
     harness.run_steps(2);
+    close_dialog(&mut harness, "Height Filter");
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
@@ -3954,6 +3958,17 @@ fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
     harness.run_steps(2);
 }
 
+/// Scrolls the widget `find` gives into view (Properties holds several
+/// sections, more than the small test window shows), waiting out the
+/// scroll's animation.
+fn scroll_into_view(
+    harness: &mut Harness<'_, GausswerkApp>,
+    find: impl for<'n> Fn(&'n Harness<'_, GausswerkApp>) -> egui_kittest::Node<'n>,
+) {
+    find(harness).scroll_to_me();
+    harness.run_steps(30);
+}
+
 /// Closes the dialog `title`, which in the small test window covers the
 /// middle of the viewport.
 fn close_dialog(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
@@ -5206,11 +5221,9 @@ fn select_by_attributes_combines_rules_live() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Select by Attributes".into()))
-        .expect("the panel's tab");
-    dock.set_active_tab(path).expect("tab exists");
+    let panels = panel_infos(&mut harness.state_mut().registry);
+    assert!(dock::is_dialog(&panels, "Select by Attributes"));
+    open_panel(&mut harness, "Select by Attributes");
     // The histograms are counted on the GPU and narrowed in a few rounds.
     for _ in 0..20 {
         harness.step();
@@ -5549,12 +5562,8 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
 
     // The splats' depth seen from the capture's views (no priors to
     // compare with), from the Capture panel: a view job, then summed up.
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Capture".into()))
-        .expect("Capture tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    open_panel(&mut harness, "Capture");
+    scroll_into_view(&mut harness, |h| h.get_by_label("Compare depth"));
     harness.get_by_label("Compare depth").click();
     harness.run_steps(2);
     finish_job(&mut harness);
