@@ -1,5 +1,7 @@
 # Builds Windows, Linux and web packages when a `v*` tag is pushed, and attaches them to a
-# GitHub release for that tag. Cut a release with `git tag v0.1.0 && git push origin v0.1.0`.
+# GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
+# To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit,
+# then `git tag v0.2.0 && git push origin main v0.2.0`.
 name: Release
 on:
   push:
@@ -9,7 +11,23 @@ permissions:
   contents: write
 
 jobs:
+  # The tag must name the version in Cargo.toml, which the app writes into the files it
+  # saves: a tag pushed before the bump would ship binaries that say the old version.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "gausswerk") | .version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+
   build:
+    needs: version
     strategy:
       matrix:
         include:
@@ -39,6 +57,7 @@ jobs:
         with: { name: "${{ matrix.name }}", path: "gausswerk-*" }
 
   web:
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +80,18 @@ jobs:
     needs: [build, web]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { path: src }
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
-      - run: gh release create "${{ github.ref_name }}" gausswerk-* --repo "${{ github.repository }}" --generate-notes
+      # The notes: the version's section of CHANGELOG.md, from its "## 0.2.0" heading to
+      # the next one; GitHub's generated notes if it has none.
+      - name: Release notes
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '
+            /^## / { inside = ($2 == v); next }
+            inside' src/CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then echo "NOTES=--notes-file notes.md" >> "$GITHUB_ENV"
+          else echo "NOTES=--generate-notes" >> "$GITHUB_ENV"; fi
+      - run: gh release create "${{ github.ref_name }}" gausswerk-* --repo "${{ github.repository }}" $NOTES
         env: { GH_TOKEN: "${{ github.token }}" }

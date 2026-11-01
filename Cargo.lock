@@ -1868,7 +1868,7 @@ dependencies = [
 
 [[package]]
 name = "gausswerk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui_dock",
@@ -2156,7 +2156,7 @@ dependencies = [
 
 [[package]]
 name = "gw-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "glam 0.34.1",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "gw-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.1",
@@ -2177,7 +2177,7 @@ dependencies = [
 
 [[package]]
 name = "gw-io"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui",
  "egui-phosphor",
@@ -2212,14 +2212,14 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-example"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
 ]
 
 [[package]]
 name = "gw-plugin-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui_kittest",
  "gw-plugin-api",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "gw-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.1",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "gw-threads"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "rayon",
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "gw-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.1",
  "gw-core",

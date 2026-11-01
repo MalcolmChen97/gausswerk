@@ -96,7 +96,7 @@ cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # 
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
-git tag v0.1.0 && git push origin v0.1.0    # release: .github/workflows/release.yml builds Windows/Linux/web zips
+git tag v0.2.0 && git push origin main v0.2.0    # release, after bumping Cargo.toml's version and writing CHANGELOG.md's section: release.yml checks the tag, builds Windows/Linux/web zips
 ```
 
 ## Environment

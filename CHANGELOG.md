@@ -1,0 +1,53 @@
+# Changelog
+
+What changed in each release. The release workflow (`.github/workflows/release.yml`) uses
+the section for the tagged version as the GitHub release's notes, so write it before
+tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x, the
+minor number goes up for new features or plugin API changes, the patch number for fixes
+only.
+
+## 0.2.0
+
+### Added
+
+- **Threaded web build.** Background jobs, file reading and saving, and walk collision run
+  on Web Workers, so the page stays responsive and jobs can be cancelled. Hosts that can't
+  serve the cross-origin isolation headers get them from a service worker, or fall back to
+  the single-threaded build (in `single-thread/` in the web zip).
+- **`window.gausswerk`**, a JavaScript API to drive the web app (query widgets, click,
+  drag, type, wait for frames), in builds with the `automation` feature.
+- **Select contents for mesh layers** in the Layers panel. It replaces the selection by
+  default; Shift adds, Ctrl subtracts, both intersect.
+- **Escape cancels a drag** in progress (lattice, align, axes, crop, transform) before it
+  cancels the tool's pending edit, then leaves the tool.
+- **Backspace** deletes the selection too (a Mac's delete key), and **Alt+A** selects none.
+- glTF glass: `KHR_materials_transmission` is drawn as see-through (more opaque the
+  rougher it is) instead of solid white, and the import warns about extensions it ignores.
+
+### Changed
+
+- **Select by Attributes** opens as a floating dialog (Edit → Select by Attributes…)
+  instead of a dock tab, as other operations do. **Capture** is a section of Properties.
+- See-through meshes are drawn between the splats behind and in front of them, so glass
+  no longer disappears under the splats behind it.
+- Contact shadows on splats are evened out over small neighbourhoods, so tilted or
+  half-hidden splats are no darker than the surface around them, and they count bounce
+  light from below the horizon (walls under eaves no longer go black).
+- Shadow maps are kept when the selection changes, and splat layers cast sun shadows on
+  meshes with Hard shadows on, without relighting.
+- Background job workers are reused between jobs on the web.
+
+### Plugin API
+
+- `OverlayContext::open`: whether the panel is open, for overlays that belong to a dialog's
+  settings. Code that builds an `OverlayContext` itself must set it.
+- `Tool::cancel_drag`, called instead of `update` when Escape cancels a drag.
+- `MenuItem::alt_shortcuts`: more keys for a command.
+- `modifier_mode` (and `SelectionSettings::mode_with`): a selection mode from the
+  Shift/Ctrl modifiers.
+- The example plugin's Thin Out and Height Filter are dialogs and Notes a section of
+  Properties, showing which kind of panel to use when (see `docs/plugins.md`).
+
+## 0.1.0
+
+First release.
