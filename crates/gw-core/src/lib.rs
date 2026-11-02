@@ -24,6 +24,7 @@ pub mod layer;
 pub mod mesh;
 pub mod meshing;
 pub mod paint;
+pub mod plane;
 pub mod plugin_data;
 pub mod primitive;
 pub mod progress;

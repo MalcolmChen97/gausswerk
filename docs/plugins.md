@@ -552,6 +552,11 @@ loses focus, so typing a sentence is one undo step, not one per key.
 - `overlay::to_screen`, `overlay::label`: draw world points and labels over the viewport,
   with any painter (`ctx.painter` in a tool's `update` or an overlay).
 - `SurfacePicker`: hover and click points on the surface (splats or meshes).
+- `PlanePicker`: the same, and each click also fits the plane of the surface around it
+  (`SurfacePoint { point, fit, eye }`, the fit a `gw_core::plane::SurfaceFit`);
+  `plane_of(&clicks)` makes one `Plane` of them (the first click's fit, or the plane
+  through three or more). `radius_ui` is its "Fit area" setting. Measure's From plane and
+  the Level tool use it.
 - `gizmo::interact` (plus `row_matrix`, `gizmo_transform`, `matrix`): drive a
   `transform_gizmo_egui` gizmo. Don't use the gizmo crate's own `interact`: it steals
   the camera's mouse drags. `gizmo::update` and `gizmo::draw` are its two halves, for a

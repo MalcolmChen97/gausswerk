@@ -35,8 +35,8 @@ Design: `docs/design/relighting.md`.
 
 Design: `docs/design/scene-setup.md`.
 
-**Done:** Level Scene, the pick API, Measure + Set length, the Level tool, crop volumes and
-the Align tool (point pairs).
+**Done:** Level Scene, the pick API, Measure + Set length (with ΔX/ΔY/ΔZ and From plane), the
+Level tool (one click or three points), crop volumes and the Align tool (point pairs).
 
 **Open:**
 
@@ -44,6 +44,8 @@ the Align tool (point pairs).
 - Draw the cut part ghosted while cropping.
 - Align heading (two points along a wall).
 - Save measurements in projects.
+- Reference planes kept in the document, shared by tools (plane crop, select by side,
+  section view, mirror): see the end of section 1 of the design.
 
 ## Walk
 

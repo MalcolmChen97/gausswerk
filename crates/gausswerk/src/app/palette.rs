@@ -102,6 +102,7 @@ enum AppCommand {
     Controls,
     Plugins,
     Licenses,
+    About,
 }
 
 /// One row of the palette.
@@ -648,6 +649,14 @@ impl GausswerkApp {
                 "third party",
                 "notices",
             ]),
+            Entry::app(
+                "About Gausswerk",
+                "Help menu",
+                icons::INFO,
+                AppCommand::About,
+            )
+            .hint("The version, and where to find more")
+            .keywords(&["version", "release", "build"]),
         ]);
         out
     }
@@ -846,6 +855,7 @@ impl GausswerkApp {
             AppCommand::Controls => self.show_controls = true,
             AppCommand::Plugins => self.show_plugins = true,
             AppCommand::Licenses => self.show_licenses = true,
+            AppCommand::About => self.show_about = true,
         }
     }
 }

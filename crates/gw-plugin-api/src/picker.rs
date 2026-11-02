@@ -1,8 +1,11 @@
 //! Clicking points on the surface (splats or meshes), for tools like
 //! Measure and Level: shows where a click lands and hands back the clicked
-//! world points.
+//! world points ([`SurfacePicker`]), or the points with the plane of the
+//! surface around each ([`PlanePicker`]).
 
 use glam::{Mat4, Vec3};
+use gw_core::plane::{FitError, Plane, SurfaceFit, fit_surface};
+use gw_core::scene_setup::SceneMove;
 
 use crate::egui::{self, Color32, Modifiers, Pos2, Stroke};
 use crate::overlay::{label, to_screen};
@@ -121,4 +124,150 @@ impl SurfacePicker {
             self.hover_at = Some((pos, view));
         }
     }
+}
+
+/// A clicked surface point, with the plane of the surface around it
+/// ([`PlanePicker`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfacePoint {
+    /// Moved onto the fitted surface when there is a fit (a click on fuzzy
+    /// splats lands a little in front of or behind it), else as picked.
+    pub point: Vec3,
+    pub fit: Result<SurfaceFit, FitError>,
+    /// Where the camera was at the click, to tell a surface's front.
+    pub eye: Vec3,
+}
+
+impl SurfacePoint {
+    /// The fitted plane, if any.
+    pub fn plane(&self) -> Option<Plane> {
+        self.fit.ok().map(|f| f.plane)
+    }
+
+    /// Where `scene_move` takes the point (e.g. after Set length).
+    pub fn moved(&self, scene_move: &SceneMove) -> Self {
+        Self {
+            point: scene_move.point(self.point),
+            fit: self.fit.map(|f| SurfaceFit {
+                plane: f.plane.moved(scene_move),
+                radius: f.radius * scene_move.scale,
+                ..f
+            }),
+            eye: scene_move.point(self.eye),
+        }
+    }
+}
+
+/// The plane clicked `points` make: the plane fitted around the first one
+/// while there are fewer than three, else the plane through them all.
+/// `Err` says what's wrong, e.g. for a label.
+pub fn plane_of(points: &[SurfacePoint]) -> Result<Plane, &'static str> {
+    match points {
+        [] => Err("Click a flat surface"),
+        [first] | [first, _] => first.fit.map(|f| f.plane).map_err(FitError::message),
+        _ => {
+            let at: Vec<Vec3> = points.iter().map(|p| p.point).collect();
+            Plane::through(&at).ok_or("Spread the points out")
+        }
+    }
+}
+
+/// Like [`SurfacePicker`], and each click also finds the plane of the
+/// surface around it ([`gw_core::plane::fit_surface`]), within
+/// [`Self::radius`] points on screen of the click. For tools that need a
+/// surface's direction, not just a point: Measure's From plane, Level.
+pub struct PlanePicker {
+    surface: SurfacePicker,
+    /// How far around a click the surface is fitted, in points on screen.
+    pub radius: f32,
+}
+
+impl Default for PlanePicker {
+    fn default() -> Self {
+        Self {
+            surface: SurfacePicker::default(),
+            radius: 25.0,
+        }
+    }
+}
+
+impl PlanePicker {
+    /// Call every frame the tool is active. Returns a click's point and
+    /// the plane around it once found, with the keys held at the click.
+    pub fn update(&mut self, ctx: &mut ToolContext<'_>) -> Option<(SurfacePoint, Modifiers)> {
+        let (point, keys) = self.surface.update(ctx)?;
+        let eye = ctx.view.view.inverse().w_axis.truncate();
+        let fit = match world_radius(ctx, point, self.radius) {
+            Some(radius) => fit_surface(ctx.document, point, radius),
+            None => Err(FitError::TooFew),
+        };
+        let snapped = fit.map_or(point, |f| f.plane.point);
+        Some((
+            SurfacePoint {
+                point: snapped,
+                fit,
+                eye,
+            },
+            keys,
+        ))
+    }
+
+    /// The surface point under the cursor, if any (not fitted).
+    pub fn hover(&self) -> Option<Vec3> {
+        self.surface.hover()
+    }
+
+    /// See [`SurfacePicker::moved`].
+    pub fn moved(&mut self) {
+        self.surface.moved();
+    }
+
+    /// Drops picks in progress (the tool was left).
+    pub fn reset(&mut self) {
+        self.surface.reset();
+    }
+
+    /// Draws the hovered point with the area a click would fit around it.
+    pub fn draw(&self, ctx: &ToolContext<'_>, color: Color32) {
+        self.surface.draw(ctx, color);
+        if let Some(dot) = self
+            .hover()
+            .and_then(|p| to_screen(&ctx.view, ctx.response.rect, p))
+        {
+            ctx.painter.circle_stroke(
+                dot,
+                self.radius,
+                Stroke::new(1.0, color.gamma_multiply(0.5)),
+            );
+        }
+    }
+
+    /// The fit radius setting.
+    pub fn radius_ui(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            egui::DragValue::new(&mut self.radius)
+                .range(4.0..=200.0)
+                .speed(0.5)
+                .max_decimals(0)
+                .prefix("Fit area ")
+                .suffix(" pt"),
+        )
+        .on_hover_text(
+            "How far around a click the surface is fitted to find its plane (the ring \
+             around the cursor). Bigger averages out more noise; smaller fits small patches.",
+        );
+    }
+}
+
+/// `points` on screen as a world-space length at `at` (or `None` if `at`
+/// can't be seen).
+fn world_radius(ctx: &ToolContext<'_>, at: Vec3, points: f32) -> Option<f32> {
+    // A short step along the camera's right, measured on screen.
+    let right = ctx.view.view.inverse().x_axis.truncate().normalize();
+    let step = ctx.camera.distance.max(1e-6) * 0.01;
+    let rect = ctx.response.rect;
+    let a = to_screen(&ctx.view, rect, at)?;
+    let b = to_screen(&ctx.view, rect, at + right * step)?;
+    let per_unit = a.distance(b) / step;
+    (per_unit > 1e-9).then(|| points / per_unit)
 }

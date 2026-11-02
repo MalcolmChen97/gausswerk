@@ -45,7 +45,7 @@ pub use job::{
 };
 pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;
-pub use picker::SurfacePicker;
+pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
 pub use view::{CameraMove, StandardView, ViewSettings};
 
 /// Re-exported so plugins build against exactly the versions the app uses.

@@ -31,6 +31,7 @@ macro_rules! editor_context {
     }};
 }
 
+mod about;
 mod capture;
 mod dialogs;
 mod dock;
@@ -291,6 +292,8 @@ pub struct GausswerkApp {
     title: String,
     /// The Controls window (Help → Controls, F1) is open.
     show_controls: bool,
+    /// The About window (Help → About Gausswerk) is open.
+    show_about: bool,
     /// The Licenses window (Help → Licenses) is open.
     show_licenses: bool,
     /// The Plugins window (Help → Plugins) is open.
@@ -541,6 +544,7 @@ impl GausswerkApp {
             close_after_saves: false,
             title: String::new(),
             show_controls: false,
+            show_about: false,
             show_licenses: false,
             show_plugins: false,
             palette: palette::Palette::default(),
@@ -2042,6 +2046,11 @@ impl GausswerkApp {
                     self.show_licenses = true;
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("About Gausswerk").clicked() {
+                    self.show_about = true;
+                    ui.close();
+                }
             });
             ui.separator();
             self.workspace_tabs(ui);
@@ -2346,6 +2355,7 @@ impl eframe::App for GausswerkApp {
         self.toasts.ui(&ctx, self.viewport_rect);
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
+        self.about_window(&ctx);
         self.plugins_window(&ctx);
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         self.plugin_rights_ui(&ctx);

@@ -6,6 +6,24 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
+## Unreleased
+
+### Added
+
+- **Measure from a plane.** The Measure tool has a From plane mode: click a flat surface
+  and it fits the plane of the surface around the click (splats or mesh faces), then
+  measures later clicks square to it, e.g. the height between two floors wherever you
+  click on them. Each reading also says how far the second surface is from parallel.
+  Shift+click three or more points to fit the plane through them instead.
+- Measure's Distance mode shows the last segment's **ΔX, ΔY and ΔZ**, and can draw each
+  segment's legs along the axes (Axis legs, in the ⋯ menu).
+- **Help → About Gausswerk** shows the version, which also ends the window title.
+
+### Changed
+
+- The **Level tool** levels from a single click on the floor (it fits the floor around
+  the click); three or more clicks still fit a plane through the points.
+
 ## 0.2.0
 
 ### Added

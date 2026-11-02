@@ -305,7 +305,7 @@ impl GausswerkApp {
         if let Some(saving) = self.loader.saves().first() {
             title += &format!("Saving {}… — ", saving.name);
         }
-        title += "Gausswerk";
+        title += &super::about::app_title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;

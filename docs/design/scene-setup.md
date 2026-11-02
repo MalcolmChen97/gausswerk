@@ -73,8 +73,20 @@ A **Units only** option in `more_options` sets `units_per_meter` without moving 
 for scenes that must keep their original coordinates (e.g. to stay aligned with an
 external model).
 
+**Measuring from a plane** (done): "the height between two floors" from two clicked points
+reads too high unless one is exactly above the other. Measure's *From plane* mode fits the
+plane of the surface around a click (splats or mesh faces within a radius on screen) and
+measures later clicks square to it, with how far each target's own surface is from
+parallel. The plane fitting is a shared `PlanePicker` (`gw_plugin_api`) so the Level tool
+levels from one click too. Distance mode also shows each segment's ΔX/ΔY/ΔZ.
+
 Later: save measurements in the project as annotations, and snap to vertices on mesh
-layers.
+layers. *Reference planes*: planes kept in the document (named, shown, saved in
+`.gwproj`, in world or layer space), made with `PlanePicker` and used by several tools: a
+plane crop (a third crop shape that cuts a half-space), select by side of a plane, a
+section/clipping view, mirroring, aligning scans by matching planes, snapping, and Measure
+from a saved plane. Worth designing once a second of those is wanted; until then a plane
+lives in the tool that made it.
 
 ## 2. Level / ground plane
 

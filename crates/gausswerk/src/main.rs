@@ -73,7 +73,7 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Gausswerk")
+            .with_title(concat!("Gausswerk ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1280.0, 800.0])
             .with_drag_and_drop(true)
             .with_icon(eframe::egui::IconData {

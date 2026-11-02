@@ -228,9 +228,25 @@
   a time (each asked once the last answered: asking per move had picks replaced in the app's
   queue and no answers until the cursor stopped, 1–2 s on the house), re-asked only when the
   cursor or the view moves, and not while a click's pick is out.
-- Level tool (`gw_tools::LevelTool`, no key): three or more clicked floor points,
-  `scene_setup::plane_through` (least squares; refuses lines: middle spread < 5 % of the
-  longest), shows the tilt; Level (or Enter, unless a text field has focus) applies
+- Planes from clicks (`gw_plugin_api::PlanePicker`, on `gw_core::plane`): a `SurfacePicker`
+  whose clicks also fit the plane of the surface around them (`fit_surface`), within the
+  "Fit area" radius (points on screen, 25 by default, turned into world units at the
+  clicked depth along the camera's right; the hover ring shows it). If faces of a shown
+  mesh layer lie within 5 % of the radius of the point, those decide: the area-weighted
+  normals of the (unhidden) faces within the radius give the plane if they agree to 95 %
+  (about 18°), else the nearest face's own normal does (a too-large fit area reaching past
+  an edge used to give "not flat": a face's normal is exact, so one is enough). Otherwise the drawn splats within the radius (rayon over all splats: distance
+  first, then `is_drawn`), weighted by opacity: `flat_normal` of their covariance, at
+  least 12, then up to three refits without the splats farther off than 3 × 1.4826 × the
+  median distance (a robust 3σ; a plain 2.5σ cut kept a 15 % clump of floaters, which
+  inflate σ). The clicked point moves onto the fitted plane (`SurfacePoint::point`): a pick
+  on fuzzy splats lands a little in front of or behind the surface. `plane_of` makes one
+  plane from clicks: the first click's fit while there are fewer than three, else
+  `Plane::through` them all.
+- Level tool (`gw_tools::LevelTool`, no key): one click on the floor fits its plane (above);
+  three or more fit `scene_setup::plane_through` the clicked points (least squares; refuses
+  lines: middle spread < 5 % of the longest), shows the tilt; Level (or Enter, unless a text
+  field has focus) applies
   `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
   (while there are points, the tool's undo takes back the last one).
 - Align tool (`gw_tools::AlignTool`, Transform group, no key; fit in `gw_core::align`): the
@@ -280,15 +296,31 @@
   volume, Remove crop. The Layers panel shows a
   crop toggle on cropped layers. Not done: drawing the cut part ghosted while the tool is
   active (it's just hidden), crops on mesh layers.
-- Measure (U, `gw_tools::MeasureTool`): two clicked points make a segment, a further plain
-  click starts over, Shift+click chains. Lengths are painted
+- Measure (U, `gw_tools::MeasureTool`), two modes (a combo box in the options bar).
+  Distance: two clicked points make a segment, a further plain click starts over,
+  Shift+click chains. The bar's end shows the last segment's ΔX/ΔY/ΔZ (world axes); "Axis
+  legs" (in ⋯) draws each segment as X, Y, Z legs in the axis colors. From plane: the first
+  click fits a plane (`PlanePicker`, above), Shift+click adds points to it (three or more:
+  the plane through them), and later clicks are targets, each labeled with its signed
+  distance square to the plane and the angle between the plane and the target's own fitted
+  surface ("off parallel": two floors 2° apart give a distance that depends on where you
+  click). The normal is turned to the scene's up for a floor or ceiling (|n·up| > 0.7), else
+  towards where the camera was at the first click, so heights above a floor are positive.
+  A plain click while the plane can't be made starts it again; New plane (or Esc) clears.
+  The hover preview's distance is unfitted. When looking along the normal, a target's
+  perpendicular is too short to see and its label goes above the point. Lengths are painted
   labels, in m/cm once `Document::units_per_meter` is known. Set length
   (`scene_setup::set_length`): the chain's total is "Real length" meters, so every layer is
   scaled by real / measured about the points' centroid (`SceneMove::scale_about`) and
-  `units_per_meter` becomes 1, one `Batch`; "Units only" records measured / real instead and
+  `units_per_meter` becomes 1, one `Batch` (From plane sets the last target's distance,
+  scaled about the middle of its perpendicular; the plane and targets move with the scene,
+  `SurfacePoint::moved`); "Units only" records measured / real instead and
   moves nothing. `units_per_meter` is saved in `.gwproj` (manifest field) and walk uses it
   over its guess (`Walk::scaled` keys on it, so setting it while walking resizes the player).
-  The tool's `options_ui` can't edit (no context), so Set length is done in the next `update`.
+  The tool's `options_ui` can't edit (no context), so Set length is done in the next `update`;
+  the readout at the bar's end is worked out in `update` too, so it shows a frame late. The
+  options bar is one row that scrolls when narrow: readings go last so they can't push
+  Set length out of view.
 - Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian

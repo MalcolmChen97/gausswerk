@@ -436,6 +436,17 @@ fn help_menu_shows_licenses() {
 }
 
 #[test]
+fn help_menu_shows_the_version() {
+    let Some(mut harness) = harness() else { return };
+    harness.get_by_label("Help").click();
+    harness.run_steps(2);
+    harness.get_by_label("About Gausswerk").click();
+    harness.run_steps(2);
+    assert!(harness.state().show_about);
+    harness.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
 fn help_menu_lists_plugins() {
     let Some(mut harness) = harness() else { return };
     harness.get_by_label("Help").click();
@@ -4946,7 +4957,10 @@ fn opening_over_unsaved_changes_asks_first() {
     assert!(harness.state().unsaved_prompt.is_some());
     assert_eq!(harness.state().file_name, "edited");
     // The title marks the unsaved changes.
-    assert_eq!(harness.state().title, "edited • — Gausswerk");
+    assert_eq!(
+        harness.state().title,
+        format!("edited • — Gausswerk {}", env!("CARGO_PKG_VERSION"))
+    );
 
     harness.get_by_label("Cancel").click();
     harness.step();
@@ -5735,6 +5749,16 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
     panic!("the pick never finished");
 }
 
+/// Clicks the Measure tool's Set length, scrolled into view first: the
+/// options bar scrolls when it's too narrow for them all.
+fn click_set_length(harness: &mut Harness<'_, GausswerkApp>) {
+    harness.get_by_label("Set length").scroll_to_me();
+    for _ in 0..4 {
+        harness.step();
+    }
+    harness.get_by_label("Set length").click();
+}
+
 #[test]
 fn measure_and_set_length_scale_the_scene() {
     let Some(mut harness) = harness() else {
@@ -5751,7 +5775,9 @@ fn measure_and_set_length_scale_the_scene() {
     let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
     click_and_pick(&mut harness, a, Modifiers::NONE);
     click_and_pick(&mut harness, b, Modifiers::NONE);
-    harness.get_by_label("Set length").click();
+    // The segment's parts along the axes.
+    harness.get_by_label_contains("ΔX 0.5");
+    click_set_length(&mut harness);
     harness.step();
     harness.step();
 
@@ -5771,6 +5797,49 @@ fn measure_and_set_length_scale_the_scene() {
     harness.step();
     assert_eq!(doc(&harness).units_per_meter, None);
     assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+}
+
+#[test]
+fn measure_from_plane_is_square_to_the_surface() {
+    // The grid with its right part raised 0.3 towards the camera: a step.
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        if p[0] > 0.2 {
+            p[2] = 0.3;
+        }
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::U, Modifiers::NONE);
+    let mode = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::ComboBox)
+        .value("Distance");
+    harness.get(mode).click();
+    harness.run_steps(2);
+    harness.get_by_label("From plane").click();
+    harness.step();
+    // The plane from the lower part, then a point up on the step, off to
+    // the side: only the height counts.
+    let low = screen_pos(&harness, glam::Vec3::new(-0.5, -0.2, 0.0));
+    let high = screen_pos(&harness, glam::Vec3::new(0.6, 0.4, 0.3));
+    click_and_pick(&mut harness, low, Modifiers::NONE);
+    harness.get_by_label_contains("Plane fitted to");
+    click_and_pick(&mut harness, high, Modifiers::NONE);
+    harness.step();
+    harness.get_by_label_contains("Last distance: 0.3000 units (0.0° off parallel)");
+    shot(&mut harness, "measure_from_plane");
+
+    // Set length scales the scene so the height is 1 m.
+    click_set_length(&mut harness);
+    harness.step();
+    harness.step();
+    let t = doc(&harness).layers[0].transform;
+    assert!((t.scale.x - 1.0 / 0.3).abs() < 0.01, "{}", t.scale);
+    // (The bar shows what the tool worked out the frame before.)
+    harness.step();
+    harness.get_by_label_contains("Last distance: 1.000 m");
 }
 
 #[test]
