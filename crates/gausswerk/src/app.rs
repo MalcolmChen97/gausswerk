@@ -201,6 +201,9 @@ pub struct GausswerkApp {
     reveal_section: Option<String>,
     /// The selection stroke being gathered on the GPU or read back from it.
     pending_selection: Option<PendingSelection>,
+    /// A step of it that a discarded pass couldn't send, for the next pass
+    /// (see `finish_frame`).
+    unsent_selection: Option<SelectionRequest>,
     /// The last edit, if it is a selection made with a key (see
     /// `SelectionStep::amend`): the key and the document state it made.
     amendable: Option<(SelectionKey, Id, u64)>,
@@ -533,6 +536,7 @@ impl GausswerkApp {
             active_tool: None,
             reveal_section: None,
             pending_selection: None,
+            unsent_selection: None,
             amendable: None,
             histogram_request: None,
             histograms: None,
@@ -756,6 +760,7 @@ impl GausswerkApp {
         self.document = Some(Arc::new(doc));
         self.history.clear();
         self.pending_selection = None;
+        self.unsent_selection = None;
         self.amendable = None;
         self.histograms = None;
         self.target_cache = None;
@@ -840,11 +845,10 @@ impl GausswerkApp {
             .is_some_and(|doc| Arc::strong_count(doc) > 1)
     }
 
-    /// Advances the background job; once it has finished, runs its edit,
-    /// then its follow-up (whose actions are done with this frame's).
-    /// Returns its message (and how it ended) then.
-    /// Advances the running job. Once it has ended: its notice and message,
-    /// and the document's revision after its edit, if it made one.
+    /// Advances the running job; once it has ended, runs its edit, then its
+    /// follow-up (whose actions are done with this frame's). Returns its
+    /// notice and message, and the document's revision after its edit, if it
+    /// made one.
     fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String, Option<u64>)> {
         // A finished job's edit waits until a project save has let go of
         // the document.
@@ -1118,6 +1122,7 @@ impl GausswerkApp {
             // busy for good. (A finished one is still read back and applied.)
             if self.pending_selection.as_ref().is_some_and(|p| !p.finished) {
                 self.pending_selection = None;
+                self.unsent_selection = None;
             }
             if let Some(command) = pending
                 && self.can_edit()
@@ -1738,6 +1743,27 @@ impl GausswerkApp {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
         }
+        // GPU work goes out with the viewport's paint callback, and egui
+        // drops a discarded pass's paint (a pass laid out again at once, as
+        // when a toast appears): it waits for the next pass, the selection
+        // step here and the pick, histograms and values left in their
+        // fields below. Without that, a stroke whose step was lost would
+        // keep the selection busy for good. The step left from before goes
+        // first, and one made now waits a pass behind it.
+        if ctx.will_discard() {
+            if request.is_some() {
+                self.unsent_selection = request;
+            }
+            self.viewport_slot = None;
+            return;
+        }
+        let request = match self.unsent_selection.take() {
+            Some(unsent) => {
+                self.unsent_selection = request;
+                Some(unsent)
+            }
+            None => request,
+        };
 
         let Some(ViewportSlot {
             painter,
@@ -1962,6 +1988,7 @@ impl GausswerkApp {
                 // A stroke the tool won't finish would keep the selection busy.
                 if self.pending_selection.as_ref().is_some_and(|p| !p.finished) {
                     self.pending_selection = None;
+                    self.unsent_selection = None;
                 }
             } else if self.transform_settings.edit_axes {
                 self.transform_settings.edit_axes = false;

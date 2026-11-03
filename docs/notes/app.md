@@ -520,6 +520,11 @@
   revision after the edit): the button shows only while the revision is still that one,
   so it never undoes a later edit, and calls `undo_document` (not a tool's own undo). The area is placed by
   its corner from last frame's size, so a size change `request_discard`s the frame.
+  A discarded pass's paint is dropped, and GPU work rides on the viewport's paint
+  callback, so `finish_frame` returns early on `ctx.will_discard()`: the selection step
+  goes to `unsent_selection` (sent first next pass), and the pick, histogram and values
+  requests stay in their fields. (Before, a job's GPU follow-up asked in the pass its
+  toast appeared in was lost, and `pending_selection` stayed set for good.)
   Tests don't open `args_os().nth(1)` (it's the test filter there). Default layout:
   viewport | Layers + Outliner / Properties, Lighting, Capture, Scene, History / Generate +
   Process panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced
