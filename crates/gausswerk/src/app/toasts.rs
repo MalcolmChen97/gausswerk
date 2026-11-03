@@ -46,6 +46,9 @@ impl Notice {
 struct Toast {
     notice: Notice,
     text: String,
+    /// The document's revision right after the edit it reports, which it
+    /// offers to undo while nothing else has changed the document.
+    undo: Option<u64>,
     /// When it's gone (`egui::InputState::time`); set on its first frame.
     until: Option<f64>,
 }
@@ -73,11 +76,25 @@ impl Toasts {
         self.list.retain(|t| t.text != text);
         self.list.push(Toast {
             notice,
+            undo: None,
             until: None,
             text,
         });
         if self.list.len() > MAX_TOASTS {
             self.list.remove(0);
+        }
+    }
+
+    /// Takes away the toast showing `text`, if there is one.
+    pub fn dismiss(&mut self, text: &str) {
+        self.list.retain(|t| t.text != text);
+    }
+
+    /// Gives the newest toast an Undo button, for the edit that left the
+    /// document at `revision`.
+    pub fn offer_undo(&mut self, revision: u64) {
+        if let Some(toast) = self.list.last_mut() {
+            toast.undo = Some(revision);
         }
     }
 
@@ -88,10 +105,12 @@ impl Toasts {
     }
 
     /// Draws them stacked up from the bottom-right corner of `rect`, newest
-    /// at the bottom, and counts their time down.
-    pub fn ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+    /// at the bottom, and counts their time down. `revision` is the
+    /// document's now: a toast still offers to undo its edit if it's the
+    /// one the document was left at. Returns whether Undo was clicked.
+    pub fn ui(&mut self, ctx: &egui::Context, rect: egui::Rect, revision: Option<u64>) -> bool {
         if self.list.is_empty() {
-            return;
+            return false;
         }
         let now = ctx.input(|i| i.time);
         for toast in &mut self.list {
@@ -101,6 +120,7 @@ impl Toasts {
         }
         let remaining = |toast: &Toast| toast.until.map_or(0.0, |until| (until - now) as f32);
         let mut closed = None;
+        let mut undo = false;
         let mut hovered = false;
         let shown = egui::Area::new(egui::Id::new("toasts"))
             .order(egui::Order::Foreground)
@@ -125,6 +145,13 @@ impl Toasts {
                                                 .size(16.0),
                                         );
                                         ui.add(egui::Label::new(&toast.text).wrap());
+                                        if toast.undo.is_some()
+                                            && toast.undo == revision
+                                            && ui.button("Undo").clicked()
+                                        {
+                                            undo = true;
+                                            closed = Some(i);
+                                        }
                                         if ui
                                             .small_button(icons::X)
                                             .on_hover_text("Dismiss")
@@ -163,5 +190,6 @@ impl Toasts {
             let wait = (soonest - FADE).max(0.0);
             ctx.request_repaint_after(std::time::Duration::from_secs_f32(wait));
         }
+        undo
     }
 }

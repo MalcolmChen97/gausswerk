@@ -344,9 +344,16 @@ impl TabViewer for GausswerkApp {
 }
 
 impl GausswerkApp {
-    fn viewport_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn viewport_tab(&mut self, ui: &mut egui::Ui) {
         self.toolbars(ui);
-        let response = viewport::allocate(ui);
+        // In the Floating theme the gap under the options bar, which shows
+        // the scene, is the viewport's too: a drag can start there.
+        let gap = if self.theme.floating() {
+            f32::from(crate::theme::Theme::floating_gap())
+        } else {
+            0.0
+        };
+        let response = viewport::allocate(ui, gap);
         let rect = response.rect;
         self.viewport_rect = rect;
         let (primary_down, primary_released, alt) = ui.input(|i| {

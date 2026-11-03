@@ -95,6 +95,7 @@ enum AppCommand {
     OriginAxes,
     ViewCube,
     ResetLayout,
+    HidePanels,
     NewWorkspace,
     /// Index into the workspaces.
     Workspace(usize),
@@ -581,6 +582,16 @@ impl GausswerkApp {
             .keywords(&["navigation", "show", "hide"])
             .checked(view.view_cube),
             Entry::app(
+                "Hide Panels",
+                "Window menu",
+                icons::CORNERS_OUT,
+                AppCommand::HidePanels,
+            )
+            .hint("Leave only the viewport, or bring the panels back")
+            .keys(ctx.format_shortcut(&super::HIDE_PANELS))
+            .keywords(&["fullscreen", "focus", "maximize", "dock", "show"])
+            .checked(self.panels_hidden),
+            Entry::app(
                 "Reset Layout",
                 "Window menu",
                 icons::LAYOUT,
@@ -846,6 +857,7 @@ impl GausswerkApp {
             AppCommand::OriginAxes => self.view_settings.origin_axes ^= true,
             AppCommand::ViewCube => self.view_settings.view_cube ^= true,
             AppCommand::ResetLayout => self.reset_layout(),
+            AppCommand::HidePanels => self.toggle_panels(ctx),
             AppCommand::NewWorkspace => self.new_workspace(),
             AppCommand::Workspace(i) => self.switch_workspace(i),
             AppCommand::Theme(theme) => {

@@ -429,7 +429,15 @@
   (tab bar its top, the active tab a pill), and no tab bar over the viewport (hidden each
   frame while it's alone in its leaf, with `hidable_tab_bars`); the menu, status and
   options bars and the tool strip are cards too (`Theme::bar_frame`). Cards don't take
-  the viewport's input: clicks on them, and in the gaps, stay the panels' and the dock's. App-side editing
+  the viewport's input: clicks on them, and in the gaps, stay the panels' and the dock's,
+  except the gap under the options bar, which `viewport::allocate(ui, extend_up)` gives
+  the viewport (its rect, so the camera's too, starts there). In this theme the running
+  job shows in a tray card at the viewport's bottom-left (`jobs_tray`: name, progress,
+  Cancel) instead of the status bar. Window → Hide Panels (Ctrl+Space, any theme;
+  `panels_hidden`) skips the menu bar, status bar and dock and calls `viewport_tab` in a
+  bare `CentralPanel` (a gap from the edges in Floating); the tool strip and options bar
+  stay, a toast (not `notify`: the status bar would keep the message) says how to get
+  the panels back and is dismissed when they come back, and the jobs tray shows the job. App-side editing
   helpers (import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
   (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
   window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
@@ -477,7 +485,10 @@
   four stack in an `Order::Foreground` area at the viewport's bottom-right; the same text
   again restarts its toast. They stay 4 s (errors 10 s), counted in `InputState::time`
   from their first frame, held while hovered, fade over the last 0.4 s, and can be
-  dismissed; repaints are asked for only when the next fade starts. The area is placed by
+  dismissed; repaints are asked for only when the next fade starts. A finished job that
+  made an edit offers Undo on its toast (`Toasts::offer_undo` with the document's
+  revision after the edit): the button shows only while the revision is still that one,
+  so it never undoes a later edit, and calls `undo_document` (not a tool's own undo). The area is placed by
   its corner from last frame's size, so a size change `request_discard`s the frame.
   Tests don't open `args_os().nth(1)` (it's the test filter there). Default layout:
   viewport | Layers + Outliner / Properties, Lighting, Capture, Scene, History / Generate +

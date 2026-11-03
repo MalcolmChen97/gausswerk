@@ -1882,6 +1882,69 @@ fn every_theme_renders() {
     }
 }
 
+#[test]
+fn hide_panels_leaves_the_viewport() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    for theme in [crate::theme::Theme::Graphite, crate::theme::Theme::Floating] {
+        theme.apply(&harness.ctx);
+        harness.state_mut().theme = theme;
+        // Panels take a frame to size themselves in a new theme.
+        harness.step();
+        harness.step();
+        let docked = harness.state().viewport_rect;
+        assert!(harness.query_by_label("File").is_some());
+        key(&mut harness, Key::Space, Modifiers::COMMAND);
+        harness.step();
+        assert!(harness.state().panels_hidden);
+        // No menu bar or panels; the viewport has their room.
+        assert!(harness.query_by_label("File").is_none());
+        let alone = harness.state().viewport_rect;
+        assert!(alone.contains_rect(docked), "{alone:?} {docked:?}");
+        assert!(alone.area() > docked.area() * 1.2, "{alone:?} {docked:?}");
+        // The tool strip stays.
+        assert!(harness.query_by_label("Navigate (Esc)").is_some());
+        shot(&mut harness, &format!("panels_hidden_{}", theme.label()));
+        key(&mut harness, Key::Space, Modifiers::COMMAND);
+        harness.step();
+        assert!(!harness.state().panels_hidden);
+        assert!(harness.query_by_label("File").is_some());
+        // The notice about getting them back goes with them, and was never
+        // the status bar's.
+        assert!(harness.query_by_label_contains("Panels hidden").is_none());
+        harness.step();
+        assert_eq!(harness.state().viewport_rect, docked, "{theme:?}");
+    }
+}
+
+#[test]
+fn a_finished_job_s_toast_undoes_its_edit() {
+    let Some(mut harness) = harness_with(holed_surface()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // In the Floating theme, which shows the job in the tray.
+    let theme = crate::theme::Theme::Floating;
+    theme.apply(&harness.ctx);
+    harness.state_mut().theme = theme;
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    open_panel(&mut harness, "Fill Holes");
+    harness.get_by_label("Fill holes").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    assert_eq!(doc(&harness).layers.len(), 2);
+    harness.get_by_label("Undo").click();
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).layers.len(), 1);
+    // The toast went with it.
+    assert!(harness.query_by_label("Undo").is_none());
+}
+
 /// Presses at `a` and moves to `b` without releasing.
 fn press_and_move(harness: &mut Harness<'_, GausswerkApp>, a: Pos2, b: Pos2) {
     let press = Event::PointerButton {

@@ -294,6 +294,9 @@ pub struct GausswerkApp {
     title: String,
     /// The Controls window (Help → Controls, F1) is open.
     show_controls: bool,
+    /// Only the viewport is shown: the menu bar, status bar and dock are
+    /// hidden (Window → Hide Panels, Ctrl+Space).
+    panels_hidden: bool,
     /// The About window (Help → About Gausswerk) is open.
     show_about: bool,
     /// The Licenses window (Help → Licenses) is open.
@@ -398,6 +401,9 @@ const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 const SAVE_PROJECT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+/// Hides the panels, leaving the viewport, or shows them again.
+pub(crate) const HIDE_PANELS: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Space);
 const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     egui::Key::S,
@@ -568,6 +574,7 @@ impl GausswerkApp {
             close_after_saves: false,
             title: String::new(),
             show_controls: false,
+            panels_hidden: false,
             show_about: false,
             show_licenses: false,
             show_plugins: false,
@@ -835,20 +842,148 @@ impl GausswerkApp {
     /// Advances the background job; once it has finished, runs its edit,
     /// then its follow-up (whose actions are done with this frame's).
     /// Returns its message (and how it ended) then.
-    fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String)> {
+    /// Advances the running job. Once it has ended: its notice and message,
+    /// and the document's revision after its edit, if it made one.
+    fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String, Option<u64>)> {
         // A finished job's edit waits until a project save has let go of
         // the document.
         if self.is_saving() {
             return None;
         }
         let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
+        let mut edited = None;
         if let Some(command) = finished.command {
             self.execute(command);
+            edited = self.document.as_ref().map(|doc| doc.revision);
         }
         if let Some(follow_up) = finished.follow_up {
             self.run_follow_up(follow_up);
         }
-        Some((finished.notice, finished.message))
+        Some((finished.notice, finished.message, edited))
+    }
+
+    /// The menu bar, the status bar and the dock, the bars framed by
+    /// `menu_margin` and `status_margin` in the Floating theme.
+    fn panels_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        menu_margin: egui::Margin,
+        status_margin: egui::Margin,
+    ) {
+        let mut menu = egui::Panel::top("menu");
+        if let Some(frame) = self.theme.bar_frame(ui.style(), menu_margin) {
+            menu = menu.frame(frame);
+        }
+        menu.show(ui, |ui| self.menu_bar(ui, ctx));
+
+        let mut status = egui::Panel::bottom("status");
+        if let Some(frame) = self.theme.bar_frame(ui.style(), status_margin) {
+            status = status.frame(frame);
+        }
+        status.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                // Files being written come first, in the accent color: quitting
+                // waits for them.
+                if !self.loader.saves().is_empty() {
+                    ui.spinner();
+                    let labels: Vec<String> = self
+                        .loader
+                        .saves()
+                        .iter()
+                        .map(project::saving_label)
+                        .collect();
+                    let color = ui.visuals().selection.stroke.color;
+                    ui.label(egui::RichText::new(labels.join(", ")).strong().color(color));
+                    ui.separator();
+                }
+                let tray = self.theme.floating();
+                if let Some((name, handle)) = self.jobs.running().filter(|_| !tray) {
+                    if ui.button("Cancel").clicked() {
+                        handle.cancel();
+                    }
+                    ui.add(
+                        egui::ProgressBar::new(handle.fraction())
+                            .desired_width(160.0)
+                            .show_percentage()
+                            .animate(true),
+                    );
+                    ui.label(format!("{name}…"));
+                } else if self.loader.is_loading() {
+                    ui.spinner();
+                    ui.label("Loading…");
+                } else if self.document.is_some() {
+                    let selected = match self.face_counts.selected {
+                        0 => format!("{} selected", format_count(self.counts.selected)),
+                        n => format!(
+                            "{} splats and {} faces selected",
+                            format_count(self.counts.selected),
+                            format_count(n)
+                        ),
+                    };
+                    ui.label(format!(
+                        "{}{}: {} — {selected}",
+                        self.file_name,
+                        if self.has_unsaved_changes() {
+                            " •"
+                        } else {
+                            ""
+                        },
+                        self.status,
+                    ));
+                } else {
+                    ui.label(&self.status);
+                }
+                if self.document.is_some() {
+                    let hint = self.usage_hint();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
+                    });
+                }
+            });
+        });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                // The dock needs `&mut self` as its tab viewer while also
+                // borrowing the dock state, which lives in `self`. Taking the
+                // state out for the duration sidesteps the double borrow.
+                let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
+                self.docked.clear();
+                self.docked
+                    .extend(dock.iter_all_tabs().map(|(_, tab)| tab.clone()));
+                // In the Floating theme the viewport has no tab bar: it's
+                // what the cards float over. (Unless panels were docked as
+                // tabs beside it, which would then be out of reach.)
+                let floating = self.theme.floating();
+                if let Some(path) = dock.find_tab(&Tab::Viewport) {
+                    let node = &mut dock[path.node_path()];
+                    let alone = node.tabs_count() == 1;
+                    node.set_tab_bar_hidden(floating && alone);
+                }
+                egui_dock::DockArea::new(&mut dock)
+                    .style(self.theme.dock_style(ui.style()))
+                    .show_close_buttons(true)
+                    .hidable_tab_bars(floating)
+                    .show_inside(ui, self);
+                self.dock = dock;
+            });
+    }
+
+    /// Hides the menu bar, status bar and dock, leaving the viewport (with
+    /// its tool strip and options bar), or shows them again.
+    pub(super) fn toggle_panels(&mut self, ctx: &egui::Context) {
+        self.panels_hidden ^= true;
+        // Say how to get them back (the menu bar is gone too): in a toast
+        // only, as the status bar is hidden and would keep the message.
+        let keys = ctx.format_shortcut(&HIDE_PANELS);
+        let message = format!("Panels hidden. {keys} shows them again.");
+        if self.panels_hidden {
+            self.toasts.push(Notice::Info, message);
+        } else {
+            self.toasts.dismiss(&message);
+        }
     }
 
     /// Shows `message` in the status bar and as a toast.
@@ -1805,6 +1940,9 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::F1)) {
             self.show_controls ^= true;
         }
+        if pressed(HIDE_PANELS) {
+            self.toggle_panels(ctx);
+        }
         if pressed(OPEN) {
             self.loader.open_dialog(ctx, LoadMode::Open);
         }
@@ -2044,6 +2182,20 @@ impl GausswerkApp {
                     .clicked()
                 {
                     self.new_workspace();
+                    ui.close();
+                }
+                let hide = egui::Button::new(if self.panels_hidden {
+                    "Show Panels"
+                } else {
+                    "Hide Panels"
+                })
+                .shortcut_text(ctx.format_shortcut(&HIDE_PANELS));
+                if ui
+                    .add(hide)
+                    .on_hover_text("Leave only the viewport, or bring the panels back")
+                    .clicked()
+                {
+                    self.toggle_panels(ctx);
                     ui.close();
                 }
                 ui.separator();
@@ -2294,8 +2446,11 @@ impl eframe::App for GausswerkApp {
             ctx.request_repaint();
         }
         // After the sync, which shows the scene summary when splats change.
-        if let Some((notice, message)) = job_message {
+        if let Some((notice, message, edited)) = job_message {
             self.notify(notice, message);
+            if let Some(revision) = edited {
+                self.toasts.offer_undo(revision);
+            }
         }
         self.frame_target = self.transform_target();
         self.tool_preview = self.next_tool_preview.take();
@@ -2326,106 +2481,23 @@ impl eframe::App for GausswerkApp {
             bottom,
         };
 
-        let mut menu = egui::Panel::top("menu");
-        if let Some(frame) = self.theme.bar_frame(ui.style(), side(gap, 0)) {
-            menu = menu.frame(frame);
+        if self.panels_hidden {
+            // The viewport alone, a gap from the window's edges in the
+            // Floating theme (its tool strip and options bar are cards).
+            let margin = if self.theme.floating() { gap } else { 0 };
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.inner_margin(margin))
+                .show(ui, |ui| self.viewport_tab(ui));
+        } else {
+            self.panels_ui(ui, &ctx, side(gap, 0), side(0, gap));
         }
-        menu.show(ui, |ui| self.menu_bar(ui, &ctx));
-
-        let mut status = egui::Panel::bottom("status");
-        if let Some(frame) = self.theme.bar_frame(ui.style(), side(0, gap)) {
-            status = status.frame(frame);
-        }
-        status.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                // Files being written come first, in the accent color: quitting
-                // waits for them.
-                if !self.loader.saves().is_empty() {
-                    ui.spinner();
-                    let labels: Vec<String> = self
-                        .loader
-                        .saves()
-                        .iter()
-                        .map(project::saving_label)
-                        .collect();
-                    let color = ui.visuals().selection.stroke.color;
-                    ui.label(egui::RichText::new(labels.join(", ")).strong().color(color));
-                    ui.separator();
-                }
-                if let Some((name, handle)) = self.jobs.running() {
-                    if ui.button("Cancel").clicked() {
-                        handle.cancel();
-                    }
-                    ui.add(
-                        egui::ProgressBar::new(handle.fraction())
-                            .desired_width(160.0)
-                            .show_percentage()
-                            .animate(true),
-                    );
-                    ui.label(format!("{name}…"));
-                } else if self.loader.is_loading() {
-                    ui.spinner();
-                    ui.label("Loading…");
-                } else if self.document.is_some() {
-                    let selected = match self.face_counts.selected {
-                        0 => format!("{} selected", format_count(self.counts.selected)),
-                        n => format!(
-                            "{} splats and {} faces selected",
-                            format_count(self.counts.selected),
-                            format_count(n)
-                        ),
-                    };
-                    ui.label(format!(
-                        "{}{}: {} — {selected}",
-                        self.file_name,
-                        if self.has_unsaved_changes() {
-                            " •"
-                        } else {
-                            ""
-                        },
-                        self.status,
-                    ));
-                } else {
-                    ui.label(&self.status);
-                }
-                if self.document.is_some() {
-                    let hint = self.usage_hint();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
-                    });
-                }
-            });
-        });
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                // The dock needs `&mut self` as its tab viewer while also
-                // borrowing the dock state, which lives in `self`. Taking the
-                // state out for the duration sidesteps the double borrow.
-                let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
-                self.docked.clear();
-                self.docked
-                    .extend(dock.iter_all_tabs().map(|(_, tab)| tab.clone()));
-                // In the Floating theme the viewport has no tab bar: it's
-                // what the cards float over. (Unless panels were docked as
-                // tabs beside it, which would then be out of reach.)
-                let floating = self.theme.floating();
-                if let Some(path) = dock.find_tab(&Tab::Viewport) {
-                    let node = &mut dock[path.node_path()];
-                    let alone = node.tabs_count() == 1;
-                    node.set_tab_bar_hidden(floating && alone);
-                }
-                egui_dock::DockArea::new(&mut dock)
-                    .style(self.theme.dock_style(ui.style()))
-                    .show_close_buttons(true)
-                    .hidable_tab_bars(floating)
-                    .show_inside(ui, self);
-                self.dock = dock;
-            });
 
         self.dialogs_ui(&ctx);
-        self.toasts.ui(&ctx, self.viewport_rect);
+        self.jobs_tray(&ctx);
+        let revision = self.document.as_ref().map(|doc| doc.revision);
+        if self.toasts.ui(&ctx, self.viewport_rect, revision) {
+            self.undo_document();
+        }
         self.controls_window(&ctx);
         self.licenses_window(&ctx);
         self.about_window(&ctx);

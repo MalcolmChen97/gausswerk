@@ -342,6 +342,7 @@ impl GausswerkApp {
                         "Ctrl+K / Ctrl+Shift+P",
                         "Find any command, tool or panel by name",
                     ),
+                    ("Ctrl+Space", "Hide the panels, or show them again"),
                 ];
                 // The other menu items' shortcuts (clipboard, selection, plugins').
                 editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));

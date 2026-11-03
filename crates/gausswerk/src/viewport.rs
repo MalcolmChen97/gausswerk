@@ -160,8 +160,13 @@ impl ViewportCallback {
 }
 
 /// Reserves the rest of `ui` for the viewport.
-pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
-    ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag())
+///
+/// `extend_up` points above the space left are the viewport's too (a gap
+/// below the options bar that shows the scene).
+pub fn allocate(ui: &mut egui::Ui, extend_up: f32) -> egui::Response {
+    let mut rect = ui.available_rect_before_wrap();
+    rect.min.y -= extend_up;
+    ui.allocate_rect(rect, egui::Sense::click_and_drag())
 }
 
 /// Mouse and movement preferences, saved between sessions.

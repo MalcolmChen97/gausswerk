@@ -672,3 +672,40 @@ pub(super) fn depth_frame(
         colors: None,
     }
 }
+
+impl super::GausswerkApp {
+    /// The running job as a card at the viewport's bottom-left corner, with
+    /// its progress and a Cancel button: in the Floating theme, where it
+    /// takes the status bar's place, and while the panels are hidden.
+    pub(super) fn jobs_tray(&mut self, ctx: &egui::Context) {
+        if !self.theme.floating() && !self.panels_hidden {
+            return;
+        }
+        let Some((name, handle)) = self.jobs.running() else {
+            return;
+        };
+        const MARGIN: f32 = 12.0;
+        let rect = self.viewport_rect;
+        egui::Area::new(egui::Id::new("jobs tray"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(rect.left_bottom() + egui::vec2(MARGIN, -MARGIN))
+            .constrain_to(rect)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{name}…"));
+                        ui.add(
+                            egui::ProgressBar::new(handle.fraction())
+                                .desired_width(160.0)
+                                .show_percentage()
+                                .animate(true),
+                        );
+                        if ui.button("Cancel").clicked() {
+                            handle.cancel();
+                        }
+                    });
+                });
+            });
+    }
+}
