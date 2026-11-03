@@ -1,6 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# The app's crates, then the built-in plugins: a crate each in
+# `crates/plugins/` (a glob over `crates/*` would take that folder for one).
+members = [
+    "crates/gausswerk",
+    "crates/gw-cli",
+    "crates/gw-core",
+    "crates/gw-io",
+    "crates/gw-plugin-api",
+    "crates/gw-plugin-example",
+    "crates/gw-plugin-wasm",
+    "crates/gw-render",
+    "crates/gw-threads",
+    "crates/plugins/*",
+]
 # Everything but gw-cli, whose `gwcli` binary would leave plain `cargo run`
 # unable to pick between it and the app. Run it with `cargo run -p gw-cli`;
 # `--workspace` (clippy, test) still covers it. Add new crates here too.
@@ -13,7 +26,8 @@ default-members = [
     "crates/gw-plugin-wasm",
     "crates/gw-render",
     "crates/gw-threads",
-    "crates/gw-tools",
+    # The built-in plugins, a crate each (see `crates/plugins/`).
+    "crates/plugins/*",
 ]
 
 [workspace.package]
@@ -27,10 +41,34 @@ gw-core = { path = "crates/gw-core" }
 gw-io = { path = "crates/gw-io" }
 gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
-gw-tools = { path = "crates/gw-tools" }
 gw-plugin-example = { path = "crates/gw-plugin-example" }
 gw-plugin-wasm = { path = "crates/gw-plugin-wasm" }
 gw-threads = { path = "crates/gw-threads" }
+# The built-in plugins.
+gw-plugin-select = { path = "crates/plugins/select" }
+gw-plugin-similar = { path = "crates/plugins/similar" }
+gw-plugin-transform = { path = "crates/plugins/transform" }
+gw-plugin-align = { path = "crates/plugins/align" }
+gw-plugin-crop = { path = "crates/plugins/crop" }
+gw-plugin-lattice = { path = "crates/plugins/lattice" }
+gw-plugin-paint = { path = "crates/plugins/paint" }
+gw-plugin-measure = { path = "crates/plugins/measure" }
+gw-plugin-level = { path = "crates/plugins/level" }
+gw-plugin-layers = { path = "crates/plugins/layers" }
+gw-plugin-outliner = { path = "crates/plugins/outliner" }
+gw-plugin-primitives = { path = "crates/plugins/primitives" }
+gw-plugin-fill = { path = "crates/plugins/fill" }
+gw-plugin-decimate = { path = "crates/plugins/decimate" }
+gw-plugin-mesh-to-splats = { path = "crates/plugins/mesh-to-splats" }
+gw-plugin-splats-to-mesh = { path = "crates/plugins/splats-to-mesh" }
+gw-plugin-outer-shell = { path = "crates/plugins/outer-shell" }
+gw-plugin-lighting = { path = "crates/plugins/lighting" }
+gw-plugin-capture = { path = "crates/plugins/capture" }
+gw-plugin-formats = { path = "crates/plugins/formats" }
+gw-plugin-clipboard = { path = "crates/plugins/clipboard" }
+gw-plugin-edit-menu = { path = "crates/plugins/edit-menu" }
+gw-plugin-attributes = { path = "crates/plugins/attributes" }
+gw-plugin-view-menu = { path = "crates/plugins/view-menu" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }

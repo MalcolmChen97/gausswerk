@@ -5,7 +5,7 @@
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
   message, and a `follow_up`, set with `.then(|ctx| ..)`: a `FollowUp`, `Box<dyn for<'a>
   FnOnce(&mut EditorContext<'a>) + Send>`, for GPU work and other things only the UI
-  thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_tools::job_ui::PanelJob`
+  thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_plugin_api::widgets::PanelJob`
   shows it in a panel). On a worker thread (`Background`, through `threads::spawn` over
   `gw_threads::spawn`: a Web Worker in the threaded web build), with its parallel loops on
   the background pool; in the single-threaded web build on the UI thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
@@ -17,27 +17,40 @@
   frame's, before the render that a selection step needs; the job's message is the status.
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
-  `app/plugins.rs::registry()` loads `gw_tools::BuiltIn`, then each plugin crate behind its
-  Cargo feature of `gausswerk` (`example-plugin` → `crates/gw-plugin-example`, a Probe tool
+  `app/plugins.rs::registry()` loads each plugin crate behind its Cargo feature of
+  `gausswerk`: first the built-ins, a crate each in `crates/plugins/` (`gw-plugin-crop`,
+  feature `plugin-crop`, ...; all on by default via `builtin-plugins`, so
+  `--no-default-features` builds the app with none), then `example-plugin` →
+  `crates/gw-plugin-example` (a Probe tool
   a Thin Out dialog, a Height Filter dialog and a Notes section of Properties, written only against `gw-plugin-api`). The API re-exports `gw_core`,
   `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
   `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
   (`interact`, or its halves `update` and `draw`; `row_matrix`, `gizmo_transform`,
-  `matrix`).
+  `matrix`), `widgets::{format_length, splat_style_ui, variation_ui, orientation_row}`,
+  `StandardView::shortcut`, `ViewSettings::{MIP_FILTER_HELP, RINGS_HELP}`.
+- Built-in plugins keep to a third party's seams: each depends on `gw-plugin-api` only
+  (formats and capture also on `gw-io`), never on another plugin, and the app names them only
+  in `registry()`; code two plugins (or a plugin and the app) share goes into
+  `gw-plugin-api`. `app/plugins.rs`'s `builtin_plugins_keep_to_the_plugin_api` test checks
+  both (the manifests, and the app's sources for `gw_plugin_*` paths). Registration order is
+  the tool strip's order within a group, the Properties sections' and the menu items';
+  Select by Attributes registers after the Edit Menu plugin to join its "select" group. The
+  axes editor (D) is the app's, not a plugin's: the app owns that mode
+  (`app/axes_editor.rs`). Tests reach plugins through the registry too (`tests.rs::gwproj`).
 - Menu items (`gw_plugin_api::MenuItem`, `Registry::register_menu_item`): a name, a `Menu`
   (Edit / View / Splats), a group (listed together, groups apart, in first-registration order,
   after the app's own entries: `app/menus.rs::layout`), an optional `KeyboardShortcut`, hints,
   `enabled(ctx)` (default `ctx.can_edit`) and `run(ctx)` with the same `EditorContext` as
   panels. The Edit menu's Select All/None/Invert, Select by Attributes… (`ctx.show_panel`),
-  Delete, Split Off Selected Faces, Hide/Unhide and Lock/Unlock are `gw_tools::edit_menu`
-  items. Cut/Copy/Paste/Duplicate are `gw_tools::clipboard_menu` items sharing one
+  Delete, Split Off Selected Faces, Hide/Unhide and Lock/Unlock are `gw_plugin_edit_menu`
+  items. Cut/Copy/Paste/Duplicate are `gw_plugin_clipboard` items sharing one
   `Rc<RefCell<Clipboard>>`; they answer the platform's copy/cut/paste through
   `MenuItem::clipboard` (`ClipboardCommand`: egui-winit turns Ctrl+C/X/V into `Event::Copy` /
   `Cut` / `Paste` and sends no key press, so a shortcut can't catch them), get the pasted text in
   `ctx.pasted` and put the marker text on the system clipboard with `ctx.copy_text`. The View
   menu's Frame Scene (F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
   Standard Views ▸ submenu (1/3/7, Ctrl = opposite; `view_menu::STANDARD_VIEWS`, also used by
-  the Scene tab and the options bar's Views menu) are `gw_tools::view_menu` items: camera moves
+  the Scene tab and the options bar's Views menu) are `gw_plugin_view_menu` items: camera moves
   go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
   moved to the plugin API for it). `MenuItem::checked` draws an item as a checkbox (its keys in
   the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,
@@ -67,7 +80,7 @@
   undoable `SetPluginData` (`DataOwner::Document` / `Layer(i)`), saved in projects. The
   example's Notes panel keeps a note per layer (`example/note`), committing the text on leaving
   the field so typing is one undo step.
-- More of the context, added when Lighting and Capture moved into `gw-tools`:
+- More of the context, added when Lighting and Capture moved into the built-in plugins:
   `EditorContext::lighting` (`&mut LightingSettings`, like the selection and transform
   settings) and `environment`; `open_dialog(OpenMode)`, `set_environment`,
   `capture_environment` (a `JobHandle`), `run_folder_job` (pick a folder, then a job on it),
@@ -287,7 +300,7 @@
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as
   `EditorContext::splat_colors`, not saved), sent with every frame as `FrameExtras::splat_colors`. Tools with a
-  pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Panels in `gw-tools`:
+  pending multi-step edit get Esc/undo/redo first and can hand back a command on switch. Built-in panels:
   Transform, Layers, Outliner, Select by Attributes, Primitives, Fill Holes, Decimate, Mesh to
   Splats and Splats to Mesh. Tab, section or dialog by what it's for (`docs/plugins.md`,
   Panels): Select by Attributes is a dialog (an operation, opened from Edit → Select by

@@ -10,7 +10,7 @@
   is separate from the indices: `Document::layer_order` (bottom to top; may be stale or
   incomplete, read it through `layers_in_order`, which puts unlisted layers on top); only for
   showing, saving (projects write layers in that order) and the fallback when the active layer
-  is deleted. Layers panel (`gw_tools::LayersPanel`): rows in that order (visibility, name,
+  is deleted. Layers panel (`gw_plugin_layers::LayersPanel`): rows in that order (visibility, name,
   count); drag a row to reorder, or onto the middle of a same-kind row to merge into it
   (`egui::DragAndDrop` payload, drop line / outline + hint drawn on a foreground layer);
   double-click renames in place; right-click (or the "Layer ⏷" menu for the active layer):

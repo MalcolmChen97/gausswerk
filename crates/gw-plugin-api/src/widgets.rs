@@ -3,7 +3,9 @@
 
 use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 
-use crate::{JobHandle, JobOutcome, icons};
+use gw_core::primitive::SplatStyle;
+
+use crate::{JobHandle, JobOutcome, Orientation, TransformSettings, icons};
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -226,6 +228,93 @@ impl PanelJob {
             }
         }
     }
+}
+
+/// A length in the scene's units as meters or centimeters, if the scene's
+/// scale is known (`units_per_meter`, [`gw_core::Document::units_per_meter`]),
+/// else in units: "25.0 cm", "2.500 m", "0.1234 units".
+pub fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
+    match units_per_meter {
+        Some(u) => {
+            let meters = length / u;
+            // Where it would round to "100.0 cm", meters instead.
+            if meters.abs() < 0.9995 {
+                format!("{:.1} cm", meters * 100.0)
+            } else {
+                format!("{meters:.3} m")
+            }
+        }
+        None => format!("{length:.4} units"),
+    }
+}
+
+/// Random brightness changes per splat, for the panels that make splats.
+pub fn variation_ui(ui: &mut Ui, variation: &mut f32) {
+    ui.horizontal(|ui| {
+        ui.label("Variation");
+        ui.add(egui::Slider::new(variation, 0.0..=0.5))
+            .on_hover_text("Random brightness changes per splat.");
+    });
+}
+
+/// Settings for how generated splats look, shared by the panels that make
+/// them (`id`: the grid's, unique in the panel).
+pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mut f32) {
+    egui::Grid::new(id).num_columns(2).show(ui, |ui| {
+        ui.label("Splat size");
+        ui.add(egui::Slider::new(&mut style.size, 0.3..=1.5).suffix(" × spacing"))
+            .on_hover_text("Around 0.7 the splats blend into a closed surface.");
+        ui.end_row();
+        ui.label("Thickness");
+        ui.add(egui::Slider::new(&mut style.thickness, 0.01..=1.0))
+            .on_hover_text("1 makes round blobs, small values flat discs.");
+        ui.end_row();
+        ui.label("Opacity");
+        ui.add(egui::Slider::new(&mut style.opacity, 0.01..=1.0));
+        ui.end_row();
+        ui.label("Jitter");
+        ui.add(egui::Slider::new(jitter, 0.0..=1.0))
+            .on_hover_text("Moves splats randomly so their regular pattern doesn't show.");
+        ui.end_row();
+    });
+}
+
+/// The Global / Local switch of [`TransformSettings::orientation`], plus
+/// editing the selection's local axes ([`TransformSettings::edit_axes`]).
+/// The app shows it for tools that [`crate::Tool::uses_orientation`].
+/// Returns `true` if Auto was clicked: go back to automatic axes
+/// ([`crate::EditorContext::set_local_axes`] with `None`).
+pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_selection: bool) -> bool {
+    let mut auto = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Axes");
+        for o in Orientation::ALL {
+            ui.selectable_value(&mut settings.orientation, o, o.label())
+                .on_hover_text(match o {
+                    Orientation::Global => "The world's axes.",
+                    Orientation::Local => {
+                        "A layer's own axes, or a selection's: X along its longest side and                          Y up, or across a flat patch (its normal)."
+                    }
+                });
+        }
+        ui.add_enabled_ui(has_selection, |ui| {
+            let edit = ui
+                .toggle_value(&mut settings.edit_axes, "Edit (D)")
+                .on_hover_text(
+                    "Turn the selection's local axes with a gizmo, without moving it.                      Hold D to edit briefly; Ctrl snaps to 15°.",
+                );
+            if edit.changed() && settings.edit_axes {
+                settings.orientation = Orientation::Local;
+            }
+            auto = ui
+                .button("Auto")
+                .on_hover_text("Go back to the axes worked out from the selection's shape.")
+                .clicked();
+        })
+        .response
+        .on_disabled_hover_text("Only for a selection's local axes. Select something first.");
+    });
+    auto
 }
 
 #[cfg(test)]

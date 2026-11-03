@@ -32,6 +32,7 @@ macro_rules! editor_context {
 }
 
 mod about;
+mod axes_editor;
 mod capture;
 mod dialogs;
 mod dock;
@@ -41,7 +42,7 @@ mod licenses;
 mod menus;
 mod orientation;
 mod palette;
-mod plugins;
+pub(crate) mod plugins;
 mod project;
 mod properties;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
@@ -241,7 +242,7 @@ pub struct GausswerkApp {
     target_stats: Option<SelectionStats>,
     /// The local axes are being turned (Edit axes on, or D held) this frame.
     editing_axes: bool,
-    axes_editor: gw_tools::AxesEditor,
+    axes_editor: axes_editor::AxesEditor,
     /// The left button was held down in the viewport last frame: Escape
     /// then cancels that drag rather than the tool.
     viewport_press: bool,
@@ -553,7 +554,7 @@ impl GausswerkApp {
             editing_axes: false,
             viewport_press: false,
             press_cancelled: false,
-            axes_editor: gw_tools::AxesEditor::default(),
+            axes_editor: axes_editor::AxesEditor::default(),
             viewport_slot: None,
             backdrop: None,
             viewport_rect: egui::Rect::NOTHING,
@@ -1923,7 +1924,7 @@ impl GausswerkApp {
         }
 
         // Copy, paste and the view keys are menu items
-        // (`gw_tools::{clipboard_menu, view_menu}`), run by `menu_shortcuts`.
+        // (the Clipboard and View Menu plugins), run by `menu_shortcuts`.
         let shift_cmd = M::COMMAND | M::SHIFT;
         // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
         let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
@@ -2101,7 +2102,7 @@ impl GausswerkApp {
             });
             ui.menu_button("Edit", |ui| {
                 self.undo_redo_items(ui);
-                // Cut, copy and paste come first (`gw_tools::clipboard_menu`).
+                // Cut, copy and paste come first (the Clipboard plugin).
                 self.menu_items_ui(ui, Menu::Edit);
             });
             ui.menu_button("View", |ui| {
@@ -2111,7 +2112,7 @@ impl GausswerkApp {
                 ui.checkbox(&mut view.origin_axes, "Origin axes");
                 ui.checkbox(&mut view.view_cube, "View cube");
                 // Framing, the projection, Mip filter, rings and standard
-                // views (`gw_tools::view_menu`).
+                // views (the View Menu plugin).
                 self.menu_items_ui(ui, Menu::View);
                 ui.separator();
                 self.view_settings_ui(ui, true);
@@ -2292,10 +2293,10 @@ impl GausswerkApp {
         }
         if !in_menu {
             ui.horizontal_wrapped(|ui| {
-                for (side, shortcut) in gw_tools::view_menu::STANDARD_VIEWS {
+                for side in gw_plugin_api::StandardView::ALL {
                     if ui
                         .button(side.label())
-                        .on_hover_text(ui.ctx().format_shortcut(&shortcut))
+                        .on_hover_text(ui.ctx().format_shortcut(&side.shortcut()))
                         .clicked()
                     {
                         self.move_camera(CameraMove::Look(side));

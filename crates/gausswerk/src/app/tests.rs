@@ -62,6 +62,17 @@ fn hardware_first_setup() -> eframe::egui_wgpu::WgpuSetup {
     WgpuSetup::CreateNew(setup)
 }
 
+/// The `.gwproj` format, as the app's plugins registered it: tests reach
+/// plugins through the registry, as the app does, not by their types.
+fn gwproj() -> std::sync::Arc<dyn gw_plugin_api::ProjectFormat> {
+    super::plugins::registry()
+        .project_formats()
+        .iter()
+        .find(|f| f.extensions().contains(&gw_io::project::EXTENSION))
+        .expect("the File Formats plugin registers .gwproj")
+        .clone()
+}
+
 /// Builds the app with a GPU, or returns `None` on machines without one.
 fn harness() -> Option<Harness<'static, GausswerkApp>> {
     harness_with(grid_cloud())
@@ -453,21 +464,27 @@ fn help_menu_lists_plugins() {
     harness.run_steps(2);
     harness.get_by_label("Plugins").click();
     harness.run_steps(2);
-    harness.get_by_label("Built-in tools");
-    let builtin = harness
-        .state()
-        .registry
-        .plugins()
-        .next()
-        .expect("built-ins");
-    assert!(builtin.tools.contains(&"Box Select"), "{:?}", builtin.tools);
-    assert!(builtin.panels.contains(&"Layers"), "{:?}", builtin.panels);
+    // Each built-in feature is a plugin of its own, listed by name.
+    harness.get_by_label("Selection Tools");
+    let registry = &harness.state().registry;
+    let plugin = |name| {
+        registry
+            .plugins()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no {name} plugin"))
+    };
+    let select = plugin("Selection Tools");
+    assert!(select.tools.contains(&"Box Select"), "{:?}", select.tools);
+    let layers = plugin("Layers");
+    assert!(layers.panels.contains(&"Layers"), "{:?}", layers.panels);
+    let formats = plugin("File Formats");
     assert!(
-        builtin.formats.contains(&"3DGS PLY"),
+        formats.formats.contains(&"3DGS PLY"),
         "{:?}",
-        builtin.formats
+        formats.formats
     );
-    assert!(builtin.menu_items.contains(&"Hide Selected"));
+    let edit = plugin("Edit Menu");
+    assert!(edit.menu_items.contains(&"Hide Selected"));
 }
 
 /// eframe's storage, in memory.
@@ -766,7 +783,7 @@ fn workspaces_are_saved() {
     assert!(layout.find_tab(&dock::Tab::Properties).is_some());
 }
 
-/// The Edit menu's commands are menu items registered by `gw-tools`; their
+/// The Edit menu's commands are menu items of the Edit Menu plugin; their
 /// shortcuts need their modifiers exactly, and letters don't fire while
 /// flying.
 /// Opens the command palette, types `query` and runs the best match.
@@ -1041,7 +1058,8 @@ fn the_example_plugins_panels_and_menu_item_work() {
     harness.run_steps(2);
     let note = |h: &Harness<'_, GausswerkApp>| {
         let data = &doc(h).layers[0].plugin_data;
-        data.get(gw_plugin_example::NOTE_KEY).cloned()
+        // The example plugin's `NOTE_KEY`, as it's saved in projects.
+        data.get("example/note").cloned()
     };
     assert_eq!(note(&harness).as_deref(), Some("the porch"));
     assert_eq!(harness.state().history.undo_name(), Some("Edit Note"));
@@ -2723,7 +2741,7 @@ fn orthographic_views_and_standard_views() {
     assert_eq!(harness.state().camera.projection, Projection::Perspective);
 }
 
-/// The view keys and toggles are View menu items (`gw_tools::view_menu`):
+/// The view keys and toggles are View menu items (the View Menu plugin):
 /// checkboxes and a submenu in the menu, run by their keys, but not while
 /// flying.
 #[test]
@@ -5932,11 +5950,8 @@ fn real_project_pick_latency() {
         eprintln!("GAUSSWERK_TEST_PROJECT not set");
         return;
     };
-    use gw_plugin_api::ProjectFormat as _;
     let data = std::fs::read(&path).unwrap();
-    let project = gw_tools::GwProject
-        .read(&data, &gw_io::mesh::no_files)
-        .unwrap();
+    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
     let Some(mut harness) = harness() else {
         return;
     };
@@ -6000,11 +6015,8 @@ fn real_project_contact_shadows() {
         eprintln!("GAUSSWERK_TEST_PROJECT not set");
         return;
     };
-    use gw_plugin_api::ProjectFormat as _;
     let data = std::fs::read(&path).unwrap();
-    let project = gw_tools::GwProject
-        .read(&data, &gw_io::mesh::no_files)
-        .unwrap();
+    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
     drop(data);
     let Some(mut harness) = harness() else {
         return;

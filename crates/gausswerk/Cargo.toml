@@ -7,6 +7,62 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+default = ["builtin-plugins"]
+# The built-in tools, panels, menu items and formats: a plugin crate each
+# (`crates/plugins/`), written against the plugin API only, as a third
+# party's would be. `--no-default-features` builds the bare app, which
+# shows that it doesn't depend on any of them; add some back with e.g.
+# `--features plugin-layers,plugin-formats`.
+builtin-plugins = [
+    "plugin-select",
+    "plugin-similar",
+    "plugin-transform",
+    "plugin-align",
+    "plugin-crop",
+    "plugin-lattice",
+    "plugin-paint",
+    "plugin-measure",
+    "plugin-level",
+    "plugin-layers",
+    "plugin-outliner",
+    "plugin-primitives",
+    "plugin-fill",
+    "plugin-decimate",
+    "plugin-mesh-to-splats",
+    "plugin-splats-to-mesh",
+    "plugin-outer-shell",
+    "plugin-lighting",
+    "plugin-capture",
+    "plugin-formats",
+    "plugin-clipboard",
+    "plugin-edit-menu",
+    "plugin-attributes",
+    "plugin-view-menu",
+]
+plugin-select = ["dep:gw-plugin-select"]
+plugin-similar = ["dep:gw-plugin-similar"]
+plugin-transform = ["dep:gw-plugin-transform"]
+plugin-align = ["dep:gw-plugin-align"]
+plugin-crop = ["dep:gw-plugin-crop"]
+plugin-lattice = ["dep:gw-plugin-lattice"]
+plugin-paint = ["dep:gw-plugin-paint"]
+plugin-measure = ["dep:gw-plugin-measure"]
+plugin-level = ["dep:gw-plugin-level"]
+plugin-layers = ["dep:gw-plugin-layers"]
+plugin-outliner = ["dep:gw-plugin-outliner"]
+plugin-primitives = ["dep:gw-plugin-primitives"]
+plugin-fill = ["dep:gw-plugin-fill"]
+plugin-decimate = ["dep:gw-plugin-decimate"]
+plugin-mesh-to-splats = ["dep:gw-plugin-mesh-to-splats"]
+plugin-splats-to-mesh = ["dep:gw-plugin-splats-to-mesh"]
+plugin-outer-shell = ["dep:gw-plugin-outer-shell"]
+plugin-lighting = ["dep:gw-plugin-lighting"]
+plugin-capture = ["dep:gw-plugin-capture"]
+plugin-formats = ["dep:gw-plugin-formats"]
+plugin-clipboard = ["dep:gw-plugin-clipboard"]
+plugin-edit-menu = ["dep:gw-plugin-edit-menu"]
+plugin-attributes = ["dep:gw-plugin-attributes"]
+plugin-view-menu = ["dep:gw-plugin-view-menu"]
 # Plugins beyond the built-in tools, each a crate of its own (see
 # docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
 example-plugin = ["dep:gw-plugin-example"]
@@ -26,9 +82,32 @@ gw-core.workspace = true
 gw-io.workspace = true
 gw-render.workspace = true
 gw-plugin-api.workspace = true
-gw-tools.workspace = true
 gw-threads.workspace = true
 gw-plugin-example = { workspace = true, optional = true }
+gw-plugin-select = { workspace = true, optional = true }
+gw-plugin-similar = { workspace = true, optional = true }
+gw-plugin-transform = { workspace = true, optional = true }
+gw-plugin-align = { workspace = true, optional = true }
+gw-plugin-crop = { workspace = true, optional = true }
+gw-plugin-lattice = { workspace = true, optional = true }
+gw-plugin-paint = { workspace = true, optional = true }
+gw-plugin-measure = { workspace = true, optional = true }
+gw-plugin-level = { workspace = true, optional = true }
+gw-plugin-layers = { workspace = true, optional = true }
+gw-plugin-outliner = { workspace = true, optional = true }
+gw-plugin-primitives = { workspace = true, optional = true }
+gw-plugin-fill = { workspace = true, optional = true }
+gw-plugin-decimate = { workspace = true, optional = true }
+gw-plugin-mesh-to-splats = { workspace = true, optional = true }
+gw-plugin-splats-to-mesh = { workspace = true, optional = true }
+gw-plugin-outer-shell = { workspace = true, optional = true }
+gw-plugin-lighting = { workspace = true, optional = true }
+gw-plugin-capture = { workspace = true, optional = true }
+gw-plugin-formats = { workspace = true, optional = true }
+gw-plugin-clipboard = { workspace = true, optional = true }
+gw-plugin-edit-menu = { workspace = true, optional = true }
+gw-plugin-attributes = { workspace = true, optional = true }
+gw-plugin-view-menu = { workspace = true, optional = true }
 log = "0.4.34"
 rfd = "0.17.2"
 glam.workspace = true

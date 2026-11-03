@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
-use gw_plugin_api::{CameraMove, Menu, SelectionSettings, ToolGroup, icons, widgets};
+use gw_plugin_api::{CameraMove, Menu, SelectionSettings, StandardView, ToolGroup, icons, widgets};
 use gw_render::{OrbitCamera, Projection};
 
 use super::GausswerkApp;
@@ -187,7 +187,7 @@ impl GausswerkApp {
         let mut auto_axes = false;
         if tool.uses_orientation() {
             ui.separator();
-            auto_axes = gw_tools::orientation_row(ui, &mut self.transform_settings, has_selection);
+            auto_axes = widgets::orientation_row(ui, &mut self.transform_settings, has_selection);
         }
         separated(ui, |ui| tool.options_ui(ui));
         if auto_axes {
@@ -215,8 +215,8 @@ impl GausswerkApp {
             }
         }
         ui.menu_button("Views", |ui| {
-            for (side, shortcut) in gw_tools::view_menu::STANDARD_VIEWS {
-                let keys = ui.ctx().format_shortcut(&shortcut);
+            for side in StandardView::ALL {
+                let keys = ui.ctx().format_shortcut(&side.shortcut());
                 if ui
                     .add(egui::Button::new(side.label()).shortcut_text(keys))
                     .clicked()
@@ -411,14 +411,14 @@ fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCa
         response
     };
     toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
-        .on_hover_text(gw_tools::view_menu::RINGS_HELP);
+        .on_hover_text(ViewSettings::RINGS_HELP);
     toggle(
         ui,
         &mut view.mip_filter,
         icons::WAVE_SINE,
         "Mip-Splatting filter (M)",
     )
-    .on_hover_text(gw_tools::view_menu::MIP_FILTER_HELP);
+    .on_hover_text(ViewSettings::MIP_FILTER_HELP);
     ui.separator();
     toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
         .on_hover_text("Click a face to look from that side; drag to orbit.");

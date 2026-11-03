@@ -1,0 +1,15 @@
+[package]
+name = "gw-plugin-formats"
+description = "Gausswerk plugin: Splat, mesh and project file formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Like a third-party plugin, it builds against the plugin API only (which
+# re-exports gw-core, glam and egui), so it can't reach into the app or
+# other plugins.
+# gw-io reads and writes the files.
+[dependencies]
+gw-plugin-api.workspace = true
+gw-io.workspace = true

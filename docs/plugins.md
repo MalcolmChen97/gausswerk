@@ -1,19 +1,27 @@
 # Writing a plugin
 
 Every feature in Gausswerk, built-in or not, is added through the plugin API
-(`crates/gw-plugin-api`). The built-in tools are a plugin too (`gw_tools::BuiltIn`),
-and they use the same API you will. This guide walks through it with
-`crates/gw-plugin-example`, a small plugin with one of each thing you can register, plus GPU
-filters, settings and plugin data. Copy it to start yours. For the parts it doesn't show
-(jobs, picks, overlays, gizmos, strokes handed to a tool), the built-in tools in
-`crates/gw-tools` are the examples; this guide names one for each.
+(`crates/gw-plugin-api`). The built-in tools, panels, menu items and formats are
+plugins too, a crate each in `crates/plugins/` (Crop is `crates/plugins/crop`, the crate
+`gw-plugin-crop`), and they use the same API you will, with the same limits: each depends
+on `gw-plugin-api` only (formats and capture also on `gw-io`), never on another plugin or
+the app, which reaches them only through the registry. A test in the app checks this
+(`builtin_plugins_keep_to_the_plugin_api`). So if a built-in needs something, so will you,
+and it goes into the API for everyone; helpers two plugins share go there too (such as
+`widgets::format_length` or `widgets::splat_style_ui`).
+
+This guide walks through it with `crates/gw-plugin-example`, a small plugin with one of
+each thing you can register, plus GPU filters, settings and plugin data. Copy it to start
+yours. For the parts it doesn't show (jobs, picks, overlays, gizmos, strokes handed to a
+tool), the built-in plugins in `crates/plugins/` are the examples; this guide names one
+for each.
 
 ## The shape of a plugin
 
 A plugin is a crate that depends on `gw-plugin-api` and nothing else:
 
 ```toml
-# crates/gw-my-plugin/Cargo.toml
+# crates/plugins/my-plugin/Cargo.toml
 [package]
 name = "gw-my-plugin"
 version.workspace = true
@@ -55,8 +63,8 @@ impl Plugin for MyPlugin {
 To load it, add three lines to the app:
 
 1. `Cargo.toml` (root), under `[workspace.dependencies]`:
-   `gw-my-plugin = { path = "crates/gw-my-plugin" }`. Every crate in `crates/` is
-   already a workspace member.
+   `gw-my-plugin = { path = "crates/plugins/my-plugin" }`. Every crate in
+   `crates/plugins/` is already a workspace member (and a default one).
 2. `crates/gausswerk/Cargo.toml`: an optional dependency and a feature:
    ```toml
    [features]
@@ -149,7 +157,7 @@ and the app calls `receive_hits(hits, faces, doc)` when the stroke ends. `hits` 
 bit set (bit `i % 32` of word `i / 32` is splat `i`), and the tool returns the edit to
 make, if any. Meanwhile the hit splats are drawn with `preview` (a `PaintPreview`), and
 with `faces: true` the mesh faces the stroke touches are handed over too. The paint
-tool (`paint_tool.rs`) and Select Similar (`similar_tool.rs`) work this way.
+tool (`plugins/paint`) and Select Similar (`plugins/similar`) work this way.
 
 A panel or menu item that wants hits without a tool uses `StrokeUse::Handle(handle)`
 and reads them from the `HitsHandle`; `ctx.run_filter` is the shortcut for that.
@@ -168,7 +176,7 @@ A tool that builds an edit over several steps before applying it (the lattice's 
 moves, the Align tool's point pairs) can take over Ctrl+Z: `undo` / `redo` undo its own
 last step and return `true`, or return `false` to let the app undo the document as
 usual. `take_pending` hands the unfinished edit to the app when the user switches tools,
-so it's applied rather than lost. `lattice_tool.rs` does both; `align_tool.rs` only
+so it's applied rather than lost. `plugins/lattice` does both; `plugins/align` only
 undoes its point pairs (they aren't an edit until Align is pressed).
 
 ### Panels
@@ -215,15 +223,15 @@ other platforms' or programs' habits (Delete Selected also takes Backspace, a Ma
 delete key; Select None also takes Alt+A, Blender's); menus show only `shortcut`, the
 Controls window all of them. Letter and digit shortcuts don't fire while the
 user flies with the right mouse button, where letters move the camera. The built-in Edit
-and View commands are menu items too (`gw_tools::edit_menu`, `clipboard_menu`,
-`view_menu`).
+and View commands are menu items too (the `plugins/edit-menu`, `clipboard` and
+`view-menu` crates).
 
 - **Clipboard.** Ctrl+C, Ctrl+X and Ctrl+V aren't key presses to egui but copy, cut and
   paste events, so they can't be a `shortcut`. An item that answers one returns it from
   `clipboard()` (`ClipboardCommand::Copy`, `Cut` or `Paste`), and the menu shows the keys.
   On a paste, `ctx.pasted` holds the pasted text; it may come from another program, so
   check it's yours. `ctx.copy_text(text)` puts text on the system clipboard. The built-in
-  Cut, Copy, Paste and Duplicate (`clipboard_menu.rs`) share one clipboard between their
+  Cut, Copy, Paste and Duplicate (`plugins/clipboard`) share one clipboard between their
   four items with an `Rc<RefCell<..>>`.
 - **On/off settings.** `checked(ctx)` returning `Some(on)` draws the item as a checkbox
   (its keys go in the label); `run` should flip the setting. See `view_menu.rs`.

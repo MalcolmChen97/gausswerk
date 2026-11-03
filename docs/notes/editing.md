@@ -3,7 +3,7 @@
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
-  layers (`gw_tools::clipboard_menu`). Copy puts a marker text on the system clipboard because
+  layers (`gw_plugin_clipboard`). Copy puts a marker text on the system clipboard because
   egui only sends `Paste` events for clipboard text; paste uses the internal clipboard only while
   that marker is there.
   Delete (Del), Hide (H, Shift+H = unselected, Alt+H = unhide all) and Lock (L, Alt+L = unlock
@@ -157,14 +157,14 @@
   doc id, revision), the app undoes it first, so re-running with new settings replaces its undo
   step and starts from the selection it started from (exact previews in every mode).
   `SelectionStep::label` names the undo step. A tool switch drops a stroke that never finished
-  (`PendingSelection::finished`). Select by Attributes dialog (`gw_tools::AttributePanel`, Edit
+  (`PendingSelection::finished`). Select by Attributes dialog (`gw_plugin_attributes::AttributePanel`, Edit
   category, `is_dialog`; Edit → Select by Attributes… or Splats): own mode, presets (Sky, Large, Faint, Needles,
   Far away, Shiny; quantiles from the histograms), rules with a histogram each (log bar heights,
   selected share in amber, passing bins brighter, color strip for color attributes; drag = new
   range from the press origin, near an end = that end, past an edge = open, double-click =
   reset), range fields, references (color picker / selection's average; orbit point for
   Distance). Changes select live with the panel's key (previewed while dragging, applied on
-  release); "Select again" makes a new key. Select Similar (K, `gw_tools::SimilarSelect`): a
+  release); "Select again" makes a new key. Select Similar (K, `gw_plugin_similar::SimilarSelect`): a
   click samples the splat centers within `sample_radius` points (any depth, or the depth limit)
   via a `StrokeUse::Tool` stroke; `Sample::seen` composites them front to back from the click's
   view (the Surface limit only looks at the clicked pixel, often a gap); `Similarity` (color
@@ -206,7 +206,7 @@
   scale locally), or a selection's axes (`bounds::principal_frame` of
   `Document::selection_stats`: X along the longest extent, Y = scene up made square to X;
   clearly flat selections (mid > 2 × thin spread) get Y = their normal instead). Users can
-  turn the axes: Edit toggle or hold D runs `gw_tools::AxesEditor` (rotate gizmo, Ctrl snaps
+  turn the axes: Edit toggle or hold D runs the app's `AxesEditor` (`app/axes_editor.rs`; rotate gizmo, Ctrl snaps
   15°) instead of the active tool, emitting `ToolAction::SetLocalAxes` (`None` = Auto).
   The app remembers frames per selection (`frames`, matched by `SelectionStats::same_as`,
   last 64) and carries them through committed transforms (`frame_hint`), so they survive
@@ -222,7 +222,7 @@
   scenes) like `SetLayer`. The move is a `SceneMove` (rotation, uniform scale,
   translation), so it composes exactly on the `Trs`, not via a matrix. Captures are in
   layer space and follow.
-- Clicking surface points (`gw_tools::surface_picker::SurfacePicker`, used by Measure,
+- Clicking surface points (`gw_plugin_api::SurfacePicker`, used by Measure,
   Level and Align): clicks pick world points (`EditorContext::pick`, see app.md), handed back with the
   keys held; Alt + click is the camera's. Hover picks draw a ring where a click lands, one at
   a time (each asked once the last answered: asking per move had picks replaced in the app's
@@ -243,13 +243,13 @@
   on fuzzy splats lands a little in front of or behind the surface. `plane_of` makes one
   plane from clicks: the first click's fit while there are fewer than three, else
   `Plane::through` them all.
-- Level tool (`gw_tools::LevelTool`, no key): one click on the floor fits its plane (above);
+- Level tool (`gw_plugin_level::LevelTool`, no key): one click on the floor fits its plane (above);
   three or more fit `scene_setup::plane_through` the clicked points (least squares; refuses
   lines: middle spread < 5 % of the longest), shows the tilt; Level (or Enter, unless a text
   field has focus) applies
   `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
   (while there are points, the tool's undo takes back the last one).
-- Align tool (`gw_tools::AlignTool`, Transform group, no key; fit in `gw_core::align`): the
+- Align tool (`gw_plugin_align::AlignTool`, Transform group, no key; fit in `gw_core::align`): the
   subject is the transform target (the selection, else the active layer), the reference is
   whatever else is clicked. Clicks alternate: a point on the subject, then the same spot on
   the reference (`Pair`, only the last can lack its reference point). `fit_pairs` (Umeyama):
@@ -272,7 +272,7 @@
   point is being placed or dragged and the subject layer while a reference point is: picks
   only see what's drawn, so overlapping scans can be paired. `ToolAction::PreviewLayer` can
   now be sent for several layers per frame.
-- Crop (C, `gw_tools::CropTool`, data in `gw_core::crop`): a per-layer `Crop` (`Layer::crop`:
+- Crop (C, `gw_plugin_crop::CropTool`, data in `gw_core::crop`): a per-layer `Crop` (`Layer::crop`:
   `volumes` + `enabled`). Each `CropVolume` is a Box or Sphere (an ellipsoid when scaled
   unevenly), `volume` = unit volume → layer space as a `Trs`, so it moves with the layer, and
   Keep or `cut`. A splat is kept if it's inside some keeping volume (or there are none) and in
@@ -296,7 +296,7 @@
   volume, Remove crop. The Layers panel shows a
   crop toggle on cropped layers. Not done: drawing the cut part ghosted while the tool is
   active (it's just hidden), crops on mesh layers.
-- Measure (U, `gw_tools::MeasureTool`), two modes (a combo box in the options bar).
+- Measure (U, `gw_plugin_measure::MeasureTool`), two modes (a combo box in the options bar).
   Distance: two clicked points make a segment, a further plain click starts over,
   Shift+click chains. The bar's end shows the last segment's ΔX/ΔY/ΔZ (world axes); "Axis
   legs" (in ⋯) draws each segment as X, Y, Z legs in the axis colors. From plane: the first
@@ -321,7 +321,7 @@
   the readout at the bar's end is worked out in `update` too, so it shows a frame late. The
   options bar is one row that scrolls when narrow: readings go last so they can't push
   Set length out of view.
-- Lattice tool (T, `gw_tools::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
+- Lattice tool (T, `gw_plugin_lattice::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
   (`J Σ Jᵀ`), SH rotated by the Jacobian's polar rotation (cached, rounded to ~0.5°). Points:
@@ -331,7 +331,7 @@
   command (stores the old subset for exact undo), Esc resets (Esc during a drag only puts that drag's points back),
   Ctrl+Z/Y step inside the
   pending edit (`Tool::undo/redo/cancel/take_pending`). Apply costs ~0.7 s per 1M SH-3 splats.
-- Paint (P, `gw_tools::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
+- Paint (P, `gw_plugin_paint::PaintTool`, maths + `PaintSplats` command in `gw_core::paint`): a brush
   that recolors splats (Paint = toward the color, Tint = its hue/saturation at each splat's
   luma), strength, hardness (smoothstep falloff), optional fading of SH rest ("Remove
   view-dependent color", on by default: sky reflections live there), and/or opacity toward a

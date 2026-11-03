@@ -23,6 +23,19 @@ only.
 
 - The **Level tool** levels from a single click on the floor (it fits the floor around
   the click); three or more clicks still fit a plane through the points.
+- Every built-in tool, panel, menu and file format is now a **plugin of its own**: a crate
+  each in `crates/plugins/`, built only against the plugin API, as yours would be. Help →
+  Plugins lists them one by one, and `--no-default-features` builds the app without them
+  (`--features plugin-crop,...` adds some back).
+
+### Plugin API
+
+- In `widgets`: `format_length` (lengths in m/cm when the scene's scale is known),
+  `splat_style_ui` and `variation_ui` (how generated splats look), and `orientation_row`
+  (the Global / Local axes switch).
+- `StandardView::shortcut` (1, 3, 7, with Ctrl the opposite side); `StandardView::ALL` is
+  in menu order (Front, Back, Right, Left, Top, Bottom).
+- `ViewSettings::MIP_FILTER_HELP` and `RINGS_HELP`, for toggles of those settings.
 
 ## 0.2.0
 

@@ -13,7 +13,7 @@ Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egu
 | `gw-io` | Import/export: PLY, `.splat`, `.spz`, glTF, OBJ, ... |
 | `gw-render` | wgpu renderer: splat pipeline, GPU sort, meshes. |
 | `gw-plugin-api` | Plugin traits and registry — the extension surface. |
-| `gw-tools` | Built-in tools, registered through the plugin API. |
+| `plugins/*` | The built-in tools and panels: a plugin crate each, written against the plugin API only. |
 | `gw-plugin-example` | A small plugin to start new ones from (`--features example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
 | `gausswerk` | The app shell (native + web entry points). |

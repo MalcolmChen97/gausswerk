@@ -1,6 +1,6 @@
 # Primitives, Fill Holes and Decimate
 
-- Primitives (Primitives panel, `gw_tools::PrimitivesPanel`; generator in `gw_core::primitive`):
+- Primitives (Primitives panel, `gw_plugin_primitives::PrimitivesPanel`; generator in `gw_core::primitive`):
   Plane / Disc / Box / Sphere / Cylinder made of flat splats, for patching holes. `Shape::surfels`
   samples the surface (grid, Vogel spiral, Fibonacci sphere; jitter breaks the pattern),
   `surfels_to_cloud` makes splats (in-surface σ = 0.7 × spacing closes the surface, SH DC only).
@@ -20,7 +20,7 @@
   around round shapes; discs in rings of `segments / 8`), winding fixed per triangle from the
   vertex normals. One color (Solid or Average; sRGB → linear `base_color`), roughness 0.8,
   planes and discs double-sided. For stand-ins such as Outer Shell blockers.
-- Fill Holes (panel `gw_tools::FillPanel`, algorithm `gw_core::fill::fill_holes`): treats the
+- Fill Holes (panel `gw_plugin_fill::FillPanel`, algorithm `gw_core::fill::fill_holes`): treats the
   selection as a height field over its principal frame (Y = normal) and inpaints on a grid.
   Footprints (widened ½ cell, opacity compensated) give per-cell coverage, height and colour;
   heights are found coarse to fine with a shrinking band around the surface so floaters drop out.
@@ -31,7 +31,7 @@
   α = 1 − (1 − target)/(1 − coverage) to top up. New layer with the frame as its transform; the
   selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release),
   as a background job: `FillSource::gather` on the UI thread, `FillSource::fill` in the job.
-- Decimate (panel `gw_tools::DecimatePanel`, algorithm `gw_core::decimate`): merges the selection
+- Decimate (panel `gw_plugin_decimate::DecimatePanel`, algorithm `gw_core::decimate`): merges the selection
   or all visible unlocked splats down to a budget (`Budget::Share` / `Count`), within each layer.
   Rounds: k-d tree (`decimate/kdtree.rs`, 8 nearest) → each group's cheapest partner by Runnalls'
   cost (mass × log-det growth of the moment-matched covariance, regularized for flat splats, +

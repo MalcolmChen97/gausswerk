@@ -9,7 +9,7 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
 - Splat formats are plugins' (`gw_plugin_api::SplatFormat`: name, extensions, optional `sniff`
   by content, `read` → `SplatFile` and/or `write`; `Registry::register_format`, kept as
   `Arc<dyn SplatFormat>` so the loader's threads share them). PLY, SPZ, `.splat` and SOG are
-  `gw_tools::formats` (adapters over `gw_io::read_format` / `write`); the example plugin adds
+  `gw_plugin_formats` (adapters over `gw_io::read_format` / `write`); the example plugin adds
   XYZ point clouds (points become round splats half their spacing wide; written as
   `x y z r g b`).
 - Mesh formats are plugins' too (`gw_plugin_api::MeshFormat`: the same, `read(data, resolve)` →
@@ -17,7 +17,7 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   `layer::export_meshes`, `writes_y_up` (default) or the scene's axes;
   `Registry::register_mesh_format`). glTF (`.glb`/`.gltf`, sniffs GLB), PLY (by content only:
   not a splat PLY, has faces; written as one flattened mesh in the scene's axes) and OBJ (read
-  only) are `gw_tools::formats`; the example plugin adds OFF (polygons fanned into triangles),
+  only) are `gw_plugin_formats`; the example plugin adds OFF (polygons fanned into triangles),
   and the sandboxed example (`plugins/wasm-example`, feature `wasm-plugins`) ASCII STL (read
   and written) and `.gwlist` mesh lists (STL files from the list's folder, a color or PPM
   texture each). The loader calls `MeshFormat::read_from(path, data, resolve)` (default:
@@ -29,7 +29,7 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   optional camera (`SceneCamera`: the orbit camera's target, yaw, pitch, distance, fov,
   orthographic, `gw_core::UpAxis`, fly speed; `looking_from(eye, ..)` / `eye()` convert), view,
   lighting and environment; `write(&Scene, &mut dyn WriteSeek)`;
-  `Registry::register_project_format`). `.gwproj` is `gw_tools::GwProject` (below); the example
+  `Registry::register_project_format`). `.gwproj` is `gw_plugin_formats::GwProject` (below); the example
   plugin adds `.xyzs` (layers of XYZ points and a camera line).
   The loader (`Loader::new(Formats::of(&registry))`, `Formats` = `gw_plugin_api::FileFormats`,
   the three lists shared as `Arc`s) reads environments itself, and otherwise picks
@@ -41,7 +41,7 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   writable project formats but `.gwproj`, and the save dialog offers just the one chosen. `gw_io::read_file` / `read_scene_file` still read everything directly, for
   tools and tests.
 
-- Projects (`.gwproj`, `gw_io::project`, the `ProjectFormat` `gw_tools::GwProject`, app side
+- Projects (`.gwproj`, `gw_io::project`, the `ProjectFormat` `gw_plugin_formats::GwProject`, app side
   `app/project.rs`; design in `docs/design/project-files.md`): File → Save Project (Ctrl+S,
   natively back to the file it was opened from / saved as, `project_path`; the registered
   format whose extension is `gwproj`, `loader::is_native`) / Save Project As… (Ctrl+Shift+S);

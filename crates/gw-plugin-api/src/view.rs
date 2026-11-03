@@ -28,6 +28,14 @@ pub struct ViewSettings {
     pub view_cube: bool,
 }
 
+impl ViewSettings {
+    /// What [`Self::mip_filter`] is for, for its toggles' tooltips.
+    pub const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's                                        antialiased mode. Standard 3DGS scenes look thin and                                        faint with it on.";
+
+    /// What [`Self::rings`] shows, for its toggles' tooltips.
+    pub const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too:                                   shows where splats reach, e.g. those poking through a roof.";
+}
+
 impl Default for ViewSettings {
     fn default() -> Self {
         Self {
@@ -65,14 +73,30 @@ pub enum StandardView {
 }
 
 impl StandardView {
+    /// In the order menus list them: each side, then its opposite.
     pub const ALL: [StandardView; 6] = [
         Self::Front,
         Self::Back,
-        Self::Left,
         Self::Right,
+        Self::Left,
         Self::Top,
         Self::Bottom,
     ];
+
+    /// Its key, as in Blender: 1, 3 and 7 (top row or numpad) look from the
+    /// front, right and top; with Ctrl from the opposite side.
+    pub fn shortcut(self) -> egui::KeyboardShortcut {
+        use egui::{Key, Modifiers};
+        let (modifiers, key) = match self {
+            Self::Front => (Modifiers::NONE, Key::Num1),
+            Self::Back => (Modifiers::COMMAND, Key::Num1),
+            Self::Right => (Modifiers::NONE, Key::Num3),
+            Self::Left => (Modifiers::COMMAND, Key::Num3),
+            Self::Top => (Modifiers::NONE, Key::Num7),
+            Self::Bottom => (Modifiers::COMMAND, Key::Num7),
+        };
+        egui::KeyboardShortcut::new(modifiers, key)
+    }
 
     pub fn label(self) -> &'static str {
         match self {

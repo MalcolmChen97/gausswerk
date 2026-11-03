@@ -735,8 +735,7 @@ mod tests {
 
     #[test]
     fn primary_files_and_names() {
-        let mut registry = gw_plugin_api::Registry::default();
-        registry.register(gw_tools::BuiltIn);
+        let registry = crate::app::plugins::registry();
         let formats = Formats::of(&registry);
         let primary = |name| is_primary(name, &formats);
         assert!(primary("a/scene.PLY") && primary("sky.hdr") && primary("m.glb"));

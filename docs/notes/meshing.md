@@ -1,6 +1,6 @@
 # Splats to mesh and captures
 
-- Splats to mesh (Splats to Mesh panel, `gw_tools::MeshPanel`; `gw_core::meshing/`: `field`,
+- Splats to mesh (Splats to Mesh panel, `gw_plugin_splats_to_mesh::MeshPanel`; `gw_core::meshing/`: `field`,
   `surface`, `color`, `decimate`, `parallel`): the selection or all visible splats (hidden ones
   never count, so hiding/selecting shrinks the bounds) → a lattice (`Cells::Count(n)` along the
   longest side, or `Cells::Size(s)` in scene units so parts meshed one by one match; the panel's
@@ -38,7 +38,7 @@
   makes its cell solid, so the surface wraps a layer's outermost splats + ~1 cell; raising the
   surface opacity and resolution is the users' preferred fix.
 - Captures (stages 1–4 of `docs/design/capture-priors.md`; `gw_core::capture`, `gw_io::colmap`,
-  `gw_io::capture`; UI in `gw_tools::CapturePanel`): a splat layer can hold the COLMAP dataset it
+  `gw_io::capture`; UI in `gw_plugin_capture::CapturePanel`): a splat layer can hold the COLMAP dataset it
   was trained from (`Layer::capture: Option<CaptureRef>`, an `Arc` compared by identity), in the
   layer's local space. Capture section of Properties (category Setup, `in_properties`: Attach… / Replace… / Detach, Show cameras)
   or File → Attach Capture (COLMAP)… (a `Menu::File` item; desktop only: picks the dataset folder

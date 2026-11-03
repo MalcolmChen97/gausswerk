@@ -1,7 +1,7 @@
 # Lighting, relighting and contact shadows
 
 - Lighting (settings `gw_plugin_api::LightingSettings`, in `EditorContext::lighting`; the
-  Lighting panel `gw_tools::LightingPanel`, category Setup; app side `gausswerk/src/lighting.rs`
+  Lighting panel `gw_plugin_lighting::LightingPanel`, category Setup; app side `gausswerk/src/lighting.rs`
   turns them into `gw_render::Lighting`/`Relight` with `to_render`/`relight`; persisted, and in
   projects): environment map (File →
   Environment map…, or dropped .hdr/.exr; default procedural sky), intensity, rotation, show
@@ -21,7 +21,7 @@
   (premultiplied; sRGB vs non-sRGB targets, BGRA swapped), over `environment_base` (the loaded
   HDRI or default sky, turned as it was) where coverage < 1. Stored with only the up axis as its
   rotation (the map rotation setting is reset to 0), saved in projects like a loaded HDRI.
-  `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_tools::OutlinerPanel`): the active mesh layer's node
+  `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_plugin_outliner::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).
 - Relighting (Lighting tab "Relight splats", off by default; design + stages in
   `docs/design/relighting.md`; `gw_render::relight`): relit splat layers (`Layer::relit`, default

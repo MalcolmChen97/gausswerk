@@ -40,7 +40,7 @@
   Nothing runs with no meshes, no plugin geometry and a solid background. Mesh GPU data (`scene/cache.rs`) syncs
   on document edits (`edit::sync_meshes`), textures get GPU mipmaps (`scene/mipmap.rs`).
   Focus picks read the mesh depth too and take the nearer of splats and meshes.
-- Mesh-to-splat bake (Mesh to Splats panel, `gw_tools::BakePanel`; plan in
+- Mesh-to-splat bake (Mesh to Splats panel, `gw_plugin_mesh_to_splats::BakePanel`; plan in
   `docs/design/mesh-to-splat.md`): the panel sends `ToolAction::BakeMesh(BakeRequest, JobHandle)`;
   a background job (`app/jobs.rs::BakeTask`) places samples on a worker thread, then runs
   `SceneRenderer::start_bake` → `BakeJob::step` once a frame (one 64k batch sent / read back
@@ -66,7 +66,7 @@
   (`sun_size` degrees, 0.53: 16 shadow maps from a Vogel spiral over the disc,
   `soft_sun_visibility`; the frame's shadow map is off). 384 MB of maps during a bake. No
   bounce light (one map layer per direction would leak through roofs).
-- Outer Shell (Process panel, `gw_tools::ShellPanel`; `gw_core::visibility`): splits off the faces
+- Outer Shell (Process panel, `gw_plugin_outer_shell::ShellPanel`; `gw_core::visibility`): splits off the faces
   of the active mesh layer that can't be seen from outside (a scan's interior, seen at most
   through windows or its open underside). Measure (a `run_job`; the result goes to the panel
   through an `Arc<Mutex<..>>`, keyed by document id, layer, and the scenes and transforms of it

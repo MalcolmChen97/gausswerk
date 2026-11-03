@@ -1878,12 +1878,35 @@ dependencies = [
  "glam 0.34.1",
  "gw-core",
  "gw-io",
+ "gw-plugin-align",
  "gw-plugin-api",
+ "gw-plugin-attributes",
+ "gw-plugin-capture",
+ "gw-plugin-clipboard",
+ "gw-plugin-crop",
+ "gw-plugin-decimate",
+ "gw-plugin-edit-menu",
  "gw-plugin-example",
+ "gw-plugin-fill",
+ "gw-plugin-formats",
+ "gw-plugin-lattice",
+ "gw-plugin-layers",
+ "gw-plugin-level",
+ "gw-plugin-lighting",
+ "gw-plugin-measure",
+ "gw-plugin-mesh-to-splats",
+ "gw-plugin-outer-shell",
+ "gw-plugin-outliner",
+ "gw-plugin-paint",
+ "gw-plugin-primitives",
+ "gw-plugin-select",
+ "gw-plugin-similar",
+ "gw-plugin-splats-to-mesh",
+ "gw-plugin-transform",
+ "gw-plugin-view-menu",
  "gw-plugin-wasm",
  "gw-render",
  "gw-threads",
- "gw-tools",
  "image",
  "js-sys",
  "kittest",
@@ -2197,6 +2220,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-plugin-align"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
 name = "gw-plugin-api"
 version = "0.2.0"
 dependencies = [
@@ -2211,7 +2241,170 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-plugin-attributes"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-capture"
+version = "0.2.0"
+dependencies = [
+ "gw-io",
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-clipboard"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-crop"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-decimate"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-edit-menu"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
 name = "gw-plugin-example"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-fill"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-formats"
+version = "0.2.0"
+dependencies = [
+ "gw-io",
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-lattice"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-layers"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-level"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-lighting"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-measure"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-mesh-to-splats"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-outer-shell"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-outliner"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-paint"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-primitives"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-select"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-similar"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-splats-to-mesh"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-transform"
+version = "0.2.0"
+dependencies = [
+ "gw-plugin-api",
+]
+
+[[package]]
+name = "gw-plugin-view-menu"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
@@ -2255,16 +2448,6 @@ dependencies = [
  "log",
  "rayon",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "gw-tools"
-version = "0.2.0"
-dependencies = [
- "glam 0.34.1",
- "gw-core",
- "gw-io",
- "gw-plugin-api",
 ]
 
 [[package]]

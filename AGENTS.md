@@ -39,12 +39,12 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-io` | Import/export: PLY (custom parser), `.splat`, `.spz`, SOG; glTF/OBJ meshes. Planned: glTF Gaussian splatting extension, `.ksplat`, compressed PLY. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | `Plugin` trait + `Registry`, and helpers shared by plugins. Every feature registers here. |
-| `gw-tools` | Built-in tools and panels: the `gw_tools::BuiltIn` plugin. |
+| `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` only. |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest example in `plugins/wasm-example` (outside the workspace). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
-| `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `default-members` in the root `Cargo.toml`. |
+| `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` are picked up by a glob). |
 
 ## Architecture rules
 
@@ -54,6 +54,11 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Use per-splat state flags (selected / hidden / locked / deleted), as SuperSplat does.
   Deletion becomes physical only at export, which keeps undo cheap.
 - Every edit goes through the command/undo system so all plugins get undo for free.
+- Built-in features are plugins with a third party's seams: a crate in `crates/plugins/`
+  depending on `gw-plugin-api` only (plus a library like `gw-io` if it needs one), never on
+  another plugin or the app; the app names them only in `app/plugins.rs::registry()`. Code
+  two plugins share, or a plugin and the app, goes into `gw-plugin-api`. A test
+  (`builtin_plugins_keep_to_the_plugin_api`) checks this.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;

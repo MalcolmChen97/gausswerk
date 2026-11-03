@@ -1,0 +1,428 @@
+//! The built-in file formats, registered like any plugin's: thin adapters
+//! over `gw_io`. Splats: 3DGS PLY, SPZ, `.splat`, SOG. Meshes: glTF (read
+//! and written as `.glb`), OBJ (read) and PLY (read by content, written as
+//! one mesh with vertex colors). Projects: `.gwproj`.
+
+use std::sync::Arc;
+
+use glam::{Mat3, Mat4, Vec3};
+use gw_core::mesh::{FlatMesh, MeshScene};
+use gw_core::{SplatCloud, UpAxis};
+use gw_io::Format;
+use gw_io::project::{Project, ProjectSave};
+use gw_plugin_api::serde::{Deserialize, Serialize};
+use gw_plugin_api::{
+    LightingSettings, MeshFormat, ProjectFormat, Registry, Resolver, Scene, SceneCamera, SplatFile,
+    SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
+};
+
+/// The File Formats plugin.
+pub struct FormatsPlugin;
+
+impl gw_plugin_api::Plugin for FormatsPlugin {
+    fn name(&self) -> &str {
+        "File Formats"
+    }
+
+    fn register(&self, registry: &mut gw_plugin_api::Registry) {
+        register(registry);
+    }
+}
+
+struct IoFormat {
+    format: Format,
+    /// [`Format::extension`], as the slice [`SplatFormat::extensions`] returns.
+    extension: [&'static str; 1],
+}
+
+impl SplatFormat for IoFormat {
+    fn name(&self) -> &str {
+        self.format.description()
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &self.extension
+    }
+
+    fn sniff(&self, data: &[u8]) -> bool {
+        self.format.sniff(data)
+    }
+
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
+        let imported = gw_io::read_format(self.format, data).map_err(|e| e.to_string())?;
+        Ok(SplatFile {
+            cloud: imported.cloud,
+            antialiased: imported.antialiased,
+        })
+    }
+
+    fn write(
+        &self,
+        cloud: &SplatCloud,
+        antialiased: bool,
+        mut out: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        gw_io::write(self.format, cloud, antialiased, &mut out).map_err(|e| e.to_string())
+    }
+}
+
+/// glTF, as `.glb` or `.gltf` with its buffers and images beside it.
+struct Gltf;
+
+impl MeshFormat for Gltf {
+    fn name(&self) -> &str {
+        gw_io::mesh::MeshFormat::Glb.description()
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["glb", "gltf"]
+    }
+
+    fn sniff(&self, data: &[u8]) -> bool {
+        gw_io::mesh::gltf::is_glb(data)
+    }
+
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
+        gw_io::mesh::gltf::read_gltf(data, resolve).map_err(|e| e.to_string())
+    }
+
+    fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
+        gw_io::mesh::write_scene_glb(scene, &mut out).map_err(|e| e.to_string())
+    }
+}
+
+/// Wavefront OBJ with its materials (read only).
+struct Obj;
+
+impl MeshFormat for Obj {
+    fn name(&self) -> &str {
+        "Wavefront OBJ"
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["obj"]
+    }
+
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
+        gw_io::mesh::obj::read_obj(data, resolve).map_err(|e| e.to_string())
+    }
+}
+
+/// PLY meshes. Splat PLYs share the extension, so files are only read as
+/// meshes by content; written with the scene's own axes, so they line up
+/// with splat PLYs in other tools.
+struct PlyMesh;
+
+impl MeshFormat for PlyMesh {
+    fn name(&self) -> &str {
+        gw_io::mesh::MeshFormat::Ply.description()
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["ply"]
+    }
+
+    fn sniff(&self, data: &[u8]) -> bool {
+        data.starts_with(b"ply") && !gw_io::ply::is_splat_ply(data) && gw_io::ply::is_mesh_ply(data)
+    }
+
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    fn writes_y_up(&self) -> bool {
+        false
+    }
+
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
+        gw_io::ply::read_mesh_ply(data, resolve).map_err(|e| e.to_string())
+    }
+
+    fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
+        let mut flat = FlatMesh::default();
+        scene.flatten_into(Mat4::IDENTITY, Mat3::IDENTITY, 1.0, &mut flat);
+        gw_io::mesh::write_mesh_ply(&flat, &mut out).map_err(|e| e.to_string())
+    }
+}
+
+/// Gausswerk's own projects (`gw_io::project`): everything, to carry on
+/// working later. The app saves with this one (File → Save Project).
+pub struct GwProject;
+
+/// What a project keeps besides the document (`gw_io::project` stores it as
+/// opaque JSON). Fields added later need defaults, so older projects still
+/// open.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(crate = "gw_plugin_api::serde", default)]
+struct ProjectSettings {
+    camera: Option<CameraSettings>,
+    view: Option<ViewSettings>,
+    lighting: Option<LightingSettings>,
+}
+
+/// A [`SceneCamera`] as saved.
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_api::serde")]
+struct CameraSettings {
+    target: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    fov_degrees: f32,
+    orthographic: bool,
+    /// Index into [`UpAxis::ALL`].
+    up_axis: usize,
+    fly_speed: f32,
+}
+
+impl CameraSettings {
+    fn new(camera: &SceneCamera) -> Self {
+        Self {
+            target: camera.target.into(),
+            yaw: camera.yaw,
+            pitch: camera.pitch,
+            distance: camera.distance,
+            fov_degrees: camera.fov_y.to_degrees(),
+            orthographic: camera.orthographic,
+            up_axis: UpAxis::ALL
+                .iter()
+                .position(|a| *a == camera.up)
+                .unwrap_or(1),
+            fly_speed: camera.fly_speed,
+        }
+    }
+
+    /// The camera, unless what's saved can't be one.
+    fn camera(&self) -> Option<SceneCamera> {
+        let target = Vec3::from(self.target);
+        let finite = target.is_finite()
+            && self.distance.is_finite()
+            && self.distance > 0.0
+            && self.yaw.is_finite()
+            && self.pitch.is_finite();
+        finite.then(|| SceneCamera {
+            target,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            distance: self.distance,
+            fov_y: self.fov_degrees.to_radians(),
+            orthographic: self.orthographic,
+            up: UpAxis::ALL.get(self.up_axis).copied().unwrap_or_default(),
+            fly_speed: self.fly_speed,
+        })
+    }
+}
+
+impl ProjectFormat for GwProject {
+    fn name(&self) -> &str {
+        "Gausswerk project"
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &[gw_io::project::EXTENSION]
+    }
+
+    fn sniff(&self, data: &[u8]) -> bool {
+        gw_io::project::is_project(data)
+    }
+
+    fn can_read(&self) -> bool {
+        true
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    /// Projects hold every file they need.
+    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
+        let Project {
+            document,
+            environment,
+            settings,
+        } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
+        // Settings that don't parse (from a newer version, say) are left
+        // out rather than refusing the scene.
+        let settings: ProjectSettings = serde_json::from_value(settings).unwrap_or_default();
+        Ok(Scene {
+            document: Arc::new(document),
+            environment: environment.map(Arc::new),
+            camera: settings.camera.as_ref().and_then(CameraSettings::camera),
+            view: settings.view,
+            lighting: settings.lighting,
+        })
+    }
+
+    fn write(&self, scene: &Scene, out: &mut dyn WriteSeek) -> Result<(), String> {
+        let settings = ProjectSettings {
+            camera: scene.camera.as_ref().map(CameraSettings::new),
+            view: scene.view.clone(),
+            lighting: scene.lighting.clone(),
+        };
+        let save = ProjectSave {
+            document: Arc::clone(&scene.document),
+            environment: scene.environment.clone(),
+            settings: serde_json::to_value(&settings)
+                .map_err(|e| format!("the project settings: {e}"))?,
+        };
+        save.write(out).map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) fn register(registry: &mut Registry) {
+    for format in Format::ALL {
+        registry.register_format(IoFormat {
+            format,
+            extension: [format.extension()],
+        });
+    }
+    // glTF first: it's offered first when saving.
+    registry.register_mesh_format(Gltf);
+    registry.register_mesh_format(PlyMesh);
+    registry.register_mesh_format(Obj);
+    registry.register_project_format(GwProject);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gw_core::mesh::{Material, Mesh, Primitive};
+    use gw_plugin_api::{FileFormats, Reader};
+
+    use super::*;
+
+    fn registry() -> Registry {
+        let mut registry = Registry::default();
+        register(&mut registry);
+        registry
+    }
+
+    fn triangle() -> MeshScene {
+        let primitive = Primitive::new(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            None,
+            vec![0, 1, 2],
+            Arc::new(Material::default()),
+        );
+        MeshScene::single(Mesh::new("tri", vec![primitive]))
+    }
+
+    /// What `registry`'s formats read `data` (named `name`) as: a mesh's
+    /// triangle count, or `None` for splats.
+    fn read(registry: &Registry, name: &str, data: &[u8]) -> Option<usize> {
+        match FileFormats::of(registry).reader_for(name, data) {
+            Some(Reader::Mesh(format)) => {
+                let scene = format.read(data, &gw_io::mesh::no_files).unwrap();
+                Some(scene.stats().triangles)
+            }
+            Some(Reader::Splats(_)) => None,
+            Some(Reader::Project(_)) => panic!("{name}: read as a project"),
+            None => panic!("{name}: no reader"),
+        }
+    }
+
+    #[test]
+    fn meshes_written_are_read_back_and_ply_splats_stay_splats() {
+        let registry = registry();
+        let writers: Vec<_> = registry
+            .mesh_formats()
+            .iter()
+            .filter(|f| f.can_write())
+            .collect();
+        assert_eq!(writers.len(), 2, "glTF and PLY");
+        for format in writers {
+            let mut bytes = Vec::new();
+            format.write(&triangle(), &mut bytes).unwrap();
+            // Under a misleading name too: by content.
+            let ext = format.extensions()[0];
+            assert_eq!(
+                read(&registry, &format!("t.{ext}"), &bytes),
+                Some(1),
+                "{}",
+                format.name()
+            );
+            assert_eq!(
+                read(&registry, "t.bin", &bytes),
+                Some(1),
+                "{}",
+                format.name()
+            );
+        }
+        let mut splats = gw_core::SplatCloud::with_capacity(1, 0);
+        splats.positions.push([0.0; 3]);
+        splats.scales.push([0.0; 3]);
+        splats.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        splats.opacities.push(0.0);
+        splats.sh_dc.push([0.0; 3]);
+        let mut bytes = Vec::new();
+        gw_io::write_splat_ply(&splats, &mut bytes).unwrap();
+        assert_eq!(read(&registry, "s.ply", &bytes), None);
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        assert_eq!(read(&registry, "m.OBJ", obj), Some(1));
+    }
+
+    #[test]
+    fn projects_keep_the_camera_and_settings() {
+        let doc = gw_core::Document::with_layer(gw_core::Layer::mesh("Tri", triangle()));
+        let camera = SceneCamera {
+            orthographic: true,
+            fly_speed: 2.5,
+            ..SceneCamera::looking_from(Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, UpAxis::PosZ, 0.7)
+        };
+        let view = ViewSettings {
+            max_sh_degree: 1,
+            grid: false,
+            ..Default::default()
+        };
+        let scene = Scene {
+            camera: Some(camera.clone()),
+            view: Some(view),
+            ..Scene::new(doc)
+        };
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        GwProject.write(&scene, &mut bytes).unwrap();
+        let bytes = bytes.into_inner();
+        // By content, whatever the name.
+        let formats = FileFormats::of(&registry());
+        let Some(Reader::Project(format)) = formats.reader_for("scene.zip", &bytes) else {
+            panic!("not read as a project");
+        };
+        let read = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
+        assert_eq!(read.document.layers[0].name, "Tri");
+        let got = read.camera.unwrap();
+        assert!(got.eye().abs_diff_eq(camera.eye(), 1e-4));
+        assert_eq!(
+            (got.up, got.orthographic, got.fly_speed),
+            (UpAxis::PosZ, true, 2.5)
+        );
+        assert!((got.fov_y - 0.7).abs() < 1e-5);
+        let got = read.view.unwrap();
+        assert_eq!((got.max_sh_degree, got.grid), (1, false));
+        assert!(read.lighting.is_none() && read.environment.is_none());
+    }
+}
