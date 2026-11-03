@@ -567,7 +567,8 @@ loses focus, so typing a sentence is one undo step, not one per key.
   `add_unless(ui, why_not, widget)` greys a control out with the reason as its tooltip
   (a disabled control should always say what it waits for), and `advanced(ui, id, ..)`
   is a closed "Advanced" section for the settings most people leave alone, so a panel
-  shows the few that matter first.
+  shows the few that matter first. `axis_stripe(ui, &field, axis)` marks an X/Y/Z
+  number field with its axis's color (`AXIS_COLORS`, the viewport's) down its left edge.
 
 ## Testing
 

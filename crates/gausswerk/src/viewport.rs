@@ -467,10 +467,15 @@ pub struct FrameExtras {
     pub geometry: gw_core::scene_geometry::SceneGeometry,
 }
 
-/// The paint callback that renders the meshes, background and splats into `rect`.
+/// The paint callback that renders the meshes, background and splats of the
+/// viewport `rect` into `render_rect`, which holds it: the same view drawn
+/// past the viewport's edges (under the Floating theme's see-through
+/// panels), what's in `rect` landing on the same pixels as it would drawn
+/// into `rect` alone. The camera, tools and picking stay in `rect`'s terms.
 pub fn viewport_shape(
     ctx: &egui::Context,
     rect: egui::Rect,
+    render_rect: egui::Rect,
     camera: &OrbitCamera,
     settings: &ViewSettings,
     extras: FrameExtras,
@@ -478,14 +483,29 @@ pub fn viewport_shape(
     let ppp = ctx.pixels_per_point();
     let view = camera.view_matrix();
     let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
-    let viewport_px = [rect.width() * ppp, rect.height() * ppp];
+    let render_rect = if render_rect.contains_rect(rect) {
+        render_rect
+    } else {
+        rect
+    };
+    let proj = widen_projection(proj, rect, render_rect);
+    let viewport_px = [render_rect.width() * ppp, render_rect.height() * ppp];
+    // Pixel positions the GPU is given are the viewport's (`rect`'s): move
+    // them to where `rect` is in what's drawn.
+    let offset = (rect.min - render_rect.min) * ppp;
+    let offset = [offset.x, offset.y];
+    let pick = extras.pick.map(|p| offset_px(p, offset));
+    let selection = extras.selection.map(|request| SelectionRequest {
+        shape: offset_shape(request.shape, offset),
+        ..request
+    });
     let scene = SceneFrame {
         view,
         proj,
         viewport_px,
         draws: extras.mesh_draws,
         lighting: extras.lighting,
-        pick: extras.pick,
+        pick,
         highlights: extras.face_highlights,
         depth_range: extras.depth_range,
         geometry: extras.geometry,
@@ -506,7 +526,7 @@ pub fn viewport_shape(
         viewport_px,
         max_sh_degree: settings.max_sh_degree,
         mip_filter: settings.mip_filter,
-        selection: extras.selection,
+        selection,
         selection_preview: extras.selection_preview,
         paint_preview: extras.paint_preview,
         tint_selected: !extras.hide_selection,
@@ -516,7 +536,7 @@ pub fn viewport_shape(
         layers: extras.layers,
         selection_transform: extras.selection_transform,
         selection_lattice: extras.selection_lattice,
-        pick: extras.pick,
+        pick,
         depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),
         exposure: extras.splat_exposure,
@@ -525,7 +545,7 @@ pub fn viewport_shape(
         colors: extras.splat_colors,
     };
     egui_wgpu::Callback::new_paint_callback(
-        rect,
+        render_rect,
         ViewportCallback {
             frame,
             scene,
@@ -535,4 +555,108 @@ pub fn viewport_shape(
         },
     )
     .into()
+}
+
+/// `proj`, the camera's projection for the viewport `rect`, widened to
+/// draw all of `render_rect` (which holds `rect`): an off-center frustum
+/// with the same focal length, so what's in `rect` lands on the same pixels
+/// as with `proj` drawn into `rect` alone. `proj` itself if they're the same.
+fn widen_projection(proj: glam::Mat4, rect: egui::Rect, render_rect: egui::Rect) -> glam::Mat4 {
+    if render_rect == rect {
+        return proj;
+    }
+    let center = rect.center();
+    let half = (rect.size() * 0.5).max(egui::vec2(0.5, 0.5));
+    // `render_rect`'s edges in `rect`'s normalized device coordinates (y up).
+    let (left, right) = (
+        (render_rect.left() - center.x) / half.x,
+        (render_rect.right() - center.x) / half.x,
+    );
+    let (bottom, top) = (
+        (center.y - render_rect.bottom()) / half.y,
+        (center.y - render_rect.top()) / half.y,
+    );
+    // Maps [left, right] × [bottom, top] onto [-1, 1]², in clip space
+    // (so times w): x' = (2x − (right + left)·w) / (right − left).
+    let squeeze = glam::Mat4::from_cols(
+        glam::Vec4::new(2.0 / (right - left), 0.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, 2.0 / (top - bottom), 0.0, 0.0),
+        glam::Vec4::Z,
+        glam::Vec4::new(
+            -(right + left) / (right - left),
+            -(top + bottom) / (top - bottom),
+            0.0,
+            1.0,
+        ),
+    );
+    squeeze * proj
+}
+
+fn offset_px(p: [f32; 2], offset: [f32; 2]) -> [f32; 2] {
+    [p[0] + offset[0], p[1] + offset[1]]
+}
+
+/// `shape`, in viewport pixels, moved by `offset` pixels.
+fn offset_shape(shape: gw_core::SelectionShape, offset: [f32; 2]) -> gw_core::SelectionShape {
+    use gw_core::SelectionShape as S;
+    if offset == [0.0, 0.0] {
+        return shape;
+    }
+    let at = |p| offset_px(p, offset);
+    match shape {
+        S::Lasso(points) => S::Lasso(points.iter().map(|&p| at(p)).collect()),
+        S::Rect { min, max } => S::Rect {
+            min: at(min),
+            max: at(max),
+        },
+        S::Capsule { a, b, radius } => S::Capsule {
+            a: at(a),
+            b: at(b),
+            radius,
+        },
+        S::Click { at: p, behind } => S::Click { at: at(p), behind },
+        // Not in the view: wherever the splats are.
+        S::Attributes(_) | S::Shader(_) => shape,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat4, Vec3, Vec4};
+
+    /// Pixel position (from `rect`'s or `render_rect`'s top left) of a
+    /// view-space point.
+    fn pixel(proj: Mat4, p: Vec3, size: egui::Vec2) -> egui::Vec2 {
+        let clip = proj * Vec4::new(p.x, p.y, p.z, 1.0);
+        let ndc = clip.truncate() / clip.w;
+        egui::vec2((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)
+    }
+
+    #[test]
+    fn widened_projection_keeps_the_viewport_s_pixels() {
+        let rect = egui::Rect::from_min_size(egui::pos2(300.0, 60.0), egui::vec2(800.0, 500.0));
+        let render_rect =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let points = [
+            Vec3::new(0.0, 0.0, -5.0),
+            Vec3::new(1.5, -0.7, -3.0),
+            Vec3::new(-4.0, 2.0, -9.0),
+        ];
+        for proj in [
+            glam::camera::rh::proj::directx::perspective(0.9, 1.6, 0.1, 100.0),
+            glam::camera::rh::proj::directx::orthographic(-4.0, 4.0, -2.5, 2.5, 0.1, 100.0),
+        ] {
+            let wide = widen_projection(proj, rect, render_rect);
+            for p in points {
+                let inside = pixel(proj, p, rect.size()) + (rect.min - render_rect.min);
+                let drawn = pixel(wide, p, render_rect.size());
+                assert!((inside - drawn).length() < 1e-2, "{inside:?} vs {drawn:?}");
+                // Depth doesn't change.
+                let (a, b) = (proj * p.extend(1.0), wide * p.extend(1.0));
+                assert!((a.z / a.w - b.z / b.w).abs() < 1e-6);
+            }
+        }
+        assert_eq!(widen_projection(Mat4::IDENTITY, rect, rect), Mat4::IDENTITY);
+    }
 }

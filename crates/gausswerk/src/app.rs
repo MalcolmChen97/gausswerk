@@ -248,9 +248,11 @@ pub struct GausswerkApp {
     /// Escape cancelled the press still held (or released this frame): the
     /// tool gets [`gw_plugin_api::Tool::cancel_drag`] instead of `update`.
     press_cancelled: bool,
-    /// Where the splats get drawn this frame: the viewport's painter, a shape
-    /// slot reserved under the tool overlays, and the viewport rectangle.
-    viewport_slot: Option<(egui::Painter, egui::layers::ShapeIdx, egui::Rect)>,
+    /// Where the splats get drawn this frame.
+    viewport_slot: Option<ViewportSlot>,
+    /// In the Floating theme, where the viewport is drawn under the whole
+    /// window this frame (see [`Theme::floating`]).
+    backdrop: Option<Backdrop>,
     /// Last viewport rectangle, in points.
     viewport_rect: egui::Rect,
     /// Cached so the UI doesn't count millions of splats every frame.
@@ -317,6 +319,27 @@ pub struct GausswerkApp {
     /// of the splats on the GPU.
     summary: String,
     sh_degree: u32,
+}
+
+/// Where the splats get drawn this frame: `slot`, a shape reserved in
+/// `painter` under the tool overlays, filled in once every tab has had its
+/// say. The view is the viewport `rect`'s, drawn into `render_rect` (all
+/// of the window in the Floating theme, else `rect` itself).
+struct ViewportSlot {
+    painter: egui::Painter,
+    slot: egui::layers::ShapeIdx,
+    rect: egui::Rect,
+    render_rect: egui::Rect,
+}
+
+/// The Floating theme's viewport under the whole window: shape slots
+/// reserved before any panel is drawn, so the panels draw over them, for
+/// the background (`gradient`) and the scene. `rect` is the window's.
+struct Backdrop {
+    painter: egui::Painter,
+    gradient: egui::layers::ShapeIdx,
+    scene: egui::layers::ShapeIdx,
+    rect: egui::Rect,
 }
 
 /// A pick, with the camera it was made from.
@@ -526,6 +549,7 @@ impl GausswerkApp {
             press_cancelled: false,
             axes_editor: gw_tools::AxesEditor::default(),
             viewport_slot: None,
+            backdrop: None,
             viewport_rect: egui::Rect::NOTHING,
             counts: StateCounts::default(),
             counted_revision: None,
@@ -584,8 +608,8 @@ impl GausswerkApp {
             app.plugin_settings = saved.plugin_settings;
             app.palette.recent = saved.palette_recent;
         }
+        // Sets the fonts too, the icon font among them.
         app.theme.apply(&cc.egui_ctx);
-        gw_plugin_api::install_icons(&cc.egui_ctx);
         app
     }
 
@@ -1579,7 +1603,13 @@ impl GausswerkApp {
             ctx.request_repaint();
         }
 
-        let Some((painter, slot, rect)) = self.viewport_slot.take() else {
+        let Some(ViewportSlot {
+            painter,
+            slot,
+            rect,
+            render_rect,
+        }) = self.viewport_slot.take()
+        else {
             return;
         };
         let Some(doc) = &self.document else {
@@ -1728,7 +1758,14 @@ impl GausswerkApp {
             splat_colors: self.splat_colors.clone(),
             geometry: self.scene_painter.take(),
         };
-        let shape = viewport::viewport_shape(ctx, rect, &self.camera, &self.view_settings, extras);
+        let shape = viewport::viewport_shape(
+            ctx,
+            rect,
+            render_rect,
+            &self.camera,
+            &self.view_settings,
+            extras,
+        );
         painter.set(slot, shape);
     }
 
@@ -2271,9 +2308,35 @@ impl eframe::App for GausswerkApp {
             self.palette_ui(&ctx);
         }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx));
+        // Before any panel, so they draw over it.
+        self.backdrop = self.theme.floating().then(|| {
+            let painter = ui.painter().clone();
+            Backdrop {
+                gradient: painter.add(egui::Shape::Noop),
+                scene: painter.add(egui::Shape::Noop),
+                rect: ui.max_rect(),
+                painter,
+            }
+        });
+        let gap = Theme::floating_gap();
+        let side = |top, bottom| egui::Margin {
+            left: gap,
+            right: gap,
+            top,
+            bottom,
+        };
 
-        egui::Panel::bottom("status").show(ui, |ui| {
+        let mut menu = egui::Panel::top("menu");
+        if let Some(frame) = self.theme.bar_frame(ui.style(), side(gap, 0)) {
+            menu = menu.frame(frame);
+        }
+        menu.show(ui, |ui| self.menu_bar(ui, &ctx));
+
+        let mut status = egui::Panel::bottom("status");
+        if let Some(frame) = self.theme.bar_frame(ui.style(), side(0, gap)) {
+            status = status.frame(frame);
+        }
+        status.show(ui, |ui| {
             ui.horizontal(|ui| {
                 // Files being written come first, in the accent color: quitting
                 // waits for them.
@@ -2344,9 +2407,19 @@ impl eframe::App for GausswerkApp {
                 self.docked.clear();
                 self.docked
                     .extend(dock.iter_all_tabs().map(|(_, tab)| tab.clone()));
+                // In the Floating theme the viewport has no tab bar: it's
+                // what the cards float over. (Unless panels were docked as
+                // tabs beside it, which would then be out of reach.)
+                let floating = self.theme.floating();
+                if let Some(path) = dock.find_tab(&Tab::Viewport) {
+                    let node = &mut dock[path.node_path()];
+                    let alone = node.tabs_count() == 1;
+                    node.set_tab_bar_hidden(floating && alone);
+                }
                 egui_dock::DockArea::new(&mut dock)
-                    .style(Theme::dock_style(ui.style()))
+                    .style(self.theme.dock_style(ui.style()))
                     .show_close_buttons(true)
+                    .hidable_tab_bars(floating)
                     .show_inside(ui, self);
                 self.dock = dock;
             });

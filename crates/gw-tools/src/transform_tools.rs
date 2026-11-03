@@ -305,7 +305,7 @@ fn vec3_row(
     let mut changed = false;
     let mut active = false;
     ui.label(label);
-    for value in [&mut v.x, &mut v.y, &mut v.z] {
+    for (axis, value) in [&mut v.x, &mut v.y, &mut v.z].into_iter().enumerate() {
         let r = ui.add_sized(
             [54.0, 18.0],
             DragValue::new(value)
@@ -313,6 +313,7 @@ fn vec3_row(
                 .suffix(suffix)
                 .max_decimals(4),
         );
+        gw_plugin_api::widgets::axis_stripe(ui, &r, axis);
         changed |= r.changed();
         active |= r.dragged() || r.has_focus();
     }

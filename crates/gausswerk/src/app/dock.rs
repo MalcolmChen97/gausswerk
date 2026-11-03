@@ -10,7 +10,7 @@ use gw_plugin_api::{
 
 use gw_render::Projection;
 
-use super::{GausswerkApp, panel_infos};
+use super::{GausswerkApp, ViewportSlot, panel_infos};
 use crate::viewport;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -361,18 +361,26 @@ impl GausswerkApp {
         // Over once the button is up, after the frame it went up in (whose
         // release would otherwise be a click).
         self.press_cancelled &= primary_down || primary_released;
+        // Where the view is drawn: under the whole window in the Floating
+        // theme (its slots reserved before the panels), else in the tab.
+        let render_rect = self.backdrop.as_ref().map_or(rect, |b| b.rect);
         // The background behind splats (the scene renderer paints the same
         // over it when it draws meshes or an environment).
         let (bottom, top) = self.theme.viewport_background();
         let color = |[r, g, b]: [u8; 3]| egui::Color32::from_rgb(r, g, b);
         let mut gradient = egui::Mesh::default();
-        gradient.colored_vertex(rect.left_top(), color(top));
-        gradient.colored_vertex(rect.right_top(), color(top));
-        gradient.colored_vertex(rect.right_bottom(), color(bottom));
-        gradient.colored_vertex(rect.left_bottom(), color(bottom));
+        gradient.colored_vertex(render_rect.left_top(), color(top));
+        gradient.colored_vertex(render_rect.right_top(), color(top));
+        gradient.colored_vertex(render_rect.right_bottom(), color(bottom));
+        gradient.colored_vertex(render_rect.left_bottom(), color(bottom));
         gradient.add_triangle(0, 1, 2);
         gradient.add_triangle(0, 2, 3);
-        ui.painter().add(gradient);
+        match &self.backdrop {
+            Some(backdrop) => backdrop.painter.set(backdrop.gradient, gradient),
+            None => {
+                ui.painter().add(gradient);
+            }
+        }
         if self.render_state.is_some() && self.document.is_none() {
             self.welcome(ui, rect);
             return;
@@ -389,9 +397,17 @@ impl GausswerkApp {
         }
         // Reserve the splats' place under any tool overlays; the shape is
         // filled in once every tab has had its say this frame.
-        let slot = ui.painter().add(egui::Shape::Noop);
+        let (painter, slot) = match &self.backdrop {
+            Some(backdrop) => (backdrop.painter.clone(), backdrop.scene),
+            None => (ui.painter().clone(), ui.painter().add(egui::Shape::Noop)),
+        };
         self.scene_painter = ScenePainter::new(ui.ctx().pixels_per_point());
-        self.viewport_slot = Some((ui.painter().clone(), slot, rect));
+        self.viewport_slot = Some(ViewportSlot {
+            painter,
+            slot,
+            rect,
+            render_rect,
+        });
         self.plugin_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect);

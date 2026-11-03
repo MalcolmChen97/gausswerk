@@ -57,14 +57,19 @@ pub use serde_json;
 pub use transform_gizmo_egui;
 
 /// The Phosphor icon font's glyphs (<https://phosphoricons.com>), for tool
-/// icons and compact buttons. The app installs the font ([`install_icons`]),
+/// icons and compact buttons. The app installs the font ([`add_icons`]),
 /// so these work in any text.
 pub use egui_phosphor::regular as icons;
 
-/// Adds the icon font to egui's fonts, as a fallback for proportional text.
+/// Adds the icon font to `fonts`, as a fallback for proportional text.
+pub fn add_icons(fonts: &mut egui::FontDefinitions) {
+    egui_phosphor::add_to_fonts(fonts, egui_phosphor::Variant::Regular);
+}
+
+/// Sets egui's default fonts with the icon font ([`add_icons`]).
 pub fn install_icons(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    add_icons(&mut fonts);
     ctx.set_fonts(fonts);
 }
 

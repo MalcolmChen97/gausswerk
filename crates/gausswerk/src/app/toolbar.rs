@@ -24,11 +24,26 @@ impl GausswerkApp {
     /// left. The viewport gets the rest of the tab.
     pub(super) fn toolbars(&mut self, ui: &mut egui::Ui) {
         let fill = ui.visuals().panel_fill;
+        // In the Floating theme both are cards over the view, a gap apart.
+        let floating = self.theme.floating();
+        let (radius, gap) = if floating {
+            (
+                egui::CornerRadius::same(12),
+                crate::theme::Theme::floating_gap(),
+            )
+        } else {
+            (egui::CornerRadius::ZERO, 0)
+        };
         egui::Panel::top("tool options")
             .frame(
                 egui::Frame::new()
                     .fill(fill)
-                    .inner_margin(egui::Margin::symmetric(8, 4)),
+                    .corner_radius(radius)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .outer_margin(egui::Margin {
+                        bottom: gap,
+                        ..egui::Margin::ZERO
+                    }),
             )
             .show(ui, |ui| self.options_bar(ui));
         egui::Panel::left("tool strip")
@@ -37,6 +52,7 @@ impl GausswerkApp {
             .frame(
                 egui::Frame::new()
                     .fill(fill)
+                    .corner_radius(radius)
                     .inner_margin(egui::Margin::symmetric(4, 6)),
             )
             .show(ui, |ui| self.tool_strip(ui));

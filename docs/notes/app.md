@@ -412,7 +412,24 @@
   (`Theme::viewport_background`): painted by egui behind the splats in `viewport_tab`, and by
   the scene renderer's composite (`Lighting::background_top`) when it draws meshes or an
   environment. Its top stays at most 40 in the dark themes, which `lit_pixels` in the tests
-  takes as background. Other renders (bakes, captures) keep a flat `BACKGROUND_GRAY`. App-side editing
+  takes as background. Other renders (bakes, captures) keep a flat `BACKGROUND_GRAY`.
+  The Floating theme (`Theme::floating`) draws the viewport under the whole window, the
+  panels being see-through cards over it (`floating_visuals`: panels 80% opaque, menus and
+  windows 96%, brighter text; Manrope and JetBrains Mono, variable fonts in
+  `assets/fonts` set to weights 500/450 with `FontTweak::coords`, their OFL notices
+  appended in Help → Licenses; 7/10/14-point corners). `ui` reserves a `Backdrop` (two
+  shape slots in the root painter, before any panel) that `viewport_tab` fills with the
+  gradient and the scene. The viewport tab stays the viewport for the camera, tools,
+  picking and framing: `viewport_shape` draws its view into the window with a widened,
+  off-center projection (`widen_projection`: same focal length, so the tab's pixels are
+  the same as drawn alone) and moves the pixel positions it hands the GPU (selection
+  shapes, the pick) by the tab's offset. The shaders take the off-center projection as
+  it is (`unproject` in `select.wgsl` uses `proj[2]`, post-processing the inverse). The
+  dock (`floating_dock_style`) has 8-point see-through gaps and padding, each leaf a card
+  (tab bar its top, the active tab a pill), and no tab bar over the viewport (hidden each
+  frame while it's alone in its leaf, with `hidable_tab_bars`); the menu, status and
+  options bars and the tool strip are cards too (`Theme::bar_frame`). Cards don't take
+  the viewport's input: clicks on them, and in the gaps, stay the panels' and the dock's. App-side editing
   helpers (import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
   (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
   window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the

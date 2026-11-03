@@ -406,12 +406,17 @@ impl Tool for LatticeTool {
                     ui.label("Points");
                     ui.add_enabled_ui(!edited, |ui| {
                         ui.horizontal(|ui| {
-                            for (axis, n) in ["X", "Y", "Z"].into_iter().zip(&mut self.resolution) {
-                                ui.add(
+                            for (i, (axis, n)) in ["X", "Y", "Z"]
+                                .into_iter()
+                                .zip(&mut self.resolution)
+                                .enumerate()
+                            {
+                                let field = ui.add(
                                     egui::DragValue::new(n)
                                         .range(2..=MAX_RESOLUTION)
                                         .prefix(format!("{axis} ")),
                                 );
+                                widgets::axis_stripe(ui, &field, i);
                             }
                         });
                     })

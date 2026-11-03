@@ -8,6 +8,34 @@ use crate::{JobHandle, JobOutcome, icons};
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
 
+/// The colors of the X, Y and Z axes, as the viewport draws them (the
+/// grid's axis lines, the orientation cube): red, green, blue.
+pub const AXIS_COLORS: [egui::Color32; 3] = [
+    egui::Color32::from_rgb(237, 69, 84),
+    egui::Color32::from_rgb(135, 209, 46),
+    egui::Color32::from_rgb(61, 133, 245),
+];
+
+/// Marks a number field (`field`, already added) as the value along axis
+/// `axis` (0 = X, 1 = Y, 2 = Z) with a stripe of the axis's color down its
+/// left edge, so rows of X/Y/Z fields read at a glance.
+pub fn axis_stripe(ui: &Ui, field: &Response, axis: usize) {
+    let rect = field.rect;
+    let stripe = egui::Rect::from_min_max(
+        rect.left_top(),
+        egui::pos2(rect.left() + 2.0, rect.bottom()),
+    );
+    let radius = ui.visuals().widgets.inactive.corner_radius.nw.min(2);
+    let corners = egui::CornerRadius {
+        nw: radius,
+        sw: radius,
+        ne: 0,
+        se: 0,
+    };
+    ui.painter()
+        .rect_filled(stripe, corners, AXIS_COLORS[axis % 3]);
+}
+
 /// A count of splats, triangles or faces in groups of three digits:
 /// 1234567 → "1 234 567". The gaps are no-break spaces (egui's default font
 /// has no thin space), so a count never wraps across lines.
