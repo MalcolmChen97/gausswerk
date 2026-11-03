@@ -1,0 +1,66 @@
+//! The smallest sandboxed Gausswerk plugin: one menu item (Edit -> Select
+//! Faint Splats), built with wit-bindgen straight from the app's WIT file
+//! rather than with the `gausswerk-plugin` crate. It exports only what the
+//! `plugin` world has (`about` and `menus`), so the host's tests load it as
+//! a plugin without panels, tools, formats or jobs, and its build for each
+//! release of the contract is kept as a test fixture
+//! (`crates/gw-plugin-wasm/tests/fixtures/minimal-<version>.wasm`).
+//!
+//! Build it with `cargo build --release --target wasm32-wasip2` (in this
+//! folder).
+
+wit_bindgen::generate!({
+    path: "../../crates/gw-plugin-wasm/wit",
+    world: "plugin",
+});
+
+use exports::gausswerk::plugin::about;
+use exports::gausswerk::plugin::menus::{self, Menu, MenuItem};
+use gausswerk::plugin::host::Document;
+use gausswerk::plugin::types::{Action, SelectionMode};
+
+struct Minimal;
+
+impl about::Guest for Minimal {
+    fn name() -> String {
+        "Minimal Example".into()
+    }
+}
+
+impl menus::Guest for Minimal {
+    fn menu_items() -> Vec<MenuItem> {
+        vec![MenuItem {
+            id: "faint".into(),
+            label: "Select Faint Splats".into(),
+            menu: Menu::Edit,
+            hint: Some("Selects splats less than 10% opaque".into()),
+        }]
+    }
+
+    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+        if id != "faint" {
+            return Err(format!("no menu item {id}"));
+        }
+        // Read in chunks, so a large cloud isn't copied at once.
+        const CHUNK: u32 = 1 << 16;
+        let n = doc.splat_count();
+        let mut faint = Vec::new();
+        for start in (0..n).step_by(CHUNK as usize) {
+            let count = CHUNK.min(n - start);
+            let opacities = doc.opacities(start, count);
+            let selectable = doc.selectable(start, count);
+            for (k, (&o, &s)) in opacities.iter().zip(&selectable).enumerate() {
+                // Stored before the sigmoid: below 10% is below ln(1/9).
+                if s && o < (1.0f32 / 9.0).ln() {
+                    faint.push(start + k as u32);
+                }
+            }
+        }
+        Ok(vec![
+            Action::Status(format!("{} faint splats", faint.len())),
+            Action::Select((faint, SelectionMode::Set, "Select Faint Splats".into())),
+        ])
+    }
+}
+
+export!(Minimal);

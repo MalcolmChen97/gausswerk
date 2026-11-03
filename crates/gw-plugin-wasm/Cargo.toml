@@ -30,3 +30,7 @@ wasmtime-wasi = { version = "50.0.0", default-features = false, features = ["p2"
 [dev-dependencies]
 # Draws panels in tests, without a GPU.
 egui_kittest = "0.36.2"
+# Checks that guests built for each released WIT file fit the current one
+# (`tests/compat.rs`).
+wit-component = { version = "0.261.0", default-features = false, features = ["semver-check"] }
+wit-parser = "0.261.0"

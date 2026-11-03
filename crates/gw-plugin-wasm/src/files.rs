@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::component::Resource;
 
-use crate::bindings::optional::gausswerk::plugin::files::{Host, HostResolver};
+use crate::bindings::gausswerk::plugin::files::{Host, HostResolver};
 use crate::host::State;
 use crate::mesh::Budget;
 

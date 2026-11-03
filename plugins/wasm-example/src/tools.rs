@@ -11,16 +11,12 @@
 
 use std::sync::Mutex;
 
-use crate::Example;
-// Tools' options are the older `panels` interface's widgets.
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
-use crate::exports::gausswerk::plugin::tool_gizmo;
-use crate::exports::gausswerk::plugin::tool_keys::{self, KeyEvent};
-use crate::exports::gausswerk::plugin::tool_picks::{self, SurfacePick};
-use crate::exports::gausswerk::plugin::tool_settings;
+use crate::exports::gausswerk::plugin::tools::KeyEvent;
+use crate::exports::gausswerk::plugin::tools::SurfacePick;
 use crate::exports::gausswerk::plugin::tools::{
-    self, Camera, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke,
-    StrokeUse, ToolGroup, ToolInfo,
+    Camera, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
+    ToolGroup, ToolInfo,
 };
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::host::log;
@@ -28,8 +24,8 @@ use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, HitPaint, hide_gizmo, pick_surface,
     preview_hits, show_gizmo,
 };
-use crate::gausswerk::plugin::types::{Action, SelectionMode};
-use crate::{Document, box_select, old_widget as widget, thousands};
+use crate::gausswerk::plugin::types::{Action, Line, Marker, Rgba, SelectionMode};
+use crate::{Document, box_select, thousands, widget};
 
 const YELLOW: (f32, f32, f32, f32) = (1.0, 0.8, 0.1, 1.0);
 
@@ -74,245 +70,256 @@ static TAPE: Mutex<Tape> = Mutex::new(Tape {
 const HOVER: u32 = 0;
 const CLICK: u32 = 1;
 
-impl tools::Guest for Example {
-    fn tools() -> Vec<ToolInfo> {
-        let mut tools = vec![
-            ToolInfo {
-                id: "erase".into(),
-                name: "Erase Brush".into(),
-                group: ToolGroup::Paint,
-                icon: Some("eraser".into()),
-                hint: Some(
-                    "Drag over splats to delete them (or hide them); [ and ] change the size"
-                        .into(),
-                ),
-                shortcut: Some("x".into()),
-                selects: false,
-            },
-            ToolInfo {
-                id: "band".into(),
-                name: "Band Select".into(),
-                group: ToolGroup::Select,
-                icon: Some("rows".into()),
-                hint: Some("Drag up or down to select a band across the view".into()),
-                shortcut: None,
-                selects: true,
-            },
-            ToolInfo {
-                id: "tape".into(),
-                // Not "Measure": the app's own tool has that name.
-                name: "Tape Measure".into(),
-                group: ToolGroup::Other,
-                icon: Some("ruler".into()),
-                hint: Some("Click two points on the surface to measure between them".into()),
-                shortcut: None,
-                selects: false,
-            },
-            box_select::info(),
-        ];
-        if cfg!(feature = "misbehave") {
-            tools.push(ToolInfo {
-                id: "marks".into(),
-                name: "Mark Test".into(),
-                group: ToolGroup::Other,
-                icon: None,
-                hint: None,
-                // Box Select's.
-                shortcut: Some("Q".into()),
-                selects: false,
-            });
-        }
-        tools
-    }
-
-    fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, String> {
-        match tool.as_str() {
-            "erase" => Ok(erase(&pointer)),
-            "band" => Ok(band(&pointer)),
-            "tape" => tape(pointer),
-            box_select::ID => box_select::input(pointer),
-            "marks" => marks(&pointer),
-            _ => Err(format!("no tool {tool}")),
-        }
-    }
-
-    fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
-        // GPU work, done after the hits' edits.
-        if tool == "marks" && cfg!(feature = "misbehave") {
-            // Not in `hits`: there's no pointer to pick under.
-            let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
-            return Ok(vec![
-                Action::SetSplatColors(None),
-                crate::select_above(0.5, "Select Brighter than Grey"),
-                Action::Status(format!("{} hits ({refused})", hits.len())),
-            ]);
-        }
-        if tool != "erase" || hits.is_empty() {
-            return Ok(Vec::new());
-        }
-        let hide = BRUSH.lock().unwrap().hide;
-        let (change, done) = match hide {
-            true => (StateChange::Hide, "hidden"),
-            false => (StateChange::Delete, "erased"),
-        };
-        change_states(&hits, change, "Erase")?;
-        let n = thousands(hits.len() as u32);
-        Ok(vec![Action::Status(format!("{n} splats {done}"))])
-    }
-
-    fn deactivate(tool: String) {
-        match tool.as_str() {
-            "erase" => BRUSH.lock().unwrap().last = None,
-            "band" => *BAND.lock().unwrap() = None,
-            "tape" => {
-                let mut tape = TAPE.lock().unwrap();
-                tape.ends.clear();
-                tape.hover = None;
-            }
-            box_select::ID => box_select::deactivate(),
-            _ => {}
-        }
-    }
-
-    fn options(tool: String) -> Vec<Widget> {
-        if tool == box_select::ID {
-            return box_select::options();
-        }
-        if tool != "erase" {
-            return Vec::new();
-        }
-        let brush = BRUSH.lock().unwrap();
-        vec![
-            widget(
-                "size",
-                "Size",
-                WidgetKind::Slider(Slider {
-                    value: brush.size,
-                    min: 2.0,
-                    max: 200.0,
-                    logarithmic: true,
-                }),
+pub(crate) fn tools() -> Vec<ToolInfo> {
+    let mut tools = vec![
+        ToolInfo {
+            id: "erase".into(),
+            name: "Erase Brush".into(),
+            group: ToolGroup::Paint,
+            icon: Some("eraser".into()),
+            hint: Some(
+                "Drag over splats to delete them (or hide them); [ and ] change the size".into(),
             ),
-            widget("hide", "Hide instead", WidgetKind::Checkbox(brush.hide)),
-        ]
+            shortcut: Some("x".into()),
+            selects: false,
+            keys: Vec::new(),
+        },
+        ToolInfo {
+            id: "band".into(),
+            name: "Band Select".into(),
+            group: ToolGroup::Select,
+            icon: Some("rows".into()),
+            hint: Some("Drag up or down to select a band across the view".into()),
+            shortcut: None,
+            selects: true,
+            keys: Vec::new(),
+        },
+        ToolInfo {
+            id: "tape".into(),
+            // Not "Measure": the app's own tool has that name.
+            name: "Tape Measure".into(),
+            group: ToolGroup::Other,
+            icon: Some("ruler".into()),
+            hint: Some("Click two points on the surface to measure between them".into()),
+            shortcut: None,
+            selects: false,
+            keys: Vec::new(),
+        },
+        box_select::info(),
+    ];
+    if cfg!(feature = "misbehave") {
+        tools.push(ToolInfo {
+            id: "marks".into(),
+            name: "Mark Test".into(),
+            group: ToolGroup::Other,
+            icon: None,
+            hint: None,
+            // Box Select's.
+            shortcut: Some("Q".into()),
+            selects: false,
+            keys: Vec::new(),
+        });
     }
+    for tool in &mut tools {
+        tool.keys = keys(&tool.id);
+    }
+    tools
+}
 
-    fn set_option(tool: String, event: Event) {
-        if tool == box_select::ID {
-            return box_select::set_option(event);
+pub(crate) fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, String> {
+    match tool.as_str() {
+        "erase" => Ok(erase(&pointer)),
+        "band" => Ok(band(&pointer)),
+        "tape" => tape(pointer),
+        box_select::ID => box_select::input(pointer),
+        "marks" => marks(&pointer),
+        _ => Err(format!("no tool {tool}")),
+    }
+}
+
+pub(crate) fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
+    // GPU work, done after the hits' edits.
+    if tool == "marks" && cfg!(feature = "misbehave") {
+        // Not in `hits`: there's no pointer to pick under.
+        let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
+        return Ok(vec![
+            Action::SetSplatColors(None),
+            crate::select_above(0.5, "Select Brighter than Grey"),
+            Action::Status(format!("{} hits ({refused})", hits.len())),
+        ]);
+    }
+    if tool != "erase" || hits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let hide = BRUSH.lock().unwrap().hide;
+    let (change, done) = match hide {
+        true => (StateChange::Hide, "hidden"),
+        false => (StateChange::Delete, "erased"),
+    };
+    change_states(&hits, change, "Erase")?;
+    let n = thousands(hits.len() as u32);
+    Ok(vec![Action::Status(format!("{n} splats {done}"))])
+}
+
+pub(crate) fn deactivate(tool: String) {
+    match tool.as_str() {
+        "erase" => BRUSH.lock().unwrap().last = None,
+        "band" => *BAND.lock().unwrap() = None,
+        "tape" => {
+            let mut tape = TAPE.lock().unwrap();
+            tape.ends.clear();
+            tape.hover = None;
         }
+        box_select::ID => box_select::deactivate(),
+        _ => {}
+    }
+}
+
+pub(crate) fn options(tool: String) -> Vec<Widget> {
+    if tool == box_select::ID {
+        return box_select::options();
+    }
+    if tool != "erase" {
+        return Vec::new();
+    }
+    let brush = BRUSH.lock().unwrap();
+    vec![
+        widget(
+            "size",
+            "Size",
+            WidgetKind::Slider(Slider {
+                value: brush.size,
+                min: 2.0,
+                max: 200.0,
+                logarithmic: true,
+            }),
+        ),
+        widget("hide", "Hide instead", WidgetKind::Checkbox(brush.hide)),
+    ]
+}
+
+pub(crate) fn set_option(tool: String, event: Event) {
+    if tool == box_select::ID {
+        return box_select::set_option(event);
+    }
+    let mut brush = BRUSH.lock().unwrap();
+    match (tool.as_str(), event.id.as_str(), event.value) {
+        ("erase", "size", Value::Number(size)) => brush.size = size.clamp(2.0, 200.0),
+        ("erase", "hide", Value::Toggled(on)) => brush.hide = on,
+        _ => {}
+    }
+}
+
+// As the Opacity Filter's: a line of numbers, a version first.
+pub(crate) fn save_tool_settings(tool: String) -> Option<String> {
+    match tool.as_str() {
+        "erase" => {
+            let brush = BRUSH.lock().unwrap();
+            Some(format!("1 {} {}", brush.size, brush.hide as u8))
+        }
+        // For the host's tests: more than it keeps.
+        "marks" if cfg!(feature = "misbehave") => Some("x".repeat(65 << 10)),
+        _ => None,
+    }
+}
+
+pub(crate) fn load_tool_settings(tool: String, saved: String) {
+    if tool == "marks" && cfg!(feature = "misbehave") {
+        panic!("settings that crash the plugin");
+    }
+    let numbers: Vec<f64> = saved
+        .split_whitespace()
+        .map_while(|n| n.parse().ok())
+        .collect();
+    let [1.0, size, hide] = numbers[..] else {
+        return log("tool settings not understood");
+    };
+    if tool == "erase" {
         let mut brush = BRUSH.lock().unwrap();
-        match (tool.as_str(), event.id.as_str(), event.value) {
-            ("erase", "size", Value::Number(size)) => brush.size = size.clamp(2.0, 200.0),
-            ("erase", "hide", Value::Toggled(on)) => brush.hide = on,
-            _ => {}
-        }
+        brush.size = size.clamp(2.0, 200.0);
+        brush.hide = hide != 0.0;
     }
 }
 
-impl tool_settings::Guest for Example {
-    // As the Opacity Filter's: a line of numbers, a version first.
-    fn save_tool_settings(tool: String) -> Option<String> {
-        match tool.as_str() {
-            "erase" => {
-                let brush = BRUSH.lock().unwrap();
-                Some(format!("1 {} {}", brush.size, brush.hide as u8))
+/// The keys of its own tool `tool` hears.
+fn keys(tool: &str) -> Vec<String> {
+    let keys: &[&str] = match tool {
+        "erase" => &["[", "]"],
+        box_select::ID => &["enter", "delete"],
+        // For the host's tests: one of the app's keys, one of its
+        // shortcut letters, and keys a tool can't have.
+        "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],
+        _ => &[],
+    };
+    keys.iter().map(|&k| k.into()).collect()
+}
+
+pub(crate) fn key(tool: String, event: KeyEvent, _doc: &Document) -> Result<Response, String> {
+    match tool.as_str() {
+        "erase" => Ok(erase_key(&event)),
+        box_select::ID => box_select::key(event),
+        "marks" => marks_key(&event),
+        _ => Err(format!("no tool {tool}")),
+    }
+}
+
+pub(crate) fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result<Response, String> {
+    if tool == box_select::ID {
+        return box_select::picked(pick);
+    }
+    if tool != "tape" {
+        return Err(format!("no picks for {tool}"));
+    }
+    let mut tape = TAPE.lock().unwrap();
+    let mut actions = Vec::new();
+    match (pick.tag, pick.point) {
+        (HOVER, point) => tape.hover = point,
+        (CLICK, Some(point)) => {
+            // A third click starts again.
+            if tape.ends.len() == 2 {
+                tape.ends.clear();
             }
-            // For the host's tests: more than it keeps.
-            "marks" if cfg!(feature = "misbehave") => Some("x".repeat(65 << 10)),
-            _ => None,
-        }
-    }
-
-    fn load_tool_settings(tool: String, saved: String) {
-        if tool == "marks" && cfg!(feature = "misbehave") {
-            panic!("settings that crash the plugin");
-        }
-        let numbers: Vec<f64> = saved
-            .split_whitespace()
-            .map_while(|n| n.parse().ok())
-            .collect();
-        let [1.0, size, hide] = numbers[..] else {
-            return log("tool settings not understood");
-        };
-        if tool == "erase" {
-            let mut brush = BRUSH.lock().unwrap();
-            brush.size = size.clamp(2.0, 200.0);
-            brush.hide = hide != 0.0;
-        }
-    }
-}
-
-impl tool_keys::Guest for Example {
-    fn keys(tool: String) -> Vec<String> {
-        let keys: &[&str] = match tool.as_str() {
-            "erase" => &["[", "]"],
-            box_select::ID => &["enter", "delete"],
-            // For the host's tests: one of the app's keys, one of its
-            // shortcut letters, and keys a tool can't have.
-            "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],
-            _ => &[],
-        };
-        keys.iter().map(|&k| k.into()).collect()
-    }
-
-    fn key(tool: String, event: KeyEvent, _doc: &Document) -> Result<Response, String> {
-        match tool.as_str() {
-            "erase" => Ok(erase_key(&event)),
-            box_select::ID => box_select::key(event),
-            "marks" => marks_key(&event),
-            _ => Err(format!("no tool {tool}")),
-        }
-    }
-}
-
-impl tool_picks::Guest for Example {
-    fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result<Response, String> {
-        if tool == box_select::ID {
-            return box_select::picked(pick);
-        }
-        if tool != "tape" {
-            return Err(format!("no picks for {tool}"));
-        }
-        let mut tape = TAPE.lock().unwrap();
-        let mut actions = Vec::new();
-        match (pick.tag, pick.point) {
-            (HOVER, point) => tape.hover = point,
-            (CLICK, Some(point)) => {
-                // A third click starts again.
-                if tape.ends.len() == 2 {
-                    tape.ends.clear();
-                }
-                tape.ends.push(point);
-                if let [a, b] = tape.ends[..] {
-                    let d = distance(a, b);
-                    actions.push(Action::Status(format!("Distance: {d:.3}")));
-                }
+            tape.ends.push(point);
+            if let [a, b] = tape.ends[..] {
+                let d = distance(a, b);
+                actions.push(Action::Status(format!("Distance: {d:.3}")));
             }
-            (CLICK, None) => actions.push(Action::Status("Nothing solid there".into())),
-            (tag, _) => return Err(format!("no pick tagged {tag}")),
         }
-        Ok(Response {
-            actions,
-            stroke: None,
-            marks: tape_marks(&tape),
-        })
+        (CLICK, None) => actions.push(Action::Status("Nothing solid there".into())),
+        (tag, _) => return Err(format!("no pick tagged {tag}")),
+    }
+    Ok(Response {
+        actions,
+        stroke: None,
+        marks: tape_marks(&tape),
+    })
+}
+
+pub(crate) fn gizmo_moved(
+    tool: String,
+    transform: GizmoTransform,
+    done: bool,
+    _doc: &Document,
+) -> Result<Response, String> {
+    match tool.as_str() {
+        box_select::ID => Ok(box_select::gizmo_moved(transform, done)),
+        "marks" => marks_gizmo(done),
+        _ => Err(format!("no gizmo for {tool}")),
     }
 }
 
-impl tool_gizmo::Guest for Example {
-    fn gizmo_moved(
-        tool: String,
-        transform: GizmoTransform,
-        done: bool,
-        _doc: &Document,
-    ) -> Result<Response, String> {
-        match tool.as_str() {
-            box_select::ID => Ok(box_select::gizmo_moved(transform, done)),
-            "marks" => marks_gizmo(done),
-            _ => Err(format!("no gizmo for {tool}")),
-        }
-    }
+/// A line in the scene, `width` points wide.
+pub(crate) fn scene_line(a: Point, b: Point, width: f32, color: Rgba) -> Mark {
+    Mark::SceneLine(Line { a, b, width, color })
+}
+
+/// A dot in the scene, `radius` points across.
+pub(crate) fn scene_marker(center: Point, radius: f32, color: Rgba) -> Mark {
+    Mark::SceneMarker(Marker {
+        center,
+        radius,
+        color,
+    })
 }
 
 /// A circle in pixels, outlined.
@@ -493,7 +500,7 @@ fn tape_marks(tape: &Tape) -> Vec<Mark> {
     let mut marks: Vec<Mark> = tape
         .ends
         .iter()
-        .map(|&p| Mark::SceneMarker((p, 5.0, YELLOW)))
+        .map(|&p| scene_marker(p, 5.0, YELLOW))
         .collect();
     let faint = (1.0, 0.8, 0.1, 0.6);
     let line = match (&tape.ends[..], tape.hover) {
@@ -502,7 +509,7 @@ fn tape_marks(tape: &Tape) -> Vec<Mark> {
         _ => None,
     };
     if let Some((a, b, width, color)) = line {
-        marks.push(Mark::SceneLine((a, b, width, color)));
+        marks.push(scene_line(a, b, width, color));
         let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0);
         if let Some((x, y)) = tape.camera.as_ref().and_then(|c| to_pixel(c, middle)) {
             let label = format!("{:.3}", distance(a, b));
@@ -510,7 +517,7 @@ fn tape_marks(tape: &Tape) -> Vec<Mark> {
         }
     }
     if let Some(p) = tape.hover {
-        marks.push(Mark::SceneMarker((p, 3.0, (1.0, 1.0, 1.0, 0.8))));
+        marks.push(scene_marker(p, 3.0, (1.0, 1.0, 1.0, 0.8)));
     }
     marks
 }
@@ -579,8 +586,8 @@ fn marks(pointer: &Pointer) -> Result<Response, String> {
             }),
             circle(pointer.position, 5.0),
             Mark::Text(((20.0, 20.0), "text".into(), YELLOW)),
-            Mark::SceneLine(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW)),
-            Mark::SceneMarker(((0.0, 1.0, 0.0), 4.0, YELLOW)),
+            scene_line((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW),
+            scene_marker((0.0, 1.0, 0.0), 4.0, YELLOW),
         ],
         PointerKind::Drag => {
             change_states(&[1], StateChange::Delete, "Delete")?;

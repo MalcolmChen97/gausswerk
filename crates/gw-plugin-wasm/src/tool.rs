@@ -1,6 +1,5 @@
-//! Sandboxed tools: the host's side of the `tools`, `tool-settings`,
-//! `tool-keys`, `tool-control`, `tool-picks` and `tool-gizmo` interfaces
-//! of `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the
+//! Sandboxed tools: the host's side of the `tools` and `tool-control`
+//! interfaces of `wit/gausswerk.wit`. While one is active, [`WasmTool`] sends the
 //! plugin what the pointer does (`input`, only when something changed),
 //! the keys it asked for (`key`), the surface points it asked for
 //! (`picked`) and the drags of the gizmo it shows (`gizmo-moved`, see
@@ -21,17 +20,16 @@ use gw_plugin_api::{
 };
 use wasmtime::Store;
 
-use crate::bindings::optional::exports::gausswerk::plugin::tool_keys::KeyEvent;
-use crate::bindings::optional::exports::gausswerk::plugin::tool_picks::SurfacePick;
-use crate::bindings::optional::exports::gausswerk::plugin::tools;
-use crate::bindings::optional::exports::gausswerk::plugin::tools::{
-    Camera, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape, Stroke as PluginStroke,
-    ToolInfo,
+use crate::bindings::exports::gausswerk::plugin::tools;
+use crate::bindings::exports::gausswerk::plugin::tools::{
+    Camera, KeyEvent, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape,
+    Stroke as PluginStroke, SurfacePick, ToolInfo,
 };
-use crate::bindings::optional::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
+use crate::bindings::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
 use crate::gizmo::{self, Moved, Request, Shown};
 use crate::host::State;
-use crate::panel::{MAX_SHAPES, color32, kept_settings};
+use crate::panel::{MAX_SHAPES, color32, kept_settings, point};
+use crate::panel::{line_ok, marker_ok};
 use crate::widget::{Images, draw};
 use crate::{Action, CallError, Instance, Widget, apply_gpu, check, edit};
 
@@ -134,12 +132,6 @@ pub(crate) struct Asked {
 /// A store's part in tools' requests.
 #[derive(Default)]
 pub(crate) struct ToolState {
-    /// The plugin exports `tool-picks`, so a pick it asks for can be
-    /// answered.
-    pub picks: bool,
-    /// The plugin exports `tool-gizmo`, so a gizmo it shows can be
-    /// dragged.
-    pub gizmos: bool,
     /// The active tool's gizmo is being dragged: it can't be shown again
     /// or hidden until it's let go.
     pub gizmo_dragged: bool,
@@ -152,9 +144,7 @@ pub(crate) struct ToolState {
 impl ToolState {
     /// Why the tool can't show or hide its gizmo now, if it can't.
     fn gizmo_refused(&self) -> Option<&'static str> {
-        if !self.gizmos {
-            Some("the plugin doesn't export `tool-gizmo`")
-        } else if !self.open {
+        if !self.open {
             Some(NOT_NOW)
         } else if self.gizmo_dragged {
             Some("not while the gizmo is dragged: it follows the pointer until it's let go")
@@ -171,9 +161,7 @@ impl tool_control::Host for State {
         tag: u32,
     ) -> wasmtime::Result<Result<(), String>> {
         let state = &mut self.tool;
-        Ok(if !state.picks {
-            Err("the plugin doesn't export `tool-picks`".into())
-        } else if !state.open {
+        Ok(if !state.open {
             Err(NOT_NOW.into())
         } else if !(x.is_finite() && y.is_finite()) {
             Err("a pixel that isn't a number".into())
@@ -303,6 +291,8 @@ pub(crate) struct WasmTool {
     next_pick: Option<PickRequest>,
     /// The gizmo it shows, if any.
     gizmo: Option<Shown>,
+    /// The options' images on the GPU.
+    images: Images,
 }
 
 impl WasmTool {
@@ -330,6 +320,7 @@ impl WasmTool {
             pick: None,
             next_pick: None,
             gizmo: None,
+            images: Images::default(),
         }
     }
 
@@ -553,13 +544,14 @@ impl WasmTool {
                         color32(*color),
                     );
                 }
-                Mark::SceneLine(((ax, ay, az), (bx, by, bz), width, color)) => {
-                    let (a, b) = (Vec3::new(*ax, *ay, *az), Vec3::new(*bx, *by, *bz));
-                    ctx.scene.line(a, b, (*width, color32(*color)));
+                Mark::SceneLine(line) => {
+                    let stroke = (line.width, color32(line.color));
+                    ctx.scene.line(point(line.a), point(line.b), stroke);
                 }
-                Mark::SceneMarker(((x, y, z), radius, color)) => {
+                Mark::SceneMarker(marker) => {
+                    let center = point(marker.center);
                     ctx.scene
-                        .marker(Vec3::new(*x, *y, *z), *radius, color32(*color));
+                        .marker(center, marker.radius, color32(marker.color));
                 }
             }
         }
@@ -630,10 +622,14 @@ impl Tool for WasmTool {
         }
         let changes = self.instance.changes.get();
         if self.options.as_ref().is_none_or(|(c, _)| *c != changes) {
-            let widgets = match self.instance.options(&self.info.id) {
+            let mut widgets = match self.instance.options(&self.info.id) {
                 Ok(widgets) => check(&widgets).map(|()| widgets),
                 Err(e) => Err(e.to_string()),
             };
+            match &mut widgets {
+                Ok(widgets) => self.images.update(ui.ctx(), &self.info.name, widgets),
+                Err(_) => self.images = Images::default(),
+            }
             self.options = Some((changes, widgets));
         }
         let Some((_, options)) = &mut self.options else {
@@ -641,8 +637,7 @@ impl Tool for WasmTool {
         };
         let mut events = Vec::new();
         match options {
-            // Options are `panels`' widgets, which have no images.
-            Ok(widgets) => draw(ui, widgets, &Images::default(), &mut events),
+            Ok(widgets) => draw(ui, widgets, &self.images, &mut events),
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
@@ -930,10 +925,8 @@ pub fn check_response(response: &Response) -> Result<(), String> {
                 && c.fill.is_none_or(color)
         }
         Mark::Text((at, text, c)) => pixel(*at) && text.len() <= 1000 && color(*c),
-        Mark::SceneLine(((ax, ay, az), (bx, by, bz), w, c)) => {
-            finite(&[*ax, *ay, *az, *bx, *by, *bz]) && width(*w) && color(*c)
-        }
-        Mark::SceneMarker(((x, y, z), r, c)) => finite(&[*x, *y, *z]) && width(*r) && color(*c),
+        Mark::SceneLine(line) => line_ok(line) && color(line.color),
+        Mark::SceneMarker(marker) => marker_ok(marker) && color(marker.color),
     });
     if ok {
         Ok(())

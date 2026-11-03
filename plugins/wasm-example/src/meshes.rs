@@ -17,8 +17,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::Example;
-use crate::exports::gausswerk::plugin::mesh_formats::{self, MeshFormatInfo};
+use crate::exports::gausswerk::plugin::formats::MeshFormatInfo;
 use crate::gausswerk::plugin::files::Resolver;
 use crate::gausswerk::plugin::mesh_io::{
     AlphaMode, Material, MeshBuilder, MeshScene, Node, Texture, TextureRef, Vertices, Wrap,
@@ -28,54 +27,52 @@ use crate::gausswerk::plugin::splat_io::Output;
 /// Triangles sent to or read from the host per call.
 const TRIANGLES: u32 = 1 << 15;
 
-impl mesh_formats::Guest for Example {
-    fn mesh_formats() -> Vec<MeshFormatInfo> {
-        let info = |id: &str, name: &str, magic: &[u8], can_write| MeshFormatInfo {
-            id: id.into(),
-            name: name.into(),
-            extensions: vec![id.into()],
-            magic: magic.to_vec(),
-            can_read: true,
-            can_write,
-            writes_y_up: true,
-        };
-        let mut formats = vec![
-            // Text STL files start with "solid", but so do some binary
-            // ones: by extension only.
-            info("stl", "STL (ASCII)", b"", true),
-            info("gwlist", "Mesh list (.gwlist)", b"gwlist", false),
-        ];
-        if cfg!(feature = "misbehave") {
-            formats.push(MeshFormatInfo {
-                extensions: vec!["misbehave-mesh".into()],
-                ..info("misbehave", "Misbehaving mesh", b"misbehave-mesh:", false)
-            });
-        }
-        formats
+pub(crate) fn mesh_formats() -> Vec<MeshFormatInfo> {
+    let info = |id: &str, name: &str, magic: &[u8], can_write| MeshFormatInfo {
+        id: id.into(),
+        name: name.into(),
+        extensions: vec![id.into()],
+        magic: magic.to_vec(),
+        can_read: true,
+        can_write,
+        writes_y_up: true,
+    };
+    let mut formats = vec![
+        // Text STL files start with "solid", but so do some binary
+        // ones: by extension only.
+        info("stl", "STL (ASCII)", b"", true),
+        info("gwlist", "Mesh list (.gwlist)", b"gwlist", false),
+    ];
+    if cfg!(feature = "misbehave") {
+        formats.push(MeshFormatInfo {
+            extensions: vec!["misbehave-mesh".into()],
+            ..info("misbehave", "Misbehaving mesh", b"misbehave-mesh:", false)
+        });
     }
+    formats
+}
 
-    fn read_mesh(
-        format: String,
-        data: Vec<u8>,
-        out: &MeshBuilder,
-        files: &Resolver,
-    ) -> Result<(), String> {
-        match format.as_str() {
-            "stl" => {
-                let mesh = out.add_mesh(&stl_name(&data))?;
-                read_stl(&data, out, mesh, None)
-            }
-            "gwlist" => read_list(&data, out, files),
-            "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out, files),
-            _ => Err(format!("no mesh format {format}")),
+pub(crate) fn read_mesh(
+    format: String,
+    data: Vec<u8>,
+    out: &MeshBuilder,
+    files: &Resolver,
+) -> Result<(), String> {
+    match format.as_str() {
+        "stl" => {
+            let mesh = out.add_mesh(&stl_name(&data))?;
+            read_stl(&data, out, mesh, None)
         }
+        "gwlist" => read_list(&data, out, files),
+        "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out, files),
+        _ => Err(format!("no mesh format {format}")),
     }
+}
 
-    fn write_mesh(format: String, scene: &MeshScene, out: &Output) -> Result<(), String> {
-        match format.as_str() {
-            "stl" => write_stl(scene, out),
-            _ => Err(format!("no mesh format {format} to write")),
-        }
+pub(crate) fn write_mesh(format: String, scene: &MeshScene, out: &Output) -> Result<(), String> {
+    match format.as_str() {
+        "stl" => write_stl(scene, out),
+        _ => Err(format!("no mesh format {format} to write")),
     }
 }
 

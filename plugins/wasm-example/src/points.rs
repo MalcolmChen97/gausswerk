@@ -8,9 +8,9 @@
 
 use std::fmt::Write;
 
-use crate::exports::gausswerk::plugin::formats::{self, FormatInfo};
+use crate::exports::gausswerk::plugin::formats::FormatInfo;
 use crate::gausswerk::plugin::splat_io::{Cloud, CloudBuilder, Output, Splats};
-use crate::{CHUNK, Example, SH_C0, chunks};
+use crate::{CHUNK, SH_C0, chunks};
 
 /// The splats' radius: points have no size.
 const RADIUS: f32 = 0.01;
@@ -18,43 +18,41 @@ const RADIUS: f32 = 0.01;
 /// The splats' opacity, before the sigmoid: about 95%.
 const OPAQUE: f32 = 3.0;
 
-impl formats::Guest for Example {
-    fn formats() -> Vec<FormatInfo> {
-        let mut formats = vec![FormatInfo {
-            id: "xyz".into(),
-            name: "Point list (.xyz)".into(),
-            extensions: vec!["xyz".into()],
-            // Text: nothing to recognize it by.
-            magic: Vec::new(),
+pub(crate) fn formats() -> Vec<FormatInfo> {
+    let mut formats = vec![FormatInfo {
+        id: "xyz".into(),
+        name: "Point list (.xyz)".into(),
+        extensions: vec!["xyz".into()],
+        // Text: nothing to recognize it by.
+        magic: Vec::new(),
+        can_read: true,
+        can_write: true,
+    }];
+    if cfg!(feature = "misbehave") {
+        formats.push(FormatInfo {
+            id: "misbehave".into(),
+            name: "Misbehaving".into(),
+            extensions: vec!["misbehave".into()],
+            magic: b"misbehave:".to_vec(),
             can_read: true,
-            can_write: true,
-        }];
-        if cfg!(feature = "misbehave") {
-            formats.push(FormatInfo {
-                id: "misbehave".into(),
-                name: "Misbehaving".into(),
-                extensions: vec!["misbehave".into()],
-                magic: b"misbehave:".to_vec(),
-                can_read: true,
-                can_write: false,
-            });
-        }
-        formats
+            can_write: false,
+        });
     }
+    formats
+}
 
-    fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
-        match format.as_str() {
-            "xyz" => read_points(&data, out),
-            "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out),
-            _ => Err(format!("no format {format}")),
-        }
+pub(crate) fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
+    match format.as_str() {
+        "xyz" => read_points(&data, out),
+        "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out),
+        _ => Err(format!("no format {format}")),
     }
+}
 
-    fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
-        match format.as_str() {
-            "xyz" => write_points(cloud, out),
-            _ => Err(format!("no format {format} to write")),
-        }
+pub(crate) fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
+    match format.as_str() {
+        "xyz" => write_points(cloud, out),
+        _ => Err(format!("no format {format} to write")),
     }
 }
 

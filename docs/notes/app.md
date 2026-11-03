@@ -259,6 +259,23 @@
   asked, the box's lines following and the status at `done`; Enter's filter, Delete
   hiding it, deactivation dropping it; the Mark Test's bad gizmos and its refusals
   while dragged, and hiding at `done`.
+  WIT 0.2.0 (phase 17) supersedes the interface names above: exports `about`, `menus`,
+  `panels` (0.1's `panels2` plus `overlay` and the settings), `tools` (with `key`,
+  `picked`, `gizmo-moved`, the tool settings, and `keys` in `tool-info`), `formats`
+  (splat and mesh) and `jobs`; one `start-job` with `job-options`; `line` / `marker` in
+  `types`, shared by shapes and marks. The host has one `bindgen!` of `full-plugin`
+  (`bindings`, no `optional` module or `with:` remapping of `types` / `host`), linked with
+  `FullPlugin::add_to_linker`; `start` loads `about` (required) and `menus`, `panels`,
+  `tools`, `formats` with `optional!`, and asks each with `ask!`. `Running` holds
+  `menus` / `panels` / `tools`; `Panels`, the v1 conversions, `has_overlays` and
+  `ToolState::{picks, gizmos}` are gone. `WasmTool` keeps an `Images` for its options.
+  `prepare` refuses a component whose `gausswerk:plugin` imports or exports name another
+  minor version or a later patch (`contract_version`, `compatible`, `WIT_VERSION`) before
+  linking. Guests: `plugins/sdk` (`gausswerk-plugin`: bindings with `pub_export_macro`, the
+  `Plugin` trait with defaults, `export!`), the example on it, and `plugins/wasm-minimal`
+  (raw wit-bindgen, world `plugin`). `tests/compat.rs` checks `wit-released/*.wit` against
+  the current file (`wit_component::semver_check`, dev-dependency) and loads
+  `tests/fixtures/{example,minimal}-<version>.wasm`; see the design note's "Versions".
 - Plugin rights (phase 16; `gw-plugin-wasm/src/rights.rs`, `app/sandboxed.rs`):
   `PluginHost::prepare` compiles (or takes from the cache) and links a component without
   instantiating it, and reads `Component::component_type().imports(&engine)`: each

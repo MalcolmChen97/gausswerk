@@ -1,5 +1,6 @@
-//! A sandboxed Gausswerk plugin: a WebAssembly component built from the
-//! app's WIT file, loaded at run time from the plugins folder. It can only
+//! A sandboxed Gausswerk plugin: a WebAssembly component built with the
+//! `gausswerk-plugin` crate (`plugins/sdk`), loaded at run time from the
+//! plugins folder. It can only
 //! read the document it's lent, and ask the app for actions and edits. It
 //! adds three menu items and a panel (Opacity Filter), whose UI (a
 //! histogram and a map among it) and shapes in the scene it describes as
@@ -22,32 +23,14 @@
 //! folder (see `docs/plugins.md`, "Sandboxed plugins").
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-// Generates the Rust side of the WIT world: the imported `host` functions
-// and `document` resource, the shared types, and a `Guest` trait for each
-// set of exports (the world's own, and each interface's, such as
-// `panels2`), which `export!` below wires up to `Example`.
-wit_bindgen::generate!({
-    path: "../../crates/gw-plugin-wasm/wit",
-    world: "full-plugin",
-});
-
-// `Action`, `Document` and `MenuItem` are in scope already: the world
-// `use`s them.
-use exports::gausswerk::plugin::overlays::{self, Line, Shape};
-// The panels' widgets are `panels2`'s, which has more kinds than the
-// older `panels` (the same names, in another module).
-use exports::gausswerk::plugin::panels;
-use exports::gausswerk::plugin::panels2::{
-    self, Category, Choice, Event, Image, PanelInfo, Plot, Series, Slider, Value, Widget,
-    WidgetKind,
-};
-use exports::gausswerk::plugin::settings;
-use gausswerk::plugin::editing::{StateChange, change_states};
-use gausswerk::plugin::host::log;
-use gausswerk::plugin::job_control::{JobOptions, Progress, start_job, start_job_with};
-use gausswerk::plugin::types::{Menu, SelectionMode, Shader};
+// The generated bindings, by the paths the modules use: `exports::..` for
+// what the plugin provides, `gausswerk::plugin::..` for what the app does.
+use gausswerk_plugin::bindings::{exports, gausswerk};
+use gausswerk_plugin::job_control::{JobOptions, Progress, start_job};
+use gausswerk_plugin::prelude::*;
+use gausswerk_plugin::{formats, mesh_io, splat_io, tool_control};
 
 mod box_select;
 mod edits;
@@ -57,9 +40,8 @@ mod misbehave;
 mod points;
 mod tools;
 
-/// Splats read from the host per call: large enough that calls are few,
-/// small enough that a chunk is a few hundred kB.
-const CHUNK: u32 = 1 << 16;
+/// A job whose copy of the document needn't have the higher SH.
+const PLAIN: JobOptions = JobOptions { sh_rest: false };
 
 /// The 0th spherical harmonic: base color = 0.5 + C0 · DC.
 const SH_C0: f32 = 0.282_094_8;
@@ -93,9 +75,6 @@ fn color(i: u32) -> vec4<f32> {
 /// Whether the splats are drawn by opacity. A plugin's memory lives as long
 /// as the app runs it, so state can be kept between calls.
 static BY_OPACITY_ON: AtomicBool = AtomicBool::new(false);
-
-/// How often the Views panel was asked for its widgets.
-static VIEWS: AtomicU32 = AtomicU32::new(0);
 
 /// The Opacity Filter panel's state. The app only ever sees it through
 /// `view`: the panel is drawn from it, and events change it. (A `Mutex`
@@ -161,7 +140,7 @@ struct Count {
 
 struct Example;
 
-impl Guest for Example {
+impl Plugin for Example {
     fn name() -> String {
         "WebAssembly Example".into()
     }
@@ -285,12 +264,12 @@ impl Guest for Example {
                     return Err("nothing selected".into());
                 }
                 let options = JobOptions { sh_rest: true };
-                start_job_with("Soften View-Dependent Color", "soften", &[], options)?;
+                start_job("Soften View-Dependent Color", "soften", &[], options)?;
                 Ok(Vec::new())
             }
             "soften-here" if cfg!(feature = "misbehave") => edits::soften(doc),
             "soften-without" if cfg!(feature = "misbehave") => {
-                start_job("Soften View-Dependent Color", "soften", &[])?;
+                start_job("Soften View-Dependent Color", "soften", &[], PLAIN)?;
                 Ok(Vec::new())
             }
             "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
@@ -298,7 +277,7 @@ impl Guest for Example {
             "brighter" => select_brighter(doc),
             // A job, for large clouds, that ends in GPU work.
             "brightest" => {
-                start_job("Select Brightest 10%", "brightest", &[])?;
+                start_job("Select Brightest 10%", "brightest", &[], PLAIN)?;
                 Ok(Vec::new())
             }
             "by-opacity" => Ok(toggle_colors()),
@@ -311,24 +290,15 @@ impl Guest for Example {
                 Ok(vec![Action::Status(format!("{}", hog.len()))])
             }
             "endless" | "gpu" if cfg!(feature = "misbehave") => {
-                start_job(&id, &id, &[])?;
+                start_job(&id, &id, &[], PLAIN)?;
                 Ok(Vec::new())
             }
             _ => Err(format!("no menu item {id}")),
         }
     }
-}
 
-fn panel(id: &str, title: &str) -> PanelInfo {
-    PanelInfo {
-        id: id.into(),
-        title: title.into(),
-        category: Category::Edit,
-    }
-}
-
-impl panels2::Guest for Example {
     fn panels() -> Vec<PanelInfo> {
+        let panel = |id, title| PanelInfo::new(id, title, Category::Edit);
         let mut panels = vec![
             panel("filter", "Opacity Filter"),
             panel("isolated", "Isolated Splats"),
@@ -338,6 +308,9 @@ impl panels2::Guest for Example {
                 panel("widgets", "New Widgets"),
                 panel("bad-image", "Bad Image"),
                 panel("bad-plot", "Bad Plot"),
+                panel("views", "Views"),
+                panel("slow", "Slow View"),
+                panel("unclosed", "Unclosed Row"),
             ]);
         }
         panels
@@ -347,7 +320,9 @@ impl panels2::Guest for Example {
         match panel.as_str() {
             "filter" => filter_view(doc),
             "isolated" => isolated::view(),
-            "widgets" | "bad-image" | "bad-plot" if cfg!(feature = "misbehave") => {
+            "widgets" | "bad-image" | "bad-plot" | "views" | "slow" | "unclosed"
+                if cfg!(feature = "misbehave") =>
+            {
                 misbehave::view(&panel)
             }
             _ => Vec::new(),
@@ -359,84 +334,125 @@ impl panels2::Guest for Example {
             "filter" => filter_update(event, doc),
             "isolated" => isolated::update(event),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
-            _ => Err(format!("no panel {panel}")),
-        }
-    }
-}
-
-/// The panels of the older `panels` interface, which the world exports
-/// too: only the `misbehave` ones, kept on it so that the host's tests
-/// cover a plugin built against it. A plugin that exports both has the
-/// panels of both, so this has none otherwise.
-impl panels::Guest for Example {
-    fn panels() -> Vec<panels::PanelInfo> {
-        if !cfg!(feature = "misbehave") {
-            return Vec::new();
-        }
-        let old = |id: &str, title: &str| panels::PanelInfo {
-            id: id.into(),
-            title: title.into(),
-            category: panels::Category::Edit,
-        };
-        vec![
-            old("views", "Views"),
-            old("slow", "Slow View"),
-            old("unclosed", "Unclosed Row"),
-        ]
-    }
-
-    fn view(panel: String, _doc: &Document) -> Vec<panels::Widget> {
-        use panels::WidgetKind as Kind;
-        match panel.as_str() {
-            // How often the host asks: it should keep the last view until
-            // something changes. And a job and an edit asked for at the
-            // wrong time.
-            "views" if cfg!(feature = "misbehave") => {
-                let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
-                let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
-                let edit = change_states(&[1], StateChange::Delete, "Delete")
-                    .err()
-                    .unwrap_or_default();
-                vec![
-                    old_widget("count", &format!("Viewed {n} times"), Kind::Text),
-                    old_widget("again", "Again", Kind::Button),
-                    old_widget("job", &job, Kind::Text),
-                    old_widget("edit", &edit, Kind::Text),
-                ]
-            }
-            "slow" if cfg!(feature = "misbehave") => loop {
-                std::hint::black_box(());
-            },
-            "unclosed" if cfg!(feature = "misbehave") => vec![old_widget("row", "", Kind::Row)],
-            _ => Vec::new(),
-        }
-    }
-
-    fn update(
-        panel: String,
-        _event: panels::Event,
-        _doc: &Document,
-    ) -> Result<Vec<Action>, String> {
-        match panel.as_str() {
             "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
             _ => Err(format!("no panel {panel}")),
         }
+    }
+
+    fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
+        filter_overlay(&panel, doc)
+    }
+
+    fn save_settings(panel: String) -> Option<String> {
+        (panel == "filter").then(save_filter)
+    }
+
+    fn load_settings(panel: String, saved: String) {
+        if panel == "filter" {
+            load_filter(&saved);
+        }
+    }
+
+    // The tools, formats and jobs are in their modules.
+
+    fn tools() -> Vec<ToolInfo> {
+        tools::tools()
+    }
+
+    fn input(tool: String, pointer: Pointer, doc: &Document) -> Result<Response, String> {
+        tools::input(tool, pointer, doc)
+    }
+
+    fn key(tool: String, event: KeyEvent, doc: &Document) -> Result<Response, String> {
+        tools::key(tool, event, doc)
+    }
+
+    fn picked(tool: String, pick: SurfacePick, doc: &Document) -> Result<Response, String> {
+        tools::picked(tool, pick, doc)
+    }
+
+    fn gizmo_moved(
+        tool: String,
+        transform: tool_control::GizmoTransform,
+        done: bool,
+        doc: &Document,
+    ) -> Result<Response, String> {
+        tools::gizmo_moved(tool, transform, done, doc)
+    }
+
+    fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {
+        tools::hits(tool, hits, doc)
+    }
+
+    fn deactivate(tool: String) {
+        tools::deactivate(tool)
+    }
+
+    fn options(tool: String) -> Vec<Widget> {
+        tools::options(tool)
+    }
+
+    fn set_option(tool: String, event: Event) {
+        tools::set_option(tool, event)
+    }
+
+    fn save_tool_settings(tool: String) -> Option<String> {
+        tools::save_tool_settings(tool)
+    }
+
+    fn load_tool_settings(tool: String, saved: String) {
+        tools::load_tool_settings(tool, saved)
+    }
+
+    fn formats() -> Vec<formats::FormatInfo> {
+        points::formats()
+    }
+
+    fn read(format: String, data: Vec<u8>, out: &splat_io::CloudBuilder) -> Result<(), String> {
+        points::read(format, data, out)
+    }
+
+    fn write(
+        format: String,
+        cloud: &splat_io::Cloud,
+        out: &splat_io::Output,
+    ) -> Result<(), String> {
+        points::write(format, cloud, out)
+    }
+
+    fn mesh_formats() -> Vec<formats::MeshFormatInfo> {
+        meshes::mesh_formats()
+    }
+
+    fn read_mesh(
+        format: String,
+        data: Vec<u8>,
+        out: &mesh_io::MeshBuilder,
+        files: &gausswerk_plugin::files::Resolver,
+    ) -> Result<(), String> {
+        meshes::read_mesh(format, data, out, files)
+    }
+
+    fn write_mesh(
+        format: String,
+        scene: &mesh_io::MeshScene,
+        out: &splat_io::Output,
+    ) -> Result<(), String> {
+        meshes::write_mesh(format, scene, out)
+    }
+
+    fn run_job(
+        job: String,
+        input: Vec<u8>,
+        doc: &Document,
+        progress: &Progress,
+    ) -> Result<Vec<Action>, String> {
+        isolated::run_job(job, input, doc, progress)
     }
 }
 
 fn widget(id: &str, label: &str, kind: WidgetKind) -> Widget {
     Widget {
-        id: id.into(),
-        label: label.into(),
-        hint: None,
-        enabled: true,
-        kind,
-    }
-}
-
-/// A widget of the older `panels` interface, which tools' options use.
-fn old_widget(id: &str, label: &str, kind: panels::WidgetKind) -> panels::Widget {
-    panels::Widget {
         id: id.into(),
         label: label.into(),
         hint: None,
@@ -619,62 +635,54 @@ fn filter_update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
     })
 }
 
-impl overlays::Guest for Example {
-    /// While previewing, a box around the splats below, in the preview's
-    /// color. It comes from the last count, so it shows only while that's
-    /// up to date.
-    fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
-        let filter = FILTER.lock().unwrap();
-        let Some(count) = &filter.count else {
-            return Vec::new();
-        };
-        let fresh = count.revision == doc.revision() && count.threshold == filter.threshold;
-        let (Some((lo, hi)), true) = (count.bounds, panel == "filter" && filter.preview && fresh)
-        else {
-            return Vec::new();
-        };
-        let (r, g, b) = filter.color;
-        box_edges(lo, hi)
-            .map(|(from, to)| {
-                Shape::Line(Line {
-                    a: from,
-                    b: to,
-                    width: 2.0,
-                    color: (r, g, b, 1.0),
-                })
+/// While previewing, a box around the splats below, in the preview's
+/// color. It comes from the last count, so it shows only while that's up
+/// to date.
+fn filter_overlay(panel: &str, doc: &Document) -> Vec<Shape> {
+    let filter = FILTER.lock().unwrap();
+    let Some(count) = &filter.count else {
+        return Vec::new();
+    };
+    let fresh = count.revision == doc.revision() && count.threshold == filter.threshold;
+    let (Some((lo, hi)), true) = (count.bounds, panel == "filter" && filter.preview && fresh)
+    else {
+        return Vec::new();
+    };
+    let (r, g, b) = filter.color;
+    box_edges(lo, hi)
+        .map(|(from, to)| {
+            Shape::Line(Line {
+                a: from,
+                b: to,
+                width: 2.0,
+                color: (r, g, b, 1.0),
             })
-            .collect()
-    }
+        })
+        .collect()
 }
 
-impl settings::Guest for Example {
-    // A line of numbers, with a version first so a later version of the
-    // plugin can still read it.
-    fn save_settings(panel: String) -> Option<String> {
-        let f = FILTER.lock().unwrap();
-        let (r, g, b) = f.color;
-        (panel == "filter").then(|| {
-            let preview = f.preview as u8;
-            format!("1 {} {} {preview} {r} {g} {b}", f.threshold, f.mode)
-        })
-    }
+/// The Opacity Filter's settings: a line of numbers, with a version first
+/// so a later version of the plugin can still read it.
+fn save_filter() -> String {
+    let f = FILTER.lock().unwrap();
+    let (r, g, b) = f.color;
+    let preview = f.preview as u8;
+    format!("1 {} {} {preview} {r} {g} {b}", f.threshold, f.mode)
+}
 
-    fn load_settings(panel: String, saved: String) {
-        let numbers: Vec<f64> = saved
-            .split_whitespace()
-            .map_while(|n| n.parse().ok())
-            .collect();
-        let [1.0, threshold, mode, preview, r, g, b] = numbers[..] else {
-            return log("settings not understood");
-        };
-        if panel == "filter" {
-            let mut f = FILTER.lock().unwrap();
-            f.threshold = threshold.clamp(0.001, 1.0);
-            f.mode = (mode as u32).min(MODES.len() as u32 - 1);
-            f.preview = preview != 0.0;
-            f.color = (r as f32, g as f32, b as f32);
-        }
-    }
+fn load_filter(saved: &str) {
+    let numbers: Vec<f64> = saved
+        .split_whitespace()
+        .map_while(|n| n.parse().ok())
+        .collect();
+    let [1.0, threshold, mode, preview, r, g, b] = numbers[..] else {
+        return log("settings not understood");
+    };
+    let mut f = FILTER.lock().unwrap();
+    f.threshold = threshold.clamp(0.001, 1.0);
+    f.mode = (mode as u32).min(MODES.len() as u32 - 1);
+    f.preview = preview != 0.0;
+    f.color = (r as f32, g as f32, b as f32);
 }
 
 impl Filter {
@@ -842,13 +850,6 @@ fn thousands(n: u32) -> String {
     out
 }
 
-/// Splats `0..n` in chunks: `(start, count)`.
-fn chunks(n: u32) -> impl Iterator<Item = (u32, u32)> {
-    (0..n)
-        .step_by(CHUNK as usize)
-        .map(move |s| (s, CHUNK.min(n - s)))
-}
-
 /// The selectable splats less opaque than `FAINT`.
 fn faint(doc: &Document) -> Vec<u32> {
     let mut faint = Vec::new();
@@ -952,4 +953,4 @@ fn toggle_colors() -> Vec<Action> {
     vec![Action::SetSplatColors(shader)]
 }
 
-export!(Example);
+gausswerk_plugin::export!(Example);

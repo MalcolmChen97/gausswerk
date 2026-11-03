@@ -1,5 +1,5 @@
-//! Background jobs from plugins. A plugin asks for one with `start-job` (or
-//! `start-job-with`) while a menu item, panel event or tool's `input` runs;
+//! Background jobs from plugins. A plugin asks for one with `start-job`
+//! while a menu item, panel event or tool's call runs;
 //! once that call returns, the host copies what the document resource reads
 //! and hands the app a job that runs `run-job` on a worker thread, in a
 //! fresh instance of the plugin started from its [`Template`].
@@ -12,7 +12,7 @@ use wasmtime::component::Resource;
 use wasmtime::error::format_err;
 use wasmtime::{Store, UpdateDeadline};
 
-use crate::bindings::optional::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
+use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Edit};
 use crate::host::{self, State};
 use crate::{Action, Template};
@@ -59,23 +59,17 @@ impl Host for State {
         name: String,
         job: String,
         input: Vec<u8>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let options = JobOptions { sh_rest: false };
-        self.start_job_with(name, job, input, options)
-    }
-
-    fn start_job_with(
-        &mut self,
-        name: String,
-        job: String,
-        input: Vec<u8>,
         options: JobOptions,
     ) -> wasmtime::Result<Result<(), String>> {
         let state = &mut self.job;
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
         } else if !state.open {
-            Err("jobs can only be started from `run-menu-item`, `update` and `input`".into())
+            Err(
+                "jobs can only be started from `run-menu-item`, `update` and a tool's `input`, \
+                 `key`, `picked` or `gizmo-moved`"
+                    .into(),
+            )
         } else if state.request.is_some() {
             Err("a job was started already in this call".into())
         } else {

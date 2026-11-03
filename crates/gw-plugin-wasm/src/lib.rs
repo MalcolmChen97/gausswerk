@@ -1,5 +1,6 @@
 //! Sandboxed plugins: WebAssembly components that export the `plugin` world
-//! of `wit/gausswerk.wit`, run with wasmtime (desktop only).
+//! of `wit/gausswerk.wit` (or more of `full-plugin`), run with wasmtime
+//! (desktop only).
 //!
 //! A component can only call the functions the host links in: the `host`
 //! interface (reading the document it's lent, logging) and the parts of WASI
@@ -55,19 +56,14 @@ use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable}
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
+use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
+pub use bindings::exports::gausswerk::plugin::panels::{
+    Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
+};
+use bindings::exports::gausswerk::plugin::{about, formats, jobs, panels, tools};
+use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
-pub use bindings::gausswerk::plugin::types::{Action, Shader};
-pub use bindings::optional::exports::gausswerk::plugin::overlays::{Line, Marker, Shape};
-use bindings::optional::gausswerk::plugin::tool_control::GizmoTransform;
-// `panels2`'s widgets, which the host works with (an old `panels` one is
-// turned into one of them).
-pub use bindings::optional::exports::gausswerk::plugin::panels2::{
-    Choice, Event, Image, Number, Plot, Series, Slider, TextArea, Value, Widget, WidgetKind,
-};
-use bindings::optional::exports::gausswerk::plugin::{
-    formats, jobs, mesh_formats, overlays, panels, panels2, settings, tool_gizmo, tool_keys,
-    tool_picks, tool_settings, tools,
-};
+pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
 pub use mesh::MAX_TEXTURE_SIDE;
@@ -76,46 +72,37 @@ pub use rights::{Right, rights_of};
 pub use tool::{MAX_POINTS, check_response};
 pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
 
+/// The version of `wit/gausswerk.wit` this host implements. Guests built
+/// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)
+/// are refused with a message saying so.
+pub const WIT_VERSION: &str = "0.2.0";
+
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
-    // per imported interface (implemented in `host.rs`), and a `Plugin`
-    // struct whose methods call the component's exports.
+    // per imported interface (implemented in `host.rs`, `edit.rs`, ...), and
+    // for each exported interface a `GuestIndices` that finds it in a
+    // component and a `Guest` whose methods call it. The world's own struct
+    // (`FullPlugin`) is only used to link the imports: it would refuse a
+    // component without every export, and the host looks for each export
+    // on its own instead.
     wasmtime::component::bindgen!({
         path: "wit",
-        world: "plugin",
+        world: "full-plugin",
         // Every host function may trap (fail the call), e.g. when a
         // document handle is used outside its call.
         imports: { default: trappable },
-        with: { "gausswerk:plugin/host.document": crate::host::LentDocument },
+        // The host's types behind the resources it lends.
+        with: {
+            "gausswerk:plugin/host.document": crate::host::LentDocument,
+            "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
+            "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
+            "gausswerk:plugin/splat-io.output": crate::format::Output,
+            "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
+            "gausswerk:plugin/mesh-io.mesh-builder": crate::mesh::Building,
+            "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
+            "gausswerk:plugin/files.resolver": crate::files::Lent,
+        },
     });
-
-    /// The `full-plugin` world, for its optional exports (`panels`,
-    /// `panels2`, `overlays`, `settings`, `formats`, `jobs`, `tools`,
-    /// `tool-settings`, `tool-keys`, `tool-picks`, `tool-gizmo`,
-    /// `mesh-formats`), each looked up on its own. They have their own
-    /// bindings because a component built for the `plugin` world must
-    /// still load, and `Plugin` above would refuse one without them if it
-    /// were generated from this world. The interfaces both worlds use are
-    /// taken from above rather than generated again, so their types are
-    /// the same.
-    pub mod optional {
-        wasmtime::component::bindgen!({
-            path: "wit",
-            world: "full-plugin",
-            imports: { default: trappable },
-            with: {
-                "gausswerk:plugin/types": super::gausswerk::plugin::types,
-                "gausswerk:plugin/host": super::gausswerk::plugin::host,
-                "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
-                "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
-                "gausswerk:plugin/splat-io.output": crate::format::Output,
-                "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
-                "gausswerk:plugin/mesh-io.mesh-builder": crate::mesh::Building,
-                "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
-                "gausswerk:plugin/files.resolver": crate::files::Lent,
-            },
-        });
-    }
 }
 
 /// How often the engine's clock ticks: the time limits' granularity.
@@ -179,35 +166,11 @@ impl PluginHost {
                 }
             })?;
         let mut linker = Linker::new(&engine);
-        // `HasSelf<State>`: the host functions are implemented on the store
-        // data itself (`|state| state`), rather than on part of it.
-        bindings::Plugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        // The imports only formats, jobs, edits and tools use: linked for
-        // every plugin, and a plugin without them just doesn't import them.
-        bindings::optional::gausswerk::plugin::splat_io::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-        bindings::optional::gausswerk::plugin::mesh_io::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-        bindings::optional::gausswerk::plugin::files::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-        bindings::optional::gausswerk::plugin::job_control::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-        bindings::optional::gausswerk::plugin::editing::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-        bindings::optional::gausswerk::plugin::tool_control::add_to_linker::<_, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
+        // Every interface the world imports, linked for every plugin: one
+        // that doesn't call them just doesn't import them. `HasSelf<State>`:
+        // the host functions are implemented on the store data itself
+        // (`|state| state`), rather than on part of it.
+        bindings::FullPlugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
         Ok(Self {
             engine,
@@ -242,6 +205,17 @@ impl PluginHost {
         // The names of what it imports, which a compiled component from the
         // cache has as well as one compiled now.
         let ty = component.component_type();
+        // Said before linking, which would fail with the first import it
+        // can't find.
+        let imports = ty.imports(&self.engine).map(|(name, _)| name);
+        let exports = ty.exports(&self.engine).map(|(name, _)| name);
+        let mut versions = imports.chain(exports).filter_map(contract_version);
+        if let Some(version) = versions.find(|v| !compatible(v)) {
+            wasmtime::bail!(
+                "built for version {version} of the plugin contract, but this app runs \
+                 plugins built for 0.2 (up to {WIT_VERSION})"
+            );
+        }
         let rights = rights::rights_of(ty.imports(&self.engine).map(|(name, import)| {
             // An interface is imported as an instance; its functions are
             // the ones the plugin calls (its types are listed too).
@@ -261,7 +235,6 @@ impl PluginHost {
         let template = Template {
             name: file_name.into_owned(),
             formats: formats::GuestIndices::new(&pre).ok(),
-            mesh_formats: mesh_formats::GuestIndices::new(&pre).ok(),
             jobs: jobs::GuestIndices::new(&pre).ok(),
             pre,
             limits: self.limits,
@@ -335,10 +308,11 @@ impl Prepared {
         let ticks = (ticks(limits.time), ticks(limits.view_time));
         store.set_epoch_deadline(ticks.0);
         let instance = pre.instantiate(&mut store)?;
-        let plugin = bindings::Plugin::new(&mut store, &instance)?;
-        // Each optional export is looked up on its own: a component built
-        // for the `plugin` world has none of them, one for
-        // `plugin-with-panels` no overlays or settings. (A macro, since each
+        let about = about::GuestIndices::new(pre)
+            .map_err(|_| wasmtime::format_err!("the plugin doesn't export `about`"))?
+            .load(&mut store, &instance)?;
+        // Each other export is looked up on its own: a component built for
+        // the `plugin` world has only menus. (A macro, since each
         // interface's `GuestIndices` is a different type.)
         macro_rules! optional {
             ($interface:ident) => {
@@ -348,76 +322,30 @@ impl Prepared {
                 }
             };
         }
+        let menus = optional!(menus);
         let panels = optional!(panels);
-        let panels2 = optional!(panels2);
-        let overlays = optional!(overlays);
-        let settings = optional!(settings);
         let tools = optional!(tools);
-        let tool_settings = optional!(tool_settings);
-        let tool_keys = optional!(tool_keys);
-        let tool_picks = optional!(tool_picks);
-        let tool_gizmo = optional!(tool_gizmo);
-        // So `pick-surface` and `show-gizmo` can say there's nothing to
-        // answer them.
-        store.data_mut().tool.picks = tool_picks.is_some();
-        store.data_mut().tool.gizmos = tool_gizmo.is_some();
-        store.set_epoch_deadline(ticks.0);
-        let name = plugin.call_name(&mut store)?;
-        store.set_epoch_deadline(ticks.0);
-        let menu_items = plugin.call_menu_items(&mut store)?;
-        // `panels2`'s first: if both have a panel of the same id, it's
-        // that one.
-        let mut panel_infos = Vec::new();
-        if let Some(panels2) = &panels2 {
-            store.set_epoch_deadline(ticks.0);
-            let infos = panels2.call_panels(&mut store)?;
-            panel_infos.extend(infos.into_iter().map(|info| (info, Panels::Two)));
-        }
-        if let Some(panels) = &panels {
-            store.set_epoch_deadline(ticks.0);
-            for info in panels.call_panels(&mut store)? {
-                if panel_infos.iter().any(|(i, _)| i.id == info.id) {
-                    log::warn!("{}: two panels named {}", template.name, info.id);
-                    continue;
+        let formats = optional!(formats);
+        // What the plugin adds, through one of its exports; nothing
+        // without it.
+        macro_rules! ask {
+            ($guest:expr, $call:ident) => {
+                match &$guest {
+                    Some(guest) => {
+                        store.set_epoch_deadline(ticks.0);
+                        guest.$call(&mut store)?
+                    }
+                    None => Vec::new(),
                 }
-                panel_infos.push((info.into(), Panels::One));
-            }
-        }
-        let tool_infos = match &tools {
-            Some(tools) => {
-                store.set_epoch_deadline(ticks.0);
-                tools.call_tools(&mut store)?
-            }
-            None => Vec::new(),
-        };
-        // Each tool's keys, by name; none without `tool-keys`.
-        let mut tools_with_keys = Vec::with_capacity(tool_infos.len());
-        for info in tool_infos {
-            let keys = match &tool_keys {
-                Some(keys) => {
-                    store.set_epoch_deadline(ticks.0);
-                    keys.call_keys(&mut store, &info.id)?
-                }
-                None => Vec::new(),
             };
-            tools_with_keys.push((info, keys));
         }
-        let format_infos = match &template.formats {
-            Some(indices) => {
-                store.set_epoch_deadline(ticks.0);
-                let formats = indices.load(&mut store, &instance)?;
-                formats.call_formats(&mut store)?
-            }
-            None => Vec::new(),
-        };
-        let mesh_format_infos = match &template.mesh_formats {
-            Some(indices) => {
-                store.set_epoch_deadline(ticks.0);
-                let formats = indices.load(&mut store, &instance)?;
-                formats.call_mesh_formats(&mut store)?
-            }
-            None => Vec::new(),
-        };
+        store.set_epoch_deadline(ticks.0);
+        let name = about.call_name(&mut store)?;
+        let menu_items = ask!(menus, call_menu_items);
+        let panel_infos = ask!(panels, call_panels);
+        let tool_infos = ask!(tools, call_tools);
+        let format_infos = ask!(formats, call_formats);
+        let mesh_format_infos = ask!(formats, call_mesh_formats);
         Ok(WasmPlugin {
             name,
             path,
@@ -427,21 +355,14 @@ impl Prepared {
             panels: panel_infos,
             formats: format_infos,
             mesh_formats: mesh_format_infos,
-            tools: tools_with_keys,
+            tools: tool_infos,
             instance: Rc::new(Instance {
                 template: Arc::clone(&template),
                 running: RefCell::new(Running {
                     store,
-                    plugin,
+                    menus,
                     panels,
-                    panels2,
-                    overlays,
-                    settings,
                     tools,
-                    tool_settings,
-                    tool_keys,
-                    tool_picks,
-                    tool_gizmo,
                 }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
@@ -457,6 +378,28 @@ fn ticks(time: Duration) -> u64 {
     time.as_millis().div_ceil(TICK.as_millis()) as u64
 }
 
+/// The contract version in an import's or export's name, as
+/// `gausswerk:plugin/host@0.2.0` has it; `None` for other packages' (WASI).
+fn contract_version(name: &str) -> Option<&str> {
+    let (_, version) = name.strip_prefix(rights::PACKAGE)?.split_once('@')?;
+    Some(version)
+}
+
+/// Whether a guest built for contract `version` can run in this host: the
+/// same minor version (0.2), and a patch version no later than the host's.
+/// (A later 0.2 guest may use what this host doesn't have yet, which
+/// linking would refuse, with a less clear message.)
+fn compatible(version: &str) -> bool {
+    let parts = |v: &str| -> Option<(u32, u32, u32)> {
+        let mut numbers = v.split('.').map(|n| n.parse().ok());
+        Some((numbers.next()??, numbers.next()??, numbers.next()??))
+    };
+    match (parts(version), parts(WIT_VERSION)) {
+        (Some((a, b, c)), Some((x, y, z))) => (a, b) == (x, y) && c <= z,
+        _ => false,
+    }
+}
+
 /// What starting an instance of a plugin takes. Unlike an [`Instance`], it
 /// can be shared with worker threads (`Send + Sync`, in an `Arc`), so
 /// formats and jobs keep one and start a fresh instance from it for each
@@ -469,7 +412,6 @@ pub(crate) struct Template {
     limits: Limits,
     /// Where its `formats` exports are, if it has them.
     formats: Option<formats::GuestIndices>,
-    mesh_formats: Option<mesh_formats::GuestIndices>,
     jobs: Option<jobs::GuestIndices>,
 }
 
@@ -514,18 +456,15 @@ impl Template {
         })
     }
 
-    /// As [`Self::file_call`], with the `mesh-formats` exports: `setup`
-    /// readies the store for `f`, and `take` takes what it made.
+    /// As [`Self::file_call`], for mesh formats: `setup` readies the store
+    /// for `f`, and `take` takes what it made.
     fn mesh_call<R>(
         &self,
         setup: impl FnOnce(&mut State),
-        f: impl FnOnce(&mesh_formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
         take: impl FnOnce(&mut State) -> R,
     ) -> Result<R, String> {
-        let indices = self
-            .mesh_formats
-            .as_ref()
-            .ok_or("the plugin has no mesh formats")?;
+        let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
         self.fresh_call(|store, instance| {
             setup(store.data_mut());
             let guest = indices.load(&mut *store, instance)?;
@@ -581,17 +520,10 @@ struct Instance {
 
 struct Running {
     store: Store<State>,
-    plugin: bindings::Plugin,
-    /// The optional exports the component has.
+    /// The exports the component has, of those called on the UI thread.
+    menus: Option<menus::Guest>,
     panels: Option<panels::Guest>,
-    panels2: Option<panels2::Guest>,
-    overlays: Option<overlays::Guest>,
-    settings: Option<settings::Guest>,
     tools: Option<tools::Guest>,
-    tool_settings: Option<tool_settings::Guest>,
-    tool_keys: Option<tool_keys::Guest>,
-    tool_picks: Option<tool_picks::Guest>,
-    tool_gizmo: Option<tool_gizmo::Guest>,
 }
 
 /// Why a call failed.
@@ -652,77 +584,39 @@ impl Instance {
         self.call(
             self.ticks,
             Some(doc),
-            |Running { store, plugin, .. }, doc| {
-                allowing(store, |store| plugin.call_run_menu_item(store, id, doc))
+            |Running { store, menus, .. }, doc| {
+                let menus = menus.as_ref().expect("only menus' plugins have menu items");
+                allowing(store, |store| menus.call_run_menu_item(store, id, doc))
             },
         )?
         .map_err(CallError::Plugin)
     }
 
-    /// Panel `panel`'s widgets, from the interface it came from: an old
-    /// `panels` one's as `panels2`'s.
-    fn view(&self, panel: &str, from: Panels, doc: &Document) -> Result<Vec<Widget>, CallError> {
+    /// Panel `panel`'s widgets.
+    fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
         self.call(self.view_ticks, Some(doc), |running, doc| {
-            let Running {
-                store,
-                panels,
-                panels2,
-                ..
-            } = running;
-            Ok(match from {
-                Panels::Two => panels2
-                    .as_ref()
-                    .expect(NO_PANELS)
-                    .call_view(store, panel, doc)?,
-                Panels::One => {
-                    let panels = panels.as_ref().expect(NO_PANELS);
-                    let widgets = panels.call_view(store, panel, doc)?;
-                    widgets.into_iter().map(Widget::from).collect()
-                }
-            })
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            panels.call_view(store, panel, doc)
         })
     }
 
-    fn update(
-        &self,
-        panel: &str,
-        from: Panels,
-        event: &Event,
-        doc: &Document,
-    ) -> Result<Vec<Action>, CallError> {
+    fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Vec<Action>, CallError> {
         self.changed();
         self.call(self.ticks, Some(doc), |running, doc| {
-            let Running {
-                store,
-                panels,
-                panels2,
-                ..
-            } = running;
-            allowing(store, |store| match from {
-                Panels::Two => {
-                    let panels2 = panels2.as_ref().expect(NO_PANELS);
-                    panels2.call_update(store, panel, event, doc)
-                }
-                Panels::One => {
-                    let event = panels::Event::from(event.clone());
-                    let panels = panels.as_ref().expect(NO_PANELS);
-                    panels.call_update(store, panel, &event, doc)
-                }
-            })
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            allowing(store, |store| panels.call_update(store, panel, event, doc))
         })?
         .map_err(CallError::Plugin)
     }
 
-    /// Panel `panel`'s shapes in the scene; none if the plugin draws none.
+    /// Panel `panel`'s shapes in the scene.
     fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
         self.call(self.view_ticks, Some(doc), |running, doc| {
-            let Running {
-                store, overlays, ..
-            } = running;
-            match overlays {
-                Some(overlays) => overlays.call_overlay(store, panel, doc),
-                None => Ok(Vec::new()),
-            }
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            panels.call_overlay(store, panel, doc)
         })
     }
 
@@ -766,7 +660,7 @@ impl Instance {
         }
         self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            let tools = tools.as_ref().expect(NO_TOOLS);
             allowing_tool(store, |store| tools.call_input(store, tool, pointer, doc))
         })?
         .map_err(CallError::Plugin)
@@ -777,16 +671,14 @@ impl Instance {
     fn key(
         &self,
         tool: &str,
-        event: &tool_keys::KeyEvent,
+        event: &tools::KeyEvent,
         doc: &Document,
     ) -> Result<tools::Response, CallError> {
         self.changed();
         self.call(self.ticks, Some(doc), |running, doc| {
-            let Running {
-                store, tool_keys, ..
-            } = running;
-            let keys = tool_keys.as_ref().expect("only tools with keys get them");
-            allowing_tool(store, |store| keys.call_key(store, tool, event, doc))
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            allowing_tool(store, |store| tools.call_key(store, tool, event, doc))
         })?
         .map_err(CallError::Plugin)
     }
@@ -797,15 +689,13 @@ impl Instance {
     fn picked(
         &self,
         tool: &str,
-        pick: tool_picks::SurfacePick,
+        pick: tools::SurfacePick,
         doc: &Document,
     ) -> Result<tools::Response, CallError> {
         self.call(self.ticks, Some(doc), |running, doc| {
-            let Running {
-                store, tool_picks, ..
-            } = running;
-            let picks = tool_picks.as_ref().expect("only tools with picks get them");
-            allowing_tool(store, |store| picks.call_picked(store, tool, pick, doc))
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            allowing_tool(store, |store| tools.call_picked(store, tool, pick, doc))
         })?
         .map_err(CallError::Plugin)
     }
@@ -824,14 +714,10 @@ impl Instance {
             self.changed();
         }
         self.call(self.ticks, Some(doc), |running, doc| {
-            let Running {
-                store, tool_gizmo, ..
-            } = running;
-            let gizmos = tool_gizmo
-                .as_ref()
-                .expect("only tools with gizmos get them");
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
             allowing_tool(store, |store| {
-                gizmos.call_gizmo_moved(store, tool, transform, done, doc)
+                tools.call_gizmo_moved(store, tool, transform, done, doc)
             })
         })?
         .map_err(CallError::Plugin)
@@ -864,7 +750,7 @@ impl Instance {
         self.changed();
         self.call(self.ticks, Some(doc), |running, doc| {
             let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            let tools = tools.as_ref().expect(NO_TOOLS);
             let actions = edit::allowing(store, |store| tools.call_hits(store, tool, hits, doc))?;
             Ok(actions.map(|actions| (actions, edit::take(store))))
         })?
@@ -875,28 +761,26 @@ impl Instance {
         self.changed();
         self.call(self.ticks, None, |running, _| {
             let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect("only tools' plugins have tools");
+            let tools = tools.as_ref().expect(NO_TOOLS);
             tools.call_deactivate(store, tool)
         })
     }
 
-    /// Tool `tool`'s options (`panels`' widgets) as `panels2`'s.
+    /// Tool `tool`'s options.
     fn options(&self, tool: &str) -> Result<Vec<Widget>, CallError> {
         self.call(self.view_ticks, None, |running, _| {
             let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect("only tools' plugins have tools");
-            let widgets = tools.call_options(store, tool)?;
-            Ok(widgets.into_iter().map(Widget::from).collect())
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            tools.call_options(store, tool)
         })
     }
 
     fn set_option(&self, tool: &str, event: &Event) -> Result<(), CallError> {
         self.changed();
-        let event = panels::Event::from(event.clone());
         self.call(self.ticks, None, |running, _| {
             let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect("only tools' plugins have tools");
-            tools.call_set_option(store, tool, &event)
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            tools.call_set_option(store, tool, event)
         })
     }
 
@@ -909,46 +793,28 @@ impl Instance {
         tool::take(store);
     }
 
-    fn has_overlays(&self) -> bool {
-        self.running.borrow().overlays.is_some()
-    }
-
     fn save_settings(&self, panel: &str) -> Result<Option<String>, CallError> {
         self.call(self.ticks, None, |running, _| {
-            let Running {
-                store, settings, ..
-            } = running;
-            match settings {
-                Some(settings) => settings.call_save_settings(store, panel),
-                None => Ok(None),
-            }
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            panels.call_save_settings(store, panel)
         })
     }
 
     fn load_settings(&self, panel: &str, saved: &str) -> Result<(), CallError> {
         self.changed();
         self.call(self.ticks, None, |running, _| {
-            let Running {
-                store, settings, ..
-            } = running;
-            match settings {
-                Some(settings) => settings.call_load_settings(store, panel, saved),
-                None => Ok(()),
-            }
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            panels.call_load_settings(store, panel, saved)
         })
     }
 
     fn save_tool_settings(&self, tool: &str) -> Result<Option<String>, CallError> {
         self.call(self.ticks, None, |running, _| {
-            let Running {
-                store,
-                tool_settings,
-                ..
-            } = running;
-            match tool_settings {
-                Some(settings) => settings.call_save_tool_settings(store, tool),
-                None => Ok(None),
-            }
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            tools.call_save_tool_settings(store, tool)
         })
     }
 
@@ -957,27 +823,15 @@ impl Instance {
     fn load_tool_settings(&self, tool: &str, saved: &str) -> Result<(), CallError> {
         self.changed();
         self.call(self.ticks, None, |running, _| {
-            let Running {
-                store,
-                tool_settings,
-                ..
-            } = running;
-            match tool_settings {
-                Some(settings) => settings.call_load_tool_settings(store, tool, saved),
-                None => Ok(()),
-            }
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            tools.call_load_tool_settings(store, tool, saved)
         })
     }
 }
 
 const NO_PANELS: &str = "only panels' plugins have panels";
-
-/// Which interface a panel came from: `panels` or `panels2`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Panels {
-    One,
-    Two,
-}
+const NO_TOOLS: &str = "only tools' plugins have tools";
 
 /// A component loaded by [`PluginHost::load`] or [`Prepared::start`].
 pub struct WasmPlugin {
@@ -986,14 +840,11 @@ pub struct WasmPlugin {
     /// Its compiled code came from the cache.
     cached: bool,
     rights: BTreeSet<Right>,
-    menu_items: Vec<types::MenuItem>,
-    /// Its panels (as `panels2`'s info, the same as `panels`'), and which
-    /// interface each came from.
-    panels: Vec<(panels2::PanelInfo, Panels)>,
+    menu_items: Vec<PluginMenuItem>,
+    panels: Vec<panels::PanelInfo>,
     formats: Vec<formats::FormatInfo>,
-    mesh_formats: Vec<mesh_formats::MeshFormatInfo>,
-    /// Its tools, each with the names of the keys it asked for.
-    tools: Vec<(tools::ToolInfo, Vec<String>)>,
+    mesh_formats: Vec<formats::MeshFormatInfo>,
+    tools: Vec<tools::ToolInfo>,
     instance: Rc<Instance>,
 }
 
@@ -1023,29 +874,27 @@ impl WasmPlugin {
     pub fn panels(&self) -> impl Iterator<Item = (&str, &str)> {
         self.panels
             .iter()
-            .map(|(p, _)| (p.id.as_str(), p.title.as_str()))
+            .map(|p| (p.id.as_str(), p.title.as_str()))
     }
 
-    /// Whether panel `panel` came from the newer `panels2` interface;
-    /// `None` if the plugin has no such panel.
-    pub fn panel_is_new(&self, panel: &str) -> Option<bool> {
-        self.interface(panel).map(|from| from == Panels::Two)
-    }
-
-    fn interface(&self, panel: &str) -> Option<Panels> {
-        let found = self.panels.iter().find(|(p, _)| p.id == panel);
-        found.map(|&(_, from)| from)
+    /// An error if the plugin has no panel `panel`.
+    fn has_panel(&self, panel: &str) -> Result<(), CallError> {
+        match self.panels.iter().any(|p| p.id == panel) {
+            true => Ok(()),
+            false => Err(CallError::Plugin(format!("no panel {panel}"))),
+        }
     }
 
     /// Panel `panel`'s widgets for `doc`, as the plugin gave them (not
-    /// [`check`]ed; an old `panels` one's as `panels2`'s).
+    /// [`check`]ed).
     pub fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
-        let from = self.interface(panel).ok_or_else(|| no_panel(panel))?;
-        self.instance.view(panel, from, doc)
+        self.has_panel(panel)?;
+        self.instance.view(panel, doc)
     }
 
     /// Panel `panel`'s shapes in the scene, as the plugin gave them.
     pub fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
+        self.has_panel(panel)?;
         self.instance.overlay(panel, doc)
     }
 
@@ -1056,8 +905,8 @@ impl WasmPlugin {
         event: &Event,
         doc: &Document,
     ) -> Result<Vec<Action>, CallError> {
-        let from = self.interface(panel).ok_or_else(|| no_panel(panel))?;
-        self.instance.update(panel, from, event, doc)
+        self.has_panel(panel)?;
+        self.instance.update(panel, event, doc)
     }
 
     /// Why it was switched off, if it was.
@@ -1078,7 +927,7 @@ impl Plugin for WasmPlugin {
                 instance: Rc::clone(&self.instance),
             });
         }
-        for (info, from) in &self.panels {
+        for info in &self.panels {
             // The dock tells tabs apart by title, so one already taken
             // (by the app or another plugin) gets the plugin's name.
             let taken = |registry: &mut Registry, title: &str| {
@@ -1094,16 +943,17 @@ impl Plugin for WasmPlugin {
                 n += 1;
             }
             let instance = Rc::clone(&self.instance);
-            let panel = panel::WasmPanel::new(info, *from, title, instance);
+            let panel = panel::WasmPanel::new(info, title, instance);
             registry.register_panel(panel);
         }
-        for (info, names) in &self.tools {
+        for info in &self.tools {
             let key = info.shortcut.as_deref().and_then(tool::letter_key);
             let shortcut = key.filter(|&key| !taken(registry, key));
             if key.is_some() && shortcut.is_none() {
                 log::warn!("{}: the shortcut of {} is taken", self.name, info.name);
             }
-            let keys = names
+            let keys = info
+                .keys
                 .iter()
                 .filter_map(|name| {
                     let key = tool::tool_key(name);
@@ -1134,10 +984,6 @@ impl Plugin for WasmPlugin {
     }
 }
 
-fn no_panel(panel: &str) -> CallError {
-    CallError::Plugin(format!("no panel {panel}"))
-}
-
 /// Whether the app or another tool already has `key` (pressed on its own).
 fn taken(registry: &mut Registry, key: egui::Key) -> bool {
     // Held to edit the selection's axes.
@@ -1156,7 +1002,7 @@ fn taken(registry: &mut Registry, key: egui::Key) -> bool {
 
 /// One of a component's menu items.
 struct WasmMenuItem {
-    item: types::MenuItem,
+    item: PluginMenuItem,
     instance: Rc<Instance>,
 }
 
@@ -1167,10 +1013,10 @@ impl MenuItem for WasmMenuItem {
 
     fn menu(&self) -> Menu {
         match self.item.menu {
-            types::Menu::File => Menu::File,
-            types::Menu::Edit => Menu::Edit,
-            types::Menu::View => Menu::View,
-            types::Menu::Splats => Menu::Splats,
+            menus::Menu::File => Menu::File,
+            menus::Menu::Edit => Menu::Edit,
+            menus::Menu::View => Menu::View,
+            menus::Menu::Splats => Menu::Splats,
         }
     }
 
@@ -1299,5 +1145,29 @@ impl From<SelectionMode> for types::SelectionMode {
             SelectionMode::Subtract => Self::Subtract,
             SelectionMode::Intersect => Self::Intersect,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guests_of_this_minor_version_and_no_later_patch_are_run() {
+        assert_eq!(WIT_VERSION, "0.2.0", "update these cases with the version");
+        assert!(compatible("0.2.0"));
+        // A guest built for a later host may use what this one lacks.
+        assert!(!compatible("0.2.1"));
+        assert!(!compatible("0.1.14"));
+        assert!(!compatible("0.3.0"));
+        assert!(!compatible("1.2.0"));
+        assert!(!compatible("0.2"));
+        assert!(!compatible("0.2.0-rc1"));
+        assert_eq!(
+            contract_version("gausswerk:plugin/host@0.2.0"),
+            Some("0.2.0")
+        );
+        assert_eq!(contract_version("wasi:cli/stderr@0.2.6"), None);
+        assert_eq!(contract_version("gausswerk:plugin/host"), None);
     }
 }

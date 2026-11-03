@@ -15,8 +15,8 @@ use gw_plugin_api::gw_core::{
 };
 use wasmtime::Store;
 
-use crate::bindings::optional::gausswerk::plugin::editing::{Host, StateChange};
-use crate::bindings::optional::gausswerk::plugin::splat_io::Splats;
+use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
+use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::format::too_large;
 use crate::host::{State, with_document};
 use crate::{Action, selection_change};

@@ -41,7 +41,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-plugin-api` | `Plugin` trait + `Registry`, and helpers shared by plugins. Every feature registers here. |
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` only. |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest example in `plugins/wasm-example` (outside the workspace). |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK) and `plugins/wasm-minimal` (raw wit-bindgen), all outside the workspace. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` are picked up by a glob). |
@@ -62,9 +62,12 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
-  desktop only, menu items, panels, splat formats, jobs, splat edits and tools so far). Keep the WIT file additive (never
-  change a type guests use: wasmtime matches variants and records exactly; the header
-  of the WIT file says what is additive), see `docs/design/sandboxed-plugins.md`.
+  desktop only: menu items, panels, splat and mesh formats, jobs, splat edits and tools).
+  Keep the WIT file additive within its minor version (never change a type or exported
+  interface guests use: wasmtime matches them exactly; the header of the WIT file says
+  what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
+  the change: `tests/compat.rs` checks it against `wit-released/`. See
+  `docs/design/sandboxed-plugins.md`, "Versions".
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 

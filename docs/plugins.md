@@ -601,46 +601,65 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 is switched off and the app carries on. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
-So far a component adds menu items, panels, splat and mesh file formats, background jobs
-and viewport tools, and edits splats. The contract is
-`crates/gw-plugin-wasm/wit/gausswerk.wit`:
+A component adds menu items, panels, splat and mesh file formats, background jobs and
+viewport tools, and edits splats. The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`
+(version 0.2), one exported interface per area: `about` (the plugin's name, the only one
+required), `menus`, `panels`, `tools`, `formats` and `jobs`. The app looks for each on
+its own, so a plugin has only what it exports. What the app provides is imported: `host`
+(the document a call is lent), `editing`, `job-control` and `tool-control`.
 
-- the plugin exports `name`, `menu-items` and `run-menu-item(id, doc)`;
+In Rust, write one with the `gausswerk-plugin` crate (`plugins/sdk`, a path or git
+dependency): a `cdylib` crate implementing its `Plugin` trait, whose methods have defaults
+that add nothing, so a plugin implements only what it uses:
+
+```rust
+use gausswerk_plugin::prelude::*;
+
+struct Hello;
+
+impl Plugin for Hello {
+    fn name() -> String {
+        "Hello".into()
+    }
+
+    fn menu_items() -> Vec<MenuItem> {
+        vec![MenuItem::new("faint", "Select Faint Splats", Menu::Edit).hint("Below 10%")]
+    }
+
+    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+        let mut faint = Vec::new();
+        for (start, count) in chunks(doc.splat_count()) {
+            let opacities = doc.opacities(start, count); // before the sigmoid
+            // ...
+        }
+        Ok(vec![Action::Select((faint, SelectionMode::Set, "Select Faint Splats".into()))])
+    }
+}
+
+gausswerk_plugin::export!(Hello);
+```
+
 - `doc` is lent for that call: `splat-count`, `sh-rest-count`, `revision` (changes with
-  every edit, undo or file), and by range (read in chunks of tens of thousands)
-  `positions` and `rotations` (in the layer's space), `world-positions`, `scales` (log),
-  `opacities` (before the sigmoid), `colors` (SH DC), `sh-rest` (the higher SH, as
-  `set-splats` takes them), `selectable` and `selected`;
-- it returns a list of actions: `select` (splat indices, a mode and an undo label),
+  every edit, undo or file), and by range (read in chunks of tens of thousands, as
+  `chunks` gives them) `positions` and `rotations` (in the layer's space),
+  `world-positions`, `scales` (log), `opacities` (before the sigmoid), `colors` (SH DC),
+  `sh-rest` (the higher SH, as `set-splats` takes them), `selectable` and `selected`;
+- a call returns a list of actions: `select` (splat indices, a mode and an undo label),
   `select-by-filter` (a WGSL rule, as in [Running a rule on the GPU](#running-a-rule-on-the-gpu)),
   `set-splat-colors` and `status`. The app makes them undoable edits as for any
   plugin.
 
-`plugins/wasm-example` is one written in Rust. It isn't part of the workspace, and needs
-nothing of the app but the WIT file:
-
-```rust
-wit_bindgen::generate!({ path: "../../crates/gw-plugin-wasm/wit", world: "plugin" });
-
-struct Example;
-
-impl Guest for Example {
-    fn name() -> String { "WebAssembly Example".into() }
-    fn menu_items() -> Vec<MenuItem> { /* id, label, menu, hint */ }
-    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
-        let opacities = doc.opacities(0, 65536);
-        // ...
-        Ok(vec![Action::Select((indices, SelectionMode::Set, "Select Faint Splats".into()))])
-    }
-}
-
-export!(Example);
-```
+A component built with the SDK exports every interface, but imports only the functions
+it calls, which is what its rights are read from. `plugins/wasm-example` uses all of it
+(each area's functions in a module of its own, `impl Plugin` in `lib.rs` passing calls
+on). `plugins/wasm-minimal` is the same Select Faint Splats without the SDK: wit-bindgen
+on the WIT file's `plugin` world, which exports only `about` and `menus`, as a component
+in any language with WIT tools (e.g. ComponentizeJS for JavaScript and TypeScript)
+would. Neither is part of the workspace.
 
 ### Sandboxed panels
 
-A component built for the `plugin-with-panels2` world also exports the `panels2`
-interface. It can't draw with egui itself, so it describes its UI as data, and the app
+A plugin can't draw with egui itself, so a panel describes its UI as data, and the app
 draws it (the Elm architecture):
 
 - `panels()` lists them: an id, a tab title and a category, as for
@@ -654,7 +673,15 @@ draws it (the Elm architecture):
   there is no tree). Each widget has an id, a label, a tooltip and whether it's enabled;
 - `update(panel, event, doc)` is called when the user clicks or changes a widget, with
   its id and the new value, and returns actions like `run-menu-item`. Then the app asks
-  for the view again.
+  for the view again;
+- `overlay(panel, doc)` returns lines and markers to draw in the scene, in world space
+  (`doc.world-positions` gives splat centers there), depth tested, whether or not the
+  panel's tab is open (none for most panels). Like `view`, it's asked again only after
+  the plugin's events and menu items, its panel's `view`, or a change to the document,
+  and has the same 50 ms limit; at most 10000 shapes;
+- `save-settings(panel)` returns a string the app keeps between sessions (at most
+  64 kB), handed back to `load-settings(panel, saved)` on the next start. Start it with
+  a version number, since it may come from an older build of the plugin.
 
 The plugin owns every value: a slider shows the number `view` gave it, and moving it
 sends an event (if the plugin ignores it, the slider jumps back). An event's `done` is
@@ -662,16 +689,20 @@ false while the user is still dragging or typing, so a plugin can preview on eve
 and make one undoable edit when it's true:
 
 ```rust
-impl panels2::Guest for Example {
-    fn panels() -> Vec<PanelInfo> { /* id, title, category */ }
+impl Plugin for Example {
+    // name, menus ...
+
+    fn panels() -> Vec<PanelInfo> {
+        vec![PanelInfo::new("filter", "Opacity Filter", Category::Edit)]
+    }
 
     fn view(panel: String, doc: &Document) -> Vec<Widget> {
         let filter = FILTER.lock().unwrap();
         vec![
-            widget("threshold", "Opacity", WidgetKind::Slider(Slider {
+            Widget::new("threshold", "Opacity", WidgetKind::Slider(Slider {
                 value: filter.threshold, min: 0.001, max: 1.0, logarithmic: true,
             })),
-            widget("select", "Select", WidgetKind::Button),
+            Widget::new("select", "Select", WidgetKind::Button).hint("Selects the splats below"),
         ]
     }
 
@@ -690,36 +721,17 @@ costs nothing. `view` runs while a frame is drawn and has a 50 ms limit: keep it
 and do slow work (reading every splat of a large cloud) in `update`, which has the usual
 5 s. A view the app can't draw (an unclosed group, the same id twice, more than 1000
 widgets, an image whose pixels don't match its size or larger than 1024 a side, more than
-16 MB of images or 100000 points of plots) shows the reason in place of the panel. A
-component built for the `plugin` world, without panels, still loads.
+16 MB of images or 100000 points of plots) shows the reason in place of the panel.
 
 An image is sent again with every view, but the app uploads it to the GPU only when its
 pixels change (it keeps a hash of them per widget id), so a panel can show one next to a
 slider being dragged. Plots are drawn by the app, every frame: a curve or a histogram to
 look at, without zooming or ticks.
 
-`panels2` is the second version of the older `panels` interface (world
-`plugin-with-panels`), which has the same functions and types but not the newer widgets:
-a WIT variant can't gain a case without breaking the plugins built before, so new widgets
-came as a new interface. Plugins built against `panels` keep working. A plugin built for
-`full-plugin` exports both and gets the panels of both: return none from the one you
-don't use. Tools' options (below) are still `panels`' widgets.
-
-Two more optional exports go with panels (world `full-plugin`):
-
-- `overlays`: `overlay(panel, doc)` returns lines and markers to draw in the scene, in
-  world space (`doc.world-positions` gives splat centers there), depth tested, whether
-  or not the panel's tab is open. Like `view`, it's asked again only after the plugin's
-  events and menu items, its panel's `view`, or a change to the document, and has the
-  same 50 ms limit; at most 10000 shapes.
-- `settings`: `save-settings(panel)` returns a string the app keeps between sessions
-  (at most 64 kB), handed back to `load-settings(panel, saved)` on the next start.
-  Start it with a version number, since it may come from an older build of the plugin.
-
 ### Sandboxed file formats
 
-The `formats` interface (in `full-plugin` too) adds splat formats, offered by File →
-Open, Import and "Save visible splat layers as" next to the app's own:
+The `formats` interface adds splat formats, offered by File → Open, Import and "Save
+visible splat layers as" next to the app's own:
 
 - `formats()` lists them: an id, a name, extensions, the bytes a file starts with (to
   recognize one whose extension doesn't say; empty to go by extension), and whether it
@@ -733,29 +745,24 @@ Open, Import and "Save visible splat layers as" next to the app's own:
 The app reads and writes files on worker threads, and each call runs in a fresh instance
 of the plugin: it sees nothing kept from other calls. Reading or writing has a 60 s limit,
 and the cloud or file the host holds for the plugin at most 4 GB. The example adds point
-lists (`.xyz`: `x y z` or `x y z r g b` per line), each point a small splat:
+lists (`.xyz`: `x y z` or `x y z r g b` per line), each point a small splat (`points.rs`):
 
 ```rust
-impl formats::Guest for Example {
-    fn formats() -> Vec<FormatInfo> { /* id "xyz", "Point list (.xyz)", ["xyz"], ... */ }
-
-    fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
-        let mut splats = no_splats();
-        for line in std::str::from_utf8(&data).map_err(|e| e.to_string())?.lines() {
-            // parse x y z (r g b), push a splat; every 65536, out.add(&splats)?
-        }
-        out.add(&splats)
+fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
+    let mut splats = no_splats();
+    for line in std::str::from_utf8(&data).map_err(|e| e.to_string())?.lines() {
+        // parse x y z (r g b), push a splat; every 65536, out.add(&splats)?
     }
+    out.add(&splats)
+}
 
-    fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
-        let splats = cloud.splats(0, 65536); // and so on, by range
-        out.write(b"...")
-    }
+fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
+    let splats = cloud.splats(0, 65536); // and so on, by range
+    out.write(b"...")
 }
 ```
 
-The `mesh-formats` interface (WIT 0.1.13) does the same for meshes, offered next to glTF,
-OBJ and PLY:
+The same interface does meshes, offered next to glTF, OBJ and PLY:
 
 - `mesh-formats()` lists them, as `formats()` does, plus `writes-y-up`;
 - `read-mesh(format, data, out, files)` builds the scene in `out` (a `mesh-builder`) a
@@ -777,17 +784,14 @@ The example reads and writes ASCII STL, and reads mesh lists (`.gwlist`) that pl
 files from the list's folder with a color or a PPM texture (`meshes.rs`):
 
 ```rust
-impl mesh_formats::Guest for Example {
-    fn read_mesh(format: String, data: Vec<u8>, out: &MeshBuilder, files: &Resolver)
-        -> Result<(), String> {
-        let stl = files.resolve("parts/leg.stl")?; // the list's folder, or below
-        let mesh = out.add_mesh("leg")?;
-        let primitive = out.add_primitive(mesh, None)?;
-        out.add_vertices(mesh, primitive, &Vertices { positions, ..no_vertices() })?;
-        out.add_triangles(mesh, primitive, &[0, 1, 2])?;
-        Ok(())
-    }
-    // mesh_formats() and write_mesh(..) as above
+fn read_mesh(format: String, data: Vec<u8>, out: &MeshBuilder, files: &Resolver)
+    -> Result<(), String> {
+    let stl = files.resolve("parts/leg.stl")?; // the list's folder, or below
+    let mesh = out.add_mesh("leg")?;
+    let primitive = out.add_primitive(mesh, None)?;
+    out.add_vertices(mesh, primitive, &Vertices { positions, ..no_vertices() })?;
+    out.add_triangles(mesh, primitive, &[0, 1, 2])?;
+    Ok(())
 }
 ```
 
@@ -797,10 +801,10 @@ Work that takes a while (anything that reads every splat of a large cloud more t
 can run as a background job, with its progress shown and a button to cancel it, while the
 UI stays responsive:
 
-- during `run-menu-item`, `update` or a tool's `input`, the plugin calls
-  `start-job(name, job, input)`
-  (imported from `job-control`): `name` is shown while it runs, `job` is the plugin's own
-  name for it, `input` any bytes;
+- during `run-menu-item`, `update` or a tool's `input`, `key`, `picked` or `gizmo-moved`,
+  the plugin calls `start-job(name, job, input, options)` (imported from `job-control`):
+  `name` is shown while it runs, `job` is the plugin's own name for it, `input` any
+  bytes;
 - once that call returns, the app runs the plugin's `run-job(job, input, doc, progress)`
   (the `jobs` export) on a worker thread, and `progress.report(fraction)` moves its bar;
 - what it returns is done when it finishes: its `select`s and edits (see below) as one
@@ -813,28 +817,26 @@ UI stays responsive:
 As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
 and the document, which is a copy of the one when the job started (the app makes no edits
 while a job runs). The copy leaves out the higher SH (up to 180 bytes a splat), where
-`doc.sh-rest` reads nothing, unless the job is started with
-`start-job-with(name, job, input, JobOptions { sh_rest: true })`. It has no time limit, but Cancel stops it where it is. The example's
-Isolated Splats panel selects splats with no other within a distance:
+`doc.sh-rest` reads nothing, unless `options` asks for them (`JobOptions { sh_rest: true }`).
+It has no time limit, but Cancel stops it where it is. The example's Isolated Splats panel
+selects splats with no other within a distance:
 
 ```rust
 // In `update`, when the button is clicked:
-start_job("Select Isolated Splats", "isolated", &distance.to_le_bytes())?;
+start_job("Select Isolated Splats", "isolated", &distance.to_le_bytes(), JobOptions { sh_rest: false })?;
 
-impl jobs::Guest for Example {
-    fn run_job(job: String, input: Vec<u8>, doc: &Document, progress: &Progress)
-        -> Result<Vec<Action>, String>
-    {
-        // read doc.world-positions in chunks, progress.report(...), then:
-        Ok(vec![Action::Select((isolated, SelectionMode::Set, "Select Isolated Splats".into()))])
-    }
+fn run_job(job: String, input: Vec<u8>, doc: &Document, progress: &Progress)
+    -> Result<Vec<Action>, String>
+{
+    // read doc.world-positions in chunks, progress.report(...), then:
+    Ok(vec![Action::Select((isolated, SelectionMode::Set, "Select Isolated Splats".into()))])
 }
 ```
 
 ### Sandboxed edits
 
 Besides selecting, a plugin edits the splats themselves by calling the imported `editing`
-interface while `run-menu-item`, `update`, `run-job` or a tool's `input` or `hits` runs:
+interface while `run-menu-item`, `update`, `run-job` or a tool's call runs:
 
 - `change-states(indices, change, label)`: delete, hide, unhide, lock or unlock;
 - `set-splats(indices, values, label)`: new positions, scales, rotations, opacities,
@@ -860,13 +862,14 @@ let rest = doc.sh_rest(start, count).iter().map(|v| v * 0.5).collect();
 
 ### Sandboxed tools
 
-A plugin's tools go in the tool strip next to the app's own (`tools` export). While one
-is active it has the left mouse button in the viewport, and the app tells it what the
-pointer does rather than handing it a frame to draw:
+A plugin's tools go in the tool strip next to the app's own (the `tools` interface).
+While one is active it has the left mouse button in the viewport, and the app tells it
+what the pointer does rather than handing it a frame to draw:
 
 - `tools()` lists them: a name, a group in the strip, a Phosphor icon by name
   (`"eraser"`), a one-line hint, a letter shortcut (dropped if the app or an earlier tool
-  has it), and whether the shared selection options apply (`selects`);
+  has it), whether the shared selection options apply (`selects`), and the keys of its
+  own it hears while active (`keys`, below);
 - `input(tool, pointer, doc)` is called when the pointer moves or presses (`hover`,
   `press`, `drag`, `release`, `leave`), with its position in viewport pixels, the keys
   held, the selection mode they pick (Shift adds, Ctrl subtracts) and the camera. It
@@ -878,35 +881,33 @@ pointer does rather than handing it a frame to draw:
 - a stroke with `purpose: tool` isn't selected: once it finishes, its hits go to
   `hits(tool, hits, doc)`, whose edits and selections become one undo step (a brush that
   deletes, hides or recolors what it touches), followed by its GPU work, as a job's;
-- `options(tool)` lists widgets for the options bar (the older `panels`' kinds), and
+- `options(tool)` lists widgets for the options bar (a panel's widgets), and
   `set-option(tool, event)` hears what the user did to them; `deactivate(tool)` says
   another tool was picked;
-- `tool-settings` (optional, as `settings` is for panels): `save-tool-settings(tool)`
-  returns a string the app keeps between sessions (at most 64 kB), handed back to
-  `load-tool-settings(tool, saved)` on the next start; `options` is asked for again
-  afterwards. The Erase Brush keeps its size and Hide option this way;
-- `tool-keys` (optional): `keys(tool)` names the keys the tool wants while active
-  (`"enter"`, `"delete"`, `"arrow-up"`, letters, digits, `"["`; the list is in the WIT
-  file), and `key(tool, event, doc)` hears each going down (also repeats) or up, with
-  Shift and Alt, the selection mode, the pointer's position and the camera, and answers
-  like `input`. Those keys are the tool's while it's active, even the app's own (Delete,
-  H), but not with Ctrl held (Ctrl+Z stays undo); Escape, Tab and D aren't offered. The
-  Erase Brush's [ and ] change its size this way;
-- `tool-control` (imported) and `tool-picks` (exported): during `input`, `key` or
-  `picked`, `pick-surface(at, tag)` asks the GPU for the surface seen at a viewport
-  pixel (the nearest splat or mesh, as the app's Measure tool finds it), and the answer
-  comes to `picked(tool, pick, doc)` a frame or more later: the tag, the pixel and the
-  point in world space (none if nothing solid is there), answered like `input`. One
-  pick is out at a time; one asked for meanwhile waits, replaced by any newer one, so a
-  tool can ask at every move and hear about where the pointer is now. `preview-hits(paint)`
-  in the call whose `tool` stroke begins shows the stroke's hits painted (a color or
-  Tint, strength, an opacity) until it finishes, as the app's Paint brush shows its
-  strokes. The Erase Brush shows its hits red this way, and the Tape Measure measures
-  between surface points;
-- `tool-control`'s `show-gizmo(gizmo)` and `hide-gizmo()` (WIT 0.1.14), with the
-  `tool-gizmo` export: during `input`, `key`, `picked` or `gizmo-moved`, a tool shows a
-  transform gizmo, as the app's Move, Rotate and Scale tools draw, at a transform it
-  picks (translation, rotation as w, x, y, z, scale), with the handles it wants
+- `save-tool-settings(tool)` returns a string the app keeps between sessions (at most
+  64 kB), handed back to `load-tool-settings(tool, saved)` on the next start; `options`
+  is asked for again afterwards. The Erase Brush keeps its size and Hide option this way;
+- `keys` names the keys the tool wants while active (`"enter"`, `"delete"`,
+  `"arrow-up"`, letters, digits, `"["`; the list is in the WIT file), and
+  `key(tool, event, doc)` hears each going down (also repeats) or up, with Shift and Alt,
+  the selection mode, the pointer's position and the camera, and answers like `input`.
+  Those keys are the tool's while it's active, even the app's own (Delete, H), but not
+  with Ctrl held (Ctrl+Z stays undo); Escape, Tab and D aren't offered. The Erase Brush's
+  [ and ] change its size this way;
+- during `input`, `key`, `picked` or `gizmo-moved`, `tool-control`'s
+  `pick-surface(at, tag)` asks the GPU for the surface seen at a viewport pixel (the
+  nearest splat or mesh, as the app's Measure tool finds it), and the answer comes to
+  `picked(tool, pick, doc)` a frame or more later: the tag, the pixel and the point in
+  world space (none if nothing solid is there), answered like `input`. One pick is out
+  at a time; one asked for meanwhile waits, replaced by any newer one, so a tool can ask
+  at every move and hear about where the pointer is now. `preview-hits(paint)` in the
+  call whose `tool` stroke begins shows the stroke's hits painted (a color or Tint,
+  strength, an opacity) until it finishes, as the app's Paint brush shows its strokes.
+  The Erase Brush shows its hits red this way, and the Tape Measure measures between
+  surface points;
+- `tool-control`'s `show-gizmo(gizmo)` and `hide-gizmo()`, at the same times: a tool
+  shows a transform gizmo, as the app's Move, Rotate and Scale tools draw, at a transform
+  it picks (translation, rotation as w, x, y, z, scale), with the handles it wants
   (`translate`, `rotate`, `scale`, any of them) along its own axes or the scene's. The
   app keeps showing it until the tool hides it, shows another or is deactivated. A press
   on one of its handles is the gizmo's: `input` hears nothing until it's let go, and
@@ -932,7 +933,7 @@ fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, St
         finish: false,
         purpose: StrokeUse::Tool,
     };
-    Ok(Response { actions: vec![], stroke: Some(stroke), marks: vec![circle(pointer.position, radius)] })
+    Ok(Response { stroke: Some(stroke), marks: vec![circle(pointer.position, radius)], ..Default::default() })
 }
 
 fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
@@ -951,10 +952,19 @@ GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run
 ```
 
 Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable. A
-component that doesn't load is skipped, with the reason in the log; Help → Plugins lists
-the ones that did. Other languages work too, with their WIT tools (e.g. ComponentizeJS
-for JavaScript and TypeScript). The host's tests (`cargo test -p gw-plugin-wasm`) build
-the example and need the `wasm32-wasip2` target; without it they skip.
+component that doesn't load is skipped, with the reason in the log (one built for
+another version of the contract says which); Help → Plugins lists the ones that did. The
+host's tests (`cargo test -p gw-plugin-wasm`) build the example and need the
+`wasm32-wasip2` target; without it they skip.
+
+### Versions
+
+A plugin built for version 0.2.x of the WIT file loads in any app whose contract is that
+version or a later 0.2; one built for 0.1 doesn't (the log says so). Within 0.2, the file
+only grows in ways older plugins don't notice: new functions in an imported interface,
+new methods on a resource, new types, new exported interfaces. A new widget, action or
+field means a new type and a new function, never a change to one plugins already use.
+`tests/compat.rs` checks each released copy (`wit-released/`) against the current file.
 
 ### Rights
 
@@ -968,7 +978,7 @@ when the plugin calls one of these:
 |---|---|
 | any of `host` and `tool-control` | Read the splats of the open scene, select splats and color them in the view (every plugin has this one) |
 | any of `editing` | Change splats: delete, hide, lock, move or recolor them, and add layers |
-| `job-control`'s `start-job` or `start-job-with` | Run work in the background, without a time limit, on a copy of the splats |
+| `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
 | WASI's (from Rust's std) | Nothing: the host grants none of it but stderr |

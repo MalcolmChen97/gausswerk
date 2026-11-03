@@ -7,12 +7,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::exports::gausswerk::plugin::jobs;
-use crate::exports::gausswerk::plugin::panels2::{Event, Number, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::panels::{Event, Number, Value, Widget, WidgetKind};
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, start_job};
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
-use crate::{Document, Example, chunks, hint, thousands, widget};
+use crate::{Document, chunks, hint, thousands, widget};
 
 /// The distance, in world units. Only the panel's instance has it: the job
 /// gets it as its input.
@@ -63,59 +62,57 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
                 "select" => ("Select Isolated Splats", "isolated"),
                 _ => ("Delete Isolated Splats", "delete-isolated"),
             };
-            start_job(name, job, &distance.to_le_bytes())?;
+            start_job(name, job, &distance.to_le_bytes(), crate::PLAIN)?;
             Ok(Vec::new())
         }
         (id, _) => Err(format!("no widget {id}")),
     }
 }
 
-impl jobs::Guest for Example {
-    fn run_job(
-        job: String,
-        input: Vec<u8>,
-        doc: &Document,
-        progress: &Progress,
-    ) -> Result<Vec<Action>, String> {
-        match job.as_str() {
-            "isolated" | "delete-isolated" => {
-                let distance = input.try_into().map_err(|_| "no distance given")?;
-                let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
-                let n = thousands(isolated.len() as u32);
-                if job == "isolated" {
-                    return Ok(vec![
-                        Action::Status(format!("{n} isolated splats")),
-                        Action::Select((
-                            isolated,
-                            SelectionMode::Set,
-                            "Select Isolated Splats".into(),
-                        )),
-                    ]);
-                }
-                // Jobs can edit too: made when the job's done.
-                change_states(&isolated, StateChange::Delete, "Delete Isolated Splats")?;
-                Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
+pub(crate) fn run_job(
+    job: String,
+    input: Vec<u8>,
+    doc: &Document,
+    progress: &Progress,
+) -> Result<Vec<Action>, String> {
+    match job.as_str() {
+        "isolated" | "delete-isolated" => {
+            let distance = input.try_into().map_err(|_| "no distance given")?;
+            let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
+            let n = thousands(isolated.len() as u32);
+            if job == "isolated" {
+                return Ok(vec![
+                    Action::Status(format!("{n} isolated splats")),
+                    Action::Select((
+                        isolated,
+                        SelectionMode::Set,
+                        "Select Isolated Splats".into(),
+                    )),
+                ]);
             }
-            "soften" => crate::edits::soften(doc),
-            "brightest" => crate::select_brightest(doc, progress),
-            // Never checks whether it was cancelled: the host stops it.
-            "endless" if cfg!(feature = "misbehave") => loop {
-                std::hint::black_box(());
-            },
-            // The GPU work is done after the edit, in order.
-            "gpu" if cfg!(feature = "misbehave") => {
-                change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
-                Ok(vec![
-                    Action::SetSplatColors(Some(Shader {
-                        source: crate::BY_OPACITY.into(),
-                        params: Vec::new(),
-                    })),
-                    crate::select_above(0.5, "Select Brighter than Grey"),
-                    Action::Status("GPU work asked for".into()),
-                ])
-            }
-            _ => Err(format!("no job {job}")),
+            // Jobs can edit too: made when the job's done.
+            change_states(&isolated, StateChange::Delete, "Delete Isolated Splats")?;
+            Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
         }
+        "soften" => crate::edits::soften(doc),
+        "brightest" => crate::select_brightest(doc, progress),
+        // Never checks whether it was cancelled: the host stops it.
+        "endless" if cfg!(feature = "misbehave") => loop {
+            std::hint::black_box(());
+        },
+        // The GPU work is done after the edit, in order.
+        "gpu" if cfg!(feature = "misbehave") => {
+            change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
+            Ok(vec![
+                Action::SetSplatColors(Some(Shader {
+                    source: crate::BY_OPACITY.into(),
+                    params: Vec::new(),
+                })),
+                crate::select_above(0.5, "Select Brighter than Grey"),
+                Action::Status("GPU work asked for".into()),
+            ])
+        }
+        _ => Err(format!("no job {job}")),
     }
 }
 

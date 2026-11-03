@@ -1,12 +1,12 @@
 [package]
 name = "gw-wasm-example"
-description = "A sandboxed Gausswerk plugin: a WebAssembly component"
+description = "A sandboxed Gausswerk plugin: a WebAssembly component built with the gausswerk-plugin crate"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
 # Not part of the app's workspace: it's built for another target
-# (wasm32-wasip2), and depends on nothing of the app but its WIT file.
+# (wasm32-wasip2), and depends on nothing of the app but the plugin SDK.
 [workspace]
 
 [lib]
@@ -19,7 +19,7 @@ crate-type = ["cdylib"]
 misbehave = []
 
 [dependencies]
-wit-bindgen = "0.63.0"
+gausswerk-plugin = { path = "../sdk" }
 
 [profile.release]
 opt-level = "s"

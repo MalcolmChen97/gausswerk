@@ -519,21 +519,49 @@ fn a_slow_view_switches_the_plugin_off() {
     );
 }
 
+/// The minimal guest (`plugins/wasm-minimal`) as built for 0.2.0: only
+/// `about` and `menus`.
+fn minimal() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal-0.2.0.wasm")
+}
+
 #[test]
-fn a_plugin_built_for_the_first_contract_still_loads() {
-    // The example as built for 0.1.0, before panels (and before
-    // `document.revision`).
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+fn a_plugin_with_only_menus_has_nothing_else() {
     let host = PluginHost::new(limits()).unwrap();
-    let plugin = host.load(&fixture).expect("it loads");
+    let plugin = host.load(&minimal()).expect("it loads");
     assert_eq!(plugin.panels().count(), 0);
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    assert_eq!(registry.menu_items_mut().len(), 1);
+    assert!(registry.tools_mut().is_empty());
+    assert!(registry.formats().is_empty() && registry.mesh_formats().is_empty());
     // It only reads: the right every plugin has.
+    let plugin = host.load(&minimal()).unwrap();
     assert_eq!(plugin.rights(), &BTreeSet::from([Right::Scene]));
     let actions = plugin.run_menu_item("faint", &document()).unwrap();
-    assert!(matches!(
-        &actions[..],
-        [Action::Status(_), Action::Select(_)]
-    ));
+    let [Action::Status(_), Action::Select((indices, _, _))] = &actions[..] else {
+        panic!("a status and a selection, not {actions:?}");
+    };
+    let expected: Vec<u32> = (3..SPLATS as u32).step_by(3).collect();
+    assert_eq!(indices, &expected);
+}
+
+#[test]
+fn a_plugin_built_for_the_first_contract_is_turned_away_with_why() {
+    // The example as built for 0.1.0, which 0.2 hosts don't run.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    let host = PluginHost::new(limits()).unwrap();
+    let Err(e) = host.prepare(&fixture) else {
+        panic!("a 0.1 plugin is prepared");
+    };
+    assert_eq!(
+        format!("{e:#}"),
+        format!(
+            "built for version 0.1.0 of the plugin contract, but this app runs plugins built \
+             for 0.2 (up to {})",
+            gw_plugin_wasm::WIT_VERSION
+        )
+    );
 }
 
 /// A plugin's rights come from what it imports, read before it starts.
@@ -555,8 +583,7 @@ fn a_plugins_rights_are_read_from_its_imports_before_it_starts() {
     // A folder's plugins, prepared in file name order.
     let dir = cache_dir("prepare-dir");
     std::fs::copy(component, dir.join("b.wasm")).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
-    std::fs::copy(fixture, dir.join("a.wasm")).unwrap();
+    std::fs::copy(minimal(), dir.join("a.wasm")).unwrap();
     std::fs::write(dir.join("notes.txt"), "not a plugin").unwrap();
     let prepared = host.prepare_dir(&dir);
     let found: Vec<_> = prepared
@@ -671,18 +698,10 @@ fn a_panels_settings_are_kept_between_sessions() {
 }
 
 #[test]
-fn panels_come_from_both_interfaces_and_the_old_ones_still_work() {
+fn a_panels_view_and_events_go_by_its_id() {
     let Some(plugin) = load(limits()) else {
         return;
     };
-    // The example's own panels are `panels2`'s; the `misbehave` Views,
-    // Slow View and Unclosed Row (see the tests above) are `panels`'.
-    assert_eq!(plugin.panel_is_new("filter"), Some(true));
-    assert_eq!(plugin.panel_is_new("widgets"), Some(true));
-    assert_eq!(plugin.panel_is_new("views"), Some(false));
-    assert_eq!(plugin.panel_is_new("nothing"), None);
-    // An old panel's widgets come back as the new ones, and its events go
-    // back as its own.
     let doc = document();
     let widgets = plugin.view("views", &doc).unwrap();
     check(&widgets).unwrap();
@@ -693,6 +712,11 @@ fn panels_come_from_both_interfaces_and_the_old_ones_still_work() {
         done: true,
     };
     assert!(plugin.update("views", &again, &doc).unwrap().is_empty());
+    // A panel it doesn't have isn't asked about.
+    let Err(CallError::Plugin(e)) = plugin.view("nothing", &doc) else {
+        panic!("no panel");
+    };
+    assert_eq!(e, "no panel nothing");
 }
 
 /// The ids of the textures named `name` (a panel's title, `/`, an image's
@@ -1101,7 +1125,8 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     let label = |id: &str| &widgets.iter().find(|w| w.id == id).unwrap().label;
     assert_eq!(
         label("job"),
-        "jobs can only be started from `run-menu-item`, `update` and `input`"
+        "jobs can only be started from `run-menu-item`, `update` and a tool's `input`, `key`, \
+         `picked` or `gizmo-moved`"
     );
     assert_eq!(
         label("edit"),
@@ -1299,7 +1324,7 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
         take_job(&mut actions).expect("a job asked for")
     };
 
-    // `start-job-with`, asking for them.
+    // `start-job`, asking for them.
     let Ok(output) = run_job(job("Soften View-Dependent Color", &doc), None) else {
         panic!("the job fails");
     };
@@ -1310,7 +1335,7 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     command.revert(&mut doc);
     assert_eq!(doc.splats.sh_rest, before);
 
-    // `start-job`: the copy has their count but no values.
+    // Without asking: the copy has their count but no values.
     let without = run_job(job("Soften Without SH", &doc), None).err();
     assert!(
         matches!(&without, Some(JobError::Failed(m)) if m.contains("weren't copied")),
@@ -2277,14 +2302,14 @@ fn a_changed_plugin_gets_a_new_cache_file_and_the_old_one_goes() {
     std::fs::copy(component, &path).unwrap();
     host.load(&path).unwrap();
     // Another plugin whose name starts the same is left alone.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    let fixture = minimal();
     let other = plugins.join("example-old.wasm");
     std::fs::copy(&fixture, &other).unwrap();
     host.load(&other).unwrap();
     let before = cached_files(&cache);
     assert_eq!(before.len(), 2);
 
-    // The plugin rebuilt (here: the 0.1.0 build under its name).
+    // The plugin rebuilt (here: the minimal guest under its name).
     std::fs::copy(&fixture, &path).unwrap();
     let plugin = host.load(&path).unwrap();
     assert!(!plugin.cached(), "the new build is compiled");

@@ -37,6 +37,20 @@ only.
   in menu order (Front, Back, Right, Left, Top, Bottom).
 - `ViewSettings::MIP_FILTER_HELP` and `RINGS_HELP`, for toggles of those settings.
 
+### Sandboxed plugins
+
+- **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
+  load (the log says which version they were built for); rebuild them against the new
+  `wit/gausswerk.wit`. Its exports are one interface per area: `about` (the name),
+  `menus`, `panels` (all widgets, overlays and settings), `tools` (keys, picks, gizmo
+  drags and settings with the rest), `formats` (splat and mesh) and `jobs`.
+  `start-job` takes the job's options. Tools' options can use every panel widget.
+- **`gausswerk-plugin`**, a crate for writing sandboxed plugins in Rust (`plugins/sdk`):
+  implement its `Plugin` trait for what your plugin adds (every method but `name` has a
+  default) and call `export!`. `plugins/wasm-minimal` shows a plugin without it.
+- From 0.2 on, the contract only changes in ways older plugins don't notice within a
+  minor version, and a test checks each release against the current file.
+
 ## 0.2.0
 
 ### Added

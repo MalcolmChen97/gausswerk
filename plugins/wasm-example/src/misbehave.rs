@@ -1,14 +1,22 @@
-//! Panels for the host's tests (feature `misbehave`): one with each of
-//! `panels2`'s new widgets, which says what it last heard from them, and
-//! two whose image and plot the host has to turn away.
+//! Panels for the host's tests (feature `misbehave`): one with each of the
+//! newer widgets, which says what it last heard from them; two whose image
+//! and plot the host has to turn away; one that counts how often it's
+//! viewed, one whose view never ends and one whose row isn't closed.
 
 use std::sync::Mutex;
 
-use crate::exports::gausswerk::plugin::panels2::{
+use crate::exports::gausswerk::plugin::panels::{
     Event, Image, Number, Plot, Series, TextArea, Value, Widget, WidgetKind,
 };
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::gausswerk::plugin::editing::{StateChange, change_states};
+use crate::gausswerk::plugin::job_control::start_job;
 use crate::gausswerk::plugin::types::Action;
-use crate::widget;
+use crate::{PLAIN, widget};
+
+/// How often the Views panel was asked for its widgets.
+static VIEWS: AtomicU32 = AtomicU32::new(0);
 
 /// The New Widgets panel's state.
 struct Widgets {
@@ -59,6 +67,28 @@ fn plot(points: Vec<(f64, f64)>) -> Plot {
 pub fn view(panel: &str) -> Vec<Widget> {
     let w = WIDGETS.lock().unwrap();
     match panel {
+        // How often the host asks: it should keep the last view until
+        // something changes. And a job and an edit asked for at the wrong
+        // time.
+        "views" => {
+            let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
+            let job = start_job("Job", "endless", &[], PLAIN)
+                .err()
+                .unwrap_or_default();
+            let edit = change_states(&[1], StateChange::Delete, "Delete")
+                .err()
+                .unwrap_or_default();
+            vec![
+                widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
+                widget("again", "Again", WidgetKind::Button),
+                widget("job", &job, WidgetKind::Text),
+                widget("edit", &edit, WidgetKind::Text),
+            ]
+        }
+        "slow" => loop {
+            std::hint::black_box(());
+        },
+        "unclosed" => vec![widget("row", "", WidgetKind::Row)],
         "widgets" => vec![
             widget(
                 "amount",

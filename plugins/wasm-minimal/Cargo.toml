@@ -1,0 +1,21 @@
+[package]
+name = "gw-wasm-minimal"
+description = "The smallest sandboxed Gausswerk plugin: a menu item, with wit-bindgen and the app's WIT file alone"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the app's workspace: it's built for another target
+# (wasm32-wasip2), and depends on nothing of the app but its WIT file.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.63.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

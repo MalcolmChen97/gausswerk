@@ -19,8 +19,8 @@ use wasmtime::component::Resource;
 use wasmtime::error::format_err;
 
 use crate::Template;
-use crate::bindings::optional::exports::gausswerk::plugin::mesh_formats::MeshFormatInfo;
-use crate::bindings::optional::gausswerk::plugin::mesh_io::{
+use crate::bindings::exports::gausswerk::plugin::formats::MeshFormatInfo;
+use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
 use crate::files::Files;

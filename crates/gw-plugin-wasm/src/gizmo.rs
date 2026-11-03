@@ -2,7 +2,7 @@
 //! checked, and the gizmo [`WasmTool`](crate::tool::WasmTool) keeps
 //! showing until the tool hides it. The host drives it as the app's own
 //! gizmo tools do (`gw_plugin_api::gizmo`), and tells the plugin where a
-//! drag takes it (`tool-gizmo.gizmo-moved`).
+//! drag takes it (`tools.gizmo-moved`).
 
 use gw_plugin_api::ToolContext;
 use gw_plugin_api::gizmo::{self, row_matrix};
@@ -14,9 +14,7 @@ use gw_plugin_api::transform_gizmo_egui::{
     EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoVisuals, mint,
 };
 
-use crate::bindings::optional::gausswerk::plugin::tool_control::{
-    self, GizmoModes, GizmoTransform,
-};
+use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoModes, GizmoTransform};
 
 /// The smallest scale a gizmo may have along an axis: a flattened
 /// transform can't be dragged back out.

@@ -1,17 +1,11 @@
 //! A sandboxed plugin's widgets, as data: checked ([`check`]) and drawn
-//! ([`draw`]) for panels and tools' options alike. The host works with one
-//! widget type, `panels2`'s; the older `panels` interface's widgets (and
-//! tools' options, which use them) are turned into it where they come in,
-//! and its events back into theirs where they go out.
+//! ([`draw`]) for panels and tools' options alike.
 
 use std::collections::{HashMap, HashSet};
 
 use gw_plugin_api::egui::{self, Pos2, Rect, Vec2};
 
-use crate::bindings::optional::exports::gausswerk::plugin::panels as v1;
-use crate::bindings::optional::exports::gausswerk::plugin::panels2::{
-    Category, Choice, Event, PanelInfo, Plot, Slider, Value, Widget, WidgetKind,
-};
+use crate::bindings::exports::gausswerk::plugin::panels::{Event, Plot, Value, Widget, WidgetKind};
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
 /// down): the panel shows an error instead.
@@ -609,81 +603,4 @@ fn number(v: f64) -> String {
     }
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-/// The old `panels` interface's widgets (and tools' options, which use
-/// them) as the newer ones, which have every kind they have: the host
-/// draws only those.
-impl From<v1::Widget> for Widget {
-    fn from(w: v1::Widget) -> Self {
-        use v1::WidgetKind as Old;
-        let kind = match w.kind {
-            Old::Heading => WidgetKind::Heading,
-            Old::Text => WidgetKind::Text,
-            Old::Separator => WidgetKind::Separator,
-            Old::Button => WidgetKind::Button,
-            Old::Checkbox(on) => WidgetKind::Checkbox(on),
-            Old::Slider(s) => WidgetKind::Slider(Slider {
-                value: s.value,
-                min: s.min,
-                max: s.max,
-                logarithmic: s.logarithmic,
-            }),
-            Old::TextInput(text) => WidgetKind::TextInput(text),
-            Old::Choice(c) => WidgetKind::Choice(Choice {
-                options: c.options,
-                selected: c.selected,
-            }),
-            Old::Color(rgb) => WidgetKind::Color(rgb),
-            Old::Row => WidgetKind::Row,
-            Old::Collapsing(open) => WidgetKind::Collapsing(open),
-            Old::End => WidgetKind::End,
-        };
-        Self {
-            id: w.id,
-            label: w.label,
-            hint: w.hint,
-            enabled: w.enabled,
-            kind,
-        }
-    }
-}
-
-/// An event for a widget of the old `panels` interface. The two `value`s
-/// have the same cases: the new widgets send what the old ones did.
-impl From<Event> for v1::Event {
-    fn from(e: Event) -> Self {
-        let value = match e.value {
-            Value::Clicked => v1::Value::Clicked,
-            Value::Toggled(on) => v1::Value::Toggled(on),
-            Value::Number(n) => v1::Value::Number(n),
-            Value::Text(text) => v1::Value::Text(text),
-            Value::Picked(k) => v1::Value::Picked(k),
-            Value::Color(rgb) => v1::Value::Color(rgb),
-        };
-        Self {
-            id: e.id,
-            value,
-            done: e.done,
-        }
-    }
-}
-
-impl From<v1::PanelInfo> for PanelInfo {
-    fn from(info: v1::PanelInfo) -> Self {
-        use v1::Category as Old;
-        let category = match info.category {
-            Old::Scene => Category::Scene,
-            Old::Edit => Category::Edit,
-            Old::Setup => Category::Setup,
-            Old::Generate => Category::Generate,
-            Old::Process => Category::Process,
-            Old::Other => Category::Other,
-        };
-        Self {
-            id: info.id,
-            title: info.title,
-            category,
-        }
-    }
 }

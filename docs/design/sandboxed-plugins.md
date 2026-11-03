@@ -5,8 +5,14 @@ formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH)
 (tools' saved settings), 9 (compiled plugins kept between runs), 10 (tools' keys), 11
 (jobs that end in GPU work), 12 (more widgets: numbers, text areas, images, plots), 13
 (tools' surface picks and hit previews), 14 (mesh formats, and the files a file
-refers to), 15 (a gizmo for tools) and 16 (rights the user allows) are implemented (`gw-plugin-wasm`, example guest `plugins/wasm-example`, app feature
-`wasm-plugins`). Desktop only.
+refers to), 15 (a gizmo for tools), 16 (rights the user allows) and 17 (contract 0.2:
+one interface per area, a guest SDK, compatibility checks) are implemented
+(`gw-plugin-wasm`, guest SDK `plugins/sdk`, example guests `plugins/wasm-example` and
+`plugins/wasm-minimal`, app feature `wasm-plugins`). Desktop only.
+
+Phases 1 to 16 built contract 0.1, additively, and their sections below use its names
+(`panels2`, `tool-keys`, `start-job-with`, ...). Phase 17 broke it once, on purpose, into
+0.2: see [What's in phase 17](#whats-in-phase-17) for what each became.
 
 ## Goal
 
@@ -63,15 +69,19 @@ plugin sandbox, a Web Worker per plugin):
    the Elm architecture, and how React Native, Figma's plugin UI and VS Code's webviews
    talk across their boundaries too. The guest owns every value ("controlled"
    widgets); the host only remembers a value while the user is changing it.
-9. **Additions don't break old plugins.** New exports go in a new interface and world
-   (`panels`, `plugin-with-panels`), and the host looks them up one by one, treating a
-   missing one as "this plugin has none", the way VS Code treats contribution points
-   an extension doesn't use. The version goes up in the patch (0.1.0 → 0.1.1): the host
-   links a 0.1.0 component against 0.1.1 interfaces, since wasmtime counts 0.1.x as
-   compatible, but would refuse it under 0.2.0. A test loads the example as built for
-   0.1.0 (`tests/fixtures/example-0.1.0.wasm`). A type can't grow either, so more
-   widgets came as a second version of an interface (`panels2`), which the host
-   reads alongside the first and turns the first's widgets into.
+9. **Additions don't break old plugins.** Each area is an exported interface the host
+   looks up on its own, treating a missing one as "this plugin has none", the way VS
+   Code treats contribution points an extension doesn't use; a new area is a new
+   interface. The version goes up in the patch (0.2.0 → 0.2.1): the host links a 0.2.0
+   component against 0.2.1 interfaces, since wasmtime counts 0.2.x as compatible, but
+   refuses a 0.1 one (with a message saying so, before linking). A type can't grow, nor
+   an exported interface gain a function, so what a guest says that's new comes in a
+   new type passed to a new function, or as a call into the host (see 12). Contract 0.1
+   grew this way for 14 versions, until its copies (`panels2`) and splits
+   (`tool-keys`, `tool-picks`, ...) were worth one break (phase 17). The rules are
+   checked: `tests/compat.rs` holds every released copy of the WIT file against the
+   current one with wasmparser's own type check, and loads the guests built for each
+   release (`tests/fixtures/`).
 10. **Never trust what comes back.** The host checks a view before drawing it (groups
     closed, numbers finite and in range, ids unique, at most 1000 widgets, images as
     large as their pixels say) and shows
@@ -654,6 +664,102 @@ plugin sandbox, a Web Worker per plugin):
   in the dialog then loaded silently, an update's new rights marked and refused, a
   refusal kept, and allowing and revoking from the Plugins window.
 
+## What's in phase 17
+
+Contract 0.2.0: the same features as 0.1.14, with the duplication its additive growth
+left behind taken out, while no outside plugins depended on 0.1.
+
+- One exported interface per area: `about` (`name`, the only required export), `menus`
+  (`menu-items`, `run-menu-item`, with `menu` and `menu-item`), `panels`, `tools`,
+  `formats` and `jobs`. What they absorbed:
+  - `panels` is 0.1's `panels2` (every widget kind) plus `overlays`' `overlay` and
+    `settings`' `save-settings` / `load-settings`. Tools' options are these widgets
+    too, so they can show numbers, images and plots (the host keeps a tool's images on
+    the GPU as a panel's).
+  - `tools` has `tool-keys`' `key`, `tool-picks`' `picked`, `tool-gizmo`'s
+    `gizmo-moved` and `tool-settings`' two functions; `keys` became a field of
+    `tool-info`. The host no longer checks whether a plugin exports picks or gizmos
+    before `pick-surface` or `show-gizmo`: every tools plugin has them.
+  - `formats` has the splat and mesh formats, `mesh-formats`' functions next to
+    `formats`'.
+  - `job-control.start-job` takes `job-options` (`start-job-with` is gone).
+  - `types` has the aliases `point`, `pixel`, `rgb`, `rgba` (each was declared in up to
+    three interfaces) and the `line` and `marker` records, which a panel's `shape` and a
+    tool's `scene-line` / `scene-marker` marks now share (the marks were tuples).
+- Kept as it was: `tool-control` stays an import (`pick-surface`, `preview-hits`,
+  `show-gizmo`, `hide-gizmo`) rather than becoming fields of `response`. A record can't
+  gain a field within 0.2, but an imported interface can gain functions, so asking the
+  host for something stays the extensible way (idea 12); and a refused request (a gizmo
+  shown while it's dragged) gets its reason back at once without failing the whole
+  answer. The imports (`host`, `editing`, `job-control`, `tool-control`, `splat-io`,
+  `mesh-io`, `files`) stay split as before: rights are read from them.
+- Worlds: `plugin` (imports `host`, exports `about` and `menus`) and `full-plugin`
+  (everything). A guest wanting another mix declares its own world.
+- Host: one `bindgen!` of `full-plugin` instead of two with the `with:` remapping that
+  made their types the same, and one `FullPlugin::add_to_linker` instead of one per
+  imported interface; only the world's per-interface `GuestIndices` are used, so a
+  component without an export still loads. The v1-to-v2 widget conversions, the
+  `Panels` tag that remembered which interface a panel came from, `has_overlays`, the
+  per-tool `keys` calls at load and the picks / gizmos flags are gone.
+- Versions are checked before linking (`PluginHost::prepare`): an import or export of
+  `gausswerk:plugin` at another minor version, or a later patch than the host's
+  (`WIT_VERSION`), refuses the component with "built for version 0.1.0 of the plugin
+  contract, but this app runs plugins built for 0.2 (up to 0.2.0)", rather than
+  wasmtime's "no import named ..." for the first interface it misses.
+- A guest SDK, `plugins/sdk` (crate `gausswerk-plugin`, outside the workspace, depends
+  on wit-bindgen and the WIT file): the bindings generated once with
+  `pub_export_macro`, a `Plugin` trait with a method per exported function, each with a
+  default that adds nothing but `name`, and `export!(Type)`, which implements every
+  interface's `Guest` trait by calling the type's `Plugin` methods and invokes
+  wit-bindgen's export macro. A guest implements only what it uses, and still imports
+  only what it calls (wit-component drops the rest), so its rights are unchanged by
+  exporting everything; the cost is a call per load to each empty `panels`, `tools`,
+  `formats` and `mesh-formats`. Helpers: `chunks` (document ranges), constructors on
+  `MenuItem`, `PanelInfo`, `Widget` (`hint`, `enabled`, `end`) and `ToolInfo`, and
+  `Default` for `Response`. The example moved onto it (`impl Plugin` in `lib.rs`
+  passes each area on to its module).
+- `plugins/wasm-minimal`: Select Faint Splats with wit-bindgen alone, on the `plugin`
+  world, so the host's tests still cover a component that has only some exports (every
+  SDK guest has them all) and the path a guest in another language takes.
+- Compatibility checks (`tests/compat.rs`), from 0.2.0 on:
+  - Each release's WIT file is kept in `wit-released/<version>.wit`. A test fails if
+    the current file's contract (its text without comments) differs from the latest
+    copy's while the version is the same, or if the version went down, or the host's
+    `WIT_VERSION` isn't the file's.
+  - For each released copy of the current minor version, and each of its worlds,
+    `wit_component::semver_check` (a dummy component of the old world's shape, which
+    wasmparser must accept where the new world is expected) checks the current world,
+    asked only for the exports the old world has: new exported interfaces are fine,
+    since the host looks them up one by one. Tried against hand-made changes, it fails
+    a function added to an exported interface (`about`, `panels`), a case added to
+    `action` or `widget-kind`, a field added to `tool-info`, a parameter's type changed
+    and an imported function removed, and passes a function added to an imported
+    interface, a method added to `document`, and new exported or imported interfaces.
+  - The guests built for each release are kept in `tests/fixtures/`
+    (`example-<version>.wasm`, `minimal-<version>.wasm`) and loaded: those of the
+    current minor version must load and have what they export (the example's panels,
+    menu items, tools, splat and mesh formats); others must be refused with the version
+    message (`example-0.1.0.wasm`).
+- Tests otherwise as before; the 0.1.0 fixture's tests became the minimal guest's
+  (loads with only menus, one right) and the refusal's.
+
+## Versions
+
+How the contract changes from here:
+
+- An additive change (a new function in an imported interface, a new method on a
+  resource, a new type, a new exported interface in `full-plugin`) bumps the patch
+  version in the WIT file's `package` line and `WIT_VERSION`. Anything else is a
+  breaking change and bumps the minor version, which refuses every older guest: do it
+  rarely, and gather what it fixes first.
+- At a release whose WIT file changed: copy it to `wit-released/<version>.wit`, build
+  the example (without `misbehave`) and `plugins/wasm-minimal` for `wasm32-wasip2`, and
+  add them as `tests/fixtures/example-<version>.wasm` and `minimal-<version>.wasm`.
+  `plugins/sdk`'s version follows the WIT file's.
+- `the_version_goes_up_whenever_the_contract_changes` fails as soon as the file's
+  contract changes without a bump, so the bump comes with the change rather than at
+  the release.
+
 ## Costs
 
 - `wasmtime` with Cranelift is a large dependency (75 more crates in the lock file,
@@ -687,15 +793,15 @@ plugin sandbox, a Web Worker per plugin):
 
 ## Next phases
 
-- **Tools' options with the new widgets:** `tools.options` returns `panels`' widgets,
-  and can't change; a `tool-options2` interface (`options2`, `set-option2` with
-  `panels2`' types) would let a tool show a number or a progress bar.
-- **More widgets** after these would need a `panels3`, as these needed `panels2`. To
-  avoid that, the next version could leave itself room: a `custom(tuple<string,
-  list<u8>>)` case (a kind's name and its encoded fields) that the host draws if it
-  knows the name and shows a placeholder for if not, so new kinds become new names, as
-  tools' keys are names rather than an enum. The price is a format to define and check
-  by hand instead of WIT's.
+- **More widgets** within 0.2 would need a second `panels` (`widget-kind` can't gain a
+  case), as 0.1 needed `panels2`. Two ways to leave room, for the next minor version: a
+  `custom(tuple<string, list<u8>>)` case (a kind's name and its encoded fields) that
+  the host draws if it knows the name and shows a placeholder for if not, so new kinds
+  become new names, as tools' keys are names rather than an enum (the price is a format
+  to define and check by hand instead of WIT's); or views built by calls into the host
+  (a `view-builder` resource lent to `view`, one method per widget kind), where a new
+  kind is a new method, which is additive. The second also suits marks and shapes, but
+  costs a call per widget.
 - **More from images:** a guest-held image (a resource the guest updates) so an
   unchanged one doesn't cross the boundary with every view; clicks on an image or plot
   (the point under the pointer) as events.
@@ -714,9 +820,10 @@ plugin sandbox, a Web Worker per plugin):
   and removed layers for the plugin). `ViewSettings` and `LightingSettings` are large
   and change often, so they'd want versioned records of the fields worth keeping, or
   the JSON the app saves them as.
-- **Splat formats with neighbours:** a `formats2` with `read-with(format, data, out,
-  files)`, once `SplatFormat::read` takes a resolver (or a path, as
-  `MeshFormat::read_from` does), e.g. for a SOG folder's `meta.json` and images.
+- **Splat formats with neighbours:** `read-with(format, data, out, files)`, once
+  `SplatFormat::read` takes a resolver (or a path, as `MeshFormat::read_from` does),
+  e.g. for a SOG folder's `meta.json` and images. Within 0.2 it would go in an exported
+  interface of its own, since `formats` can't gain a function.
 - **Encoded textures:** if decoding in the guest proves too costly, `add-encoded-texture`
   with PNG or JPEG bytes, decoded by the host under `image`'s limits.
 - **Reasons for rights:** a plugin saying why it needs each right, shown when the user

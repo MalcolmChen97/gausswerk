@@ -7,16 +7,17 @@
 use std::sync::Mutex;
 
 use crate::exports::gausswerk::plugin::panels::{Choice, Event, Value, Widget, WidgetKind};
-use crate::exports::gausswerk::plugin::tool_keys::KeyEvent;
-use crate::exports::gausswerk::plugin::tool_picks::SurfacePick;
+use crate::exports::gausswerk::plugin::tools::KeyEvent;
+use crate::exports::gausswerk::plugin::tools::SurfacePick;
 use crate::exports::gausswerk::plugin::tools::{
-    Camera, Mark, Pointer, PointerKind, Response, ToolGroup, ToolInfo,
+    Camera, Pointer, PointerKind, Response, ToolGroup, ToolInfo,
 };
 use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
 };
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
-use crate::old_widget as widget;
+use crate::tools::scene_line;
+use crate::widget;
 
 pub const ID: &str = "box";
 
@@ -77,6 +78,8 @@ pub fn info() -> ToolInfo {
         ),
         shortcut: None,
         selects: true,
+        // The tools module fills them in.
+        keys: Vec::new(),
     }
 }
 
@@ -208,7 +211,7 @@ impl BoxTool {
         let marks = self.placed.iter().flat_map(|placed| {
             let corner = |p| apply(placed, p);
             crate::box_edges([-1.0; 3], [1.0; 3])
-                .map(move |(a, b)| Mark::SceneLine((corner(a), corner(b), 1.5, YELLOW)))
+                .map(move |(a, b)| scene_line(corner(a), corner(b), 1.5, YELLOW))
         });
         Response {
             actions,

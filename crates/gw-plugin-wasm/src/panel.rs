@@ -1,5 +1,5 @@
-//! Sandboxed panels: the host's side of the `panels`, `panels2`,
-//! `overlays` and `settings` interfaces of `wit/gausswerk.wit`. A plugin
+//! Sandboxed panels: the host's side of the `panels` interface of
+//! `wit/gausswerk.wit`. A plugin
 //! describes its widgets as data (`view`); [`WasmPanel`] checks them, draws
 //! them with egui (see `widget.rs`) and sends what the user did back as
 //! events (`update`), then asks for the widgets again. Its shapes in the
@@ -12,10 +12,10 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelCategory};
 
-use crate::bindings::optional::exports::gausswerk::plugin::overlays::Shape;
-use crate::bindings::optional::exports::gausswerk::plugin::panels2::{Category, PanelInfo, Widget};
+use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
+use crate::bindings::gausswerk::plugin::types::{Line, Marker};
 use crate::widget::{Images, check, draw};
-use crate::{Instance, Panels, edit, host};
+use crate::{Instance, edit, host};
 
 /// The most shapes a panel's overlay may have; with more it draws none.
 pub const MAX_SHAPES: usize = 10_000;
@@ -43,12 +43,7 @@ pub(crate) struct WasmPanel {
     id: String,
     title: String,
     category: PanelCategory,
-    /// The interface it came from.
-    panels: Panels,
     instance: Rc<Instance>,
-    /// Whether the plugin exports `overlays`, so the other plugins' panels
-    /// skip the call each frame.
-    has_overlays: bool,
     /// What the last `view` gave, checked: the widgets, or why they can't
     /// be shown.
     view: Result<Vec<Widget>, String>,
@@ -64,7 +59,7 @@ pub(crate) struct WasmPanel {
 impl WasmPanel {
     /// `title` is the tab's (made unique by the caller), not necessarily
     /// the plugin's.
-    pub fn new(info: &PanelInfo, panels: Panels, title: String, instance: Rc<Instance>) -> Self {
+    pub fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
         Self {
             id: info.id.clone(),
             title,
@@ -76,8 +71,6 @@ impl WasmPanel {
                 Category::Process => PanelCategory::Process,
                 Category::Other => PanelCategory::Other,
             },
-            panels,
-            has_overlays: instance.has_overlays(),
             instance,
             view: Ok(Vec::new()),
             view_key: None,
@@ -91,7 +84,7 @@ impl WasmPanel {
     }
 
     fn refresh(&mut self, ui: &egui::Ui, doc: &Document) {
-        self.view = match self.instance.view(&self.id, self.panels, doc) {
+        self.view = match self.instance.view(&self.id, doc) {
             Ok(widgets) => check(&widgets).map(|()| widgets),
             Err(e) => Err(e.to_string()),
         };
@@ -103,10 +96,8 @@ impl WasmPanel {
         // `view` may have changed what the overlay shows (the example
         // counts in it), and the viewport may already have been drawn this
         // frame: ask again, next frame.
-        if self.has_overlays {
-            self.overlay = None;
-            ui.ctx().request_repaint();
-        }
+        self.overlay = None;
+        ui.ctx().request_repaint();
     }
 }
 
@@ -150,7 +141,7 @@ impl Panel for WasmPanel {
         let doc = ctx.document;
         let mut commands = edit::Commands::new(doc);
         for event in &events {
-            match self.instance.update(&self.id, self.panels, event, doc) {
+            match self.instance.update(&self.id, event, doc) {
                 Ok(actions) => self.instance.finish(actions, ctx, &mut commands),
                 Err(e) => ctx.set_status(format!("{}: {e}", self.title)),
             }
@@ -161,7 +152,7 @@ impl Panel for WasmPanel {
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
-        if !self.has_overlays || self.instance.broken.get().is_some() {
+        if self.instance.broken.get().is_some() {
             return;
         }
         let key = self.key(ctx.document);
@@ -182,7 +173,6 @@ impl Panel for WasmPanel {
         let Some((_, shapes)) = &self.overlay else {
             return;
         };
-        let point = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
         for shape in shapes {
             match *shape {
                 Shape::Line(line) => {
@@ -216,23 +206,35 @@ pub(crate) fn color32((r, g, b, a): (f32, f32, f32, f32)) -> Color32 {
     Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
 }
 
+/// A point in the scene from a plugin.
+pub(crate) fn point((x, y, z): (f32, f32, f32)) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// A size in points a plugin gave: 0 to 100.
+fn size(s: f32) -> bool {
+    (0.0..=100.0).contains(&s)
+}
+
+/// Whether `line`'s ends are numbers and its width in range.
+pub(crate) fn line_ok(line: &Line) -> bool {
+    point(line.a).is_finite() && point(line.b).is_finite() && size(line.width)
+}
+
+/// Whether `marker`'s center is a number and its radius in range.
+pub(crate) fn marker_ok(marker: &Marker) -> bool {
+    point(marker.center).is_finite() && size(marker.radius)
+}
+
 /// Whether `shapes` can be drawn: not too many, numbers finite, sizes from
 /// 0 to 100 points.
 pub fn check_shapes(shapes: &[Shape]) -> Result<(), String> {
     if shapes.len() > MAX_SHAPES {
         return Err(format!("more than {MAX_SHAPES} shapes"));
     }
-    let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
-    let size = |s: f32| (0.0..=100.0).contains(&s);
-    let ok = shapes.iter().all(|shape| match *shape {
-        Shape::Line(l) => {
-            let ((ax, ay, az), (bx, by, bz)) = (l.a, l.b);
-            finite(&[ax, ay, az, bx, by, bz]) && size(l.width)
-        }
-        Shape::Marker(m) => {
-            let (x, y, z) = m.center;
-            finite(&[x, y, z]) && size(m.radius)
-        }
+    let ok = shapes.iter().all(|shape| match shape {
+        Shape::Line(line) => line_ok(line),
+        Shape::Marker(marker) => marker_ok(marker),
     });
     if ok {
         Ok(())

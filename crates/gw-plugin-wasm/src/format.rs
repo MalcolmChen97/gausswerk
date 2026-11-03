@@ -12,8 +12,8 @@ use wasmtime::component::Resource;
 use wasmtime::error::format_err;
 
 use crate::Template;
-use crate::bindings::optional::exports::gausswerk::plugin::formats::FormatInfo;
-use crate::bindings::optional::gausswerk::plugin::splat_io::{
+use crate::bindings::exports::gausswerk::plugin::formats::FormatInfo;
+use crate::bindings::gausswerk::plugin::splat_io::{
     Host, HostCloud, HostCloudBuilder, HostOutput, Splats,
 };
 use crate::host::{State, span};

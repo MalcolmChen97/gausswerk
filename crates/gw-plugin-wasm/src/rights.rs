@@ -1,7 +1,7 @@
 //! What a plugin may do, worked out from what it imports rather than from
 //! anything it says about itself. A component can only call the functions
 //! the host links in, and it lists each interface it uses among its imports
-//! (`gausswerk:plugin/editing@0.1.14`), with the functions it calls from it:
+//! (`gausswerk:plugin/editing@0.2.0`), with the functions it calls from it:
 //! an import the linker doesn't have by that name fails the link, so there's
 //! no other way in. The host reads them before any of the plugin's code
 //! runs, and the app asks the user about the rights they add up to.
@@ -26,7 +26,7 @@ pub enum Right {
     /// Delete, hide, lock, change and add splats (undoable): `editing`.
     Edit,
     /// Run work in the background with no time limit: `job-control`'s
-    /// `start-job` and `start-job-with`.
+    /// `start-job`.
     Jobs,
     /// Read the files next to a file it opens: `files`' `resolve`.
     Files,
@@ -93,10 +93,10 @@ impl Right {
 }
 
 /// The package every one of the host's own interfaces is in.
-const PACKAGE: &str = "gausswerk:plugin/";
+pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
 
 /// The rights of a component with these imports: each interface's name (as
-/// `gausswerk:plugin/editing@0.1.14`) with the functions it imports from it
+/// `gausswerk:plugin/editing@0.2.0`) with the functions it imports from it
 /// (as the component model names them: `start-job`,
 /// `[method]resolver.resolve`). Always [`Right::Scene`], and one for each
 /// function that adds one. Other packages' imports (the WASI the host
@@ -139,9 +139,9 @@ mod tests {
     #[test]
     fn a_plugin_that_only_reads_has_the_scene_right() {
         let imports = [
-            ("gausswerk:plugin/types@0.1.0", vec![]),
+            ("gausswerk:plugin/types@0.2.0", vec![]),
             (
-                "gausswerk:plugin/host@0.1.0",
+                "gausswerk:plugin/host@0.2.0",
                 vec!["[method]document.opacities", "log"],
             ),
             ("wasi:cli/stderr@0.2.0", vec!["get-stderr"]),
@@ -156,12 +156,11 @@ mod tests {
 
     #[test]
     fn each_function_that_does_more_adds_its_right() {
-        let editing = "gausswerk:plugin/editing@0.1.14";
+        let editing = "gausswerk:plugin/editing@0.2.0";
         assert_eq!(rights(editing, &["add-layer"]), with(Right::Edit));
-        let jobs = "gausswerk:plugin/job-control@0.1.4";
+        let jobs = "gausswerk:plugin/job-control@0.2.0";
         assert_eq!(rights(jobs, &["start-job"]), with(Right::Jobs));
-        assert_eq!(rights(jobs, &["start-job-with"]), with(Right::Jobs));
-        let files = "gausswerk:plugin/files@0.1.13";
+        let files = "gausswerk:plugin/files@0.2.0";
         assert_eq!(
             rights(files, &["[method]resolver.resolve"]),
             with(Right::Files)
@@ -172,7 +171,7 @@ mod tests {
             rights(files, &["[method]resolver.resolve"]),
             with(Right::Files)
         );
-        let tools = "gausswerk:plugin/tool-control@0.1.14";
+        let tools = "gausswerk:plugin/tool-control@0.2.0";
         assert_eq!(rights(tools, &["pick-surface"]), BTreeSet::from(SCENE));
     }
 
@@ -181,23 +180,23 @@ mod tests {
         // A mesh format's `files`, a job's `job-control`, an edit's
         // `splat-io`.
         for interface in ["files", "job-control", "editing", "splat-io", "mesh-io"] {
-            let name = format!("gausswerk:plugin/{interface}@0.1.14");
+            let name = format!("gausswerk:plugin/{interface}@0.2.0");
             assert_eq!(rights(&name, &[]), BTreeSet::from(SCENE), "{interface}");
         }
-        let jobs = "gausswerk:plugin/job-control@0.1.14";
+        let jobs = "gausswerk:plugin/job-control@0.2.0";
         assert_eq!(
             rights(jobs, &["[method]progress.report"]),
             BTreeSet::from(SCENE)
         );
         // A format's handles.
-        let splat_io = "gausswerk:plugin/splat-io@0.1.14";
+        let splat_io = "gausswerk:plugin/splat-io@0.2.0";
         let functions = ["[method]cloud-builder.add", "[method]output.write"];
         assert_eq!(rights(splat_io, &functions), BTreeSet::from(SCENE));
     }
 
     #[test]
     fn only_the_hosts_package_counts() {
-        let other = "other:plugin/editing@0.1.14";
+        let other = "other:plugin/editing@0.2.0";
         assert_eq!(rights(other, &["add-layer"]), BTreeSet::from(SCENE));
         assert_eq!(rights("editing", &["add-layer"]), BTreeSet::from(SCENE));
     }

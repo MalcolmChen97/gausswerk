@@ -1,0 +1,15 @@
+[package]
+name = "gausswerk-plugin"
+description = "Write sandboxed Gausswerk plugins in Rust: the bindings of the app's WIT file, a trait to implement and helpers"
+# The contract version it's built from: `package gausswerk:plugin@0.2.0` in
+# crates/gw-plugin-wasm/wit/gausswerk.wit.
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the app's workspace: plugins are built for another target
+# (wasm32-wasip2), and it depends on nothing of the app but its WIT file.
+[workspace]
+
+[dependencies]
+wit-bindgen = "0.63.0"
