@@ -5,7 +5,7 @@
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
   message, and a `follow_up`, set with `.then(|ctx| ..)`: a `FollowUp`, `Box<dyn for<'a>
   FnOnce(&mut EditorContext<'a>) + Send>`, for GPU work and other things only the UI
-  thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_plugin_api::widgets::PanelJob`
+  thread can ask for); it returns a `JobHandle` (progress, cancel, outcome; `gw_plugin_kit::widgets::PanelJob`
   shows it in a panel). On a worker thread (`Background`, through `threads::spawn` over
   `gw_threads::spawn`: a Web Worker in the threaded web build), with its parallel loops on
   the background pool; in the single-threaded web build on the UI thread one frame later. One job at a time; `can_edit` is false while it runs (its command is
@@ -22,12 +22,14 @@
   feature `plugin-crop`, ...; all on by default via `builtin-plugins`, so
   `--no-default-features` builds the app with none), then `example-plugin` →
   `crates/gw-plugin-example` (a Probe tool
-  a Thin Out dialog, a Height Filter dialog and a Notes section of Properties, written only against `gw-plugin-api`). The API re-exports `gw_core`,
-  `glam`, `egui` and `transform_gizmo_egui`, and has the helpers the built-ins share:
-  `overlay` (`to_screen`, `label`), `SurfacePicker`, `widgets::PanelJob`, `gizmo`
-  (`interact`, or its halves `update` and `draw`; `row_matrix`, `gizmo_transform`,
-  `matrix`), `widgets::{format_length, splat_style_ui, variation_ui, orientation_row}`,
-  `StandardView::shortcut`, `ViewSettings::{MIP_FILTER_HELP, RINGS_HELP}`.
+  a Thin Out dialog, a Height Filter dialog and a Notes section of Properties, written only against `gw-plugin-api` and `gw-plugin-kit`). The API re-exports `gw_core`,
+  `glam`, `egui` and `transform_gizmo_egui`, and has `StandardView::shortcut`,
+  `ViewSettings::{MIP_FILTER_HELP, RINGS_HELP}`. `gw-plugin-kit` (on the API's public
+  items only; the boundary test checks its dependencies) has the helpers the built-ins
+  share: `overlay` (`to_screen`, `label`), `SurfacePicker`, `PlanePicker`,
+  `widgets::PanelJob`, `gizmo` (`interact`, or its halves `update` and `draw`;
+  `row_matrix`, `gizmo_transform`, `matrix`),
+  `widgets::{format_length, splat_style_ui, variation_ui, orientation_row}`.
 - Built-in plugins keep to a third party's seams: each depends on `gw-plugin-api` only
   (formats and capture also on `gw-io`), never on another plugin, and the app names them only
   in `registry()`; code two plugins (or a plugin and the app) share goes into
@@ -246,7 +248,7 @@
   `respond` makes or updates `WasmTool::gizmo` (`Shown`; an unchanged spec is left alone,
   so showing at every hover doesn't flicker). Each `update`: after the keys and before
   the pointer, `Shown::update` configures the gizmo (the app's view, size 90 as the
-  Move tool's) and feeds it the pointer with `gw_plugin_api::gizmo::update` (the
+  Move tool's) and feeds it the pointer with `gw_plugin_kit::gizmo::update` (the
   helper's `interact` split into `update` + `draw`); a press while `is_focused` starts
   a drag (only while `can_edit`; one under way goes on, as a tool's own drag does), each
   changed target (`from_target`: finite, not flattened) is a `gizmo-moved` with `done`

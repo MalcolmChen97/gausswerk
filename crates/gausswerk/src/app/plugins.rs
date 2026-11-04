@@ -159,18 +159,15 @@ mod tests {
     /// each depends on the plugin API (and, for files, gw-io) but on no
     /// other crate of the app and no other plugin, and the app reaches them
     /// only through the registry, naming them nowhere but in [`registry`].
-    /// Shared code goes in `gw-plugin-api` (its `widgets`, say) instead.
+    /// Shared code goes in `gw-plugin-kit` (its `widgets`, say) instead, which
+    /// itself builds on the plugin API alone, so it can't grow into a second
+    /// API reaching into the app.
     #[test]
     fn builtin_plugins_keep_to_the_plugin_api() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let allowed = ["gw-plugin-api", "gw-io"];
-        let mut plugins = 0;
-        for entry in std::fs::read_dir(crates.join("plugins")).unwrap() {
-            let manifest = entry.unwrap().path().join("Cargo.toml");
-            let Ok(text) = std::fs::read_to_string(&manifest) else {
-                continue;
-            };
-            plugins += 1;
+        // Our crates `manifest` may depend on: `Err` naming another.
+        let check = |manifest: &Path, allowed: &[&str]| {
+            let text = std::fs::read_to_string(manifest)?;
             let mut in_deps = false;
             for line in text.lines().map(str::trim) {
                 if line.starts_with('[') {
@@ -180,18 +177,28 @@ mod tests {
                     let ours = name.starts_with("gw-") || name == "gausswerk";
                     assert!(
                         !ours || allowed.contains(&name),
-                        "{} depends on {name}: plugins use gw-plugin-api only",
+                        "{} depends on {name}: it may use only {allowed:?}",
                         manifest.display()
                     );
                 }
             }
+            Ok::<_, std::io::Error>(())
+        };
+        let mut plugins = 0;
+        for entry in std::fs::read_dir(crates.join("plugins")).unwrap() {
+            let manifest = entry.unwrap().path().join("Cargo.toml");
+            if check(&manifest, &["gw-plugin-api", "gw-plugin-kit", "gw-io"]).is_ok() {
+                plugins += 1;
+            }
         }
         assert!(plugins > 0, "no plugins found in {}", crates.display());
+        let kit = crates.join("gw-plugin-kit").join("Cargo.toml");
+        check(&kit, &["gw-plugin-api", "gw-core"]).unwrap();
 
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let here = src.join("app").join("plugins.rs");
         // `gw_plugin_wasm` is the sandbox host, not a plugin.
-        let not_plugins = ["gw_plugin_api", "gw_plugin_wasm"];
+        let not_plugins = ["gw_plugin_api", "gw_plugin_kit", "gw_plugin_wasm"];
         for file in rust_files(&src).into_iter().filter(|f| *f != here) {
             let text = std::fs::read_to_string(&file).unwrap();
             for (at, _) in text.match_indices("gw_plugin_") {

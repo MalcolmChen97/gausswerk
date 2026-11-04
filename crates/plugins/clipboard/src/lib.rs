@@ -9,8 +9,8 @@ use gw_core::{
     AddLayer, Batch, Command, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};
+use gw_plugin_kit::widgets::format_count;
 
 /// The Clipboard plugin.
 pub struct ClipboardPlugin;

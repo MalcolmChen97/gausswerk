@@ -4,11 +4,22 @@ Every feature in Gausswerk, built-in or not, is added through the plugin API
 (`crates/gw-plugin-api`). The built-in tools, panels, menu items and formats are
 plugins too, a crate each in `crates/plugins/` (Crop is `crates/plugins/crop`, the crate
 `gw-plugin-crop`), and they use the same API you will, with the same limits: each depends
-on `gw-plugin-api` only (formats and capture also on `gw-io`), never on another plugin or
-the app, which reaches them only through the registry. A test in the app checks this
-(`builtin_plugins_keep_to_the_plugin_api`). So if a built-in needs something, so will you,
-and it goes into the API for everyone; helpers two plugins share go there too (such as
-`widgets::format_length` or `widgets::splat_style_ui`).
+on `gw-plugin-api` and its helper crate `gw-plugin-kit` only (formats and capture also on
+`gw-io`), never on another plugin or the app, which reaches them only through the
+registry. A test in the app checks this (`builtin_plugins_keep_to_the_plugin_api`). So if
+a built-in needs something, so will you, and it goes into the API for everyone.
+
+The two crates split what a plugin gets:
+
+- **`gw-plugin-api`** is the contract: what a plugin can't do without the app. The
+  traits, the registry, the contexts a plugin is handed, and the requests it can make.
+  It grows only when a plugin needs a new seam.
+- **`gw-plugin-kit`** is conveniences written on that contract's public items: shared
+  widgets, surface pickers, gizmo and overlay helpers (see "Helpers" below). Code two
+  plugins share, or a plugin and the app, goes here (such as `widgets::format_length` or
+  `widgets::splat_style_ui`), never into the API. The kit may depend on nothing of the
+  app's but the API and `gw-core`, so a helper that seems to need more is a sign the API
+  lacks a seam: add that seam to the API on its own, then the helper here.
 
 This guide walks through it with `crates/gw-plugin-example`, a small plugin with one of
 each thing you can register, plus GPU filters, settings and plugin data. Copy it to start
@@ -18,7 +29,8 @@ for each.
 
 ## The shape of a plugin
 
-A plugin is a crate that depends on `gw-plugin-api` and nothing else:
+A plugin is a crate that depends on `gw-plugin-api` (and `gw-plugin-kit`, for its
+helpers) and nothing else:
 
 ```toml
 # crates/plugins/my-plugin/Cargo.toml
@@ -30,6 +42,7 @@ license.workspace = true
 
 [dependencies]
 gw-plugin-api.workspace = true
+gw-plugin-kit.workspace = true  # if you use its helpers
 ```
 
 The API re-exports what a plugin needs at the versions the app uses: `gw_core` (the
@@ -563,6 +576,8 @@ if let Some(edit) = SetPluginData::new("Edit Note", ctx.document, DataOwner::Lay
 loses focus, so typing a sentence is one undo step, not one per key.
 
 ## Helpers
+
+In `gw-plugin-kit`:
 
 - `overlay::to_screen`, `overlay::label`: draw world points and labels over the viewport,
   with any painter (`ctx.painter` in a tool's `update` or an overlay).

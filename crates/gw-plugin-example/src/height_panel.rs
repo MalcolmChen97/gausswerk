@@ -35,8 +35,9 @@ use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::overlay::GeometryMesh;
 use gw_plugin_api::{
-    EditorContext, HitsHandle, OverlayContext, Panel, PanelCategory, ValuesHandle, widgets,
+    EditorContext, HitsHandle, OverlayContext, Panel, PanelCategory, ValuesHandle,
 };
+use gw_plugin_kit::widgets;
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "

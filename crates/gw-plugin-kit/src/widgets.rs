@@ -5,7 +5,7 @@ use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 
 use gw_core::primitive::SplatStyle;
 
-use crate::{JobHandle, JobOutcome, Orientation, TransformSettings, icons};
+use gw_plugin_api::{JobHandle, JobOutcome, Orientation, TransformSettings, icons};
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -183,7 +183,7 @@ pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool
 }
 
 /// A panel's background job and the message about how the last one went:
-/// start it with [`PanelJob::start`] (from [`crate::EditorContext::run_job`]),
+/// start it with [`PanelJob::start`] (from [`gw_plugin_api::EditorContext::run_job`]),
 /// then call [`PanelJob::ui`] every frame.
 #[derive(Default)]
 pub struct PanelJob {
@@ -281,9 +281,9 @@ pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mu
 
 /// The Global / Local switch of [`TransformSettings::orientation`], plus
 /// editing the selection's local axes ([`TransformSettings::edit_axes`]).
-/// The app shows it for tools that [`crate::Tool::uses_orientation`].
+/// The app shows it for tools that [`gw_plugin_api::Tool::uses_orientation`].
 /// Returns `true` if Auto was clicked: go back to automatic axes
-/// ([`crate::EditorContext::set_local_axes`] with `None`).
+/// ([`gw_plugin_api::EditorContext::set_local_axes`] with `None`).
 pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_selection: bool) -> bool {
     let mut auto = false;
     ui.horizontal_wrapped(|ui| {

@@ -11,10 +11,11 @@ use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use gw_core::{Layer, SelectionMode};
+use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
-use gw_plugin_api::{egui, widgets};
+use gw_plugin_kit::widgets;
 
-use gw_plugin_api::widgets::{PanelJob, format_count};
+use gw_plugin_kit::widgets::{PanelJob, format_count};
 
 /// The Outer Shell plugin.
 pub struct OuterShellPlugin;

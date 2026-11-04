@@ -11,3 +11,4 @@ repository.workspace = true
 # a plugin can be written without reaching into the app.
 [dependencies]
 gw-plugin-api.workspace = true
+gw-plugin-kit.workspace = true

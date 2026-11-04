@@ -14,9 +14,10 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, ViewInfo, glam, gw_core, icons, widgets};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, ViewInfo, glam, gw_core, icons};
+use gw_plugin_kit::widgets;
 
-use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 
 /// The Lattice plugin.
 pub struct LatticePlugin;
@@ -300,7 +301,7 @@ impl LatticeTool {
             Some(Drag::Gizmo { now, .. }) => *now,
             _ => gizmo_transform(centroid, session.lattice.rotation),
         };
-        let busy = match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        let busy = match gw_plugin_kit::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 let now = new[0];
                 let (start_points, start) = match self.drag.take() {

@@ -27,7 +27,7 @@ introducing them.
   and `CentralPanel` take `.show(ui, ..)`, not `ctx`.
 - Close menus with `ui.close()`.
 - Don't use `transform_gizmo_egui::GizmoExt::interact`: it puts a 1×1 widget under the cursor
-  every frame, which steals middle/Alt/right drags from the viewport. Use `gw_plugin_api::gizmo::interact`.
+  every frame, which steals middle/Alt/right drags from the viewport. Use `gw_plugin_kit::gizmo::interact`.
 
 When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<version>/`.
 
@@ -38,9 +38,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-core` | Data model: `SplatCloud` (structure-of-arrays), selection, commands/undo. **No GPU/UI deps.** |
 | `gw-io` | Import/export: PLY (custom parser), `.splat`, `.spz`, SOG; glTF/OBJ meshes. Planned: glTF Gaussian splatting extension, `.ksplat`, compressed PLY. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
-| `gw-plugin-api` | `Plugin` trait + `Registry`, and helpers shared by plugins. Every feature registers here. |
-| `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` only. |
-| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` (feature `example-plugin`). |
+| `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
+| `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
+| `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only. |
+| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `example-plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK) and `plugins/wasm-minimal` (raw wit-bindgen), all outside the workspace. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
@@ -55,10 +56,14 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   Deletion becomes physical only at export, which keeps undo cheap.
 - Every edit goes through the command/undo system so all plugins get undo for free.
 - Built-in features are plugins with a third party's seams: a crate in `crates/plugins/`
-  depending on `gw-plugin-api` only (plus a library like `gw-io` if it needs one), never on
-  another plugin or the app; the app names them only in `app/plugins.rs::registry()`. Code
-  two plugins share, or a plugin and the app, goes into `gw-plugin-api`. A test
-  (`builtin_plugins_keep_to_the_plugin_api`) checks this.
+  depending on `gw-plugin-api` and `gw-plugin-kit` only (plus a library like `gw-io` if it
+  needs one), never on another plugin or the app; the app names them only in
+  `app/plugins.rs::registry()`. A test (`builtin_plugins_keep_to_the_plugin_api`) checks this.
+- Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
+  registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
+  `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
+  dependencies). If a helper can't be written that way, add the missing seam to the API
+  on its own, then the helper to the kit.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;

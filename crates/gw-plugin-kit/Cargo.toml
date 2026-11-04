@@ -1,0 +1,18 @@
+[package]
+name = "gw-plugin-kit"
+description = "Gausswerk plugin helpers: shared widgets, surface pickers, gizmo and overlay helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Helpers written on gw-plugin-api's public surface only, so the API stays
+# the contract and this the conveniences (see src/lib.rs). The other crates
+# are the versions gw-plugin-api uses, which it re-exports to plugins.
+[dependencies]
+gw-plugin-api.workspace = true
+gw-core.workspace = true
+glam.workspace = true
+egui = { version = "0.36.2", default-features = false }
+mint = "0.5"
+transform-gizmo-egui = "0.11.0"

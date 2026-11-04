@@ -3801,7 +3801,7 @@ fn mesh_layers_bake_into_splats() {
         status.starts_with("Baked")
             && status.contains(&format!(
                 "{} splats",
-                gw_plugin_api::widgets::format_count(n)
+                gw_plugin_kit::widgets::format_count(n)
             )),
         "{status}"
     );

@@ -8,7 +8,7 @@ use gw_core::primitive::SplatStyle;
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory, gw_core};
 
-use gw_plugin_api::widgets::{self, PanelJob, format_count};
+use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Mesh to Splats plugin.
 pub struct MeshToSplatsPlugin;

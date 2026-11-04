@@ -406,7 +406,7 @@ mod tests {
     /// The axis colors of number fields match the viewport's axes.
     #[test]
     fn axis_field_colors_match_the_viewport() {
-        for (field, axis) in gw_plugin_api::widgets::AXIS_COLORS
+        for (field, axis) in gw_plugin_kit::widgets::AXIS_COLORS
             .iter()
             .zip(gw_render::grid::AXIS_COLORS)
         {

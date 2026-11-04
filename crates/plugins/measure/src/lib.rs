@@ -11,11 +11,12 @@ use glam::Vec3;
 use gw_core::plane::Plane;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons, widgets};
+use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
+use gw_plugin_kit::widgets;
 
-use gw_plugin_api::overlay::{label, to_screen};
-use gw_plugin_api::widgets::format_length;
-use gw_plugin_api::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
+use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::widgets::format_length;
+use gw_plugin_kit::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
 
 /// The Measure plugin.
 pub struct MeasurePlugin;

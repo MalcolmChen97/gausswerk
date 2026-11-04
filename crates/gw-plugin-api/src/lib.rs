@@ -7,6 +7,10 @@
 //! implements [`Plugin`] and registers its tools and panels in
 //! [`Plugin::register`]. `crates/gw-plugin-example` is a small one to start
 //! from; see `docs/plugins.md`.
+//!
+//! This crate is the contract: only what a plugin can't do without the app.
+//! Helpers written on top of it (widgets, surface pickers, gizmo and overlay
+//! helpers) are in `gw-plugin-kit`, and new shared code goes there too.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -27,13 +31,10 @@ use gw_core::{
 };
 
 mod format;
-pub mod gizmo;
 mod job;
 mod lighting;
 pub mod overlay;
-mod picker;
 mod view;
-pub mod widgets;
 pub use format::{
     FileFormats, MeshFormat, ProjectFormat, Reader, Resolver, Scene, SceneCamera, SplatFile,
     SplatFormat, WriteSeek, format_for,
@@ -45,7 +46,6 @@ pub use job::{
 };
 pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;
-pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
 pub use view::{CameraMove, StandardView, ViewSettings};
 
 /// Re-exported so plugins build against exactly the versions the app uses.
@@ -167,7 +167,7 @@ pub trait Tool {
     /// Tool-specific options, shown in the options bar above the viewport
     /// while the tool is active. `ui` lays widgets out in a wrapping row, so
     /// keep them compact (toggles, short sliders, drag values) and put rarely
-    /// changed options in [`widgets::more_options`].
+    /// changed options in `gw_plugin_kit::widgets::more_options`.
     fn options_ui(&mut self, _ui: &mut egui::Ui) {}
 
     /// Settings to keep between sessions, if any, encoded as the plugin
@@ -975,7 +975,7 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Why edits don't run now (`None` when [`Self::can_edit`]), for the
-    /// tooltip of a disabled button: see [`widgets::add_unless`].
+    /// tooltip of a disabled button: see `gw_plugin_kit::widgets::add_unless`.
     pub fn why_no_edit(&self) -> Option<String> {
         if self.can_edit {
             None

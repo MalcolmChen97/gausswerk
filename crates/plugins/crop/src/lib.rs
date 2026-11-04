@@ -13,10 +13,11 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, glam, gw_core, icons, widgets};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, glam, gw_core, icons};
+use gw_plugin_kit::widgets;
 
-use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
-use gw_plugin_api::overlay::to_screen;
+use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::overlay::to_screen;
 
 /// The Crop plugin.
 pub struct CropPlugin;
@@ -309,7 +310,7 @@ impl CropTool {
             moved.volume.rotation = (layer.rotation.inverse() * r).normalize();
             with_volume(crop, active, moved)
         };
-        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_kit::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 self.gizmo_drag = Some(new[0]);
                 Some(to_crop(&new[0]))

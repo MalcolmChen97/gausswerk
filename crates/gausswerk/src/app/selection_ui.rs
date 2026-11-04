@@ -2,7 +2,7 @@
 //! right-click menu: the commands for what's selected, where the mouse is.
 
 use eframe::egui;
-use gw_plugin_api::widgets::{self, format_count};
+use gw_plugin_kit::widgets::{self, format_count};
 
 use gw_plugin_api::{Menu, icons};
 

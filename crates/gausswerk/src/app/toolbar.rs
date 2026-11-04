@@ -3,7 +3,8 @@
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
-use gw_plugin_api::{CameraMove, Menu, SelectionSettings, StandardView, ToolGroup, icons, widgets};
+use gw_plugin_api::{CameraMove, Menu, SelectionSettings, StandardView, ToolGroup, icons};
+use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
 use super::GausswerkApp;

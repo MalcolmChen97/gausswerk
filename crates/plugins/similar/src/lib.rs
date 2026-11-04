@@ -19,8 +19,8 @@ use gw_core::{Command, DepthLimit, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
     SelectionKey, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
-    widgets,
 };
+use gw_plugin_kit::widgets;
 
 /// The Select Similar plugin.
 pub struct SimilarPlugin;

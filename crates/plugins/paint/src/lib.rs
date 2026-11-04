@@ -16,8 +16,8 @@ use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
     SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons, serde_json,
-    widgets,
 };
+use gw_plugin_kit::widgets;
 
 /// The Paint plugin.
 pub struct PaintPlugin;

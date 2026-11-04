@@ -558,7 +558,7 @@ plugin sandbox, a Web Worker per plugin):
   during its calls rather than returning a gizmo in a new field of `response`.
 - The host keeps the gizmo (`WasmTool::gizmo`, `gizmo.rs`): it's shown until the tool
   hides it, shows another or is deactivated, and drawn every frame as the app's Move,
-  Rotate and Scale tools draw theirs (`gw_plugin_api::gizmo`, size 90), last, over the
+  Rotate and Scale tools draw theirs (`gw_plugin_kit::gizmo`, size 90), last, over the
   tool's marks. That helper's `interact` was split into `update` and `draw` for this:
   the pointer must go to the gizmo before the tool hears it, but the gizmo is drawn
   after the marks the tool's answers bring. Showing the same gizmo again changes

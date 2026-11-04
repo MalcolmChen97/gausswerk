@@ -6,7 +6,7 @@ use glam::{Mat4, Vec3};
 use gw_core::layer::{export_meshes, flatten};
 use gw_core::mesh::MeshScene;
 use gw_core::{AddLayer, Dirty, Document, Layer, SplatCloud};
-use gw_plugin_api::widgets::format_count;
+use gw_plugin_kit::widgets::format_count;
 use gw_render::LayerParams;
 
 use super::GausswerkApp;

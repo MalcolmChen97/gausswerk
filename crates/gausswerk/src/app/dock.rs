@@ -2,11 +2,11 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     CameraFocus, OverlayContext, PanelCategory, ScenePainter, ToolAction, ToolContext, ViewInfo,
     icons,
 };
+use gw_plugin_kit::widgets::format_count;
 
 use gw_render::Projection;
 

@@ -11,7 +11,8 @@ use gw_core::{
     AddLayer, Layer, MergeLayer, RemoveLayer, SelectionMode, SetLayer, SetLayerOrder, select_layer,
 };
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode, widgets};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode};
+use gw_plugin_kit::widgets;
 
 /// The Layers plugin.
 pub struct LayersPlugin;

@@ -10,8 +10,8 @@ use gw_core::scene_setup::{SceneMove, SetLayerTransforms};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
 
-use gw_plugin_api::overlay::{label, to_screen};
-use gw_plugin_api::{PlanePicker, SurfacePoint, plane_of};
+use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::{PlanePicker, SurfacePoint, plane_of};
 
 /// The Level plugin.
 pub struct LevelPlugin;

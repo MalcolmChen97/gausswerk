@@ -1,11 +1,10 @@
 //! Sandboxed tools' gizmos: what `tool-control`'s `show-gizmo` asks for,
 //! checked, and the gizmo [`WasmTool`](crate::tool::WasmTool) keeps
 //! showing until the tool hides it. The host drives it as the app's own
-//! gizmo tools do (`gw_plugin_api::gizmo`), and tells the plugin where a
+//! gizmo tools do (`gw_plugin_kit::gizmo`), and tells the plugin where a
 //! drag takes it (`tools.gizmo-moved`).
 
 use gw_plugin_api::ToolContext;
-use gw_plugin_api::gizmo::{self, row_matrix};
 use gw_plugin_api::glam::{Quat, Vec3};
 use gw_plugin_api::gw_core::Trs;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
@@ -13,6 +12,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoVisuals, mint,
 };
+use gw_plugin_kit::gizmo::{self, row_matrix};
 
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoModes, GizmoTransform};
 

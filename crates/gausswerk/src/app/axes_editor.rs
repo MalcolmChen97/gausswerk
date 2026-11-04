@@ -10,7 +10,7 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{Tool, ToolContext};
 
-use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 
 /// Angle steps while Ctrl is held.
 const SNAP_DEGREES: f32 = 15.0;
@@ -70,7 +70,7 @@ impl Tool for AxesEditor {
             .drag
             .unwrap_or_else(|| gizmo_transform(target.pivot, target.orientation));
         let mut axes = target.orientation;
-        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_kit::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 if self.drag.is_none() {
                     self.start = Some(target.orientation);

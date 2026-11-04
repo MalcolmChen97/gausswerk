@@ -7,8 +7,8 @@ use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
 
-use gw_plugin_api::widgets::{self, PanelJob};
-use gw_plugin_api::widgets::{splat_style_ui, variation_ui};
+use gw_plugin_kit::widgets::{self, PanelJob};
+use gw_plugin_kit::widgets::{splat_style_ui, variation_ui};
 
 /// The Fill Holes plugin.
 pub struct FillPlugin;

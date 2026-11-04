@@ -11,7 +11,8 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{AddLayer, Batch, Command, Layer, LayerContent, SelectionChange, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, glam, gw_core, widgets};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, glam, gw_core};
+use gw_plugin_kit::widgets;
 
 /// The Primitives plugin.
 pub struct PrimitivesPlugin;

@@ -9,11 +9,11 @@ use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
 use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
 use gw_io::capture::{PriorKinds, PriorsDropped};
-use gw_plugin_api::widgets::format_count;
 use gw_plugin_api::{
     BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize,
     ViewJob, ViewPick, ViewWork,
 };
+use gw_plugin_kit::widgets::format_count;
 use gw_render::view_depth::ViewDepthRender;
 use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
 

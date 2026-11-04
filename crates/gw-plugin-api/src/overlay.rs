@@ -1,51 +1,22 @@
-//! Helpers for drawing overlays over the viewport (with
-//! [`ToolContext::painter`](crate::ToolContext::painter) or
-//! [`OverlayContext::painter`](crate::OverlayContext::painter)), and
-//! [`ScenePainter`], which draws in the 3D scene instead.
+//! [`ScenePainter`], which draws in the 3D scene. Helpers for the 2D
+//! overlay painter (a point's place on screen, labels) are in
+//! `gw_plugin_kit::overlay`.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3, Vec4Swizzles as _};
+use glam::{Mat4, Vec3};
 pub use gw_core::scene_geometry::GeometryMesh;
 use gw_core::scene_geometry::{GeometryDraw, GeometryLine, GeometryMarker, SceneGeometry};
 
-use crate::ViewInfo;
-use crate::egui::{self, Color32, Pos2, Rect, Stroke, pos2};
-
-const LABEL_BG: Color32 = Color32::from_black_alpha(170);
-
-/// Where the world point `p` shows in the viewport `rect`; `None` behind
-/// the camera.
-pub fn to_screen(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<Pos2> {
-    let clip = view.proj * view.view * p.extend(1.0);
-    (clip.w > 1e-6).then(|| {
-        let ndc = clip.xyz() / clip.w;
-        pos2(
-            rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-            rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-        )
-    })
-}
-
-/// `text` on a dark backing, centered at `pos`.
-pub fn label(painter: &egui::Painter, pos: Pos2, text: &str) {
-    let galley = painter.layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::proportional(13.0),
-        Color32::WHITE,
-    );
-    let rect = egui::Align2::CENTER_CENTER.anchor_size(pos, galley.size());
-    painter.rect_filled(rect.expand(3.0), 3.0, LABEL_BG);
-    painter.galley(rect.min, galley, Color32::WHITE);
-}
+use crate::egui::{Color32, Stroke};
 
 /// Draws lines, markers and meshes in the 3D scene, for this frame only
 /// (as [`ToolContext::scene`](crate::ToolContext::scene) and
 /// [`OverlayContext::scene`](crate::OverlayContext::scene)). Unlike the
 /// 2D painter's shapes they are depth tested: meshes and splats in front
 /// hide them, and they hide the splats behind them. Clicks on them aren't
-/// picks (a [`SurfacePicker`](crate::SurfacePicker) sees through them), and
+/// picks (a `gw_plugin_kit::SurfacePicker` sees through them), and
 /// they're never part of the document or a saved image.
 ///
 /// Sizes are in points, as for the 2D painter. Colors with alpha below 255

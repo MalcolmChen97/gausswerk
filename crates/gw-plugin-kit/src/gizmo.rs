@@ -1,13 +1,13 @@
 //! Driving `transform-gizmo` gizmos from a tool. The gizmo crate is
-//! re-exported as [`crate::transform_gizmo_egui`], so plugins use the same
+//! re-exported as [`gw_plugin_api::transform_gizmo_egui`], so plugins use the same
 //! version as the app.
 
 use glam::{Mat4, Quat, Vec3};
 use transform_gizmo_egui::math::Transform;
 use transform_gizmo_egui::{Gizmo, GizmoConfig, GizmoInteraction, GizmoResult};
 
-use crate::ToolContext;
-use crate::egui::{Mesh, Pos2, Rgba, epaint::Vertex};
+use gw_plugin_api::ToolContext;
+use gw_plugin_api::egui::{Mesh, Pos2, Rgba, epaint::Vertex};
 
 /// Feeds the pointer to `gizmo` and draws it, like `GizmoExt::interact`. The
 /// result is `Some` while a handle is dragged, with the new `targets`.

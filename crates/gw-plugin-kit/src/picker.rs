@@ -7,9 +7,9 @@ use glam::{Mat4, Vec3};
 use gw_core::plane::{FitError, Plane, SurfaceFit, fit_surface};
 use gw_core::scene_setup::SceneMove;
 
-use crate::egui::{self, Color32, Modifiers, Pos2, Stroke};
 use crate::overlay::{label, to_screen};
-use crate::{PickHandle, ToolContext};
+use gw_plugin_api::egui::{self, Color32, Modifiers, Pos2, Stroke};
+use gw_plugin_api::{PickHandle, ToolContext};
 
 /// Follows the surface under the cursor and turns clicks into points.
 #[derive(Default)]

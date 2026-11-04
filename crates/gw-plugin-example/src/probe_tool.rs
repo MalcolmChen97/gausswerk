@@ -11,8 +11,9 @@
 
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::overlay::{label, to_screen};
-use gw_plugin_api::{OverlayContext, SurfacePicker, Tool, ToolContext, ToolGroup, ViewInfo, icons};
+use gw_plugin_api::{OverlayContext, Tool, ToolContext, ToolGroup, ViewInfo, icons};
+use gw_plugin_kit::SurfacePicker;
+use gw_plugin_kit::overlay::{label, to_screen};
 
 const PIN: Color32 = Color32::from_rgb(120, 220, 255);
 

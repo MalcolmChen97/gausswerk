@@ -7,9 +7,8 @@ use std::sync::Arc;
 use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
-use gw_plugin_api::{
-    SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons, widgets,
-};
+use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons};
+use gw_plugin_kit::widgets;
 
 /// The Selection Tools plugin.
 pub struct SelectPlugin;

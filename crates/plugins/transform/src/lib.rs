@@ -8,7 +8,6 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::Trs;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, flat_normal};
 use gw_plugin_api::egui::{self, DragValue};
-use gw_plugin_api::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
@@ -16,8 +15,10 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{
     EditorContext, Panel, PanelCategory, Tool, ToolContext, ToolGroup, TransformTarget, glam,
-    gw_core, icons, widgets,
+    gw_core, icons,
 };
+use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::widgets;
 
 /// The Transform plugin.
 pub struct TransformPlugin;
@@ -225,7 +226,7 @@ impl Tool for TransformTool {
             return;
         }
 
-        match gw_plugin_api::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
+        match gw_plugin_kit::gizmo::interact(&mut self.gizmo, ctx, &[current]) {
             Some((_, new)) => {
                 // Axis and plane handles always scale just their axes; the
                 // center dot and the outer ring scale uniformly.
@@ -329,7 +330,7 @@ fn vec3_row(
                 .suffix(suffix)
                 .max_decimals(4),
         );
-        gw_plugin_api::widgets::axis_stripe(ui, &r, axis);
+        gw_plugin_kit::widgets::axis_stripe(ui, &r, axis);
         changed |= r.changed();
         active |= r.dragged() || r.has_focus();
     }

@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 gw-plugin-api.workspace = true
+gw-plugin-kit.workspace = true
 log = "0.4.34"
 # Lends the document to the plugin's calls back into the host.
 scoped-tls = "1.0.1"

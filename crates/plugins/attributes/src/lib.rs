@@ -20,10 +20,11 @@ use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
     EditorContext, Panel, PanelCategory, SelectionKey, SelectionStep, StrokeUse, glam, gw_core,
-    icons, widgets,
+    icons,
 };
+use gw_plugin_kit::widgets;
 
-use gw_plugin_api::widgets::format_count;
+use gw_plugin_kit::widgets::format_count;
 
 /// The Select by Attributes plugin.
 pub struct AttributesPlugin;

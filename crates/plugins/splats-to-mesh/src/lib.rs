@@ -13,7 +13,7 @@ use gw_plugin_api::{
     ViewPick, gw_core,
 };
 
-use gw_plugin_api::widgets::{self, PanelJob, format_count};
+use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Splats to Mesh plugin.
 pub struct SplatsToMeshPlugin;

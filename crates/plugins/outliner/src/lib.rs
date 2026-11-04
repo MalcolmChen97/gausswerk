@@ -4,7 +4,8 @@
 use gw_core::mesh::MeshScene;
 use gw_core::{Layer, LayerContent, SetLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, widgets};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core};
+use gw_plugin_kit::widgets;
 
 /// The Outliner plugin.
 pub struct OutlinerPlugin;

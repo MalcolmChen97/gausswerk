@@ -70,12 +70,12 @@ use gw_core::{
     SelectionStats, ShaderColors, ShaderValues, SplatCloud, StateCounts, boxed,
     transform::rotation_part, transform_command,
 };
-use gw_plugin_api::widgets::{self, format_count};
 use gw_plugin_api::{
     CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
     SelectionKey, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
     ValuesHandle,
 };
+use gw_plugin_kit::widgets::{self, format_count};
 use gw_render::{
     FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
     SceneRenderer, SelectionRequest, SplatRenderer, StandardView, UpAxis,

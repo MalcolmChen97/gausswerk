@@ -12,4 +12,5 @@ repository.workspace = true
 # gw-io reads and writes the files.
 [dependencies]
 gw-plugin-api.workspace = true
+gw-plugin-kit.workspace = true
 gw-io.workspace = true

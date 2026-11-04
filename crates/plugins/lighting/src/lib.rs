@@ -7,8 +7,8 @@ use gw_core::Document;
 use gw_core::environment::ToneMapping;
 use gw_core::mesh::Id;
 use gw_plugin_api::egui;
-use gw_plugin_api::widgets::PanelJob;
 use gw_plugin_api::{EditorContext, LightingSettings, OpenMode, Panel, PanelCategory, gw_core};
+use gw_plugin_kit::widgets::PanelJob;
 
 /// The Lighting plugin.
 pub struct LightingPlugin;

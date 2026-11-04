@@ -1889,6 +1889,7 @@ dependencies = [
  "gw-plugin-example",
  "gw-plugin-fill",
  "gw-plugin-formats",
+ "gw-plugin-kit",
  "gw-plugin-lattice",
  "gw-plugin-layers",
  "gw-plugin-level",
@@ -2224,6 +2225,7 @@ name = "gw-plugin-align"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2245,6 +2247,7 @@ name = "gw-plugin-attributes"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2253,6 +2256,7 @@ version = "0.2.0"
 dependencies = [
  "gw-io",
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2260,6 +2264,7 @@ name = "gw-plugin-clipboard"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2267,6 +2272,7 @@ name = "gw-plugin-crop"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2274,6 +2280,7 @@ name = "gw-plugin-decimate"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2288,6 +2295,7 @@ name = "gw-plugin-example"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2295,6 +2303,7 @@ name = "gw-plugin-fill"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2306,10 +2315,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-plugin-kit"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "glam 0.34.1",
+ "gw-core",
+ "gw-plugin-api",
+ "mint",
+ "transform-gizmo-egui",
+]
+
+[[package]]
 name = "gw-plugin-lattice"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2317,6 +2339,7 @@ name = "gw-plugin-layers"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2324,6 +2347,7 @@ name = "gw-plugin-level"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2331,6 +2355,7 @@ name = "gw-plugin-lighting"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2338,6 +2363,7 @@ name = "gw-plugin-measure"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2345,6 +2371,7 @@ name = "gw-plugin-mesh-to-splats"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2352,6 +2379,7 @@ name = "gw-plugin-outer-shell"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2359,6 +2387,7 @@ name = "gw-plugin-outliner"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2366,6 +2395,7 @@ name = "gw-plugin-paint"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2373,6 +2403,7 @@ name = "gw-plugin-primitives"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2380,6 +2411,7 @@ name = "gw-plugin-select"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2387,6 +2419,7 @@ name = "gw-plugin-similar"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2394,6 +2427,7 @@ name = "gw-plugin-splats-to-mesh"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2401,6 +2435,7 @@ name = "gw-plugin-transform"
 version = "0.2.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]
@@ -2416,6 +2451,7 @@ version = "0.2.0"
 dependencies = [
  "egui_kittest",
  "gw-plugin-api",
+ "gw-plugin-kit",
  "log",
  "scoped-tls",
  "sha2",

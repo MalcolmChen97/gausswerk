@@ -1,0 +1,19 @@
+//! Helpers for writing plugins, built on [`gw_plugin_api`]'s public surface
+//! only: shared widgets, surface pickers, gizmo and overlay helpers.
+//!
+//! The split keeps the plugin API small. `gw-plugin-api` holds what a
+//! plugin can't do without the app (the traits, the registry, the contexts
+//! and the requests they carry); anything that can be written on top of
+//! those goes here. When two plugins (or a plugin and the app) want the same
+//! code, it comes here, not into the API. Since this crate can only reach the
+//! API's public items, a helper that would need more is a sign the API is
+//! missing a seam, which is worth adding on its own.
+//!
+//! Plugins use it as they please; nothing in the API depends on it.
+
+pub mod gizmo;
+pub mod overlay;
+mod picker;
+pub mod widgets;
+
+pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};

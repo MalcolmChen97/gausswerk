@@ -13,11 +13,11 @@ use gw_core::{Document, Layer, SetLayer};
 use gw_io::capture::{CaptureError, export_moved, prior_depth, read_capture};
 use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
-use gw_plugin_api::widgets::{self, PanelJob};
 use gw_plugin_api::{
     EditorContext, JobError, JobHandle, JobOutput, MapSize, Menu, MenuItem, OverlayContext, Panel,
     PanelCategory, Registry, ViewDepthRequest, ViewPick, glam, gw_core,
 };
+use gw_plugin_kit::widgets::{self, PanelJob};
 
 /// The Capture plugin.
 pub struct CapturePlugin;
