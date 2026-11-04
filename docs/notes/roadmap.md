@@ -143,6 +143,15 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
   selection on 20M splats, 16 cores), but the single-threaded web build still does ~120 ms.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
+- Lower memory peaks when big edits add splats. Duplicating 17.8M of the house scene's 19.8M
+  splats peaks at ~11 GB (~3.5 GB before it), ~8.7 GB after. Two ~1 GB savings:
+  - Pack splats straight into wgpu's staging memory (`Queue::write_buffer_with`) in
+    `GpuSplats::write_splats` and the first upload, instead of packing into `Vec`s that
+    `write_buffer` then copies (the packed data exists twice; loading peaks too).
+  - `SplatCloud::append`: reserve exactly what's added rather than letting each `Vec`
+    double (39.5M slots reserved for 37.6M splats, the old arrays alive during the copy).
+  Also unexplained: ~1.5 GB of the peak, and why most of the 8.7 GB after it is committed but
+  not in the working set (grown capacity? driver-mapped staging?).
 - Chunked buffers beyond the per-binding limit.
 
 ## Command line
