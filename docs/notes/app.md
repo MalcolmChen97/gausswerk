@@ -564,6 +564,12 @@
   size (window icon rendered at startup). `cargo run -p gausswerk --example icon` writes
   `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the
   web favicon) and `assets/icon.png`; rerun it after changing the drawing.
+- Web loading screen: `index.html` (and `index-threads.html`) show a spinner and "Loading
+  Gausswerk…" in `#gausswerk_loading` over the canvas while the wasm downloads; `main`
+  removes it once `WebRunner::start` succeeds. Failures before that replace the text with
+  the reason: the page's `error` (capturing, so a script that fails to load counts) and
+  `unhandledrejection` listeners, and `main`'s `show_load_failure` (eframe couldn't
+  start, e.g. no WebGPU) through `window.gausswerkLoadFailed`.
 - Web: `.cargo/config.toml` sets `getrandom_backend="wasm_js"`; saving writes to memory,
   then downloads via a Blob link (`Loader::poll`, as only the UI thread can). With feature
   `automation`, `window.gausswerk` drives the app from JavaScript (`testing.md`).

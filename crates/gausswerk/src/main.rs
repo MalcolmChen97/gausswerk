@@ -139,8 +139,40 @@ fn main() {
             )
             .await;
 
-        if let Err(e) = result {
-            log::error!("failed to start Gausswerk: {e:?}");
+        match result {
+            Ok(()) => {
+                if let Some(loading) = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.get_element_by_id("gausswerk_loading"))
+                {
+                    loading.remove();
+                }
+            }
+            Err(e) => {
+                log::error!("failed to start Gausswerk: {e:?}");
+                show_load_failure(&e);
+            }
         }
     });
+}
+
+/// Shows why the app couldn't start on the loading screen, through the
+/// page's `gausswerkLoadFailed` (index.html).
+#[cfg(target_arch = "wasm32")]
+fn show_load_failure(error: &eframe::wasm_bindgen::JsValue) {
+    use eframe::wasm_bindgen::JsCast as _;
+
+    let message = error
+        .as_string()
+        .or_else(|| error.dyn_ref::<js_sys::Error>().map(|e| e.message().into()))
+        .unwrap_or_else(|| format!("{error:?}"));
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let report = js_sys::Reflect::get(&window, &"gausswerkLoadFailed".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    if let Some(report) = report {
+        report.call1(&window, &message.into()).ok();
+    }
 }
