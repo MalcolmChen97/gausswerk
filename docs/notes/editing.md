@@ -1,5 +1,11 @@
 # Editing, selection and edit tools
 
+- Undo checks: `gw_core::assert_undoes(doc, command)` (`gw-core/src/undo_check.rs`) applies,
+  undoes and redoes twice against copies of the document (splats within 1e-4 relative,
+  rotations up to sign, the rest exactly; not `dirty`/`revision`/`id`), and checks each step
+  marked the splats it changed in `dirty` (`DirtyChunks::contains`). Its tests run the core
+  commands (selection, flags, transforms, layers, units, plugin data) and three broken ones
+  through it; `gw-plugin-wasm`'s `edits_undo_cleanly` runs the sandbox host's edits.
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new

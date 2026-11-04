@@ -299,6 +299,13 @@ tells the renderer what to upload again; layer settings and plugin data need not
 Copy one from `gw-core/src/selection.rs`. Deleting never removes splats: it sets their `DELETED` flag,
 and the splats are dropped only when the file is saved, which keeps undo cheap.
 
+Test each command of your own with `gw_core::assert_undoes(&mut doc, command)`: it
+applies the command, undoes and redoes it twice, and panics with what differs if an
+undo doesn't bring back the document, a redo doesn't give the same result as the
+first apply (a common slip when `apply` caches what it found the first time), or a
+step changes splats without marking them in `doc.dirty`. Splat data compares with a
+small tolerance, so a transform undone by its inverse passes.
+
 Edits only run while `ctx.can_edit` is true. They're dropped while a selection is
 being read back from the GPU, a background job runs, or a project is being saved.
 Grey out your buttons with it.

@@ -37,6 +37,7 @@ pub mod sh_bands;
 mod state;
 pub mod tint;
 pub mod transform;
+mod undo_check;
 mod up_axis;
 pub mod visibility;
 
@@ -54,4 +55,5 @@ pub use selection::{
 };
 pub use state::SplatState;
 pub use transform::{TransformSplats, Trs, transform_command};
+pub use undo_check::assert_undoes;
 pub use up_axis::UpAxis;

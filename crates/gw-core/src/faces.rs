@@ -84,6 +84,11 @@ impl FaceSet {
         self.sets.get(key)
     }
 
+    /// Every placed primitive with a set, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (&PlacedPrimitive, &Arc<FaceBits>)> {
+        self.sets.iter()
+    }
+
     /// The flags of `key`'s `triangles` triangles as words, all clear if
     /// it has none.
     fn words(&self, key: &PlacedPrimitive, triangles: usize) -> Vec<u32> {

@@ -45,6 +45,16 @@ impl DirtyChunks {
         !self.all && self.bits.iter().all(|&w| w == 0)
     }
 
+    /// Whether splat `splat`'s chunk is marked.
+    pub fn contains(&self, splat: usize) -> bool {
+        let chunk = splat / Self::CHUNK;
+        self.all
+            || self
+                .bits
+                .get(chunk / 64)
+                .is_some_and(|w| w & (1 << (chunk % 64)) != 0)
+    }
+
     pub fn mark_all(&mut self) {
         self.all = true;
     }

@@ -667,4 +667,71 @@ mod tests {
         unhide.apply(&mut doc);
         assert!(doc.state[2].0 & SplatState::HIDDEN != 0);
     }
+
+    /// Plugins' edits undo, redo and mark what they change, as the app's do.
+    #[test]
+    fn edits_undo_cleanly() {
+        let doc = || {
+            let mut doc = document(3000);
+            doc.state[1].set(SplatState::LOCKED, true);
+            doc.state[2500].set(SplatState::SELECTED, true);
+            doc
+        };
+        let every = |n: u32| (0..n).collect::<Vec<u32>>();
+        let values = || {
+            let n = 3000;
+            let set = Splats {
+                positions: (0..3 * n).map(|k| k as f32 * 0.5).collect(),
+                opacities: vec![2.0; n],
+                ..splats(n)
+            };
+            Values::new(set, n, 0, false).unwrap()
+        };
+        let edits = [
+            || Edit::States {
+                indices: (0..3000).collect(),
+                change: StateChange::Hide,
+                label: "Hide".into(),
+            },
+            || Edit::States {
+                indices: vec![2999, 1, 1500],
+                change: StateChange::Lock,
+                label: "Lock".into(),
+            },
+        ];
+        for edit in edits {
+            let mut d = doc();
+            let command = Commands::new(&doc()).edit(edit());
+            gw_plugin_api::gw_core::assert_undoes(&mut d, command);
+        }
+
+        let mut d = doc();
+        let command = Commands::new(&doc()).edit(Edit::Splats {
+            indices: every(3000),
+            values: values(),
+            label: "Set".into(),
+        });
+        gw_plugin_api::gw_core::assert_undoes(&mut d, command);
+
+        let mut d = doc();
+        let command = Commands::new(&doc()).edit(Edit::Layer {
+            name: "more".into(),
+            cloud: document(1200).splats,
+            select: true,
+            label: "Add".into(),
+        });
+        gw_plugin_api::gw_core::assert_undoes(&mut d, command);
+
+        // A selection after another command: worked out when first applied.
+        let mut d = doc();
+        let before = doc();
+        let mut commands = Commands::new(&before);
+        commands.edit(Edit::States {
+            indices: vec![0],
+            change: StateChange::Hide,
+            label: "Hide".into(),
+        });
+        let select = commands.select(every(2000), SelectionMode::Add, "Select".into());
+        gw_plugin_api::gw_core::assert_undoes(&mut d, select.unwrap());
+    }
 }
