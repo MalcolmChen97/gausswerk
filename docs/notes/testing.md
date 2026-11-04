@@ -16,8 +16,11 @@
   their tools with simulated pointer input.
   `GAUSSWERK_TEST_SHOTS=<dir>` saves frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p
   gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
-  real scene. On the 19.8M-splat house scene a small edit costs ~100–150 ms on top of a ~120 ms
-  test frame, mostly CPU passes over all splats (counts, selection center, command building).
+  real scene. On the 19.8M-splat house scene a small edit cost ~100–150 ms on top of a ~120 ms
+  test frame, mostly CPU passes over all splats (counts, selection center, command building),
+  before those passes ran in parallel (now ~10–60 ms; numbers in `editing.md`). The test
+  peaks at ~11 GB. `cargo test --release -p gw-core --test edit_timing --
+  --ignored --nocapture` times those passes alone, with no GPU (see `editing.md`).
   `GAUSSWERK_TEST_MESH=<file> [GAUSSWERK_TEST_HDRI=<file>] GAUSSWERK_TEST_SHOTS=<dir> cargo
   test -p gausswerk -- --ignored real_mesh` renders a real mesh (Khronos DamagedHelmet works).
   `GAUSSWERK_TEST_PLY=<file> [GAUSSWERK_TEST_UP=+z] [GAUSSWERK_TEST_UNITS=0.035]

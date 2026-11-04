@@ -6,6 +6,22 @@
   marked the splats it changed in `dirty` (`DirtyChunks::contains`). Its tests run the core
   commands (selection, flags, transforms, layers, units, plugin data) and three broken ones
   through it; `gw-plugin-wasm`'s `edits_undo_cleanly` runs the sandbox host's edits.
+- Passes over all splats run in parallel (rayon, `document::par_ranges`: 64k-splat ranges,
+  results combined in order so float sums don't vary): `state_counts`, `layer_counts`,
+  `selection_stats`/`target_stats` (`StatsSum::merge` re-bases each range's sums to one
+  origin), `selection_bounds_in`, `SelectionChange::from_fn` (2048 mask words a task; its
+  closure must be `Sync`) and its mask flips, `FlagSelected`/`ClearFlag`, and
+  `count_where`/`indices_where` for plugins; in gw-render, `write_state`'s packing and its
+  state hashes (an FNV chain, which one core can't speed up). On the web without threads
+  they run inline as before. `tests/edit_timing.rs` (ignored, CPU only, `GW_TIMING_SPLATS`,
+  default 20M, ~1.2 GB) times a selection edit and what follows it: on 16 cores ~120 ms
+  became ~23 ms (from_hits 65 → 11 ms, state counts 24 → 4, target stats 15–24 → 3–5, layer
+  counts 9 → 2); with all 20M selected, target stats still take ~14 ms (reading the
+  positions). On the house scene (19.8M, `large_scene_selection_timing`, ~56 ms test frames):
+  box select of the whole view 594 → 345 ms (10 frames + readback), brush stroke 608 → 354,
+  undo of that selection 123 → 66, hide 262 → 127, hide of ~1M 221 → 117. Left after a
+  whole-scene selection: applying it ~22 ms, `sync_gpu` ~17 (counts, 80 MB of state to the
+  GPU), target stats ~14.
 - Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new

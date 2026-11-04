@@ -327,14 +327,21 @@ impl StateHashes {
             hashes.fill(u64::MAX);
             return true;
         }
-        let mut changed = false;
-        for (chunk, old) in (first..).zip(hashes) {
-            let splats = chunk * STATE_CHUNK..((chunk + 1) * STATE_CHUNK).min(n);
-            let hash = state_hash(&state[splats.clone()], &layer_of[splats]);
-            changed |= *old != hash;
-            *old = hash;
-        }
-        changed
+        // In parallel: each hash is a long chain of multiplies, which one
+        // core works through only one at a time. `reduce`, unlike `any`,
+        // doesn't stop early, so every chunk's hash is stored.
+        hashes
+            .par_iter_mut()
+            .enumerate()
+            .map(|(k, old)| {
+                let chunk = first + k;
+                let splats = chunk * STATE_CHUNK..((chunk + 1) * STATE_CHUNK).min(n);
+                let hash = state_hash(&state[splats.clone()], &layer_of[splats]);
+                let changed = *old != hash;
+                *old = hash;
+                changed
+            })
+            .reduce(|| false, |a, b| a || b)
     }
 }
 
@@ -1612,7 +1619,7 @@ impl GpuSplats {
         for range in ranges.iter().filter(|r| !r.is_empty()) {
             assert!(range.end <= self.len(), "state beyond the splat count");
             let words: Vec<u32> = state[range.clone()]
-                .iter()
+                .par_iter()
                 .zip(&layer_of[range.clone()])
                 .map(|(s, &layer)| u32::from(s.0) | (u32::from(layer) << 8))
                 .collect();

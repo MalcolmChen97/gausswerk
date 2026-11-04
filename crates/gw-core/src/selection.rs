@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use crate::attributes::AttributeFilter;
 use crate::{Command, Document, SplatState};
 
@@ -182,21 +184,33 @@ impl SelectionChange {
     pub fn from_fn(
         name: impl Into<String>,
         doc: &Document,
-        new_selected: impl Fn(usize, bool) -> bool,
+        new_selected: impl Fn(usize, bool) -> bool + Sync,
     ) -> Option<Self> {
         let n = doc.state.len();
         let mut mask = vec![0u32; n.div_ceil(32)];
-        let mut count = 0usize;
-        for (i, state) in doc.state.iter().enumerate() {
-            if !doc.is_selectable(i) {
-                continue;
-            }
-            let selected = state.is_selected();
-            if new_selected(i, selected) != selected {
-                mask[i / 32] |= 1 << (i % 32);
-                count += 1;
-            }
-        }
+        // In parallel, a run of whole 32-splat words each.
+        const WORDS: usize = 2048;
+        let count: usize = mask
+            .par_chunks_mut(WORDS)
+            .enumerate()
+            .map(|(c, words)| {
+                let mut count = 0;
+                for (k, word) in words.iter_mut().enumerate() {
+                    let first = (c * WORDS + k) * 32;
+                    for i in first..(first + 32).min(n) {
+                        if !doc.is_selectable(i) {
+                            continue;
+                        }
+                        let selected = doc.state[i].is_selected();
+                        if new_selected(i, selected) != selected {
+                            *word |= 1 << (i % 32);
+                            count += 1;
+                        }
+                    }
+                }
+                count
+            })
+            .sum();
         if count == 0 {
             return None;
         }
@@ -260,7 +274,14 @@ impl SelectionChange {
                 doc.dirty.state.mark_indices(indices);
             }
             Flips::Mask(mask) => {
-                iter_bits(mask).for_each(|i| flip(&mut doc.state[i]));
+                // In parallel, 32 splats a mask word.
+                const WORDS: usize = 2048;
+                doc.state
+                    .par_chunks_mut(WORDS * 32)
+                    .zip(mask.par_chunks(WORDS))
+                    .for_each(|(states, words)| {
+                        iter_bits(words).for_each(|i| flip(&mut states[i]));
+                    });
                 // A chunk is a whole number of 32-splat words.
                 for (w, _) in mask.iter().enumerate().filter(|&(_, &word)| word != 0) {
                     doc.dirty.state.mark(w * 32);
@@ -303,10 +324,8 @@ impl FlagSelected {
 
     /// For the selectable splats whose selection is `selected`.
     fn matching(name: &'static str, doc: &Document, flag: u8, selected: bool) -> Option<Self> {
-        let indices: Vec<u32> = (0..doc.state.len())
-            .filter(|&i| doc.is_selectable(i) && doc.state[i].is_selected() == selected)
-            .map(|i| i as u32)
-            .collect();
+        let indices =
+            doc.indices_where(|i| doc.is_selectable(i) && doc.state[i].is_selected() == selected);
         (!indices.is_empty()).then_some(Self {
             name,
             flag,
@@ -371,10 +390,8 @@ pub struct ClearFlag {
 impl ClearFlag {
     /// Returns `None` if no splat has `flag`.
     pub fn new(name: &'static str, doc: &Document, flag: u8) -> Option<Self> {
-        let indices: Vec<u32> = (0..doc.state.len())
-            .filter(|&i| doc.state[i].0 & flag != 0 && !doc.state[i].is_deleted())
-            .map(|i| i as u32)
-            .collect();
+        let indices =
+            doc.indices_where(|i| doc.state[i].0 & flag != 0 && !doc.state[i].is_deleted());
         (!indices.is_empty()).then_some(Self {
             name,
             flag,

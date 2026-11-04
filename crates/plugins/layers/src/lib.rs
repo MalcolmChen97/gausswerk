@@ -86,12 +86,7 @@ impl LayersPanel {
         {
             return counts.clone();
         }
-        let mut counts = vec![0; doc.layers.len()];
-        for (i, &layer) in doc.layer_of.iter().enumerate() {
-            if !doc.state[i].is_deleted() {
-                counts[layer as usize] += 1;
-            }
-        }
+        let mut counts = doc.layer_counts();
         // Mesh layers count triangles.
         for (count, layer) in counts.iter_mut().zip(&doc.layers) {
             if let Some(scene) = layer.mesh_scene() {

@@ -1,9 +1,25 @@
+use std::ops::Range;
+
 use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
+use rayon::prelude::*;
 
 use crate::faces::FaceStates;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
 use crate::{Dirty, Layer, SplatCloud, SplatState};
+
+/// Splats per task in the passes over all splats that run in parallel.
+const PASS_CHUNK: usize = 1 << 16;
+
+/// `0..n` in [`PASS_CHUNK`]-sized ranges, as a parallel iterator. It is
+/// indexed, so `collect` keeps the ranges' order: summing what each range
+/// gives in that order makes results that don't depend on how rayon split
+/// the work (float sums come out the same every time).
+pub(crate) fn par_ranges(n: usize) -> impl IndexedParallelIterator<Item = Range<usize>> {
+    (0..n.div_ceil(PASS_CHUNK))
+        .into_par_iter()
+        .map(move |c| c * PASS_CHUNK..((c + 1) * PASS_CHUNK).min(n))
+}
 
 /// The shape of the selection: see [`Document::selection_stats`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,15 +71,36 @@ impl StatsSum {
         let d = (p - origin).as_dvec3();
         self.count += 1;
         self.sum += d;
-        self.sum_sq += DMat3::from_cols(d * d.x, d * d.y, d * d.z);
+        self.sum_sq += outer(d, d);
+    }
+
+    /// Adds the points summed in `other` (made relative to its own origin).
+    fn merge(mut self, other: StatsSum) -> StatsSum {
+        let Some(theirs) = other.origin else {
+            return self;
+        };
+        let Some(ours) = self.origin else {
+            return other;
+        };
+        // Their points are `d + shift` from our origin.
+        let shift = (theirs - ours).as_dvec3();
+        let n = other.count as f64;
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
+        self.count += other.count;
+        self.sum += other.sum + shift * n;
+        self.sum_sq += other.sum_sq
+            + outer(other.sum, shift)
+            + outer(shift, other.sum)
+            + outer(shift, shift) * n;
+        self
     }
 
     fn finish(self) -> Option<SelectionStats> {
         let origin = self.origin?;
         let n = self.count as f64;
         let mean = self.sum / n;
-        let covariance =
-            self.sum_sq * (1.0 / n) - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
+        let covariance = self.sum_sq * (1.0 / n) - outer(mean, mean);
         Some(SelectionStats {
             count: self.count,
             min: self.min,
@@ -72,6 +109,11 @@ impl StatsSum {
             covariance: covariance.as_mat3(),
         })
     }
+}
+
+/// The matrix `a bᵀ` (column `j` is `a * b[j]`).
+fn outer(a: DVec3, b: DVec3) -> DMat3 {
+    DMat3::from_cols(a * b.x, a * b.y, a * b.z)
 }
 
 /// Splat counts by state (see [`Document::state_counts`]).
@@ -85,6 +127,19 @@ pub struct StateCounts {
     pub hidden: usize,
     /// Locked and not deleted.
     pub locked: usize,
+}
+
+impl std::ops::Add for StateCounts {
+    type Output = StateCounts;
+
+    fn add(self, o: StateCounts) -> StateCounts {
+        StateCounts {
+            selected: self.selected + o.selected,
+            deleted: self.deleted + o.deleted,
+            hidden: self.hidden + o.hidden,
+            locked: self.locked + o.locked,
+        }
+    }
 }
 
 /// Everything that is edited and undone together: the splats, their editor
@@ -208,48 +263,80 @@ impl Document {
     }
 
     pub fn selected_count(&self) -> usize {
-        (0..self.state.len())
-            .filter(|&i| self.is_selected(i))
-            .count()
+        self.count_where(|i| self.is_selected(i))
     }
 
     /// Indices of the selected splats.
     pub fn selected_indices(&self) -> Vec<u32> {
-        (0..self.state.len() as u32)
-            .filter(|&i| self.is_selected(i as usize))
-            .collect()
+        self.indices_where(|i| self.is_selected(i))
     }
 
     /// Number of splats that are not deleted and in a layer that exists.
     pub fn live_count(&self) -> usize {
-        (0..self.state.len())
-            .filter(|&i| !self.state[i].is_deleted() && !self.layer(i).removed)
-            .count()
+        self.count_where(|i| !self.state[i].is_deleted() && !self.layer(i).removed)
     }
 
     /// Splat counts by state, in one pass.
     pub fn state_counts(&self) -> StateCounts {
-        let mut counts = StateCounts::default();
-        for (i, s) in self.state.iter().enumerate() {
-            let layer = self.layer(i);
-            if s.is_deleted() || layer.removed {
-                counts.deleted += 1;
-                continue;
-            }
-            counts.hidden += usize::from(s.0 & SplatState::HIDDEN != 0);
-            counts.locked += usize::from(s.0 & SplatState::LOCKED != 0);
-            counts.selected += usize::from(s.is_selected() && self.is_selectable(i));
-        }
-        counts
+        par_ranges(self.state.len())
+            .map(|range| {
+                let mut counts = StateCounts::default();
+                for i in range {
+                    let s = self.state[i];
+                    if s.is_deleted() || self.layer(i).removed {
+                        counts.deleted += 1;
+                        continue;
+                    }
+                    counts.hidden += usize::from(s.0 & SplatState::HIDDEN != 0);
+                    counts.locked += usize::from(s.0 & SplatState::LOCKED != 0);
+                    counts.selected += usize::from(s.is_selected() && self.is_selectable(i));
+                }
+                counts
+            })
+            .reduce(StateCounts::default, |a, b| a + b)
+    }
+
+    /// Number of splats in each layer (deleted ones excluded).
+    pub fn layer_counts(&self) -> Vec<usize> {
+        let layers = self.layers.len();
+        par_ranges(self.state.len())
+            .map(|range| {
+                let mut counts = vec![0; layers];
+                for i in range {
+                    if !self.state[i].is_deleted() {
+                        counts[self.layer_of[i] as usize] += 1;
+                    }
+                }
+                counts
+            })
+            .reduce(
+                || vec![0; layers],
+                |mut a, b| {
+                    a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+                    a
+                },
+            )
     }
 
     /// Indices of the splats in `layer` (deleted ones excluded).
     pub fn layer_indices(&self, layer: usize) -> Vec<u32> {
-        (0..self.state.len() as u32)
-            .filter(|&i| {
-                self.layer_of[i as usize] as usize == layer && !self.state[i as usize].is_deleted()
-            })
-            .collect()
+        self.indices_where(|i| self.layer_of[i] as usize == layer && !self.state[i].is_deleted())
+    }
+
+    /// How many splats pass `keep`, tested in parallel.
+    pub fn count_where(&self, keep: impl Fn(usize) -> bool + Sync) -> usize {
+        par_ranges(self.state.len())
+            .map(|range| range.filter(|&i| keep(i)).count())
+            .sum()
+    }
+
+    /// Indices of the splats that pass `keep` in increasing order, tested in
+    /// parallel.
+    pub fn indices_where(&self, keep: impl Fn(usize) -> bool + Sync) -> Vec<u32> {
+        let parts: Vec<Vec<u32>> = par_ranges(self.state.len())
+            .map(|range| range.filter(|&i| keep(i)).map(|i| i as u32).collect())
+            .collect();
+        parts.concat()
     }
 
     /// Center of the selected splats' bounding box in world space, or `None`
@@ -271,32 +358,33 @@ impl Document {
         let matrices: Vec<Mat4> = (0..self.layers.len())
             .map(|l| to_frame * self.layer_matrix(l))
             .collect();
-        let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for i in 0..self.state.len() {
-            if self.is_selected(i) {
-                let m = &matrices[self.layer_of[i] as usize];
-                let p = m.transform_point3(self.splats.positions[i].into());
-                min = min.min(p);
-                max = max.max(p);
-            }
-        }
+        let none = || (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let (min, max) = par_ranges(self.state.len())
+            .map(|range| {
+                let (mut min, mut max) = none();
+                for i in range.filter(|&i| self.is_selected(i)) {
+                    let m = &matrices[self.layer_of[i] as usize];
+                    let p = m.transform_point3(self.splats.positions[i].into());
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                (min, max)
+            })
+            .reduce(none, |(a, b), (c, d)| (a.min(c), b.max(d)));
         (min.x <= max.x).then_some((min, max))
     }
 
     /// Bounds, mean and covariance of the selected splats' centers in world
     /// space, in one pass; `None` if nothing is selected.
     pub fn selection_stats(&self) -> Option<SelectionStats> {
-        let mut stats = StatsSum::default();
-        self.add_selected_splats(&mut stats);
-        stats.finish()
+        self.selected_splats_sum().finish()
     }
 
     /// Like [`Document::selection_stats`], of what transforms move: the
     /// selected splats' centers and the selected faces' corners (`count`
     /// counts both). Also returns how many of them are splats.
     pub fn target_stats(&self) -> Option<(SelectionStats, usize)> {
-        let mut stats = StatsSum::default();
-        self.add_selected_splats(&mut stats);
+        let mut stats = self.selected_splats_sum();
         let splats = stats.count;
         for (placed, bits) in self.selected_faces() {
             let p = placed.primitive;
@@ -313,16 +401,22 @@ impl Document {
         Some((stats.finish()?, splats))
     }
 
-    fn add_selected_splats(&self, stats: &mut StatsSum) {
+    fn selected_splats_sum(&self) -> StatsSum {
         let matrices: Vec<Mat4> = (0..self.layers.len())
             .map(|l| self.layer_matrix(l))
             .collect();
-        for i in 0..self.state.len() {
-            if self.is_selected(i) {
-                let m = &matrices[self.layer_of[i] as usize];
-                stats.add(m.transform_point3(self.splats.positions[i].into()));
-            }
-        }
+        let parts: Vec<StatsSum> = par_ranges(self.state.len())
+            .map(|range| {
+                let mut stats = StatsSum::default();
+                for i in range.filter(|&i| self.is_selected(i)) {
+                    let m = &matrices[self.layer_of[i] as usize];
+                    stats.add(m.transform_point3(self.splats.positions[i].into()));
+                }
+                stats
+            })
+            .collect();
+        // Merged in order, so the sums don't depend on how rayon split them.
+        parts.into_iter().fold(StatsSum::default(), StatsSum::merge)
     }
 
     /// A layer to make active instead of `layer` (e.g. when it is removed):
@@ -352,5 +446,62 @@ impl Document {
             .collect();
         order.extend((0..self.layers.len()).filter(|&l| !listed[l]));
         order
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Selection stats summed in parallel chunks, each relative to its own
+    /// first point, match ones worked out directly.
+    #[test]
+    fn selection_stats_merge_chunks_exactly() {
+        let n = PASS_CHUNK * 3 + 123;
+        let mut splats = SplatCloud::with_capacity(n, 0);
+        for i in 0..n {
+            let t = i as f32 * 1e-3;
+            splats
+                .positions
+                .push([1000.0 + t.sin() * 5.0, t * 0.5, -t.cos()]);
+            splats.scales.push([0.0; 3]);
+            splats.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            splats.opacities.push(0.0);
+            splats.sh_dc.push([0.0; 3]);
+        }
+        let mut doc = Document::new(splats, "t");
+        // Every third splat, so each chunk has some.
+        for i in (0..n).step_by(3) {
+            doc.state[i].0 |= SplatState::SELECTED;
+        }
+        let stats = doc.selection_stats().unwrap();
+
+        let points: Vec<DVec3> = (0..n)
+            .step_by(3)
+            .map(|i| Vec3::from(doc.splats.positions[i]).as_dvec3())
+            .collect();
+        let count = points.len() as f64;
+        let mean = points.iter().sum::<DVec3>() / count;
+        let covariance = points
+            .iter()
+            .map(|p| outer(*p - mean, *p - mean))
+            .fold(DMat3::ZERO, |a, b| a + b)
+            * (1.0 / count);
+        assert_eq!(stats.count, points.len());
+        assert!(
+            stats.mean.as_dvec3().abs_diff_eq(mean, 1e-3),
+            "{}",
+            stats.mean
+        );
+        assert!(
+            stats.covariance.as_dmat3().abs_diff_eq(covariance, 1e-3),
+            "{} vs {covariance}",
+            stats.covariance
+        );
+        assert_eq!(doc.selection_bounds(), Some((stats.min, stats.max)));
+        assert_eq!(doc.selected_count(), points.len());
+        assert_eq!(doc.selected_indices().len(), points.len());
+        assert_eq!(doc.state_counts().selected, points.len());
+        assert_eq!(doc.layer_counts(), vec![n]);
     }
 }

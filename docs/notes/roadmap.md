@@ -139,7 +139,10 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 ### Other
 
 - DX12 pipeline creation is slow with FXC (~5 s): switch to DXC.
-- Fewer full CPU passes per edit on huge scenes (incremental counts, selection bounds).
+- Fewer full CPU passes per edit on huge scenes: they run in parallel now (~23 ms per
+  selection on 20M splats, 16 cores), but the single-threaded web build still does ~120 ms.
+  Next: counts kept up to date by the commands, and caches keyed by a content revision that
+  selection changes don't bump (scene sphere, walk grid, layer counts).
 - Chunked buffers beyond the per-binding limit.
 
 ## Command line
