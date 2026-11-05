@@ -279,6 +279,28 @@ pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mu
     });
 }
 
+/// The soft selection toggle and radius ([`TransformSettings::soft`]). The
+/// app shows it for tools that [`gw_plugin_api::Tool::uses_soft_selection`].
+/// `scale` is a length typical of the scene in view (such as the camera's
+/// distance), for how fast dragging the radius changes it.
+pub fn soft_selection_row(ui: &mut Ui, settings: &mut TransformSettings, scale: f32) {
+    ui.horizontal(|ui| {
+        ui.toggle_value(&mut settings.soft, "Soft")
+            .on_hover_text(
+                "Soft selection: moving, turning or scaling the selection also moves the                  splats and mesh vertices near it, less the farther they are, so it stays                  joined to what's around it.",
+            );
+        ui.add_enabled(
+            settings.soft,
+            egui::DragValue::new(&mut settings.soft_radius)
+                .speed(scale.max(1e-3) * 0.005)
+                .range(1e-4..=f32::MAX)
+                .max_decimals(3)
+                .prefix("Radius "),
+        )
+        .on_hover_text("How far it reaches from the selection, in scene units. [ and ] change it.");
+    });
+}
+
 /// The Global / Local switch of [`TransformSettings::orientation`], plus
 /// editing the selection's local axes ([`TransformSettings::edit_axes`]).
 /// The app shows it for tools that [`gw_plugin_api::Tool::uses_orientation`].

@@ -16,10 +16,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat3, Mat4, Vec2, Vec3};
 
 use crate::mesh::{Id, Mesh, MeshScene, Primitive};
 use crate::selection::rasterize_polygon;
+use crate::soft::SoftField;
 use crate::{
     AddLayer, Batch, Command, DepthLimit, Document, LayerContent, SelectionMode, SelectionShape,
     SetLayer,
@@ -714,92 +715,201 @@ pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
 }
 
 /// Mesh layer `layer`'s scene with its selected faces moved by
-/// `world_delta`, and the primitives that replace others for it (keeping
-/// all their triangles); `None` if it has no selected faces.
+/// `world_delta` (and with `soft`, the vertices near the selection too),
+/// and the primitives that replace others for it (keeping all their
+/// triangles); `None` if nothing in it moves.
 fn move_layer_faces(
     doc: &Document,
     layer: usize,
     world_delta: Mat4,
+    soft: Option<&SoftField>,
 ) -> Option<(MeshScene, Vec<Replaced>)> {
     let scene = doc.layers.get(layer)?.mesh_scene()?;
-    let selected: HashMap<(usize, Id), (&FaceBits, Mat4)> = doc
+    let selected: HashMap<(usize, Id), &FaceBits> = doc
         .selected_faces()
         .into_iter()
         .filter(|(p, _)| p.key.layer == layer)
-        .map(|(p, bits)| ((p.key.node, p.key.primitive), (bits.as_ref(), p.matrix)))
+        .map(|(p, bits)| ((p.key.node, p.key.primitive), bits.as_ref()))
         .collect();
-    if selected.is_empty() {
+    if selected.is_empty() && soft.is_none() {
         return None;
     }
+    // Where each primitive of a visible node is in the world.
+    let placed: HashMap<(usize, Id), Mat4> = doc
+        .placed_primitives()
+        .into_iter()
+        .filter(|p| p.key.layer == layer)
+        .map(|p| ((p.key.node, p.key.primitive), p.matrix))
+        .collect();
     let mut out = scene.clone();
     let mut replaced = Vec::new();
     for (n, node) in scene.nodes.iter().enumerate() {
         let Some(mesh) = &node.mesh else {
             continue;
         };
-        if !mesh
-            .primitives
-            .iter()
-            .any(|p| selected.contains_key(&(n, p.id)))
-        {
-            continue;
-        }
+        let mut changed = false;
         let primitives = mesh
             .primitives
             .iter()
-            .map(|p| match selected.get(&(n, p.id)) {
-                Some((bits, matrix)) => {
-                    // Vertices are in the primitive's space: world = M · local.
-                    let local = matrix.inverse() * world_delta * *matrix;
-                    let moved = move_faces(p, bits, local);
-                    replaced.push(Replaced {
-                        node: n,
-                        old: p.id,
-                        new: moved.id,
-                        kept: None,
-                    });
-                    moved
+            .map(|p| {
+                let key = (n, p.id);
+                let Some(&matrix) = placed.get(&key) else {
+                    return p.clone();
+                };
+                let bits = selected.get(&key).copied();
+                // Soft selection also reaches primitives near the selection.
+                let soft = soft.filter(|f| overlaps(f, p, matrix));
+                if bits.is_none() && soft.is_none() {
+                    return p.clone();
                 }
-                None => p.clone(),
+                let blocked = doc.faces.blocked(&PlacedPrimitive {
+                    layer,
+                    node: n,
+                    primitive: p.id,
+                });
+                let moves = Moves {
+                    matrix,
+                    world_delta,
+                    soft,
+                };
+                let Some(moved) = move_faces(p, bits, blocked.as_deref(), moves) else {
+                    return p.clone();
+                };
+                changed = true;
+                replaced.push(Replaced {
+                    node: n,
+                    old: p.id,
+                    new: moved.id,
+                    kept: None,
+                });
+                moved
             })
             .collect();
-        out.nodes[n].mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
+        if changed {
+            out.nodes[n].mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
+        }
     }
-    Some((out, replaced))
+    (!replaced.is_empty()).then_some((out, replaced))
+}
+
+/// Whether primitive `p`, placed in the world by `matrix`, is (partly)
+/// inside `field`'s box.
+fn overlaps(field: &SoftField, p: &Primitive, matrix: Mat4) -> bool {
+    let (lo, hi) = field.bounds();
+    let (min, max) = (p.min, p.max);
+    let (mut a, mut b) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for i in 0..8 {
+        let corner = Vec3::select(
+            glam::BVec3::new(i & 1 != 0, i & 2 != 0, i & 4 != 0),
+            max,
+            min,
+        );
+        let w = matrix.transform_point3(corner);
+        (a, b) = (a.min(w), b.max(w));
+    }
+    a.cmple(hi).all() && b.cmpge(lo).all()
+}
+
+/// How [`move_faces`] moves a primitive.
+#[derive(Clone, Copy)]
+struct Moves<'a> {
+    /// Where the primitive is in the world: world = matrix · local.
+    matrix: Mat4,
+    /// The move, in world space.
+    world_delta: Mat4,
+    /// Soft selection's weights, if it's on.
+    soft: Option<&'a SoftField>,
 }
 
 /// A copy of `p` (with a new id) with the triangles `bits` marks moved by
-/// `m`. Every vertex where a moved one is moves too, so surfaces split
+/// the move. Every vertex where a moved one is moves too, so surfaces split
 /// there (a box's sharp edges, texture seams) stay closed and the faces
-/// beside the moved ones stretch. Moved vertices' normals and tangents turn
-/// along; stretched faces' vertices get normals from their faces.
-fn move_faces(p: &Primitive, bits: &FaceBits, m: Mat4) -> Primitive {
+/// beside the moved ones stretch. With soft selection, the other vertices
+/// move by its weights ([`crate::soft`]), except where a `blocked` face
+/// (hidden or locked; words of bits) holds them. Moved vertices' normals
+/// and tangents turn along; stretched faces' vertices get normals from
+/// their faces. `None` if no vertex moves.
+fn move_faces(
+    p: &Primitive,
+    bits: Option<&FaceBits>,
+    blocked: Option<&[u32]>,
+    moves: Moves<'_>,
+) -> Option<Primitive> {
+    let Moves {
+        matrix,
+        world_delta,
+        soft,
+    } = moves;
+    let inverse = matrix.inverse();
+    let m = inverse * world_delta * matrix;
     let triangles = p.indices.as_chunks::<3>().0;
     // Positions by their bits (with -0 as 0, so they compare like floats).
     let key = |v: [f32; 3]| v.map(|c| (c + 0.0).to_bits());
-    let mut at = std::collections::HashSet::new();
-    for (t, tri) in triangles.iter().enumerate() {
-        if bits.contains(t) {
-            at.extend(tri.iter().map(|&i| key(p.positions[i as usize])));
+    // The positions of the corners of the triangles `marked` picks.
+    let corners = |marked: &dyn Fn(usize) -> bool| {
+        let mut at = std::collections::HashSet::new();
+        for (t, tri) in triangles.iter().enumerate() {
+            if marked(t) {
+                at.extend(tri.iter().map(|&i| key(p.positions[i as usize])));
+            }
         }
-    }
+        at
+    };
+    let at = bits.map_or_else(Default::default, |bits| corners(&|t| bits.contains(t)));
     let moved: Vec<bool> = p.positions.iter().map(|&v| at.contains(&key(v))).collect();
+    // Soft: each other vertex's new place and the Jacobian there, both in
+    // the primitive's space.
+    let held = match (soft, blocked) {
+        (Some(_), Some(words)) => {
+            corners(&|t| words.get(t / 32).is_some_and(|w| w >> (t % 32) & 1 != 0))
+        }
+        _ => Default::default(),
+    };
+    let (to_world, to_local) = (Mat3::from_mat4(matrix), Mat3::from_mat4(inverse));
+    let softened: Vec<Option<(Vec3, Mat3)>> = match soft {
+        Some(field) => p
+            .positions
+            .par_iter()
+            .zip(&moved)
+            .map(|(&v, &rigid)| {
+                if rigid || held.contains(&key(v)) {
+                    return None;
+                }
+                let world = matrix.transform_point3(v.into());
+                let (to, jacobian) = field.deform(world_delta, world);
+                (to != world).then(|| {
+                    let local = inverse.transform_point3(to);
+                    (local, to_local * jacobian * to_world)
+                })
+            })
+            .collect(),
+        None => vec![None; p.positions.len()],
+    };
+    if !moved.contains(&true) && softened.iter().all(Option::is_none) {
+        return None;
+    }
 
     let mut q = p.clone();
     q.id = Id::new();
-    let linear = glam::Mat3::from_mat4(m);
+    let linear = Mat3::from_mat4(m);
     let normal_matrix = linear.inverse().transpose();
     let mirrors = linear.determinant() < 0.0;
     for (v, _) in q.positions.iter_mut().zip(&moved).filter(|(_, m)| **m) {
         *v = m.transform_point3((*v).into()).into();
     }
+    for (v, s) in q.positions.iter_mut().zip(&softened) {
+        if let Some((to, _)) = s {
+            *v = (*to).into();
+        }
+    }
     // Faces moved whole by a mirroring transform would turn inside out.
     let mut stretched = vec![false; p.positions.len()];
     for tri in q.indices.as_chunks_mut::<3>().0 {
         let count = tri.iter().filter(|&&i| moved[i as usize]).count();
-        if count == 3 && mirrors {
+        let bent = tri.iter().any(|&i| softened[i as usize].is_some());
+        if count == 3 && mirrors && !bent {
             tri.swap(1, 2);
-        } else if count > 0 && count < 3 {
+        } else if bent || (count > 0 && count < 3) {
             tri.iter().for_each(|&i| stretched[i as usize] = true);
         }
     }
@@ -823,9 +933,14 @@ fn move_faces(p: &Primitive, bits: &FaceBits, m: Mat4) -> Primitive {
         }
     }
     if let Some(tangents) = &mut q.tangents {
-        for (t, _) in tangents.iter_mut().zip(&moved).filter(|(_, m)| **m) {
-            let xyz = (linear * Vec3::new(t[0], t[1], t[2])).normalize_or(Vec3::X);
-            let w = if mirrors { -t[3] } else { t[3] };
+        for (i, t) in tangents.iter_mut().enumerate() {
+            let a = match softened[i] {
+                Some((_, jacobian)) => jacobian,
+                None if moved[i] => linear,
+                None => continue,
+            };
+            let xyz = (a * Vec3::new(t[0], t[1], t[2])).normalize_or(Vec3::X);
+            let w = if a.determinant() < 0.0 { -t[3] } else { t[3] };
             *t = [xyz.x, xyz.y, xyz.z, w];
         }
     }
@@ -835,21 +950,23 @@ fn move_faces(p: &Primitive, bits: &FaceBits, m: Mat4) -> Primitive {
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &v| {
             (lo.min(v.into()), hi.max(v.into()))
         });
-    q
+    Some(q)
 }
 
 /// Moves the selected faces by `world_delta` (a world-space transform):
 /// per mesh layer with selected faces, a [`SetLayer`] with new primitives,
-/// which keep the old ones' flags (so the faces stay selected). Empty if
-/// no face is selected.
+/// which keep the old ones' flags (so the faces stay selected). With
+/// `soft` (the field around the selection), the vertices near the
+/// selection move too. Empty if no vertex moves.
 pub fn transform_selected_faces(
     doc: &Document,
     world_delta: Mat4,
     name: &str,
+    soft: Option<&SoftField>,
 ) -> Vec<Box<dyn Command>> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for (index, layer) in doc.layers.iter().enumerate() {
-        let Some((scene, replaced)) = move_layer_faces(doc, index, world_delta) else {
+        let Some((scene, replaced)) = move_layer_faces(doc, index, world_delta, soft) else {
             continue;
         };
         let mut new = layer.clone();
@@ -867,11 +984,16 @@ pub fn transform_selected_faces(
 }
 
 /// The mesh layers with selected faces as they'd look with those moved by
-/// `world_delta` (hidden faces left out), for previewing a transform.
-pub fn preview_transformed_faces(doc: &Document, world_delta: Mat4) -> Vec<(usize, MeshScene)> {
+/// `world_delta` (hidden faces left out), for previewing a transform; with
+/// `soft`, the layers whose vertices near the selection move too.
+pub fn preview_transformed_faces(
+    doc: &Document,
+    world_delta: Mat4,
+    soft: Option<&SoftField>,
+) -> Vec<(usize, MeshScene)> {
     let mut out = Vec::new();
     for index in 0..doc.layers.len() {
-        let Some((mut scene, replaced)) = move_layer_faces(doc, index, world_delta) else {
+        let Some((mut scene, replaced)) = move_layer_faces(doc, index, world_delta, soft) else {
             continue;
         };
         for (n, node) in scene.nodes.iter_mut().enumerate() {
@@ -2066,7 +2188,7 @@ mod tests {
         let mean = doc.target_stats().unwrap().0.mean;
         assert!((mean - Vec3::new(3.0, 0.0, 1.5)).length() < 1e-5, "{mean}");
         // The preview is the same move, without changing the document.
-        let preview = preview_transformed_faces(&doc, up);
+        let preview = preview_transformed_faces(&doc, up, None);
         assert_eq!(preview.len(), 1);
         let bounds = preview[0].1.bounds(doc.layer_matrix(0)).unwrap();
         assert!((bounds.1.z - 2.5).abs() < 1e-5, "{bounds:?}");
@@ -2075,6 +2197,84 @@ mod tests {
         let (_, max) = doc.mesh_bounds(Some(0)).unwrap();
         assert!((max.z - 0.5).abs() < 1e-5, "{max}");
         assert_eq!(doc.selected_face_count(), 2);
+    }
+
+    #[test]
+    fn soft_moves_bend_the_faces_around_the_selection() {
+        use crate::soft::SoftField;
+        use crate::transform::transform_command_soft;
+        // A ground grid (8 × 8 quads over -1..1, z = 0) and a separate one
+        // beside it (x from 2), both in one layer.
+        let mut beside = grid(8, 0.0);
+        beside.positions.iter_mut().for_each(|v| v[0] += 3.0);
+        let mut doc = doc(vec![grid(8, 0.0), beside]);
+        let [ground, other] = [0, 1].map(|i| doc.placed_primitives()[i].key);
+        let h = &mut History::default();
+        // Lock the ground's last row of quads (triangles 112..128), then
+        // select its quad at column 3, row 3 (over -0.25..0): triangles 54, 55.
+        let last_row = vec![0, 0, 0, 0xffff_0000];
+        apply(h, &mut doc, |d| {
+            FaceChange::from_hits(
+                "t",
+                d,
+                &FaceHits::from([(ground, last_row.clone())]),
+                SelectionMode::Set,
+            )
+        });
+        apply(h, &mut doc, lock_selected_faces);
+        let quad = vec![0, 0b11 << 22, 0, 0];
+        apply(h, &mut doc, |d| {
+            FaceChange::from_hits(
+                "t",
+                d,
+                &FaceHits::from([(ground, quad.clone())]),
+                SelectionMode::Set,
+            )
+        });
+
+        let field = Arc::new(SoftField::around_selection(&doc, 1.2).unwrap());
+        let up = Mat4::from_translation(Vec3::Z);
+        let command = transform_command_soft(&doc, up, "Move", Some(&field)).unwrap();
+        crate::assert_undoes(&mut doc, command);
+        let primitives: Vec<&Primitive> = doc.layers[0]
+            .mesh_scene()
+            .unwrap()
+            .nodes
+            .iter()
+            .map(|n| &n.mesh.as_ref().unwrap().primitives[0])
+            .collect();
+        let z_at = |p: &Primitive, x: f32, y: f32| {
+            let i = p
+                .positions
+                .iter()
+                .position(|v| (v[0] - x).abs() < 1e-4 && (v[1] - y).abs() < 1e-4)
+                .unwrap();
+            p.positions[i][2]
+        };
+        let p = primitives[0];
+        // The selected quad's corners move all the way, the ground around it
+        // part way (less farther out), the locked row (y = 0.75..1) not.
+        assert_eq!(z_at(p, -0.25, 0.0), 1.0);
+        let (near, far) = (z_at(p, 0.25, 0.0), z_at(p, 0.5, 0.0));
+        assert!(near < 1.0 && far < near && far > 0.0, "{near} {far}");
+        assert_eq!(z_at(p, 0.0, 0.75), 0.0, "held by the locked row");
+        assert_eq!(z_at(p, 0.0, 1.0), 0.0, "locked");
+        // Bent faces get normals from their new shape: tilted away from the
+        // raised quad.
+        let i = p
+            .positions
+            .iter()
+            .position(|v| (v[0] - 0.5).abs() < 1e-4 && v[1].abs() < 1e-4)
+            .unwrap();
+        assert!(p.normals[i][0] > 0.05, "{:?}", p.normals[i]);
+        // The grid beside it is out of reach: kept as it was.
+        assert_eq!(primitives[1].id, other.primitive);
+        // Still selected, still locked.
+        assert_eq!(doc.selected_face_count(), 2);
+        assert_eq!(doc.face_counts().locked, 16);
+        // The preview is the same move.
+        let preview = preview_transformed_faces(&doc, up, Some(&field));
+        assert_eq!(preview.len(), 1);
     }
 
     #[test]

@@ -5,9 +5,13 @@
 //! positions move, each Gaussian's covariance `A Σ Aᵀ` is split back into a
 //! rotation and scales, and SH colors are rotated to match.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::sh::ShRotation;
+use crate::soft::{DeformBand, SoftField};
 use crate::{Command, Document, SetLayer, SplatCloud};
 
 /// The smallest scale factor a transform may have. Flattening something
@@ -105,16 +109,34 @@ pub fn transform_command(
     world_delta: Mat4,
     name: impl Into<String>,
 ) -> Option<Box<dyn Command>> {
+    transform_command_soft(doc, world_delta, name, None)
+}
+
+/// [`transform_command`], with soft selection if `soft` is given: the
+/// splats and mesh vertices near the selection move too, less the farther
+/// they are ([`crate::soft`]). `soft` must be the field around `doc`'s
+/// selection.
+pub fn transform_command_soft(
+    doc: &Document,
+    world_delta: Mat4,
+    name: impl Into<String>,
+    soft: Option<&Arc<SoftField>>,
+) -> Option<Box<dyn Command>> {
     let name = name.into();
     if world_delta.abs_diff_eq(Mat4::IDENTITY, 1e-7) || !is_invertible(world_delta) {
         return None;
     }
     let indices = doc.selected_indices();
-    let mut faces = crate::faces::transform_selected_faces(doc, world_delta, &name);
-    if !faces.is_empty() {
+    let band = soft
+        .filter(|_| !indices.is_empty() || doc.selected_face_count() > 0)
+        .and_then(|field| DeformBand::new(doc, Arc::clone(field), world_delta, name.clone()));
+    let mut faces =
+        crate::faces::transform_selected_faces(doc, world_delta, &name, soft.map(|f| &**f));
+    if !faces.is_empty() || band.is_some() {
         if !indices.is_empty() {
             faces.push(splats_command(doc, indices, world_delta, name.clone()));
         }
+        faces.extend(band.map(|b| Box::new(b) as Box<dyn Command>));
         return Some(Box::new(crate::Batch {
             name,
             commands: faces,
@@ -183,6 +205,62 @@ pub fn transform_splats(cloud: &mut SplatCloud, indices: &[u32], m: Mat4) {
             reshape_splat(cloud, i, a, similarity, sh_rotation.as_ref());
         }
     }
+}
+
+/// Bends the splats at `indices` by a deformation of world space: `f`
+/// maps a world point to where it goes and the deformation's Jacobian
+/// there. Each splat's center moves through `f` and its shape by the
+/// Jacobian (`J Σ Jᵀ`, exact where `f` is affine), SH colors turned by its
+/// rotation part.
+pub fn deform_splats_by(doc: &mut Document, indices: &[u32], f: impl Fn(Vec3) -> (Vec3, Mat3)) {
+    let matrices: Vec<(Mat4, Mat4)> = (0..doc.layers.len())
+        .map(|l| {
+            let m = doc.layer_matrix(l);
+            (m, m.inverse())
+        })
+        .collect();
+    // Building an SH rotation is slow next to everything else here, and nearby
+    // splats turn by nearly the same amount, so rotations are rounded (to
+    // about half a degree) and each one is built once.
+    let mut sh_rotations: HashMap<[i16; 4], ShRotation> = HashMap::new();
+    let has_sh = doc.splats.sh_rest_count >= 3;
+    for &i in indices {
+        let i = i as usize;
+        let (m, inv) = &matrices[doc.layer_of[i] as usize];
+        let world = m.transform_point3(doc.splats.positions[i].into());
+        let (moved, jacobian) = f(world);
+        doc.splats.positions[i] = inv.transform_point3(moved).into();
+        // Splat data is in its layer's space: local → world → bent → local.
+        let a = Mat3::from_mat4(*inv) * jacobian * Mat3::from_mat4(*m);
+        if a.abs_diff_eq(Mat3::IDENTITY, 1e-7) {
+            continue;
+        }
+        let similarity = similarity_parts(a);
+        let sh = if has_sh && a.determinant() > 0.0 {
+            let rotation = similarity.map_or_else(|| polar_rotation(a), |(r, _)| r);
+            let key = quantize(rotation);
+            Some(
+                &*sh_rotations
+                    .entry(key)
+                    .or_insert_with(|| ShRotation::new(Mat3::from_quat(dequantize(key)))),
+            )
+        } else {
+            None
+        };
+        reshape_splat(&mut doc.splats, i, a, similarity, sh);
+    }
+}
+
+const QUANTIZE: f32 = 256.0;
+
+fn quantize(q: Quat) -> [i16; 4] {
+    // q and -q are the same rotation.
+    let q = if q.w < 0.0 { -q } else { q };
+    q.to_array().map(|c| (c * QUANTIZE).round() as i16)
+}
+
+fn dequantize(key: [i16; 4]) -> Quat {
+    Quat::from_array(key.map(|c| c as f32 / QUANTIZE)).normalize()
 }
 
 /// Applies the linear map `a` to splat `i`'s shape (but not its position):

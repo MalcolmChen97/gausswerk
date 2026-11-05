@@ -264,8 +264,11 @@ impl SplatRenderer {
             return;
         };
         let (uniforms_buffer, bind_group) = &list.occluders[slot];
-        let (place, lattice) =
-            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (place, lattice) = Placement::new(
+            frame.selection_transform,
+            frame.selection_lattice.as_ref(),
+            frame.selection_soft.as_deref(),
+        );
         let uniforms = Uniforms {
             view: view.view.to_cols_array_2d(),
             proj: view.proj.to_cols_array_2d(),
@@ -292,6 +295,7 @@ impl SplatRenderer {
         pass.set_bind_group(0, bind_group, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.set_bind_group(2, &self.no_sun, &[]);
+        pass.set_bind_group(3, &self.no_soft, &[]);
         pass.draw_indirect(&list.indirect, 0);
     }
 }

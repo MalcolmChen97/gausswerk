@@ -78,6 +78,16 @@ fn lattice_point(i: u32) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
+// No soft selection preview here (see `project.wgsl`): only the splat pass
+// shows it.
+fn soft_size() -> vec3<i32> {
+    return vec3<i32>(0);
+}
+
+fn soft_level(c: vec3<i32>) -> f32 {
+    return 1.0;
+}
+
 const SELECTED: u32 = 1u;
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;

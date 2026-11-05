@@ -143,6 +143,10 @@ impl Tool for TransformTool {
         true
     }
 
+    fn uses_soft_selection(&self) -> bool {
+        true
+    }
+
     /// W/E/R, as in Maya, 3ds Max, Unity and Unreal.
     fn shortcut(&self) -> Option<egui::Key> {
         Some(match self.kind {
@@ -179,11 +183,23 @@ impl Tool for TransformTool {
         };
         Some(format!(
             "Drag the gizmo: acts on the selection, or on the active layer if nothing \
-             is selected{extra} · Transform panel: exact values"
+             is selected{extra} · Soft: [ and ] change the radius · Transform panel: \
+             exact values"
         ))
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        // Soft selection's radius, as the brush's.
+        let (smaller, larger) = ctx.ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::OpenBracket),
+                i.key_pressed(egui::Key::CloseBracket),
+            )
+        });
+        if ctx.transform.soft && (smaller || larger) {
+            let factor = if larger { 1.25 } else { 1.0 / 1.25 };
+            ctx.transform.soft_radius = (ctx.transform.soft_radius * factor).max(1e-4);
+        }
         let kind = match self.kind {
             TransformKind::Move => GizmoModeKind::Translate,
             TransformKind::Rotate => GizmoModeKind::Rotate,

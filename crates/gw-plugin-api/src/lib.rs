@@ -164,6 +164,13 @@ pub trait Tool {
         false
     }
 
+    /// Whether the shared soft selection setting applies
+    /// ([`TransformSettings::soft`]): while the tool is active, the
+    /// transforms it (or a panel) commits move what's near the selection too.
+    fn uses_soft_selection(&self) -> bool {
+        false
+    }
+
     /// Tool-specific options, shown in the options bar above the viewport
     /// while the tool is active. `ui` lays widgets out in a wrapping row, so
     /// keep them compact (toggles, short sliders, drag values) and put rarely
@@ -689,6 +696,12 @@ pub struct TransformSettings {
     pub orientation: Orientation,
     /// The gizmo turns the selection's local axes instead of the splats.
     pub edit_axes: bool,
+    /// Soft selection: transforms of the selection also move what's near
+    /// it, less the farther it is (see `gw_core::soft`), while a tool that
+    /// [`Tool::uses_soft_selection`] is active.
+    pub soft: bool,
+    /// How far soft selection reaches from the selection, in world units.
+    pub soft_radius: f32,
 }
 
 impl Default for TransformSettings {
@@ -697,6 +710,8 @@ impl Default for TransformSettings {
             uniform_scale: true,
             orientation: Orientation::Global,
             edit_axes: false,
+            soft: false,
+            soft_radius: 1.0,
         }
     }
 }

@@ -414,6 +414,7 @@ pub(crate) mod tests {
             layers: doc.layers.iter().map(LayerParams::from_layer).collect(),
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,

@@ -348,6 +348,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,

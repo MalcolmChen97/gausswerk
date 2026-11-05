@@ -107,6 +107,16 @@ fn lattice_point(i: u32) -> vec3<f32> {
     return sky.lattice[i].xyz;
 }
 
+// No soft selection preview here (see `project.wgsl`): only the splat pass
+// shows it.
+fn soft_size() -> vec3<i32> {
+    return vec3<i32>(0);
+}
+
+fn soft_level(c: vec3<i32>) -> f32 {
+    return 1.0;
+}
+
 // Splat `i` placed in the world (as drawn) and its layer's contact shadow
 // flags, if it's drawn at all.
 fn placed_splat(i: u32, placed: ptr<function, Placed>, contact: ptr<function, u32>) -> bool {
@@ -123,7 +133,7 @@ fn placed_splat(i: u32, placed: ptr<function, Placed>, contact: ptr<function, u3
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    *placed = place_splat(sky.place, layer, (flags & SELECTED) != 0u, centers[i].xyz, cov3d);
+    *placed = place_splat(sky.place, layer, flags, centers[i].xyz, cov3d);
     return true;
 }
 
@@ -365,8 +375,7 @@ fn pool(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     if sky.pool.x > 0.0 {
         let word = state[i];
         let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-        let selected = (state_flags(word) & SELECTED) != 0u;
-        let center = place_center(sky.place, layer, selected, centers[i].xyz);
+        let center = place_center(sky.place, layer, state_flags(word), centers[i].xyz);
         let captured = (layer_contact(layer) & CONTACT_CAPTURED) != 0u;
         let sum = read_cells(center, captured);
         if sum.y > POOL_MIN {

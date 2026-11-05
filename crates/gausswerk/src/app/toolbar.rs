@@ -190,6 +190,10 @@ impl GausswerkApp {
             ui.separator();
             auto_axes = widgets::orientation_row(ui, &mut self.transform_settings, has_selection);
         }
+        if tool.uses_soft_selection() {
+            ui.separator();
+            widgets::soft_selection_row(ui, &mut self.transform_settings, distance);
+        }
         separated(ui, |ui| tool.options_ui(ui));
         if auto_axes {
             self.set_local_axes(None);

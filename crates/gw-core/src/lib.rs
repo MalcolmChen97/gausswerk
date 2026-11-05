@@ -34,6 +34,7 @@ pub mod scene_setup;
 pub mod selection;
 pub mod sh;
 pub mod sh_bands;
+pub mod soft;
 mod state;
 pub mod tint;
 pub mod transform;

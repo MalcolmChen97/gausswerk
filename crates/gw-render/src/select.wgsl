@@ -65,6 +65,16 @@ fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
 }
 
+// No soft selection preview here (see `project.wgsl`): only the splat pass
+// shows it.
+fn soft_size() -> vec3<i32> {
+    return vec3<i32>(0);
+}
+
+fn soft_level(c: vec3<i32>) -> f32 {
+    return 1.0;
+}
+
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;
 const CLICK: u32 = 3u;
@@ -212,7 +222,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
     let center = centers[i];
-    let placed = place_splat(params.place, layer, (flags & 1u) != 0u, center.xyz, cov3d);
+    let placed = place_splat(params.place, layer, flags, center.xyz, cov3d);
     let rings = (params.projection & PROJECT_RINGS) != 0u;
     let f = project_splat(
         params.view,

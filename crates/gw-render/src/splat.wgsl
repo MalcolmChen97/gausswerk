@@ -146,6 +146,10 @@ const RECORD_WORDS: u32 = 6u;
 // row; read if `u.relight.params.y` is 1.
 @group(2) @binding(2) var sky_light: texture_2d<u32>;
 
+// Soft selection's field (`gw_core::soft::SoftField::values`, as f16), read
+// by `project.wgsl`'s `soft_level`; a 1 × 1 × 1 stand-in without one.
+@group(3) @binding(0) var soft_field: texture_3d<f32>;
+
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     // Quad coordinate in units where the Gaussian is exp(-dot(local, local)).
@@ -177,6 +181,14 @@ fn layer_entry(i: u32) -> LayerGpu {
 
 fn lattice_point(i: u32) -> vec3<f32> {
     return u.lattice[i].xyz;
+}
+
+fn soft_size() -> vec3<i32> {
+    return vec3<i32>(textureDimensions(soft_field));
+}
+
+fn soft_level(c: vec3<i32>) -> f32 {
+    return textureLoad(soft_field, c, 0).x;
 }
 
 fn splat_state(i: u32) -> u32 {
@@ -466,7 +478,7 @@ fn shade(idx: u32) -> Shaded {
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    let placed = place_splat(u.place, layer, (flags & SELECTED) != 0u, center.xyz, cov3d);
+    let placed = place_splat(u.place, layer, flags, center.xyz, cov3d);
     let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u, select(MIN_OPACITY, 0.0, (u.selection.w & RINGS) != 0u));
     if !f.visible {
         return s;

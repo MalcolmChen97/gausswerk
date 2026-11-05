@@ -108,6 +108,16 @@ fn lattice_point(i: u32) -> vec3<f32> {
     return params.lattice[i].xyz;
 }
 
+// No soft selection preview here (see `project.wgsl`): only the splat pass
+// shows it.
+fn soft_size() -> vec3<i32> {
+    return vec3<i32>(0);
+}
+
+fn soft_level(c: vec3<i32>) -> f32 {
+    return 1.0;
+}
+
 fn pack2(a: f32, b: f32) -> u32 {
     let lo = u32(i32(round(a * SUM_SCALE))) & 0xffffu;
     let hi = u32(i32(round(b * SUM_SCALE))) & 0xffffu;
@@ -157,7 +167,7 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgr
             covs[b + 1u], covs[b + 3u], covs[b + 4u],
             covs[b + 2u], covs[b + 4u], covs[b + 5u],
         );
-        let placed = place_splat(params.place, layer, (flags & SELECTED) != 0u, centers[i].xyz, cov3d);
+        let placed = place_splat(params.place, layer, flags, centers[i].xyz, cov3d);
         let axis = thinnest_axis(placed.cov);
         for (var j = 0u; j < params.counts.x; j++) {
             let dir = params.dirs[j];

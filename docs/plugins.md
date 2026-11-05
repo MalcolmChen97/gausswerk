@@ -158,7 +158,10 @@ window (F1) for free ones. Many plugins are better off without one.
 A few flags say which shared options apply while the tool is active, and the options bar
 shows only those: `uses_selection_settings` (mode, "whole Gaussian", depth limit; the
 last two can be turned off on their own with `uses_whole_gaussian` and
-`uses_depth_limit`) and `uses_orientation` (Global / Local axes). `shows_selection`
+`uses_depth_limit`), `uses_orientation` (Global / Local axes) and `uses_soft_selection`
+(the Soft toggle and radius, `TransformSettings::soft`: while the tool is active, the
+transforms it or a panel commits with `commit_transform` also move what's near the
+selection; the app works that out, so the tool only opts in). `shows_selection`
 returning `false` stops drawing the selection highlighted, for tools that show colors,
 like painting.
 

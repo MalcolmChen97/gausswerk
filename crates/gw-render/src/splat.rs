@@ -1,9 +1,11 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
+use gw_core::soft::SoftField;
 use gw_core::{
     DepthLimit, SelectionMode, SelectionShape, ShaderColors, ShaderValues, SplatCloud, SplatState,
     apply_filter_3d,
@@ -24,6 +26,7 @@ use crate::values::SplatValues;
 
 pub(crate) mod sky;
 pub(crate) mod sky_light;
+mod soft;
 pub(crate) mod sun;
 pub(crate) use sky::{SkyBatch, SkyView};
 pub(crate) use sun::SUN_MAP_SIZE;
@@ -58,6 +61,11 @@ pub struct FrameParams {
     /// A lattice deformation (in world space) to preview on the selected
     /// splats, before it is baked into the data.
     pub selection_lattice: Option<Lattice>,
+    /// Soft selection for [`FrameParams::selection_transform`]: the field
+    /// around the selection, by which the splats near it follow the
+    /// transform too (see `gw_core::soft`). Uploaded when it changes (a
+    /// different `Arc`).
+    pub selection_soft: Option<Arc<SoftField>>,
     /// Find the depth of what's seen at this pixel (viewport pixels, origin
     /// top-left); read it back with [`GpuSplats::poll_pick`].
     pub pick: Option<[f32; 2]>,
@@ -147,6 +155,10 @@ pub struct SplatRenderer {
     /// render pipelines and for `cs_project`.
     no_sun: wgpu::BindGroup,
     no_sun_project: wgpu::BindGroup,
+    /// Group 3 without soft selection's field (`splat/soft.rs`): for the
+    /// render pipelines and for `cs_project`.
+    no_soft: wgpu::BindGroup,
+    no_soft_project: wgpu::BindGroup,
     sun_sampler: wgpu::Sampler,
     /// Bound in group 2 for maps the splats don't have.
     stand_ins: sun::StandIns,
@@ -240,6 +252,8 @@ pub struct GpuSplats {
     sky_light: Option<sky_light::SplatSkyLight>,
     /// `cs_project`'s group 2 with the maps above (`None`: neither).
     relight_group: Option<wgpu::BindGroup>,
+    /// Soft selection's field while a soft transform is previewed.
+    soft: Option<soft::SplatSoft>,
     /// The splats relighting's maps draw, made on first use.
     relight_list: Option<sky_light::RelightList>,
 }
@@ -630,6 +644,7 @@ impl SplatRenderer {
         });
 
         let sun_layout = sun::layout(device);
+        let soft_layout = soft::layout(device);
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("splat pipeline layout"),
@@ -637,6 +652,7 @@ impl SplatRenderer {
                 Some(&bind_group_layout),
                 Some(&occluder_layout),
                 Some(&sun_layout),
+                Some(&soft_layout),
             ],
             immediate_size: 0,
         });
@@ -767,6 +783,7 @@ impl SplatRenderer {
         let stand_ins = sun::StandIns::new(device);
         let (no_sun, no_sun_project) =
             stand_ins.groups(device, &sun_layout, &project_pipeline, &sun_sampler);
+        let (no_soft, no_soft_project) = soft::stand_ins(device, &soft_layout, &project_pipeline);
 
         Self {
             pipeline,
@@ -778,6 +795,8 @@ impl SplatRenderer {
             no_occluder,
             no_sun,
             no_sun_project,
+            no_soft,
+            no_soft_project,
             sun_sampler,
             stand_ins,
             sky_light: sky_light::SkyLightPipeline::new(device),
@@ -1042,6 +1061,7 @@ impl SplatRenderer {
             sun: None,
             sky_light: None,
             relight_group: None,
+            soft: None,
             relight_list: None,
             count: 0,
             capacity,
@@ -1084,8 +1104,14 @@ impl SplatRenderer {
         frame: &FrameParams,
     ) {
         let eye = frame.view.inverse().w_axis;
-        let (place, lattice) =
-            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (place, lattice) = Placement::new(
+            frame.selection_transform,
+            frame.selection_lattice.as_ref(),
+            frame.selection_soft.as_deref(),
+        );
+        let soft = frame.selection_soft.as_ref();
+        let soft = soft.filter(|_| frame.selection_transform.is_some());
+        splats.update_soft(device, queue, &self.project_pipeline, soft);
         let layers = write_layers(queue, splats, frame);
         let groups = dispatch_size(splats.count.div_ceil(256));
         let uniforms = Uniforms {
@@ -1264,6 +1290,8 @@ impl SplatRenderer {
             pass.set_bind_group(0, &splats.project_bind_group, &[]);
             let relight = splats.relight_group.as_ref();
             pass.set_bind_group(2, relight.unwrap_or(&self.no_sun_project), &[]);
+            let soft = splats.soft.as_ref().map(|s| &s.group);
+            pass.set_bind_group(3, soft.unwrap_or(&self.no_soft_project), &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
         }
         if let Some(colors) = &frame.colors {
@@ -1407,6 +1435,7 @@ impl SplatRenderer {
         pass.set_bind_group(0, &splats.bind_group, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.set_bind_group(2, &self.no_sun, &[]);
+        pass.set_bind_group(3, &self.no_soft, &[]);
         pass.draw(0..4, 0..splats.count);
     }
 
@@ -1845,6 +1874,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,
@@ -1912,6 +1942,7 @@ mod tests {
                 layers: vec![LayerParams::default()],
                 selection_transform: None,
                 selection_lattice: None,
+                selection_soft: None,
                 pick: Some(pixel),
                 depth_range: None,
                 paint_preview: None,
@@ -2494,6 +2525,7 @@ mod tests {
             layers: vec![layer],
             selection_transform,
             selection_lattice,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,
@@ -2994,6 +3026,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,
@@ -3064,6 +3097,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,
@@ -3139,6 +3173,7 @@ mod tests {
             layers: vec![LayerParams::default()],
             selection_transform: None,
             selection_lattice: None,
+            selection_soft: None,
             pick: None,
             depth_range: None,
             paint_preview: None,

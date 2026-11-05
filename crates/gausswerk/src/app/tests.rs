@@ -4574,6 +4574,49 @@ fn gizmo_moves_selected_faces() {
     assert_eq!(harness.state().face_counts.selected, 2);
 }
 
+#[test]
+fn soft_move_carries_the_splats_near_the_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Select the grid's left quarter (x < -0.5), soft selection on.
+    let grid = grid_cloud();
+    let x = |i: usize| grid.positions[i][0];
+    let select = SelectionChange::from_fn("t", doc(&harness), |i, _| x(i % 100) < -0.5).unwrap();
+    harness.state_mut().execute(Box::new(select));
+    harness.state_mut().transform_settings.soft = true;
+    harness.state_mut().transform_settings.soft_radius = 0.5;
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    shot(&mut harness, "soft_move");
+    let d = doc(&harness);
+    let moved = |i: usize| d.splats.positions[i][0] - x(i);
+    let (selected, near, farther, far) = (moved(10), moved(35), moved(45), moved(80));
+    assert!(selected > 0.05, "moved along +X: {selected}");
+    assert!(
+        near < selected && farther < near && farther > 0.0,
+        "{selected} {near} {farther}"
+    );
+    assert_eq!(far, 0.0);
+    assert_eq!(harness.state().counts.selected, 25 * 100);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let back = &doc(&harness).splats.positions;
+    for (a, b) in back.iter().zip(&grid.positions) {
+        assert!(
+            glam::Vec3::from(*a).abs_diff_eq((*b).into(), 1e-5),
+            "{a:?} vs {b:?}"
+        );
+    }
+}
+
 /// Meshes a real splat scene and saves views of the splats and the mesh:
 /// Meshes a real splat scene and saves matching views of the splats and the
 /// (lit) mesh:

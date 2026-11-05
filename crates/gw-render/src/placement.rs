@@ -1,6 +1,7 @@
 use glam::{Mat3, Mat4};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::lattice::{Interpolation, Lattice};
+use gw_core::soft::SoftField;
 use gw_core::{ContactShadowSettings, Layer};
 
 /// How one layer is drawn this frame.
@@ -142,6 +143,8 @@ pub(crate) struct Placement {
     lattice_dims: [u32; 4],
     /// World to the box's axes; a WGSL `mat3x3` pads each column to 16 bytes.
     lattice_rot_inv: [[f32; 4]; 3],
+    /// Soft selection's field: its minimum corner, and 1 / its cell width.
+    soft_origin: [f32; 4],
 }
 
 /// A lattice's control points, kept out of [`Placement`] because shaders
@@ -154,20 +157,30 @@ pub(crate) struct LatticePoints([[f32; 4]; MAX_LATTICE_POINTS]);
 impl Placement {
     /// `selection_transform` is a world-space transform previewed on the
     /// selected splats, on top of their layers' transforms; `lattice` bends
-    /// them (also in world space) after that.
+    /// them (also in world space) after that. With `soft`, the transform
+    /// moves the splats near the selection too (the shader that draws
+    /// splats binds its values).
     pub fn new(
         selection_transform: Option<Mat4>,
         lattice: Option<&Lattice>,
+        soft: Option<&SoftField>,
     ) -> (Self, LatticePoints) {
         let preview = selection_transform.unwrap_or(Mat4::IDENTITY);
+        let soft = soft.filter(|_| selection_transform.is_some());
         let mut place = Self {
             preview: preview.to_cols_array_2d(),
             preview_inv: preview.inverse().to_cols_array_2d(),
-            flags: [selection_transform.is_some() as u32, 0, 0, 0],
+            flags: [
+                selection_transform.is_some() as u32,
+                0,
+                soft.is_some() as u32,
+                0,
+            ],
             lattice_origin: [0.0; 4],
             lattice_inv_size: [0.0; 4],
             lattice_dims: [0; 4],
             lattice_rot_inv: [[0.0; 4]; 3],
+            soft_origin: soft.map_or([0.0; 4], |f| f.origin.extend(f.cell.recip()).to_array()),
         };
         let mut points = LatticePoints([[0.0; 4]; MAX_LATTICE_POINTS]);
         if let Some(l) = lattice

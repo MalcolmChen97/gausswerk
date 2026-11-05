@@ -65,10 +65,11 @@ use gw_core::faces::{self, FaceChange, FaceCounts, FaceFlag, FaceStroke, PlacedP
 use gw_core::mesh::{Id, MeshScene};
 use gw_core::paint::PaintPreview;
 use gw_core::sh_bands::ShUsage;
+use gw_core::soft::SoftField;
 use gw_core::{
     Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
     SelectionStats, ShaderColors, ShaderValues, SplatCloud, StateCounts, boxed,
-    transform::rotation_part, transform_command,
+    transform::{rotation_part, transform_command_soft},
 };
 use gw_plugin_api::{
     CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
@@ -277,8 +278,12 @@ pub struct GausswerkApp {
     /// last synced to the GPU: their draws name the subset instead.
     drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
     /// The mesh layers with selected faces as a transform being previewed
-    /// shows them, and the document revision and transform they're for.
+    /// shows them, and the document revision, transform and soft field
+    /// they're for.
     moved_faces: Option<MovedFaces>,
+    /// Soft selection's field around the selection, and the document (id,
+    /// revision) and radius (bits) it was made for.
+    soft_field: Option<((Id, u64, u32), Arc<SoftField>)>,
     file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
@@ -441,7 +446,7 @@ type FacePreview = Vec<(PlacedPrimitive, Id, HighlightFaces)>;
 
 /// The document revision and transform a preview of moved faces is for,
 /// and the mesh layers (by index) as it shows them.
-type MovedFaces = ((u64, Mat4), Vec<(usize, MeshScene)>);
+type MovedFaces = ((u64, Mat4, usize), Vec<(usize, MeshScene)>);
 
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -569,6 +574,7 @@ impl GausswerkApp {
             drawn_faces: HashMap::new(),
             last_face_stroke: None,
             moved_faces: None,
+            soft_field: None,
             face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
@@ -799,6 +805,35 @@ impl GausswerkApp {
             self.execute(Box::new(gw_core::scene_setup::SetUnits { old, new }));
         }
         true
+    }
+
+    /// Soft selection's field around the selection if it applies now: on,
+    /// with a tool that uses it, and something selected. Made again when
+    /// the document or the radius changes.
+    fn soft_field(&mut self) -> Option<Arc<SoftField>> {
+        let settings = self.transform_settings;
+        let uses = !self.editing_axes
+            && self
+                .active_tool
+                .is_some_and(|i| self.registry.tools_mut()[i].uses_soft_selection());
+        let selected = self.counts.selected > 0 || self.face_counts.selected > 0;
+        let doc = self
+            .document
+            .as_ref()
+            .filter(|_| settings.soft && uses && selected);
+        let Some(doc) = doc else {
+            self.soft_field = None;
+            return None;
+        };
+        let key = (doc.id, doc.revision, settings.soft_radius.to_bits());
+        if let Some((k, field)) = &self.soft_field
+            && *k == key
+        {
+            return Some(Arc::clone(field));
+        }
+        let field = Arc::new(SoftField::around_selection(doc, settings.soft_radius)?);
+        self.soft_field = Some((key, Arc::clone(&field)));
+        Some(field)
     }
 
     /// Edits wait for an in-flight selection, which was computed against the
@@ -1638,9 +1673,11 @@ impl GausswerkApp {
                 ToolAction::PreviewTransform(_) => {}
                 ToolAction::CommitTransform { delta, name } => {
                     preview = None;
+                    let soft = self.soft_field();
                     if self.can_edit()
                         && let Some(doc) = &self.document
-                        && let Some(command) = transform_command(doc, delta, name)
+                        && let Some(command) =
+                            transform_command_soft(doc, delta, name, soft.as_ref())
                     {
                         // A transformed selection keeps its axes, turned along.
                         let frame = self
@@ -1774,16 +1811,21 @@ impl GausswerkApp {
         else {
             return;
         };
+        let soft = preview.and_then(|_| self.soft_field());
         let Some(doc) = &self.document else {
             return;
         };
         // Selected faces being transformed show moved (worked out again
         // only when the move or the document changes).
         let moved_faces = match preview {
-            Some(delta) if self.face_counts.selected > 0 => {
-                let key = (doc.revision, delta);
+            Some(delta) if self.face_counts.selected > 0 || soft.is_some() => {
+                let key = (
+                    doc.revision,
+                    delta,
+                    soft.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
+                );
                 if self.moved_faces.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let scenes = faces::preview_transformed_faces(doc, delta);
+                    let scenes = faces::preview_transformed_faces(doc, delta, soft.as_deref());
                     self.moved_faces = Some((key, scenes));
                 }
                 self.moved_faces
@@ -1826,7 +1868,8 @@ impl GausswerkApp {
         let mut layers = edit::layer_params(doc, &layer_previews);
         let mut selection_transform = None;
         if let Some(delta) = preview {
-            if self.counts.selected > 0 {
+            // (Soft selection moves splats near selected faces too.)
+            if self.counts.selected > 0 || soft.is_some() {
                 selection_transform = Some(delta);
             } else if self.face_counts.selected > 0 {
                 // Only the faces move (shown above).
@@ -1905,6 +1948,7 @@ impl GausswerkApp {
             layers,
             selection_transform,
             selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
+            selection_soft: soft.filter(|_| selection_transform.is_some()),
             pick: self.pick_request.take(),
             depth_range: self.shown_depth_range(),
             mesh_draws,

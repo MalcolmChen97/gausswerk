@@ -450,6 +450,8 @@ pub struct FrameExtras {
     pub layers: Vec<LayerParams>,
     pub selection_transform: Option<glam::Mat4>,
     pub selection_lattice: Option<gw_core::lattice::Lattice>,
+    /// See [`FrameParams::selection_soft`].
+    pub selection_soft: Option<std::sync::Arc<gw_core::soft::SoftField>>,
     /// Pixel to find the depth at; see [`FrameParams::pick`].
     pub pick: Option<[f32; 2]>,
     /// See [`FrameParams::depth_range`].
@@ -541,6 +543,7 @@ pub fn viewport_shape(
         layers: extras.layers,
         selection_transform: extras.selection_transform,
         selection_lattice: extras.selection_lattice,
+        selection_soft: extras.selection_soft,
         pick,
         depth_range: extras.depth_range,
         mesh_occlusion: scene.is_active(),

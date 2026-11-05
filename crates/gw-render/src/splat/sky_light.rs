@@ -244,8 +244,11 @@ impl SplatRenderer {
             }
         });
 
-        let (place, lattice) =
-            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (place, lattice) = Placement::new(
+            frame.selection_transform,
+            frame.selection_lattice.as_ref(),
+            frame.selection_soft.as_deref(),
+        );
         let n = batch.views.len().min(MAX_BATCH);
         let mut params = SkyLightParams {
             matrices: [[[0.0; 4]; 4]; MAX_BATCH],

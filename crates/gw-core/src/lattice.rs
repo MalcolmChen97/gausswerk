@@ -20,12 +20,9 @@
 //! `project.wgsl` in gw-render evaluates the same deformation on the GPU for
 //! the live preview; keep the two in sync.
 
-use std::collections::HashMap;
+use glam::{Mat3, Quat, Vec3};
 
-use glam::{Mat3, Mat4, Quat, Vec3};
-
-use crate::sh::ShRotation;
-use crate::transform::{polar_rotation, reshape_splat, similarity_parts};
+use crate::transform::deform_splats_by;
 use crate::{Command, Document, SplatCloud};
 
 /// Most control points per axis.
@@ -276,54 +273,7 @@ fn axis_weights(u: f32, n: usize, interpolation: Interpolation) -> AxisWeights {
 
 /// Bends the splats at `indices` with `lattice`, which is in world space.
 pub fn deform_splats(doc: &mut Document, indices: &[u32], lattice: &Lattice) {
-    let matrices: Vec<(Mat4, Mat4)> = (0..doc.layers.len())
-        .map(|l| {
-            let m = doc.layer_matrix(l);
-            (m, m.inverse())
-        })
-        .collect();
-    // Building an SH rotation is slow next to everything else here, and nearby
-    // splats turn by nearly the same amount, so rotations are rounded (to
-    // about half a degree) and each one is built once.
-    let mut sh_rotations: HashMap<[i16; 4], ShRotation> = HashMap::new();
-    let has_sh = doc.splats.sh_rest_count >= 3;
-    for &i in indices {
-        let i = i as usize;
-        let (m, inv) = &matrices[doc.layer_of[i] as usize];
-        let world = m.transform_point3(doc.splats.positions[i].into());
-        let (moved, jacobian) = lattice.deform(world);
-        doc.splats.positions[i] = inv.transform_point3(moved).into();
-        // Splat data is in its layer's space: local → world → bent → local.
-        let a = Mat3::from_mat4(*inv) * jacobian * Mat3::from_mat4(*m);
-        if a.abs_diff_eq(Mat3::IDENTITY, 1e-7) {
-            continue;
-        }
-        let similarity = similarity_parts(a);
-        let sh = if has_sh && a.determinant() > 0.0 {
-            let rotation = similarity.map_or_else(|| polar_rotation(a), |(r, _)| r);
-            let key = quantize(rotation);
-            Some(
-                &*sh_rotations
-                    .entry(key)
-                    .or_insert_with(|| ShRotation::new(Mat3::from_quat(dequantize(key)))),
-            )
-        } else {
-            None
-        };
-        reshape_splat(&mut doc.splats, i, a, similarity, sh);
-    }
-}
-
-const QUANTIZE: f32 = 256.0;
-
-fn quantize(q: Quat) -> [i16; 4] {
-    // q and -q are the same rotation.
-    let q = if q.w < 0.0 { -q } else { q };
-    q.to_array().map(|c| (c * QUANTIZE).round() as i16)
-}
-
-fn dequantize(key: [i16; 4]) -> Quat {
-    Quat::from_array(key.map(|c| c as f32 / QUANTIZE)).normalize()
+    deform_splats_by(doc, indices, |p| lattice.deform(p));
 }
 
 /// Bends the selected splats with a lattice, as one undoable edit.
@@ -373,6 +323,7 @@ mod tests {
     use super::*;
     use crate::transform::transform_splats;
     use crate::{History, SelectionChange, Trs};
+    use glam::Mat4;
 
     /// A turned lattice with every point nudged.
     fn bent(interpolation: Interpolation) -> Lattice {

@@ -243,7 +243,8 @@ struct Placement {
     // World-space delta applied after the layer's model matrix.
     preview: mat4x4<f32>,
     preview_inv: mat4x4<f32>,
-    // x: 1 while a transform preview is active, y: 1 while a lattice one is.
+    // x: 1 while a transform preview is active, y: 1 while a lattice one is,
+    // z: 1 while the transform is soft (see `soft_deform`).
     flags: vec4<u32>,
     // The lattice's box: world-space minimum corner and 1 / size.
     lattice_origin: vec4<f32>,
@@ -252,6 +253,9 @@ struct Placement {
     lattice_dims: vec4<u32>,
     // World to the box's axes.
     lattice_rot_inv: mat3x3<f32>,
+    // Soft selection's field: xyz its minimum corner in world space, w 1 /
+    // its cell width.
+    soft_origin: vec4<f32>,
 };
 
 // The lattice deformation of `gw_core::lattice`; see there for the math.
@@ -378,8 +382,76 @@ fn state_layer(word: u32) -> u32 {
     return word >> 8u;
 }
 
-// Moves a splat (center and covariance) from its layer's space into the world.
-fn place_splat(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
+// Soft selection (`gw_core::soft`, see there for the math): while a
+// transform is previewed, the unselected splats near the selection follow
+// it, less the farther they are. Each shader that includes this file
+// defines `soft_size()`, the field's cells per axis (zero without one), and
+// `soft_level(c)`, the field's value at cell `c`.
+
+// `SoftField::level`: the field at world point `x` (0 at the selection, 1
+// from the radius on) and its gradient per world unit, as (value, gradient).
+fn soft_level_at(p: Placement, x: vec3<f32>) -> vec4<f32> {
+    let n = soft_size();
+    // Cell centers are at whole coordinates.
+    let g = (x - p.soft_origin.xyz) * p.soft_origin.w - vec3<f32>(0.5);
+    let last = vec3<f32>(n - vec3<i32>(1));
+    if any(n < vec3<i32>(2)) || any(g < vec3<f32>(0.0)) || any(g > last) {
+        return vec4<f32>(1.0, 0.0, 0.0, 0.0);
+    }
+    let base = min(floor(g), last - vec3<f32>(1.0));
+    let t = g - base;
+    let b = vec3<i32>(base);
+    let c000 = soft_level(b);
+    let c100 = soft_level(b + vec3<i32>(1, 0, 0));
+    let c010 = soft_level(b + vec3<i32>(0, 1, 0));
+    let c110 = soft_level(b + vec3<i32>(1, 1, 0));
+    let c001 = soft_level(b + vec3<i32>(0, 0, 1));
+    let c101 = soft_level(b + vec3<i32>(1, 0, 1));
+    let c011 = soft_level(b + vec3<i32>(0, 1, 1));
+    let c111 = soft_level(b + vec3<i32>(1, 1, 1));
+    let x00 = mix(c000, c100, t.x);
+    let x10 = mix(c010, c110, t.x);
+    let x01 = mix(c001, c101, t.x);
+    let x11 = mix(c011, c111, t.x);
+    let y0 = mix(x00, x10, t.y);
+    let y1 = mix(x01, x11, t.y);
+    let dx0 = mix(c100 - c000, c110 - c010, t.y);
+    let dx1 = mix(c101 - c001, c111 - c011, t.y);
+    let gradient = vec3<f32>(mix(dx0, dx1, t.z), mix(x10 - x00, x11 - x01, t.z), y1 - y0);
+    return vec4<f32>(mix(y0, y1, t.z), gradient * p.soft_origin.w);
+}
+
+// `SoftField::deform`: where the previewed transform takes world point `x`
+// with its soft weight there, and the Jacobian.
+fn soft_deform(p: Placement, x: vec3<f32>) -> Deformed {
+    let level = soft_level_at(p, x);
+    let u = clamp(level.x, 0.0, 1.0);
+    let w = 1.0 - u * u * (3.0 - 2.0 * u);
+    let gradient = level.yzw * (-6.0 * u * (1.0 - u));
+    let identity = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    var out: Deformed;
+    out.center = x;
+    out.jacobian = identity;
+    if w <= 0.0 {
+        return out;
+    }
+    let v = (p.preview * vec4<f32>(x, 1.0)).xyz - x;
+    out.center = x + v * w;
+    let outer = mat3x3<f32>(v * gradient.x, v * gradient.y, v * gradient.z);
+    out.jacobian = identity + (upper3(p.preview) - identity) * w + outer;
+    return out;
+}
+
+// Whether a splat with state `flags` moves with the selection by soft
+// weights: unselected, and not hidden or locked (as `SoftField::band`).
+fn moves_softly(p: Placement, flags: u32) -> bool {
+    return p.flags.x != 0u && p.flags.z != 0u && (flags & 7u) == 0u;
+}
+
+// Moves a splat (center and covariance) from its layer's space into the
+// world; `flags` is its state (`state_flags`).
+fn place_splat(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
+    let selected = (flags & 1u) != 0u;
     var m = layer.model;
     var inv = layer.model_inv;
     if p.flags.x != 0u && selected {
@@ -390,6 +462,12 @@ fn place_splat(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>,
     var out: Placed;
     out.center = (m * vec4<f32>(center, 1.0)).xyz;
     out.to_local = upper3(inv);
+    if moves_softly(p, flags) {
+        let d = soft_deform(p, out.center);
+        out.center = d.center;
+        a = d.jacobian * a;
+        out.to_local = inverse3(a);
+    }
     if p.flags.y != 0u && selected {
         let d = lattice_deform(p, out.center);
         out.center = d.center;
@@ -401,12 +479,16 @@ fn place_splat(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>,
 }
 
 // Where a splat's center ends up in the world; `place_splat` without the shape.
-fn place_center(p: Placement, layer: LayerGpu, selected: bool, center: vec3<f32>) -> vec3<f32> {
+fn place_center(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>) -> vec3<f32> {
+    let selected = (flags & 1u) != 0u;
     var m = layer.model;
     if p.flags.x != 0u && selected {
         m = p.preview * m;
     }
     let world = (m * vec4<f32>(center, 1.0)).xyz;
+    if moves_softly(p, flags) {
+        return soft_deform(p, world).center;
+    }
     if p.flags.y != 0u && selected {
         return lattice_deform(p, world).center;
     }

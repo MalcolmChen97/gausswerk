@@ -222,8 +222,11 @@ impl SplatRenderer {
     /// of a frame reads the same buffer (the last write before the frame's
     /// commands run), so `cull`'s parts must not change between batches.
     fn sky_params(&self, splats: &GpuSplats, frame: &FrameParams) -> SkyParams {
-        let (place, lattice) =
-            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (place, lattice) = Placement::new(
+            frame.selection_transform,
+            frame.selection_lattice.as_ref(),
+            frame.selection_soft.as_deref(),
+        );
         let (groups_x, _) = dispatch_size(splats.count.div_ceil(256));
         SkyParams {
             matrices: [[[0.0; 4]; 4]; MAX_BATCH],
@@ -342,8 +345,11 @@ impl SplatRenderer {
         super::write_layers(queue, splats, frame);
         self.make_sky_buffers(device, splats);
         let sky = splats.sky.as_ref().expect("made above");
-        let (place, lattice) =
-            Placement::new(frame.selection_transform, frame.selection_lattice.as_ref());
+        let (place, lattice) = Placement::new(
+            frame.selection_transform,
+            frame.selection_lattice.as_ref(),
+            frame.selection_soft.as_deref(),
+        );
         let added = frame
             .layers
             .iter()
@@ -405,6 +411,7 @@ impl SplatRenderer {
             pass.set_bind_group(0, bind_group, &[]);
             pass.set_bind_group(1, &self.no_occluder, &[]);
             pass.set_bind_group(2, &self.no_sun, &[]);
+            pass.set_bind_group(3, &self.no_soft, &[]);
             pass.draw_indirect(&sky.indirect, 0);
         }
     }

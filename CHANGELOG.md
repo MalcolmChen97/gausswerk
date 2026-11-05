@@ -18,6 +18,10 @@ only.
 - Measure's Distance mode shows the last segment's **ΔX, ΔY and ΔZ**, and can draw each
   segment's legs along the axes (Axis legs, in the ⋯ menu).
 - **Help → About Gausswerk** shows the version, which also ends the window title.
+- **Soft selection** for Move, Rotate and Scale: turn on Soft in the options bar and the
+  splats and mesh vertices near the selection follow it, less the farther they are (out
+  to the Radius; `[` and `]` change it), so a moved patch bends the ground around it
+  instead of tearing away. The live preview shows the result as it will be.
 
 ### Changed
 

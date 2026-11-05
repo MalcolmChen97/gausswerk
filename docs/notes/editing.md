@@ -343,6 +343,39 @@
   the readout at the bar's end is worked out in `update` too, so it shows a frame late. The
   options bar is one row that scrolls when narrow: readings go last so they can't push
   Set length out of view.
+- Soft selection (`gw_core::soft`; Soft toggle and Radius in the Move/Rotate/Scale options
+  bar, `TransformSettings::soft`/`soft_radius`, `[` / `]` scale the radius by 1.25): a
+  transform of the selection also moves the splats and mesh vertices near it, by weight
+  `w = 1 − smoothstep(u)`. `u` is 0 at the selection and 1 at the radius, read trilinearly
+  from a `SoftField`: a grid of cells radius/8 wide over the selection's bounds plus the
+  radius (at most `MAX_CELLS` 8M cells and `MAX_AXIS` 2048 per axis, WebGPU's 3D texture
+  limit; bigger selections get coarser cells), from an exact Euclidean distance transform
+  (Felzenszwalb–Huttenlocher, three separable passes) of the cells holding selected splat
+  centers and points on selected faces (sampled a cell apart). Interpolation blunts the
+  distance at the selection, so `u` is 0 within `CORE` √3 cells: the eight cell centers
+  around any point of a selected cell all read 0, and what lies at the selection moves all
+  the way with it (without the core, coincident unselected splats moved ~96%). A point
+  moves to `p + w (D p − p)` with Jacobian `I + w (A − I) + (D p − p) ⊗ ∇w`; the last term
+  tilts splats in the falloff along the slope (shapes through `transform::deform_splats_by`,
+  the loop shared with the lattice: `J Σ Jᵀ`, SH by the polar rotation, rounded and cached).
+  `transform_command_soft` batches the faces (`move_faces` takes per-vertex soft moves:
+  welded copies share a position and so a weight; vertices of hidden/locked faces stay;
+  every face touching a soft vertex gets area-weighted normals, tangents follow the
+  Jacobian; primitives without selected faces are moved if their bounds meet the field's),
+  the rigid move of the selected splats, and `DeformBand` (unselected selectable splats
+  with weight > 0, `SoftField::band`; undo restores their old subset). It applies only while
+  a tool that `uses_soft_selection` is active (the transform tools; not Align), with
+  anything selected, so the Transform panel's selection fields are soft too then. The app
+  keeps the field (`App::soft_field`, keyed by document id, revision and radius), made on
+  the first preview frame of a drag. Preview: `cs_project` reads the field as an R16Float
+  3D texture (`splat/soft.rs`, group 3 of `splat.wgsl`; a 1×1×1 stand-in reads as none)
+  through `project.wgsl`'s `soft_deform`, the same maths, for splats not selected, hidden
+  or locked (`place_splat` takes the state flags for that); the other splat shaders
+  (picks, selection, shadow and sky maps) have stub `soft_size`/`soft_level` and don't show
+  it. Faces preview on the CPU as before (`preview_transformed_faces(.., soft)`, keyed by
+  the field too); with soft on, the splat preview runs with only faces selected as well.
+  Tests: `soft::tests`, `soft_moves_bend_the_faces_around_the_selection`,
+  `soft_move_carries_the_splats_near_the_selection` (app, GPU).
 - Lattice tool (T, `gw_plugin_lattice::LatticeTool`, math in `gw_core::lattice`): a cage (world or Local axes)
   of 2–6 points per axis fitted around the selection; Smooth (Bernstein/Bézier FFD) or Linear
   (trilinear per cell). Splats move through `F` and their covariance by its Jacobian
