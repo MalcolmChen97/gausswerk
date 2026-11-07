@@ -7,9 +7,9 @@
 //! weight. Each triangle spans a plane in that space, and a vertex's
 //! *quadric* sums the squared distances to the planes of the triangles
 //! around it, as a quadratic function of a point. Collapsing an edge merges
-//! its two vertices into one placed where the sum of their quadrics is
-//! smallest; edges are collapsed cheapest first while the error stays below
-//! a tolerance. Flat areas of even color merge into large triangles, while
+//! its two vertices into one at whichever of the two ends and their midpoint
+//! the sum of their quadrics is smallest (not the solved optimum); edges are
+//! collapsed cheapest first while the error stays below a tolerance. Flat areas of even color merge into large triangles, while
 //! curves and color edges keep their vertices.
 
 use std::collections::BinaryHeap;

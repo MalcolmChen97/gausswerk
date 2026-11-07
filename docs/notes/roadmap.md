@@ -2,10 +2,6 @@
 
 Open work, roughly by area. Move items out as they land.
 
-## Next up
-
-- Photoreal mesh-in-capture.
-
 ## Lighting
 
 ### Environment capture
@@ -49,8 +45,8 @@ Level tool (one click or three points), crop volumes and the Align tool (point p
 
 ## Walk
 
-- A better scale guess (5.8× too big on a metric 15M-splat scan), or a two-point
-  "set scale" measurement.
+- A better scale guess (5.8× too big on a metric 15M-splat scan). By hand, Measure → Set
+  length (units only) sets it.
 - Build the walk source off the UI thread too (~0.3 s for 15M splats). Selections bump the
   revision, so a selection made while walking costs one rebuild.
 - Faster tiles (cluster removal is ~25 % of a tile).
@@ -71,16 +67,19 @@ Docs: `docs/plugins.md`.
 - Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
 
 **In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, desktop only) add
-menu items, panels (UI as data, with overlays in the scene and saved settings), splat formats,
-background jobs, splat edits and viewport tools (with their own keys, saved settings, surface
-picks and hit previews).
+menu items, panels (UI as data, with overlays in the scene and saved settings), splat and mesh
+formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
+surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked
+before a plugin gets rights it wasn't given.
 
 **Open:**
 
 - Sandboxed plugins on the web: the next phase in `docs/design/sandboxed-plugins.md`.
-- Show the active tool's keys somewhere (status bar, Controls window). A tool's keys win over
+- List the keys the active tool takes (status bar, Controls window). A tool's keys win over
   the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
-  shortcut shouldn't be a surprise.
+  shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but
+  `Tool::claim_keys` takes keys in code, so there's no list to show yet: tools would need to
+  declare them.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection
@@ -138,7 +137,10 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 
 ### Other
 
-- DX12 pipeline creation is slow with FXC (~5 s): switch to DXC.
+- DX12 with FXC: the splat pipeline doesn't build (`X3500` in `splat.wgsl`), so without DXC
+  splats don't show on DX12 (Vulkan is used normally); the other pipelines take ~5 s. wgpu's
+  default `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
+  (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
 - Fewer full CPU passes per edit on huge scenes: they run in parallel now (~23 ms per
   selection on 20M splats, 16 cores), but the single-threaded web build still does ~120 ms.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
@@ -151,7 +153,11 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
   - The scratch buffers (projected records 28 B, sort keys/values 16 B per splat) aren't
     copied: drop the old ones before making the new.
   - Less headroom when the growth itself is big (the 25 % is for repeated pastes).
-- Chunked buffers beyond the per-binding limit.
+- Buffers beyond the per-binding limit. SH reaches it first (96 B per splat at SH 3: ~22M
+  splats on a 2 GiB binding, as on DX12 and much of WebGPU; past that the SH degree drops, and
+  past ~76M the upload fails). `cs_project` already binds 8 storage buffers, WebGPU's
+  guaranteed maximum, so SH can't take a second binding: several buffers under the limit, with
+  a `cs_project` dispatch per chunk and a splat offset.
 
 ## Command line
 
@@ -168,14 +174,15 @@ Notes: `docs/notes/cli.md`.
 
 - The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
   parallel loops on a rayon pool of workers; see `app.md`) is in place. Open:
-  - The UI thread's parallel loops (SH bands, splat packing, face selection) run on it
-    alone on the web.
-  - Sandboxed plugins on the web (see Plugins above).
+  - The UI thread's parallel loops (SH bands, splat packing, face selection, the per-edit
+    passes) run on it alone on the web.
+  - Sandboxed plugins on the web (see Plugin API above).
 
 ## Editing tools
 
-- Gizmo snapping and orientation.
-- Lattice: view-aligned cages, soft falloff into unselected neighbours, multithreaded apply.
+- Gizmo snapping, and orientations beyond Global and Local (view, surface normal).
+- Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's
+  field, `gw_core::soft`, as Move/Rotate/Scale use it), multithreaded apply.
 
 ## Meshes
 
@@ -186,7 +193,7 @@ Notes: `docs/notes/cli.md`.
 - Picking/selecting nodes in the viewport, and per-node transforms in the Outliner.
 - Alpha-masked shadow casters.
 - Soft shadows / cascades for large scenes.
-- Persist the HDRI path.
+- Remember the HDRI between sessions (projects already embed it).
 
 ### Mesh editing
 
@@ -211,7 +218,6 @@ Design: `docs/design/mesh-to-splat.md`.
 - Spacing from the scene's splat size.
 - Two-sided shading for double-sided thin geometry (now mirrored).
 - Scene splats in the sun's (and sky) maps.
-- Environment captured from the splat scene.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
 
