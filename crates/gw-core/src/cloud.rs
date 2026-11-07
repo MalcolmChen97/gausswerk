@@ -92,25 +92,58 @@ impl SplatCloud {
 
     /// Appends `other`, converting its SH coefficients to this cloud's count
     /// (extra ones are dropped, missing ones are zero).
+    ///
+    /// Grows by a sixteenth, not double ([`reserve_for`]).
     pub fn append(&mut self, other: &SplatCloud) {
-        let old_len = self.len();
-        self.positions.extend_from_slice(&other.positions);
-        self.scales.extend_from_slice(&other.scales);
-        self.rotations.extend_from_slice(&other.rotations);
-        self.opacities.extend_from_slice(&other.opacities);
-        self.sh_dc.extend_from_slice(&other.sh_dc);
+        fn extend<T: Copy>(v: &mut Vec<T>, more: &[T]) {
+            reserve_for(v, more.len());
+            v.extend_from_slice(more);
+        }
+        let (old_len, added) = (self.len(), other.len());
+        extend(&mut self.positions, &other.positions);
+        extend(&mut self.scales, &other.scales);
+        extend(&mut self.rotations, &other.rotations);
+        extend(&mut self.opacities, &other.opacities);
+        extend(&mut self.sh_dc, &other.sh_dc);
         let (n, m) = (self.sh_rest_count, other.sh_rest_count);
-        for i in 0..other.len() {
-            let src = &other.sh_rest[i * m..(i + 1) * m];
-            self.sh_rest.extend(convert_sh_rest(src, n));
+        if n == m {
+            extend(&mut self.sh_rest, &other.sh_rest);
+        } else {
+            reserve_for(&mut self.sh_rest, added * n);
+            for i in 0..added {
+                let src = &other.sh_rest[i * m..(i + 1) * m];
+                self.sh_rest.extend(convert_sh_rest(src, n));
+            }
         }
         // A missing Mip-Splatting filter is the same as a zero-sized one.
         if self.filter_3d.is_some() || other.filter_3d.is_some() {
-            let filter = self.filter_3d.get_or_insert_with(|| vec![0.0; old_len]);
+            let filter = self.filter_3d.get_or_insert_with(|| {
+                let mut zeros = Vec::with_capacity(old_len + added);
+                zeros.resize(old_len, 0.0);
+                zeros
+            });
             match &other.filter_3d {
-                Some(f) => filter.extend_from_slice(f),
-                None => filter.resize(old_len + other.len(), 0.0),
+                Some(f) => extend(filter, f),
+                None => {
+                    reserve_for(filter, added);
+                    filter.resize(old_len + added, 0.0);
+                }
             }
+        }
+    }
+
+    /// Moves the splats from index `at` on into a new cloud with the same
+    /// layout, like `Vec::split_off`. This cloud keeps its capacity.
+    pub fn split_off(&mut self, at: usize) -> SplatCloud {
+        SplatCloud {
+            positions: self.positions.split_off(at),
+            scales: self.scales.split_off(at),
+            rotations: self.rotations.split_off(at),
+            opacities: self.opacities.split_off(at),
+            sh_dc: self.sh_dc.split_off(at),
+            sh_rest: self.sh_rest.split_off(at * self.sh_rest_count),
+            sh_rest_count: self.sh_rest_count,
+            filter_3d: self.filter_3d.as_mut().map(|f| f.split_off(at)),
         }
     }
 
@@ -165,6 +198,19 @@ pub fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
     )
 }
 
+/// Makes room in `v` for `added` more elements. A `Vec` doubles when it's
+/// full: a small paste into a just-loaded big cloud (whose `Vec`s are
+/// exactly full) would reserve, and on Windows commit, twice its memory.
+/// Here it grows by what's needed plus a sixteenth: a run of small
+/// additions still reallocates only once per sixteenth added (amortized,
+/// like doubling, at up to ~16 copies per element instead of ~2).
+fn reserve_for<T>(v: &mut Vec<T>, added: usize) {
+    if v.capacity() - v.len() < added {
+        let needed = v.len() + added;
+        v.reserve_exact(added + needed / 16);
+    }
+}
+
 /// Converts one splat's SH rest coefficients (channel-major) to `count`
 /// floats, keeping the lowest degrees.
 pub fn convert_sh_rest(src: &[f32], count: usize) -> impl Iterator<Item = f32> + '_ {
@@ -200,6 +246,18 @@ mod tests {
             &a.sh_rest[18..27],
             &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0]
         );
+        // What's needed plus a sixteenth, not a doubled `Vec`.
+        assert_eq!(a.positions.capacity(), 3);
+        assert_eq!(a.sh_rest.capacity(), 27 + 1);
+        let mut big = cloud(160, 0);
+        big.append(&cloud(1, 0));
+        assert_eq!(big.positions.capacity(), 161 + 161 / 16);
+        // The headroom takes the next small additions.
+        let before = big.positions.as_ptr();
+        for _ in 0..10 {
+            big.append(&cloud(1, 0));
+        }
+        assert_eq!(big.positions.as_ptr(), before, "no reallocation");
         a.truncate(2);
         assert_eq!(a.sh_rest.len(), 18);
 
@@ -211,6 +269,20 @@ mod tests {
         );
         c.set_sh_rest_count(3);
         assert_eq!(&c.sh_rest[0..3], &[0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn split_off_moves_the_tail() {
+        let mut a = cloud(3, 6);
+        a.filter_3d = Some(vec![0.1, 0.2, 0.3]);
+        let b = a.split_off(1);
+        assert_eq!((a.len(), b.len()), (1, 2));
+        assert_eq!(b.positions, [[1.0; 3], [2.0; 3]]);
+        assert_eq!(b.sh_rest_count, 6);
+        assert_eq!(&b.sh_rest[..6], &[100.0, 101.0, 102.0, 103.0, 104.0, 105.0]);
+        assert_eq!(a.sh_rest.len(), 6);
+        assert_eq!(b.filter_3d.as_deref(), Some(&[0.2, 0.3][..]));
+        assert_eq!(a.filter_3d.as_deref(), Some(&[0.1][..]));
     }
 
     #[test]

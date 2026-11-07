@@ -413,38 +413,54 @@ fn dispatch_size(groups: u32) -> (u32, u32) {
     (x, groups.div_ceil(x))
 }
 
-/// A cloud converted to the GPU layout.
-struct Packed {
-    /// Position and opacity after the sigmoid.
-    centers: Vec<[f32; 4]>,
-    /// Covariance upper triangles.
-    covs: Vec<[f32; 6]>,
-    /// f16 SH coefficients, `words * 2` per splat.
-    sh: Vec<u16>,
-}
+/// Splats [`pack_into`] packs at a time (~9 MB at SH degree 3).
+const PACK_WINDOW: usize = 1 << 16;
 
-/// Converts splats `range` of `cloud` to the GPU layout, in parallel.
-fn pack(cloud: &SplatCloud, range: Range<usize>, sh_degree: u32) -> Packed {
-    let (start, n) = (range.start, range.len());
+/// Converts splats `start..` of `cloud` to the GPU layout straight into
+/// the staging memory `centers`, `covs` and `sh` (as many splats as they
+/// hold: 16, [`COV_BYTES`] and `sh_words(sh_degree) * 4` bytes each).
+/// Packing everything into `Vec`s for `Queue::write_buffer`, which copies
+/// them into staging memory, would hold the packed splats twice: on a big
+/// upload, gigabytes. Here only a window of them is held.
+fn pack_into(
+    cloud: &SplatCloud,
+    start: usize,
+    sh_degree: u32,
+    mut centers: wgpu::WriteOnly<'_, [u8]>,
+    mut covs: wgpu::WriteOnly<'_, [u8]>,
+    mut sh: wgpu::WriteOnly<'_, [u8]>,
+) {
     let halves = sh_words(sh_degree) as usize * 2;
-    let mut packed = Packed {
-        centers: vec![[0.0; 4]; n],
-        covs: vec![[0.0; 6]; n],
-        sh: vec![0; n * halves],
-    };
-
-    let chunk = n.div_ceil(rayon::current_num_threads()).max(4096);
-    packed
-        .centers
-        .par_chunks_mut(chunk)
-        .zip(packed.covs.par_chunks_mut(chunk))
-        .zip(packed.sh.par_chunks_mut(chunk * halves.max(1)))
-        .enumerate()
-        .for_each(|(k, ((centers, covs), sh))| {
-            pack_range(cloud, start + k * chunk, centers, covs, sh, sh_degree)
-        });
-
-    packed
+    let n = centers.len() / 16;
+    let window = n.min(PACK_WINDOW);
+    // Padding halves of SH are never written, so they stay zero.
+    let mut packed_centers = vec![[0.0f32; 4]; window];
+    let mut packed_covs = vec![[0.0f32; 6]; window];
+    let mut packed_sh = vec![0u16; window * halves];
+    let chunk = window.div_ceil(rayon::current_num_threads()).max(4096);
+    for first in (0..n).step_by(PACK_WINDOW) {
+        let len = (n - first).min(PACK_WINDOW);
+        let c = &mut packed_centers[..len];
+        let v = &mut packed_covs[..len];
+        let s = &mut packed_sh[..len * halves];
+        c.par_chunks_mut(chunk)
+            .zip(v.par_chunks_mut(chunk))
+            .zip(s.par_chunks_mut(chunk * halves))
+            .enumerate()
+            .for_each(|(k, ((c, v), s))| {
+                pack_range(cloud, start + first + k * chunk, c, v, s, sh_degree)
+            });
+        // On this thread: wgpu 30's `WriteOnly` (a `&mut [u8]` that can't be
+        // read, for write-combined memory) isn't `Send` for slices.
+        let bytes = |per_splat: usize| first * per_splat..(first + len) * per_splat;
+        centers
+            .slice(bytes(16))
+            .copy_from_slice(bytemuck::cast_slice(c));
+        covs.slice(bytes(COV_BYTES as usize))
+            .copy_from_slice(bytemuck::cast_slice(v));
+        sh.slice(bytes(halves * 2))
+            .copy_from_slice(bytemuck::cast_slice(s));
+    }
 }
 
 /// Packs splats `start..start + centers.len()` into the given output slices.
@@ -1613,24 +1629,41 @@ impl GpuSplats {
         ranges: &[Range<usize>],
     ) {
         assert_eq!(cloud.len(), self.len(), "splat count changed");
+        // Whole u32 words per splat, so offsets and sizes stay 4-byte aligned.
         let sh_bytes = u64::from(self.sh_words) * 4;
         for range in ranges.iter().filter(|r| !r.is_empty()) {
-            let packed = pack(cloud, range.clone(), self.sh_degree);
-            let first = range.start as u64;
-            queue.write_buffer(
-                &self.centers,
-                first * 16,
-                bytemuck::cast_slice(&packed.centers),
+            let (first, n) = (range.start as u64, range.len() as u64);
+            // Staging memory, copied into the buffers at the next submit.
+            let views = [
+                (&self.centers, 16),
+                (&self.covs, COV_BYTES),
+                (&self.sh, sh_bytes),
+            ]
+            .map(|(buffer, bytes)| {
+                let size = wgpu::BufferSize::new(n * bytes).expect("splats take bytes");
+                queue.write_buffer_with(buffer, first * bytes, size)
+            });
+            let (mut centers, mut covs, mut sh) = match views {
+                [Some(centers), Some(covs), Some(sh)] => (centers, covs, sh),
+                partial => {
+                    // wgpu has told the device's error handler why (out of
+                    // memory?). What did get staging memory gets zeros:
+                    // invisible splats rather than whatever it held.
+                    for mut view in partial.into_iter().flatten() {
+                        view.slice(..).fill(0);
+                    }
+                    log::error!("no staging memory for {n} splats");
+                    continue;
+                }
+            };
+            pack_into(
+                cloud,
+                range.start,
+                self.sh_degree,
+                centers.slice(..),
+                covs.slice(..),
+                sh.slice(..),
             );
-            queue.write_buffer(
-                &self.covs,
-                first * COV_BYTES,
-                bytemuck::cast_slice(&packed.covs),
-            );
-            // Whole u32 words per splat, so offsets and sizes stay 4-byte aligned.
-            if sh_bytes > 0 {
-                queue.write_buffer(&self.sh, first * sh_bytes, bytemuck::cast_slice(&packed.sh));
-            }
             self.moved();
         }
     }
@@ -1817,6 +1850,59 @@ mod tests {
         assert_eq!(sh_degree_of(45), 3);
         assert_eq!(sh_words(0), 2);
         assert_eq!(sh_words(3), 24);
+    }
+
+    #[test]
+    fn packing_into_staging_memory_matches_packing_each_splat() {
+        // More than a window, from an offset, at an SH degree with a padding
+        // half (2: 27 halves in 14 words) and one without (3).
+        let n = PACK_WINDOW + 1000;
+        let start = 7;
+        let mut cloud = SplatCloud::with_capacity(start + n, 45);
+        for i in 0..start + n {
+            let f = i as f32;
+            cloud.positions.push([f, -f, 0.5 * f]);
+            cloud.scales.push([-1.0, -2.0, f * 1e-5]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(f * 1e-4);
+            cloud.sh_dc.push([0.1, 0.2, 0.3]);
+            cloud
+                .sh_rest
+                .extend((0..45).map(|k| k as f32 * 0.01 + f * 1e-6));
+        }
+        for degree in [2, 3] {
+            let halves = sh_words(degree) as usize * 2;
+            let mut centers = vec![0u8; n * 16];
+            let mut covs = vec![0u8; n * COV_BYTES as usize];
+            // Not zero, to see that padding halves are written.
+            let mut sh = vec![0xAAu8; n * halves * 2];
+            pack_into(
+                &cloud,
+                start,
+                degree,
+                wgpu::WriteOnly::from_mut(centers.as_mut_slice()),
+                wgpu::WriteOnly::from_mut(covs.as_mut_slice()),
+                wgpu::WriteOnly::from_mut(sh.as_mut_slice()),
+            );
+
+            let mut want_centers = vec![[0.0f32; 4]; n];
+            let mut want_covs = vec![[0.0f32; 6]; n];
+            let mut want_sh = vec![0u16; n * halves];
+            pack_range(
+                &cloud,
+                start,
+                &mut want_centers,
+                &mut want_covs,
+                &mut want_sh,
+                degree,
+            );
+            assert!(centers == bytemuck::cast_slice::<_, u8>(&want_centers));
+            assert!(covs == bytemuck::cast_slice::<_, u8>(&want_covs));
+            assert!(
+                sh == bytemuck::cast_slice::<_, u8>(&want_sh),
+                "degree {degree}"
+            );
+        }
     }
 
     /// Camera at the origin looking down -Z; 90° FOV on a 100 px viewport

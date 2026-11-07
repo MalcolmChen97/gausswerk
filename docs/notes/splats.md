@@ -5,7 +5,9 @@
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
   brightness = a linear 3×3 colour matrix, plus opacity), all baked exactly into SH on merge,
   copy and export. Commands: `AddLayer` (paste/duplicate/import; shown right above the active
-  layer), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
+  layer; it hands its splats to the document on apply and takes them back with
+  `SplatCloud::split_off` on revert, so the history holds no second copy; a grown or shrunk SH
+  layout marks every splat dirty), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
   `SetLayerOrder`, `Batch`. `extract_world` / `flatten` give world-space copies. Display order
   is separate from the indices: `Document::layer_order` (bottom to top; may be stale or
   incomplete, read it through `layers_in_order`, which puts unlisted layers on top); only for
@@ -90,3 +92,14 @@
   count when splats are removed (undo of paste), grows by 25 % with a GPU-side copy when they
   don't fit, and uploads everything only if the SH layout changes. Layer settings need no
   dirty marks (the layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.
+  `write_splats` (also the first upload) packs straight into wgpu's staging memory
+  (`Queue::write_buffer_with`): rayon packs 65536 splats at a time into a reused window, copied
+  into the staging views on the calling thread (wgpu 30's `WriteOnly<[u8]>` isn't `Send`).
+  Packing it all into `Vec`s for `write_buffer` held the packed splats twice (gigabytes on a
+  big scene). `SplatCloud::append` grows its `Vec`s by what's needed plus a sixteenth, not
+  double (a small paste into a just-loaded big scene doubled its reservation). House scene
+  (19.8M splats, SH 0), duplicating 17.8M: peak private memory 11.1 → 9.6 GB, ~8.6 → ~7.7 GB
+  after, loading 4.9 → 4.3 GB; undo of the duplicate 85 → 190 ms (`split_off` copies 1 GB).
+  Most of the rest is the GPU buffers (~97 B per splat at SH 0, with 25 % headroom): Windows
+  charges commit for them (WDDM backs evictable video memory), hence private memory far above
+  the working set, and growing them keeps old and new alive until the copy is done.

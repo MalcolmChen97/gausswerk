@@ -391,7 +391,14 @@ impl Command for Batch {
 /// above the active layer. The new layer becomes active.
 pub struct AddLayer {
     name: String,
+    /// The splats to add while the command isn't applied. Applying hands them
+    /// to the document and reverting takes them back, so the history holds no
+    /// second copy of them (gigabytes when duplicating a big scene).
     data: SplatCloud,
+    /// `data`'s own SH count and whether it had a Mip-Splatting filter: the
+    /// document may give the splats more of both (zeros), dropped on revert.
+    data_sh_rest_count: usize,
+    data_has_filter: bool,
     layer: Layer,
     select: bool,
     /// Filled in on apply, for revert.
@@ -407,6 +414,8 @@ impl AddLayer {
     pub fn new(name: impl Into<String>, data: SplatCloud, layer: Layer, select: bool) -> Self {
         Self {
             name: name.into(),
+            data_sh_rest_count: data.sh_rest_count,
+            data_has_filter: data.filter_3d.is_some(),
             data,
             layer,
             select,
@@ -433,10 +442,13 @@ impl Command for AddLayer {
         self.old_sh_rest_count = doc.splats.sh_rest_count;
         self.old_active = doc.active_layer;
         // Keep the richest color data of the two.
-        if self.data.sh_rest_count > doc.splats.sh_rest_count {
-            doc.splats.set_sh_rest_count(self.data.sh_rest_count);
+        // Taken (leaving an empty cloud) and dropped after the copy.
+        let data = std::mem::take(&mut self.data);
+        if data.sh_rest_count > doc.splats.sh_rest_count {
+            doc.splats.set_sh_rest_count(data.sh_rest_count);
         }
-        doc.splats.append(&self.data);
+        doc.splats.append(&data);
+        drop(data);
         let layer = doc.layers.len();
         doc.layers.push(self.layer.clone());
         let mut state = SplatState::default();
@@ -454,16 +466,30 @@ impl Command for AddLayer {
         order.insert(above, layer);
         doc.layer_order = order;
         doc.active_layer = layer;
-        // Only the appended splats are new. (If the SH layout grew, a renderer
-        // notices that on its own and uploads everything.)
+        // Only the appended splats are new, unless the SH layout grew, which
+        // changes every splat's SH. (The app's sync uploads everything then
+        // and writes no ranges, so marking them all costs it nothing.)
         let added = self.start..doc.splats.len();
-        doc.dirty.splats.mark_range(added.clone());
+        if doc.splats.sh_rest_count != self.old_sh_rest_count {
+            doc.dirty.splats.mark_all();
+        } else {
+            doc.dirty.splats.mark_range(added.clone());
+        }
         doc.dirty.state.mark_range(added);
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        doc.splats.truncate(self.start);
-        doc.splats.set_sh_rest_count(self.old_sh_rest_count);
+        // Later commands are undone already, so the tail is what apply added.
+        let mut data = doc.splats.split_off(self.start);
+        data.set_sh_rest_count(self.data_sh_rest_count);
+        if !self.data_has_filter {
+            data.filter_3d = None;
+        }
+        self.data = data;
+        if doc.splats.sh_rest_count != self.old_sh_rest_count {
+            doc.splats.set_sh_rest_count(self.old_sh_rest_count);
+            doc.dirty.splats.mark_all();
+        }
         if doc
             .splats
             .filter_3d
@@ -477,8 +503,9 @@ impl Command for AddLayer {
         doc.layers.pop();
         doc.layer_order = std::mem::take(&mut self.old_order);
         doc.active_layer = self.old_active;
-        // Nothing to mark: the remaining splats are unchanged, and renderers
-        // notice the smaller count themselves.
+        // Otherwise nothing to mark: the remaining splats are unchanged (a
+        // missing filter is a zero one), and renderers notice the smaller
+        // count themselves.
     }
 }
 
@@ -710,6 +737,40 @@ mod tests {
             c.sh_rest.extend((0..9).map(|k| k as f32 * 0.1));
         }
         c
+    }
+
+    #[test]
+    fn add_layer_hands_its_splats_to_the_document_and_back() {
+        // Fewer SH coefficients and no filter than the document, then more
+        // and a filter: the splats come back from undo as they were given.
+        let mut plain = SplatCloud::with_capacity(2, 0);
+        for i in 0..2 {
+            plain.positions.push([i as f32, 1.0, 0.0]);
+            plain.scales.push([0.0; 3]);
+            plain.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            plain.opacities.push(0.5);
+            plain.sh_dc.push([0.1; 3]);
+        }
+        let mut filtered = cloud(3);
+        filtered.filter_3d = Some(vec![0.01, 0.02, 0.03]);
+
+        for (base, added) in [(filtered.clone(), plain.clone()), (plain, filtered)] {
+            let mut doc = Document::new(base, "a");
+            crate::assert_undoes(
+                &mut doc,
+                AddLayer::new("Add", added.clone(), Layer::new("b"), false),
+            );
+
+            let mut add = AddLayer::new("Add", added.clone(), Layer::new("b"), false);
+            add.apply(&mut doc);
+            assert!(add.data.is_empty(), "the history keeps no copy");
+            add.revert(&mut doc);
+            let back = &add.data;
+            assert_eq!(back.positions, added.positions);
+            assert_eq!(back.sh_rest_count, added.sh_rest_count);
+            assert_eq!(back.sh_rest, added.sh_rest);
+            assert_eq!(back.filter_3d, added.filter_3d);
+        }
     }
 
     #[test]

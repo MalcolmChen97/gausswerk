@@ -144,14 +144,13 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
 - Lower memory peaks when big edits add splats. Duplicating 17.8M of the house scene's 19.8M
-  splats peaks at ~11 GB (~3.5 GB before it), ~8.7 GB after. Two ~1 GB savings:
-  - Pack splats straight into wgpu's staging memory (`Queue::write_buffer_with`) in
-    `GpuSplats::write_splats` and the first upload, instead of packing into `Vec`s that
-    `write_buffer` then copies (the packed data exists twice; loading peaks too).
-  - `SplatCloud::append`: reserve exactly what's added rather than letting each `Vec`
-    double (39.5M slots reserved for 37.6M splats, the old arrays alive during the copy).
-  Also unexplained: ~1.5 GB of the peak, and why most of the 8.7 GB after it is committed but
-  not in the working set (grown capacity? driver-mapped staging?).
+  splats (SH 0) peaks at ~9.6 GB (~3.3 GB before it), ~7.7 GB after (see `splats.md`). What's
+  left is mostly GPU buffers, which Windows charges commit for: ~97 B per splat, sized for
+  1.25× the splats, and `SplatRenderer::resize` keeps the old ones (~1.9 GB) alive next to
+  the new (~4.6 GB) until its copy is done. Ideas:
+  - The scratch buffers (projected records 28 B, sort keys/values 16 B per splat) aren't
+    copied: drop the old ones before making the new.
+  - Less headroom when the growth itself is big (the 25 % is for repeated pastes).
 - Chunked buffers beyond the per-binding limit.
 
 ## Command line

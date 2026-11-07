@@ -250,10 +250,10 @@ fn unmarked(old: &Snapshot, new: &Snapshot, dirty: &Dirty) -> Result<(), String>
                 let k = b.sh_rest_count;
                 bits(&a.sh_rest[i * k..(i + 1) * k]) != bits(&b.sh_rest[i * k..(i + 1) * k])
             }
-            || match (&a.filter_3d, &b.filter_3d) {
-                (Some(x), Some(y)) => x[i].to_bits() != y[i].to_bits(),
-                (None, None) => false,
-                _ => true,
+            // A missing Mip-Splatting filter is the same as a zero one.
+            || {
+                let filter = |c: &SplatCloud| c.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+                filter(a).to_bits() != filter(b).to_bits()
             };
         if data_changed && !dirty.splats.contains(i) {
             return Err(format!(
