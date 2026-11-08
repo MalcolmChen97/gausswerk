@@ -31,25 +31,25 @@ pub struct LayerReport {
 /// for layers without any (meshes, empty or hidden ones). Two passes over
 /// the splats.
 pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
-    let cloud = &doc.splats;
+    let cloud = doc.splats();
     let n = cloud.sh_rest_count;
     let skip = SplatState::HIDDEN | SplatState::DELETED;
-    let shown = |i: usize| doc.state[i].0 & skip == 0;
-    let mut counts = vec![0usize; doc.layers.len()];
+    let shown = |i: usize| doc.states()[i].0 & skip == 0;
+    let mut counts = vec![0usize; doc.layers().len()];
     for i in (0..cloud.len()).filter(|&i| shown(i)) {
-        if let Some(c) = counts.get_mut(doc.layer_of[i] as usize) {
+        if let Some(c) = counts.get_mut(doc.layer_of()[i] as usize) {
             *c += 1;
         }
     }
     // Per layer: take every `stride`th splat; how many to skip until the next.
     let strides: Vec<usize> = counts.iter().map(|c| c.div_ceil(SAMPLES).max(1)).collect();
-    let mut wait = vec![0usize; doc.layers.len()];
-    let colors: Vec<_> = doc.layers.iter().map(|l| l.adjust.matrix()).collect();
+    let mut wait = vec![0usize; doc.layers().len()];
+    let colors: Vec<_> = doc.layers().iter().map(|l| l.adjust.matrix()).collect();
     // Opacity in view-dependent splats, and in all.
-    let mut sums = vec![(0.0f32, 0.0f32); doc.layers.len()];
+    let mut sums = vec![(0.0f32, 0.0f32); doc.layers().len()];
     if n > 0 {
         for i in (0..cloud.len()).filter(|&i| shown(i)) {
-            let layer = doc.layer_of[i] as usize;
+            let layer = doc.layer_of()[i] as usize;
             let Some(w) = wait.get_mut(layer) else {
                 continue;
             };
@@ -103,7 +103,7 @@ mod tests {
             "{report:?}"
         );
         // Hidden splats don't count.
-        doc.state[0].set(SplatState::HIDDEN, true);
+        doc.set_flags(&[0], SplatState::HIDDEN, true);
         assert!(layer_reports(&doc)[0].unwrap().view_dependent < 1e-4);
     }
 }

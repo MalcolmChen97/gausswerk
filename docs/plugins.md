@@ -280,7 +280,7 @@ out what your format doesn't have, and the app keeps its own. Opening one replac
 scene, as a `.gwproj` does; the built-in `.gwproj` is a `ProjectFormat` too. Other
 formats that can write are listed under File → "Export scene as", and `write(scene,
 out)` gets the whole scene. Its document still holds deleted splats and removed layers
-(for undo), so skip those (`state[i].is_deleted()`, `layer.removed`). `out` can seek,
+(for undo), so skip those (`states()[i].is_deleted()`, `layer.removed`). `out` can seek,
 as zip writers need. Exporting doesn't count as saving: the scene stays unsaved, and
 Save Project still writes a `.gwproj`. `xyz_scene_format.rs` reads and writes layers of
 XYZ points with a camera.
@@ -294,8 +294,9 @@ formats; the app reads those itself.
 ## Editing the document
 
 Tools and panels never change the document directly. They read `ctx.document` (a
-`gw_core::Document`: splats as a structure of arrays, per-splat state flags, layers,
-mesh faces) and ask the app for changes through the context. Every change is a
+`gw_core::Document`: `splats()` as a structure of arrays, `states()` (per-splat flags),
+`layer_of()`, `layers()`, `layer_order()`, mesh `faces()`; all slices, as cheap to read
+as fields) and ask the app for changes through the context. Every change is a
 `gw_core::Command` run with `ctx.execute(command)`, so it goes in the undo history with
 everyone else's.
 
@@ -309,17 +310,30 @@ Look for a command in `gw_core` before writing your own:
 - your plugin's own data: `plugin_data::SetPluginData` (below);
 - several at once, as one undo step: `Batch::of(name, [boxed(a), boxed(b)])`.
 
-A command of your own implements `name`, `apply` and `revert`. If it changes splats'
-data or state flags, it must also mark them in `doc.dirty` (`splats` or `state`), which
-tells the renderer what to upload again; layer settings and plugin data need nothing.
-Copy one from `gw-core/src/selection.rs`. Deleting never removes splats: it sets their `DELETED` flag,
+A command of your own implements `name`, `apply` and `revert`, and changes the
+document only through its editing methods, which keep it consistent and tell the
+renderer what to upload again:
+
+- `doc.edit_splats(&indices)` opens the splat data for changing in place and marks
+  those splats: `edit.splats` has the arrays as slices (`positions`, `scales`,
+  `sh_dc`, `sh_rest_of(i)`, ...), and `edit.layer(i)`, `edit.states` and
+  `edit.layer_of` can be read alongside. Name the splats you change (a slice of
+  indices, a range, or `Touch::All`); `assert_undoes` (below) catches a change to
+  others.
+- `doc.edit_states(&indices)` does the same for the state flags, and
+  `doc.set_flags(&indices, SplatState::HIDDEN, true)` is the common case in one call.
+- `doc.layer_mut(i)` for a layer's settings, `doc.plugin_data_mut()`,
+  `doc.set_layer_order(..)`, `doc.add_layer(..)` / `undo_add_layer(..)`,
+  `doc.move_to_layer(..)`.
+
+Copy one from `gw-core/src/selection.rs` or `crop.rs`. Deleting never removes splats: it sets their `DELETED` flag,
 and the splats are dropped only when the file is saved, which keeps undo cheap.
 
 Test each command of your own with `gw_core::assert_undoes(&mut doc, command)`: it
 applies the command, undoes and redoes it twice, and panics with what differs if an
 undo doesn't bring back the document, a redo doesn't give the same result as the
 first apply (a common slip when `apply` caches what it found the first time), or a
-step changes splats without marking them in `doc.dirty`. Splat data compares with a
+step changes other splats than those it opened with `edit_splats`/`edit_states`. Splat data compares with a
 small tolerance, so a transform undone by its inverse passes.
 
 Edits only run while `ctx.can_edit` is true. They're dropped while a selection is

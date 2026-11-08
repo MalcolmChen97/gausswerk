@@ -598,7 +598,7 @@ impl Tool for WasmTool {
         _faces: &FaceHits,
         doc: &Document,
     ) -> Option<Box<dyn Command>> {
-        let indices = indices(hits, doc.state.len());
+        let indices = indices(hits, doc.states().len());
         let outcome = match self.instance.hits(&self.info.id, &indices, doc) {
             Ok((actions, edits)) => Ok(edit::outcome(&self.info.name, actions, edits, doc)),
             Err(e) => Err(e.to_string()),

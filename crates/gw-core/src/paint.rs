@@ -11,7 +11,7 @@
 use glam::{Mat3, Vec3};
 
 use crate::primitive::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
-use crate::{Command, Document, SplatState};
+use crate::{Command, Document, SplatState, SplatsEdit};
 
 mod faces;
 
@@ -151,7 +151,7 @@ pub fn falloff(d: f32, hardness: f32) -> f32 {
 
 /// The layer color matrices (local → display) and their inverses, per layer.
 fn layer_colors(doc: &Document) -> Vec<(Mat3, Mat3)> {
-    doc.layers
+    doc.layers()
         .iter()
         .map(|l| {
             let m = l.adjust.matrix();
@@ -174,9 +174,9 @@ pub fn average_color(doc: &Document, indices: &[u32], weights: &[f32]) -> Option
     let (mut sum, mut total) = (Vec3::ZERO, 0.0);
     for (&i, &w) in indices.iter().zip(weights) {
         let i = i as usize;
-        let alpha = 1.0 / (1.0 + (-doc.splats.opacities[i]).exp());
-        let m = colors[doc.layer_of[i] as usize].0;
-        let rgb = (m * sh_dc_to_rgb(doc.splats.sh_dc[i])).clamp(Vec3::ZERO, Vec3::ONE);
+        let alpha = 1.0 / (1.0 + (-doc.splats().opacities[i]).exp());
+        let m = colors[doc.layer_of()[i] as usize].0;
+        let rgb = (m * sh_dc_to_rgb(doc.splats().sh_dc[i])).clamp(Vec3::ZERO, Vec3::ONE);
         sum += rgb * alpha * w;
         total += alpha * w;
     }
@@ -198,8 +198,9 @@ struct Before {
     dc: Vec<[f32; 3]>,
     rest: Vec<f32>,
     opacities: Vec<f32>,
-    /// Faded-out splats get deleted.
-    state: Vec<SplatState>,
+    /// The splats that faded out (and were deleted), with their state
+    /// from before.
+    faded: Vec<(u32, SplatState)>,
 }
 
 impl PaintSplats {
@@ -241,29 +242,34 @@ impl Command for PaintSplats {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        let n = doc.splats.sh_rest_count;
         let colors = layer_colors(doc);
         let count = self.indices.len();
+        let SplatsEdit {
+            splats: cloud,
+            states,
+            layer_of,
+            layers,
+        } = doc.edit_splats(&self.indices);
+        let n = cloud.sh_rest_count;
         let mut before = Before {
             dc: Vec::with_capacity(count),
             rest: Vec::with_capacity(count * n),
             opacities: Vec::with_capacity(count),
-            state: Vec::with_capacity(count),
+            faded: Vec::new(),
         };
-        let mut deleted = false;
         for (&i, &w) in self.indices.iter().zip(&self.weights) {
             let i = i as usize;
-            before.dc.push(doc.splats.sh_dc[i]);
-            before.opacities.push(doc.splats.opacities[i]);
-            before.state.push(doc.state[i]);
-            let coeffs = &mut doc.splats.sh_rest[i * n..(i + 1) * n];
+            before.dc.push(cloud.sh_dc[i]);
+            before.opacities.push(cloud.opacities[i]);
+            let coeffs = &mut cloud.sh_rest[i * n..(i + 1) * n];
             before.rest.extend_from_slice(coeffs);
+            let layer = layer_of[i] as usize;
 
             if self.paint.recolor {
-                let (m, inverse) = colors[doc.layer_of[i] as usize];
-                let base = m * sh_dc_to_rgb(doc.splats.sh_dc[i]);
+                let (m, inverse) = colors[layer];
+                let base = m * sh_dc_to_rgb(cloud.sh_dc[i]);
                 let painted = self.paint.apply(base, w);
-                doc.splats.sh_dc[i] = rgb_to_sh_dc(inverse * painted);
+                cloud.sh_dc[i] = rgb_to_sh_dc(inverse * painted);
                 let k = self.paint.rest_factor(w);
                 if k != 1.0 {
                     coeffs.iter_mut().for_each(|c| *c *= k);
@@ -272,42 +278,51 @@ impl Command for PaintSplats {
 
             // Opacity as seen includes the layer's; a layer faded out
             // completely shows nothing to paint against.
-            let layer_opacity = doc.layer(i).adjust.opacity;
+            let layer_opacity = layers[layer].adjust.opacity;
             if self.paint.set_opacity && layer_opacity > 1e-4 {
-                let seen = sigmoid(doc.splats.opacities[i]) * layer_opacity;
+                let seen = sigmoid(cloud.opacities[i]) * layer_opacity;
                 let painted = self.paint.apply_opacity(seen, w);
                 if painted < MIN_OPACITY {
-                    let state = &mut doc.state[i];
-                    state.set(SplatState::DELETED, true);
-                    state.set(SplatState::SELECTED, false);
-                    deleted = true;
+                    before.faded.push((i as u32, states[i]));
                 } else {
-                    doc.splats.opacities[i] = logit(painted / layer_opacity);
+                    cloud.opacities[i] = logit(painted / layer_opacity);
                 }
             }
         }
-        self.before = Some(before);
-        doc.dirty.splats.mark_indices(&self.indices);
-        if deleted {
-            doc.dirty.state.mark_indices(&self.indices);
+        // Faded-out splats get deleted (and so deselected).
+        let faded: Vec<u32> = before.faded.iter().map(|&(i, _)| i).collect();
+        if !faded.is_empty() {
+            let states = doc.edit_states(&faded);
+            for &i in &faded {
+                let state = &mut states[i as usize];
+                state.set(SplatState::DELETED, true);
+                state.set(SplatState::SELECTED, false);
+            }
         }
+        self.before = Some(before);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         let Some(before) = self.before.take() else {
             return;
         };
-        let n = doc.splats.sh_rest_count;
+        let mut cloud = doc.edit_splats(&self.indices).splats;
+        let n = cloud.sh_rest_count;
         for (k, &i) in self.indices.iter().enumerate() {
             let i = i as usize;
-            doc.splats.sh_dc[i] = before.dc[k];
-            doc.splats.sh_rest[i * n..(i + 1) * n]
+            cloud.sh_dc[i] = before.dc[k];
+            cloud
+                .sh_rest_of(i)
                 .copy_from_slice(&before.rest[k * n..(k + 1) * n]);
-            doc.splats.opacities[i] = before.opacities[k];
-            doc.state[i] = before.state[k];
+            cloud.opacities[i] = before.opacities[k];
         }
-        doc.dirty.splats.mark_indices(&self.indices);
-        doc.dirty.state.mark_indices(&self.indices);
+        let faded: Vec<u32> = before.faded.iter().map(|&(i, _)| i).collect();
+        if !faded.is_empty() {
+            let states = doc.edit_states(&faded);
+            for &(i, state) in &before.faded {
+                states[i as usize] = state;
+            }
+        }
     }
 }
 
@@ -330,14 +345,14 @@ mod tests {
     }
 
     fn rgb(doc: &Document, i: usize) -> Vec3 {
-        sh_dc_to_rgb(doc.splats.sh_dc[i])
+        sh_dc_to_rgb(doc.splats().sh_dc[i])
     }
 
     #[test]
     fn paints_with_weights_and_undoes_exactly() {
         let sky = Vec3::new(0.9, 0.95, 1.0);
         let mut doc = doc(&[sky, sky, sky]);
-        let before = (doc.splats.sh_dc.clone(), doc.splats.sh_rest.clone());
+        let before = (doc.splats().sh_dc.clone(), doc.splats().sh_rest.clone());
         let paint = Paint {
             color: Vec3::new(0.2, 0.5, 0.1),
             mode: PaintMode::Paint,
@@ -351,13 +366,13 @@ mod tests {
         assert!(rgb(&doc, 1).abs_diff_eq(sky, 1e-5));
         assert!(rgb(&doc, 2).abs_diff_eq(sky.lerp(paint.color, 0.5), 1e-5));
         // Fully painted: no view-dependent color left; half: half of it.
-        assert!(doc.splats.sh_rest[..9].iter().all(|&c| c == 0.0));
-        assert!((doc.splats.sh_rest[18] - 0.05).abs() < 1e-6);
-        assert!(!doc.dirty.splats.is_empty());
+        assert!(doc.splats().sh_rest[..9].iter().all(|&c| c == 0.0));
+        assert!((doc.splats().sh_rest[18] - 0.05).abs() < 1e-6);
+        assert!(!doc.dirty().splats.is_empty());
 
         history.undo(&mut doc);
-        assert_eq!(doc.splats.sh_dc, before.0);
-        assert_eq!(doc.splats.sh_rest, before.1);
+        assert_eq!(doc.splats().sh_dc, before.0);
+        assert_eq!(doc.splats().sh_rest, before.1);
     }
 
     #[test]
@@ -382,11 +397,11 @@ mod tests {
     #[test]
     fn paints_display_colors_through_the_layer_adjustment() {
         let mut doc = doc(&[Vec3::splat(0.5)]);
-        doc.layers[0].adjust = ColorAdjust {
+        doc.layer_mut(0).adjust = ColorAdjust {
             brightness: 0.5,
             ..Default::default()
         };
-        let m = doc.layers[0].adjust.matrix();
+        let m = doc.layers()[0].adjust.matrix();
         let paint = Paint {
             color: Vec3::new(0.2, 0.4, 0.3),
             strength: 1.0,
@@ -401,7 +416,7 @@ mod tests {
     }
 
     fn seen_opacity(doc: &Document, i: usize) -> f32 {
-        sigmoid(doc.splats.opacities[i]) * doc.layer(i).adjust.opacity
+        sigmoid(doc.splats().opacities[i]) * doc.layer(i).adjust.opacity
     }
 
     #[test]
@@ -409,9 +424,9 @@ mod tests {
         let gray = Vec3::splat(0.5);
         let mut doc = doc(&[gray, gray, gray]);
         // Seen through a half-transparent layer: each splat shows 0.25.
-        doc.layers[0].adjust.opacity = 0.5;
-        doc.state[0].set(SplatState::SELECTED, true);
-        let before = (doc.splats.opacities.clone(), doc.state.clone());
+        doc.layer_mut(0).adjust.opacity = 0.5;
+        doc.set_flags(&[0], SplatState::SELECTED, true);
+        let before = (doc.splats().opacities.clone(), doc.states().to_vec());
         let paint = Paint {
             recolor: false,
             set_opacity: true,
@@ -423,15 +438,18 @@ mod tests {
         let mut history = History::default();
         history.execute(&mut doc, Box::new(cmd));
         // Fully faded: deleted (and no longer selected); half: half as opaque.
-        assert!(doc.state[0].is_deleted() && !doc.state[0].is_selected());
-        assert!(!doc.state[1].is_deleted());
+        assert!(doc.states()[0].is_deleted() && !doc.states()[0].is_selected());
+        assert!(!doc.states()[1].is_deleted());
         assert!((seen_opacity(&doc, 1) - 0.125).abs() < 1e-5);
         assert_eq!(seen_opacity(&doc, 2), 0.25);
         // The color is left alone.
         assert_eq!(rgb(&doc, 1), gray);
-        assert!(doc.splats.sh_rest.iter().all(|&c| c == 0.1));
+        assert!(doc.splats().sh_rest.iter().all(|&c| c == 0.1));
         history.undo(&mut doc);
-        assert_eq!((doc.splats.opacities.clone(), doc.state.clone()), before);
+        assert_eq!(
+            (doc.splats().opacities.clone(), doc.states().to_vec()),
+            before
+        );
 
         // Toward a higher target, as seen through the layer.
         let paint = Paint {

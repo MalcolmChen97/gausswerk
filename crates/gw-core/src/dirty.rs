@@ -85,6 +85,17 @@ impl DirtyChunks {
         }
     }
 
+    /// Marks every chunk `other` marks.
+    pub fn mark_chunks(&mut self, other: &DirtyChunks) {
+        self.all |= other.all;
+        if self.bits.len() < other.bits.len() {
+            self.bits.resize(other.bits.len(), 0);
+        }
+        for (a, b) in self.bits.iter_mut().zip(&other.bits) {
+            *a |= b;
+        }
+    }
+
     /// Indices of the marked chunks of a cloud of `len` splats, in order
     /// (exact, unlike [`Self::ranges`], which merges them).
     pub fn chunks(&self, len: usize) -> impl Iterator<Item = usize> + '_ {

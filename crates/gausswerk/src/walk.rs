@@ -337,10 +337,10 @@ impl Walk {
         let Some(doc) = doc else {
             return;
         };
-        let scale = (doc.id, doc.units_per_meter);
+        let scale = (doc.id(), doc.units_per_meter());
         if self.scaled != Some(scale) {
             settings.units_per_meter = doc
-                .units_per_meter
+                .units_per_meter()
                 .unwrap_or_else(|| guess_units_per_meter(doc))
                 .clamp(
                     WalkSettings::MIN_UNITS_PER_METER,
@@ -349,8 +349,8 @@ impl Walk {
             self.scaled = Some(scale);
         }
         let key = GridKey {
-            document: doc.id,
-            revision: doc.revision,
+            document: doc.id(),
+            revision: doc.revision(),
             up: camera.up,
         };
         let cell = settings.cell();
@@ -494,14 +494,14 @@ const ASSUMED_SCENE_RADIUS: f32 = 8.0;
 /// [`ASSUMED_SCENE_RADIUS`]). Mesh-only scenes are in meters (glTF's unit).
 pub fn guess_units_per_meter(doc: &Document) -> f32 {
     // A sample of the visible splats is plenty for the scene's extent.
-    let stride = (doc.splats.len() / 100_000).max(1);
-    let points: Vec<[f32; 3]> = (0..doc.splats.len())
+    let stride = (doc.splats().len() / 100_000).max(1);
+    let points: Vec<[f32; 3]> = (0..doc.splats().len())
         .step_by(stride)
-        .filter(|&i| !doc.state[i].is_deleted() && doc.layer(i).is_shown() && doc.is_kept(i))
+        .filter(|&i| !doc.states()[i].is_deleted() && doc.layer(i).is_shown() && doc.is_kept(i))
         .map(|i| {
-            let model = doc.layer_matrix(doc.layer_of[i] as usize);
+            let model = doc.layer_matrix(doc.layer_of()[i] as usize);
             model
-                .transform_point3(doc.splats.positions[i].into())
+                .transform_point3(doc.splats().positions[i].into())
                 .into()
         })
         .collect();

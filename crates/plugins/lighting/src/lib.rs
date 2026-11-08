@@ -99,7 +99,7 @@ impl LightingPanel {
             }
         });
         if !self.capture.ui(ui) {
-            let has_splats = !ctx.document.splats.is_empty();
+            let has_splats = !ctx.document.splats().is_empty();
             if ui
                 .add_enabled(has_splats, egui::Button::new("Capture from splats"))
                 .on_hover_text(
@@ -317,12 +317,12 @@ struct RelightWarnings {
 
 impl RelightWarnings {
     fn get(&mut self, doc: &Document) -> &[RelightWarning] {
-        let key = (doc.id, doc.revision);
+        let key = (doc.id(), doc.revision());
         if self.key != Some(key) {
             self.key = Some(key);
             let reports = gw_core::relight::layer_reports(doc);
             self.warnings = doc
-                .layers
+                .layers()
                 .iter()
                 .zip(reports)
                 .filter(|(layer, _)| layer.relit)

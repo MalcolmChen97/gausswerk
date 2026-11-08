@@ -81,24 +81,24 @@ impl LayersPanel {
     fn counts(&mut self, ctx: &EditorContext<'_>) -> Vec<usize> {
         let doc = ctx.document;
         if let Some((key, counts)) = &self.counts
-            && *key == (doc.id, doc.revision)
-            && counts.len() == doc.layers.len()
+            && *key == (doc.id(), doc.revision())
+            && counts.len() == doc.layers().len()
         {
             return counts.clone();
         }
         let mut counts = doc.layer_counts();
         // Mesh layers count triangles.
-        for (count, layer) in counts.iter_mut().zip(&doc.layers) {
+        for (count, layer) in counts.iter_mut().zip(doc.layers()) {
             if let Some(scene) = layer.mesh_scene() {
                 *count = scene.stats().triangles;
             }
         }
-        self.counts = Some(((doc.id, doc.revision), counts.clone()));
+        self.counts = Some(((doc.id(), doc.revision()), counts.clone()));
         counts
     }
 
     pub(crate) fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {
-        let old = ctx.document.layers[index].clone();
+        let old = ctx.document.layers()[index].clone();
         if old != new {
             ctx.execute(SetLayer {
                 name: name.into(),
@@ -113,11 +113,14 @@ impl LayersPanel {
     /// to bottom as shown.
     fn merge_targets(ctx: &EditorContext<'_>, layer: usize) -> Vec<usize> {
         let doc = ctx.document;
-        doc.layers_in_order()
-            .into_iter()
+        doc.layer_order()
+            .iter()
             .rev()
+            .copied()
             .filter(|&l| {
-                l != layer && !doc.layers[l].removed && doc.layers[l].same_kind(&doc.layers[layer])
+                l != layer
+                    && !doc.layers()[l].removed
+                    && doc.layers()[l].same_kind(&doc.layers()[layer])
             })
             .collect()
     }
@@ -130,12 +133,12 @@ impl LayersPanel {
                 let name = if visible { "Show Layer" } else { "Hide Layer" };
                 let layer = Layer {
                     visible,
-                    ..doc.layers[index].clone()
+                    ..doc.layers()[index].clone()
                 };
                 Self::set_layer(ctx, index, name, layer);
             }
             Action::SetCropEnabled(index, enabled) => {
-                let old = &doc.layers[index];
+                let old = &doc.layers()[index];
                 let layer = Layer {
                     crop: old
                         .crop
@@ -147,33 +150,33 @@ impl LayersPanel {
                 Self::set_layer(ctx, index, name, layer);
             }
             Action::StartRename(index) => {
-                self.renaming = Some((index, doc.layers[index].name.clone()));
+                self.renaming = Some((index, doc.layers()[index].name.clone()));
             }
             Action::Rename(index, name) => {
                 let name = name.trim();
                 if !name.is_empty() {
                     let layer = Layer {
                         name: name.to_owned(),
-                        ..doc.layers[index].clone()
+                        ..doc.layers()[index].clone()
                     };
                     Self::set_layer(ctx, index, "Rename Layer", layer);
                 }
             }
             Action::Duplicate(index) => {
-                let mut copy = doc.layers[index].clone();
+                let mut copy = doc.layers()[index].clone();
                 copy.name = format!("{} copy", copy.name);
                 if copy.is_mesh() {
                     ctx.execute(AddLayer::mesh("Duplicate Layer", copy));
                 } else {
                     // The splats as they are in the layer's own space, so the
                     // copy keeps the same transform and color settings.
-                    let members: Vec<u32> = (0..doc.splats.len() as u32)
+                    let members: Vec<u32> = (0..doc.splats().len() as u32)
                         .filter(|&i| {
-                            doc.layer_of[i as usize] as usize == index
-                                && !doc.state[i as usize].is_deleted()
+                            doc.layer_of()[i as usize] as usize == index
+                                && !doc.states()[i as usize].is_deleted()
                         })
                         .collect();
-                    let data = doc.splats.subset(&members);
+                    let data = doc.splats().subset(&members);
                     ctx.execute(AddLayer::new("Duplicate Layer", data, copy, false));
                 }
             }
@@ -210,8 +213,8 @@ impl LayersPanel {
         actions: &mut Vec<Action>,
     ) {
         let doc = ctx.document;
-        let layer = &doc.layers[index];
-        let live_layers = doc.layers.iter().filter(|l| !l.removed).count();
+        let layer = &doc.layers()[index];
+        let live_layers = doc.layers().iter().filter(|l| !l.removed).count();
         if ui.button("Rename").clicked() {
             actions.push(Action::StartRename(index));
             ui.close();
@@ -266,7 +269,7 @@ impl LayersPanel {
             ui.menu_button("Merge into", |ui| {
                 for target in targets {
                     if ui
-                        .button(&ctx.document.layers[target].name)
+                        .button(&ctx.document.layers()[target].name)
                         .on_hover_text(
                             "Move this layer's content into that layer, keeping its look \
                              (transform and color are baked in)",
@@ -288,7 +291,7 @@ impl LayersPanel {
 
     /// The highest SH band the document stores, for every splat.
     fn stored_band(ctx: &EditorContext<'_>) -> u8 {
-        let per = ctx.document.splats.sh_rest_count / 3;
+        let per = ctx.document.splats().sh_rest_count / 3;
         (0..=sh_bands::MAX_BAND)
             .rev()
             .find(|&b| sh_bands::coefficients(b) <= per)
@@ -339,12 +342,12 @@ impl LayersPanel {
         let counts = self.counts(ctx);
         let stored_band = Self::stored_band(ctx);
         let doc = ctx.document;
-        let active = doc.active_layer;
+        let active = doc.active_layer();
         let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
         let mut rows = Vec::new();
         // Top of the list = top of the order.
-        for index in doc.layers_in_order().into_iter().rev() {
-            let layer = &doc.layers[index];
+        for &index in doc.layer_order().iter().rev() {
+            let layer = &doc.layers()[index];
             if layer.removed {
                 continue;
             }
@@ -468,7 +471,7 @@ impl LayersPanel {
             return;
         };
         let t = (pointer.y - rect.top()) / rect.height().max(1.0);
-        let mergeable = target != dragged && doc.layers[target].same_kind(&doc.layers[dragged]);
+        let mergeable = target != dragged && doc.layers()[target].same_kind(&doc.layers()[dragged]);
         let drop = if mergeable && (0.25..=0.75).contains(&t) {
             Drop::Into(target)
         } else {
@@ -495,7 +498,7 @@ impl LayersPanel {
         let hint = match drop {
             Drop::Into(target) => {
                 painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
-                format!("Merge into {}", doc.layers[target].name)
+                format!("Merge into {}", doc.layers()[target].name)
             }
             Drop::Beside { above, .. } => {
                 let y = if above { rect.top() } else { rect.bottom() };
@@ -576,9 +579,9 @@ impl Panel for LayersPanel {
             .auto_shrink([false, true])
             .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
-        let active = ctx.document.active_layer;
+        let active = ctx.document.active_layer();
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&ctx.document.layers[active].name).strong());
+            ui.label(egui::RichText::new(&ctx.document.layers()[active].name).strong());
             ui.menu_button("Layer ⏷", |ui| {
                 Self::layer_menu(ui, ctx, active, &mut actions);
             });

@@ -20,7 +20,7 @@ use gw_plugin_api::gw_core::Command as Edit;
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
 use gw_plugin_api::gw_core::{
-    Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Trs,
+    Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
     CameraFocus, EditorContext, FileFormats, Job, JobError, JobOutput, LightingSettings,
@@ -96,7 +96,7 @@ fn document() -> Document {
         cloud.sh_dc.push([if i == 1 { 1.8 } else { 0.0 }; 3]);
     }
     let mut doc = Document::new(cloud, "test");
-    doc.state[0].set(SplatState::HIDDEN, true);
+    doc.set_flags(&[0], SplatState::HIDDEN, true);
     doc
 }
 
@@ -147,7 +147,7 @@ fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
 #[test]
 fn selections_combine_with_the_current_one_and_ignore_bad_indices() {
     let mut doc = document();
-    doc.state[4].set(SplatState::SELECTED, true);
+    doc.set_flags(&[4], SplatState::SELECTED, true);
     let change = selection_change(&doc, &[4, 5, u32::MAX], SelectionMode::Subtract, "x".into());
     // Only splat 4 flips back.
     assert_eq!(change.map(|c| c.len()), Some(1));
@@ -442,8 +442,9 @@ fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
     harness.get_by_label("Again").click();
     harness.run();
     harness.get_by_label("Viewed 2 times");
-    // An edit, an undo or another file.
-    harness.state_mut().doc.revision += 1;
+    // An edit, an undo or another file (any change to a layer bumps the
+    // revision).
+    harness.state_mut().doc.layer_mut(0);
     harness.run();
     harness.get_by_label("Viewed 3 times");
 }
@@ -635,7 +636,7 @@ fn a_panel_draws_in_the_scene_while_its_plugin_says_so() {
     };
     let mut app = App::new(plugin, "Opacity Filter");
     // The layer moved up by 10: overlays are in world space.
-    app.doc.layers[0].transform = Trs {
+    app.doc.layer_mut(0).transform = Trs {
         translation: Vec3::new(0.0, 10.0, 0.0),
         ..Trs::IDENTITY
     };
@@ -905,7 +906,7 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
     let (data, read) = std::thread::spawn(move || {
         let xyz = formats.iter().find(|f| f.name() == "Point list (.xyz)");
         let mut data = Vec::new();
-        xyz.unwrap().write(&document().splats, false, &mut data)?;
+        xyz.unwrap().write(document().splats(), false, &mut data)?;
         let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
         format.read(&data).map(|read| (data, read))
     })
@@ -916,7 +917,8 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
 
     // Past the plugin's chunks of 65536 splats, positions exactly as they
     // were, base colors to the nearest of 256 levels.
-    let cloud = document().splats;
+    let doc = document();
+    let cloud = doc.splats();
     assert_eq!(read.cloud.positions, cloud.positions);
     assert!(!read.antialiased);
     let base = |dc: f32| (0.5 + 0.282_094_8 * dc).clamp(0.0, 1.0);
@@ -1003,7 +1005,7 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
         .update("isolated", &distance, &document())
         .expect("it takes the distance");
     let mut app = App::new(plugin, "Isolated Splats");
-    app.doc.splats.positions[10] = [10.0, 100.0, 0.0];
+    app.doc.edit_splats(&[10]).splats.positions[10] = [10.0, 100.0, 0.0];
     let mut harness = harness(app);
     harness.run();
     harness.get_by_label("Select Isolated").click();
@@ -1021,7 +1023,7 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     let mut command = output.command.expect("an edit");
     command.apply(&mut app.doc);
     assert_eq!(app.doc.selected_count(), 1);
-    assert!(app.doc.state[10].is_selected());
+    assert!(app.doc.states()[10].is_selected());
 }
 
 /// The selection by GPU filter among `actions`: its shader's first
@@ -1063,7 +1065,7 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     assert_eq!(output.message, "GPU work asked for");
     let mut command = output.command.expect("an edit");
     command.apply(&mut doc);
-    assert!(doc.state[3].is_deleted());
+    assert!(doc.states()[3].is_deleted());
     let follow_up = output.follow_up.expect("GPU work to do");
     let mut actions = Vec::new();
     with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
@@ -1096,7 +1098,13 @@ fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
     // Splats 1, 11, 21, … white: a tenth of the selectable ones (splat 0
     // is hidden).
     let mut doc = document();
-    for (i, dc) in doc.splats.sh_dc.iter_mut().enumerate() {
+    for (i, dc) in doc
+        .edit_splats(Touch::All)
+        .splats
+        .sh_dc
+        .iter_mut()
+        .enumerate()
+    {
         *dc = [if i % 10 == 1 { 1.8 } else { 0.0 }; 3];
     }
     let mut actions = run_in_app(&mut registry, "Select Brightest 10%", &doc).expect("it runs");
@@ -1177,35 +1185,33 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     let faint = SPLATS / 3 - 1;
     assert_eq!(status.as_deref(), Some("49,999 faint splats deleted"));
     assert_eq!(doc.state_counts().deleted, faint);
-    assert!(doc.state[3].is_deleted() && !doc.state[0].is_deleted());
+    assert!(doc.states()[3].is_deleted() && !doc.states()[0].is_deleted());
     assert_eq!(done[0].name(), "Delete Faint Splats");
     undo(done, &mut doc);
     assert_eq!(doc.state_counts().deleted, 0);
 
     // Splat 1 is white, 2 grey; both selected.
-    doc.splats.set_sh_rest_count(9);
-    doc.splats.sh_rest[9..18].fill(0.5);
-    for i in [1, 2] {
-        doc.state[i].set(SplatState::SELECTED, true);
-    }
+    doc.set_sh_rest_count(9);
+    doc.edit_splats(&[1]).splats.sh_rest_of(1).fill(0.5);
+    doc.set_flags(&[1, 2], SplatState::SELECTED, true);
     let (done, _) = edit_in_app(&mut registry, "Grey Out Selection", &mut doc);
-    assert_eq!(doc.splats.sh_dc[1], [0.0; 3]);
-    assert_eq!(doc.splats.sh_rest[9..18], [0.0; 9]);
-    assert_eq!(doc.splats.sh_dc[4], [0.0; 3], "the rest as they were");
+    assert_eq!(doc.splats().sh_dc[1], [0.0; 3]);
+    assert_eq!(doc.splats().sh_rest[9..18], [0.0; 9]);
+    assert_eq!(doc.splats().sh_dc[4], [0.0; 3], "the rest as they were");
     undo(done, &mut doc);
-    assert_eq!(doc.splats.sh_dc[1], [1.8; 3]);
-    assert_eq!(doc.splats.sh_rest[9..18], [0.5; 9]);
+    assert_eq!(doc.splats().sh_dc[1], [1.8; 3]);
+    assert_eq!(doc.splats().sh_rest[9..18], [0.5; 9]);
 
     let (done, _) = edit_in_app(&mut registry, "Add Axis Splats", &mut doc);
-    assert_eq!(doc.splats.len(), SPLATS + 60);
-    assert_eq!(doc.layers.len(), 2);
-    assert_eq!(doc.layers[1].name, "Axes");
-    assert_eq!(doc.active_layer, 1);
+    assert_eq!(doc.splats().len(), SPLATS + 60);
+    assert_eq!(doc.layers().len(), 2);
+    assert_eq!(doc.layers()[1].name, "Axes");
+    assert_eq!(doc.active_layer(), 1);
     // The red row: along x, with red's coefficient up.
-    assert_eq!(doc.splats.positions[SPLATS + 1], [0.1, 0.0, 0.0]);
-    assert!(doc.splats.sh_dc[SPLATS][0] > 0.0 && doc.splats.sh_dc[SPLATS][1] < 0.0);
+    assert_eq!(doc.splats().positions[SPLATS + 1], [0.1, 0.0, 0.0]);
+    assert!(doc.splats().sh_dc[SPLATS][0] > 0.0 && doc.splats().sh_dc[SPLATS][1] < 0.0);
     undo(done, &mut doc);
-    assert_eq!(doc.splats.len(), SPLATS);
+    assert_eq!(doc.splats().len(), SPLATS);
 }
 
 #[test]
@@ -1219,7 +1225,7 @@ fn edits_are_made_in_order_and_checked_first() {
 
     // The selection is worked out after the delete.
     let (done, _) = edit_in_app(&mut registry, "Delete and Select", &mut doc);
-    assert!(doc.state[3].is_deleted() && doc.state[4].is_deleted());
+    assert!(doc.states()[3].is_deleted() && doc.states()[4].is_deleted());
     assert_eq!(doc.selected_indices(), [5]);
     undo(done, &mut doc);
     assert_eq!(doc.state_counts().deleted, 0);
@@ -1246,7 +1252,7 @@ fn a_job_deletes_splats_once_its_done() {
     };
     plugin.update("isolated", &distance, &document()).unwrap();
     let mut app = App::new(plugin, "Isolated Splats");
-    app.doc.splats.positions[10] = [10.0, 100.0, 0.0];
+    app.doc.edit_splats(&[10]).splats.positions[10] = [10.0, 100.0, 0.0];
     let mut harness = harness(app);
     harness.run();
     harness.get_by_label("Delete Isolated").click();
@@ -1262,7 +1268,7 @@ fn a_job_deletes_splats_once_its_done() {
     assert_eq!(output.message, "1 isolated splats deleted");
     let mut command = output.command.expect("an edit");
     command.apply(&mut app.doc);
-    assert!(app.doc.state[10].is_deleted());
+    assert!(app.doc.states()[10].is_deleted());
     assert_eq!(app.doc.state_counts().deleted, 1);
     command.revert(&mut app.doc);
     assert_eq!(app.doc.state_counts().deleted, 0);
@@ -1273,13 +1279,17 @@ fn a_job_deletes_splats_once_its_done() {
 /// selected.
 fn document_with_sh() -> Document {
     let mut doc = document();
-    doc.splats.set_sh_rest_count(9);
-    for (k, v) in doc.splats.sh_rest.iter_mut().enumerate() {
+    doc.set_sh_rest_count(9);
+    for (k, v) in doc
+        .edit_splats(Touch::All)
+        .splats
+        .sh_rest
+        .iter_mut()
+        .enumerate()
+    {
         *v = k as f32;
     }
-    for i in [4, 5, 9] {
-        doc.state[i].set(SplatState::SELECTED, true);
-    }
+    doc.set_flags(&[4, 5, 9], SplatState::SELECTED, true);
     doc
 }
 
@@ -1300,14 +1310,14 @@ fn a_plugin_reads_the_higher_sh_and_sets_them_back() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let mut doc = document_with_sh();
-    let before = doc.splats.sh_rest.clone();
+    let before = doc.splats().sh_rest.clone();
 
     let (done, status) = edit_in_app(&mut registry, "Soften Here", &mut doc);
     assert_eq!(status.as_deref(), Some("3 splats softened"));
     // Read and set in the same order: each value back in its place, halved.
-    assert_eq!(doc.splats.sh_rest, softened(&before));
+    assert_eq!(doc.splats().sh_rest, softened(&before));
     undo(done, &mut doc);
-    assert_eq!(doc.splats.sh_rest, before);
+    assert_eq!(doc.splats().sh_rest, before);
 }
 
 #[test]
@@ -1318,7 +1328,7 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let mut doc = document_with_sh();
-    let before = doc.splats.sh_rest.clone();
+    let before = doc.splats().sh_rest.clone();
     let mut job = |label: &str, doc: &Document| {
         let mut actions = run_in_app(&mut registry, label, doc).expect("it runs");
         take_job(&mut actions).expect("a job asked for")
@@ -1331,9 +1341,9 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     assert_eq!(output.message, "3 splats softened");
     let mut command = output.command.expect("an edit");
     command.apply(&mut doc);
-    assert_eq!(doc.splats.sh_rest, softened(&before));
+    assert_eq!(doc.splats().sh_rest, softened(&before));
     command.revert(&mut doc);
-    assert_eq!(doc.splats.sh_rest, before);
+    assert_eq!(doc.splats().sh_rest, before);
 
     // Without asking: the copy has their count but no values.
     let without = run_job(job("Soften Without SH", &doc), None).err();
@@ -1601,7 +1611,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     // One edit keeps its label; several would be named after the tool.
     assert_eq!(command.name(), "Erase");
     command.apply(&mut app.doc);
-    assert!(app.doc.state[5].is_deleted() && app.doc.state[6].is_deleted());
+    assert!(app.doc.states()[5].is_deleted() && app.doc.states()[6].is_deleted());
     assert_eq!(app.doc.state_counts().deleted, 2);
     command.revert(&mut app.doc);
     harness.run();
@@ -1613,7 +1623,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.run();
     let app = harness.state_mut();
     app.hits(&[7]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.state[7].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[7].0, SplatState::HIDDEN);
 }
 
 #[test]
@@ -1738,7 +1748,7 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
     for mut edit in edits {
         edit.apply(&mut app.doc);
     }
-    assert!(app.doc.state[2].is_deleted());
+    assert!(app.doc.states()[2].is_deleted());
 
     // Its letter, with Alt (Alt+H unhides in the app) as without.
     press_key(&mut harness, egui::Modifiers::ALT, egui::Key::H);
@@ -2162,7 +2172,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     assert_eq!(yellow_circles(&next), [(a, 50.0)]);
     let app = next.state_mut();
     app.hits(&[7]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.state[7].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[7].0, SplatState::HIDDEN);
 
     // Loaded while its options are shown (and kept from the last frame):
     // they're asked for again, so the checkbox (off now) turns Hide back
@@ -2174,7 +2184,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     next.run();
     let app = next.state_mut();
     app.hits(&[8]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.state[8].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[8].0, SplatState::HIDDEN);
 
     // Settings it doesn't understand are left alone; ones it crashes on
     // switch it off.

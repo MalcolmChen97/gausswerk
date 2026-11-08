@@ -263,7 +263,7 @@ impl PaintStroke {
             let Some(hit) = hits.get(&placed.key) else {
                 continue;
             };
-            let selected = doc.faces.get(FaceFlag::Selected).get(&placed.key);
+            let selected = doc.faces().get(FaceFlag::Selected).get(&placed.key);
             let painted: Vec<u32> = match (self.masked, selected) {
                 (false, _) => hit.clone(),
                 (true, Some(s)) => hit.iter().zip(&s.words).map(|(h, s)| h & s).collect(),
@@ -583,21 +583,23 @@ impl Tool for PaintTool {
     ) -> Option<Box<dyn Command>> {
         let stroke = self.finished.take()?;
         let faces = stroke.face_paints(faces, doc);
-        let matrices: Vec<Mat4> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
+        let matrices: Vec<Mat4> = (0..doc.layers().len())
+            .map(|l| doc.layer_matrix(l))
+            .collect();
         let (mut indices, mut weights) = (Vec::new(), Vec::new());
         for (w, &word) in hits.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
                 let i = w * 32 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
-                if i >= doc.state.len()
+                if i >= doc.states().len()
                     || !doc.is_selectable(i)
-                    || (stroke.masked && !doc.state[i].is_selected())
+                    || (stroke.masked && !doc.states()[i].is_selected())
                 {
                     continue;
                 }
-                let m = &matrices[doc.layer_of[i] as usize];
-                let weight = stroke.weight(m.transform_point3(doc.splats.positions[i].into()));
+                let m = &matrices[doc.layer_of()[i] as usize];
+                let weight = stroke.weight(m.transform_point3(doc.splats().positions[i].into()));
                 if weight > 0.0 {
                     indices.push(i as u32);
                     weights.push(weight);

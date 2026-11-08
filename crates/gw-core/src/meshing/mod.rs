@@ -216,7 +216,7 @@ impl MeshSource {
         let indices = if from_selection {
             selected
         } else {
-            (0..doc.state.len() as u32)
+            (0..doc.states().len() as u32)
                 .filter(|&i| doc.is_drawn(i as usize))
                 .collect()
         };
@@ -224,19 +224,19 @@ impl MeshSource {
             return None;
         }
         let layers: Vec<(glam::Mat4, Mat3, Mat3, f32)> = doc
-            .layers
+            .layers()
             .iter()
             .map(|l| {
                 let m = l.transform.matrix();
                 (m, Mat3::from_mat4(m), l.adjust.matrix(), l.adjust.opacity)
             })
             .collect();
-        let splats = &doc.splats;
+        let splats = doc.splats();
         let blobs = indices
             .into_iter()
             .map(|i| {
                 let i = i as usize;
-                let (model, linear, color, opacity) = &layers[doc.layer_of[i] as usize];
+                let (model, linear, color, opacity) = &layers[doc.layer_of()[i] as usize];
                 let [w, x, y, z] = splats.rotations[i];
                 let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
                 // The Mip-Splatting 3D filter widens and dims splats, as

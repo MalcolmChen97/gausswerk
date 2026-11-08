@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::attributes::AttributeFilter;
-use crate::{Command, Document, SplatState};
+use crate::{Command, DirtyChunks, Document, SplatState};
 
 /// Which splats under a selection shape can be hit, by their distance from
 /// the camera, so a selection doesn't reach through to what's behind.
@@ -186,7 +186,7 @@ impl SelectionChange {
         doc: &Document,
         new_selected: impl Fn(usize, bool) -> bool + Sync,
     ) -> Option<Self> {
-        let n = doc.state.len();
+        let n = doc.states().len();
         let mut mask = vec![0u32; n.div_ceil(32)];
         // In parallel, a run of whole 32-splat words each.
         const WORDS: usize = 2048;
@@ -201,7 +201,7 @@ impl SelectionChange {
                         if !doc.is_selectable(i) {
                             continue;
                         }
-                        let selected = doc.state[i].is_selected();
+                        let selected = doc.states()[i].is_selected();
                         if new_selected(i, selected) != selected {
                             *word |= 1 << (i % 32);
                             count += 1;
@@ -268,24 +268,23 @@ impl SelectionChange {
         let flip = |state: &mut SplatState| state.0 ^= SplatState::SELECTED;
         match &self.flips {
             Flips::Indices(indices) => {
-                indices
-                    .iter()
-                    .for_each(|&i| flip(&mut doc.state[i as usize]));
-                doc.dirty.state.mark_indices(indices);
+                let states = doc.edit_states(indices);
+                indices.iter().for_each(|&i| flip(&mut states[i as usize]));
             }
             Flips::Mask(mask) => {
+                // A chunk is a whole number of 32-splat words.
+                let mut touched = DirtyChunks::default();
+                for (w, _) in mask.iter().enumerate().filter(|&(_, &word)| word != 0) {
+                    touched.mark(w * 32);
+                }
                 // In parallel, 32 splats a mask word.
                 const WORDS: usize = 2048;
-                doc.state
+                doc.edit_states(touched)
                     .par_chunks_mut(WORDS * 32)
                     .zip(mask.par_chunks(WORDS))
                     .for_each(|(states, words)| {
                         iter_bits(words).for_each(|i| flip(&mut states[i]));
                     });
-                // A chunk is a whole number of 32-splat words.
-                for (w, _) in mask.iter().enumerate().filter(|&(_, &word)| word != 0) {
-                    doc.dirty.state.mark(w * 32);
-                }
             }
         }
     }
@@ -324,8 +323,8 @@ impl FlagSelected {
 
     /// For the selectable splats whose selection is `selected`.
     fn matching(name: &'static str, doc: &Document, flag: u8, selected: bool) -> Option<Self> {
-        let indices =
-            doc.indices_where(|i| doc.is_selectable(i) && doc.state[i].is_selected() == selected);
+        let indices = doc
+            .indices_where(|i| doc.is_selectable(i) && doc.states()[i].is_selected() == selected);
         (!indices.is_empty()).then_some(Self {
             name,
             flag,
@@ -354,14 +353,14 @@ impl FlagSelected {
     }
 
     fn set(&self, doc: &mut Document, on: bool) {
+        let states = doc.edit_states(&self.indices);
         for &i in &self.indices {
-            let state = &mut doc.state[i as usize];
+            let state = &mut states[i as usize];
             state.set(self.flag, on);
             if self.selected {
                 state.set(SplatState::SELECTED, !on);
             }
         }
-        doc.dirty.state.mark_indices(&self.indices);
     }
 }
 
@@ -391,7 +390,7 @@ impl ClearFlag {
     /// Returns `None` if no splat has `flag`.
     pub fn new(name: &'static str, doc: &Document, flag: u8) -> Option<Self> {
         let indices =
-            doc.indices_where(|i| doc.state[i].0 & flag != 0 && !doc.state[i].is_deleted());
+            doc.indices_where(|i| doc.states()[i].0 & flag != 0 && !doc.states()[i].is_deleted());
         (!indices.is_empty()).then_some(Self {
             name,
             flag,
@@ -408,10 +407,7 @@ impl ClearFlag {
     }
 
     fn set(&self, doc: &mut Document, on: bool) {
-        for &i in &self.indices {
-            doc.state[i as usize].set(self.flag, on);
-        }
-        doc.dirty.state.mark_indices(&self.indices);
+        doc.set_flags(&self.indices, self.flag, on);
     }
 }
 
@@ -493,8 +489,8 @@ mod tests {
     }
 
     fn selected(doc: &Document) -> Vec<usize> {
-        (0..doc.state.len())
-            .filter(|&i| doc.state[i].is_selected())
+        (0..doc.states().len())
+            .filter(|&i| doc.states()[i].is_selected())
             .collect()
     }
 
@@ -599,7 +595,7 @@ mod tests {
 
     fn pick(indices: &[usize]) -> impl FnOnce(&Document) -> Option<SelectionChange> {
         move |doc| {
-            let n = doc.state.len();
+            let n = doc.states().len();
             SelectionChange::from_hits("Pick", doc, &hits(indices, n), SelectionMode::Set)
         }
     }
@@ -664,14 +660,14 @@ mod tests {
         const C: usize = crate::DirtyChunks::CHUNK;
         let n = 10 * C;
         let mut doc = doc(n);
-        doc.dirty = Default::default();
+        doc.take_dirty();
         let h = &mut History::default();
         run(h, &mut doc, pick(&[5, 7 * C + 3]));
-        assert_eq!(doc.dirty.state.ranges(n), [0..C, 7 * C..8 * C]);
-        assert!(doc.dirty.splats.is_empty());
-        doc.dirty = Default::default();
+        assert_eq!(doc.dirty().state.ranges(n), [0..C, 7 * C..8 * C]);
+        assert!(doc.dirty().splats.is_empty());
+        doc.take_dirty();
         run(h, &mut doc, FlagSelected::hide);
-        assert_eq!(doc.dirty.state.ranges(n), [0..C, 7 * C..8 * C]);
+        assert_eq!(doc.dirty().state.ranges(n), [0..C, 7 * C..8 * C]);
     }
 
     #[test]

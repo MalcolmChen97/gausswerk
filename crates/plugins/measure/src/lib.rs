@@ -245,7 +245,7 @@ impl MeasureTool {
 
     fn draw_distance(&self, ctx: &ToolContext<'_>, chaining: bool) {
         let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter;
+        let units = ctx.document.units_per_meter();
         for w in self.points.windows(2) {
             if self.axis_legs {
                 draw_legs(ctx, w[0], w[1]);
@@ -287,7 +287,7 @@ impl MeasureTool {
 
     fn draw_plane(&self, ctx: &ToolContext<'_>, up: Vec3, shift: bool) {
         let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter;
+        let units = ctx.document.units_per_meter();
         let defining: Vec<&SurfacePoint> = self.with_role(Role::Plane).collect();
         for p in defining.iter().filter_map(|p| screen(p.point)) {
             ctx.painter.circle_filled(p, 4.0, PLANE);
@@ -394,7 +394,7 @@ fn draw_disc(ctx: &ToolContext<'_>, plane: &Plane, center: Vec3, radius: f32) {
 /// The segment `a`–`b` as legs along X, then Y, then Z, each labeled.
 fn draw_legs(ctx: &ToolContext<'_>, a: Vec3, b: Vec3) {
     let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-    let units = ctx.document.units_per_meter;
+    let units = ctx.document.units_per_meter();
     let d = b - a;
     let mut from = a;
     for (axis, color) in AXES.into_iter().enumerate() {
@@ -584,7 +584,7 @@ impl Tool for MeasureTool {
                 self.draw_plane(ctx, up, shift);
             }
         }
-        self.readout = self.readout(ctx.document.units_per_meter, up);
+        self.readout = self.readout(ctx.document.units_per_meter(), up);
         self.measured = self.measurement(up).is_some();
     }
 

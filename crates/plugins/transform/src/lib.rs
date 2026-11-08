@@ -461,7 +461,7 @@ fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
 
 impl TransformPanel {
     fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let current = ctx.document.layers[ctx.document.active_layer].transform;
+        let current = ctx.document.layers()[ctx.document.active_layer()].transform;
         if let (Some(delta), None) = (ctx.tool_preview, self.cloud_edit) {
             let live = Trs::from_matrix(delta * current.matrix());
             gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform.uniform_scale);
@@ -580,7 +580,7 @@ impl TransformPanel {
 /// fields are relative to the selection, and edits of the whole scene (Level
 /// Scene, Set length) change the layers' transforms.
 fn layer_summary(ui: &mut egui::Ui, doc: &gw_core::Document) {
-    let layer = &doc.layers[doc.active_layer];
+    let layer = &doc.layers()[doc.active_layer()];
     let f = TrsFields::from_trs(layer.transform);
     let (t, r, s) = (f.translation, f.rotation_deg, f.scale);
     let scale = if s.x == s.y && s.y == s.z {
@@ -634,7 +634,7 @@ impl Panel for TransformPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let target = ctx.target;
         if !target.is_selection() {
-            let layer = &ctx.document.layers[ctx.document.active_layer].name;
+            let layer = &ctx.document.layers()[ctx.document.active_layer()].name;
             ui.label(egui::RichText::new(format!("Layer: {layer}")).strong());
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);

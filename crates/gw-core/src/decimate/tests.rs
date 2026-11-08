@@ -63,8 +63,8 @@ fn count(n: usize) -> DecimateSettings {
 }
 
 fn live(doc: &Document) -> Vec<usize> {
-    (0..doc.state.len())
-        .filter(|&i| !doc.state[i].is_deleted())
+    (0..doc.states().len())
+        .filter(|&i| !doc.states()[i].is_deleted())
         .collect()
 }
 
@@ -77,24 +77,24 @@ fn grid(n: usize, spacing: f32) -> Vec<S> {
 
 /// Splat `i`'s covariance.
 fn covariance(doc: &Document, i: usize) -> Mat3 {
-    let [w, x, y, z] = doc.splats.rotations[i];
+    let [w, x, y, z] = doc.splats().rotations[i];
     let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w));
-    let rs = r * Mat3::from_diagonal(Vec3::from(doc.splats.scales[i]).exp());
+    let rs = r * Mat3::from_diagonal(Vec3::from(doc.splats().scales[i]).exp());
     rs * rs.transpose()
 }
 
 /// Splat `i`'s opacity at `p`, as rendered.
 fn alpha_at(doc: &Document, i: usize, p: Vec3) -> f32 {
-    let d = p - Vec3::from(doc.splats.positions[i]);
+    let d = p - Vec3::from(doc.splats().positions[i]);
     let q = d.dot(covariance(doc, i).inverse() * d);
-    sigmoid(doc.splats.opacities[i]) * (-0.5 * q).exp()
+    sigmoid(doc.splats().opacities[i]) * (-0.5 * q).exp()
 }
 
 /// How much splat `i` covers seen face on (∝ α · its two widest scales).
 fn coverage(doc: &Document, i: usize) -> f32 {
-    let mut s = Vec3::from(doc.splats.scales[i]).exp().to_array();
+    let mut s = Vec3::from(doc.splats().scales[i]).exp().to_array();
     s.sort_by(|a, b| b.total_cmp(a));
-    sigmoid(doc.splats.opacities[i]) * s[0] * s[1]
+    sigmoid(doc.splats().opacities[i]) * s[0] * s[1]
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn stacked_splats_merge_into_one_covering_what_both_did() {
     let kept = live(&doc);
     assert_eq!(kept.len(), 1);
     let i = kept[0];
-    assert!(Vec3::from(doc.splats.positions[i]).abs_diff_eq(Vec3::ONE, 1e-5));
+    assert!(Vec3::from(doc.splats().positions[i]).abs_diff_eq(Vec3::ONE, 1e-5));
     // Two layers of 50 % let 25 % through in the middle and more around it:
     // together they cover ∫ 1 − (1 − ½G)² = 7/8 of one opaque splat, not
     // twice one half-opaque one. (Within 5 %: refining matches the coverage
@@ -123,7 +123,7 @@ fn stacked_splats_merge_into_one_covering_what_both_did() {
     assert!((c - 0.875).abs() < 0.05, "{c}");
     assert!(alpha_at(&doc, i, Vec3::ONE) > 0.6);
     // SH rest averaged by mass (equal here).
-    let splats = &doc.splats;
+    let splats = doc.splats();
     assert!(
         splats.sh_rest[i * REST..(i + 1) * REST]
             .iter()
@@ -138,7 +138,7 @@ fn merged_splats_keep_center_spread_and_coverage() {
     let mut doc = doc_of(&[S::at(Vec3::ZERO), S::at(Vec3::new(0.4, 0.0, 0.0))]);
     decimate(&mut doc, &mut History::default(), count(1));
     let i = live(&doc)[0];
-    assert!(Vec3::from(doc.splats.positions[i]).abs_diff_eq(Vec3::new(0.2, 0.0, 0.0), 1e-4));
+    assert!(Vec3::from(doc.splats().positions[i]).abs_diff_eq(Vec3::new(0.2, 0.0, 0.0), 1e-4));
     let cov = covariance(&doc, i);
     // At least as wide as moment matching (σ² + d²/4) along X.
     assert!(cov.x_axis.x >= 0.05 * 0.97, "{cov}");
@@ -170,14 +170,14 @@ fn a_tiled_patch_stays_covered() {
         assert!(alpha > 0.5, "{alpha} at {p}");
     }
     // Still flat.
-    let thin = Vec3::from(doc.splats.scales[i]).exp().min_element();
+    let thin = Vec3::from(doc.splats().scales[i]).exp().min_element();
     assert!(thin < 0.01, "{thin}");
 }
 
 #[test]
 fn budget_is_met_and_undo_restores_everything() {
     let mut doc = doc_of(&grid(40, 0.15));
-    let original = doc.splats.clone();
+    let original = doc.splats().clone();
     let mut history = History::default();
     let settings = DecimateSettings {
         budget: Budget::Share(0.1),
@@ -185,19 +185,19 @@ fn budget_is_met_and_undo_restores_everything() {
     };
     assert_eq!(decimate(&mut doc, &mut history, settings), (1600, 160));
     assert_eq!(live(&doc).len(), 160);
-    let decimated = doc.splats.clone();
+    let decimated = doc.splats().clone();
 
     history.undo(&mut doc);
     assert_eq!(live(&doc).len(), 1600);
-    assert_eq!(doc.splats.positions, original.positions);
-    assert_eq!(doc.splats.scales, original.scales);
-    assert_eq!(doc.splats.opacities, original.opacities);
-    assert_eq!(doc.splats.sh_rest, original.sh_rest);
+    assert_eq!(doc.splats().positions, original.positions);
+    assert_eq!(doc.splats().scales, original.scales);
+    assert_eq!(doc.splats().opacities, original.opacities);
+    assert_eq!(doc.splats().sh_rest, original.sh_rest);
 
     history.redo(&mut doc);
     assert_eq!(live(&doc).len(), 160);
-    assert_eq!(doc.splats.positions, decimated.positions);
-    assert_eq!(doc.splats.sh_rest, decimated.sh_rest);
+    assert_eq!(doc.splats().positions, decimated.positions);
+    assert_eq!(doc.splats().sh_rest, decimated.sh_rest);
 }
 
 #[test]
@@ -217,12 +217,12 @@ fn overlapping_splats_merge_before_distinct_ones() {
     ];
     splats.extend(lone);
     let mut doc = doc_of(&splats);
-    let original = doc.splats.clone();
+    let original = doc.splats().clone();
     decimate(&mut doc, &mut History::default(), count(50));
     for i in [400, 401] {
-        assert!(!doc.state[i].is_deleted());
-        assert_eq!(doc.splats.positions[i], original.positions[i]);
-        assert_eq!(doc.splats.sh_dc[i], original.sh_dc[i]);
+        assert!(!doc.states()[i].is_deleted());
+        assert_eq!(doc.splats().positions[i], original.positions[i]);
+        assert_eq!(doc.splats().sh_dc[i], original.sh_dc[i]);
     }
 }
 
@@ -253,7 +253,7 @@ fn color_detail_keeps_colors_apart() {
         let sum: f32 = kept
             .iter()
             .map(|&i| {
-                let rgb = Vec3::splat(0.5) + Vec3::from(doc.splats.sh_dc[i]) * SH_C0;
+                let rgb = Vec3::splat(0.5) + Vec3::from(doc.splats().sh_dc[i]) * SH_C0;
                 (rgb.x - rgb.z).abs()
             })
             .sum();
@@ -272,33 +272,39 @@ fn splats_merge_only_within_their_layer_and_selection() {
     splats.extend(grid(10, 0.1));
     splats.push(S::at(Vec3::ZERO));
     let mut doc = doc_of(&splats);
-    doc.layers.push(Layer::new("second"));
-    for i in 100..200 {
-        doc.layer_of[i] = 1;
-    }
-    for i in 0..200 {
-        doc.state[i].set(SplatState::SELECTED, true);
-    }
-    let original = doc.splats.clone();
+    doc.add_layer(
+        Layer::new("second"),
+        crate::SplatCloud::default(),
+        crate::SplatState::default(),
+        usize::MAX,
+    );
+    doc.move_to_layer(&(100..200).collect::<Vec<u32>>(), 1);
+    doc.set_flags(&(0..200).collect::<Vec<u32>>(), SplatState::SELECTED, true);
+    let original = doc.splats().clone();
     let source = DecimateSource::gather(&doc).unwrap();
     assert!(source.from_selection);
     let command = source.decimate(&count(20), &Progress::default()).unwrap();
     for group in command.groups() {
-        let layer = doc.layer_of[group[0] as usize];
-        assert!(group.iter().all(|&i| doc.layer_of[i as usize] == layer));
+        let layer = doc.layer_of()[group[0] as usize];
+        assert!(group.iter().all(|&i| doc.layer_of()[i as usize] == layer));
         assert!(!group.contains(&200));
     }
     History::default().execute(&mut doc, Box::new(command));
     assert_eq!(live(&doc).len(), 21);
-    assert_eq!(doc.splats.positions[200], original.positions[200]);
+    assert_eq!(doc.splats().positions[200], original.positions[200]);
 }
 
 #[test]
 fn stops_when_nothing_is_left_to_merge() {
     // One splat per layer: nothing can merge.
     let mut doc = doc_of(&[S::at(Vec3::ZERO), S::at(Vec3::ZERO)]);
-    doc.layers.push(Layer::new("second"));
-    doc.layer_of[1] = 1;
+    doc.add_layer(
+        Layer::new("second"),
+        crate::SplatCloud::default(),
+        crate::SplatState::default(),
+        usize::MAX,
+    );
+    doc.move_to_layer(&[1], 1);
     let source = DecimateSource::gather(&doc).unwrap();
     let command = source.decimate(&count(1), &Progress::default()).unwrap();
     assert_eq!(command.kept(), 2);
@@ -320,12 +326,12 @@ fn seen_from_above(doc: &Document, x: f32, z: f32) -> f32 {
     let mut clear = 1.0;
     for i in live(doc) {
         let c = covariance(doc, i);
-        let p = Vec3::from(doc.splats.positions[i]);
+        let p = Vec3::from(doc.splats().positions[i]);
         let d = Vec2::new(x - p.x, z - p.z);
         let (a, b, cc) = (c.x_axis.x, c.x_axis.z, c.z_axis.z);
         let det = a * cc - b * b;
         let q = (cc * d.x * d.x - 2.0 * b * d.x * d.y + a * d.y * d.y) / det;
-        clear *= 1.0 - sigmoid(doc.splats.opacities[i]) * (-0.5 * q).exp();
+        clear *= 1.0 - sigmoid(doc.splats().opacities[i]) * (-0.5 * q).exp();
     }
     1.0 - clear
 }

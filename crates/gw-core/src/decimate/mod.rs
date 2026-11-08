@@ -170,7 +170,7 @@ struct Own {
 impl Blob {
     /// Splat `i` of `doc`.
     fn of_splat(doc: &Document, i: usize, layer_scale2: &[f32]) -> (Self, Own) {
-        let splats = &doc.splats;
+        let splats = doc.splats();
         let [w, x, y, z] = splats.rotations[i];
         let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
         // As rendered: the Mip-Splatting 3D filter widens and dims splats.
@@ -181,7 +181,7 @@ impl Blob {
         let alpha = (sigmoid(splats.opacities[i]) * dim).clamp(1e-6, 0.999);
         let area = surface(s);
         let mass = (alpha * area).max(1e-30);
-        let layer = doc.layer_of[i];
+        let layer = doc.layer_of()[i];
         let blob = Self {
             mean: splats.positions[i].into(),
             cov: Sym::from_mat3(rs * rs.transpose()),
@@ -262,14 +262,14 @@ impl DecimateSource {
             selected
         } else {
             // Selectable = not hidden, locked or deleted, in a shown layer.
-            (0..doc.state.len() as u32)
+            (0..doc.states().len() as u32)
                 .filter(|&i| doc.is_selectable(i as usize))
                 .collect()
         };
         if indices.is_empty() {
             return None;
         }
-        let layer_scale2: Vec<f32> = (0..doc.layers.len())
+        let layer_scale2: Vec<f32> = (0..doc.layers().len())
             .map(|l| {
                 let det = Mat3::from_mat4(doc.layer_matrix(l)).determinant().abs();
                 det.cbrt().powi(2).max(1e-12)
@@ -549,6 +549,17 @@ impl DecimateSplats {
             .map(|w| &self.members[w[0] as usize..w[1] as usize])
     }
 
+    /// Deletes (or with `deleted` false, restores) the splats each group
+    /// merges into the one it keeps.
+    fn set_merged_deleted(&self, doc: &mut Document, deleted: bool) {
+        let states = doc.edit_states(&self.members);
+        for group in self.groups() {
+            for &i in &group[1..] {
+                states[i as usize].set(SplatState::DELETED, deleted);
+            }
+        }
+    }
+
     /// Averages the groups' view-dependent SH coefficients into `merged`.
     fn average_sh_rest(&mut self, splats: &SplatCloud) {
         let n = splats.sh_rest_count;
@@ -589,35 +600,27 @@ impl Command for DecimateSplats {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        let n = doc.splats.sh_rest_count;
+        let n = doc.splats().sh_rest_count;
         if self.merged.sh_rest_count != n || self.merged.sh_rest.len() != self.reps.len() * n {
-            self.average_sh_rest(&doc.splats);
+            self.average_sh_rest(doc.splats());
         }
-        self.before = Some(doc.splats.subset(&self.reps));
-        doc.splats.set_subset(&self.reps, &self.merged);
-        doc.dirty.splats.mark_indices(&self.reps);
-        for group in self.groups() {
-            for &i in &group[1..] {
-                doc.state[i as usize].set(SplatState::DELETED, true);
-            }
-        }
-        doc.dirty.state.mark_indices(&self.members);
+        self.before = Some(doc.splats().subset(&self.reps));
+        doc.edit_splats(&self.reps)
+            .splats
+            .set_subset(&self.reps, &self.merged);
+        self.set_merged_deleted(doc, true);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         let Some(before) = self.before.take() else {
             return;
         };
-        doc.splats.set_subset(&self.reps, &before);
-        doc.dirty.splats.mark_indices(&self.reps);
+        doc.edit_splats(&self.reps)
+            .splats
+            .set_subset(&self.reps, &before);
         // The splats decimated weren't deleted before (deleted ones aren't
         // selectable, so never gathered).
-        for group in self.groups() {
-            for &i in &group[1..] {
-                doc.state[i as usize].set(SplatState::DELETED, false);
-            }
-        }
-        doc.dirty.state.mark_indices(&self.members);
+        self.set_merged_deleted(doc, false);
     }
 }
 

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gw_core::sh_bands::{ReduceShBands, ShUsage};
-use gw_core::{Document, History, SplatState};
+use gw_core::{Dirty, Document, History, SplatState, Touch};
 
 /// Runs `usage.update` until it's done: (calls, slowest call, total).
 fn count(usage: &mut ShUsage, doc: &Document) -> (usize, Duration, Duration) {
@@ -39,24 +39,24 @@ fn main() {
     };
     drop(data);
     // A new document is all marked as changed; the renderer would take that.
-    doc.dirty = Default::default();
+    doc.take_dirty();
     println!(
         "read {} splats, {} SH rest floats each, in {:.2?}",
-        doc.splats.len(),
-        doc.splats.sh_rest_count,
+        doc.splats().len(),
+        doc.splats().sh_rest_count,
         t.elapsed()
     );
 
     let mut usage = ShUsage::default();
     report("full count", count(&mut usage, &doc));
-    let layers: Vec<usize> = (0..doc.layers.len())
-        .filter(|&l| !doc.layers[l].is_mesh() && !doc.layers[l].removed)
+    let layers: Vec<usize> = (0..doc.layers().len())
+        .filter(|&l| !doc.layers()[l].is_mesh() && !doc.layers()[l].removed)
         .collect();
     for &l in &layers {
         let b = usage.layer(l).unwrap_or_default();
         println!(
             "  layer {l} {:?}: SH {}, {} of {} splats view-dependent, by band {:?}",
-            doc.layers[l].name,
+            doc.layers()[l].name,
             b.highest(),
             b.view_dependent(),
             b.total(),
@@ -65,24 +65,26 @@ fn main() {
     }
 
     // Selecting everything: a state change of every splat (recounts only).
-    for s in &mut doc.state {
+    for s in doc.edit_states(Touch::All) {
         s.set(SplatState::SELECTED, true);
     }
-    doc.dirty.state.mark_all();
-    usage.mark(&std::mem::take(&mut doc.dirty));
+    usage.mark(&doc.take_dirty());
     report("select all", count(&mut usage, &doc));
 
     // Splat data changed in 1 % of the splats, scattered (like painting a
     // spread-out selection): their SH is read again.
-    for i in (0..doc.splats.len()).step_by(100) {
-        doc.dirty.splats.mark(i);
+    // (Marked by hand: the data needn't really change for the count.)
+    let mut dirty = Dirty::default();
+    for i in (0..doc.splats().len()).step_by(100) {
+        dirty.splats.mark(i);
     }
-    usage.mark(&std::mem::take(&mut doc.dirty));
+    usage.mark(&dirty);
     report("1 % scattered edit", count(&mut usage, &doc));
 
     // A small local edit: 1000 neighbouring splats.
-    doc.dirty.splats.mark_range(5_000_000..5_001_000);
-    usage.mark(&std::mem::take(&mut doc.dirty));
+    let mut dirty = Dirty::default();
+    dirty.splats.mark_range(5_000_000..5_001_000);
+    usage.mark(&dirty);
     report("1000 splats edited", count(&mut usage, &doc));
 
     // Reduce every splat layer to SH 0, then undo it all.
@@ -93,16 +95,16 @@ fn main() {
         println!(
             "reduce layer {l} to SH 0: {:.2?}, layout now {} floats",
             t.elapsed(),
-            doc.splats.sh_rest_count
+            doc.splats().sh_rest_count
         );
     }
-    usage.mark(&std::mem::take(&mut doc.dirty));
+    usage.mark(&doc.take_dirty());
     report("count after reducing", count(&mut usage, &doc));
     let t = Instant::now();
     while history.undo(&mut doc) {}
     println!(
         "undo all: {:.2?}, layout {} floats",
         t.elapsed(),
-        doc.splats.sh_rest_count
+        doc.splats().sh_rest_count
     );
 }

@@ -329,7 +329,7 @@ fn fill_sources(
 fn gather(doc: &Document, rotation: Quat) -> Vec<Source> {
     let to_frame = Mat3::from_quat(rotation.inverse());
     let layers: Vec<(glam::Mat4, Mat3, Mat3, f32)> = doc
-        .layers
+        .layers()
         .iter()
         .map(|l| {
             let m = l.transform.matrix();
@@ -341,12 +341,12 @@ fn gather(doc: &Document, rotation: Quat) -> Vec<Source> {
             )
         })
         .collect();
-    let splats = &doc.splats;
+    let splats = doc.splats();
     doc.selected_indices()
         .into_iter()
         .map(|i| {
             let i = i as usize;
-            let (model, linear, color, opacity) = &layers[doc.layer_of[i] as usize];
+            let (model, linear, color, opacity) = &layers[doc.layer_of()[i] as usize];
             let [w, x, y, z] = splats.rotations[i];
             let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
             let a = *linear * r * Mat3::from_diagonal(Vec3::from(splats.scales[i]).exp());
@@ -793,7 +793,7 @@ mod tests {
         let fill = fill_holes(&doc, Quat::IDENTITY, &settings(0.003)).unwrap();
         eprintln!(
             "{} splats: {} holes on {:?} in {:?}",
-            doc.splats.len(),
+            doc.splats().len(),
             fill.holes,
             fill.grid,
             start.elapsed()

@@ -125,7 +125,7 @@ impl ShadowRegion {
         doc: &gw_core::Document,
         sphere: impl FnOnce() -> Option<(Vec3, f32)>,
     ) -> Option<(Vec3, f32)> {
-        let key = (doc.id, doc.revision);
+        let key = (doc.id(), doc.revision());
         if self.key != Some(key) {
             self.key = Some(key);
             self.sphere = sphere();

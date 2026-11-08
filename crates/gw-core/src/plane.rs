@@ -128,16 +128,18 @@ pub fn fit_surface(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, 
 }
 
 fn fit_splats(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, FitError> {
-    let matrices: Vec<_> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
+    let matrices: Vec<_> = (0..doc.layers().len())
+        .map(|l| doc.layer_matrix(l))
+        .collect();
     let r2 = radius * radius;
     // The distance first: `is_drawn` checks the crop, which costs more.
-    let near: Vec<(Vec3, f32)> = (0..doc.splats.positions.len())
+    let near: Vec<(Vec3, f32)> = (0..doc.splats().positions.len())
         .into_par_iter()
         .filter_map(|i| {
-            let m = &matrices[doc.layer_of[i] as usize];
-            let p = m.transform_point3(doc.splats.positions[i].into());
+            let m = &matrices[doc.layer_of()[i] as usize];
+            let p = m.transform_point3(doc.splats().positions[i].into());
             (p.distance_squared(at) <= r2 && doc.is_drawn(i))
-                .then(|| (p, sigmoid(doc.splats.opacities[i])))
+                .then(|| (p, sigmoid(doc.splats().opacities[i])))
         })
         .collect();
     let (mut centroid, mut normal) = weighted_fit(&near)?;
@@ -204,7 +206,7 @@ fn fit_mesh(doc: &Document, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, 
         if (at.clamp(lo, hi) - at).length() > radius {
             continue;
         }
-        let hidden = doc.faces.hidden.get(&placed.key);
+        let hidden = doc.faces().hidden.get(&placed.key);
         let world: Vec<Vec3> = p
             .positions
             .iter()

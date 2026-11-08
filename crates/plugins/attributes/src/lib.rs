@@ -152,13 +152,13 @@ impl HistogramView {
     /// Asks for histograms if the shown ones are stale, and takes new ones.
     fn update(&mut self, ctx: &mut EditorContext<'_>, references: References) {
         let doc = ctx.document;
-        if self.asked.as_ref().is_some_and(|a| a.doc != doc.id) {
+        if self.asked.as_ref().is_some_and(|a| a.doc != doc.id()) {
             // Another scene: start over.
             *self = Self::default();
         }
         let want = Asked {
-            doc: doc.id,
-            revision: doc.revision,
+            doc: doc.id(),
+            revision: doc.revision(),
             references,
             domains: self.domains,
         };

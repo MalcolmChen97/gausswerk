@@ -74,7 +74,7 @@ pub(crate) fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Resu
 /// One number for a state of the document: its id (a small counter, one
 /// per document opened) in the top bits, so it also changes with the file.
 pub(crate) fn revision(doc: &Document) -> u64 {
-    (doc.id.0 << 40) ^ doc.revision
+    (doc.id().0 << 40) ^ doc.revision()
 }
 
 /// `start..start + count`, clamped to `len`.
@@ -95,7 +95,7 @@ impl Host for State {
 
 impl HostDocument for State {
     fn splat_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
-        with_document(|doc| doc.splats.len() as u32)
+        with_document(|doc| doc.splats().len() as u32)
     }
 
     fn positions(
@@ -105,7 +105,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let positions = &doc.splats.positions;
+            let positions = &doc.splats().positions;
             positions[span(start, count, positions.len())]
                 .as_flattened()
                 .to_vec()
@@ -119,7 +119,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let positions = &doc.splats.positions;
+            let positions = &doc.splats().positions;
             let span = span(start, count, positions.len());
             // Splats come in runs of one layer: its matrix is kept until the
             // layer changes.
@@ -127,7 +127,7 @@ impl HostDocument for State {
             let mut matrix = glam::Mat4::IDENTITY;
             let mut out = Vec::with_capacity(span.len() * 3);
             for i in span {
-                let l = doc.layer_of[i] as usize;
+                let l = doc.layer_of()[i] as usize;
                 if layer != Some(l) {
                     layer = Some(l);
                     matrix = doc.layer_matrix(l);
@@ -146,7 +146,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let opacities = &doc.splats.opacities;
+            let opacities = &doc.splats().opacities;
             opacities[span(start, count, opacities.len())].to_vec()
         })
     }
@@ -158,7 +158,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let dc = &doc.splats.sh_dc;
+            let dc = &doc.splats().sh_dc;
             dc[span(start, count, dc.len())].as_flattened().to_vec()
         })
     }
@@ -170,7 +170,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<bool>> {
         with_document(|doc| {
-            span(start, count, doc.state.len())
+            span(start, count, doc.states().len())
                 .map(|i| doc.is_selectable(i))
                 .collect()
         })
@@ -191,7 +191,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<bool>> {
         with_document(|doc| {
-            span(start, count, doc.state.len())
+            span(start, count, doc.states().len())
                 .map(|i| doc.is_selected(i))
                 .collect()
         })
@@ -204,7 +204,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let scales = &doc.splats.scales;
+            let scales = &doc.splats().scales;
             scales[span(start, count, scales.len())]
                 .as_flattened()
                 .to_vec()
@@ -218,7 +218,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let rotations = &doc.splats.rotations;
+            let rotations = &doc.splats().rotations;
             rotations[span(start, count, rotations.len())]
                 .as_flattened()
                 .to_vec()
@@ -226,7 +226,7 @@ impl HostDocument for State {
     }
 
     fn sh_rest_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
-        with_document(|doc| doc.splats.sh_rest_count as u32)
+        with_document(|doc| doc.splats().sh_rest_count as u32)
     }
 
     fn sh_rest(
@@ -236,7 +236,7 @@ impl HostDocument for State {
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
         with_document(|doc| {
-            let cloud = &doc.splats;
+            let cloud = doc.splats();
             let n = cloud.sh_rest_count;
             // A job's copy made without them keeps the count but no values
             // (see `job::snapshot`): there are none to read.

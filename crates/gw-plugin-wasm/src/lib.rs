@@ -1104,7 +1104,7 @@ pub fn selection_change(
     mode: SelectionMode,
     label: String,
 ) -> Option<SelectionChange> {
-    let n = doc.state.len();
+    let n = doc.states().len();
     let mut hit = vec![false; n];
     for &i in indices {
         if let Some(h) = hit.get_mut(i as usize) {

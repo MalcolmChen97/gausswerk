@@ -305,15 +305,13 @@ impl Command for DeformSplats {
 
     fn apply(&mut self, doc: &mut Document) {
         let indices = self.indices.get_or_insert_with(|| doc.selected_indices());
-        self.before = Some(doc.splats.subset(indices));
+        self.before = Some(doc.splats().subset(indices));
         deform_splats(doc, indices, &self.lattice);
-        doc.dirty.splats.mark_indices(indices);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         if let (Some(indices), Some(before)) = (&self.indices, self.before.take()) {
-            doc.splats.set_subset(indices, &before);
-            doc.dirty.splats.mark_indices(indices);
+            doc.edit_splats(indices).splats.set_subset(indices, &before);
         }
     }
 }
@@ -412,7 +410,7 @@ mod tests {
             cloud.sh_rest.extend((0..9).map(|k| k as f32 * 0.1 - 0.4));
         }
         let mut expected = cloud.clone();
-        transform_splats(&mut expected, &[0, 1], m);
+        transform_splats(&mut expected.slices_mut(), &[0, 1], m);
 
         let mut doc = Document::new(cloud, "t");
         let mut lattice = Lattice::around(
@@ -426,7 +424,7 @@ mod tests {
             *p = m.transform_point3(*p);
         }
         deform_splats(&mut doc, &[0, 1], &lattice);
-        let got = &doc.splats;
+        let got = doc.splats();
         for i in 0..2 {
             let a = Vec3::from(got.positions[i]);
             assert!(a.abs_diff_eq(expected.positions[i].into(), 1e-4));
@@ -453,7 +451,7 @@ mod tests {
         let mut doc = Document::new(cloud, "base");
         let mut history = History::default();
         // The layer is moved: the lattice works in world space regardless.
-        doc.layers[0].transform = Trs {
+        doc.layer_mut(0).transform = Trs {
             translation: Vec3::new(10.0, 0.0, 0.0),
             ..Trs::IDENTITY
         };
@@ -474,15 +472,15 @@ mod tests {
         );
         let world = Vec3::from(original.positions[2]) + Vec3::X * 10.0;
         let expected = lattice.deform(world).0 - Vec3::X * 10.0;
-        assert!(Vec3::from(doc.splats.positions[2]).abs_diff_eq(expected, 1e-5));
+        assert!(Vec3::from(doc.splats().positions[2]).abs_diff_eq(expected, 1e-5));
         // Not selected, so untouched.
-        assert_eq!(doc.splats.positions[1], original.positions[1]);
+        assert_eq!(doc.splats().positions[1], original.positions[1]);
 
         history.undo(&mut doc);
-        assert_eq!(doc.splats.positions, original.positions);
-        assert_eq!(doc.splats.scales, original.scales);
-        assert_eq!(doc.splats.rotations, original.rotations);
+        assert_eq!(doc.splats().positions, original.positions);
+        assert_eq!(doc.splats().scales, original.scales);
+        assert_eq!(doc.splats().rotations, original.rotations);
         history.redo(&mut doc);
-        assert!(Vec3::from(doc.splats.positions[2]).abs_diff_eq(expected, 1e-5));
+        assert!(Vec3::from(doc.splats().positions[2]).abs_diff_eq(expected, 1e-5));
     }
 }

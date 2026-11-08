@@ -68,7 +68,7 @@ impl CollisionSource {
         let to_grid = Mat4::from_quat(frame);
         // Hidden layers get `None`: their splats are skipped.
         let layers: Vec<Option<(Mat4, f32)>> = doc
-            .layers
+            .layers()
             .iter()
             .enumerate()
             .map(|(i, l)| {
@@ -79,7 +79,7 @@ impl CollisionSource {
         let axis_scale = (i16::MAX - 1) as f32 / params.max_splat_cells.max(1e-3);
         let bin_size = BIN as f32 * params.cell;
 
-        let mut parts = parallel_chunks(doc.splats.len(), 100_000, |range| {
+        let mut parts = parallel_chunks(doc.splats().len(), 100_000, |range| {
             let mut map = TileMap::<(f32, Vec<Footprint>)>::default();
             for i in range {
                 if let Some((f, reach)) = footprint(doc, i, &layers, params, axis_scale) {
@@ -352,11 +352,11 @@ fn footprint(
     params: &CollisionParams,
     axis_scale: f32,
 ) -> Option<(Footprint, f32)> {
-    let splats = &doc.splats;
-    if doc.state[i].0 & (SplatState::HIDDEN | SplatState::DELETED) != 0 {
+    let splats = doc.splats();
+    if doc.states()[i].0 & (SplatState::HIDDEN | SplatState::DELETED) != 0 {
         return None;
     }
-    let (model, layer_opacity) = layers[doc.layer_of[i] as usize]?;
+    let (model, layer_opacity) = layers[doc.layer_of()[i] as usize]?;
     if !doc.is_kept(i) {
         return None;
     }
@@ -402,7 +402,7 @@ fn footprint(
 /// The triangles of visible meshes, in the grid frame.
 fn mesh_triangles(doc: &Document, to_grid: Mat4) -> Vec<[Vec3; 3]> {
     let mut triangles = Vec::new();
-    for (layer_index, layer) in doc.layers.iter().enumerate() {
+    for (layer_index, layer) in doc.layers().iter().enumerate() {
         let Some(scene) = layer.mesh_scene().filter(|_| layer.is_shown()) else {
             continue;
         };

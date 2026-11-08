@@ -1,11 +1,25 @@
 # Editing, selection and edit tools
 
+- The document's fields are private (`gw-core/src/document.rs`): reads go through slices
+  (`splats()`, `states()`, `layer_of()`, `layers()`, `layer_order()`, ...), changes through
+  the editing methods, so the parallel arrays keep one length, `layer_order` always lists
+  every layer once (`from_parts` completes a saved one), and every change bumps `revision`
+  (not `History`; `set_active_layer` doesn't, as picking a layer isn't an edit) and marks the
+  renderer's `Dirty` (taken with `take_dirty`). `edit_splats(touch)` / `edit_states(touch)`
+  mark what `touch` names (`Touch`: indices, range, `DirtyChunks`, `All`) and hand out the
+  arrays as slices (`SplatsMut`, `SplatCloud::slices_mut`), which can't change length;
+  `SplatsEdit` also lends the layers, states and layer ids, read-only, since a method call
+  borrows the whole document. Structural changes: `add_layer` (returns an `AddedLayer`
+  receipt for `undo_add_layer`, which restores the SH layout and filter), `move_to_layer`,
+  `set_sh_rest_count`, `set_layer_order`. `copy_with_splats` keeps id and revision (a wasm
+  job's copy without the higher SH).
 - Undo checks: `gw_core::assert_undoes(doc, command)` (`gw-core/src/undo_check.rs`) applies,
   undoes and redoes twice against copies of the document (splats within 1e-4 relative,
   rotations up to sign, the rest exactly; not `dirty`/`revision`/`id`), and checks each step
-  marked the splats it changed in `dirty` (`DirtyChunks::contains`). Its tests run the core
-  commands (selection, flags, transforms, layers, units, plugin data) and three broken ones
-  through it; `gw-plugin-wasm`'s `edits_undo_cleanly` runs the sandbox host's edits.
+  marked the splats it changed (`DirtyChunks::contains`): a command can't forget to mark,
+  but it can name other splats than it changes. Its tests run the core commands (selection,
+  flags, transforms, layers, units, plugin data) and three broken ones through it;
+  `gw-plugin-wasm`'s `edits_undo_cleanly` runs the sandbox host's edits.
 - Passes over all splats run in parallel (rayon, `document::par_ranges`: 64k-splat ranges,
   results combined in order so float sums don't vary): `state_counts`, `layer_counts`,
   `selection_stats`/`target_stats` (`StatsSum::merge` re-bases each range's sums to one

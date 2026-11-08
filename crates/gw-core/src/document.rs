@@ -3,10 +3,11 @@ use std::ops::Range;
 use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
+use crate::cloud::SplatsMut;
 use crate::faces::FaceStates;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
-use crate::{Dirty, Layer, SplatCloud, SplatState};
+use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState};
 
 /// Splats per task in the passes over all splats that run in parallel.
 const PASS_CHUNK: usize = 1 << 16;
@@ -148,42 +149,170 @@ impl std::ops::Add for StateCounts {
 /// All splats live in one cloud, so rendering needs a single depth sort (layers
 /// overlap in space and must blend correctly). Each splat records its layer;
 /// a layer only holds per-layer settings like its transform and visibility.
+///
+/// The fields are private so the document can keep its own invariants:
+/// `splats`, `states` and `layer_of` always have the same length,
+/// `layer_order` always lists every layer once, and every change is marked
+/// for the renderer ([`Document::take_dirty`]) and bumps the revision.
+/// Reading is through slices ([`Document::splats`], [`Document::states`],
+/// ...), as cheap as the fields were; changing goes through the methods
+/// under "Editing", which commands call.
 pub struct Document {
     /// Splat data, each splat in its layer's local space.
-    pub splats: SplatCloud,
+    splats: SplatCloud,
     /// One entry per splat in `splats`.
-    pub state: Vec<SplatState>,
+    states: Vec<SplatState>,
     /// Index into `layers` for each splat.
-    pub layer_of: Vec<u16>,
+    layer_of: Vec<u16>,
     /// Layers in creation order. Removed layers stay in the list (flagged), so
     /// layer indices never change and removal is cheap to undo.
-    pub layers: Vec<Layer>,
-    /// The order layers are shown in, bottom to top, as indices into `layers`.
-    /// Only for showing (and saving) them: splats point at layers by index,
-    /// so `layers` itself never changes order. May be incomplete or stale;
-    /// read it through [`Document::layers_in_order`].
-    pub layer_order: Vec<usize>,
-    /// Selected, hidden and locked triangles of the mesh layers (see
-    /// [`crate::faces`]).
-    pub faces: FaceStates,
-    /// The layer that whole-layer operations (like transforming with nothing
-    /// selected) act on.
-    pub active_layer: usize,
-    /// World units in one meter, once the user has said (measuring a known
-    /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
-    pub units_per_meter: Option<f32>,
-    /// Plugins' own data about the scene, saved in projects: see
-    /// [`crate::plugin_data`].
-    pub plugin_data: PluginData,
-    /// Set by commands; cleared by whoever mirrors the document (the renderer).
-    pub dirty: Dirty,
-    /// Incremented by [`crate::History`] on every change, so derived data (like
-    /// the selection's center) can be cached until the document changes.
-    pub revision: u64,
-    /// Unique per document: with `revision`, identifies a state of the
-    /// document even across files opened one after another.
-    pub id: Id,
+    layers: Vec<Layer>,
+    /// The order layers are shown in, bottom to top: every index into
+    /// `layers` once. Only for showing (and saving) them: splats point at
+    /// layers by index, so `layers` itself never changes order.
+    layer_order: Vec<usize>,
+    faces: FaceStates,
+    active_layer: usize,
+    units_per_meter: Option<f32>,
+    plugin_data: PluginData,
+    /// Marked by the editing methods; taken by whoever mirrors the document.
+    dirty: Dirty,
+    revision: u64,
+    id: Id,
 }
+
+/// Which splats an edit changes: see [`Document::edit_splats`] and
+/// [`Document::edit_states`], which mark them for the renderer.
+///
+/// Converts from a slice of indices (`&indices`), a range or a
+/// [`DirtyChunks`], so callers rarely name it.
+#[derive(Debug, Clone)]
+pub enum Touch<'a> {
+    Indices(&'a [u32]),
+    Range(Range<usize>),
+    /// Whole chunks of splats (for edits that work by chunk, like a
+    /// selection flipped by bitmask).
+    Chunks(DirtyChunks),
+    All,
+}
+
+impl Touch<'_> {
+    fn mark(&self, chunks: &mut DirtyChunks) {
+        match self {
+            Touch::Indices(indices) => chunks.mark_indices(indices),
+            Touch::Range(range) => chunks.mark_range(range.clone()),
+            Touch::Chunks(other) => chunks.mark_chunks(other),
+            Touch::All => chunks.mark_all(),
+        }
+    }
+}
+
+impl<'a> From<&'a [u32]> for Touch<'a> {
+    fn from(indices: &'a [u32]) -> Self {
+        Touch::Indices(indices)
+    }
+}
+
+impl<'a> From<&'a Vec<u32>> for Touch<'a> {
+    fn from(indices: &'a Vec<u32>) -> Self {
+        Touch::Indices(indices)
+    }
+}
+
+/// So a few literal indices work too: `doc.edit_states(&[3])`.
+impl<'a, const N: usize> From<&'a [u32; N]> for Touch<'a> {
+    fn from(indices: &'a [u32; N]) -> Self {
+        Touch::Indices(indices)
+    }
+}
+
+impl From<Range<usize>> for Touch<'_> {
+    fn from(range: Range<usize>) -> Self {
+        Touch::Range(range)
+    }
+}
+
+impl From<DirtyChunks> for Touch<'_> {
+    fn from(chunks: DirtyChunks) -> Self {
+        Touch::Chunks(chunks)
+    }
+}
+
+/// The splats of a document opened for changing ([`Document::edit_splats`]),
+/// with what code changing them usually needs to read alongside.
+///
+/// It exists for the borrow checker: Rust lets code borrow two *fields* of
+/// a struct separately (one mutably, one not), but a method borrows the
+/// whole struct. So after `doc.edit_splats(..)`, `doc.layer(i)` wouldn't
+/// compile while the edit is in use; `edit.layer(i)` does, because the
+/// edit holds its own shared borrows of the layers.
+pub struct SplatsEdit<'a> {
+    pub splats: SplatsMut<'a>,
+    pub states: &'a [SplatState],
+    pub layer_of: &'a [u16],
+    pub layers: &'a [Layer],
+}
+
+impl SplatsEdit<'_> {
+    /// Splat `splat`'s layer.
+    pub fn layer(&self, splat: usize) -> &Layer {
+        &self.layers[self.layer_of[splat] as usize]
+    }
+}
+
+/// What [`Document::undo_add_layer`] needs to take back a layer
+/// [`Document::add_layer`] added. Its fields are private, so only
+/// `add_layer` makes one: a command keeps it while applied and hands it back.
+#[derive(Debug, Clone)]
+pub struct AddedLayer {
+    index: usize,
+    /// Where the layer's splats start: they are the tail of the document.
+    start: usize,
+    old_sh_rest_count: usize,
+    old_had_filter: bool,
+    /// The added splats' own SH count and whether they had a filter: the
+    /// document may give them more of both (zeros), dropped on undo.
+    data_sh_rest_count: usize,
+    data_had_filter: bool,
+}
+
+impl AddedLayer {
+    /// The new layer's index.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+}
+
+/// Everything a [`Document`] is made of, for building one from saved parts
+/// ([`Document::from_parts`]).
+pub struct DocumentParts {
+    pub splats: SplatCloud,
+    /// One per splat; empty for all default.
+    pub states: Vec<SplatState>,
+    /// One per splat; empty for all in layer 0.
+    pub layer_of: Vec<u16>,
+    pub layers: Vec<Layer>,
+    /// The order layers are shown in; layers it leaves out come last, and
+    /// indices it repeats or doesn't have are dropped.
+    pub layer_order: Vec<usize>,
+    pub faces: FaceStates,
+    /// Clamped to the layers there are.
+    pub active_layer: usize,
+    pub units_per_meter: Option<f32>,
+    pub plugin_data: PluginData,
+}
+
+/// Why [`Document::from_parts`] refused its parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidDocument(pub String);
+
+impl std::fmt::Display for InvalidDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InvalidDocument {}
 
 impl Document {
     /// A document with one layer holding `splats`.
@@ -191,7 +320,7 @@ impl Document {
         let n = splats.len();
         Self {
             splats,
-            state: vec![SplatState::default(); n],
+            states: vec![SplatState::default(); n],
             layer_of: vec![0; n],
             layers: vec![Layer::new(layer_name)],
             layer_order: vec![0],
@@ -211,6 +340,356 @@ impl Document {
         doc.layers[0] = layer;
         doc
     }
+
+    /// A document from saved parts, checked: every splat has a state and a
+    /// layer, and that layer exists and holds splats (isn't a mesh layer).
+    pub fn from_parts(parts: DocumentParts) -> Result<Self, InvalidDocument> {
+        let DocumentParts {
+            splats,
+            mut states,
+            mut layer_of,
+            layers,
+            layer_order,
+            faces,
+            active_layer,
+            units_per_meter,
+            plugin_data,
+        } = parts;
+        let n = splats.len();
+        if layers.is_empty() {
+            return Err(InvalidDocument("no layers".into()));
+        }
+        if states.is_empty() {
+            states = vec![SplatState::default(); n];
+        }
+        if layer_of.is_empty() {
+            layer_of = vec![0; n];
+        }
+        if states.len() != n || layer_of.len() != n {
+            return Err(InvalidDocument(format!(
+                "{n} splats, but {} states and {} layer ids",
+                states.len(),
+                layer_of.len()
+            )));
+        }
+        if let Some(&bad) = layer_of
+            .iter()
+            .find(|&&l| layers.get(l as usize).is_none_or(Layer::is_mesh))
+        {
+            return Err(InvalidDocument(format!(
+                "splats in layer {bad}, which isn't a splat layer"
+            )));
+        }
+        Ok(Self {
+            layer_order: complete_order(&layer_order, layers.len()),
+            active_layer: active_layer.min(layers.len() - 1),
+            splats,
+            states,
+            layer_of,
+            layers,
+            faces,
+            units_per_meter,
+            plugin_data,
+            dirty: Dirty::all(),
+            revision: 0,
+            id: Id::new(),
+        })
+    }
+
+    /// A copy of this document with `splats` (as many) in place of its
+    /// splat data, for copies that leave some of it out (like a job's,
+    /// without the higher SH coefficients). It keeps the id and revision:
+    /// it shows the same state.
+    pub fn copy_with_splats(&self, splats: SplatCloud) -> Document {
+        assert_eq!(splats.len(), self.len(), "a different number of splats");
+        Document {
+            splats,
+            states: self.states.clone(),
+            layer_of: self.layer_of.clone(),
+            layers: self.layers.clone(),
+            layer_order: self.layer_order.clone(),
+            faces: self.faces.clone(),
+            active_layer: self.active_layer,
+            units_per_meter: self.units_per_meter,
+            plugin_data: self.plugin_data.clone(),
+            dirty: Dirty::all(),
+            revision: self.revision,
+            id: self.id,
+        }
+    }
+
+    // ---- Reading ----
+
+    /// Splat data, each splat in its layer's local space.
+    pub fn splats(&self) -> &SplatCloud {
+        &self.splats
+    }
+
+    /// Number of splats (deleted ones included).
+    pub fn len(&self) -> usize {
+        self.splats.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.splats.is_empty()
+    }
+
+    /// Each splat's state flags, one per splat.
+    pub fn states(&self) -> &[SplatState] {
+        &self.states
+    }
+
+    /// Each splat's layer, an index into [`Document::layers`].
+    pub fn layer_of(&self) -> &[u16] {
+        &self.layer_of
+    }
+
+    /// Layers in creation order. Removed layers stay in the list (flagged),
+    /// so layer indices never change and removal is cheap to undo.
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    /// The order layers are shown in, bottom to top: every layer index once
+    /// (removed layers included).
+    pub fn layer_order(&self) -> &[usize] {
+        &self.layer_order
+    }
+
+    /// Selected, hidden and locked triangles of the mesh layers (see
+    /// [`crate::faces`]).
+    pub fn faces(&self) -> &FaceStates {
+        &self.faces
+    }
+
+    /// The layer that whole-layer operations (like transforming with nothing
+    /// selected) act on.
+    pub fn active_layer(&self) -> usize {
+        self.active_layer
+    }
+
+    /// World units in one meter, once the user has said (measuring a known
+    /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
+    pub fn units_per_meter(&self) -> Option<f32> {
+        self.units_per_meter
+    }
+
+    /// Plugins' own data about the scene, saved in projects: see
+    /// [`crate::plugin_data`].
+    pub fn plugin_data(&self) -> &PluginData {
+        &self.plugin_data
+    }
+
+    /// Incremented by every change, so derived data (like the selection's
+    /// center) can be cached until the document changes. Only compare it
+    /// for equality: one command may bump it more than once.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Unique per document: with [`Document::revision`], identifies a state
+    /// of the document even across files opened one after another.
+    pub fn id(&self) -> Id {
+        self.id
+    }
+
+    // ---- Editing ----
+    //
+    // Commands change the document through these, so the arrays stay the
+    // same length and every change is marked for the renderer. Each one
+    // bumps the revision.
+
+    /// Opens the splats for changing in place, marking those `touch` names
+    /// as changed. Write only those: [`crate::assert_undoes`] checks it in
+    /// tests.
+    pub fn edit_splats<'t>(&mut self, touch: impl Into<Touch<'t>>) -> SplatsEdit<'_> {
+        touch.into().mark(&mut self.dirty.splats);
+        self.revision += 1;
+        SplatsEdit {
+            splats: self.splats.slices_mut(),
+            states: &self.states,
+            layer_of: &self.layer_of,
+            layers: &self.layers,
+        }
+    }
+
+    /// Opens the state flags for changing in place, marking those `touch`
+    /// names as changed. Write only those.
+    pub fn edit_states<'t>(&mut self, touch: impl Into<Touch<'t>>) -> &mut [SplatState] {
+        touch.into().mark(&mut self.dirty.state);
+        self.revision += 1;
+        &mut self.states
+    }
+
+    /// Sets (`on`) or clears `flag` on the splats at `indices`.
+    pub fn set_flags(&mut self, indices: &[u32], flag: u8, on: bool) {
+        let states = self.edit_states(indices);
+        for &i in indices {
+            states[i as usize].set(flag, on);
+        }
+    }
+
+    /// Puts the splats at `indices` in layer `layer`.
+    pub fn move_to_layer(&mut self, indices: &[u32], layer: usize) {
+        assert!(layer < self.layers.len(), "no layer {layer}");
+        // Layer ids go to the GPU with the state flags.
+        self.dirty.state.mark_indices(indices);
+        self.revision += 1;
+        for &i in indices {
+            self.layer_of[i as usize] = layer as u16;
+        }
+    }
+
+    /// Changes the number of higher-order SH coefficients every splat has
+    /// (extra ones dropped, missing ones zero).
+    pub fn set_sh_rest_count(&mut self, count: usize) {
+        if count != self.splats.sh_rest_count {
+            self.splats.set_sh_rest_count(count);
+            self.dirty.splats.mark_all();
+            self.revision += 1;
+        }
+    }
+
+    /// Adds `splats` as a new layer `layer`, shown at position `at` of
+    /// [`Document::layer_order`] (clamped), each splat with state `state`.
+    /// The document's SH layout grows if `splats` has more coefficients.
+    /// Hand what it returns to [`Document::undo_add_layer`] to take it back.
+    ///
+    /// Takes `splats` by value and drops it once copied, so a big paste
+    /// doesn't hold two copies for longer than it must.
+    pub fn add_layer(
+        &mut self,
+        layer: Layer,
+        splats: SplatCloud,
+        state: SplatState,
+        at: usize,
+    ) -> AddedLayer {
+        let added = AddedLayer {
+            index: self.layers.len(),
+            start: self.splats.len(),
+            old_sh_rest_count: self.splats.sh_rest_count,
+            old_had_filter: self.splats.filter_3d.is_some(),
+            data_sh_rest_count: splats.sh_rest_count,
+            data_had_filter: splats.filter_3d.is_some(),
+        };
+        // Keep the richest color data of the two.
+        if splats.sh_rest_count > self.splats.sh_rest_count {
+            self.splats.set_sh_rest_count(splats.sh_rest_count);
+        }
+        self.splats.append(&splats);
+        drop(splats);
+        let len = self.splats.len();
+        self.layers.push(layer);
+        self.states.resize(len, state);
+        self.layer_of.resize(len, added.index as u16);
+        let at = at.min(self.layer_order.len());
+        self.layer_order.insert(at, added.index);
+        // Only the appended splats are new, unless the SH layout grew, which
+        // changes every splat's SH. (Renderers upload everything then and
+        // write no ranges, so marking them all costs nothing.)
+        let new = added.start..len;
+        if self.splats.sh_rest_count != added.old_sh_rest_count {
+            self.dirty.splats.mark_all();
+        } else {
+            self.dirty.splats.mark_range(new.clone());
+        }
+        self.dirty.state.mark_range(new);
+        self.revision += 1;
+        added
+    }
+
+    /// Takes back the layer `added` describes, returning it and its splats
+    /// (in their own SH layout again). It must be the last layer: commands
+    /// are undone in order, so later layers are gone already.
+    pub fn undo_add_layer(&mut self, added: AddedLayer) -> (Layer, SplatCloud) {
+        assert_eq!(
+            added.index + 1,
+            self.layers.len(),
+            "undoing a layer that isn't the last one"
+        );
+        let mut data = self.splats.split_off(added.start);
+        data.set_sh_rest_count(added.data_sh_rest_count);
+        if !added.data_had_filter {
+            data.filter_3d = None;
+        }
+        if self.splats.sh_rest_count != added.old_sh_rest_count {
+            self.splats.set_sh_rest_count(added.old_sh_rest_count);
+            self.dirty.splats.mark_all();
+        }
+        if !added.old_had_filter {
+            self.splats.filter_3d = None;
+        }
+        self.states.truncate(added.start);
+        self.layer_of.truncate(added.start);
+        let layer = self.layers.pop().expect("checked above");
+        self.layer_order.retain(|&l| l != added.index);
+        // Otherwise nothing to mark: the remaining splats are unchanged, and
+        // renderers notice the smaller count themselves.
+        self.revision += 1;
+        (layer, data)
+    }
+
+    /// Sets the order layers are shown in. `order` must list every layer
+    /// index once.
+    pub fn set_layer_order(&mut self, order: Vec<usize>) {
+        let mut seen = vec![false; self.layers.len()];
+        let complete = order.len() == seen.len()
+            && order
+                .iter()
+                .all(|&l| l < seen.len() && !std::mem::replace(&mut seen[l], true));
+        assert!(complete, "{order:?} doesn't list each layer once");
+        self.layer_order = order;
+        self.revision += 1;
+    }
+
+    /// Layer `index`'s settings, to change. Renderers read layer settings
+    /// every frame, so there's nothing to mark.
+    pub fn layer_mut(&mut self, index: usize) -> &mut Layer {
+        self.revision += 1;
+        &mut self.layers[index]
+    }
+
+    /// Makes layer `index` the active one.
+    ///
+    /// Unlike the other editing methods this doesn't bump the revision:
+    /// which layer is active is a choice in the UI, like the camera, so
+    /// picking one isn't an unsaved change or an edit to undo.
+    pub fn set_active_layer(&mut self, index: usize) {
+        assert!(index < self.layers.len(), "no layer {index}");
+        self.active_layer = index;
+    }
+
+    /// The faces' states, to change.
+    pub fn faces_mut(&mut self) -> &mut FaceStates {
+        self.revision += 1;
+        &mut self.faces
+    }
+
+    /// The document's plugin data, to change (a layer's is in
+    /// [`Document::layer_mut`]).
+    pub fn plugin_data_mut(&mut self) -> &mut PluginData {
+        self.revision += 1;
+        &mut self.plugin_data
+    }
+
+    pub fn set_units_per_meter(&mut self, units: Option<f32>) {
+        self.units_per_meter = units;
+        self.revision += 1;
+    }
+
+    /// What changed since the last call, for whoever mirrors the document to
+    /// the GPU. Taking it leaves nothing marked.
+    pub fn take_dirty(&mut self) -> Dirty {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// What is marked changed, without taking it (for tests that check
+    /// marking, like [`crate::assert_undoes`]).
+    pub fn dirty(&self) -> &Dirty {
+        &self.dirty
+    }
+
+    // ---- Queries ----
 
     /// World-space bounding box of the visible meshes, in mesh layer `layer`
     /// or (with `None`) in all shown mesh layers.
@@ -243,7 +722,7 @@ impl Document {
     /// Whether splat `i` is drawn: not deleted or hidden, in a visible layer
     /// and not cropped away. What is exported, meshed and walked on.
     pub fn is_drawn(&self, i: usize) -> bool {
-        let state = self.state[i];
+        let state = self.states[i];
         !state.is_deleted()
             && state.0 & SplatState::HIDDEN == 0
             && self.layer(i).is_shown()
@@ -253,13 +732,13 @@ impl Document {
     /// Whether selection tools may change splat `i`'s selection: not hidden,
     /// locked or deleted, in a visible layer and not cropped away.
     pub fn is_selectable(&self, i: usize) -> bool {
-        self.state[i].is_selectable() && self.layer(i).is_shown() && self.is_kept(i)
+        self.states[i].is_selectable() && self.layer(i).is_shown() && self.is_kept(i)
     }
 
     /// Whether splat `i` is selected (and still selectable: splats in hidden
     /// layers don't count).
     pub fn is_selected(&self, i: usize) -> bool {
-        self.state[i].is_selected() && self.is_selectable(i)
+        self.states[i].is_selected() && self.is_selectable(i)
     }
 
     pub fn selected_count(&self) -> usize {
@@ -273,16 +752,16 @@ impl Document {
 
     /// Number of splats that are not deleted and in a layer that exists.
     pub fn live_count(&self) -> usize {
-        self.count_where(|i| !self.state[i].is_deleted() && !self.layer(i).removed)
+        self.count_where(|i| !self.states[i].is_deleted() && !self.layer(i).removed)
     }
 
     /// Splat counts by state, in one pass.
     pub fn state_counts(&self) -> StateCounts {
-        par_ranges(self.state.len())
+        par_ranges(self.states.len())
             .map(|range| {
                 let mut counts = StateCounts::default();
                 for i in range {
-                    let s = self.state[i];
+                    let s = self.states[i];
                     if s.is_deleted() || self.layer(i).removed {
                         counts.deleted += 1;
                         continue;
@@ -299,11 +778,11 @@ impl Document {
     /// Number of splats in each layer (deleted ones excluded).
     pub fn layer_counts(&self) -> Vec<usize> {
         let layers = self.layers.len();
-        par_ranges(self.state.len())
+        par_ranges(self.states.len())
             .map(|range| {
                 let mut counts = vec![0; layers];
                 for i in range {
-                    if !self.state[i].is_deleted() {
+                    if !self.states[i].is_deleted() {
                         counts[self.layer_of[i] as usize] += 1;
                     }
                 }
@@ -320,12 +799,12 @@ impl Document {
 
     /// Indices of the splats in `layer` (deleted ones excluded).
     pub fn layer_indices(&self, layer: usize) -> Vec<u32> {
-        self.indices_where(|i| self.layer_of[i] as usize == layer && !self.state[i].is_deleted())
+        self.indices_where(|i| self.layer_of[i] as usize == layer && !self.states[i].is_deleted())
     }
 
     /// How many splats pass `keep`, tested in parallel.
     pub fn count_where(&self, keep: impl Fn(usize) -> bool + Sync) -> usize {
-        par_ranges(self.state.len())
+        par_ranges(self.states.len())
             .map(|range| range.filter(|&i| keep(i)).count())
             .sum()
     }
@@ -333,7 +812,7 @@ impl Document {
     /// Indices of the splats that pass `keep` in increasing order, tested in
     /// parallel.
     pub fn indices_where(&self, keep: impl Fn(usize) -> bool + Sync) -> Vec<u32> {
-        let parts: Vec<Vec<u32>> = par_ranges(self.state.len())
+        let parts: Vec<Vec<u32>> = par_ranges(self.states.len())
             .map(|range| range.filter(|&i| keep(i)).map(|i| i as u32).collect())
             .collect();
         parts.concat()
@@ -359,7 +838,7 @@ impl Document {
             .map(|l| to_frame * self.layer_matrix(l))
             .collect();
         let none = || (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        let (min, max) = par_ranges(self.state.len())
+        let (min, max) = par_ranges(self.states.len())
             .map(|range| {
                 let (mut min, mut max) = none();
                 for i in range.filter(|&i| self.is_selected(i)) {
@@ -405,7 +884,7 @@ impl Document {
         let matrices: Vec<Mat4> = (0..self.layers.len())
             .map(|l| self.layer_matrix(l))
             .collect();
-        let parts: Vec<StatsSum> = par_ranges(self.state.len())
+        let parts: Vec<StatsSum> = par_ranges(self.states.len())
             .map(|range| {
                 let mut stats = StatsSum::default();
                 for i in range.filter(|&i| self.is_selected(i)) {
@@ -422,7 +901,7 @@ impl Document {
     /// A layer to make active instead of `layer` (e.g. when it is removed):
     /// the nearest one shown that still exists, preferring the one below.
     pub fn fallback_layer(&self, layer: usize) -> usize {
-        let order = self.layers_in_order();
+        let order = &self.layer_order;
         let at = order.iter().position(|&l| l == layer).unwrap_or(0);
         order
             .iter()
@@ -432,21 +911,19 @@ impl Document {
             .min_by_key(|&(p, _)| (p.abs_diff(at), p > at))
             .map_or(layer, |(_, &l)| l)
     }
+}
 
-    /// Layer indices in the order the layers are shown, bottom to top
-    /// (removed ones included): [`Document::layer_order`], then any layers
-    /// it doesn't list, so code that pushes layers needn't keep it up to date.
-    pub fn layers_in_order(&self) -> Vec<usize> {
-        let mut listed = vec![false; self.layers.len()];
-        let mut order: Vec<usize> = self
-            .layer_order
-            .iter()
-            .copied()
-            .filter(|&l| l < listed.len() && !std::mem::replace(&mut listed[l], true))
-            .collect();
-        order.extend((0..self.layers.len()).filter(|&l| !listed[l]));
-        order
-    }
+/// `order` made into a list of every index in `0..layers` once: indices it
+/// repeats or doesn't have are dropped, and the ones it leaves out follow.
+fn complete_order(order: &[usize], layers: usize) -> Vec<usize> {
+    let mut listed = vec![false; layers];
+    let mut complete: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&l| l < layers && !std::mem::replace(&mut listed[l], true))
+        .collect();
+    complete.extend((0..layers).filter(|&l| !listed[l]));
+    complete
 }
 
 #[cfg(test)]
@@ -472,7 +949,7 @@ mod tests {
         let mut doc = Document::new(splats, "t");
         // Every third splat, so each chunk has some.
         for i in (0..n).step_by(3) {
-            doc.state[i].0 |= SplatState::SELECTED;
+            doc.states[i].0 |= SplatState::SELECTED;
         }
         let stats = doc.selection_stats().unwrap();
 

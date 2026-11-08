@@ -111,7 +111,7 @@ impl Host for State {
         values: Splats,
         label: String,
     ) -> wasmtime::Result<Result<(), String>> {
-        let sh = with_document(|doc| doc.splats.sh_rest_count)?;
+        let sh = with_document(|doc| doc.splats().sh_rest_count)?;
         let bytes = size_of_val(&indices[..]) + size(&values);
         let result = Values::new(values, indices.len(), sh, false).and_then(|values| {
             let edit = Edit::Splats {
@@ -387,7 +387,7 @@ impl<'a> Commands<'a> {
 
 /// The splats among `indices` for which `keep` holds, each once, in order.
 fn targets(doc: &Document, indices: &[u32], keep: impl Fn(usize) -> bool) -> Vec<u32> {
-    let mut hit = vec![false; doc.state.len()];
+    let mut hit = vec![false; doc.states().len()];
     for &i in indices {
         if let Some(h) = hit.get_mut(i as usize) {
             *h = true;
@@ -427,27 +427,27 @@ impl Command for ChangeStates {
             targets(doc, &self.indices, |i| match on {
                 true => doc.is_selectable(i),
                 // Deleted splats stay deleted, as with Unhide All.
-                false => doc.state[i].0 & flag != 0 && !doc.state[i].is_deleted(),
+                false => doc.states()[i].0 & flag != 0 && !doc.states()[i].is_deleted(),
             })
         });
-        self.before = touched.iter().map(|&i| doc.state[i as usize]).collect();
+        self.before = touched.iter().map(|&i| doc.states()[i as usize]).collect();
+        let states = doc.edit_states(&*touched);
         for &i in touched.iter() {
-            let state = &mut doc.state[i as usize];
+            let state = &mut states[i as usize];
             state.set(flag, on);
             // What can't be selected isn't.
             if on {
                 state.set(SplatState::SELECTED, false);
             }
         }
-        doc.dirty.state.mark_indices(touched);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         if let Some(touched) = &self.touched {
+            let states = doc.edit_states(touched);
             for (&i, &state) in touched.iter().zip(&self.before) {
-                doc.state[i as usize] = state;
+                states[i as usize] = state;
             }
-            doc.dirty.state.mark_indices(touched);
         }
     }
 }
@@ -471,7 +471,7 @@ impl Command for SetSplats {
 
     fn apply(&mut self, doc: &mut Document) {
         let (touched, at) = self.touched.get_or_insert_with(|| {
-            let len = doc.state.len();
+            let len = doc.states().len();
             // A splat named twice gets the later values.
             (0..self.indices.len())
                 .filter(|&k| {
@@ -481,9 +481,9 @@ impl Command for SetSplats {
                 .map(|k| (self.indices[k], k))
                 .unzip()
         });
-        self.before = Some(doc.splats.subset(touched));
+        self.before = Some(doc.splats().subset(touched));
         let v = &self.values;
-        let cloud = &mut doc.splats;
+        let cloud = doc.edit_splats(&*touched).splats;
         let n = cloud.sh_rest_count;
         for (&i, &k) in touched.iter().zip(at.iter()) {
             let i = i as usize;
@@ -512,13 +512,11 @@ impl Command for SetSplats {
                     .for_each(|(d, s)| *d = s);
             }
         }
-        doc.dirty.splats.mark_indices(touched);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         if let (Some((touched, _)), Some(before)) = (&self.touched, self.before.take()) {
-            doc.splats.set_subset(touched, &before);
-            doc.dirty.splats.mark_indices(touched);
+            doc.edit_splats(touched).splats.set_subset(touched, &before);
         }
     }
 }
@@ -621,10 +619,10 @@ mod tests {
     #[test]
     fn edits_leave_splats_that_cant_be_selected() {
         let mut doc = document(4);
-        doc.state[1].set(SplatState::LOCKED, true);
-        doc.state[2].set(SplatState::DELETED, true);
-        doc.state[2].set(SplatState::HIDDEN, true);
-        doc.state[3].set(SplatState::SELECTED, true);
+        doc.set_flags(&[1], SplatState::LOCKED, true);
+        doc.set_flags(&[2], SplatState::DELETED, true);
+        doc.set_flags(&[2], SplatState::HIDDEN, true);
+        doc.set_flags(&[3], SplatState::SELECTED, true);
         let before = document(4);
         let mut commands = Commands::new(&before);
         let values = Values::new(
@@ -643,9 +641,9 @@ mod tests {
             label: "Set".into(),
         });
         set.apply(&mut doc);
-        assert_eq!(doc.splats.opacities, [5.0, 0.0, 0.0, 5.0]);
+        assert_eq!(doc.splats().opacities, [5.0, 0.0, 0.0, 5.0]);
         set.revert(&mut doc);
-        assert_eq!(doc.splats.opacities, [0.0; 4]);
+        assert_eq!(doc.splats().opacities, [0.0; 4]);
 
         let mut hide = commands.edit(Edit::States {
             indices: vec![1, 3, 99],
@@ -653,10 +651,10 @@ mod tests {
             label: "Hide".into(),
         });
         hide.apply(&mut doc);
-        assert!(doc.state[1].0 & SplatState::HIDDEN == 0, "locked: left");
-        assert!(doc.state[3].0 & SplatState::HIDDEN != 0 && !doc.state[3].is_selected());
+        assert!(doc.states()[1].0 & SplatState::HIDDEN == 0, "locked: left");
+        assert!(doc.states()[3].0 & SplatState::HIDDEN != 0 && !doc.states()[3].is_selected());
         hide.revert(&mut doc);
-        assert!(doc.state[3].is_selected());
+        assert!(doc.states()[3].is_selected());
 
         // Unhide leaves deleted splats deleted and hidden.
         let mut unhide = commands.edit(Edit::States {
@@ -665,7 +663,7 @@ mod tests {
             label: "Unhide".into(),
         });
         unhide.apply(&mut doc);
-        assert!(doc.state[2].0 & SplatState::HIDDEN != 0);
+        assert!(doc.states()[2].0 & SplatState::HIDDEN != 0);
     }
 
     /// Plugins' edits undo, redo and mark what they change, as the app's do.
@@ -673,8 +671,8 @@ mod tests {
     fn edits_undo_cleanly() {
         let doc = || {
             let mut doc = document(3000);
-            doc.state[1].set(SplatState::LOCKED, true);
-            doc.state[2500].set(SplatState::SELECTED, true);
+            doc.set_flags(&[1], SplatState::LOCKED, true);
+            doc.set_flags(&[2500], SplatState::SELECTED, true);
             doc
         };
         let every = |n: u32| (0..n).collect::<Vec<u32>>();
@@ -716,7 +714,7 @@ mod tests {
         let mut d = doc();
         let command = Commands::new(&doc()).edit(Edit::Layer {
             name: "more".into(),
-            cloud: document(1200).splats,
+            cloud: document(1200).splats().clone(),
             select: true,
             label: "Add".into(),
         });

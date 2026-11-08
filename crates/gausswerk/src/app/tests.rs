@@ -425,7 +425,7 @@ fn select_contents_of_mesh_and_splat_layers() {
     // The splat layer, made active directly (the Layers panel's rows are
     // covered elsewhere).
     let doc = harness.state_mut().document.as_mut().unwrap();
-    std::sync::Arc::get_mut(doc).unwrap().active_layer = 0;
+    std::sync::Arc::get_mut(doc).unwrap().set_active_layer(0);
     harness.step();
     select_contents(&mut harness, Modifiers::SHIFT);
     assert_eq!((selected(&harness), faces(&harness)), (10_000, 1));
@@ -1057,7 +1057,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     let note = |h: &Harness<'_, GausswerkApp>| {
-        let data = &doc(h).layers[0].plugin_data;
+        let data = &doc(h).layers()[0].plugin_data;
         // The example plugin's `NOTE_KEY`, as it's saved in projects.
         data.get("example/note").cloned()
     };
@@ -1089,8 +1089,8 @@ fn the_example_plugins_panels_and_menu_item_work() {
         Some("Select Above Height")
     );
     for i in 0..10_000 {
-        let y = doc(&harness).splats.positions[i][1];
-        assert_eq!(doc(&harness).state[i].is_selected(), y < 0.0, "{i}: {y}");
+        let y = doc(&harness).splats().positions[i][1];
+        assert_eq!(doc(&harness).states()[i].is_selected(), y < 0.0, "{i}: {y}");
     }
     // Per-splat values worked out on the GPU: the heights along -Y. Rows
     // of the grid are 2/99 apart, so the median is the row just above 0.
@@ -1124,7 +1124,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     // front of the grid of splats, so it shows.
     harness.get_by_label("Show the plane").click_accesskit();
     harness.run_steps(3);
-    let (_, radius) = gw_core::bounds::robust_bounds(&doc(&harness).splats.positions).unwrap();
+    let (_, radius) = gw_core::bounds::robust_bounds(&doc(&harness).splats().positions).unwrap();
     let front = harness.state().camera.eye().z.signum() * radius;
     let at =
         screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
@@ -1166,18 +1166,18 @@ fn the_example_plugins_panels_and_menu_item_work() {
     finish_files(&mut harness);
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
-    assert_eq!(d.splats.len(), 10_003, "{}", harness.state().status);
+    assert_eq!(d.splats().len(), 10_003, "{}", harness.state().status);
     assert_eq!(
-        d.layers.last().map(|l| l.name.as_str()),
+        d.layers().last().map(|l| l.name.as_str()),
         Some(path.file_stem().unwrap().to_str().unwrap())
     );
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(doc(&harness).splats.len(), 10_000);
+    assert_eq!(doc(&harness).splats().len(), 10_000);
 
     // Its mesh format: an OFF square imported as a mesh layer.
     let path = std::env::temp_dir().join(format!("gw_square_{}.off", std::process::id()));
     std::fs::write(&path, "OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n").unwrap();
-    let layers = doc(&harness).layers.len();
+    let layers = doc(&harness).layers().len();
     harness
         .state_mut()
         .loader
@@ -1185,8 +1185,8 @@ fn the_example_plugins_panels_and_menu_item_work() {
     finish_files(&mut harness);
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), layers + 1, "{}", harness.state().status);
-    let gw_core::LayerContent::Mesh(scene) = &d.layers[layers].content else {
+    assert_eq!(d.layers().len(), layers + 1, "{}", harness.state().status);
+    let gw_core::LayerContent::Mesh(scene) = &d.layers()[layers].content else {
         panic!("not a mesh layer");
     };
     assert_eq!(scene.stats().triangles, 2);
@@ -1230,9 +1230,9 @@ layer Blue
     finish_files(&mut harness);
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
-    let names: Vec<_> = d.layers.iter().map(|l| l.name.as_str()).collect();
+    let names: Vec<_> = d.layers().iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, ["Red", "Blue"], "{}", harness.state().status);
-    assert_eq!(d.splats.len(), 3);
+    assert_eq!(d.splats().len(), 3);
     let app = harness.state();
     assert_eq!(app.camera.up, gw_render::UpAxis::PosZ);
     let eye = app.camera.eye();
@@ -1417,7 +1417,7 @@ fn real_scene_walk() {
         harness.state_mut().camera.up = UpAxis::ALL[i];
     }
     // Start a little above the middle of the scene, looking along the horizon.
-    let positions = &doc(&harness).splats.positions;
+    let positions = &doc(&harness).splats().positions;
     let sample: Vec<[f32; 3]> = positions.iter().step_by(100).copied().collect();
     let (middle, radius) = gw_core::bounds::robust_bounds(&sample).unwrap();
     let camera = &mut harness.state_mut().camera;
@@ -1799,20 +1799,20 @@ fn gizmo_moves_whole_cloud_or_selection() {
     );
     shot(&mut harness, "6_moved_cloud");
     let doc = harness.state().document.as_ref().unwrap();
-    let moved = doc.layers[0].transform.translation;
+    let moved = doc.layers()[0].transform.translation;
     assert!(
         moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
         "expected a move along +X: {moved}"
     );
     assert_eq!(
-        doc.splats.positions[0],
+        doc.splats().positions[0],
         [-1.0, -1.0, 0.0],
         "data must not change"
     );
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let doc = harness.state().document.as_ref().unwrap();
-    assert_eq!(doc.layers[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc.layers()[0].transform, gw_core::Trs::IDENTITY);
 
     // Select the left half, then move only that.
     harness.get_by_label("Box Select (Q)").click();
@@ -1836,27 +1836,27 @@ fn gizmo_moves_whole_cloud_or_selection() {
     shot(&mut harness, "7_moved_selection");
     let doc = harness.state().document.as_ref().unwrap();
     assert_eq!(
-        doc.layers[0].transform,
+        doc.layers()[0].transform,
         gw_core::Trs::IDENTITY,
         "only the selection moves"
     );
     let (moved, kept): (Vec<usize>, Vec<usize>) =
-        (0..doc.splats.len()).partition(|&i| doc.state[i].is_selected());
+        (0..doc.splats().len()).partition(|&i| doc.states()[i].is_selected());
     let original = grid_cloud();
     // Selected splats moved along +X only.
     for &i in &moved {
-        let [x, y, z] = doc.splats.positions[i];
+        let [x, y, z] = doc.splats().positions[i];
         let [x0, y0, z0] = original.positions[i];
         assert!(x > x0 + 0.05 && y == y0 && z == z0, "splat {i} moved oddly");
     }
     assert!(
         kept.iter()
-            .all(|&i| doc.splats.positions[i] == original.positions[i])
+            .all(|&i| doc.splats().positions[i] == original.positions[i])
     );
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let doc = harness.state().document.as_ref().unwrap();
-    for (a, b) in doc.splats.positions.iter().zip(&original.positions) {
+    for (a, b) in doc.splats().positions.iter().zip(&original.positions) {
         assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
     }
 }
@@ -1877,7 +1877,7 @@ fn gizmo_scales_whole_cloud() {
         center + egui::vec2(160.0, 0.0),
     );
     shot(&mut harness, "8_scaled_cloud");
-    let scale = harness.state().document.as_ref().unwrap().layers[0]
+    let scale = harness.state().document.as_ref().unwrap().layers()[0]
         .transform
         .scale;
     assert!(
@@ -1954,11 +1954,11 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     harness.step();
     finish_job(&mut harness);
     harness.step();
-    assert_eq!(doc(&harness).layers.len(), 2);
+    assert_eq!(doc(&harness).layers().len(), 2);
     harness.get_by_label("Undo").click();
     harness.step();
     harness.step();
-    assert_eq!(doc(&harness).layers.len(), 1);
+    assert_eq!(doc(&harness).layers().len(), 1);
     // The toast went with it.
     assert!(harness.query_by_label("Undo").is_none());
 }
@@ -1993,7 +1993,7 @@ fn release(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
 }
 
 fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
-    harness.state().document.as_ref().unwrap().layers[0]
+    harness.state().document.as_ref().unwrap().layers()[0]
         .transform
         .scale
 }
@@ -2021,7 +2021,7 @@ fn transform_panel_follows_the_gizmo() {
     release(&mut harness, b);
     assert!(harness.query_by_label("Gizmo in use…").is_none());
     // The committed transform is what was previewed.
-    let committed = harness.state().document.as_ref().unwrap().layers[0]
+    let committed = harness.state().document.as_ref().unwrap().layers()[0]
         .transform
         .matrix();
     assert!(
@@ -2082,9 +2082,9 @@ fn duplicate_paste_and_layer_operations() {
     let half = selected(&harness);
     key(&mut harness, Key::D, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).splats.len(), 10_000 + half);
-    assert_eq!(doc(&harness).layers.len(), 2);
-    assert_eq!(doc(&harness).active_layer, 1);
+    assert_eq!(doc(&harness).splats().len(), 10_000 + half);
+    assert_eq!(doc(&harness).layers().len(), 2);
+    assert_eq!(doc(&harness).active_layer(), 1);
     // The copies are selected, the originals not.
     assert_eq!(selected(&harness), half);
     assert!(
@@ -2106,8 +2106,8 @@ fn duplicate_paste_and_layer_operations() {
     );
     let original = grid_cloud();
     let d = doc(&harness);
-    assert!((0..10_000).all(|i| d.splats.positions[i] == original.positions[i]));
-    assert!(d.splats.positions[10_000][0] > original.positions[0][0] + 0.1);
+    assert!((0..10_000).all(|i| d.splats().positions[i] == original.positions[i]));
+    assert!(d.splats().positions[10_000][0] > original.positions[0][0] + 0.1);
     shot(&mut harness, "11_moved_duplicate");
 
     // Copy + paste (egui turns Ctrl+C / Ctrl+V into these events).
@@ -2118,12 +2118,12 @@ fn duplicate_paste_and_layer_operations() {
     harness.event(Event::Paste("Gausswerk splats (copied)".into()));
     harness.step();
     harness.step();
-    assert_eq!(doc(&harness).layers.len(), 3);
-    assert_eq!(doc(&harness).splats.len(), 10_000 + 2 * half);
+    assert_eq!(doc(&harness).layers().len(), 3);
+    assert_eq!(doc(&harness).splats().len(), 10_000 + 2 * half);
     // Text that isn't ours doesn't paste splats.
     harness.event(Event::Paste("some other text".into()));
     harness.step();
-    assert_eq!(doc(&harness).layers.len(), 3);
+    assert_eq!(doc(&harness).layers().len(), 3);
 
     // Delete the pasted layer from the Layers panel's menu, then merge the
     // duplicate into the base layer.
@@ -2134,19 +2134,19 @@ fn duplicate_paste_and_layer_operations() {
     harness.get_by_label("Delete").click();
     harness.step();
     harness.step();
-    assert!(doc(&harness).layers[2].removed);
-    assert_eq!(doc(&harness).active_layer, 1);
+    assert!(doc(&harness).layers()[2].removed);
+    assert_eq!(doc(&harness).active_layer(), 1);
     harness.get_by_label("Merge into").click();
     harness.step();
     harness.step();
-    let base = doc(&harness).layers[0].name.clone();
+    let base = doc(&harness).layers()[0].name.clone();
     // The menu's entry is the last button with that name (the list has one).
     harness.get_all_by_label(&base).last().unwrap().click();
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert!(d.layers[1].removed);
-    assert!(d.layer_of.iter().take(10_000 + half).all(|&l| l == 0));
+    assert!(d.layers()[1].removed);
+    assert!(d.layer_of().iter().take(10_000 + half).all(|&l| l == 0));
     assert_eq!(gw_core::layer::flatten(d).len(), 10_000 + half);
     shot(&mut harness, "12_merged");
 
@@ -2155,8 +2155,8 @@ fn duplicate_paste_and_layer_operations() {
         key(&mut harness, Key::Z, Modifiers::COMMAND);
     }
     let d = doc(&harness);
-    assert_eq!(d.splats.len(), 10_000);
-    assert_eq!(d.layers.len(), 1);
+    assert_eq!(d.splats().len(), 10_000);
+    assert_eq!(d.layers().len(), 1);
 }
 
 #[test]
@@ -2170,9 +2170,9 @@ fn import_adds_a_layer() {
     harness.state_mut().import_layer("extra.spz".into(), extra);
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.splats.len(), 10_100);
-    assert_eq!(d.layers[1].name, "extra");
-    assert_eq!(d.active_layer, 1);
+    assert_eq!(d.splats().len(), 10_100);
+    assert_eq!(d.layers()[1].name, "extra");
+    assert_eq!(d.active_layer(), 1);
     // Listed in the Layers panel with its splat count.
     assert!(harness.query_by_label("extra 100").is_some());
 }
@@ -2259,7 +2259,7 @@ fn hide_lock_and_incremental_gpu_updates() {
     assert_eq!(gpu_size(&harness), (10_000, capacity));
     key(&mut harness, Key::Y, Modifiers::COMMAND);
     assert_eq!(gpu_size(&harness), (n, capacity));
-    assert_eq!(doc(&harness).splats.len(), n);
+    assert_eq!(doc(&harness).splats().len(), n);
 }
 
 /// The lattice the Lattice tool fits around the selection by default.
@@ -2309,7 +2309,7 @@ fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 }
 
 fn positions(harness: &Harness<'_, GausswerkApp>) -> Vec<[f32; 3]> {
-    doc(harness).splats.positions.clone()
+    doc(harness).splats().positions.clone()
 }
 
 #[test]
@@ -2827,20 +2827,20 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    assert_eq!(d.layers[1].name, "Plane");
-    assert_eq!(d.active_layer, 1);
+    assert_eq!(d.layers().len(), 2);
+    assert_eq!(d.layers()[1].name, "Plane");
+    assert_eq!(d.active_layer(), 1);
     // Deselected, so the transform tools move the new layer.
     assert_eq!(selected(&harness), 0);
-    let added = d.splats.len() - 10_000;
+    let added = d.splats().len() - 10_000;
     assert!(added > 100, "{added}");
     // It lies in the selection: in the z = 0 plane, facing along Z, and
     // covering the selected patch.
-    let layer = &d.layers[1];
+    let layer = &d.layers()[1];
     let normal = layer.transform.rotation * glam::Vec3::Y;
     assert!(normal.z.abs() > 0.999, "{normal}");
     let world =
-        gw_core::layer::extract_world(d, &(10_000..d.splats.len() as u32).collect::<Vec<_>>());
+        gw_core::layer::extract_world(d, &(10_000..d.splats().len() as u32).collect::<Vec<_>>());
     let (mut lo, mut hi) = (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY);
     for p in &world.positions {
         lo = lo.min((*p).into());
@@ -2862,7 +2862,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
         (color - glam::Vec3::splat(0.5)).abs().max_element() < 0.05,
         "{color}"
     );
-    assert_eq!(gpu_size(&harness).0, d.splats.len());
+    assert_eq!(gpu_size(&harness).0, d.splats().len());
     shot(&mut harness, "40_plane");
 
     // With nothing selected, a box goes to the camera's target.
@@ -2872,17 +2872,22 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 3);
+    assert_eq!(d.layers().len(), 3);
     let target = harness.state().camera.target;
-    assert!(d.layers[2].transform.translation.abs_diff_eq(target, 1e-5));
+    assert!(
+        d.layers()[2]
+            .transform
+            .translation
+            .abs_diff_eq(target, 1e-5)
+    );
     shot(&mut harness, "41_box");
 
     // One undo step each.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let d = doc(&harness);
-    assert_eq!(d.splats.len(), 10_000);
-    assert_eq!(d.layers.len(), 1);
+    assert_eq!(d.splats().len(), 10_000);
+    assert_eq!(d.layers().len(), 1);
     // The selection the plane was fitted to is back.
     assert_eq!(selected(&harness), half);
 
@@ -2894,10 +2899,10 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    let scene = d.layers[1].mesh_scene().expect("a mesh layer");
+    assert_eq!(d.layers().len(), 2);
+    let scene = d.layers()[1].mesh_scene().expect("a mesh layer");
     assert_eq!(scene.stats().triangles, 2);
-    assert_eq!(d.splats.len(), 10_000);
+    assert_eq!(d.splats().len(), 10_000);
     let (lo, hi) = d.mesh_bounds(Some(1)).unwrap();
     assert!(lo.z.abs() < 1e-3 && hi.z.abs() < 1e-3, "{lo} {hi}");
     assert!(
@@ -2941,7 +2946,7 @@ fn fill_holes_patches_the_selected_surface() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let before = doc(&harness).splats.len();
+    let before = doc(&harness).splats().len();
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     open_panel(&mut harness, "Fill Holes");
@@ -2956,9 +2961,9 @@ fn fill_holes_patches_the_selected_surface() {
     assert_eq!(harness.query_all_by_label_contains("Filled").count(), 3);
 
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    assert_eq!(d.layers[1].name, "Fill");
-    let added: Vec<u32> = (before as u32..d.splats.len() as u32).collect();
+    assert_eq!(d.layers().len(), 2);
+    assert_eq!(d.layers()[1].name, "Fill");
+    let added: Vec<u32> = (before as u32..d.splats().len() as u32).collect();
     assert!(added.len() > 50, "{}", added.len());
     // Everything new is in the hole, on the surface, in the surface's color.
     let world = gw_core::layer::extract_world(d, &added);
@@ -2975,7 +2980,7 @@ fn fill_holes_patches_the_selected_surface() {
     }
     // The selection stays for another try.
     assert_eq!(selected(&harness), before);
-    assert_eq!(gpu_size(&harness).0, d.splats.len());
+    assert_eq!(gpu_size(&harness).0, d.splats().len());
     shot(&mut harness, "51_filled");
     // Without the selection tint, to see how the patch blends in.
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
@@ -2984,7 +2989,7 @@ fn fill_holes_patches_the_selected_surface() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(doc(&harness).splats.len(), before);
+    assert_eq!(doc(&harness).splats().len(), before);
 }
 
 #[test]
@@ -3044,7 +3049,7 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
     gate.wait();
     finish_job(&mut harness);
     assert_eq!(handle.outcome(), Some(JobOutcome::Done("Done!".into())));
-    assert_eq!(selected(&harness), doc(&harness).splats.len());
+    assert_eq!(selected(&harness), doc(&harness).splats().len());
     assert_eq!(harness.state().status, "Done!");
     // And as a toast.
     harness.step();
@@ -3222,8 +3227,8 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.step();
     let d = doc(&harness);
-    assert_eq!((d.layers.len(), d.active_layer), (2, 1));
-    assert!(d.layers[1].is_mesh());
+    assert_eq!((d.layers().len(), d.active_layer()), (2, 1));
+    assert!(d.layers()[1].is_mesh());
     assert!(harness.query_by_label("⏶ quad 2 triangles").is_some());
     let status = &harness.state().status;
     assert!(status.contains("2 triangles in 2 layers"), "{status}");
@@ -3248,7 +3253,7 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert!(is_red(pixel_at(&mut harness, behind)));
 
     // Hiding its only node (as the Outliner does) reveals the grid.
-    let old = doc(&harness).layers[1].clone();
+    let old = doc(&harness).layers()[1].clone();
     let mut new = old.clone();
     if let gw_core::LayerContent::Mesh(scene) = &mut new.content {
         scene.nodes[0].visible = false;
@@ -3279,9 +3284,9 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     harness.state_mut().execute(Box::new(merge));
     harness.step();
     let nodes =
-        |h: &Harness<'_, GausswerkApp>| doc(h).layers[1].mesh_scene().map(|s| s.nodes.len());
+        |h: &Harness<'_, GausswerkApp>| doc(h).layers()[1].mesh_scene().map(|s| s.nodes.len());
     assert_eq!(nodes(&harness), Some(2));
-    assert!(doc(&harness).layers[2].removed);
+    assert!(doc(&harness).layers()[2].removed);
     harness.state_mut().undo_document();
     harness.step();
     assert_eq!(nodes(&harness), Some(1));
@@ -3301,7 +3306,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
         harness.step();
     }
     // Shown top to bottom: beta, alpha, test.
-    assert_eq!(doc(&harness).layers_in_order(), [0, 1, 2]);
+    assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
     // A layer's row: the button with its name (the status bar has it too).
     let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
         let by = egui_kittest::kittest::By::new()
@@ -3318,10 +3323,10 @@ fn layers_reorder_merge_and_rename_in_the_list() {
         egui::pos2(beta.center().x, beta.top() + 2.0),
     );
     harness.step();
-    assert_eq!(doc(&harness).layers_in_order(), [0, 2, 1]);
-    assert!(doc(&harness).layers.iter().all(|l| !l.removed));
+    assert_eq!(doc(&harness).layer_order(), [0, 2, 1]);
+    assert!(doc(&harness).layers().iter().all(|l| !l.removed));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(doc(&harness).layers_in_order(), [0, 1, 2]);
+    assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
 
     // Dropping it on the middle of beta merges it into beta; on the splat
     // layer (another kind) it only moves.
@@ -3329,8 +3334,8 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     drag(&mut harness, alpha.center(), beta.center());
     harness.step();
     let d = doc(&harness);
-    assert!(d.layers[1].removed && !d.layers[2].removed);
-    assert_eq!(d.layers[2].mesh_scene().map(|s| s.nodes.len()), Some(2));
+    assert!(d.layers()[1].removed && !d.layers()[2].removed);
+    assert_eq!(d.layers()[2].mesh_scene().map(|s| s.nodes.len()), Some(2));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let (alpha, test) = (row(&harness, "⏶ alpha"), row(&harness, "test"));
     drag(
@@ -3339,8 +3344,8 @@ fn layers_reorder_merge_and_rename_in_the_list() {
         test.center() + egui::vec2(0.0, 4.0),
     );
     harness.step();
-    assert_eq!(doc(&harness).layers_in_order(), [1, 0, 2]);
-    assert!(doc(&harness).layers.iter().all(|l| !l.removed));
+    assert_eq!(doc(&harness).layer_order(), [1, 0, 2]);
+    assert!(doc(&harness).layers().iter().all(|l| !l.removed));
 
     // Double-clicking a name edits it in place; Enter keeps the new name.
     let test = row(&harness, "test");
@@ -3366,7 +3371,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     harness.step();
     key(&mut harness, Key::Enter, Modifiers::NONE);
     harness.step();
-    assert_eq!(doc(&harness).layers[0].name, "ground");
+    assert_eq!(doc(&harness).layers()[0].name, "ground");
 
     // Mid-drag: the merge outline (alpha over beta), for the screenshot.
     let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
@@ -3568,7 +3573,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
 
     // A layer that isn't relit shows as captured.
-    let layer = doc(&harness).layers[0].clone();
+    let layer = doc(&harness).layers()[0].clone();
     harness.state_mut().execute(Box::new(gw_core::SetLayer {
         name: "Relit".into(),
         index: 0,
@@ -3604,7 +3609,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
     harness.step();
     let app = harness.state();
     let d = app.document.as_ref().unwrap();
-    assert_eq!((d.splats.len(), d.layers.len()), (0, 1));
+    assert_eq!((d.splats().len(), d.layers().len()), (0, 1));
     assert!(app.status.contains("1 triangles"), "{}", app.status);
     // The Layers panel counts the new document's layer, not the old one's.
     assert!(harness.query_by_label("⏶ tri 1 triangle").is_some());
@@ -3788,14 +3793,14 @@ fn mesh_layers_bake_into_splats() {
     finish_job(&mut harness);
     finish_job(&mut harness);
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    assert!(!d.layers[0].visible, "the mesh layer is hidden");
-    assert!(!d.layers[1].is_mesh() && d.layers[1].visible);
-    assert_eq!(d.active_layer, 1);
+    assert_eq!(d.layers().len(), 2);
+    assert!(!d.layers()[0].visible, "the mesh layer is hidden");
+    assert!(!d.layers()[1].is_mesh() && d.layers()[1].visible);
+    assert_eq!(d.active_layer(), 1);
     // 2.4 × 2.4 at 0.02 apart.
-    let n = d.splats.len();
+    let n = d.splats().len();
     assert!((n as f32 / 14_400.0 - 1.0).abs() < 0.02, "{n}");
-    assert_eq!(d.splats.sh_rest_count, 45);
+    assert_eq!(d.splats().sh_rest_count, 45);
     let status = harness.state().status.clone();
     assert!(
         status.starts_with("Baked")
@@ -3813,8 +3818,8 @@ fn mesh_layers_bake_into_splats() {
     harness.state_mut().undo_document();
     harness.step();
     let d = doc(&harness);
-    assert_eq!((d.layers.len(), d.splats.len()), (1, 0));
-    assert!(d.layers[0].visible);
+    assert_eq!((d.layers().len(), d.splats().len()), (1, 0));
+    assert!(d.layers()[0].visible);
 }
 
 #[test]
@@ -3841,7 +3846,7 @@ fn scale_fields_cannot_flatten_a_layer() {
     let s = cloud_scale(&harness);
     assert!(s.is_finite() && s.min_element() > 0.0, "{s}");
     assert!(s.max_element() <= 1e-3, "dragged down: {s}");
-    assert!(doc(&harness).layers[0].transform.is_valid());
+    assert!(doc(&harness).layers()[0].transform.is_valid());
     assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
     // Nothing keeps committing afterwards, and dragging on stays put.
     for _ in 0..10 {
@@ -3892,7 +3897,7 @@ fn lasso_selects_what_it_encloses() {
     assert!(
         picked
             .iter()
-            .all(|&i| d.splats.positions[i as usize][0] < 0.02)
+            .all(|&i| d.splats().positions[i as usize][0] < 0.02)
     );
 }
 
@@ -3934,7 +3939,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
         let mut depths: Vec<f32> = d
             .selected_indices()
             .iter()
-            .map(|&i| d.splats.positions[i as usize][2])
+            .map(|&i| d.splats().positions[i as usize][2])
             .collect();
         let count = depths.len();
         depths.dedup();
@@ -4097,9 +4102,9 @@ fn splats_convert_to_a_mesh_layer() {
     assert!(status.starts_with("Made"), "{status}");
 
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    assert!(!d.layers[0].visible, "the splats are hidden");
-    let scene = d.layers[1].mesh_scene().expect("a mesh layer");
+    assert_eq!(d.layers().len(), 2);
+    assert!(!d.layers()[0].visible, "the splats are hidden");
+    let scene = d.layers()[1].mesh_scene().expect("a mesh layer");
     let stats = scene.stats();
     assert!(stats.triangles > 1000, "{stats:?}");
     // The mesh covers the sphere, in the splats' color.
@@ -4111,8 +4116,8 @@ fn splats_convert_to_a_mesh_layer() {
     harness.state_mut().undo_document();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 1);
-    assert!(d.layers[0].visible);
+    assert_eq!(d.layers().len(), 1);
+    assert!(d.layers()[0].visible);
 }
 
 /// The faces of the box `min..max`, without its bottom: a scanned house,
@@ -4231,24 +4236,24 @@ fn outer_shell_selects_the_inside() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
-    let triangles = |i: usize| d.layers[i].mesh_scene().unwrap().stats().triangles;
+    assert_eq!(d.layers().len(), 2);
+    let triangles = |i: usize| d.layers()[i].mesh_scene().unwrap().stats().triangles;
     assert_eq!((triangles(0), triangles(1)), (11, 9));
-    assert_eq!(d.layers[1].name, "house part");
-    assert_eq!(d.layers[1].transform, d.layers[0].transform);
-    assert_eq!(d.active_layer, 0, "the shell stays active");
+    assert_eq!(d.layers()[1].name, "house part");
+    assert_eq!(d.layers()[1].transform, d.layers()[0].transform);
+    assert_eq!(d.active_layer(), 0, "the shell stays active");
     assert_eq!(d.selected_face_count(), 0);
 
     // One undo puts the faces back, selected; Delete removes them.
     harness.state_mut().undo_document();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 1);
-    assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 20);
+    assert_eq!(d.layers().len(), 1);
+    assert_eq!(d.layers()[0].mesh_scene().unwrap().stats().triangles, 20);
     assert_eq!(d.selected_face_count(), 9);
     key(&mut harness, Key::Delete, Modifiers::NONE);
     let d = doc(&harness);
-    assert_eq!(d.layers[0].mesh_scene().unwrap().stats().triangles, 11);
+    assert_eq!(d.layers()[0].mesh_scene().unwrap().stats().triangles, 11);
 }
 
 #[test]
@@ -4445,9 +4450,9 @@ fn primitives_fit_selected_faces() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert_eq!(d.layers.len(), 2);
+    assert_eq!(d.layers().len(), 2);
     // Lying in the quad, covering it, and the faces deselected.
-    let normal = d.layers[1].transform.rotation * glam::Vec3::Y;
+    let normal = d.layers()[1].transform.rotation * glam::Vec3::Y;
     assert!(normal.z.abs() > 0.999, "{normal}");
     let (lo, hi) = d.mesh_bounds(Some(1)).unwrap();
     let expected = (
@@ -4491,7 +4496,7 @@ fn paint_brush_paints_mesh_faces() {
     let p = pixel_at(&mut harness, beside);
     assert!(is_paint(p), "{p:?}");
     let d = doc(&harness);
-    let primitive = &d.layers[1].mesh_scene().unwrap().nodes[0]
+    let primitive = &d.layers()[1].mesh_scene().unwrap().nodes[0]
         .mesh
         .as_ref()
         .unwrap()
@@ -4533,7 +4538,7 @@ fn gizmo_moves_selected_faces() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.step();
     let corners = |harness: &Harness<'_, GausswerkApp>| {
-        let scene = doc(harness).layers[1].mesh_scene().unwrap().clone();
+        let scene = doc(harness).layers()[1].mesh_scene().unwrap().clone();
         scene.nodes[0].mesh.as_ref().unwrap().primitives[0]
             .positions
             .clone()
@@ -4554,14 +4559,14 @@ fn gizmo_moves_selected_faces() {
     );
     shot(&mut harness, "moved_faces");
     let d = doc(&harness);
-    assert_eq!(d.layers[1].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(d.layers()[1].transform, gw_core::Trs::IDENTITY);
     let after = corners(&harness);
     let shift = after[0][0] - before[0][0];
     assert!(shift > 0.05, "moved along +X: {shift}");
     for (a, b) in after.iter().zip(&before) {
         assert!((a[0] - b[0] - shift).abs() < 1e-4 && a[1] == b[1] && a[2] == b[2]);
     }
-    let splat_shift = d.splats.positions[0][0] - grid_cloud().positions[0][0];
+    let splat_shift = d.splats().positions[0][0] - grid_cloud().positions[0][0];
     assert!(
         (splat_shift - shift).abs() < 1e-4,
         "{splat_shift} vs {shift}"
@@ -4597,7 +4602,7 @@ fn soft_move_carries_the_splats_near_the_selection() {
     );
     shot(&mut harness, "soft_move");
     let d = doc(&harness);
-    let moved = |i: usize| d.splats.positions[i][0] - x(i);
+    let moved = |i: usize| d.splats().positions[i][0] - x(i);
     let (selected, near, farther, far) = (moved(10), moved(35), moved(45), moved(80));
     assert!(selected > 0.05, "moved along +X: {selected}");
     assert!(
@@ -4608,7 +4613,7 @@ fn soft_move_carries_the_splats_near_the_selection() {
     assert_eq!(harness.state().counts.selected, 25 * 100);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    let back = &doc(&harness).splats.positions;
+    let back = &doc(&harness).splats().positions;
     for (a, b) in back.iter().zip(&grid.positions) {
         assert!(
             glam::Vec3::from(*a).abs_diff_eq((*b).into(), 1e-5),
@@ -4687,7 +4692,7 @@ fn real_splats_to_mesh() {
         gw_core::mesh::Primitive::new(mesh.positions, None, mesh.indices, material.into());
     primitive.colors = Some(mesh.colors);
     let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![primitive]));
-    let old = doc(&harness).layers[0].clone();
+    let old = doc(&harness).layers()[0].clone();
     let hidden = gw_core::Layer {
         visible: false,
         ..old.clone()
@@ -4814,7 +4819,7 @@ fn real_splats_decimate() {
 fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3 {
     let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
     let i = index(y) * 100 + index(x);
-    gw_core::primitive::sh_dc_to_rgb(doc(harness).splats.sh_dc[i])
+    gw_core::primitive::sh_dc_to_rgb(doc(harness).splats().sh_dc[i])
 }
 
 /// Viewport pixels clearly greener than they are red.
@@ -4911,7 +4916,13 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     // Undo takes both strokes back exactly.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert!(doc(&harness).splats.sh_dc.iter().all(|&dc| dc == [0.0; 3]));
+    assert!(
+        doc(&harness)
+            .splats()
+            .sh_dc
+            .iter()
+            .all(|&dc| dc == [0.0; 3])
+    );
 
     // Opacity alone, toward 0: a soft eraser. The preview fades the stroke.
     // The options bar's "Color" checkbox (panels have "Color" labels too).
@@ -4944,7 +4955,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     assert_eq!(harness.state().history.undo_name(), Some("Fade"));
     let opacity = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
         let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
-        let o = doc(harness).splats.opacities[index(y) * 100 + index(x)];
+        let o = doc(harness).splats().opacities[index(y) * 100 + index(x)];
         1.0 / (1.0 + (-o).exp())
     };
     let full = 1.0 / (1.0 + (-3.0f32).exp());
@@ -4991,10 +5002,11 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     layer.visible = false;
     app.import_mesh_layer("tri.obj".into(), layer);
     let doc = Arc::get_mut(app.document.as_mut().unwrap()).unwrap();
-    for s in &mut doc.state[..5000] {
+    let states = doc.edit_states(0..5100);
+    for s in &mut states[..5000] {
         s.set(gw_core::SplatState::DELETED, true);
     }
-    for s in &mut doc.state[5000..5100] {
+    for s in &mut states[5000..5100] {
         s.set(gw_core::SplatState::HIDDEN, true);
     }
     app.camera.distance = 7.5;
@@ -5025,11 +5037,11 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let app = harness.state();
     let doc = app.document.as_ref().unwrap();
     // The deleted splats are gone for good; the hidden ones are still hidden.
-    assert_eq!(doc.splats.len(), 5000);
+    assert_eq!(doc.splats().len(), 5000);
     assert_eq!(app.counts.hidden, 100);
-    assert_eq!(doc.layers.len(), 2);
-    assert!(doc.layers[1].is_mesh() && !doc.layers[1].visible);
-    assert_eq!(doc.active_layer, 1);
+    assert_eq!(doc.layers().len(), 2);
+    assert!(doc.layers()[1].is_mesh() && !doc.layers()[1].visible);
+    assert_eq!(doc.active_layer(), 1);
     assert_eq!(app.camera.distance, 7.5);
     assert_eq!(app.camera.yaw, 0.25);
     assert_eq!(app.lighting.exposure, 1.5);
@@ -5242,7 +5254,7 @@ fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usi
 /// How many selected splats match `test` (by index).
 fn selected_where(harness: &Harness<'_, GausswerkApp>, test: impl Fn(usize) -> bool) -> usize {
     let d = doc(harness);
-    (0..d.splats.len())
+    (0..d.splats().len())
         .filter(|&i| d.is_selected(i) && test(i))
         .count()
 }
@@ -5420,7 +5432,7 @@ fn select_by_attributes_combines_rules_live() {
     );
     // Height is along the scene's up axis, whichever way that is.
     let up = harness.state().camera.up.to_y_up().inverse() * glam::Vec3::Y;
-    let height = |i: usize| glam::Vec3::from(doc(&harness).splats.positions[i]).dot(up);
+    let height = |i: usize| glam::Vec3::from(doc(&harness).splats().positions[i]).dot(up);
     assert_eq!(selected_where(&harness, |i| height(i) < -0.1), 0);
     assert_eq!(steps(&harness), 1, "each change replaced the selection");
 
@@ -5454,7 +5466,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     )));
     harness.step();
     harness.step();
-    assert_eq!(doc(&harness).splats.sh_rest_count, 45);
+    assert_eq!(doc(&harness).splats().sh_rest_count, 45);
     let usage = &harness.state().sh_usage;
     assert_eq!(usage.layer(0).map(|b| b.highest()), Some(0));
     let bands = usage.layer(1).expect("counted");
@@ -5473,7 +5485,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     harness.step();
     harness.step();
     // No layer uses SH any more, so none is stored (or uploaded).
-    assert_eq!(doc(&harness).splats.sh_rest_count, 0);
+    assert_eq!(doc(&harness).splats().sh_rest_count, 0);
     assert_eq!(harness.state().sh_degree, 0);
     assert_eq!(
         harness.state().sh_usage.layer(1).map(|b| b.highest()),
@@ -5482,7 +5494,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).splats.sh_rest_count, 45);
+    assert_eq!(doc(&harness).splats().sh_rest_count, 45);
     assert_eq!(harness.state().sh_degree, 3);
     assert_eq!(
         harness.state().sh_usage.layer(1).map(|b| b.highest()),
@@ -5681,7 +5693,7 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
 
     attach_capture(&mut harness, &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    let capture = doc(&harness).layers[0].capture.clone().expect("attached");
+    let capture = doc(&harness).layers()[0].capture.clone().expect("attached");
     assert_eq!(capture.views.len(), 8);
     assert!(
         capture.alignment.is_some_and(|a| a.is_good()),
@@ -5722,7 +5734,7 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     harness.run_steps(2);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert!(doc(&harness).layers[0].capture.is_none());
+    assert!(doc(&harness).layers()[0].capture.is_none());
     assert!(amber_pixels(&mut harness) <= before + 10);
 }
 
@@ -5807,7 +5819,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
         let d = doc(harness);
         let m = d.layer_matrix(0);
         let heights: Vec<f32> = d
-            .splats
+            .splats()
             .positions
             .iter()
             .map(|p| m.transform_point3((*p).into()).y)
@@ -5832,7 +5844,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     harness.step();
     harness.step();
     assert!(spread(&harness) < 1e-3, "{}", spread(&harness));
-    let t = doc(&harness).layers[0].transform;
+    let t = doc(&harness).layers()[0].transform;
     assert!(t.translation.y.abs() < 1e-4, "{}", t.translation);
     harness.get_by_label("Turned by 10.00°");
     // With the patch still selected, the layer's own transform shows too.
@@ -5840,7 +5852,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
 }
 
 /// A primary click at `pos`, then frames until the picks it asked for have
@@ -5906,8 +5918,8 @@ fn measure_and_set_length_scale_the_scene() {
     harness.step();
 
     let d = doc(&harness);
-    assert_eq!(d.units_per_meter, Some(1.0));
-    let t = d.layers[0].transform;
+    assert_eq!(d.units_per_meter(), Some(1.0));
+    let t = d.layers()[0].transform;
     assert!(
         (t.scale - glam::Vec3::splat(2.0)).abs().max_element() < 0.04,
         "{}",
@@ -5919,8 +5931,8 @@ fn measure_and_set_length_scale_the_scene() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).units_per_meter, None);
-    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc(&harness).units_per_meter(), None);
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
 }
 
 #[test]
@@ -5959,7 +5971,7 @@ fn measure_from_plane_is_square_to_the_surface() {
     click_set_length(&mut harness);
     harness.step();
     harness.step();
-    let t = doc(&harness).layers[0].transform;
+    let t = doc(&harness).layers()[0].transform;
     assert!((t.scale.x - 1.0 / 0.3).abs() < 0.01, "{}", t.scale);
     // (The bar shows what the tool worked out the frame before.)
     harness.step();
@@ -5976,12 +5988,12 @@ fn walk_scale_is_recorded_in_the_document() {
     harness.state_mut().walk_settings.units_per_meter = 0.5;
     harness.state_mut().walk.rescaled = true;
     harness.step();
-    assert_eq!(doc(&harness).units_per_meter, Some(0.5));
+    assert_eq!(doc(&harness).units_per_meter(), Some(0.5));
     assert!(!harness.state().walk.rescaled);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).units_per_meter, None);
+    assert_eq!(doc(&harness).units_per_meter(), None);
 }
 
 /// How long the Measure tool's hover pick takes on a real project:
@@ -6165,7 +6177,7 @@ fn level_tool_levels_the_plane_through_clicked_points() {
     let d = doc(&harness);
     let m = d.layer_matrix(0);
     let heights: Vec<f32> = d
-        .splats
+        .splats()
         .positions
         .iter()
         .map(|p| m.transform_point3((*p).into()).y)
@@ -6177,7 +6189,7 @@ fn level_tool_levels_the_plane_through_clicked_points() {
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
 }
 
 #[test]
@@ -6201,13 +6213,13 @@ fn align_tool_fits_a_layer_to_point_pairs() {
         false,
     )));
     let d = doc(&harness);
-    assert_eq!(d.active_layer, 1);
-    let mut moved = d.layers[1].clone();
+    assert_eq!(d.active_layer(), 1);
+    let mut moved = d.layers()[1].clone();
     moved.transform = misplaced;
     let command = gw_core::SetLayer {
         name: "Move".into(),
         index: 1,
-        old: d.layers[1].clone(),
+        old: d.layers()[1].clone(),
         new: moved,
     };
     harness.state_mut().execute(Box::new(command));
@@ -6271,7 +6283,7 @@ fn align_tool_fits_a_layer_to_point_pairs() {
     key(&mut harness, Key::Enter, Modifiers::NONE);
     harness.step();
     // The copy is back on the original.
-    let t = doc(&harness).layers[1].transform;
+    let t = doc(&harness).layers()[1].transform;
     assert!(t.translation.length() < 0.02, "{}", t.translation);
     assert!(
         t.rotation.angle_between(glam::Quat::IDENTITY) < 1f32.to_radians(),
@@ -6283,12 +6295,12 @@ fn align_tool_fits_a_layer_to_point_pairs() {
         "{}",
         t.scale
     );
-    assert_eq!(doc(&harness).layers[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
     harness.get_by_label_contains("Turned by 20.");
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).layers[1].transform, misplaced);
+    assert_eq!(doc(&harness).layers()[1].transform, misplaced);
 }
 
 #[test]
@@ -6306,7 +6318,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.get_by_label("Add box").click();
     harness.step();
     harness.step();
-    let crop = doc(&harness).layers[0].crop.clone().expect("a crop");
+    let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
     // Around the whole grid: nothing cut yet.
     assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), 10_000);
 
@@ -6319,7 +6331,10 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let (from, to) = (screen_pos(&harness, face), screen_pos(&harness, middle));
     drag(&mut harness, from, to);
     harness.step();
-    let crop = doc(&harness).layers[0].crop.clone().expect("still a crop");
+    let crop = doc(&harness).layers()[0]
+        .crop
+        .clone()
+        .expect("still a crop");
     assert!(crop.keeps(glam::Vec3::new(-0.5, 0.0, 0.0)));
     assert!(!crop.keeps(glam::Vec3::new(0.5, 0.0, 0.0)));
     let kept = gw_core::layer::flatten(doc(&harness)).len();
@@ -6361,13 +6376,13 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.step();
     harness.step();
     let d = doc(&harness);
-    assert!(d.layers[0].crop.is_none());
+    assert!(d.layers()[0].crop.is_none());
     assert_eq!(d.live_count(), kept);
     harness.get_by_label_contains("Deleted");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     let d = doc(&harness);
-    assert!(d.layers[0].crop.is_some());
+    assert!(d.layers()[0].crop.is_some());
     assert_eq!(d.live_count(), 10_000);
 
     // A second volume, with nothing selected: a sphere half the size of the
@@ -6377,7 +6392,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.get_by_label("Add sphere").click();
     harness.step();
     harness.step();
-    let crop = doc(&harness).layers[0].crop.clone().expect("a crop");
+    let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
     assert_eq!(crop.volumes.len(), 2);
     assert!(crop.volumes[1].cut && crop.volumes[1].shape == gw_core::crop::CropShape::Sphere);
     let holed = gw_core::layer::flatten(doc(&harness)).len();
@@ -6799,9 +6814,9 @@ fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
     std::fs::remove_file(&path).ok();
 
     let doc = doc(&harness);
-    assert_eq!(doc.splats.len(), 4);
-    assert_eq!(doc.splats.positions[3], [1.0, 1.0, 0.0]);
-    let red = 0.5 + 0.282_094_8 * doc.splats.sh_dc[0][0];
+    assert_eq!(doc.splats().len(), 4);
+    assert_eq!(doc.splats().positions[3], [1.0, 1.0, 0.0]);
+    let red = 0.5 + 0.282_094_8 * doc.splats().sh_dc[0][0];
     assert!((red - 1.0).abs() < 1e-5, "{red}");
 }
 
@@ -6842,7 +6857,7 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
     finish_files(&mut harness);
 
     let d = doc(&harness);
-    let scene = d.layers[0].mesh_scene().expect("a mesh layer");
+    let scene = d.layers()[0].mesh_scene().expect("a mesh layer");
     assert_eq!(scene.nodes.len(), 2);
     assert_eq!(scene.stats().triangles, 2);
     let mesh = scene.nodes[0].mesh.as_ref().unwrap();
@@ -6859,7 +6874,10 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
         status.contains("`..` leads out of the file's folder"),
         "{status}"
     );
-    assert_eq!(doc(&harness).layers[0].mesh_scene().unwrap().nodes.len(), 2);
+    assert_eq!(
+        doc(&harness).layers()[0].mesh_scene().unwrap().nodes.len(),
+        2
+    );
 }
 
 /// A sandboxed plugin's panel starts a job that the app runs in the
@@ -6895,7 +6913,7 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
 
     assert_eq!(harness.state().status, "1 isolated splats");
     assert_eq!(doc(&harness).selected_count(), 1);
-    assert!(doc(&harness).state[0].is_selected());
+    assert!(doc(&harness).states()[0].is_selected());
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).selected_count(), 0);
@@ -6930,7 +6948,7 @@ fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
     harness.step();
 
     assert_eq!(harness.state().status, "1 isolated splats deleted");
-    assert!(doc(&harness).state[0].is_deleted());
+    assert!(doc(&harness).states()[0].is_deleted());
     assert_eq!(doc(&harness).state_counts().deleted, 1);
     assert_eq!(
         harness.state().history.undo_name(),
@@ -6972,10 +6990,10 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
 
     assert_eq!(harness.state().status, "10,000 splats softened");
     let halved: Vec<f32> = before.iter().map(|v| v * 0.5).collect();
-    assert_eq!(doc(&harness).splats.sh_rest, halved);
+    assert_eq!(doc(&harness).splats().sh_rest, halved);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert_eq!(doc(&harness).splats.sh_rest, before);
+    assert_eq!(doc(&harness).splats().sh_rest, before);
 }
 
 /// A sandboxed plugin's job that ends in GPU work: it finds how bright the
@@ -7005,7 +7023,7 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     settle(&mut harness);
 
     assert_eq!(doc(&harness).selected_count(), 1_000);
-    assert!(doc(&harness).state[1].is_selected() && !doc(&harness).state[2].is_selected());
+    assert!(doc(&harness).states()[1].is_selected() && !doc(&harness).states()[2].is_selected());
     assert_eq!(
         harness.state().history.undo_name(),
         Some("Select Brightest 10%")
@@ -7030,7 +7048,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     };
     register_wasm_example(harness.state_mut(), component);
     harness.step();
-    let total = doc(&harness).splats.len();
+    let total = doc(&harness).splats().len();
 
     // By its shortcut: the strip scrolls, and its button is past the end.
     key(&mut harness, Key::X, Modifiers::NONE);

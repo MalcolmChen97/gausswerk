@@ -676,12 +676,12 @@ mod tests {
             let mut doc = project.document;
             let name = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
             let layer = doc
-                .layers
+                .layers()
                 .iter()
                 .position(|l| l.name == name && !l.removed)
                 .unwrap_or_else(|| panic!("no layer {name}"));
-            for (i, l) in doc.layers.iter_mut().enumerate() {
-                l.visible = i == layer;
+            for i in 0..doc.layers().len() {
+                doc.layer_mut(i).visible = i == layer;
             }
             (doc, layer)
         } else {
@@ -699,8 +699,8 @@ mod tests {
         let centers = gw_core::capture::layer_centers(&doc, layer, 4_000_000);
         eprintln!(
             "layer {:?}: {} splats; capture {} views, alignment {:?}; read in {:.1?}",
-            doc.layers[layer].name,
-            doc.layer_of
+            doc.layers()[layer].name,
+            doc.layer_of()
                 .iter()
                 .filter(|&&l| l as usize == layer)
                 .count(),
@@ -709,8 +709,8 @@ mod tests {
             start.elapsed()
         );
         drop(centers);
-        doc.layers[layer].capture = Some(gw_core::capture::CaptureRef::new(capture));
-        let capture = doc.layers[layer].capture.clone().unwrap();
+        doc.layer_mut(layer).capture = Some(gw_core::capture::CaptureRef::new(capture));
+        let capture = doc.layers()[layer].capture.clone().unwrap();
 
         let settings = MeshSettings {
             cells: Cells::Count(cells),
@@ -739,13 +739,13 @@ mod tests {
         // The views, as the app renders them for meshing.
         let start = std::time::Instant::now();
         let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let mut splats = renderer.upload(&device, &queue, &doc.splats).unwrap();
-        let n = doc.splats.len();
-        splats.write_state(&queue, &doc.state, &doc.layer_of, &[0..n]);
+        let mut splats = renderer.upload(&device, &queue, doc.splats()).unwrap();
+        let n = doc.splats().len();
+        splats.write_state(&queue, doc.states(), doc.layer_of(), &[0..n]);
         // No Mip filter, as the app renders views for meshing.
         let mut frame = frame();
         frame.layers = doc
-            .layers
+            .layers()
             .iter()
             .map(|l| LayerParams {
                 model: l.transform.matrix(),
@@ -754,8 +754,8 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        let world_from_layer = doc.layers[layer].transform.matrix();
-        let scale = doc.layers[layer].transform.scale.abs().element_sum() / 3.0;
+        let world_from_layer = doc.layers()[layer].transform.matrix();
+        let scale = doc.layers()[layer].transform.scale.abs().element_sum() / 3.0;
         let sizes = depth::map_sizes(&capture, cell / scale);
         let renders: Vec<ViewRender> = capture
             .views
@@ -1103,7 +1103,7 @@ mod tests {
         let layer = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
         project
             .document
-            .layers
+            .layers()
             .iter()
             .find(|l| l.name == layer && !l.removed)
             .unwrap_or_else(|| panic!("no layer {layer}"))

@@ -87,7 +87,7 @@ fn faint_and_hidden_splats_are_not_solid() {
     assert_eq!(grid(&document(&[faint])).solid_cells(), 0);
 
     let mut doc = document(&[floor()]);
-    doc.layers[0].visible = false;
+    doc.layer_mut(0).visible = false;
     assert_eq!(grid(&doc).solid_cells(), 0);
 }
 
@@ -246,7 +246,7 @@ fn meshes_are_solid() {
     );
     let scene = MeshScene::single(Mesh::new("floor", vec![prim]));
     let mut doc = Document::with_layer(Layer::mesh("floor", scene));
-    doc.layers[0].transform.translation = Vec3::Y * 1.0;
+    doc.layer_mut(0).transform.translation = Vec3::Y * 1.0;
     let grid = grid(&doc);
     let g = grid.ground(Vec3::ZERO, 0.1, 3.0, -1.0).expect("mesh floor");
     assert!((g - 1.0).abs() <= TOLERANCE, "floor at {g}");

@@ -80,9 +80,9 @@ impl Panel for BakePanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
-        let index = doc.active_layer;
+        let index = doc.active_layer();
         let Some((layer, scene)) = doc
-            .layers
+            .layers()
             .get(index)
             .filter(|l| !l.removed)
             .and_then(|l| Some((l, l.mesh_scene()?)))
@@ -98,7 +98,7 @@ impl Panel for BakePanel {
         };
         // Summing triangle areas is a pass over the whole mesh: only redo
         // it when the document changes.
-        let key = (doc.revision, index);
+        let key = (doc.revision(), index);
         let area = match self.area {
             Some((k, area)) if k == key => area,
             _ => {

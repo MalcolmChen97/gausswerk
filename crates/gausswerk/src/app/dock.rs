@@ -595,7 +595,7 @@ impl GausswerkApp {
                 ui.label(&self.file_name);
                 ui.end_row();
                 ui.label("Splats");
-                ui.label(format_count(doc.splats.len()));
+                ui.label(format_count(doc.splats().len()));
                 ui.end_row();
                 ui.label("Deleted");
                 ui.label(format_count(self.counts.deleted));
@@ -615,10 +615,10 @@ impl GausswerkApp {
                 ui.label(format_count(self.counts.locked));
                 ui.end_row();
                 ui.label("SH coefficients");
-                ui.label(format!("{} per splat", 3 + doc.splats.sh_rest_count));
+                ui.label(format!("{} per splat", 3 + doc.splats().sh_rest_count));
                 ui.end_row();
                 let meshes = doc
-                    .layers
+                    .layers()
                     .iter()
                     .filter(|l| !l.removed)
                     .filter_map(|l| l.mesh_scene())

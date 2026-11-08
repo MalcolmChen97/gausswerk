@@ -57,11 +57,12 @@ fn describe(scene: &Scene) -> Value {
     let (_, bounds) = scene::world_positions(doc, usize::MAX);
     let bulk = scene::bulk(doc);
     let layers: Vec<Value> = doc
-        .layers_in_order()
-        .into_iter()
-        .filter(|&l| !doc.layers[l].removed)
+        .layer_order()
+        .iter()
+        .copied()
+        .filter(|&l| !doc.layers()[l].removed)
         .map(|l| {
-            let layer = &doc.layers[l];
+            let layer = &doc.layers()[l];
             json!({
                 "name": layer.name,
                 "kind": if layer.is_mesh() { "mesh" } else { "splats" },
@@ -77,20 +78,20 @@ fn describe(scene: &Scene) -> Value {
         "path": scene.path.display().to_string(),
         "kind": scene.kind,
         "bytes": size,
-        "splats": (0..doc.splats.len()).filter(|&i| doc.is_drawn(i)).count(),
+        "splats": (0..doc.splats().len()).filter(|&i| doc.is_drawn(i)).count(),
         "sh_band": bands.iter().copied().max().unwrap_or(0),
         "antialiased": scene.antialiased,
         "bounds": bounds.map(|(lo, hi)| json!({ "min": lo.to_array(), "max": hi.to_array() })),
         "bulk": bulk.map(|(c, r)| json!({ "center": c.to_array(), "radius": r })),
-        "units_per_meter": doc.units_per_meter,
+        "units_per_meter": doc.units_per_meter(),
         "layers": layers,
     })
 }
 
 /// The drawn splats of layer `layer`.
 fn drawn_in(doc: &Document, layer: usize) -> usize {
-    (0..doc.splats.len())
-        .filter(|&i| usize::from(doc.layer_of[i]) == layer && doc.is_drawn(i))
+    (0..doc.splats().len())
+        .filter(|&i| usize::from(doc.layer_of()[i]) == layer && doc.is_drawn(i))
         .count()
 }
 

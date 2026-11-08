@@ -762,7 +762,7 @@ impl GausswerkApp {
         // Free the old scene's GPU buffers before the new one is uploaded.
         edit::drop_gpu_copy(self.render_state.as_ref());
         // Just opened: nothing to save yet.
-        self.saved = Some((doc.id, doc.revision));
+        self.saved = Some((doc.id(), doc.revision()));
         self.document = Some(Arc::new(doc));
         self.history.clear();
         self.pending_selection = None;
@@ -800,7 +800,7 @@ impl GausswerkApp {
             return false;
         }
         let new = Some(self.walk_settings.units_per_meter);
-        let old = self.document.as_ref().and_then(|doc| doc.units_per_meter);
+        let old = self.document.as_ref().and_then(|doc| doc.units_per_meter());
         if old != new {
             self.execute(Box::new(gw_core::scene_setup::SetUnits { old, new }));
         }
@@ -825,7 +825,7 @@ impl GausswerkApp {
             self.soft_field = None;
             return None;
         };
-        let key = (doc.id, doc.revision, settings.soft_radius.to_bits());
+        let key = (doc.id(), doc.revision(), settings.soft_radius.to_bits());
         if let Some((k, field)) = &self.soft_field
             && *k == key
         {
@@ -894,7 +894,7 @@ impl GausswerkApp {
         let mut edited = None;
         if let Some(command) = finished.command {
             self.execute(command);
-            edited = self.document.as_ref().map(|doc| doc.revision);
+            edited = self.document.as_ref().map(|doc| doc.revision());
         }
         if let Some(follow_up) = finished.follow_up {
             self.run_follow_up(follow_up);
@@ -1190,7 +1190,7 @@ impl GausswerkApp {
     fn transform_target(&mut self) -> Option<TransformTarget> {
         let doc = self.document.as_ref()?;
         if let Some((revision, target)) = self.target_cache
-            && revision == doc.revision
+            && revision == doc.revision()
         {
             return Some(target);
         }
@@ -1200,7 +1200,7 @@ impl GausswerkApp {
                 // this selection had before (also after undo or redo), else
                 // worked out from its shape.
                 let hint = self.frame_hint.take();
-                let carried = hint.filter(|(r, _)| *r == doc.revision).map(|(_, f)| f);
+                let carried = hint.filter(|(r, _)| *r == doc.revision()).map(|(_, f)| f);
                 let orientation = match carried.or_else(|| recall_frame(&self.frames, &stats)) {
                     Some(frame) => frame,
                     None => {
@@ -1221,17 +1221,17 @@ impl GausswerkApp {
             }
             None => {
                 self.target_stats = None;
-                let layer = doc.active_layer;
+                let layer = doc.active_layer();
                 let pivot = edit::scene_sphere(doc, Some(layer)).map_or(Vec3::ZERO, |(c, _)| c);
                 TransformTarget {
                     pivot,
-                    orientation: doc.layers[layer].transform.rotation,
+                    orientation: doc.layers()[layer].transform.rotation,
                     selected: 0,
                     faces: 0,
                 }
             }
         };
-        self.target_cache = Some((doc.revision, target));
+        self.target_cache = Some((doc.revision(), target));
         Some(target)
     }
 
@@ -1397,7 +1397,7 @@ impl GausswerkApp {
         {
             self.execute(command);
             if let (Some(key), Some(doc)) = (pending.amend, &self.document) {
-                self.amendable = Some((key, doc.id, doc.revision));
+                self.amendable = Some((key, doc.id(), doc.revision()));
             }
         }
         // The next stroke may take its geometry (see `FaceStroke::reusable`).
@@ -1491,8 +1491,8 @@ impl GausswerkApp {
             return;
         }
         if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-            && doc.id == id
-            && doc.revision == revision
+            && doc.id() == id
+            && doc.revision() == revision
         {
             self.history.undo(doc);
         }
@@ -1503,18 +1503,18 @@ impl GausswerkApp {
         let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
             return;
         };
-        let dirty = std::mem::take(&mut doc.dirty);
+        let dirty = doc.take_dirty();
         self.sh_usage.mark(&dirty);
         // Every edit bumps the revision; some (like undoing a paste) change
-        // the splat count without marking anything dirty.
-        let edited = self.counted_revision != Some(doc.revision);
+        // the splat count, or only layers, without marking any splat.
+        let edited = self.counted_revision != Some(doc.revision());
         if !edited && dirty.state.is_empty() && dirty.splats.is_empty() {
             return;
         }
         if edited {
             self.counts = doc.state_counts();
             self.face_counts = doc.face_counts();
-            self.counted_revision = Some(doc.revision);
+            self.counted_revision = Some(doc.revision());
             self.drawn_faces = doc
                 .drawn_faces()
                 .into_iter()
@@ -1686,15 +1686,15 @@ impl GausswerkApp {
                             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
                         self.execute(command);
                         if let (Some(frame), Some(doc)) = (frame, &self.document) {
-                            self.frame_hint = Some((doc.revision, frame.normalize()));
+                            self.frame_hint = Some((doc.revision(), frame.normalize()));
                         }
                     }
                 }
                 ToolAction::SetActiveLayer(layer) => {
                     if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-                        && doc.layers.get(layer).is_some_and(|l| !l.removed)
+                        && doc.layers().get(layer).is_some_and(|l| !l.removed)
                     {
-                        doc.active_layer = layer;
+                        doc.set_active_layer(layer);
                         // The transform target follows the active layer.
                         self.target_cache = None;
                     }
@@ -1820,7 +1820,7 @@ impl GausswerkApp {
         let moved_faces = match preview {
             Some(delta) if self.face_counts.selected > 0 || soft.is_some() => {
                 let key = (
-                    doc.revision,
+                    doc.revision(),
                     delta,
                     soft.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
                 );
@@ -1857,7 +1857,7 @@ impl GausswerkApp {
             .as_ref()
             .is_some_and(|(_, ids)| !ids.is_empty());
         if !ids.is_empty() || had_previews {
-            let key = (doc.revision, ids);
+            let key = (doc.revision(), ids);
             if self.preview_meshes.as_ref() != Some(&key) {
                 let scenes = preview_scenes.iter().map(|(_, s)| s);
                 let subsets: Vec<FaceSubset> = self.drawn_faces.values().cloned().collect();
@@ -1873,7 +1873,7 @@ impl GausswerkApp {
                 selection_transform = Some(delta);
             } else if self.face_counts.selected > 0 {
                 // Only the faces move (shown above).
-            } else if let Some(active) = layers.get_mut(doc.active_layer) {
+            } else if let Some(active) = layers.get_mut(doc.active_layer()) {
                 // Nothing selected: the whole active layer moves.
                 active.model = delta * active.model;
             }
@@ -1881,7 +1881,7 @@ impl GausswerkApp {
         let mut mesh_draws = Vec::new();
         // What each draw places, if it's the document's (not a preview's).
         let mut placed = Vec::new();
-        for (i, layer) in doc.layers.iter().enumerate() {
+        for (i, layer) in doc.layers().iter().enumerate() {
             let preview = preview_scenes.iter().find(|(index, _)| *index == i);
             let scene = preview.map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
             if let Some(scene) = scene {
@@ -2566,7 +2566,7 @@ impl eframe::App for GausswerkApp {
 
         self.dialogs_ui(&ctx);
         self.jobs_tray(&ctx);
-        let revision = self.document.as_ref().map(|doc| doc.revision);
+        let revision = self.document.as_ref().map(|doc| doc.revision());
         if self.toasts.ui(&ctx, self.viewport_rect, revision) {
             self.undo_document();
         }

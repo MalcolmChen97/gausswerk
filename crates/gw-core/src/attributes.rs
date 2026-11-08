@@ -380,8 +380,8 @@ impl AttributeFilter {
     /// `i / 32`), computed on the CPU.
     pub fn hits(&self, doc: &Document) -> Vec<u32> {
         let eval = Evaluator::new(doc, self.references);
-        let mut hits = vec![0u32; doc.state.len().div_ceil(32)];
-        for i in 0..doc.state.len() {
+        let mut hits = vec![0u32; doc.states().len().div_ceil(32)];
+        for i in 0..doc.states().len() {
             if doc.is_selectable(i) && self.matches(&eval.values(i)) {
                 hits[i / 32] |= 1 << (i % 32);
             }
@@ -418,7 +418,7 @@ struct LayerInfo {
 impl<'a> Evaluator<'a> {
     pub fn new(doc: &'a Document, references: References) -> Self {
         let layers = doc
-            .layers
+            .layers()
             .iter()
             .map(|l| LayerInfo {
                 model: l.transform.matrix(),
@@ -436,8 +436,8 @@ impl<'a> Evaluator<'a> {
 
     /// Splat `i`'s attributes.
     pub fn values(&self, i: usize) -> SplatValues {
-        let cloud = &self.doc.splats;
-        let layer = &self.layers[self.doc.layer_of[i] as usize];
+        let cloud = self.doc.splats();
+        let layer = &self.layers[self.doc.layer_of()[i] as usize];
         let mut v = [0.0; Attribute::COUNT];
 
         let rgb = (layer.color * sh_dc_to_rgb(cloud.sh_dc[i])).clamp(Vec3::ZERO, Vec3::ONE);
@@ -759,9 +759,9 @@ fn bin_of([lo, hi]: [f32; 2], axis: f32) -> Option<usize> {
 /// for the GPU's).
 pub fn histograms(doc: &Document, request: &HistogramRequest) -> Histograms {
     let eval = Evaluator::new(doc, request.references);
-    let values: Vec<(SplatValues, bool)> = (0..doc.state.len())
+    let values: Vec<(SplatValues, bool)> = (0..doc.states().len())
         .filter(|&i| doc.is_selectable(i))
-        .map(|i| (eval.values(i), doc.state[i].is_selected()))
+        .map(|i| (eval.values(i), doc.states()[i].is_selected()))
         .collect();
     let histograms = Attribute::ALL
         .iter()
@@ -839,15 +839,15 @@ impl Sample {
     /// of it shows and what's hidden behind the front ones hardly counts.
     pub fn seen(doc: &Document, indices: &[u32], view: Mat4) -> Option<Self> {
         let eval = Evaluator::new(doc, References::default());
-        let matrices: Vec<Mat4> = (0..doc.layers.len())
+        let matrices: Vec<Mat4> = (0..doc.layers().len())
             .map(|l| view * doc.layer_matrix(l))
             .collect();
         let mut by_depth: Vec<(f32, usize)> = indices
             .iter()
             .map(|&i| {
                 let i = i as usize;
-                let p = matrices[doc.layer_of[i] as usize]
-                    .transform_point3(doc.splats.positions[i].into());
+                let p = matrices[doc.layer_of()[i] as usize]
+                    .transform_point3(doc.splats().positions[i].into());
                 // The camera looks down -Z.
                 (-p.z, i)
             })
@@ -878,7 +878,7 @@ impl Sample {
             if w <= 0.0 {
                 continue;
             }
-            let layer = doc.layer_matrix(doc.layer_of[i] as usize);
+            let layer = doc.layer_matrix(doc.layer_of()[i] as usize);
             color += Vec3::new(
                 v.get(Attribute::Red),
                 v.get(Attribute::Green),
@@ -886,7 +886,7 @@ impl Sample {
             ) * w;
             opacity += v.get(Attribute::Opacity) * w;
             log_size += v.get(Attribute::Size).max(1e-30).ln() * w;
-            position += layer.transform_point3(doc.splats.positions[i].into()) * w;
+            position += layer.transform_point3(doc.splats().positions[i].into()) * w;
             total += w;
         }
         (total > 1e-9).then(|| Self {
@@ -961,7 +961,7 @@ impl Similarity {
 mod tests {
     use super::*;
     use crate::primitive::rgb_to_sh_dc;
-    use crate::{SplatCloud, Trs};
+    use crate::{SplatCloud, Touch, Trs};
 
     /// Splats at `x = i` with the given colors and log-scales.
     fn doc(colors: &[Vec3], scales: &[[f32; 3]]) -> Document {
@@ -1029,12 +1029,12 @@ mod tests {
             &[Vec3::new(0.8, 0.2, 0.2)],
             &[[2f32.ln(), 0.5f32.ln(), 0.1f32.ln()]],
         );
-        d.layers[0].transform = Trs {
+        d.layer_mut(0).transform = Trs {
             translation: Vec3::new(0.0, 5.0, 0.0),
             scale: Vec3::splat(3.0),
             ..Trs::default()
         };
-        d.layers[0].adjust.opacity = 0.5;
+        d.layer_mut(0).adjust.opacity = 0.5;
         let refs = References {
             center: Vec3::new(0.0, 1.0, 0.0),
             ..Default::default()
@@ -1105,8 +1105,11 @@ mod tests {
         // Two opaque splats on the view axis: red in front, green behind.
         let (red, green) = (Vec3::new(0.9, 0.1, 0.1), Vec3::new(0.1, 0.9, 0.1));
         let mut d = doc(&[green, red], &[[0.0; 3], [0.0; 3]]);
-        d.splats.positions = vec![[0.0, 0.0, -10.0], [0.0, 0.0, -2.0]];
-        d.splats.opacities = vec![6.0, 6.0];
+        let splats = d.edit_splats(Touch::All).splats;
+        splats
+            .positions
+            .copy_from_slice(&[[0.0, 0.0, -10.0], [0.0, 0.0, -2.0]]);
+        splats.opacities.fill(6.0);
         let seen = Sample::seen(&d, &[0, 1], Mat4::IDENTITY).unwrap();
         assert!(seen.color.abs_diff_eq(red, 0.01), "{}", seen.color);
         assert!(seen.position.z > -2.1);
@@ -1124,11 +1127,12 @@ mod tests {
         // 1000 splats at heights 0..1, and one far away.
         let n = 1001;
         let mut d = doc(&vec![Vec3::splat(0.5); n], &vec![[0.0; 3]; n]);
-        for (i, p) in d.splats.positions.iter_mut().enumerate() {
+        let positions = d.edit_splats(Touch::All).splats.positions;
+        for (i, p) in positions.iter_mut().enumerate() {
             *p = [0.0, i as f32 / 1000.0, 0.0];
         }
-        d.splats.positions[n - 1] = [0.0, 1000.0, 0.0];
-        d.state[3].set(crate::SplatState::SELECTED, true);
+        positions[n - 1] = [0.0, 1000.0, 0.0];
+        d.set_flags(&[3], crate::SplatState::SELECTED, true);
         let request = HistogramRequest::new(References::default(), 7);
         let hist = histograms(&d, &request);
         assert_eq!(hist.tag, 7);

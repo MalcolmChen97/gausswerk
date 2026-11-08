@@ -308,20 +308,21 @@ impl Panel for HeightPanel {
         // The overlay can't see the camera's up axis, and finding the
         // bounds takes a while on big scenes, so it's worked out here, once
         // per edit.
-        let revision = ctx.document.revision;
+        let revision = ctx.document.revision();
         let up = ctx.camera.up_frame * Vec3::Y;
         if self.show_plane
             && self
                 .plane
                 .is_none_or(|p| p.revision != revision || p.up != up)
         {
-            self.plane =
-                robust_bounds(&ctx.document.splats.positions).map(|(center, radius)| PlaneFrame {
+            self.plane = robust_bounds(&ctx.document.splats().positions).map(|(center, radius)| {
+                PlaneFrame {
                     up,
                     center,
                     radius,
                     revision,
-                });
+                }
+            });
         }
     }
 

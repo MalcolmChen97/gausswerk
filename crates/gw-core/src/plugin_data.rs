@@ -55,15 +55,15 @@ impl SetPluginData {
 
 fn data(doc: &Document, owner: DataOwner) -> Option<&PluginData> {
     match owner {
-        DataOwner::Document => Some(&doc.plugin_data),
-        DataOwner::Layer(i) => doc.layers.get(i).map(|l| &l.plugin_data),
+        DataOwner::Document => Some(doc.plugin_data()),
+        DataOwner::Layer(i) => doc.layers().get(i).map(|l| &l.plugin_data),
     }
 }
 
 fn data_mut(doc: &mut Document, owner: DataOwner) -> &mut PluginData {
     match owner {
-        DataOwner::Document => &mut doc.plugin_data,
-        DataOwner::Layer(i) => &mut doc.layers[i].plugin_data,
+        DataOwner::Document => doc.plugin_data_mut(),
+        DataOwner::Layer(i) => &mut doc.layer_mut(i).plugin_data,
     }
 }
 
@@ -83,7 +83,6 @@ impl Command for SetPluginData {
         &self.name
     }
 
-    // Nothing to mark dirty: renderers don't see plugin data.
     fn apply(&mut self, doc: &mut Document) {
         put(data_mut(doc, self.owner), &self.key, self.value.as_ref());
     }
@@ -109,19 +108,19 @@ mod tests {
         history.execute(&mut doc, Box::new(set));
         let set = SetPluginData::new("Note", &doc, DataOwner::Document, "x/n", note("1")).unwrap();
         history.execute(&mut doc, Box::new(set));
-        assert_eq!(doc.layers[0].plugin_data["x/note"], "hi");
-        assert_eq!(doc.plugin_data["x/n"], "1");
+        assert_eq!(doc.layers()[0].plugin_data["x/note"], "hi");
+        assert_eq!(doc.plugin_data()["x/n"], "1");
         // The same value again changes nothing; a missing layer can't be set.
         assert!(SetPluginData::new("Note", &doc, layer, "x/note", note("hi")).is_none());
         assert!(SetPluginData::new("Note", &doc, DataOwner::Layer(5), "k", None).is_none());
 
         let clear = SetPluginData::new("Note", &doc, layer, "x/note", None).unwrap();
         history.execute(&mut doc, Box::new(clear));
-        assert!(doc.layers[0].plugin_data.is_empty());
+        assert!(doc.layers()[0].plugin_data.is_empty());
         history.undo(&mut doc);
-        assert_eq!(doc.layers[0].plugin_data["x/note"], "hi");
+        assert_eq!(doc.layers()[0].plugin_data["x/note"], "hi");
         history.undo(&mut doc);
         history.undo(&mut doc);
-        assert!(doc.layers[0].plugin_data.is_empty() && doc.plugin_data.is_empty());
+        assert!(doc.layers()[0].plugin_data.is_empty() && doc.plugin_data().is_empty());
     }
 }

@@ -137,7 +137,7 @@ impl MeshPanel {
                 .map(|c| Box::new(c) as Box<dyn Command>)
                 .collect()
         } else {
-            doc.layers
+            doc.layers()
                 .iter()
                 .enumerate()
                 .filter(|(_, l)| l.is_shown() && !l.is_mesh())
@@ -276,14 +276,14 @@ impl MeshPanel {
     /// it's shown and has one, else the first shown layer that has one.
     fn capture_layer(&self, doc: &Document) -> Option<usize> {
         let usable = |i: usize| {
-            doc.layers
+            doc.layers()
                 .get(i)
                 .is_some_and(|l| l.is_shown() && !l.is_mesh() && l.capture.is_some())
         };
-        if usable(doc.active_layer) {
-            return Some(doc.active_layer);
+        if usable(doc.active_layer()) {
+            return Some(doc.active_layer());
         }
-        (0..doc.layers.len()).find(|&i| usable(i))
+        (0..doc.layers().len()).find(|&i| usable(i))
     }
 }
 
@@ -316,7 +316,7 @@ impl Panel for MeshPanel {
         if !self.job.ui(ui) {
             let doc = ctx.document;
             let selected = ctx.target.selected;
-            let has_splats = selected > 0 || !doc.splats.is_empty();
+            let has_splats = selected > 0 || !doc.splats().is_empty();
             ui.horizontal_wrapped(|ui| {
                 let why_not = ctx
                     .why_no_job()
@@ -512,7 +512,7 @@ impl MeshPanel {
         let Some(layer) = self.capture_layer(doc) else {
             return;
         };
-        let name = &doc.layers[layer].name;
+        let name = &doc.layers()[layer].name;
         ui.checkbox(&mut self.use_views, "Use the capture's views")
             .on_hover_text(format!(
                 "Render the splats' depth from the cameras of “{name}”'s capture: the \
@@ -553,7 +553,7 @@ impl MeshPanel {
 /// Whether layer `layer`'s capture has normal priors whose convention is
 /// known.
 fn has_normals(doc: &Document, layer: usize) -> bool {
-    doc.layers
+    doc.layers()
         .get(layer)
         .and_then(|l| l.capture.as_ref())
         .is_some_and(|c| c.priors.normals.is_some() && c.views_with_normals() > 0)
@@ -561,7 +561,7 @@ fn has_normals(doc: &Document, layer: usize) -> bool {
 
 /// Whether layer `layer`'s capture has depth priors to use.
 fn has_priors(doc: &Document, layer: usize) -> bool {
-    doc.layers
+    doc.layers()
         .get(layer)
         .and_then(|l| l.capture.as_ref())
         .is_some_and(|c| c.anchored_views() > 0)

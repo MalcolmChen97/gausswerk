@@ -125,9 +125,9 @@ impl Panel for ShellPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
-        let index = doc.active_layer;
+        let index = doc.active_layer();
         let Some((layer, scene)) = doc
-            .layers
+            .layers()
             .get(index)
             .filter(|l| !l.removed)
             .and_then(|l| Some((l, l.mesh_scene()?)))
@@ -143,12 +143,12 @@ impl Panel for ShellPanel {
             return;
         };
         let key = Key {
-            doc: doc.id,
+            doc: doc.id(),
             layer: index,
             scene: scene.clone(),
             transform: layer.transform.matrix(),
             blockers: if self.blockers {
-                doc.layers
+                doc.layers()
                     .iter()
                     .enumerate()
                     .filter(|(i, l)| *i != index && !l.removed && l.visible)

@@ -40,15 +40,15 @@ pub fn sync(
         .callback_resources
         .get_mut::<ViewportResources>()
         .ok_or("renderer missing")?;
-    let n = doc.splats.len();
+    let n = doc.splats().len();
     // `res.renderer` and `res.splats` are different fields, so borrowing one
     // mutably and the other at the same time is fine.
     let Some(splats) = &mut res.splats else {
         let mut splats = res
             .renderer
-            .upload(&rs.device, &rs.queue, &doc.splats)
+            .upload(&rs.device, &rs.queue, doc.splats())
             .map_err(|e| e.to_string())?;
-        splats.write_state(&rs.queue, &doc.state, &doc.layer_of, &[0..n]);
+        splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &[0..n]);
         let degree = splats.sh_degree();
         res.splats = Some(splats);
         return Ok(Some(degree));
@@ -56,21 +56,21 @@ pub fn sync(
     let old_len = splats.len();
     let uploaded = res
         .renderer
-        .resize(&rs.device, &rs.queue, splats, &doc.splats)
+        .resize(&rs.device, &rs.queue, splats, doc.splats())
         .map_err(|e| e.to_string())?;
     let state_ranges = if uploaded {
         vec![0..n]
     } else {
-        splats.write_splats(&rs.queue, &doc.splats, &dirty.splats.ranges(n));
+        splats.write_splats(&rs.queue, doc.splats(), &dirty.splats.ranges(n));
         dirty.state.ranges(n)
     };
-    splats.write_state(&rs.queue, &doc.state, &doc.layer_of, &state_ranges);
+    splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &state_ranges);
     Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
 }
 
 /// How each layer is drawn, with `previews` (layers being edited) applied.
 pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerParams> {
-    doc.layers
+    doc.layers()
         .iter()
         .enumerate()
         .map(|(i, layer)| {
@@ -118,7 +118,7 @@ pub fn sync_meshes<'a>(
     let mut renderer = rs.renderer.write();
     if let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() {
         let scenes = doc
-            .layers
+            .layers()
             .iter()
             .filter_map(|l| l.mesh_scene())
             .chain(previews);
@@ -148,7 +148,7 @@ pub fn render_face_ids(
                 primitive: p.primitive,
                 matrix: p.matrix,
                 first,
-                hidden: doc.faces.hidden.get(&p.key).map(|b| &b.words[..]),
+                hidden: doc.faces().hidden.get(&p.key).map(|b| &b.words[..]),
             };
             first += (p.primitive.indices.len() / 3) as u32;
             draw
@@ -163,14 +163,14 @@ pub fn render_face_ids(
 
 /// "N splats, M triangles in K layer(s)" for the status line.
 pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
-    let live = doc.layers.iter().filter(|l| !l.removed);
+    let live = doc.layers().iter().filter(|l| !l.removed);
     let triangles: usize = live
         .clone()
         .filter_map(|l| l.mesh_scene())
         .map(|s| s.stats().triangles)
         .sum();
     let layers = live.count();
-    let splats = doc.splats.len();
+    let splats = doc.splats().len();
     let (n_splats, n_triangles) = (splats, triangles);
     let (splats, triangles) = (format_count(splats), format_count(triangles));
     match (n_splats, n_triangles) {
@@ -183,23 +183,25 @@ pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
 /// Up to ~100k splat positions in world space (of one layer, or all visible
 /// layers), for framing and pivots: a sample is plenty for robust bounds.
 pub fn sample_world_positions(doc: &Document, layer: Option<usize>) -> Vec<[f32; 3]> {
-    let matrices: Vec<_> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
-    let n = doc.splats.len();
+    let matrices: Vec<_> = (0..doc.layers().len())
+        .map(|l| doc.layer_matrix(l))
+        .collect();
+    let n = doc.splats().len();
     let step = (n / 100_000).max(1);
     (0..n)
         .step_by(step)
         .filter(|&i| {
-            let l = doc.layer_of[i] as usize;
-            !doc.state[i].is_deleted()
+            let l = doc.layer_of()[i] as usize;
+            !doc.states()[i].is_deleted()
                 && doc.is_kept(i)
                 && match layer {
                     Some(only) => l == only,
-                    None => doc.layers[l].is_shown(),
+                    None => doc.layers()[l].is_shown(),
                 }
         })
         .map(|i| {
-            let m = &matrices[doc.layer_of[i] as usize];
-            m.transform_point3(doc.splats.positions[i].into()).into()
+            let m = &matrices[doc.layer_of()[i] as usize];
+            m.transform_point3(doc.splats().positions[i].into()).into()
         })
         .collect()
 }

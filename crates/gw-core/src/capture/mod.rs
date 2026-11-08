@@ -324,13 +324,13 @@ impl Capture {
 /// Up to `max` of layer `layer`'s splat centers (deleted ones left out), evenly
 /// strided, in the layer's local space: enough to check a capture's alignment.
 pub fn layer_centers(doc: &crate::Document, layer: usize, max: usize) -> Vec<[f32; 3]> {
-    let mine = |i: usize| doc.layer_of[i] as usize == layer && !doc.state[i].is_deleted();
-    let count = (0..doc.layer_of.len()).filter(|&i| mine(i)).count();
+    let mine = |i: usize| doc.layer_of()[i] as usize == layer && !doc.states()[i].is_deleted();
+    let count = (0..doc.layer_of().len()).filter(|&i| mine(i)).count();
     let stride = count.div_ceil(max.max(1)).max(1);
-    (0..doc.layer_of.len())
+    (0..doc.layer_of().len())
         .filter(|&i| mine(i))
         .step_by(stride)
-        .map(|i| doc.splats.positions[i])
+        .map(|i| doc.splats().positions[i])
         .collect()
 }
 

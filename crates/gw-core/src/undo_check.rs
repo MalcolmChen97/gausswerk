@@ -52,15 +52,15 @@ pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
     };
 
     let before = Snapshot::of(doc);
-    doc.dirty = Dirty::default();
+    doc.take_dirty();
     command.apply(doc);
     let after = Snapshot::of(doc);
-    if let Err(e) = unmarked(&before, &after, &doc.dirty) {
+    if let Err(e) = unmarked(&before, &after, doc.dirty()) {
         fail("apply", e);
     }
 
     for round in ["first", "second"] {
-        doc.dirty = Dirty::default();
+        doc.take_dirty();
         command.revert(doc);
         let reverted = Snapshot::of(doc);
         if let Err(e) = before.compare(&reverted) {
@@ -69,11 +69,11 @@ pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
                 format!("{e} (before apply → after undo)"),
             );
         }
-        if let Err(e) = unmarked(&after, &reverted, &doc.dirty) {
+        if let Err(e) = unmarked(&after, &reverted, doc.dirty()) {
             fail(&format!("{round} undo"), e);
         }
 
-        doc.dirty = Dirty::default();
+        doc.take_dirty();
         command.apply(doc);
         let redone = Snapshot::of(doc);
         if let Err(e) = after.compare(&redone) {
@@ -82,7 +82,7 @@ pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
                 format!("{e} (after apply → after redo)"),
             );
         }
-        if let Err(e) = unmarked(&reverted, &redone, &doc.dirty) {
+        if let Err(e) = unmarked(&reverted, &redone, doc.dirty()) {
             fail(&format!("{round} redo"), e);
         }
     }
@@ -110,7 +110,7 @@ impl Snapshot {
             .into_iter()
             .enumerate()
         {
-            for (key, bits) in doc.faces.get(flag).iter() {
+            for (key, bits) in doc.faces().get(flag).iter() {
                 let mut words = bits.words.clone();
                 while words.last() == Some(&0) {
                     words.pop();
@@ -121,15 +121,15 @@ impl Snapshot {
             }
         }
         Self {
-            splats: doc.splats.clone(),
-            state: doc.state.clone(),
-            layer_of: doc.layer_of.clone(),
-            layers: doc.layers.clone(),
-            layer_order: doc.layer_order.clone(),
+            splats: doc.splats().clone(),
+            state: doc.states().to_vec(),
+            layer_of: doc.layer_of().to_vec(),
+            layers: doc.layers().to_vec(),
+            layer_order: doc.layer_order().to_vec(),
             faces,
-            active_layer: doc.active_layer,
-            units_per_meter: doc.units_per_meter,
-            plugin_data: doc.plugin_data.clone(),
+            active_layer: doc.active_layer(),
+            units_per_meter: doc.units_per_meter(),
+            plugin_data: doc.plugin_data().clone(),
         }
     }
 
@@ -283,7 +283,7 @@ mod tests {
     use super::*;
     use crate::plugin_data::{DataOwner, SetPluginData};
     use crate::scene_setup::SetUnits;
-    use crate::{AddLayer, MergeLayer, RemoveLayer};
+    use crate::{AddLayer, MergeLayer, RemoveLayer, Touch};
     use crate::{ClearFlag, FlagSelected, SelectionChange, transform_command};
 
     fn cloud(n: usize) -> SplatCloud {
@@ -303,7 +303,7 @@ mod tests {
     /// 3000 splats (three dirty chunks), half of them selected.
     fn doc() -> Document {
         let mut doc = Document::new(cloud(3000), "scan");
-        for (i, s) in doc.state.iter_mut().enumerate() {
+        for (i, s) in doc.edit_states(Touch::All).iter_mut().enumerate() {
             s.set(SplatState::SELECTED, i % 2 == 0);
         }
         doc
@@ -372,16 +372,14 @@ mod tests {
             "Leaky Tint"
         }
         fn apply(&mut self, doc: &mut Document) {
-            for c in &mut doc.splats.sh_dc {
+            for c in doc.edit_splats(Touch::All).splats.sh_dc.iter_mut() {
                 c[0] += 1.0;
             }
-            doc.dirty.splats.mark_all();
         }
         fn revert(&mut self, doc: &mut Document) {
-            for c in doc.splats.sh_dc.iter_mut().skip(1) {
+            for c in doc.edit_splats(Touch::All).splats.sh_dc.iter_mut().skip(1) {
                 c[0] -= 1.0;
             }
-            doc.dirty.splats.mark_all();
         }
     }
 
@@ -391,7 +389,8 @@ mod tests {
         assert_undoes(&mut doc(), LeakyTint);
     }
 
-    /// A command that changes the data but marks nothing.
+    /// A command that changes other splats than those it says it does (no
+    /// command can forget to say, but it can say the wrong ones).
     struct Unmarked;
 
     impl Command for Unmarked {
@@ -399,10 +398,10 @@ mod tests {
             "Unmarked"
         }
         fn apply(&mut self, doc: &mut Document) {
-            doc.splats.opacities[2500] += 1.0;
+            doc.edit_splats(&[0]).splats.opacities[2500] += 1.0;
         }
         fn revert(&mut self, doc: &mut Document) {
-            doc.splats.opacities[2500] -= 1.0;
+            doc.edit_splats(&[0]).splats.opacities[2500] -= 1.0;
         }
     }
 
@@ -425,18 +424,17 @@ mod tests {
         fn apply(&mut self, doc: &mut Document) {
             // Wrong: on redo `old` is already set, and it selects nothing more.
             if self.old.is_none() {
-                self.old = Some(doc.state.iter().map(|s| s.0).collect());
-                for s in &mut doc.state {
+                self.old = Some(doc.states().iter().map(|s| s.0).collect());
+                for s in doc.edit_states(Touch::All) {
                     s.set(SplatState::SELECTED, true);
                 }
             }
-            doc.dirty.state.mark_all();
         }
         fn revert(&mut self, doc: &mut Document) {
-            for (s, &old) in doc.state.iter_mut().zip(self.old.as_ref().unwrap()) {
+            let states = doc.edit_states(Touch::All);
+            for (s, &old) in states.iter_mut().zip(self.old.as_ref().unwrap()) {
                 s.0 = old;
             }
-            doc.dirty.state.mark_all();
         }
     }
 

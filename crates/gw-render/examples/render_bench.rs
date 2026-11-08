@@ -33,7 +33,7 @@ fn main() {
     let camera = camera_from(settings);
     let max_sh_degree = settings["view"]["max_sh_degree"].as_u64().unwrap_or(3) as u32;
     let mip_filter = settings["view"]["mip_filter"].as_bool().unwrap_or(false);
-    let layers: Vec<LayerParams> = doc.layers.iter().map(LayerParams::from_layer).collect();
+    let layers: Vec<LayerParams> = doc.layers().iter().map(LayerParams::from_layer).collect();
 
     let (device, queue) = device();
     let renderer = SplatRenderer::new(&device, FORMAT);
@@ -54,18 +54,18 @@ fn main() {
     let view = target.create_view(&Default::default());
     let timer = Timer::new(&device, &queue);
 
-    let shown: Vec<u32> = (0..doc.splats.len() as u32)
+    let shown: Vec<u32> = (0..doc.splats().len() as u32)
         .filter(|&i| {
-            let s = doc.state[i as usize];
+            let s = doc.states()[i as usize];
             s.0 & (SplatState::HIDDEN | SplatState::DELETED) == 0
-                && doc.layers[doc.layer_of[i as usize] as usize].is_shown()
+                && doc.layers()[doc.layer_of()[i as usize] as usize].is_shown()
         })
         .collect();
     println!(
         "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}",
-        doc.splats.len(),
+        doc.splats().len(),
         shown.len(),
-        doc.splats.sh_rest_count
+        doc.splats().sh_rest_count
     );
 
     for compact in [false, true] {
@@ -110,8 +110,8 @@ fn main() {
                 .step_by(100)
                 .map(|&i| {
                     let i = i as usize;
-                    let m = doc.layers[doc.layer_of[i] as usize].transform.matrix();
-                    m.transform_point3(doc.splats.positions[i].into()).into()
+                    let m = doc.layers()[doc.layer_of()[i] as usize].transform.matrix();
+                    m.transform_point3(doc.splats().positions[i].into()).into()
                 })
                 .collect();
             let relight = gw_render::Relight {
@@ -218,11 +218,18 @@ fn upload(
     only: Option<&[u32]>,
 ) -> GpuSplats {
     let (cloud, state, layer_of) = match only {
-        None => (doc.splats.clone(), doc.state.clone(), doc.layer_of.clone()),
+        None => (
+            doc.splats().clone(),
+            doc.states().to_vec(),
+            doc.layer_of().to_vec(),
+        ),
         Some(indices) => (
-            doc.splats.subset(indices),
-            indices.iter().map(|&i| doc.state[i as usize]).collect(),
-            indices.iter().map(|&i| doc.layer_of[i as usize]).collect(),
+            doc.splats().subset(indices),
+            indices.iter().map(|&i| doc.states()[i as usize]).collect(),
+            indices
+                .iter()
+                .map(|&i| doc.layer_of()[i as usize])
+                .collect(),
         ),
     };
     let mut gpu = renderer.upload(device, queue, &cloud).expect("upload");

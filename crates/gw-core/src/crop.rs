@@ -125,10 +125,10 @@ impl Crop {
 /// its selected ones), leaving out far-off floaters (see
 /// [`crate::bounds::even_range`]): where a new crop starts.
 pub fn fit_box(doc: &Document, layer: usize, selected_only: bool) -> Option<(Vec3, Vec3)> {
-    let indices: Vec<usize> = (0..doc.state.len())
+    let indices: Vec<usize> = (0..doc.states().len())
         .filter(|&i| {
-            doc.layer_of[i] as usize == layer
-                && !doc.state[i].is_deleted()
+            doc.layer_of()[i] as usize == layer
+                && !doc.states()[i].is_deleted()
                 && (!selected_only || doc.is_selected(i))
         })
         .collect();
@@ -140,7 +140,7 @@ pub fn fit_box(doc: &Document, layer: usize, selected_only: bool) -> Option<(Vec
         let mut values: Vec<f32> = indices
             .iter()
             .step_by(step)
-            .map(|&i| doc.splats.positions[i][axis])
+            .map(|&i| doc.splats().positions[i][axis])
             .filter(|v| v.is_finite())
             .collect();
         let (a, b) = crate::bounds::even_range(&mut values)?;
@@ -162,11 +162,11 @@ pub struct ApplyCrop {
 impl ApplyCrop {
     /// `None` if layer `layer` has no crop turned on.
     pub fn new(doc: &Document, layer: usize) -> Option<Self> {
-        let crop = doc.layers[layer].crop.clone().filter(|c| c.enabled)?;
+        let crop = doc.layers()[layer].crop.clone().filter(|c| c.enabled)?;
         let cut = doc
             .layer_indices(layer)
             .into_iter()
-            .filter(|&i| !crop.keeps(Vec3::from(doc.splats.positions[i as usize])))
+            .filter(|&i| !crop.keeps(Vec3::from(doc.splats().positions[i as usize])))
             .collect();
         Some(Self { layer, crop, cut })
     }
@@ -183,19 +183,13 @@ impl Command for ApplyCrop {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        for &i in &self.cut {
-            doc.state[i as usize].set(SplatState::DELETED, true);
-        }
-        doc.dirty.state.mark_indices(&self.cut);
-        doc.layers[self.layer].crop = None;
+        doc.set_flags(&self.cut, SplatState::DELETED, true);
+        doc.layer_mut(self.layer).crop = None;
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        for &i in &self.cut {
-            doc.state[i as usize].set(SplatState::DELETED, false);
-        }
-        doc.dirty.state.mark_indices(&self.cut);
-        doc.layers[self.layer].crop = Some(self.crop.clone());
+        doc.set_flags(&self.cut, SplatState::DELETED, false);
+        doc.layer_mut(self.layer).crop = Some(self.crop.clone());
     }
 }
 
@@ -292,8 +286,8 @@ mod tests {
             cloud.sh_dc.push([0.0; 3]);
         }
         let mut doc = Document::new(cloud, "a");
-        doc.state[3].set(SplatState::DELETED, true);
-        doc.layers[0].crop = Some(Crop::around(
+        doc.set_flags(&[3], SplatState::DELETED, true);
+        doc.layer_mut(0).crop = Some(Crop::around(
             CropShape::Box,
             Vec3::splat(-1.0),
             Vec3::splat(2.0),
@@ -302,9 +296,9 @@ mod tests {
         // Splat 2 is cut; 3 was deleted already.
         assert_eq!(apply.count(), 1);
         apply.apply(&mut doc);
-        assert!(doc.state[2].is_deleted() && doc.layers[0].crop.is_none());
+        assert!(doc.states()[2].is_deleted() && doc.layers()[0].crop.is_none());
         apply.revert(&mut doc);
-        assert!(!doc.state[2].is_deleted() && doc.state[3].is_deleted());
-        assert!(doc.layers[0].crop.is_some());
+        assert!(!doc.states()[2].is_deleted() && doc.states()[3].is_deleted());
+        assert!(doc.layers()[0].crop.is_some());
     }
 }

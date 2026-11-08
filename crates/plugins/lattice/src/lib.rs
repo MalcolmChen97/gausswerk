@@ -244,11 +244,11 @@ impl LatticeTool {
             let same_selection =
                 s.selected == target.selected && s.pivot.abs_diff_eq(target.pivot, tolerance);
             if s.edited() && same_selection {
-                s.revision = doc.revision;
+                s.revision = doc.revision();
                 return;
             }
             if !s.edited()
-                && s.revision == doc.revision
+                && s.revision == doc.revision()
                 && s.lattice.resolution() == self.resolution
                 && s.lattice.rotation == rotation
             {
@@ -265,7 +265,7 @@ impl LatticeTool {
             lattice,
             undo: Vec::new(),
             redo: Vec::new(),
-            revision: doc.revision,
+            revision: doc.revision(),
             selected: target.selected,
             pivot: target.pivot,
         });

@@ -135,7 +135,7 @@ impl SetLayerTransforms {
     /// a layer brought back by undo still fits the rest.
     pub fn moving(doc: &Document, scene_move: &SceneMove, name: impl Into<String>) -> Self {
         let changes = doc
-            .layers
+            .layers()
             .iter()
             .enumerate()
             .map(|(i, l)| (i, l.transform, scene_move.apply(&l.transform)))
@@ -153,15 +153,14 @@ impl Command for SetLayerTransforms {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        // Nothing to mark dirty: renderers get layer settings every frame.
         for (i, _, new) in &self.changes {
-            doc.layers[*i].transform = *new;
+            doc.layer_mut(*i).transform = *new;
         }
     }
 
     fn revert(&mut self, doc: &mut Document) {
         for (i, old, _) in &self.changes {
-            doc.layers[*i].transform = *old;
+            doc.layer_mut(*i).transform = *old;
         }
     }
 }
@@ -178,11 +177,11 @@ impl Command for SetUnits {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        doc.units_per_meter = self.new;
+        doc.set_units_per_meter(self.new);
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        doc.units_per_meter = self.old;
+        doc.set_units_per_meter(self.old);
     }
 }
 
@@ -213,7 +212,7 @@ pub fn set_length(
         return None;
     }
     let units = SetUnits {
-        old: doc.units_per_meter,
+        old: doc.units_per_meter(),
         new: Some(match how {
             SetLength::Rescale => 1.0,
             SetLength::UnitsOnly => measured / meters,
@@ -266,7 +265,7 @@ mod tests {
 
     /// Where each layer puts the local point `p`.
     fn world_points(doc: &Document, p: Vec3) -> Vec<Vec3> {
-        doc.layers
+        doc.layers()
             .iter()
             .map(|l| l.transform.matrix().transform_point3(p))
             .collect()
@@ -326,7 +325,7 @@ mod tests {
     #[test]
     fn a_scene_move_moves_every_layer_and_undoes() {
         let mut doc = two_layers();
-        let before: Vec<Trs> = doc.layers.iter().map(|l| l.transform).collect();
+        let before: Vec<Trs> = doc.layers().iter().map(|l| l.transform).collect();
         let point = Vec3::new(0.5, -1.0, 4.0);
         let world_before = world_points(&doc, point);
 
@@ -339,7 +338,7 @@ mod tests {
             assert!(moved.abs_diff_eq(expected, 1e-4), "{moved} vs {expected}");
         }
         cmd.revert(&mut doc);
-        let after: Vec<Trs> = doc.layers.iter().map(|l| l.transform).collect();
+        let after: Vec<Trs> = doc.layers().iter().map(|l| l.transform).collect();
         assert_eq!(before, after);
     }
 
@@ -355,14 +354,14 @@ mod tests {
         let point = Vec3::new(0.5, -1.0, 4.0);
         let world_before = world_points(&doc, point);
         cmd.apply(&mut doc);
-        assert_eq!(doc.units_per_meter, Some(1.0));
+        assert_eq!(doc.units_per_meter(), Some(1.0));
         for (moved, world) in world_points(&doc, point).iter().zip(&world_before) {
             let expected = center + (*world - center) * 0.5;
             assert!(moved.abs_diff_eq(expected, 1e-4), "{moved} vs {expected}");
         }
         cmd.revert(&mut doc);
-        assert_eq!(doc.units_per_meter, None);
-        assert_eq!(doc.layers[0].transform, Trs::IDENTITY);
+        assert_eq!(doc.units_per_meter(), None);
+        assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
     }
 
     #[test]
@@ -372,8 +371,8 @@ mod tests {
             set_length(&doc, 4.0, 2.0, Vec3::ZERO, SetLength::UnitsOnly).unwrap();
         assert_eq!(factor, 1.0);
         cmd.apply(&mut doc);
-        assert_eq!(doc.units_per_meter, Some(2.0));
-        assert_eq!(doc.layers[0].transform, Trs::IDENTITY);
+        assert_eq!(doc.units_per_meter(), Some(2.0));
+        assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
         assert!(set_length(&doc, 0.0, 2.0, Vec3::ZERO, SetLength::Rescale).is_none());
         assert!(set_length(&doc, 4.0, f32::NAN, Vec3::ZERO, SetLength::Rescale).is_none());
     }

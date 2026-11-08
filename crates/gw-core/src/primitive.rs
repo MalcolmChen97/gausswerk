@@ -391,7 +391,7 @@ impl SelectionSample {
             while picked.len() < max.min(selected.len()) && tries < max * 20 {
                 tries += 1;
                 let i = selected[rng.below(selected.len())];
-                if rng.unit() < sigmoid(doc.splats.opacities[i as usize]) {
+                if rng.unit() < sigmoid(doc.splats().opacities[i as usize]) {
                     picked.push(i);
                 }
             }
@@ -719,12 +719,12 @@ mod tests {
         }
         let mut doc = Document::new(cloud, "a");
         assert!(SelectionSample::new(&doc, 100, 0).is_none());
-        doc.layers[0] = Layer {
+        *doc.layer_mut(0) = Layer {
             transform: crate::Trs {
                 scale: Vec3::splat(2.0),
                 ..crate::Trs::IDENTITY
             },
-            ..doc.layers[0].clone()
+            ..doc.layers()[0].clone()
         };
         let mut select = SelectionChange::select_all(&doc).unwrap();
         crate::Command::apply(&mut select, &mut doc);

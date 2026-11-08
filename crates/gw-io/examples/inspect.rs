@@ -25,12 +25,12 @@ fn main() {
                 let doc = &project.document;
                 println!(
                     "  project      {} splats (SH rest {}), environment {:?}",
-                    doc.splats.len(),
-                    doc.splats.sh_rest_count,
+                    doc.splats().len(),
+                    doc.splats().sh_rest_count,
                     project.environment.as_ref().map(|e| &e.name)
                 );
-                for (i, layer) in doc.layers.iter().enumerate() {
-                    let splats = doc.layer_of.iter().filter(|&&l| l as usize == i).count();
+                for (i, layer) in doc.layers().iter().enumerate() {
+                    let splats = doc.layer_of().iter().filter(|&&l| l as usize == i).count();
                     println!(
                         "  layer {i}      {:?}{}: {}",
                         layer.name,

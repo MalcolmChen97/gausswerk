@@ -189,7 +189,7 @@ impl Document {
     /// that can be selected.
     pub fn placed_primitives(&self) -> Vec<Placed<'_>> {
         let mut out = Vec::new();
-        for (layer, l) in self.layers.iter().enumerate() {
+        for (layer, l) in self.layers().iter().enumerate() {
             let Some(scene) = l.mesh_scene().filter(|_| l.is_shown()) else {
                 continue;
             };
@@ -221,7 +221,7 @@ impl Document {
 
     /// The placed primitives with faces flagged `flag`, and those faces.
     pub fn flagged_faces(&self, flag: FaceFlag) -> Vec<(Placed<'_>, &Arc<FaceBits>)> {
-        let set = self.faces.get(flag);
+        let set = self.faces().get(flag);
         self.placed_primitives()
             .into_iter()
             .filter_map(|p| Some((p, set.get(&p.key)?)))
@@ -265,7 +265,7 @@ impl Document {
     /// Mesh layer `layer`'s scene without its hidden faces (as drawn and
     /// exported); the scene itself if none are hidden.
     pub fn scene_as_shown(&self, layer: usize) -> Option<std::borrow::Cow<'_, MeshScene>> {
-        let scene = self.layers.get(layer)?.mesh_scene()?;
+        let scene = self.layers().get(layer)?.mesh_scene()?;
         let hidden: HashMap<(usize, Id), &FaceBits> = self
             .flagged_faces(FaceFlag::Hidden)
             .into_iter()
@@ -328,7 +328,7 @@ impl FaceChange {
         new_words: impl Fn(&Placed<'_>, &[u32]) -> Vec<u32>,
     ) -> Option<Self> {
         let mut changes = Vec::new();
-        let set = doc.faces.get(flag);
+        let set = doc.faces().get(flag);
         for placed in doc.placed_primitives() {
             let triangles = placed.primitive.triangle_count();
             let none = vec![0; triangles.div_ceil(32)];
@@ -380,7 +380,7 @@ impl FaceChange {
     ) -> Option<Self> {
         Self::from_fn(name, doc, FaceFlag::Selected, |placed, old| {
             let mut words = new_words(placed, old);
-            if let Some(blocked) = doc.faces.blocked(&placed.key) {
+            if let Some(blocked) = doc.faces().blocked(&placed.key) {
                 for (i, w) in words.iter_mut().enumerate() {
                     let b = blocked.get(i).copied().unwrap_or(0);
                     let o = old.get(i).copied().unwrap_or(0);
@@ -441,7 +441,7 @@ impl FaceChange {
     }
 
     fn swap(&mut self, doc: &mut Document) {
-        let set = doc.faces.get_mut(self.flag);
+        let set = doc.faces_mut().get_mut(self.flag);
         for (key, bits) in &mut self.changes {
             *bits = set.replace(*key, bits.take());
         }
@@ -472,8 +472,8 @@ fn flag_faces(name: &str, doc: &Document, flag: FaceFlag, unselected: bool) -> O
         .iter()
         .map(|p| {
             let triangles = p.primitive.triangle_count();
-            let selected = doc.faces.selected.words(&p.key, triangles);
-            let blocked = doc.faces.blocked(&p.key).unwrap_or_default();
+            let selected = doc.faces().selected.words(&p.key, triangles);
+            let blocked = doc.faces().blocked(&p.key).unwrap_or_default();
             let mut words: Vec<u32> = selected
                 .iter()
                 .enumerate()
@@ -559,7 +559,7 @@ pub fn carry_flags(
 ) -> Vec<Box<dyn Command>> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for &flag in flags {
-        let set = doc.faces.get(flag);
+        let set = doc.faces().get(flag);
         let entries = replaced.iter().filter_map(|r| {
             let old = PlacedPrimitive {
                 layer,
@@ -598,7 +598,7 @@ pub fn carry_flags(
 /// faces stay shared with the layer's scene (in the first part). Also
 /// returns the primitives of the first part that replace others.
 fn split_layer(doc: &Document, layer: usize) -> Option<(MeshScene, MeshScene, Vec<Replaced>)> {
-    let scene = doc.layers.get(layer)?.mesh_scene()?;
+    let scene = doc.layers().get(layer)?.mesh_scene()?;
     let selected: HashMap<(usize, Id), &FaceBits> = doc
         .selected_faces()
         .into_iter()
@@ -659,7 +659,7 @@ const KEPT_FLAGS: [FaceFlag; 2] = [FaceFlag::Hidden, FaceFlag::Locked];
 /// is selected.
 pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    for (index, layer) in doc.layers.iter().enumerate() {
+    for (index, layer) in doc.layers().iter().enumerate() {
         let Some((rest, _, replaced)) = split_layer(doc, index) else {
             continue;
         };
@@ -690,7 +690,7 @@ pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
 /// face is selected.
 pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    for (index, layer) in doc.layers.iter().enumerate() {
+    for (index, layer) in doc.layers().iter().enumerate() {
         let Some((rest, part, replaced)) = split_layer(doc, index) else {
             continue;
         };
@@ -724,7 +724,7 @@ fn move_layer_faces(
     world_delta: Mat4,
     soft: Option<&SoftField>,
 ) -> Option<(MeshScene, Vec<Replaced>)> {
-    let scene = doc.layers.get(layer)?.mesh_scene()?;
+    let scene = doc.layers().get(layer)?.mesh_scene()?;
     let selected: HashMap<(usize, Id), &FaceBits> = doc
         .selected_faces()
         .into_iter()
@@ -762,7 +762,7 @@ fn move_layer_faces(
                 if bits.is_none() && soft.is_none() {
                     return p.clone();
                 }
-                let blocked = doc.faces.blocked(&PlacedPrimitive {
+                let blocked = doc.faces().blocked(&PlacedPrimitive {
                     layer,
                     node: n,
                     primitive: p.id,
@@ -965,7 +965,7 @@ pub fn transform_selected_faces(
     soft: Option<&SoftField>,
 ) -> Vec<Box<dyn Command>> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    for (index, layer) in doc.layers.iter().enumerate() {
+    for (index, layer) in doc.layers().iter().enumerate() {
         let Some((scene, replaced)) = move_layer_faces(doc, index, world_delta, soft) else {
             continue;
         };
@@ -992,7 +992,7 @@ pub fn preview_transformed_faces(
     soft: Option<&SoftField>,
 ) -> Vec<(usize, MeshScene)> {
     let mut out = Vec::new();
-    for index in 0..doc.layers.len() {
+    for index in 0..doc.layers().len() {
         let Some((mut scene, replaced)) = move_layer_faces(doc, index, world_delta, soft) else {
             continue;
         };
@@ -1011,7 +1011,7 @@ pub fn preview_transformed_faces(
                     node: n,
                     primitive: old,
                 };
-                doc.faces.hidden.get(&key)
+                doc.faces().hidden.get(&key)
             };
             if !mesh.primitives.iter().any(|p| hidden(p).is_some()) {
                 continue;
@@ -1098,8 +1098,10 @@ impl StrokeKey {
             .placed_primitives()
             .iter()
             .map(|p| {
-                let (hidden, locked) =
-                    (id(&doc.faces.hidden, &p.key), id(&doc.faces.locked, &p.key));
+                let (hidden, locked) = (
+                    id(&doc.faces().hidden, &p.key),
+                    id(&doc.faces().locked, &p.key),
+                );
                 (p.key, p.matrix, hidden, locked)
             })
             .collect();
@@ -1223,7 +1225,7 @@ impl FaceStroke {
                     first,
                     centroids,
                     corners,
-                    blocked: doc.faces.blocked(&placed.key).unwrap_or_default(),
+                    blocked: doc.faces().blocked(&placed.key).unwrap_or_default(),
                     hits: vec![0; triangles.div_ceil(32)],
                 };
                 first += triangles as u32;
@@ -1414,7 +1416,7 @@ impl FaceStroke {
         self.primitives
             .iter()
             .filter_map(|p| {
-                let old = doc.faces.selected.get(&p.key);
+                let old = doc.faces().selected.get(&p.key);
                 let words: Vec<u32> = p
                     .hits
                     .iter()
@@ -1634,7 +1636,7 @@ pub fn render_faces(doc: &Document, view_proj: Mat4, size: [usize; 2]) -> Vec<u3
                 ndc.z,
             )
         }));
-        let hidden = doc.faces.hidden.get(&placed.key);
+        let hidden = doc.faces().hidden.get(&placed.key);
         let tris = p.indices.as_chunks::<3>().0;
         triangles.extend(par_map(tris.len(), |t| {
             let shown = hidden.is_none_or(|h| !h.contains(t));
@@ -1860,7 +1862,7 @@ mod tests {
         assert_eq!(doc.selected_face_count(), 3);
         let change = FaceChange::from_hits("t", &doc, &hits(&[1]), SelectionMode::Subtract);
         run(h, &mut doc, change);
-        let selected = doc.faces.selected.get(&key).unwrap();
+        let selected = doc.faces().selected.get(&key).unwrap();
         assert!(!selected.contains(1) && selected.contains(2) && selected.contains(5));
         // 32 triangles: inverting leaves no stray bits past the last.
         let invert = FaceChange::invert(&doc);
@@ -1868,7 +1870,7 @@ mod tests {
         assert_eq!(doc.selected_face_count(), 30);
         let none = FaceChange::select_none(&doc);
         run(h, &mut doc, none);
-        assert!(doc.faces.selected.get(&key).is_none());
+        assert!(doc.faces().selected.get(&key).is_none());
         assert!(FaceChange::select_none(&doc).is_none());
         h.undo(&mut doc);
         h.undo(&mut doc);
@@ -1880,7 +1882,7 @@ mod tests {
     #[test]
     fn a_mesh_placed_twice_is_selected_in_each_place() {
         let mut doc = doc(vec![grid(2, 0.0)]);
-        let LayerContent::Mesh(scene) = &mut doc.layers[0].content else {
+        let LayerContent::Mesh(scene) = &mut doc.layer_mut(0).content else {
             unreachable!()
         };
         let mut twin = scene.nodes[0].clone();
@@ -1891,7 +1893,7 @@ mod tests {
         let hits = FaceHits::from([(placed[1], vec![0b11])]);
         let change = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set).unwrap();
         History::default().execute(&mut doc, Box::new(change));
-        assert!(doc.faces.selected.get(&placed[0]).is_none());
+        assert!(doc.faces().selected.get(&placed[0]).is_none());
         assert_eq!(doc.selected_face_count(), 2);
     }
 
@@ -1903,17 +1905,17 @@ mod tests {
         let hits = FaceHits::from([(key, vec![0xff])]);
         let change = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set);
         run(h, &mut doc, change);
-        let untouched = doc.layers[0].mesh_scene().unwrap().nodes[1].mesh.clone();
+        let untouched = doc.layers()[0].mesh_scene().unwrap().nodes[1].mesh.clone();
 
         let split = split_off_selected_faces(&doc);
         run(h, &mut doc, split);
         let triangles =
-            |doc: &Document, l: usize| doc.layers[l].mesh_scene().unwrap().stats().triangles;
-        assert_eq!(doc.layers.len(), 2);
+            |doc: &Document, l: usize| doc.layers()[l].mesh_scene().unwrap().stats().triangles;
+        assert_eq!(doc.layers().len(), 2);
         assert_eq!((triangles(&doc, 0), triangles(&doc, 1)), (24 + 8, 8));
-        assert_eq!(doc.layers[1].name, "mesh part");
+        assert_eq!(doc.layers()[1].name, "mesh part");
         // The node without selected faces still shares its mesh.
-        let rest = doc.layers[0].mesh_scene().unwrap();
+        let rest = doc.layers()[0].mesh_scene().unwrap();
         assert!(Arc::ptr_eq(
             rest.nodes[1].mesh.as_ref().unwrap(),
             untouched.as_ref().unwrap()
@@ -1926,7 +1928,7 @@ mod tests {
         assert_eq!(doc.selected_face_count(), 8);
         let delete = delete_selected_faces(&doc);
         run(h, &mut doc, delete);
-        assert_eq!(doc.layers.len(), 1);
+        assert_eq!(doc.layers().len(), 1);
         assert_eq!(triangles(&doc, 0), 24 + 8);
     }
 
@@ -2115,7 +2117,7 @@ mod tests {
         let counts = doc.face_counts();
         assert_eq!((counts.hidden, counts.locked), (64, 4));
         assert_eq!(
-            doc.layers[0].mesh_scene().unwrap().stats().triangles,
+            doc.layers()[0].mesh_scene().unwrap().stats().triangles,
             128 + 64
         );
         h.undo(&mut doc);
@@ -2139,7 +2141,7 @@ mod tests {
             .triangles(MeshDetail::default(), Arc::new(Material::default()));
         let mut doc = doc(vec![cube]);
         // The layer is turned so its +Y (the box's top) points along world +Z.
-        doc.layers[0].transform = Trs {
+        doc.layer_mut(0).transform = Trs {
             translation: Vec3::new(3.0, 0.0, 0.0),
             rotation: glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
             scale: Vec3::ONE,
@@ -2162,7 +2164,7 @@ mod tests {
         let up = Mat4::from_translation(Vec3::Z);
         let command = transform_command(&doc, up, "Move").expect("faces move");
         h.execute(&mut doc, command);
-        let p = &doc.layers[0].mesh_scene().unwrap().nodes[0]
+        let p = &doc.layers()[0].mesh_scene().unwrap().nodes[0]
             .mesh
             .as_ref()
             .unwrap()
@@ -2236,7 +2238,7 @@ mod tests {
         let up = Mat4::from_translation(Vec3::Z);
         let command = transform_command_soft(&doc, up, "Move", Some(&field)).unwrap();
         crate::assert_undoes(&mut doc, command);
-        let primitives: Vec<&Primitive> = doc.layers[0]
+        let primitives: Vec<&Primitive> = doc.layers()[0]
             .mesh_scene()
             .unwrap()
             .nodes

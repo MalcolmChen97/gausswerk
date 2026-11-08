@@ -220,7 +220,7 @@ impl AlignTool {
             return;
         }
         let motion = fit.motion;
-        let error = format_length(fit.rms, ctx.document.units_per_meter);
+        let error = format_length(fit.rms, ctx.document.units_per_meter());
         ctx.commit_transform(motion.matrix(), "Align");
         // Done with them; undo then undoes the alignment, not a point.
         self.pairs.clear();
@@ -259,10 +259,10 @@ impl AlignTool {
             return;
         }
         let side = self.drag.map_or_else(|| self.next_side(), |d| d.side);
-        let active = ctx.document.active_layer;
+        let active = ctx.document.active_layer();
         let hidden: Vec<_> = ctx
             .document
-            .layers
+            .layers()
             .iter()
             .enumerate()
             .filter(|(i, layer)| layer.is_shown() && ((*i == active) == (side == Side::Reference)))
@@ -279,7 +279,7 @@ impl AlignTool {
 
     fn draw(&self, ctx: &ToolContext<'_>, hovered: Option<(usize, Side)>) {
         let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter;
+        let units = ctx.document.units_per_meter();
         let fit = self.ok_fit();
         for (i, pair) in self.pairs.iter().enumerate() {
             let subject = self.shown_point(pair, Side::Subject).and_then(screen);
@@ -474,12 +474,12 @@ impl Tool for AlignTool {
             format!("selection ({})", ctx.target.describe())
         } else {
             ctx.document
-                .layers
-                .get(ctx.document.active_layer)
+                .layers()
+                .get(ctx.document.active_layer())
                 .map_or_else(String::new, |l| l.name.clone())
         };
         self.subject_is_layer = !ctx.target.is_selection();
-        self.units_per_meter = ctx.document.units_per_meter;
+        self.units_per_meter = ctx.document.units_per_meter();
 
         // Not while typing into a field elsewhere.
         let backspace = std::mem::take(&mut self.backspace);

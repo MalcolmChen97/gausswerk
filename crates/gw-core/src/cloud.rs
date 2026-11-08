@@ -69,24 +69,18 @@ impl SplatCloud {
         out
     }
 
-    /// Writes `subset` (as made by [`SplatCloud::subset`] with the same
-    /// `indices`) back into the splats at `indices`.
-    pub fn set_subset(&mut self, indices: &[u32], subset: &SplatCloud) {
-        let n = self.sh_rest_count;
-        assert_eq!(subset.sh_rest_count, n, "SH layout changed");
-        for (k, &i) in indices.iter().enumerate() {
-            let i = i as usize;
-            self.positions[i] = subset.positions[k];
-            self.scales[i] = subset.scales[k];
-            self.rotations[i] = subset.rotations[k];
-            self.opacities[i] = subset.opacities[k];
-            self.sh_dc[i] = subset.sh_dc[k];
-            self.sh_rest[i * n..(i + 1) * n].copy_from_slice(&subset.sh_rest[k * n..(k + 1) * n]);
-        }
-        if let (Some(f), Some(sub)) = (&mut self.filter_3d, &subset.filter_3d) {
-            for (k, &i) in indices.iter().enumerate() {
-                f[i as usize] = sub[k];
-            }
+    /// The splat arrays as slices, to change splats in place (but not how
+    /// many there are).
+    pub fn slices_mut(&mut self) -> SplatsMut<'_> {
+        SplatsMut {
+            positions: &mut self.positions,
+            scales: &mut self.scales,
+            rotations: &mut self.rotations,
+            opacities: &mut self.opacities,
+            sh_dc: &mut self.sh_dc,
+            sh_rest: &mut self.sh_rest,
+            sh_rest_count: self.sh_rest_count,
+            filter_3d: self.filter_3d.as_deref_mut(),
         }
     }
 
@@ -178,6 +172,62 @@ impl SplatCloud {
         for i in 0..self.len() {
             self.sh_rest
                 .extend(convert_sh_rest(&rest[i * old..(i + 1) * old], count));
+        }
+    }
+}
+
+/// A [`SplatCloud`]'s arrays as mutable slices: splats can be changed in
+/// place, but none added or removed, since a slice (`&mut [T]`, unlike
+/// `&mut Vec<T>`) can't change its length. That keeps the arrays the same
+/// length, which a document relies on (see [`crate::Document::edit_splats`]).
+///
+/// The fields borrow separately, so code can hold `positions` and `scales`
+/// mutably at the same time.
+pub struct SplatsMut<'a> {
+    pub positions: &'a mut [[f32; 3]],
+    pub scales: &'a mut [[f32; 3]],
+    pub rotations: &'a mut [[f32; 4]],
+    pub opacities: &'a mut [f32],
+    pub sh_dc: &'a mut [[f32; 3]],
+    pub sh_rest: &'a mut [f32],
+    /// A copy of the cloud's: the SH layout can't change through a view.
+    pub sh_rest_count: usize,
+    pub filter_3d: Option<&'a mut [f32]>,
+}
+
+impl SplatsMut<'_> {
+    pub fn len(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    /// Splat `i`'s higher-order SH coefficients.
+    pub fn sh_rest_of(&mut self, i: usize) -> &mut [f32] {
+        let n = self.sh_rest_count;
+        &mut self.sh_rest[i * n..(i + 1) * n]
+    }
+
+    /// Writes `subset` (as made by [`SplatCloud::subset`] with the same
+    /// `indices`) back into the splats at `indices`.
+    pub fn set_subset(&mut self, indices: &[u32], subset: &SplatCloud) {
+        let n = self.sh_rest_count;
+        assert_eq!(subset.sh_rest_count, n, "SH layout changed");
+        for (k, &i) in indices.iter().enumerate() {
+            let i = i as usize;
+            self.positions[i] = subset.positions[k];
+            self.scales[i] = subset.scales[k];
+            self.rotations[i] = subset.rotations[k];
+            self.opacities[i] = subset.opacities[k];
+            self.sh_dc[i] = subset.sh_dc[k];
+            self.sh_rest[i * n..(i + 1) * n].copy_from_slice(&subset.sh_rest[k * n..(k + 1) * n]);
+        }
+        if let (Some(f), Some(sub)) = (self.filter_3d.as_deref_mut(), &subset.filter_3d) {
+            for (k, &i) in indices.iter().enumerate() {
+                f[i as usize] = sub[k];
+            }
         }
     }
 }

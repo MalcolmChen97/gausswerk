@@ -12,7 +12,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::sh::ShRotation;
 use crate::soft::{DeformBand, SoftField};
-use crate::{Command, Document, SetLayer, SplatCloud};
+use crate::{Command, Document, SetLayer, SplatsEdit, SplatsMut};
 
 /// The smallest scale factor a transform may have. Flattening something
 /// (scale 0) can't be undone by an inverse, and gives infinities later.
@@ -88,15 +88,17 @@ impl Command for TransformSplats {
 
     fn apply(&mut self, doc: &mut Document) {
         for (indices, local) in &self.groups {
-            transform_splats(&mut doc.splats, indices, *local);
-            doc.dirty.splats.mark_indices(indices);
+            transform_splats(&mut doc.edit_splats(indices).splats, indices, *local);
         }
     }
 
     fn revert(&mut self, doc: &mut Document) {
         for (indices, local) in &self.groups {
-            transform_splats(&mut doc.splats, indices, local.inverse());
-            doc.dirty.splats.mark_indices(indices);
+            transform_splats(
+                &mut doc.edit_splats(indices).splats,
+                indices,
+                local.inverse(),
+            );
         }
     }
 }
@@ -143,8 +145,8 @@ pub fn transform_command_soft(
         }));
     }
     if indices.is_empty() {
-        let index = doc.active_layer;
-        let old = doc.layers[index].clone();
+        let index = doc.active_layer();
+        let old = doc.layers()[index].clone();
         let mut new = old.clone();
         new.transform = Trs::from_matrix(world_delta * old.transform.matrix());
         if !new.transform.is_valid() {
@@ -169,9 +171,9 @@ fn splats_command(
 ) -> Box<dyn Command> {
     // Splat data is in each layer's local space: conjugate the world delta by
     // the layer's transform M, since world = M · local.
-    let mut by_layer: Vec<Vec<u32>> = vec![Vec::new(); doc.layers.len()];
+    let mut by_layer: Vec<Vec<u32>> = vec![Vec::new(); doc.layers().len()];
     for i in indices {
-        by_layer[doc.layer_of[i as usize] as usize].push(i);
+        by_layer[doc.layer_of()[i as usize] as usize].push(i);
     }
     let groups = by_layer
         .into_iter()
@@ -186,7 +188,7 @@ fn splats_command(
 }
 
 /// Applies `m` to the splats at `indices`.
-pub fn transform_splats(cloud: &mut SplatCloud, indices: &[u32], m: Mat4) {
+pub fn transform_splats(cloud: &mut SplatsMut<'_>, indices: &[u32], m: Mat4) {
     let a = Mat3::from_mat4(m);
     let det = a.determinant();
     if det.abs() < 1e-12 {
@@ -213,7 +215,7 @@ pub fn transform_splats(cloud: &mut SplatCloud, indices: &[u32], m: Mat4) {
 /// Jacobian (`J Σ Jᵀ`, exact where `f` is affine), SH colors turned by its
 /// rotation part.
 pub fn deform_splats_by(doc: &mut Document, indices: &[u32], f: impl Fn(Vec3) -> (Vec3, Mat3)) {
-    let matrices: Vec<(Mat4, Mat4)> = (0..doc.layers.len())
+    let matrices: Vec<(Mat4, Mat4)> = (0..doc.layers().len())
         .map(|l| {
             let m = doc.layer_matrix(l);
             (m, m.inverse())
@@ -223,13 +225,18 @@ pub fn deform_splats_by(doc: &mut Document, indices: &[u32], f: impl Fn(Vec3) ->
     // splats turn by nearly the same amount, so rotations are rounded (to
     // about half a degree) and each one is built once.
     let mut sh_rotations: HashMap<[i16; 4], ShRotation> = HashMap::new();
-    let has_sh = doc.splats.sh_rest_count >= 3;
+    let SplatsEdit {
+        splats: mut cloud,
+        layer_of,
+        ..
+    } = doc.edit_splats(indices);
+    let has_sh = cloud.sh_rest_count >= 3;
     for &i in indices {
         let i = i as usize;
-        let (m, inv) = &matrices[doc.layer_of[i] as usize];
-        let world = m.transform_point3(doc.splats.positions[i].into());
+        let (m, inv) = &matrices[layer_of[i] as usize];
+        let world = m.transform_point3(cloud.positions[i].into());
         let (moved, jacobian) = f(world);
-        doc.splats.positions[i] = inv.transform_point3(moved).into();
+        cloud.positions[i] = inv.transform_point3(moved).into();
         // Splat data is in its layer's space: local → world → bent → local.
         let a = Mat3::from_mat4(*inv) * jacobian * Mat3::from_mat4(*m);
         if a.abs_diff_eq(Mat3::IDENTITY, 1e-7) {
@@ -247,7 +254,7 @@ pub fn deform_splats_by(doc: &mut Document, indices: &[u32], f: impl Fn(Vec3) ->
         } else {
             None
         };
-        reshape_splat(&mut doc.splats, i, a, similarity, sh);
+        reshape_splat(&mut cloud, i, a, similarity, sh);
     }
 }
 
@@ -268,7 +275,7 @@ fn dequantize(key: [i16; 4]) -> Quat {
 /// `sh` and the Mip-Splatting filter scaled with the volume. `similarity` is
 /// [`similarity_parts`] of `a`, passed in so callers can compute it once.
 pub(crate) fn reshape_splat(
-    cloud: &mut SplatCloud,
+    cloud: &mut SplatsMut<'_>,
     i: usize,
     a: Mat3,
     similarity: Option<(Quat, f32)>,
@@ -297,7 +304,7 @@ pub(crate) fn reshape_splat(
         let n = cloud.sh_rest_count;
         sh.apply(&mut cloud.sh_rest[i * n..(i + 1) * n]);
     }
-    if let Some(filter) = &mut cloud.filter_3d {
+    if let Some(filter) = cloud.filter_3d.as_deref_mut() {
         // Volume scale, for the Mip-Splatting filter size.
         filter[i] *= det.abs().cbrt();
     }
@@ -391,7 +398,7 @@ pub(crate) fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{History, SelectionChange};
+    use crate::{History, SelectionChange, SplatCloud};
 
     fn covariance(log_scale: [f32; 3], rot: [f32; 4]) -> Mat3 {
         let [w, x, y, z] = rot;
@@ -425,7 +432,7 @@ mod tests {
         let before: Vec<Mat3> = (0..3)
             .map(|i| covariance(c.scales[i], c.rotations[i]))
             .collect();
-        transform_splats(&mut c, &[0, 1, 2], m);
+        transform_splats(&mut c.slices_mut(), &[0, 1, 2], m);
         for (i, cov) in before.iter().enumerate() {
             let expected = a * *cov * a.transpose();
             let got = covariance(c.scales[i], c.rotations[i]);
@@ -435,7 +442,7 @@ mod tests {
             );
         }
         // And back again.
-        transform_splats(&mut c, &[0, 1, 2], m.inverse());
+        transform_splats(&mut c.slices_mut(), &[0, 1, 2], m.inverse());
         for (i, cov) in before.iter().enumerate() {
             assert!(covariance(c.scales[i], c.rotations[i]).abs_diff_eq(*cov, 1e-5));
         }
@@ -450,8 +457,8 @@ mod tests {
         // Nothing selected: only the active layer's transform changes.
         let cmd = transform_command(&doc, delta, "Move").unwrap();
         history.execute(&mut doc, cmd);
-        assert_eq!(doc.layers[0].transform.translation, Vec3::X);
-        assert_eq!(doc.splats.positions[0], [0.0, 1.0, 2.0]);
+        assert_eq!(doc.layers()[0].transform.translation, Vec3::X);
+        assert_eq!(doc.splats().positions[0], [0.0, 1.0, 2.0]);
 
         // Select splat 1, then move it: data changes, in local space.
         let select = SelectionChange::from_fn("t", &doc, |i, _| i == 1).unwrap();
@@ -459,12 +466,12 @@ mod tests {
         assert_eq!(doc.selection_center(), Some(Vec3::new(2.0, 1.0, 2.0)));
         let cmd = transform_command(&doc, Mat4::from_translation(Vec3::Y), "Move").unwrap();
         history.execute(&mut doc, cmd);
-        assert_eq!(doc.splats.positions[1], [1.0, 2.0, 2.0]);
-        assert_eq!(doc.splats.positions[0], [0.0, 1.0, 2.0]);
-        assert!(!doc.dirty.splats.is_empty());
+        assert_eq!(doc.splats().positions[1], [1.0, 2.0, 2.0]);
+        assert_eq!(doc.splats().positions[0], [0.0, 1.0, 2.0]);
+        assert!(!doc.dirty().splats.is_empty());
 
         history.undo(&mut doc);
-        assert_eq!(doc.splats.positions[1], [1.0, 1.0, 2.0]);
+        assert_eq!(doc.splats().positions[1], [1.0, 1.0, 2.0]);
     }
 
     #[test]
@@ -488,9 +495,9 @@ mod tests {
         while let Some(cmd) = transform_command(&doc, shrink, "Scale") {
             history.execute(&mut doc, cmd);
         }
-        let scale = doc.layers[0].transform.scale;
+        let scale = doc.layers()[0].transform.scale;
         assert!(
-            doc.layers[0].transform.is_valid() && scale.x >= MIN_SCALE,
+            doc.layers()[0].transform.is_valid() && scale.x >= MIN_SCALE,
             "{scale}"
         );
         assert!(scale.x < 1e-3, "{scale}");

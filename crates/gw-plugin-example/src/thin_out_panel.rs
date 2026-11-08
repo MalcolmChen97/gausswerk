@@ -139,7 +139,7 @@ mod tests {
     }
 
     fn selected(doc: &Document) -> usize {
-        doc.state.iter().filter(|s| s.is_selected()).count()
+        doc.states().iter().filter(|s| s.is_selected()).count()
     }
 
     #[test]

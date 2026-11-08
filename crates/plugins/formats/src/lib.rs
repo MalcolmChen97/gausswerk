@@ -413,7 +413,7 @@ mod tests {
             panic!("not read as a project");
         };
         let read = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
-        assert_eq!(read.document.layers[0].name, "Tri");
+        assert_eq!(read.document.layers()[0].name, "Tri");
         let got = read.camera.unwrap();
         assert!(got.eye().abs_diff_eq(camera.eye(), 1e-4));
         assert_eq!(

@@ -543,14 +543,14 @@ mod tests {
             return splat_position(i).x > param(0u).x && (splat_layer_index(i) == 1u || splat_selected(i));
         }";
         let (hits, _) = hits_of(&device, &queue, &doc, shader(source, vec![[2.0; 4]]));
-        let mut expected = vec![0u32; doc.splats.len().div_ceil(32)];
-        for i in 0..doc.splats.len() {
-            let layer = usize::from(doc.layer_of[i]);
-            let model: Mat4 = doc.layers[layer].transform.matrix();
+        let mut expected = vec![0u32; doc.splats().len().div_ceil(32)];
+        for i in 0..doc.splats().len() {
+            let layer = usize::from(doc.layer_of()[i]);
+            let model: Mat4 = doc.layers()[layer].transform.matrix();
             let x = model
-                .transform_point3(Vec3::from(doc.splats.positions[i]))
+                .transform_point3(Vec3::from(doc.splats().positions[i]))
                 .x;
-            let wanted = layer == 1 || doc.state[i].is_selected();
+            let wanted = layer == 1 || doc.states()[i].is_selected();
             if doc.is_selectable(i) && x > 2.0 && wanted {
                 expected[i / 32] |= 1 << (i % 32);
             }
@@ -614,7 +614,7 @@ mod tests {
             return splat_position(i).x * param(0u).x + f32(splat_layer_index(i));
         }";
         let got = values_of(&device, &queue, &doc, &values(source, vec![[2.0; 4]])).unwrap();
-        assert_eq!(got.len(), doc.splats.len());
+        assert_eq!(got.len(), doc.splats().len());
         let mut asked = 0;
         for (i, &value) in got.iter().enumerate() {
             if !doc.is_selectable(i) {
@@ -622,10 +622,10 @@ mod tests {
                 continue;
             }
             asked += 1;
-            let layer = usize::from(doc.layer_of[i]);
-            let model: Mat4 = doc.layers[layer].transform.matrix();
+            let layer = usize::from(doc.layer_of()[i]);
+            let model: Mat4 = doc.layers()[layer].transform.matrix();
             let x = model
-                .transform_point3(Vec3::from(doc.splats.positions[i]))
+                .transform_point3(Vec3::from(doc.splats().positions[i]))
                 .x;
             let expected = x * 2.0 + layer as f32;
             assert!(

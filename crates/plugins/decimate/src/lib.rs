@@ -65,10 +65,10 @@ impl DecimatePanel {
             return selected;
         }
         match self.visible {
-            Some((id, revision, n)) if id == doc.id && revision == doc.revision => n,
+            Some((id, revision, n)) if id == doc.id() && revision == doc.revision() => n,
             _ => {
                 let n = doc.count_where(|i| doc.is_selectable(i));
-                self.visible = Some((doc.id, doc.revision, n));
+                self.visible = Some((doc.id(), doc.revision(), n));
                 n
             }
         }

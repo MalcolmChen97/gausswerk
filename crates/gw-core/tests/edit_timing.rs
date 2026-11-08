@@ -68,7 +68,7 @@ fn selection_edit_timing() {
         });
         time("execute", || history.execute(&mut doc, Box::new(change)));
         time("take dirty + ranges", || {
-            let dirty = std::mem::take(&mut doc.dirty);
+            let dirty = doc.take_dirty();
             dirty.state.ranges(n).len()
         });
         let counts = time("state_counts", || doc.state_counts());

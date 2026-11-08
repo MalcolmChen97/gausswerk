@@ -6,7 +6,9 @@ use std::sync::Arc;
 use glam::Vec3;
 use gw_core::environment::HdrImage;
 use gw_core::layer::{extract_world, flatten};
-use gw_core::{AddLayer, ColorAdjust, Command, Document, Layer, LayerContent, SplatState, Trs};
+use gw_core::{
+    AddLayer, ColorAdjust, Command, Document, Layer, LayerContent, SplatState, Touch, Trs,
+};
 use gw_io::Format;
 use gw_io::project::{self, ProjectSave};
 use serde_json::Value;
@@ -34,7 +36,7 @@ pub fn read(path: &Path) -> Result<Scene, String> {
         let project = project::read_project(&data).map_err(in_file)?;
         // The app keeps its anti-aliasing switch in the view settings.
         let antialiased = project.settings["view"]["mip_filter"].as_bool() == Some(true)
-            || project.document.splats.filter_3d.is_some();
+            || project.document.splats().filter_3d.is_some();
         return Ok(Scene {
             path: path.to_owned(),
             kind: "Gausswerk project".into(),
@@ -74,7 +76,7 @@ pub fn read(path: &Path) -> Result<Scene, String> {
 /// decimate) would otherwise only touch that.
 pub fn read_for_edit(path: &Path) -> Result<Scene, String> {
     let mut scene = read(path)?;
-    for state in &mut scene.document.state {
+    for state in scene.document.edit_states(Touch::All) {
         state.set(SplatState::SELECTED, false);
     }
     Ok(scene)
@@ -84,12 +86,12 @@ pub fn read_for_edit(path: &Path) -> Result<Scene, String> {
 /// their transforms and color adjustments baked in.
 pub fn merge(into: &mut Scene, other: Scene) {
     let doc = &other.document;
-    for index in doc.layers_in_order() {
-        let layer = &doc.layers[index];
+    for &index in doc.layer_order() {
+        let layer = &doc.layers()[index];
         if !layer.is_shown() {
             continue;
         }
-        let name = if doc.layers.len() == 1 {
+        let name = if doc.layers().len() == 1 {
             stem(&other.path)
         } else {
             layer.name.clone()
@@ -98,9 +100,9 @@ pub fn merge(into: &mut Scene, other: Scene) {
             // Mesh scenes are cheap to copy and keep their transform.
             LayerContent::Mesh(_) => AddLayer::mesh(format!("Import {name}"), layer.clone()),
             LayerContent::Splats => {
-                let indices: Vec<u32> = (0..doc.splats.len() as u32)
+                let indices: Vec<u32> = (0..doc.splats().len() as u32)
                     .filter(|&i| {
-                        doc.layer_of[i as usize] as usize == index && doc.is_drawn(i as usize)
+                        doc.layer_of()[i as usize] as usize == index && doc.is_drawn(i as usize)
                     })
                     .collect();
                 if indices.is_empty() {
@@ -172,7 +174,7 @@ pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
     })
     .map_err(in_file)?;
     let meshes = doc
-        .layers
+        .layers()
         .iter()
         .filter(|l| l.is_shown() && l.is_mesh())
         .count();
@@ -186,16 +188,18 @@ pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
 /// World-space positions of the drawn splats: every `step`th one, and the
 /// exact bounds of all of them.
 pub fn world_positions(doc: &Document, step: usize) -> (Vec<[f32; 3]>, Option<(Vec3, Vec3)>) {
-    let matrices: Vec<_> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
+    let matrices: Vec<_> = (0..doc.layers().len())
+        .map(|l| doc.layer_matrix(l))
+        .collect();
     let mut sample = Vec::new();
     let mut bounds: Option<(Vec3, Vec3)> = None;
     let mut drawn = 0usize;
-    for i in 0..doc.splats.len() {
+    for i in 0..doc.splats().len() {
         if !doc.is_drawn(i) {
             continue;
         }
-        let local = Vec3::from(doc.splats.positions[i]);
-        let p = matrices[usize::from(doc.layer_of[i])].transform_point3(local);
+        let local = Vec3::from(doc.splats().positions[i]);
+        let p = matrices[usize::from(doc.layer_of()[i])].transform_point3(local);
         if !p.is_finite() {
             continue;
         }
@@ -212,7 +216,7 @@ pub fn world_positions(doc: &Document, step: usize) -> (Vec<[f32; 3]>, Option<(V
 /// per axis, so floaters don't count).
 pub fn bulk(doc: &Document) -> Option<(Vec3, f32)> {
     // A sample is plenty for percentiles.
-    let step = (doc.splats.len() / 200_000).max(1);
+    let step = (doc.splats().len() / 200_000).max(1);
     gw_core::bounds::robust_bounds(&world_positions(doc, step).0)
 }
 

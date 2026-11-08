@@ -98,7 +98,7 @@ impl CropTool {
     fn act(&mut self, ctx: &mut ToolContext<'_>, index: usize, action: Action) {
         let doc = ctx.document;
         // A crop without volumes (only a plugin could make one) is as none.
-        let crop = doc.layers[index]
+        let crop = doc.layers()[index]
             .crop
             .clone()
             .filter(|c| !c.volumes.is_empty());
@@ -188,7 +188,7 @@ impl CropTool {
 
     /// Gives layer `index` the crop `crop`, as one edit.
     fn set_crop(&self, ctx: &mut ToolContext<'_>, index: usize, crop: Option<Crop>, name: &str) {
-        let old = ctx.document.layers[index].clone();
+        let old = ctx.document.layers()[index].clone();
         if old.crop == crop {
             return;
         }
@@ -220,7 +220,7 @@ impl CropTool {
                 i.pointer.primary_down(),
             )
         });
-        let layer = ctx.document.layers[index].transform.matrix();
+        let layer = ctx.document.layers()[index].transform.matrix();
         let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
         if self.face_drag.is_none()
             && pressed
@@ -280,7 +280,7 @@ impl CropTool {
     /// Moves and turns the volume being edited with a gizmo; returns the
     /// crop as dragged, while the gizmo is being dragged.
     fn gizmo(&mut self, ctx: &mut ToolContext<'_>, index: usize, crop: &Crop) -> Option<Crop> {
-        let layer = ctx.document.layers[index].transform;
+        let layer = ctx.document.layers()[index].transform;
         self.gizmo.update_config(GizmoConfig {
             view_matrix: row_matrix(ctx.view.view),
             projection_matrix: row_matrix(ctx.view.proj),
@@ -568,9 +568,9 @@ impl Tool for CropTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let index = ctx.document.active_layer;
-        let is_splats = !ctx.document.layers[index].is_mesh();
-        let crop = ctx.document.layers[index].crop.clone();
+        let index = ctx.document.active_layer();
+        let is_splats = !ctx.document.layers()[index].is_mesh();
+        let crop = ctx.document.layers()[index].crop.clone();
         // Undo or another layer can leave fewer volumes.
         if let Some(c) = &crop {
             self.active = self.active.min(c.volumes.len().saturating_sub(1));
@@ -600,12 +600,12 @@ impl Tool for CropTool {
         if let Some(shown) = &dragged {
             let layer = Layer {
                 crop: Some(shown.clone()),
-                ..ctx.document.layers[index].clone()
+                ..ctx.document.layers()[index].clone()
             };
             ctx.preview_layer(index, layer);
         }
         let shown = dragged.unwrap_or(crop);
-        let layer = ctx.document.layers[index].transform.matrix();
+        let layer = ctx.document.layers()[index].transform.matrix();
         // The volume being edited last, on top.
         let order = (0..shown.volumes.len())
             .filter(|&k| k != self.active)

@@ -7,7 +7,7 @@
 //! that brought them in shrinks the layout again.
 
 use crate::mesh::Id;
-use crate::{Command, Dirty, DirtyChunks, Document};
+use crate::{Command, Dirty, DirtyChunks, Document, SplatsEdit};
 use rayon::prelude::*;
 
 /// The highest SH band (degree) Gausswerk renders and stores.
@@ -61,23 +61,23 @@ pub fn highest_band(rest: &[f32]) -> u8 {
 /// SH coefficients, spread over threads, but stops looking at a layer's
 /// splats in a chunk once one uses the layout's highest band.
 pub fn layer_bands(doc: &Document) -> Vec<u8> {
-    let n = doc.splats.sh_rest_count;
-    let layers = doc.layers.len();
+    let n = doc.splats().sh_rest_count;
+    let layers = doc.layers().len();
     if n == 0 {
         return vec![0; layers];
     }
     let top = band_of(n / 3 - 1);
-    let rest = &doc.splats.sh_rest;
-    let mut work: Vec<(usize, Vec<u8>)> = (0..doc.splats.len().div_ceil(CHUNK))
+    let rest = &doc.splats().sh_rest;
+    let mut work: Vec<(usize, Vec<u8>)> = (0..doc.splats().len().div_ceil(CHUNK))
         .map(|c| (c, vec![0; layers]))
         .collect();
     let read = |(c, bands): &mut (usize, Vec<u8>)| {
         let start = *c * CHUNK;
-        for i in start..(start + CHUNK).min(doc.splats.len()) {
-            let Some(band) = bands.get_mut(usize::from(doc.layer_of[i])) else {
+        for i in start..(start + CHUNK).min(doc.splats().len()) {
+            let Some(band) = bands.get_mut(usize::from(doc.layer_of()[i])) else {
                 continue;
             };
-            if *band < top && !doc.state[i].is_deleted() {
+            if *band < top && !doc.states()[i].is_deleted() {
                 *band = (*band).max(highest_band(&rest[i * n..(i + 1) * n]));
             }
         }
@@ -167,15 +167,15 @@ impl ShUsage {
     /// Counts some of what changed. Returns `true` while there's more to
     /// do: call it again next frame.
     pub fn update(&mut self, doc: &Document) -> bool {
-        let len = doc.splats.len();
+        let len = doc.splats().len();
         let chunks = len.div_ceil(CHUNK);
-        if self.doc != Some(doc.id) || self.rest_count != doc.splats.sh_rest_count {
-            if self.doc != Some(doc.id) {
+        if self.doc != Some(doc.id()) || self.rest_count != doc.splats().sh_rest_count {
+            if self.doc != Some(doc.id()) {
                 self.totals = None;
             }
             // Keep showing the old totals while a new layout is read.
-            self.doc = Some(doc.id);
-            self.rest_count = doc.splats.sh_rest_count;
+            self.doc = Some(doc.id());
+            self.rest_count = doc.splats().sh_rest_count;
             self.bands = vec![0; len];
             self.counts = vec![Vec::new(); chunks];
             self.bands_stale = vec![true; chunks];
@@ -203,7 +203,7 @@ impl ShUsage {
 
         let busy = self.counts_stale.iter().any(|&s| s);
         if !busy && self.changed {
-            let mut totals = vec![BandCounts::default(); doc.layers.len()];
+            let mut totals = vec![BandCounts::default(); doc.layers().len()];
             for &(layer, n) in self.counts.iter().flatten() {
                 if let Some(total) = totals.get_mut(usize::from(layer)) {
                     for (t, n) in total.0.iter_mut().zip(n) {
@@ -229,7 +229,7 @@ impl ShUsage {
             return;
         }
         let budget = BAND_CHUNKS_PER_UPDATE;
-        let rest = &doc.splats.sh_rest;
+        let rest = &doc.splats().sh_rest;
         // The closure borrows only `self.bands_stale` while `self.bands` is
         // borrowed mutably: closures capture the fields they use, not `self`.
         let mut work: Vec<(usize, &mut [u8])> = self
@@ -273,10 +273,10 @@ impl ShUsage {
             let start = *c * CHUNK;
             let end = (start + CHUNK).min(bands.len());
             for (i, &band) in (start..end).zip(&bands[start..end]) {
-                if doc.state[i].is_deleted() {
+                if doc.states()[i].is_deleted() {
                     continue;
                 }
-                let (layer, band) = (doc.layer_of[i], usize::from(band));
+                let (layer, band) = (doc.layer_of()[i], usize::from(band));
                 match out.iter_mut().find(|(l, _)| *l == layer) {
                     Some((_, n)) => n[band] += 1,
                     None => {
@@ -347,7 +347,7 @@ impl Command for ReduceShBands {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        let n = doc.splats.sh_rest_count;
+        let n = doc.splats().sh_rest_count;
         self.old_count = n;
         self.changed.clear();
         self.old_rows.clear();
@@ -360,7 +360,7 @@ impl Command for ReduceShBands {
 
         // Each splat's highest band, and the highest one a live splat keeps.
         // This reads all SH data once, spread over threads.
-        let len = doc.splats.len();
+        let len = doc.splats().len();
         let mut bands = vec![0u8; len];
         let mut work: Vec<(usize, &mut [u8], u8)> = bands
             .chunks_mut(CHUNK)
@@ -372,9 +372,10 @@ impl Command for ReduceShBands {
             work.par_iter_mut().for_each(|(start, out, needed)| {
                 for (k, band) in out.iter_mut().enumerate() {
                     let i = *start + k;
-                    *band = highest_band(&doc.splats.sh_rest[i * n..(i + 1) * n]);
-                    let l = doc.layer_of[i];
-                    let live = !doc.state[i].is_deleted() && !doc.layers[usize::from(l)].removed;
+                    *band = highest_band(&doc.splats().sh_rest[i * n..(i + 1) * n]);
+                    let l = doc.layer_of()[i];
+                    let live =
+                        !doc.states()[i].is_deleted() && !doc.layers()[usize::from(l)].removed;
                     if live {
                         let kept = if l == layer { (*band).min(keep) } else { *band };
                         *needed = (*needed).max(kept);
@@ -389,7 +390,7 @@ impl Command for ReduceShBands {
         // Splats losing coefficients: the layer's above `keep`, and any
         // (deleted, or in removed layers) above what the layout keeps.
         for (i, &band) in bands.iter().enumerate() {
-            let limit = if doc.layer_of[i] == layer {
+            let limit = if doc.layer_of()[i] == layer {
                 keep_per
             } else {
                 new_per
@@ -397,39 +398,35 @@ impl Command for ReduceShBands {
             if coefficients(band) > limit {
                 self.changed.push(i as u32);
                 self.old_rows
-                    .extend_from_slice(&doc.splats.sh_rest[i * n..(i + 1) * n]);
+                    .extend_from_slice(&doc.splats().sh_rest[i * n..(i + 1) * n]);
             }
         }
+        let SplatsEdit {
+            splats: mut cloud,
+            layer_of,
+            ..
+        } = doc.edit_splats(&self.changed);
         for &i in &self.changed {
             let i = i as usize;
-            if doc.layer_of[i] == layer {
-                let row = &mut doc.splats.sh_rest[i * n..(i + 1) * n];
-                for channel in row.chunks_mut(per) {
+            if layer_of[i] == layer {
+                for channel in cloud.sh_rest_of(i).chunks_mut(per) {
                     channel[keep_per..].fill(0.0);
                 }
             }
         }
         if new_per < per {
-            doc.splats.set_sh_rest_count(new_per * 3);
-            doc.dirty.splats.mark_all();
-        } else {
-            doc.dirty.splats.mark_indices(&self.changed);
+            doc.set_sh_rest_count(new_per * 3);
         }
     }
 
     fn revert(&mut self, doc: &mut Document) {
         let n = self.old_count;
-        let resized = doc.splats.sh_rest_count != n;
-        doc.splats.set_sh_rest_count(n);
+        doc.set_sh_rest_count(n);
+        let mut cloud = doc.edit_splats(&self.changed).splats;
         for (k, &i) in self.changed.iter().enumerate() {
-            let i = i as usize;
-            doc.splats.sh_rest[i * n..(i + 1) * n]
+            cloud
+                .sh_rest_of(i as usize)
                 .copy_from_slice(&self.old_rows[k * n..(k + 1) * n]);
-        }
-        if resized {
-            doc.dirty.splats.mark_all();
-        } else {
-            doc.dirty.splats.mark_indices(&self.changed);
         }
     }
 }
@@ -488,7 +485,7 @@ mod tests {
         // Layer 0: SH 0 and SH 1 splats, and a deleted SH 3 one; layer 1
         // (added): SH 2; layer 2: empty.
         let mut doc = Document::new(cloud(&[0, 1, 3, 0], 45), "a");
-        doc.state[2].set(SplatState::DELETED, true);
+        doc.set_flags(&[2], SplatState::DELETED, true);
         let mut history = History::default();
         history.execute(
             &mut doc,
@@ -499,7 +496,12 @@ mod tests {
                 false,
             )),
         );
-        doc.layers.push(Layer::new("c"));
+        doc.add_layer(
+            Layer::new("c"),
+            crate::SplatCloud::default(),
+            crate::SplatState::default(),
+            usize::MAX,
+        );
         assert_eq!(layer_bands(&doc), [1, 2, 0]);
         // Enough chunks to spread over threads.
         let doc = Document::new(cloud(&vec![1; CHUNK * PARALLEL_CHUNKS + 7], 45), "big");
@@ -529,17 +531,16 @@ mod tests {
         assert_eq!(u.layer(1).unwrap().view_dependent(), 3);
 
         // Deleting a splat recounts from the stored bands.
-        doc.state[3000].set(SplatState::DELETED, true);
-        doc.dirty.state.mark(3000);
-        u.mark(&std::mem::take(&mut doc.dirty));
+        doc.set_flags(&[3000], SplatState::DELETED, true);
+        u.mark(&doc.take_dirty());
         assert!(!u.update(&doc));
         assert_eq!(u.layer(1), Some(BandCounts([1, 1, 0, 1])));
 
         // Changed SH data is read again.
-        doc.splats.sh_rest[3001 * 45..3002 * 45].fill(0.0);
-        doc.splats.sh_rest[3001 * 45 + 5] = 1.0;
-        doc.dirty.splats.mark(3001);
-        u.mark(&std::mem::take(&mut doc.dirty));
+        let mut splats = doc.edit_splats(&[3001]).splats;
+        splats.sh_rest_of(3001).fill(0.0);
+        splats.sh_rest_of(3001)[5] = 1.0;
+        u.mark(&doc.take_dirty());
         assert!(!u.update(&doc));
         assert_eq!(u.layer(1), Some(BandCounts([0, 1, 1, 1])));
 
@@ -554,7 +555,7 @@ mod tests {
     fn reducing_a_layer_shrinks_the_layout_and_undo_restores_it() {
         // Layer 0 uses SH 1; layer 1 SH 3, with a deleted SH 3 splat in layer 0.
         let mut doc = Document::new(cloud(&[1, 0, 3], 45), "a");
-        doc.state[2].set(SplatState::DELETED, true);
+        doc.set_flags(&[2], SplatState::DELETED, true);
         let mut history = History::default();
         history.execute(
             &mut doc,
@@ -565,31 +566,31 @@ mod tests {
                 false,
             )),
         );
-        let before = doc.splats.sh_rest.clone();
+        let before = doc.splats().sh_rest.clone();
 
         // Keeping SH 2 in layer 1 leaves the layout at SH 2.
         history.execute(&mut doc, Box::new(ReduceShBands::new(1, 2)));
-        assert_eq!(doc.splats.sh_rest_count, 24);
-        assert_eq!(highest_band(&doc.splats.sh_rest[3 * 24..4 * 24]), 2);
+        assert_eq!(doc.splats().sh_rest_count, 24);
+        assert_eq!(highest_band(&doc.splats().sh_rest[3 * 24..4 * 24]), 2);
         // The deleted splat lost band 3 too.
-        assert_eq!(highest_band(&doc.splats.sh_rest[2 * 24..3 * 24]), 2);
+        assert_eq!(highest_band(&doc.splats().sh_rest[2 * 24..3 * 24]), 2);
         history.undo(&mut doc);
-        assert_eq!(doc.splats.sh_rest_count, 45);
-        assert_eq!(doc.splats.sh_rest, before);
+        assert_eq!(doc.splats().sh_rest_count, 45);
+        assert_eq!(doc.splats().sh_rest, before);
 
         // Clearing layer 1 completely: layer 0 still needs SH 1.
         history.execute(&mut doc, Box::new(ReduceShBands::new(1, 0)));
-        assert_eq!(doc.splats.sh_rest_count, 9);
-        assert_eq!(&doc.splats.sh_rest[..3], &[1.0; 3]);
-        assert!(doc.splats.sh_rest[27..].iter().all(|&v| v == 0.0));
+        assert_eq!(doc.splats().sh_rest_count, 9);
+        assert_eq!(&doc.splats().sh_rest[..3], &[1.0; 3]);
+        assert!(doc.splats().sh_rest[27..].iter().all(|&v| v == 0.0));
         // Then layer 0 too: no SH rest left.
         history.execute(&mut doc, Box::new(ReduceShBands::new(0, 0)));
-        assert_eq!(doc.splats.sh_rest_count, 0);
-        assert!(doc.splats.sh_rest.is_empty());
+        assert_eq!(doc.splats().sh_rest_count, 0);
+        assert!(doc.splats().sh_rest.is_empty());
         history.undo(&mut doc);
         history.undo(&mut doc);
-        assert_eq!(doc.splats.sh_rest, before);
+        assert_eq!(doc.splats().sh_rest, before);
         history.redo(&mut doc);
-        assert_eq!(doc.splats.sh_rest_count, 9);
+        assert_eq!(doc.splats().sh_rest_count, 9);
     }
 }

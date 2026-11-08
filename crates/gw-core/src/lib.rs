@@ -42,10 +42,13 @@ mod undo_check;
 mod up_axis;
 pub mod visibility;
 
-pub use cloud::{SplatCloud, apply_filter_3d, convert_sh_rest};
+pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
-pub use document::{Document, SelectionStats, StateCounts};
+pub use document::{
+    AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, SplatsEdit, StateCounts,
+    Touch,
+};
 pub use layer::{
     AddLayer, Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, MergeLayer,
     RemoveLayer, SetLayer, SetLayerOrder, boxed, select_layer,

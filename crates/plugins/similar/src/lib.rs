@@ -371,7 +371,7 @@ impl Tool for SimilarSelect {
             while bits != 0 {
                 let i = w * 32 + bits.trailing_zeros() as usize;
                 bits &= bits - 1;
-                if i < doc.state.len() && doc.is_selectable(i) {
+                if i < doc.states().len() && doc.is_selectable(i) {
                     indices.push(i as u32);
                 }
             }

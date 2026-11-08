@@ -85,7 +85,7 @@ impl GausswerkApp {
     pub(super) fn has_unsaved_changes(&self) -> bool {
         self.document
             .as_ref()
-            .is_some_and(|doc| self.saved != Some((doc.id, doc.revision)))
+            .is_some_and(|doc| self.saved != Some((doc.id(), doc.revision())))
     }
 
     /// The whole scene, for a project format to write. Edits wait until
@@ -132,7 +132,7 @@ impl GausswerkApp {
         let Some(scene) = self.scene_to_save() else {
             return false;
         };
-        let state = (scene.document.id, scene.document.revision);
+        let state = (scene.document.id(), scene.document.revision());
         let name = self.suggested_name(&*format);
         let path = if save_as {
             None

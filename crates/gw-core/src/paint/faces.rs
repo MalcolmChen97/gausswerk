@@ -34,7 +34,7 @@ pub struct FacePaint {
 /// its layer's adjustment and its node's tint; `None` if no shown layer
 /// places it.
 fn shown_color(doc: &Document, key: &PlacedPrimitive) -> Option<Mat3> {
-    let layer = doc.layers.get(key.layer).filter(|l| l.is_shown())?;
+    let layer = doc.layers().get(key.layer).filter(|l| l.is_shown())?;
     let node = layer.mesh_scene()?.resolve().get(key.node)?.tint;
     Some(layer.adjust.matrix() * node)
 }
@@ -63,7 +63,7 @@ pub fn paint_faces(
     let mut layers: Vec<_> = by_layer.into_iter().collect();
     layers.sort_by_key(|(l, _)| *l);
     for (index, paints) in layers {
-        let layer = &doc.layers[index];
+        let layer = &doc.layers()[index];
         let Some(scene) = layer.mesh_scene() else {
             continue;
         };

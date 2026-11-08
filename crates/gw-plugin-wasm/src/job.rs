@@ -142,33 +142,24 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
 /// bytes a splat, more than the rest) only if the job asked for them;
 /// otherwise just their count, which `set-splats` checks against, and an
 /// empty `sh_rest`, which `document.sh-rest` reads as none. The struct
-/// update syntax (`..`) fills in the rest from an empty document.
+/// update syntax (`..`) fills in the rest from an empty cloud.
 fn snapshot(doc: &Document, sh_rest: bool) -> Document {
     let splats = SplatCloud {
         sh_rest: if sh_rest {
-            doc.splats.sh_rest.clone()
+            doc.splats().sh_rest.clone()
         } else {
             Vec::new()
         },
-        positions: doc.splats.positions.clone(),
-        scales: doc.splats.scales.clone(),
-        rotations: doc.splats.rotations.clone(),
-        opacities: doc.splats.opacities.clone(),
-        sh_dc: doc.splats.sh_dc.clone(),
-        sh_rest_count: doc.splats.sh_rest_count,
+        positions: doc.splats().positions.clone(),
+        scales: doc.splats().scales.clone(),
+        rotations: doc.splats().rotations.clone(),
+        opacities: doc.splats().opacities.clone(),
+        sh_dc: doc.splats().sh_dc.clone(),
+        sh_rest_count: doc.splats().sh_rest_count,
         ..SplatCloud::with_capacity(0, 0)
     };
-    Document {
-        splats,
-        state: doc.state.clone(),
-        layer_of: doc.layer_of.clone(),
-        layers: doc.layers.clone(),
-        layer_order: doc.layer_order.clone(),
-        active_layer: doc.active_layer,
-        revision: doc.revision,
-        id: doc.id,
-        ..Document::new(SplatCloud::with_capacity(0, 0), "")
-    }
+    // Same id and revision: the job sees the state it was started on.
+    doc.copy_with_splats(splats)
 }
 
 impl Template {

@@ -28,8 +28,8 @@ use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::environment::HdrImage;
 use gw_core::plugin_data::PluginData;
 use gw_core::{
-    ColorAdjust, ContactShadowSettings, Document, Layer, LayerContent, SplatCloud, SplatState, Trs,
-    sh_bands,
+    ColorAdjust, ContactShadowSettings, Document, DocumentParts, Layer, LayerContent, SplatCloud,
+    SplatState, Trs, sh_bands,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,22 +90,22 @@ impl ProjectSave {
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
         // Each kept layer's kept splats, in index order.
-        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); doc.layers.len()];
-        for (i, (state, &layer)) in doc.state.iter().zip(&doc.layer_of).enumerate() {
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); doc.layers().len()];
+        for (i, (state, &layer)) in doc.states().iter().zip(doc.layer_of()).enumerate() {
             let layer = usize::from(layer);
-            if !state.is_deleted() && !doc.layers[layer].removed {
+            if !state.is_deleted() && !doc.layers()[layer].removed {
                 rows[layer].push(i as u32);
             }
         }
 
         // Removed layers are dropped, so the others are renumbered; they're
         // written in the order they're shown, which is how they're read back.
-        let mut new_index = vec![None; doc.layers.len()];
+        let mut new_index = vec![None; doc.layers().len()];
         let mut layers = Vec::new();
         let mut splat_files = Vec::new();
         let mut meshes = Vec::new();
-        for i in doc.layers_in_order() {
-            let layer = &doc.layers[i];
+        for &i in doc.layer_order() {
+            let layer = &doc.layers()[i];
             if layer.removed {
                 continue;
             }
@@ -128,7 +128,7 @@ impl ProjectSave {
             layers.push(LayerEntry::new(layer, content));
         }
         let active_layer = new_index
-            .get(doc.active_layer)
+            .get(doc.active_layer())
             .copied()
             .flatten()
             .map_or(0, usize::from);
@@ -140,13 +140,13 @@ impl ProjectSave {
             splats: None,
             layers,
             active_layer,
-            units_per_meter: doc.units_per_meter,
+            units_per_meter: doc.units_per_meter(),
             environment: self.environment.as_ref().map(|env| EnvironmentEntry {
                 file: ENVIRONMENT.into(),
                 name: env.name.clone(),
             }),
             settings: self.settings.clone(),
-            plugin_data: doc.plugin_data.clone(),
+            plugin_data: doc.plugin_data().clone(),
         };
         zip.start_file(MANIFEST, stored).map_err(zip_error)?;
         let json = serde_json::to_vec_pretty(&manifest)
@@ -160,19 +160,19 @@ impl ProjectSave {
         } else {
             sh_bands::layer_bands(doc)
         };
-        let state = |i: usize| f32::from(doc.state[i].0 & KEPT_FLAGS);
+        let state = |i: usize| f32::from(doc.states()[i].0 & KEPT_FLAGS);
         for (file, layer) in splat_files {
             let rows = &rows[layer];
             let sh_rest_count = 3 * sh_bands::coefficients(bands[layer]);
             let floats = 3 + 3 + 3 + sh_rest_count + 1 + 3 + 4 + 1;
-            let floats = floats + usize::from(doc.splats.filter_3d.is_some());
+            let floats = floats + usize::from(doc.splats().filter_3d.is_some());
             // Zip entries over 4 GB need the zip64 format, which must be
             // asked for up front.
             let size = (rows.len() as u64) * (floats as u64) * 4 + 4096;
             zip.start_file(file, stored.large_file(size >= u64::from(u32::MAX)))
                 .map_err(zip_error)?;
             write_splat_ply_rows(
-                &doc.splats,
+                doc.splats(),
                 rows.iter().map(|&i| i as usize),
                 sh_rest_count,
                 &[(STATE_PROPERTY, &state)],
@@ -294,24 +294,30 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         }
     }
 
-    let mut document = Document::new(splats, "");
-    document.state = state;
-    document.layer_of = layer_of;
-    document.active_layer = manifest.active_layer.min(layers.len() - 1);
-    document.units_per_meter = manifest
-        .units_per_meter
-        .filter(|u| u.is_finite() && *u > 0.0);
-    document.layers = layers;
-    document.plugin_data = manifest.plugin_data.clone();
+    // Layers are saved in the order they're shown, so that's their order.
+    let mut document = Document::from_parts(DocumentParts {
+        splats,
+        states: state,
+        layer_of,
+        layers,
+        layer_order: Vec::new(),
+        faces: Default::default(),
+        active_layer: manifest.active_layer,
+        units_per_meter: manifest
+            .units_per_meter
+            .filter(|u| u.is_finite() && *u > 0.0),
+        plugin_data: manifest.plugin_data.clone(),
+    })
+    .map_err(|e| IoError::Invalid(e.to_string()))?;
     // Captures were read before the splats; check them against them now.
-    for index in 0..document.layers.len() {
-        let Some(capture) = &document.layers[index].capture else {
+    for index in 0..document.layers().len() {
+        let Some(capture) = &document.layers()[index].capture else {
             continue;
         };
         let centers = gw_core::capture::layer_centers(&document, index, 4_000_000);
         let alignment = capture.alignment(&centers);
         // Just made, so not shared yet: `get_mut` gives the capture back.
-        if let Some(capture) = document.layers[index].capture.as_mut()
+        if let Some(capture) = document.layer_mut(index).capture.as_mut()
             && let Some(capture) = Arc::get_mut(&mut capture.0)
         {
             capture.alignment = alignment;
@@ -729,6 +735,7 @@ impl AdjustEntry {
 mod tests {
     use super::*;
     use glam::Mat4;
+    use gw_core::Touch;
     use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 
     fn cloud(n: usize) -> SplatCloud {
@@ -761,35 +768,51 @@ mod tests {
     /// 3 splats (active). Splat 1 is deleted, splat 2 hidden + selected.
     fn document() -> Document {
         let mut doc = Document::new(cloud(6), "first");
-        doc.layers[0].transform.translation = Vec3::new(1.0, 2.0, 3.0);
-        doc.layers[0].transform.rotation = Quat::from_rotation_y(0.5);
-        doc.layers[0].adjust.hue_deg = 30.0;
-        doc.layers[0].contact_shadows.captured = false;
-        doc.layers[0].contact_shadows.receives = false;
-        doc.layers[0].relit = false;
+        doc.layer_mut(0).transform.translation = Vec3::new(1.0, 2.0, 3.0);
+        doc.layer_mut(0).transform.rotation = Quat::from_rotation_y(0.5);
+        doc.layer_mut(0).adjust.hue_deg = 30.0;
+        doc.layer_mut(0).contact_shadows.captured = false;
+        doc.layer_mut(0).contact_shadows.receives = false;
+        doc.layer_mut(0).relit = false;
         let mut crop = Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE);
         crop.volumes.push(CropVolume {
             cut: true,
             ..CropVolume::around(CropShape::Box, Vec3::ZERO, Vec3::splat(0.5))
         });
-        doc.layers[0].crop = Some(crop);
+        doc.layer_mut(0).crop = Some(crop);
         let mut mesh = Layer::mesh("mesh", mesh_scene());
         mesh.visible = false;
         mesh.transform.scale = Vec3::splat(2.0);
-        doc.layers.push(mesh);
+        doc.add_layer(
+            mesh,
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
         let mut removed = Layer::new("removed");
         removed.removed = true;
-        doc.layers.push(removed);
-        doc.layers.push(Layer::new("last"));
-        doc.layer_of = vec![0, 0, 0, 2, 3, 3];
-        doc.state[1].set(SplatState::DELETED, true);
-        doc.state[2].set(SplatState::HIDDEN | SplatState::SELECTED, true);
-        doc.active_layer = 3;
-        doc.units_per_meter = Some(0.25);
-        doc.layers[0]
+        doc.add_layer(
+            removed,
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
+        doc.add_layer(
+            Layer::new("last"),
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
+        doc.move_to_layer(&[3], 2);
+        doc.move_to_layer(&[4, 5], 3);
+        doc.set_flags(&[1], SplatState::DELETED, true);
+        doc.set_flags(&[2], SplatState::HIDDEN | SplatState::SELECTED, true);
+        doc.set_active_layer(3);
+        doc.set_units_per_meter(Some(0.25));
+        doc.layer_mut(0)
             .plugin_data
             .insert("example/note".into(), "the porch".into());
-        doc.plugin_data
+        doc.plugin_data_mut()
             .insert("example/n".into(), "{\"a\":1}".into());
         doc
     }
@@ -816,13 +839,13 @@ mod tests {
         let progress = gw_core::progress::Progress::default();
         let capture = crate::capture::read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
         let mut doc = document();
-        doc.layers[3].capture = Some(gw_core::capture::CaptureRef::new(capture));
+        doc.layer_mut(3).capture = Some(gw_core::capture::CaptureRef::new(capture));
         let doc = Arc::new(doc);
 
         // Removed layers aren't saved, so the layer comes back as index 2.
         let last = |p: &Project| {
             p.document
-                .layers
+                .layers()
                 .iter()
                 .find(|l| l.name == "last")
                 .unwrap()
@@ -835,7 +858,7 @@ mod tests {
         assert_eq!(capture.views.len(), 12);
         // Checked against the layer's splats, which aren't where its points are.
         assert!(capture.alignment.is_some_and(|a| !a.is_good()));
-        assert!(read.document.layers[0].capture.is_none());
+        assert!(read.document.layers()[0].capture.is_none());
         assert_eq!(capture.frame, gw_core::capture::Similarity::IDENTITY);
 
         // A capture moved into another frame comes back moved.
@@ -846,7 +869,8 @@ mod tests {
         };
         let mut moved = document();
         let original = layer.capture.clone().unwrap();
-        moved.layers[3].capture = Some(gw_core::capture::CaptureRef::new(original.moved(&frame)));
+        moved.layer_mut(3).capture =
+            Some(gw_core::capture::CaptureRef::new(original.moved(&frame)));
         let read = round_trip(&Arc::new(moved), None);
         let capture = last(&read).capture.unwrap();
         assert!(capture.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
@@ -893,32 +917,32 @@ mod tests {
         let project = round_trip(&doc, Some(env));
         let back = &project.document;
 
-        assert_eq!(back.layers.len(), 3);
-        assert_eq!(back.layers[0], doc.layers[0]);
-        assert_eq!(back.layers[2], doc.layers[3]);
-        assert_eq!(back.active_layer, 2);
-        assert_eq!(back.units_per_meter, Some(0.25));
-        assert_eq!(back.plugin_data, doc.plugin_data);
-        let mesh = &back.layers[1];
+        assert_eq!(back.layers().len(), 3);
+        assert_eq!(back.layers()[0], doc.layers()[0]);
+        assert_eq!(back.layers()[2], doc.layers()[3]);
+        assert_eq!(back.active_layer(), 2);
+        assert_eq!(back.units_per_meter(), Some(0.25));
+        assert_eq!(back.plugin_data(), doc.plugin_data());
+        let mesh = &back.layers()[1];
         assert_eq!((mesh.name.as_str(), mesh.visible), ("mesh", false));
-        assert_eq!(mesh.transform, doc.layers[1].transform);
+        assert_eq!(mesh.transform, doc.layers()[1].transform);
         let scene = mesh.mesh_scene().unwrap();
         assert!(!scene.nodes[0].visible);
         assert_eq!(scene.stats().triangles, 1);
 
         // Splats 0, 2, 4, 5 are kept: 1 is deleted, 3 is in the removed layer.
         let kept = [0, 2, 4, 5];
-        assert_eq!(back.splats.len(), 4);
-        assert_eq!(back.splats.sh_rest_count, 9);
-        assert_eq!(back.layer_of, [0, 0, 2, 2]);
+        assert_eq!(back.splats().len(), 4);
+        assert_eq!(back.splats().sh_rest_count, 9);
+        assert_eq!(back.layer_of(), [0, 0, 2, 2]);
         for (j, &i) in kept.iter().enumerate() {
-            assert_eq!(back.splats.positions[j], doc.splats.positions[i]);
-            assert_eq!(back.splats.sh_dc[j], doc.splats.sh_dc[i]);
+            assert_eq!(back.splats().positions[j], doc.splats().positions[i]);
+            assert_eq!(back.splats().sh_dc[j], doc.splats().sh_dc[i]);
             assert_eq!(
-                back.splats.sh_rest[j * 9..(j + 1) * 9],
-                doc.splats.sh_rest[i * 9..(i + 1) * 9]
+                back.splats().sh_rest[j * 9..(j + 1) * 9],
+                doc.splats().sh_rest[i * 9..(i + 1) * 9]
             );
-            assert_eq!(back.state[j], doc.state[i]);
+            assert_eq!(back.states()[j], doc.states()[i]);
         }
 
         let env = project.environment.unwrap();
@@ -935,15 +959,15 @@ mod tests {
     fn layers_are_saved_in_the_order_shown() {
         // Shown bottom to top: last, first, mesh (and the removed one).
         let mut doc = document();
-        doc.layer_order = vec![3, 0, 2, 1];
+        doc.set_layer_order(vec![3, 0, 2, 1]);
         let doc = Arc::new(doc);
         let back = round_trip(&doc, None).document;
-        let names: Vec<&str> = back.layers.iter().map(|l| l.name.as_str()).collect();
+        let names: Vec<&str> = back.layers().iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["last", "first", "mesh"]);
-        assert_eq!(back.layers_in_order(), [0, 1, 2]);
+        assert_eq!(back.layer_order(), [0, 1, 2]);
         // Splats follow their layers, and the active one stays active.
-        assert_eq!(back.layer_of, [0, 0, 1, 1]);
-        assert_eq!(back.layers[back.active_layer].name, "last");
+        assert_eq!(back.layer_of(), [0, 0, 1, 1]);
+        assert_eq!(back.layers()[back.active_layer()].name, "last");
     }
 
     fn written(doc: &Arc<Document>) -> Vec<u8> {
@@ -976,10 +1000,21 @@ mod tests {
         }
         c.sh_rest[4 * 45 + 14] = 5.0;
         let mut doc = Document::new(c, "sh1");
-        doc.layers.push(Layer::new("sh0"));
-        doc.layers.push(Layer::new("sh3"));
-        doc.layer_of = vec![0, 0, 1, 1, 2];
-        doc.state[1].set(SplatState::DELETED, true);
+        doc.add_layer(
+            Layer::new("sh0"),
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
+        doc.add_layer(
+            Layer::new("sh3"),
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
+        doc.move_to_layer(&[2, 3], 1);
+        doc.move_to_layer(&[4], 2);
+        doc.set_flags(&[1], SplatState::DELETED, true);
         let doc = Arc::new(doc);
         let bytes = written(&doc);
         assert_eq!(file_sh_rest_count(&bytes, "splats/0.ply"), 9);
@@ -988,24 +1023,24 @@ mod tests {
 
         // Read back into the widest layout, padded with zeros.
         let back = read_project(&bytes).unwrap().document;
-        assert_eq!(back.splats.sh_rest_count, 45);
-        assert_eq!(back.layer_of, [0, 1, 1, 2]);
+        assert_eq!(back.splats().sh_rest_count, 45);
+        assert_eq!(back.layer_of(), [0, 1, 1, 2]);
         for (j, i) in [0, 2, 3, 4].into_iter().enumerate() {
-            assert_eq!(back.splats.positions[j], doc.splats.positions[i]);
+            assert_eq!(back.splats().positions[j], doc.splats().positions[i]);
             assert_eq!(
-                back.splats.sh_rest[j * 45..(j + 1) * 45],
-                doc.splats.sh_rest[i * 45..(i + 1) * 45],
+                back.splats().sh_rest[j * 45..(j + 1) * 45],
+                doc.splats().sh_rest[i * 45..(i + 1) * 45],
                 "splat {i}"
             );
         }
 
         // Without the SH-3 layer, the layout shrinks to SH 1.
         let mut doc = Arc::into_inner(doc).unwrap();
-        doc.layers[2].removed = true;
+        doc.layer_mut(2).removed = true;
         let back = read_project(&written(&Arc::new(doc))).unwrap().document;
-        assert_eq!(back.splats.sh_rest_count, 9);
+        assert_eq!(back.splats().sh_rest_count, 9);
         let first: Vec<f32> = (0..9).map(|k| k as f32).collect();
-        assert_eq!(back.splats.sh_rest[..9], first[..]);
+        assert_eq!(back.splats().sh_rest[..9], first[..]);
     }
 
     #[test]
@@ -1037,14 +1072,14 @@ mod tests {
         zip.finish().unwrap();
 
         let back = read_project(&bytes.into_inner()).unwrap().document;
-        assert_eq!(back.layers.len(), 2);
-        assert_eq!(back.active_layer, 1);
-        assert_eq!(back.layer_of, [1, 0, 1]);
+        assert_eq!(back.layers().len(), 2);
+        assert_eq!(back.active_layer(), 1);
+        assert_eq!(back.layer_of(), [1, 0, 1]);
         assert_eq!(
-            back.state.iter().map(|s| s.0).collect::<Vec<_>>(),
+            back.states().iter().map(|s| s.0).collect::<Vec<_>>(),
             [0, SplatState::HIDDEN, 0]
         );
-        assert_eq!(back.splats.sh_rest, c.sh_rest);
+        assert_eq!(back.splats().sh_rest, c.sh_rest);
     }
 
     #[test]
@@ -1053,9 +1088,9 @@ mod tests {
         layer.transform = Trs::from_matrix(Mat4::from_translation(Vec3::X));
         let doc = Arc::new(Document::with_layer(layer));
         let project = round_trip(&doc, None);
-        assert!(project.document.splats.is_empty());
-        assert_eq!(project.document.layers.len(), 1);
-        assert!(project.document.layers[0].is_mesh());
+        assert!(project.document.splats().is_empty());
+        assert_eq!(project.document.layers().len(), 1);
+        assert!(project.document.layers()[0].is_mesh());
         assert!(project.environment.is_none());
     }
 
@@ -1083,7 +1118,7 @@ mod tests {
         } else {
             let cloud = crate::read_any(&path, &data).unwrap().cloud;
             let mut doc = Document::new(cloud, "scene");
-            for s in doc.state.iter_mut().step_by(10) {
+            for s in doc.edit_states(Touch::All).iter_mut().step_by(10) {
                 s.set(SplatState::DELETED, true);
             }
             (doc, None, Value::Null)
@@ -1095,11 +1130,13 @@ mod tests {
             .ok()
             .and_then(|l| l.parse::<u16>().ok())
         {
-            doc.splats.set_sh_rest_count(45);
-            for (i, &l) in doc.layer_of.iter().enumerate() {
-                if l == layer {
-                    doc.splats.sh_rest[i * 45..(i + 1) * 45].fill(0.01);
-                }
+            doc.set_sh_rest_count(45);
+            let rows: Vec<u32> = (0..doc.len() as u32)
+                .filter(|&i| doc.layer_of()[i as usize] == layer)
+                .collect();
+            let mut splats = doc.edit_splats(&rows).splats;
+            for &i in &rows {
+                splats.sh_rest_of(i as usize).fill(0.01);
             }
         }
         let live = doc.live_count();
@@ -1107,7 +1144,7 @@ mod tests {
         let bands = sh_bands::layer_bands(&doc);
         eprintln!(
             "{live} splats, SH rest {}, layer bands {bands:?} in {:.2?}",
-            doc.splats.sh_rest_count,
+            doc.splats().sh_rest_count,
             t.elapsed()
         );
 
@@ -1130,10 +1167,10 @@ mod tests {
         std::fs::remove_file(&file).ok();
         eprintln!(
             "{} splats: saved {saved:.2?} ({:.2} GB), opened {opened:.2?}",
-            project.document.splats.len(),
+            project.document.splats().len(),
             size as f64 / 1e9
         );
-        assert_eq!(project.document.splats.len(), live);
+        assert_eq!(project.document.splats().len(), live);
     }
 
     #[test]

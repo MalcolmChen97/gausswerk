@@ -218,14 +218,16 @@ impl SoftField {
     /// hidden, locked or deleted) that have some weight: what a soft
     /// transform moves besides the selection.
     pub fn band(&self, doc: &Document) -> Vec<u32> {
-        let matrices: Vec<Mat4> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
+        let matrices: Vec<Mat4> = (0..doc.layers().len())
+            .map(|l| doc.layer_matrix(l))
+            .collect();
         let (lo, hi) = self.bounds();
         doc.indices_where(|i| {
-            if doc.state[i].is_selected() || !doc.is_selectable(i) {
+            if doc.states()[i].is_selected() || !doc.is_selectable(i) {
                 return false;
             }
-            let m = matrices[doc.layer_of[i] as usize];
-            let p = m.transform_point3(doc.splats.positions[i].into());
+            let m = matrices[doc.layer_of()[i] as usize];
+            let p = m.transform_point3(doc.splats().positions[i].into());
             p.cmpge(lo).all() && p.cmple(hi).all() && self.weight(p).0 > 0.0
         })
     }
@@ -303,13 +305,15 @@ fn envelope(f: &[f32]) -> Vec<f32> {
 /// World points covering `doc`'s selection: the selected splats' centers
 /// and points on the selected mesh faces at most `spacing` apart.
 pub fn selection_points(doc: &Document, spacing: f32) -> Vec<Vec3> {
-    let matrices: Vec<Mat4> = (0..doc.layers.len()).map(|l| doc.layer_matrix(l)).collect();
+    let matrices: Vec<Mat4> = (0..doc.layers().len())
+        .map(|l| doc.layer_matrix(l))
+        .collect();
     let mut points: Vec<Vec3> = doc
         .selected_indices()
         .par_iter()
         .map(|&i| {
             let i = i as usize;
-            matrices[doc.layer_of[i] as usize].transform_point3(doc.splats.positions[i].into())
+            matrices[doc.layer_of()[i] as usize].transform_point3(doc.splats().positions[i].into())
         })
         .collect();
     for (placed, bits) in doc.selected_faces() {
@@ -374,16 +378,16 @@ impl Command for DeformBand {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        self.before = Some(doc.splats.subset(&self.indices));
+        self.before = Some(doc.splats().subset(&self.indices));
         let (field, delta) = (&self.field, self.delta);
         deform_splats_by(doc, &self.indices, |p| field.deform(delta, p));
-        doc.dirty.splats.mark_indices(&self.indices);
     }
 
     fn revert(&mut self, doc: &mut Document) {
         if let Some(before) = self.before.take() {
-            doc.splats.set_subset(&self.indices, &before);
-            doc.dirty.splats.mark_indices(&self.indices);
+            doc.edit_splats(&self.indices)
+                .splats
+                .set_subset(&self.indices, &before);
         }
     }
 }
@@ -489,7 +493,7 @@ mod tests {
         // Select the first splat, lock the one at 0.4.
         let mut select = SelectionChange::from_fn("t", &doc, |i, _| i == 0).unwrap();
         select.apply(&mut doc);
-        doc.state[4].0 |= crate::SplatState::LOCKED;
+        doc.set_flags(&[4], crate::SplatState::LOCKED, true);
         let field = Arc::new(SoftField::around_selection(&doc, 1.0).unwrap());
         let band = field.band(&doc);
         assert!(!band.contains(&0) && !band.contains(&4), "{band:?}");
@@ -498,7 +502,7 @@ mod tests {
         let up = Mat4::from_translation(Vec3::Y);
         let command = transform_command_soft(&doc, up, "Move", Some(&field)).unwrap();
         assert_undoes(&mut doc, command);
-        let y = |i: usize| doc.splats.positions[i][1];
+        let y = |i: usize| doc.splats().positions[i][1];
         assert_eq!(y(0), 1.0);
         assert_eq!(y(4), 0.0, "locked");
         assert!(
@@ -511,8 +515,8 @@ mod tests {
         assert_eq!(y(15), 0.0);
         // Splats on the slope tilt along it: their flat side's normal (the
         // axis with the smallest scale) leans away from the selection.
-        let [w, x, yq, z] = doc.splats.rotations[5];
-        let scales = doc.splats.scales[5];
+        let [w, x, yq, z] = doc.splats().rotations[5];
+        let scales = doc.splats().scales[5];
         let thin = (0..3)
             .min_by(|&a, &b| scales[a].total_cmp(&scales[b]))
             .unwrap();

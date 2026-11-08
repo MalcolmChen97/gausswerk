@@ -69,15 +69,15 @@ impl Default for CapturePanel {
 
 /// The active layer, if it's a splat layer a capture can go with.
 fn capture_layer(doc: &Document) -> Option<usize> {
-    let layer = doc.layers.get(doc.active_layer)?;
-    (!layer.removed && !layer.is_mesh()).then_some(doc.active_layer)
+    let layer = doc.layers().get(doc.active_layer())?;
+    (!layer.removed && !layer.is_mesh()).then_some(doc.active_layer())
 }
 
 /// Asks for a dataset folder and attaches it to the active splat layer: a
 /// background job, then one undoable edit.
 fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     let index = capture_layer(ctx.document)?;
-    let old = ctx.document.layers[index].clone();
+    let old = ctx.document.layers()[index].clone();
     // Copied now: the job runs on another thread.
     let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
@@ -133,7 +133,7 @@ enum Reframe {
 /// then one undoable edit).
 fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
     let index = capture_layer(ctx.document)?;
-    let old = ctx.document.layers[index].clone();
+    let old = ctx.document.layers()[index].clone();
     let capture = old.capture.clone()?;
     let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
     let name = match how {
@@ -191,7 +191,7 @@ fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
 /// capture's frame), so splats trained from it need no transform.
 fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobHandle> {
     let index = capture_layer(ctx.document)?;
-    let capture = ctx.document.layers[index].capture.as_ref()?;
+    let capture = ctx.document.layers()[index].capture.as_ref()?;
     let (root, sim) = (capture.root.clone(), capture.frame.then(&layer));
     let work = move |out: std::path::PathBuf, progress: &gw_core::progress::Progress| {
         let exported = export_moved(
@@ -227,7 +227,7 @@ fn detach(ctx: &mut EditorContext<'_>) {
     let Some(index) = capture_layer(ctx.document) else {
         return;
     };
-    let old = ctx.document.layers[index].clone();
+    let old = ctx.document.layers()[index].clone();
     if old.capture.is_none() {
         return;
     }
@@ -332,7 +332,7 @@ impl Panel for CapturePanel {
             );
             return;
         };
-        let capture = ctx.document.layers[index].capture.clone();
+        let capture = ctx.document.layers()[index].capture.clone();
         match &capture {
             Some(capture) => {
                 ui.label(egui::RichText::new(&capture.root).small().weak());
@@ -454,7 +454,7 @@ impl Panel for CapturePanel {
                 self.job.start(handle);
             }
         });
-        let transform = ctx.document.layers[index].transform;
+        let transform = ctx.document.layers()[index].transform;
         let sim = Similarity::from_trs(&transform);
         let moved = transform != gw_core::transform::Trs::IDENTITY;
         let export = ui
@@ -492,7 +492,7 @@ impl Panel for CapturePanel {
         let Some(index) = capture_layer(doc) else {
             return;
         };
-        let layer = &doc.layers[index];
+        let layer = &doc.layers()[index];
         let Some(capture) = &layer.capture else {
             return;
         };

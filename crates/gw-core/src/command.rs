@@ -47,7 +47,6 @@ impl History {
     /// Applies `command` and records it. Clears the redo stack.
     pub fn execute(&mut self, doc: &mut Document, mut command: Box<dyn Command>) {
         command.apply(doc);
-        doc.revision += 1;
         self.done.push(command);
         self.undone.clear();
     }
@@ -58,7 +57,6 @@ impl History {
             return false;
         };
         command.revert(doc);
-        doc.revision += 1;
         self.undone.push(command);
         true
     }
@@ -69,7 +67,6 @@ impl History {
             return false;
         };
         command.apply(doc);
-        doc.revision += 1;
         self.done.push(command);
         true
     }

@@ -5,12 +5,12 @@
   flagged). A layer has a `Trs` transform, visibility and `ColorAdjust` (hue/saturation/
   brightness = a linear 3×3 colour matrix, plus opacity), all baked exactly into SH on merge,
   copy and export. Commands: `AddLayer` (paste/duplicate/import; shown right above the active
-  layer; it hands its splats to the document on apply and takes them back with
-  `SplatCloud::split_off` on revert, so the history holds no second copy; a grown or shrunk SH
-  layout marks every splat dirty), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
+  layer; it hands its splats to the document on apply (`Document::add_layer`) and takes them
+  back on revert (`undo_add_layer`, `SplatCloud::split_off`), so the history holds no second
+  copy; a grown or shrunk SH layout marks every splat dirty), `SetLayer`, `RemoveLayer`, `MergeLayer` (any two layers of the same kind),
   `SetLayerOrder`, `Batch`. `extract_world` / `flatten` give world-space copies. Display order
-  is separate from the indices: `Document::layer_order` (bottom to top; may be stale or
-  incomplete, read it through `layers_in_order`, which puts unlisted layers on top); only for
+  is separate from the indices: `Document::layer_order` (bottom to top, every layer once;
+  `from_parts` drops stale entries of a saved one and puts unlisted layers on top); only for
   showing, saving (projects write layers in that order) and the fallback when the active layer
   is deleted. Layers panel (`gw_plugin_layers::LayersPanel`): rows in that order (visibility, name,
   count); drag a row to reorder, or onto the middle of a same-kind row to merge into it
@@ -86,9 +86,10 @@
   (1/255); with rings its `min_opacity` is 0, in drawing and in selection (`SelectParams::
   projection` bit 1), so what shows only as a ring can still be selected: by its center, or
   with Whole Gaussian anywhere up to its ring (m² = 8). Pick (depth of what's seen) ignores it.
-- GPU sync is incremental: commands mark changed splats in `Document::dirty`
-  (`DirtyChunks`: one bit per 1024 splats, merged into ≤ 64 ranges), and the app writes only
-  those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the
+- GPU sync is incremental: the document's editing methods mark changed splats
+  (`Document::edit_splats`/`edit_states` mark what the command names; `DirtyChunks`: one bit
+  per 1024 splats, merged into ≤ 64 ranges), and the app takes them (`take_dirty`) and writes
+  only those (`app/edit.rs::sync`). `GpuSplats` has a capacity: `SplatRenderer::resize` lowers the
   count when splats are removed (undo of paste), grows by 25 % with a GPU-side copy when they
   don't fit, and uploads everything only if the SH layout changes. Layer settings need no
   dirty marks (the layer table is written every frame). Opening a file drops the GPU copy and uploads afresh.

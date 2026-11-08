@@ -317,7 +317,7 @@ impl BakeTask {
         lighting: Lighting,
     ) -> Result<Self, String> {
         let layer = doc
-            .layers
+            .layers()
             .get(request.layer)
             .filter(|l| !l.removed)
             .ok_or("That layer is gone.")?;
@@ -329,7 +329,7 @@ impl BakeTask {
         // The baked layer casts shadows on itself even while it's hidden.
         all[request.layer].visible = true;
         let mut casters = Vec::new();
-        for (l, p) in doc.layers.iter().zip(&all) {
+        for (l, p) in doc.layers().iter().zip(&all) {
             if let Some(s) = l.mesh_scene() {
                 gw_render::scene::collect_draws(s, p, &mut casters);
             }
@@ -496,7 +496,7 @@ impl ViewTask {
         frame: FrameParams,
     ) -> Result<Self, String> {
         let ViewJob { request, work, .. } = job;
-        let Some(layer) = doc.layers.get(request.layer).filter(|l| !l.removed) else {
+        let Some(layer) = doc.layers().get(request.layer).filter(|l| !l.removed) else {
             return Err("That layer is gone.".into());
         };
         let Some(capture) = layer.capture.clone() else {

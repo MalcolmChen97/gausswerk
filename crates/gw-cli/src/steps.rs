@@ -108,8 +108,8 @@ impl Step {
         match *self {
             Self::Decimate(budget) => decimate(doc, budget, options),
             Self::Sh(band) => {
-                for layer in 0..doc.layers.len() {
-                    if !doc.layers[layer].is_mesh() {
+                for layer in 0..doc.layers().len() {
+                    if !doc.layers()[layer].is_mesh() {
                         execute(doc, ReduceShBands::new(layer, band));
                     }
                 }
@@ -175,7 +175,6 @@ impl Step {
 /// commands keep what they replaced for undo, which would cost memory.
 fn execute(doc: &mut Document, mut command: impl Command) {
     command.apply(doc);
-    doc.revision += 1;
 }
 
 fn still() -> SceneMove {

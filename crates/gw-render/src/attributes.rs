@@ -364,27 +364,34 @@ pub(crate) mod tests {
             cloud.sh_rest.extend((0..9).map(|_| rng.range(-0.2, 0.2)));
         }
         let mut doc = Document::new(cloud, "a");
-        doc.layers.push(gw_core::Layer::new("b"));
-        doc.layers[1].transform = Trs {
+        doc.add_layer(
+            gw_core::Layer::new("b"),
+            SplatCloud::default(),
+            SplatState::default(),
+            usize::MAX,
+        );
+        doc.layer_mut(1).transform = Trs {
             translation: Vec3::new(3.0, -2.0, 1.0),
             rotation: Quat::from_rotation_y(0.7),
             scale: Vec3::splat(2.5),
         };
-        doc.layers[1].adjust = ColorAdjust {
+        doc.layer_mut(1).adjust = ColorAdjust {
             hue_deg: 40.0,
             saturation: 0.7,
             brightness: 1.2,
             opacity: 0.8,
         };
-        for i in 0..n {
-            doc.layer_of[i] = (i % 2) as u16;
+        let odd: Vec<u32> = (1..n as u32).step_by(2).collect();
+        doc.move_to_layer(&odd, 1);
+        let states = doc.edit_states(gw_core::Touch::All);
+        for (i, state) in states.iter_mut().enumerate() {
             let flag = match i % 17 {
                 0 => SplatState::HIDDEN,
                 1 => SplatState::LOCKED,
                 2..=5 => SplatState::SELECTED,
                 _ => 0,
             };
-            doc.state[i].set(flag, true);
+            state.set(flag, true);
         }
         doc
     }
@@ -395,9 +402,9 @@ pub(crate) mod tests {
         doc: &Document,
     ) -> (SplatRenderer, GpuSplats) {
         let renderer = SplatRenderer::new(device, wgpu::TextureFormat::Rgba8Unorm);
-        let mut splats = renderer.upload(device, queue, &doc.splats).unwrap();
-        let n = doc.splats.len();
-        splats.write_state(queue, &doc.state, &doc.layer_of, &[0..n]);
+        let mut splats = renderer.upload(device, queue, doc.splats()).unwrap();
+        let n = doc.splats().len();
+        splats.write_state(queue, doc.states(), doc.layer_of(), &[0..n]);
         (renderer, splats)
     }
 
@@ -411,7 +418,7 @@ pub(crate) mod tests {
             selection: None,
             selection_preview: None,
             tint_locked: true,
-            layers: doc.layers.iter().map(LayerParams::from_layer).collect(),
+            layers: doc.layers().iter().map(LayerParams::from_layer).collect(),
             selection_transform: None,
             selection_lattice: None,
             selection_soft: None,

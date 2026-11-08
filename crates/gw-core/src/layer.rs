@@ -9,7 +9,10 @@ use crate::crop::Crop;
 use crate::mesh::{FlatMesh, MeshNode, MeshScene};
 use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
-use crate::{Command, Document, SelectionChange, SelectionMode, SplatCloud, SplatState, Trs};
+use crate::{
+    AddedLayer, Command, Document, SelectionChange, SelectionMode, SplatCloud, SplatState,
+    SplatsMut, Trs,
+};
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -194,7 +197,7 @@ fn logit(p: f32) -> f32 {
 }
 
 /// Bakes a color matrix and opacity factor into the splats at `indices`.
-pub fn bake_color(cloud: &mut SplatCloud, indices: &[u32], color: Mat3, opacity: f32) {
+pub fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3, opacity: f32) {
     let n = cloud.sh_rest_count;
     let per_channel = n / 3;
     let gray = Vec3::splat(0.5);
@@ -221,12 +224,12 @@ pub fn bake_color(cloud: &mut SplatCloud, indices: &[u32], color: Mat3, opacity:
 /// Copies the splats at `indices` with their layers' transforms and color
 /// adjustments baked in, so they look the same without any layer.
 pub fn extract_world(doc: &Document, indices: &[u32]) -> SplatCloud {
-    let mut out = doc.splats.subset(indices);
-    for (layer_index, layer) in doc.layers.iter().enumerate() {
+    let mut out = doc.splats().subset(indices);
+    for (layer_index, layer) in doc.layers().iter().enumerate() {
         let members: Vec<u32> = indices
             .iter()
             .enumerate()
-            .filter(|&(_, &i)| doc.layer_of[i as usize] as usize == layer_index)
+            .filter(|&(_, &i)| doc.layer_of()[i as usize] as usize == layer_index)
             .map(|(j, _)| j as u32)
             .collect();
         if members.is_empty() {
@@ -234,14 +237,14 @@ pub fn extract_world(doc: &Document, indices: &[u32]) -> SplatCloud {
         }
         if layer.adjust != ColorAdjust::IDENTITY {
             bake_color(
-                &mut out,
+                &mut out.slices_mut(),
                 &members,
                 layer.adjust.matrix(),
                 layer.adjust.opacity,
             );
         }
         if layer.transform != Trs::IDENTITY {
-            transform_splats(&mut out, &members, layer.transform.matrix());
+            transform_splats(&mut out.slices_mut(), &members, layer.transform.matrix());
         }
     }
     out
@@ -250,7 +253,7 @@ pub fn extract_world(doc: &Document, indices: &[u32]) -> SplatCloud {
 /// Everything that is visible, flattened to one cloud for export: deleted,
 /// hidden and cropped splats and hidden or removed layers are left out.
 pub fn flatten(doc: &Document) -> SplatCloud {
-    let indices: Vec<u32> = (0..doc.state.len() as u32)
+    let indices: Vec<u32> = (0..doc.states().len() as u32)
         .filter(|&i| doc.is_drawn(i as usize))
         .collect();
     extract_world(doc, &indices)
@@ -260,7 +263,7 @@ pub fn flatten(doc: &Document) -> SplatCloud {
 /// export (hidden faces left out).
 pub fn flatten_meshes(doc: &Document) -> FlatMesh {
     let mut out = FlatMesh::default();
-    for (i, layer) in doc.layers.iter().enumerate() {
+    for (i, layer) in doc.layers().iter().enumerate() {
         if let (Some(scene), true) = (doc.scene_as_shown(i), layer.is_shown()) {
             scene.flatten_into(
                 doc.layer_matrix(i),
@@ -281,7 +284,7 @@ pub fn flatten_meshes(doc: &Document) -> FlatMesh {
 pub fn export_meshes(doc: &Document, root: Mat4) -> MeshScene {
     let mut out = MeshScene::default();
     let mut baker = crate::tint::TintBaker::default();
-    for (i, layer) in doc.layers.iter().enumerate() {
+    for (i, layer) in doc.layers().iter().enumerate() {
         let (Some(scene), true) = (doc.scene_as_shown(i), layer.is_shown()) else {
             continue;
         };
@@ -358,7 +361,7 @@ pub fn select_layer(doc: &Document, layer: usize, mode: SelectionMode) -> Option
         SelectionMode::Intersect => "Intersect Selection with Layer",
     };
     let splats = SelectionChange::from_fn(name, doc, |i, selected| {
-        mode.combine(selected, doc.layer_of[i] as usize == layer)
+        mode.combine(selected, doc.layer_of()[i] as usize == layer)
     });
     let faces = crate::faces::FaceChange::select_layer(name, doc, layer, mode);
     Batch::of(name, [boxed(splats), boxed(faces)])
@@ -395,17 +398,11 @@ pub struct AddLayer {
     /// to the document and reverting takes them back, so the history holds no
     /// second copy of them (gigabytes when duplicating a big scene).
     data: SplatCloud,
-    /// `data`'s own SH count and whether it had a Mip-Splatting filter: the
-    /// document may give the splats more of both (zeros), dropped on revert.
-    data_sh_rest_count: usize,
-    data_has_filter: bool,
     layer: Layer,
     select: bool,
-    /// Filled in on apply, for revert.
-    start: usize,
-    old_sh_rest_count: usize,
-    old_active: usize,
-    old_order: Vec<usize>,
+    /// While applied: what the document needs to take the layer back, and
+    /// the layer that was active before.
+    added: Option<(AddedLayer, usize)>,
 }
 
 impl AddLayer {
@@ -414,15 +411,10 @@ impl AddLayer {
     pub fn new(name: impl Into<String>, data: SplatCloud, layer: Layer, select: bool) -> Self {
         Self {
             name: name.into(),
-            data_sh_rest_count: data.sh_rest_count,
-            data_has_filter: data.filter_3d.is_some(),
             data,
             layer,
             select,
-            start: 0,
-            old_sh_rest_count: 0,
-            old_active: 0,
-            old_order: Vec::new(),
+            added: None,
         }
     }
 
@@ -438,74 +430,30 @@ impl Command for AddLayer {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        self.start = doc.splats.len();
-        self.old_sh_rest_count = doc.splats.sh_rest_count;
-        self.old_active = doc.active_layer;
-        // Keep the richest color data of the two.
-        // Taken (leaving an empty cloud) and dropped after the copy.
-        let data = std::mem::take(&mut self.data);
-        if data.sh_rest_count > doc.splats.sh_rest_count {
-            doc.splats.set_sh_rest_count(data.sh_rest_count);
-        }
-        doc.splats.append(&data);
-        drop(data);
-        let layer = doc.layers.len();
-        doc.layers.push(self.layer.clone());
+        let old_active = doc.active_layer();
+        // Shown right above the active layer.
+        let above = doc
+            .layer_order()
+            .iter()
+            .position(|&l| l == old_active)
+            .map_or(usize::MAX, |p| p + 1);
         let mut state = SplatState::default();
         state.set(SplatState::SELECTED, self.select);
-        doc.state.resize(doc.splats.len(), state);
-        doc.layer_of.resize(doc.splats.len(), layer as u16);
-        // Shown right above the active layer.
-        self.old_order = doc.layer_order.clone();
-        let mut order = doc.layers_in_order();
-        order.retain(|&l| l != layer);
-        let above = order
-            .iter()
-            .position(|&l| l == self.old_active)
-            .map_or(order.len(), |p| p + 1);
-        order.insert(above, layer);
-        doc.layer_order = order;
-        doc.active_layer = layer;
-        // Only the appended splats are new, unless the SH layout grew, which
-        // changes every splat's SH. (The app's sync uploads everything then
-        // and writes no ranges, so marking them all costs it nothing.)
-        let added = self.start..doc.splats.len();
-        if doc.splats.sh_rest_count != self.old_sh_rest_count {
-            doc.dirty.splats.mark_all();
-        } else {
-            doc.dirty.splats.mark_range(added.clone());
-        }
-        doc.dirty.state.mark_range(added);
+        // Taken (leaving an empty cloud): the document drops it once copied.
+        let data = std::mem::take(&mut self.data);
+        let added = doc.add_layer(self.layer.clone(), data, state, above);
+        doc.set_active_layer(added.index());
+        self.added = Some((added, old_active));
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        // Later commands are undone already, so the tail is what apply added.
-        let mut data = doc.splats.split_off(self.start);
-        data.set_sh_rest_count(self.data_sh_rest_count);
-        if !self.data_has_filter {
-            data.filter_3d = None;
-        }
+        let Some((added, old_active)) = self.added.take() else {
+            return;
+        };
+        // Later commands are undone already, so the layer is the last one.
+        let (_, data) = doc.undo_add_layer(added);
         self.data = data;
-        if doc.splats.sh_rest_count != self.old_sh_rest_count {
-            doc.splats.set_sh_rest_count(self.old_sh_rest_count);
-            doc.dirty.splats.mark_all();
-        }
-        if doc
-            .splats
-            .filter_3d
-            .as_ref()
-            .is_some_and(|f| f.iter().all(|&v| v == 0.0))
-        {
-            doc.splats.filter_3d = None;
-        }
-        doc.state.truncate(self.start);
-        doc.layer_of.truncate(self.start);
-        doc.layers.pop();
-        doc.layer_order = std::mem::take(&mut self.old_order);
-        doc.active_layer = self.old_active;
-        // Otherwise nothing to mark: the remaining splats are unchanged (a
-        // missing filter is a zero one), and renderers notice the smaller
-        // count themselves.
+        doc.set_active_layer(old_active);
     }
 }
 
@@ -519,7 +467,7 @@ impl SetLayerOrder {
     /// Moves `layer` right above (or below) layer `target` in the shown
     /// order; `None` if that changes nothing.
     pub fn moving(doc: &Document, layer: usize, target: usize, above: bool) -> Option<Self> {
-        let old = doc.layers_in_order();
+        let old = doc.layer_order().to_vec();
         if layer == target || !old.contains(&target) {
             return None;
         }
@@ -537,12 +485,11 @@ impl Command for SetLayerOrder {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        // Nothing to mark dirty: the order only changes how layers are listed.
-        doc.layer_order = self.new.clone();
+        doc.set_layer_order(self.new.clone());
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        doc.layer_order = self.old.clone();
+        doc.set_layer_order(self.old.clone());
     }
 }
 
@@ -560,12 +507,11 @@ impl Command for SetLayer {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        // Nothing to mark dirty: renderers get layer settings every frame.
-        doc.layers[self.index] = self.new.clone();
+        *doc.layer_mut(self.index) = self.new.clone();
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        doc.layers[self.index] = self.old.clone();
+        *doc.layer_mut(self.index) = self.old.clone();
     }
 }
 
@@ -590,16 +536,16 @@ impl Command for RemoveLayer {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        self.old_active = doc.active_layer;
-        doc.layers[self.index].removed = true;
-        if doc.active_layer == self.index {
-            doc.active_layer = doc.fallback_layer(self.index);
+        self.old_active = doc.active_layer();
+        doc.layer_mut(self.index).removed = true;
+        if doc.active_layer() == self.index {
+            doc.set_active_layer(doc.fallback_layer(self.index));
         }
     }
 
     fn revert(&mut self, doc: &mut Document) {
-        doc.layers[self.index].removed = false;
-        doc.active_layer = self.old_active;
+        doc.layer_mut(self.index).removed = false;
+        doc.set_active_layer(self.old_active);
     }
 }
 
@@ -631,7 +577,7 @@ impl MergeLayer {
     /// Returns `None` if `src` and `dst` are the same layer or hold
     /// different kinds of content (splats and meshes don't mix).
     pub fn new(doc: &Document, src: usize, dst: usize) -> Option<Self> {
-        let (s, d) = (&doc.layers[src], &doc.layers[dst]);
+        let (s, d) = (&doc.layers()[src], &doc.layers()[dst]);
         if src == dst || !s.same_kind(d) {
             return None;
         }
@@ -650,8 +596,8 @@ impl MergeLayer {
                 }
             }
             _ => MergeKind::Splats {
-                indices: (0..doc.layer_of.len() as u32)
-                    .filter(|&i| doc.layer_of[i as usize] as usize == src)
+                indices: (0..doc.layer_of().len() as u32)
+                    .filter(|&i| doc.layer_of()[i as usize] as usize == src)
                     .collect(),
                 local,
                 color,
@@ -662,7 +608,7 @@ impl MergeLayer {
             src,
             dst,
             kind,
-            old_active: doc.active_layer,
+            old_active: doc.active_layer(),
         })
     }
 }
@@ -680,20 +626,17 @@ impl Command for MergeLayer {
                 color,
                 opacity,
             } => {
-                bake_color(&mut doc.splats, indices, *color, *opacity);
-                transform_splats(&mut doc.splats, indices, *local);
-                for &i in indices {
-                    doc.layer_of[i as usize] = self.dst as u16;
-                }
-                doc.dirty.splats.mark_indices(indices);
-                doc.dirty.state.mark_indices(indices);
+                let splats = &mut doc.edit_splats(indices).splats;
+                bake_color(splats, indices, *color, *opacity);
+                transform_splats(splats, indices, *local);
+                doc.move_to_layer(indices, self.dst);
             }
             MergeKind::Meshes { merged, .. } => {
-                doc.layers[self.dst].content = LayerContent::Mesh(merged.clone());
+                doc.layer_mut(self.dst).content = LayerContent::Mesh(merged.clone());
             }
         }
-        doc.layers[self.src].removed = true;
-        doc.active_layer = self.dst;
+        doc.layer_mut(self.src).removed = true;
+        doc.set_active_layer(self.dst);
     }
 
     fn revert(&mut self, doc: &mut Document) {
@@ -704,27 +647,24 @@ impl Command for MergeLayer {
                 color,
                 opacity,
             } => {
-                for &i in indices {
-                    doc.layer_of[i as usize] = self.src as u16;
-                }
-                transform_splats(&mut doc.splats, indices, local.inverse());
-                bake_color(&mut doc.splats, indices, color.inverse(), 1.0 / opacity);
-                doc.dirty.splats.mark_indices(indices);
-                doc.dirty.state.mark_indices(indices);
+                doc.move_to_layer(indices, self.src);
+                let splats = &mut doc.edit_splats(indices).splats;
+                transform_splats(splats, indices, local.inverse());
+                bake_color(splats, indices, color.inverse(), 1.0 / opacity);
             }
             MergeKind::Meshes { old, .. } => {
-                doc.layers[self.dst].content = LayerContent::Mesh(old.clone());
+                doc.layer_mut(self.dst).content = LayerContent::Mesh(old.clone());
             }
         }
-        doc.layers[self.src].removed = false;
-        doc.active_layer = self.old_active;
+        doc.layer_mut(self.src).removed = false;
+        doc.set_active_layer(self.old_active);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{History, SelectionChange};
+    use crate::{DocumentParts, History, SelectionChange};
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);
@@ -780,33 +720,49 @@ mod tests {
         let add = |name: &str| AddLayer::new(name, cloud(1), Layer::new(name), false);
         history.execute(&mut doc, Box::new(add("b")));
         history.execute(&mut doc, Box::new(add("c")));
-        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
+        assert_eq!(doc.layer_order(), [0, 1, 2]);
         // A new layer goes right above the active one, not on top.
-        doc.active_layer = 0;
+        doc.set_active_layer(0);
         history.execute(&mut doc, Box::new(add("d")));
-        assert_eq!(doc.layers_in_order(), [0, 3, 1, 2]);
+        assert_eq!(doc.layer_order(), [0, 3, 1, 2]);
         history.undo(&mut doc);
-        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
-        assert_eq!(doc.active_layer, 0);
+        assert_eq!(doc.layer_order(), [0, 1, 2]);
+        assert_eq!(doc.active_layer(), 0);
 
         // Moving: above or below another layer; nothing if it wouldn't move.
         assert!(SetLayerOrder::moving(&doc, 2, 1, true).is_none());
         let to_bottom = SetLayerOrder::moving(&doc, 2, 0, false).unwrap();
         history.execute(&mut doc, Box::new(to_bottom));
-        assert_eq!(doc.layers_in_order(), [2, 0, 1]);
+        assert_eq!(doc.layer_order(), [2, 0, 1]);
         let up = SetLayerOrder::moving(&doc, 2, 1, true).unwrap();
         history.execute(&mut doc, Box::new(up));
-        assert_eq!(doc.layers_in_order(), [0, 1, 2]);
+        assert_eq!(doc.layer_order(), [0, 1, 2]);
         history.undo(&mut doc);
-        assert_eq!(doc.layers_in_order(), [2, 0, 1]);
+        assert_eq!(doc.layer_order(), [2, 0, 1]);
 
         // Removing the active layer falls back to the one shown below it.
-        doc.active_layer = 0;
+        doc.set_active_layer(0);
         history.execute(&mut doc, Box::new(RemoveLayer::new(0)));
-        assert_eq!(doc.active_layer, 2);
+        assert_eq!(doc.active_layer(), 2);
+    }
+
+    #[test]
+    fn a_saved_layer_order_is_completed() {
         // Stale or repeated entries are ignored; missing layers go on top.
-        doc.layer_order = vec![9, 1, 1];
-        assert_eq!(doc.layers_in_order(), [1, 0, 2]);
+        let doc = Document::from_parts(DocumentParts {
+            splats: cloud(2),
+            states: Vec::new(),
+            layer_of: Vec::new(),
+            layers: vec![Layer::new("a"), Layer::new("b"), Layer::new("c")],
+            layer_order: vec![9, 1, 1],
+            faces: Default::default(),
+            active_layer: 7,
+            units_per_meter: None,
+            plugin_data: Default::default(),
+        })
+        .unwrap();
+        assert_eq!(doc.layer_order(), [1, 0, 2]);
+        assert_eq!(doc.active_layer(), 2);
     }
 
     #[test]
@@ -843,15 +799,15 @@ mod tests {
                 commands: vec![Box::new(none), Box::new(paste)],
             }),
         );
-        assert_eq!(doc.splats.len(), 6);
-        assert_eq!(doc.layers.len(), 2);
-        assert_eq!(doc.active_layer, 1);
+        assert_eq!(doc.splats().len(), 6);
+        assert_eq!(doc.layers().len(), 2);
+        assert_eq!(doc.active_layer(), 1);
         assert_eq!(doc.selected_indices(), [4, 5]);
-        assert_eq!(doc.splats.positions[5], [1.0, 0.0, 0.0]);
+        assert_eq!(doc.splats().positions[5], [1.0, 0.0, 0.0]);
 
         history.undo(&mut doc);
-        assert_eq!(doc.splats.len(), 4);
-        assert_eq!(doc.layers.len(), 1);
+        assert_eq!(doc.splats().len(), 4);
+        assert_eq!(doc.layers().len(), 1);
         assert_eq!(doc.selected_indices(), [0, 1]);
     }
 
@@ -869,8 +825,8 @@ mod tests {
 
         let merge = MergeLayer::new(&doc, 1, 0).unwrap();
         history.execute(&mut doc, Box::new(merge));
-        assert!(doc.layers[1].removed);
-        assert_eq!(doc.layer_of, [0, 0, 0, 0]);
+        assert!(doc.layers()[1].removed);
+        assert_eq!(doc.layer_of(), [0, 0, 0, 0]);
         // Merging must not change how anything looks.
         let after = extract_world(&doc, &[0, 1, 2, 3]);
         for i in 0..4 {
@@ -885,9 +841,9 @@ mod tests {
         }
 
         history.undo(&mut doc);
-        assert!(!doc.layers[1].removed);
+        assert!(!doc.layers()[1].removed);
         // Undo applies the inverse bake: equal up to float rounding.
-        let dc = Vec3::from(doc.splats.sh_dc[2]);
+        let dc = Vec3::from(doc.splats().sh_dc[2]);
         assert!((dc - Vec3::new(0.3, -0.2, 0.5)).length() < 1e-5, "{dc}");
     }
 
@@ -900,12 +856,12 @@ mod tests {
             Box::new(AddLayer::new("Add", cloud(3), Layer::new("b"), false)),
         );
         assert_eq!(flatten(&doc).len(), 5);
-        let mut hidden = doc.layers[1].clone();
+        let mut hidden = doc.layers()[1].clone();
         hidden.visible = false;
         let hide = SetLayer {
             name: "Hide".into(),
             index: 1,
-            old: doc.layers[1].clone(),
+            old: doc.layers()[1].clone(),
             new: hidden,
         };
         history.execute(&mut doc, Box::new(hide));
@@ -915,7 +871,7 @@ mod tests {
         assert_eq!(doc.selected_indices(), [0, 1]);
 
         history.execute(&mut doc, Box::new(RemoveLayer::new(0)));
-        assert_eq!(doc.active_layer, 1);
+        assert_eq!(doc.active_layer(), 1);
         assert_eq!(flatten(&doc).len(), 0);
     }
 
@@ -1023,7 +979,7 @@ mod tests {
             Box::new(AddLayer::mesh("Import", Layer::mesh("m", triangle_scene()))),
         );
         let splats = |doc: &Document| -> Vec<usize> {
-            (0..doc.splats.len())
+            (0..doc.splats().len())
                 .filter(|&i| doc.is_selected(i))
                 .collect()
         };
@@ -1064,7 +1020,7 @@ mod tests {
 
         // A hidden layer gets nothing; Set still clears the rest.
         select(&mut history, &mut doc, 0, SelectionMode::Set);
-        doc.layers[1].visible = false;
+        doc.layer_mut(1).visible = false;
         select(&mut history, &mut doc, 1, SelectionMode::Set);
         assert!(splats(&doc).is_empty());
         assert!(select_layer(&doc, 1, SelectionMode::Add).is_none());
@@ -1083,19 +1039,19 @@ mod tests {
         let b = Layer::mesh("b", triangle_scene());
         history.execute(&mut doc, Box::new(AddLayer::mesh("Import", a)));
         history.execute(&mut doc, Box::new(AddLayer::mesh("Import", b)));
-        assert_eq!(doc.splats.len(), 2);
-        assert_eq!(doc.layers.len(), 3);
-        assert_eq!(doc.active_layer, 2);
+        assert_eq!(doc.splats().len(), 2);
+        assert_eq!(doc.layers().len(), 3);
+        assert_eq!(doc.active_layer(), 2);
         assert!(MergeLayer::new(&doc, 1, 0).is_none());
 
-        let before = doc.layers[1]
+        let before = doc.layers()[1]
             .mesh_scene()
             .unwrap()
             .bounds(doc.layer_matrix(1));
         let merge = MergeLayer::new(&doc, 1, 2).unwrap();
         history.execute(&mut doc, Box::new(merge));
-        assert!(doc.layers[1].removed);
-        let merged = doc.layers[2].mesh_scene().unwrap();
+        assert!(doc.layers()[1].removed);
+        let merged = doc.layers()[2].mesh_scene().unwrap();
         assert_eq!(merged.nodes.len(), 2);
         // The moved node stays where it was.
         let moved = MeshScene {
@@ -1104,10 +1060,10 @@ mod tests {
         assert_eq!(moved.bounds(doc.layer_matrix(2)), before);
 
         history.undo(&mut doc);
-        assert_eq!(doc.layers[2].mesh_scene().unwrap().nodes.len(), 1);
-        assert!(!doc.layers[1].removed);
+        assert_eq!(doc.layers()[2].mesh_scene().unwrap().nodes.len(), 1);
+        assert!(!doc.layers()[1].removed);
         history.undo(&mut doc);
         history.undo(&mut doc);
-        assert_eq!(doc.layers.len(), 1);
+        assert_eq!(doc.layers().len(), 1);
     }
 }

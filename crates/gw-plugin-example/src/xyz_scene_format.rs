@@ -84,16 +84,10 @@ impl ProjectFormat for XyzSceneFormat {
                 document = Some(Document::new(cloud, name));
                 continue;
             };
-            // Every splat records its layer (an index into `layers`), and
-            // `layer_order` is the order the Layers panel shows them in.
-            let layer = doc.layers.len();
-            doc.state
-                .extend(std::iter::repeat_n(SplatState::default(), cloud.len()));
-            doc.layer_of
-                .extend(std::iter::repeat_n(layer as u16, cloud.len()));
-            doc.splats.append(&cloud);
-            doc.layers.push(Layer::new(name));
-            doc.layer_order.push(layer);
+            // A layer of its own, shown on top (the end of the order the
+            // Layers panel shows them in). The document keeps each splat's
+            // state and layer itself.
+            doc.add_layer(Layer::new(name), cloud, SplatState::default(), usize::MAX);
         }
         let document = document.ok_or("no layers")?;
         Ok(Scene {
@@ -112,8 +106,8 @@ impl ProjectFormat for XyzSceneFormat {
             let up = up.map_or("-Y", |(_, name)| name);
             writeln!(text, "camera {ex} {ey} {ez} {tx} {ty} {tz} {up}").unwrap();
         }
-        for i in doc.layers_in_order() {
-            let layer = &doc.layers[i];
+        for &i in doc.layer_order() {
+            let layer = &doc.layers()[i];
             // Removed layers stay in the document for undo; meshes aren't
             // points.
             if layer.removed || !matches!(layer.content, LayerContent::Splats) {
@@ -123,11 +117,11 @@ impl ProjectFormat for XyzSceneFormat {
             let to_world = doc.layer_matrix(i);
             for j in doc.layer_indices(i) {
                 let j = j as usize;
-                if doc.state[j].is_deleted() {
+                if doc.states()[j].is_deleted() {
                     continue;
                 }
-                let p = to_world.transform_point3(Vec3::from(doc.splats.positions[j]));
-                let rgb = sh_dc_to_rgb(doc.splats.sh_dc[j]).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
+                let p = to_world.transform_point3(Vec3::from(doc.splats().positions[j]));
+                let rgb = sh_dc_to_rgb(doc.splats().sh_dc[j]).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
                 let rgb = rgb.round().as_uvec3();
                 writeln!(
                     text,
@@ -195,9 +189,9 @@ layer Blue
     fn layers_and_the_camera_are_read_and_written_back() {
         let scene = read(SCENE).unwrap();
         let doc = &*scene.document;
-        assert_eq!(doc.layers.len(), 2);
-        assert_eq!(doc.layers[1].name, "Blue");
-        assert_eq!(doc.layer_of, [0, 0, 1]);
+        assert_eq!(doc.layers().len(), 2);
+        assert_eq!(doc.layers()[1].name, "Blue");
+        assert_eq!(doc.layer_of(), [0, 0, 1]);
         let camera = scene.camera.as_ref().unwrap();
         assert!(camera.eye().abs_diff_eq(Vec3::new(0.0, -2.0, 5.0), 1e-4));
         assert_eq!(camera.up, UpAxis::NegY);
@@ -207,8 +201,8 @@ layer Blue
         let written = written.into_inner();
         assert!(XyzSceneFormat.sniff(&written));
         let again = XyzSceneFormat.read(&written, &|_| None).unwrap();
-        assert_eq!(again.document.layer_of, doc.layer_of);
-        assert_eq!(again.document.splats.positions, doc.splats.positions);
+        assert_eq!(again.document.layer_of(), doc.layer_of());
+        assert_eq!(again.document.splats().positions, doc.splats().positions);
         let eye = again.camera.unwrap().eye();
         assert!(eye.abs_diff_eq(Vec3::new(0.0, -2.0, 5.0), 1e-4), "{eye}");
     }
