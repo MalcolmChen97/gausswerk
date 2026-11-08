@@ -117,10 +117,6 @@ impl Jobs {
         self.running.as_ref().map(|r| (r.name.as_str(), &r.handle))
     }
 
-    pub fn is_busy(&self) -> bool {
-        self.running.is_some()
-    }
-
     /// Starts `job`, unless one is running already (then `job` fails).
     pub fn start(&mut self, ctx: &egui::Context, job: Job) {
         if self.refuse(&job.handle) {

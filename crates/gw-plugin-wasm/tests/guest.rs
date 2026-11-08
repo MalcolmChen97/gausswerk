@@ -23,7 +23,7 @@ use gw_plugin_api::gw_core::{
     Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
-    CameraFocus, EditorContext, FileFormats, Job, JobError, JobOutput, LightingSettings,
+    Busy, CameraFocus, EditorContext, FileFormats, Job, JobError, JobOutput, LightingSettings,
     MeshFormat, OverlayContext, PickHandle, Reader, Registry, ScenePainter, SelectionSettings,
     SelectionStep, SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, ToolGroup,
     TransformSettings, TransformTarget, ViewInfo, ViewSettings, format_for, icons,
@@ -235,13 +235,9 @@ fn with_context<R>(
         &mut transform,
         &mut lighting,
         &mut view,
-        None,
-        false,
-        None,
+        Busy::default(),
         target,
         camera,
-        None,
-        None,
         actions,
     );
     f(ctx)

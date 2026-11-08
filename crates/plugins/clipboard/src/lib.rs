@@ -116,8 +116,8 @@ impl MenuItem for ClipboardItem {
         match self.action {
             // Copying changes nothing, so it works while edits wait.
             Action::Copy => selected,
-            Action::Cut | Action::Duplicate => ctx.can_edit && selected,
-            Action::Paste => ctx.can_edit && self.clipboard.borrow().splats.is_some(),
+            Action::Cut | Action::Duplicate => ctx.can_edit() && selected,
+            Action::Paste => ctx.can_edit() && self.clipboard.borrow().splats.is_some(),
         }
     }
 

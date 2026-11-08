@@ -1029,7 +1029,7 @@ impl MenuItem for WasmMenuItem {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit && self.instance.broken.get().is_none()
+        ctx.can_edit() && self.instance.broken.get().is_none()
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {

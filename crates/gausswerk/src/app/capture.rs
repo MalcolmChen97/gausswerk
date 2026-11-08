@@ -49,7 +49,7 @@ impl GausswerkApp {
         };
         match ProbeCapture::new(&rs.device, &res.renderer, center, FACE_SIZE) {
             Ok(probe) => {
-                let lighting = crate::lighting::to_render(&self.lighting, self.camera.up);
+                let lighting = crate::lighting::to_render(&self.shared.lighting, self.camera.up);
                 self.environment_capture = Some(EnvironmentCapture {
                     probe,
                     base_rotation: lighting.environment_rotation,
@@ -99,8 +99,8 @@ impl GausswerkApp {
             view: glam::Mat4::IDENTITY,
             proj: glam::Mat4::IDENTITY,
             viewport_px: [1.0; 2],
-            max_sh_degree: self.view_settings.max_sh_degree,
-            mip_filter: self.view_settings.mip_filter,
+            max_sh_degree: self.shared.view_settings.max_sh_degree,
+            mip_filter: self.shared.view_settings.mip_filter,
             selection: None,
             selection_preview: None,
             tint_locked: false,
@@ -161,7 +161,7 @@ impl GausswerkApp {
             &base,
             capture.base_rotation,
         );
-        self.lighting.environment_rotation = 0.0;
+        self.shared.lighting.environment_rotation = 0.0;
         self.use_environment(Some(Arc::new(image)));
         capture.handle.finish(JobOutcome::Done(
             "Captured the environment from the splats.".into(),

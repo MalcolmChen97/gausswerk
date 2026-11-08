@@ -486,7 +486,7 @@ impl AttributePanel {
 
     /// Selects (or previews) with the rules after a change.
     fn apply(&mut self, ctx: &mut EditorContext<'_>) {
-        let can_select = !ctx.selection_busy && ctx.running_job.is_none();
+        let can_select = ctx.can_edit();
         if !(self.changed || self.dragging || self.previewing) || !(self.previewing || can_select) {
             return;
         }

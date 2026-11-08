@@ -46,7 +46,7 @@ impl MenuItem for HalveSelection {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit && ctx.counts.selected > 0
+        ctx.can_edit() && ctx.counts.selected > 0
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {

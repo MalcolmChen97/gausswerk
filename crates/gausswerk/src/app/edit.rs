@@ -256,10 +256,13 @@ impl GausswerkApp {
         let extension = format.extensions().first().copied().unwrap_or("splats");
         let name = format!("{stem}.{extension}");
         let count = cloud.len();
-        if self
-            .loader
-            .save_dialog(ctx, &name, cloud, self.view_settings.mip_filter, format)
-        {
+        if self.loader.save_dialog(
+            ctx,
+            &name,
+            cloud,
+            self.shared.view_settings.mip_filter,
+            format,
+        ) {
             self.status = format!("Saving {} splats…", format_count(count));
         }
     }

@@ -363,7 +363,7 @@ impl Panel for CapturePanel {
             }
         }
         let busy = self.job.ui(ui);
-        let can_edit = ctx.can_edit && !busy;
+        let can_edit = ctx.can_edit() && !busy;
         let why_not = if busy {
             Some("Wait for the capture's job to finish.".to_owned())
         } else {
@@ -571,7 +571,7 @@ impl MenuItem for AttachCapture {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit && !cfg!(target_arch = "wasm32") && capture_layer(ctx.document).is_some()
+        ctx.can_edit() && !cfg!(target_arch = "wasm32") && capture_layer(ctx.document).is_some()
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {

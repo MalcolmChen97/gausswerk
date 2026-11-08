@@ -458,7 +458,7 @@ plugin sandbox, a Web Worker per plugin):
 - While dragged, not while hovering: the app's own tools preview their strokes, not
   what a stroke would hit before it starts. A hover preview would need a GPU selection
   at every move, and while a selection is out the app makes no edits
-  (`selection_busy`), so it would hold edits back for as long as the pointer moves.
+  (`can_edit()`), so it would hold edits back for as long as the pointer moves.
 - The example's Erase Brush shows what it hits red until it's let go; its Tape Measure
   (a ruler, no shortcut: not "Measure", the app's own tool's name) picks at every move,
   shows the surface under the pointer, and measures between two clicks (dots, a line

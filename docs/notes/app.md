@@ -12,7 +12,7 @@
   built against the document it started from); opening a scene cancels it. The status bar
   shows progress and Cancel (after any files being saved, which come first in the accent
   color; see `files.md`), else "Loading…" while a file is read (`Loader::is_loading`). `poll_job` (start of the frame) executes the command, then
-  `run_follow_up` calls the follow-up with an `editor_context!` on `frame_actions` (the
+  `run_follow_up` calls the follow-up with an editor context on `frame_actions` (the
   transform target worked out again after the command), so its actions are done with the
   frame's, before the render that a selection step needs; the job's message is the status.
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
@@ -42,7 +42,7 @@
 - Menu items (`gw_plugin_api::MenuItem`, `Registry::register_menu_item`): a name, a `Menu`
   (Edit / View / Splats), a group (listed together, groups apart, in first-registration order,
   after the app's own entries: `app/menus.rs::layout`), an optional `KeyboardShortcut`, hints,
-  `enabled(ctx)` (default `ctx.can_edit`) and `run(ctx)` with the same `EditorContext` as
+  `enabled(ctx)` (default `ctx.can_edit()`) and `run(ctx)` with the same `EditorContext` as
   panels. The Edit menu's Select All/None/Invert, Select by Attributes… (`ctx.show_panel`),
   Delete, Split Off Selected Faces, Hide/Unhide and Lock/Unlock are `gw_plugin_edit_menu`
   items. Cut/Copy/Paste/Duplicate are `gw_plugin_clipboard` items sharing one
@@ -68,9 +68,12 @@
   `menu_shortcuts` after the app's own (`handle_shortcuts`), matched by the key event's exact
   modifiers (`menus::consume_exact`, also used for tool keys: `consume_shortcut` alone takes
   Alt+T for T); letter and digit shortcuts don't fire while right-dragging (flying). The Controls
-  window lists the items' shortcuts: the View menu's under Camera, the rest under Editing. `EditorContext` carries `can_edit`, `counts` and `face_counts`;
-  the app builds it with the `editor_context!` macro (field-by-field borrows, so a tool, panel
-  or item can be borrowed from the registry meanwhile).
+  window lists the items' shortcuts: the View menu's under Camera, the rest under Editing. `EditorContext` carries `counts` and `face_counts`,
+  and answers `can_edit()` / `why_no_edit()` from a private `Busy` (selection out, job
+  running, project saving: `GausswerkApp::busy`, which the app's own `can_edit` uses too).
+  The app builds it with `Shared::context` (`app/shared.rs`): what the context lends lives
+  in the `shared` field, so the method borrows only that field and a tool, panel or item
+  can be borrowed from the registry meanwhile.
 - Plugin state. Settings between sessions: `Tool` / `Panel` / `MenuItem::save_settings` →
   `Option<String>` (the API re-exports `serde` and `serde_json`; derive with
   `#[serde(crate = "gw_plugin_api::serde")]`) and `load_settings(&str)`;

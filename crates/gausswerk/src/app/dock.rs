@@ -458,10 +458,7 @@ impl GausswerkApp {
             self.request_focus(pos, ui.ctx().pixels_per_point());
         }
 
-        let selection_busy = self.pending_selection.is_some()
-            && self
-                .with_gpu_splats(|splats, _| splats.selection_pending())
-                .unwrap_or(false);
+        let busy = self.busy();
         let camera = self.camera_focus();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
@@ -479,7 +476,7 @@ impl GausswerkApp {
         // The tool's actions are kept apart first, to see whether it is
         // previewing a transform (which panels then show next frame).
         let mut actions = Vec::new();
-        let editor = editor_context!(self, doc, target, camera, selection_busy, &mut actions);
+        let editor = self.shared.context(doc, busy, target, camera, &mut actions);
         // While the local axes are edited, their gizmo takes the tool's place.
         // `dyn Tool` lets either one be used through the same reference.
         // (Disjoint field borrows: the tool comes from `registry`, or is the
@@ -598,21 +595,21 @@ impl GausswerkApp {
                 ui.label(format_count(doc.splats().len()));
                 ui.end_row();
                 ui.label("Deleted");
-                ui.label(format_count(self.counts.deleted));
+                ui.label(format_count(self.shared.counts.deleted));
                 ui.end_row();
                 ui.label("Selected");
-                ui.label(format_count(self.counts.selected));
+                ui.label(format_count(self.shared.counts.selected));
                 ui.end_row();
-                if self.face_counts.selected > 0 {
+                if self.shared.face_counts.selected > 0 {
                     ui.label("Selected faces");
-                    ui.label(format_count(self.face_counts.selected));
+                    ui.label(format_count(self.shared.face_counts.selected));
                     ui.end_row();
                 }
                 ui.label("Hidden");
-                ui.label(format_count(self.counts.hidden));
+                ui.label(format_count(self.shared.counts.hidden));
                 ui.end_row();
                 ui.label("Locked");
-                ui.label(format_count(self.counts.locked));
+                ui.label(format_count(self.shared.counts.locked));
                 ui.end_row();
                 ui.label("SH coefficients");
                 ui.label(format!("{} per splat", 3 + doc.splats().sh_rest_count));
@@ -680,12 +677,14 @@ impl GausswerkApp {
     /// Draws the plugin panel `title`, in its tab or its dialog.
     pub(super) fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let mut ctx = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        let mut ctx = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         let Some(panel) = self
             .registry
             .panels_mut()

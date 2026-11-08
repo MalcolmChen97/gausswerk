@@ -99,10 +99,10 @@ impl GausswerkApp {
         self.sync_gpu();
         Some(Scene {
             document: Arc::clone(self.document.as_ref()?),
-            environment: self.environment.clone(),
+            environment: self.shared.environment.clone(),
             camera: Some(scene_camera(&self.camera)),
-            view: Some(self.view_settings.clone()),
-            lighting: Some(self.lighting.clone()),
+            view: Some(self.shared.view_settings.clone()),
+            lighting: Some(self.shared.lighting.clone()),
         })
     }
 
@@ -406,10 +406,10 @@ impl GausswerkApp {
             return;
         };
         if let Some(view) = view {
-            self.view_settings = view;
+            self.shared.view_settings = view;
         }
         if let Some(lighting) = lighting {
-            self.lighting = lighting;
+            self.shared.lighting = lighting;
         }
         self.set_document(name, document);
         // After `set_document`, which frames the scene.

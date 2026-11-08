@@ -127,16 +127,14 @@ impl GausswerkApp {
         }
         ui.separator();
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let mut editor = match (&self.document, self.frame_target) {
-            (Some(doc), Some(target)) => Some(editor_context!(
-                self,
-                doc,
-                target,
-                camera,
-                busy,
-                &mut self.frame_actions
-            )),
+            (Some(doc), Some(target)) => {
+                Some(
+                    self.shared
+                        .context(doc, busy, target, camera, &mut self.frame_actions),
+                )
+            }
             _ => None,
         };
         let items = self.registry.menu_items_mut();
@@ -187,11 +185,13 @@ impl GausswerkApp {
                 .collect()
         });
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
         };
-        let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         for item in self.registry.menu_items_mut() {
             if let Some(command) = item.clipboard() {
                 for (_, pasted) in clipboard.iter().filter(|(c, _)| *c == command) {
@@ -240,12 +240,14 @@ impl GausswerkApp {
     #[cfg(test)]
     pub(super) fn run_menu_item(&mut self, name: &str) {
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let target = self.transform_target();
         let (Some(doc), Some(target)) = (&self.document, target) else {
             return;
         };
-        let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         let item = self
             .registry
             .menu_items_mut()

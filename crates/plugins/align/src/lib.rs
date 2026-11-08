@@ -215,8 +215,8 @@ impl AlignTool {
         let Some(fit) = self.ok_fit() else {
             return;
         };
-        if let Some(job) = ctx.running_job {
-            self.note = Some(format!("Wait for {job} to finish"));
+        if let Some(why) = ctx.why_no_edit() {
+            self.note = Some(why);
             return;
         }
         let motion = fit.motion;

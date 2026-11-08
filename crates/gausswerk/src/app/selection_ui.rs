@@ -37,7 +37,10 @@ fn selected_text(splats: usize, faces: usize) -> String {
 
 impl GausswerkApp {
     fn selected(&self) -> (usize, usize) {
-        (self.counts.selected, self.face_counts.selected)
+        (
+            self.shared.counts.selected,
+            self.shared.face_counts.selected,
+        )
     }
 
     /// Points the camera at the selection, close enough to fill the view.
@@ -64,14 +67,16 @@ impl GausswerkApp {
             return;
         }
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             return;
         };
-        // Made before the closure: the macro calls `self.can_edit()`, which
-        // borrows all of `self`, and the closure may then only borrow the
-        // fields it uses (`editor` and `self.registry` don't overlap).
-        let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        // Made before the closure, which may then only borrow the fields it
+        // uses (`editor` borrows `self.shared`, which `self.registry`
+        // doesn't overlap).
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         let mut frame = false;
         egui::Area::new(egui::Id::new("selection_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)

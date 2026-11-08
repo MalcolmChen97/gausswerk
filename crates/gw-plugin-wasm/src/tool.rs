@@ -359,7 +359,7 @@ impl WasmTool {
                 (true, true) => (PointerKind::Drag, at),
                 (true, false) => return None,
             }
-        } else if let (true, Some(pos)) = (ctx.can_edit, hover) {
+        } else if let (true, Some(pos)) = (ctx.can_edit(), hover) {
             let at = ctx.to_viewport_px(pos);
             match (pressed && !modifiers.alt, moved(at)) {
                 (true, _) => (PointerKind::Press, at),
@@ -716,7 +716,7 @@ impl Tool for WasmTool {
         if self.instance.broken.get().is_some() {
             return;
         }
-        if ctx.can_edit {
+        if ctx.can_edit() {
             for key in claimed {
                 self.send_key(ctx, key);
             }

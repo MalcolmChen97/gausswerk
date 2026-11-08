@@ -404,7 +404,7 @@ pub trait MenuItem {
 
     /// Whether it can run now. By default while the document can be edited.
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit
+        ctx.can_edit()
     }
 
     /// Runs it: clicked, or its shortcut pressed.
@@ -901,6 +901,45 @@ pub struct BakeRequest {
     pub style: SplatStyle,
 }
 
+/// What keeps edits from running now. The app fills it in; tools and panels
+/// ask [`EditorContext::can_edit`] and [`EditorContext::why_no_edit`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Busy {
+    /// A selection is still being worked out or read back from the GPU.
+    pub selection: bool,
+    /// The name of the background job running, if any.
+    pub job: Option<String>,
+    /// A project save is writing the document.
+    pub saving: bool,
+}
+
+impl Busy {
+    /// Whether nothing keeps edits from running.
+    pub fn allows_edits(&self) -> bool {
+        !self.selection && self.job.is_none() && !self.saving
+    }
+
+    /// Why edits don't run now (`None` when they do).
+    pub fn why_no_edit(&self) -> Option<String> {
+        if self.job.is_some() {
+            self.why_no_job()
+        } else if self.selection {
+            Some("Wait for the selection to finish.".into())
+        } else if self.saving {
+            Some("Wait for the project to be saved.".into())
+        } else {
+            None
+        }
+    }
+
+    /// Why no background job can start now: another one runs.
+    pub fn why_no_job(&self) -> Option<String> {
+        self.job
+            .as_ref()
+            .map(|job| format!("{job} is running. Wait for it to finish."))
+    }
+}
+
 /// The editor as seen by tools and panels for one frame.
 pub struct EditorContext<'a> {
     pub document: &'a Document,
@@ -913,12 +952,6 @@ pub struct EditorContext<'a> {
     pub view_settings: &'a mut ViewSettings,
     /// The environment map lighting the scene; `None`: the default sky.
     pub environment: Option<&'a HdrImage>,
-    /// True while a finished selection is still being read back from the GPU.
-    /// Tools shouldn't start a new selection until it clears.
-    pub selection_busy: bool,
-    /// The name of the background job running, if any. The document can't
-    /// be edited until it ends, and no other job can start.
-    pub running_job: Option<&'a str>,
     pub target: TransformTarget,
     pub camera: CameraFocus,
     /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
@@ -927,12 +960,8 @@ pub struct EditorContext<'a> {
     /// The last histograms counted for anyone's request
     /// ([`EditorContext::request_histograms`]); check their `tag`.
     pub histograms: Option<&'a Histograms>,
-    /// The SH bands each layer uses, counted in the background (set by
-    /// the app after [`EditorContext::new`]).
+    /// The SH bands each layer uses, counted in the background.
     pub sh_usage: Option<&'a ShUsage>,
-    /// Whether edits run now: no selection is being read back, no job runs
-    /// and no project is being saved. Edits asked for meanwhile are dropped.
-    pub can_edit: bool,
     /// Selected, hidden, locked and deleted splats (counted once per edit).
     pub counts: StateCounts,
     /// Selected, hidden and locked mesh faces.
@@ -945,11 +974,15 @@ pub struct EditorContext<'a> {
     /// the menu. Check it's yours before pasting (it may come from another
     /// program).
     pub pasted: Option<&'a str>,
+    // Private, so that plugins ask `can_edit()` and can't each work out
+    // their own (incomplete) answer from the parts.
+    busy: Busy,
     actions: &'a mut Vec<ToolAction>,
 }
 
 impl<'a> EditorContext<'a> {
-    /// Called by the app.
+    /// Called by the app, which then fills in the optional fields it has
+    /// (`environment`, `histograms`, `counts` and so on).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         document: &'a Document,
@@ -957,13 +990,9 @@ impl<'a> EditorContext<'a> {
         transform: &'a mut TransformSettings,
         lighting: &'a mut LightingSettings,
         view_settings: &'a mut ViewSettings,
-        environment: Option<&'a HdrImage>,
-        selection_busy: bool,
-        running_job: Option<&'a str>,
+        busy: Busy,
         target: TransformTarget,
         camera: CameraFocus,
-        tool_preview: Option<Mat4>,
-        histograms: Option<&'a Histograms>,
         actions: &'a mut Vec<ToolAction>,
     ) -> Self {
         Self {
@@ -972,41 +1001,38 @@ impl<'a> EditorContext<'a> {
             transform,
             lighting,
             view_settings,
-            environment,
-            selection_busy,
-            running_job,
+            environment: None,
             target,
             camera,
-            tool_preview,
-            histograms,
+            tool_preview: None,
+            histograms: None,
             sh_usage: None,
-            can_edit: !selection_busy && running_job.is_none(),
             counts: StateCounts::default(),
             face_counts: FaceCounts::default(),
             splat_colors: None,
             pasted: None,
+            busy,
             actions,
         }
+    }
+
+    /// Whether edits run now: no selection is being worked out, no job runs
+    /// and no project is being saved. Edits asked for meanwhile are dropped,
+    /// and so are selections: check this before starting one too.
+    pub fn can_edit(&self) -> bool {
+        self.busy.allows_edits()
     }
 
     /// Why edits don't run now (`None` when [`Self::can_edit`]), for the
     /// tooltip of a disabled button: see `gw_plugin_kit::widgets::add_unless`.
     pub fn why_no_edit(&self) -> Option<String> {
-        if self.can_edit {
-            None
-        } else if self.running_job.is_some() {
-            self.why_no_job()
-        } else if self.selection_busy {
-            Some("Wait for the selection to finish.".into())
-        } else {
-            Some("Wait for the project to be saved.".into())
-        }
+        self.busy.why_no_edit()
     }
 
-    /// Why no background job can start now: another one runs.
+    /// Why no background job can start now: another one runs (`None`: one
+    /// can start).
     pub fn why_no_job(&self) -> Option<String> {
-        self.running_job
-            .map(|job| format!("{job} is running. Wait for it to finish."))
+        self.busy.why_no_job()
     }
 
     /// Runs an edit through the undo history.
@@ -1205,7 +1231,7 @@ impl<'a> EditorContext<'a> {
     /// Runs `work` in the background (see [`Job`]): it gets a [`Progress`]
     /// to report to and check for cancellation, and returns the edit to make.
     /// The handle follows the job. If another job is running, this one fails
-    /// at once (check [`EditorContext::running_job`] first).
+    /// at once (check [`EditorContext::why_no_job`] first).
     pub fn run_job(
         &mut self,
         name: impl Into<String>,

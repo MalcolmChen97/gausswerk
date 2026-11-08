@@ -65,7 +65,7 @@ impl MenuItem for EditCommand {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit && (self.applies)(ctx)
+        ctx.can_edit() && (self.applies)(ctx)
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {

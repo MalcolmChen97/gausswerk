@@ -58,8 +58,7 @@ const MODE_KEYS: &str = "Shift: add · Ctrl: subtract · Shift+Ctrl: intersect";
 /// Alt + left drag is left to the camera.
 fn starts_selection(ctx: &ToolContext<'_>) -> bool {
     ctx.response.hovered()
-        && !ctx.selection_busy
-        && ctx.running_job.is_none()
+        && ctx.can_edit()
         && ctx
             .ui
             .input(|i| i.pointer.primary_pressed() && !i.modifiers.alt)

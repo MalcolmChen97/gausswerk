@@ -1,36 +1,3 @@
-/// Builds the [`gw_plugin_api::EditorContext`] that tools, panels and menu
-/// items get. A macro rather than a method: a method would borrow all of the
-/// app for as long as the context lives, while the code a macro expands to
-/// borrows the fields it names one by one, so the caller can hold a tool or
-/// panel from `self.registry` alongside. (`macro_rules!` macros are only
-/// visible below their definition, so this goes before the `mod` lines.)
-macro_rules! editor_context {
-    ($app:expr, $document:expr, $target:expr, $camera:expr, $selection_busy:expr, $actions:expr) => {{
-        let can_edit = $app.can_edit();
-        let mut ctx = gw_plugin_api::EditorContext::new(
-            $document,
-            &mut $app.selection_settings,
-            &mut $app.transform_settings,
-            &mut $app.lighting,
-            &mut $app.view_settings,
-            $app.environment.as_deref(),
-            $selection_busy,
-            $app.jobs.running().map(|(name, _)| name),
-            $target,
-            $camera,
-            $app.tool_preview,
-            $app.histograms.as_ref(),
-            $actions,
-        );
-        ctx.sh_usage = Some(&$app.sh_usage);
-        ctx.can_edit = can_edit;
-        ctx.counts = $app.counts;
-        ctx.face_counts = $app.face_counts;
-        ctx.splat_colors = $app.splat_colors.as_ref();
-        ctx
-    }};
-}
-
 mod about;
 mod axes_editor;
 mod capture;
@@ -48,6 +15,7 @@ mod properties;
 #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
 mod sandboxed;
 mod selection_ui;
+mod shared;
 mod toasts;
 mod toolbar;
 mod welcome;
@@ -59,22 +27,20 @@ use std::sync::Arc;
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
-use gw_core::attributes::{HistogramRequest, Histograms};
+use gw_core::attributes::HistogramRequest;
 use gw_core::environment::HdrImage;
 use gw_core::faces::{self, FaceChange, FaceCounts, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::{Id, MeshScene};
 use gw_core::paint::PaintPreview;
-use gw_core::sh_bands::ShUsage;
 use gw_core::soft::SoftField;
 use gw_core::{
     Batch, Command, DepthLimit, Document, History, SelectionChange, SelectionMode, SelectionShape,
-    SelectionStats, ShaderColors, ShaderValues, SplatCloud, StateCounts, boxed,
+    SelectionStats, ShaderValues, SplatCloud, StateCounts, boxed,
     transform::{rotation_part, transform_command_soft},
 };
 use gw_plugin_api::{
-    CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
-    SelectionKey, SelectionSettings, StrokeUse, ToolAction, TransformSettings, TransformTarget,
-    ValuesHandle,
+    Busy, CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, PickHandle,
+    SelectionKey, StrokeUse, ToolAction, TransformTarget, ValuesHandle,
 };
 use gw_plugin_kit::widgets::{self, format_count};
 use gw_render::{
@@ -171,10 +137,8 @@ pub struct GausswerkApp {
     walk_settings: WalkSettings,
     /// Mouse look smoothing, cursor locking and speed preferences.
     navigation: Navigation,
-    view_settings: ViewSettings,
-    lighting: LightingSettings,
-    /// The environment map lighting meshes; `None` = the default sky.
-    environment: Option<Arc<HdrImage>>,
+    /// What tools and panels see of the app ([`shared::Shared::context`]).
+    shared: shared::Shared,
     /// The environment loaded (or the default sky), which shows where an
     /// environment captured from the splats has no splats.
     environment_base: Option<Arc<HdrImage>>,
@@ -182,11 +146,8 @@ pub struct GausswerkApp {
     /// The environment map's irradiance, for relighting splats.
     environment_irradiance: crate::lighting::IrradianceCache,
     shadow_region: crate::lighting::ShadowRegion,
-    selection_settings: SelectionSettings,
-    transform_settings: TransformSettings,
-    /// What the active tool previewed last frame (shown live in panels), and
-    /// what it previews this frame.
-    tool_preview: Option<Mat4>,
+    /// What the active tool previews this frame (`shared.tool_preview`
+    /// next frame).
     next_tool_preview: Option<Mat4>,
     theme: Theme,
     /// The active workspace's layout.
@@ -208,20 +169,16 @@ pub struct GausswerkApp {
     /// The last edit, if it is a selection made with a key (see
     /// `SelectionStep::amend`): the key and the document state it made.
     amendable: Option<(SelectionKey, Id, u64)>,
-    /// Histograms a panel asked for this frame, and the last ones counted.
+    /// Histograms a panel asked for this frame (`shared.histograms`: the
+    /// last ones counted).
     histogram_request: Option<HistogramRequest>,
-    histograms: Option<Histograms>,
     /// A plugin's per-splat values waiting their turn
     /// ([`ToolAction::ComputeValues`]), and the ones the GPU works on.
     values_request: Option<(ShaderValues, ValuesHandle)>,
     values_waiting: Option<ValuesHandle>,
-    /// A plugin's colors for the splats ([`ToolAction::SetSplatColors`]).
-    splat_colors: Option<ShaderColors>,
     /// What plugins draw in the 3D scene this frame, gathered while the
     /// viewport tab runs them and drawn with the frame.
     scene_painter: gw_plugin_api::ScenePainter,
-    /// The SH bands each layer uses (Layers panel), counted a bit per frame.
-    sh_usage: ShUsage,
     /// Finding the surface point at a pixel, for focus or a tool: the pick to
     /// request this frame (viewport pixels), the one being read back, and a
     /// tool's pick waiting for that one to finish.
@@ -260,15 +217,11 @@ pub struct GausswerkApp {
     backdrop: Option<Backdrop>,
     /// Last viewport rectangle, in points.
     viewport_rect: egui::Rect,
-    /// Cached so the UI doesn't count millions of splats every frame.
-    counts: StateCounts,
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
     /// The document revision and previewed meshes (their primitives) the
     /// GPU's mesh cache last held (synced in the viewport paint).
     preview_meshes: Option<(u64, Vec<Id>)>,
-    /// Selected, hidden and locked mesh faces, counted with `counts`.
-    face_counts: FaceCounts,
     /// The vertex indices of the selected (and locked) faces, by
     /// `FaceBits::id`, to highlight them.
     face_highlights: HashMap<Id, HighlightFaces>,
@@ -523,16 +476,11 @@ impl GausswerkApp {
             walk: Walk::default(),
             walk_settings: WalkSettings::default(),
             navigation: Navigation::default(),
-            view_settings: ViewSettings::default(),
-            lighting: LightingSettings::default(),
-            environment: None,
+            shared: shared::Shared::default(),
             environment_base: None,
             environment_capture: None,
             environment_irradiance: Default::default(),
             shadow_region: Default::default(),
-            selection_settings: SelectionSettings::default(),
-            transform_settings: TransformSettings::default(),
-            tool_preview: None,
             next_tool_preview: None,
             theme: Theme::default(),
             dock: dock::default_layout(&panels),
@@ -544,12 +492,9 @@ impl GausswerkApp {
             unsent_selection: None,
             amendable: None,
             histogram_request: None,
-            histograms: None,
             values_request: None,
             values_waiting: None,
-            splat_colors: None,
             scene_painter: gw_plugin_api::ScenePainter::new(1.0),
-            sh_usage: ShUsage::default(),
             pick_request: None,
             pending_pick: None,
             queued_pick: None,
@@ -567,10 +512,8 @@ impl GausswerkApp {
             viewport_slot: None,
             backdrop: None,
             viewport_rect: egui::Rect::NOTHING,
-            counts: StateCounts::default(),
             counted_revision: None,
             preview_meshes: None,
-            face_counts: FaceCounts::default(),
             drawn_faces: HashMap::new(),
             last_face_stroke: None,
             moved_faces: None,
@@ -609,7 +552,7 @@ impl GausswerkApp {
             }
             app.recent_files = saved.recent_files;
             app.theme = saved.theme;
-            app.view_settings = saved.view;
+            app.shared.view_settings = saved.view;
             app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
             app.camera.fly_speed = saved.fly_speed;
             if saved.orthographic {
@@ -619,7 +562,7 @@ impl GausswerkApp {
                 .fov_degrees
                 .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
                 .to_radians();
-            app.lighting = saved.lighting;
+            app.shared.lighting = saved.lighting;
             app.walk_settings = saved.walk;
             app.navigation.settings = saved.navigation;
             app.registry.load_settings(&saved.plugin_settings);
@@ -696,7 +639,7 @@ impl GausswerkApp {
                 // The file says it was trained with anti-aliasing; without
                 // that, there's no way to tell, so keep the user's choice.
                 if antialiased {
-                    self.view_settings.mip_filter = true;
+                    self.shared.view_settings.mip_filter = true;
                 }
                 if import {
                     self.import_layer(loaded.name, cloud);
@@ -736,7 +679,7 @@ impl GausswerkApp {
 
     /// Lights with `image` (`None`: the default sky).
     fn use_environment(&mut self, image: Option<Arc<HdrImage>>) {
-        self.environment = image;
+        self.shared.environment = image;
         if let Some(rs) = &self.render_state
             && let Some(res) = rs
                 .renderer
@@ -745,9 +688,9 @@ impl GausswerkApp {
                 .get_mut::<ViewportResources>()
         {
             res.scene
-                .set_environment(&rs.device, &rs.queue, self.environment.as_deref());
+                .set_environment(&rs.device, &rs.queue, self.shared.environment.as_deref());
         }
-        if let Some(env) = &self.environment {
+        if let Some(env) = &self.shared.environment {
             self.status = format!("Environment: {}", env.name);
         }
     }
@@ -768,15 +711,15 @@ impl GausswerkApp {
         self.pending_selection = None;
         self.unsent_selection = None;
         self.amendable = None;
-        self.histograms = None;
+        self.shared.histograms = None;
         self.target_cache = None;
         self.frame_hint = None;
         self.frames.clear();
         self.target_stats = None;
-        self.counts = StateCounts::default();
+        self.shared.counts = StateCounts::default();
         self.counted_revision = None;
         self.preview_meshes = None;
-        self.face_counts = FaceCounts::default();
+        self.shared.face_counts = FaceCounts::default();
         self.drawn_faces.clear();
         self.last_face_stroke = None;
         self.moved_faces = None;
@@ -811,12 +754,12 @@ impl GausswerkApp {
     /// with a tool that uses it, and something selected. Made again when
     /// the document or the radius changes.
     fn soft_field(&mut self) -> Option<Arc<SoftField>> {
-        let settings = self.transform_settings;
+        let settings = self.shared.transform_settings;
         let uses = !self.editing_axes
             && self
                 .active_tool
                 .is_some_and(|i| self.registry.tools_mut()[i].uses_soft_selection());
-        let selected = self.counts.selected > 0 || self.face_counts.selected > 0;
+        let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         let doc = self
             .document
             .as_ref()
@@ -840,16 +783,23 @@ impl GausswerkApp {
     /// current state, and for a background job, whose edit will be made
     /// against the document it started from.
     fn can_edit(&self) -> bool {
-        self.document.is_some()
-            && self.pending_selection.is_none()
-            && !self.jobs.is_busy()
-            && !self.is_saving()
+        self.document.is_some() && self.busy().allows_edits()
+    }
+
+    /// What keeps edits from running now, for the plugins'
+    /// [`gw_plugin_api::EditorContext`].
+    fn busy(&self) -> Busy {
+        Busy {
+            selection: self.pending_selection.is_some(),
+            job: self.jobs.running().map(|(name, _)| name.to_owned()),
+            saving: self.is_saving(),
+        }
     }
 
     /// The lighting the viewport renders with: the scene's, on the theme's
     /// background.
     fn viewport_lighting(&self) -> gw_render::Lighting {
-        let mut lighting = lighting::to_render(&self.lighting, self.camera.up);
+        let mut lighting = lighting::to_render(&self.shared.lighting, self.camera.up);
         let (bottom, top) = self.theme.viewport_background();
         let srgb = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
         lighting.background_color = srgb(bottom);
@@ -861,14 +811,8 @@ impl GausswerkApp {
     fn why_no_edit(&self) -> Option<String> {
         if self.document.is_none() {
             Some("Open a file first.".into())
-        } else if let Some((job, _)) = self.jobs.running() {
-            Some(format!("{job} is running. Wait for it to finish."))
-        } else if self.pending_selection.is_some() {
-            Some("Wait for the selection to finish.".into())
-        } else if self.is_saving() {
-            Some("Wait for the project to be saved.".into())
         } else {
-            None
+            self.busy().why_no_edit()
         }
     }
 
@@ -953,11 +897,11 @@ impl GausswerkApp {
                     ui.spinner();
                     ui.label("Loading…");
                 } else if self.document.is_some() {
-                    let selected = match self.face_counts.selected {
-                        0 => format!("{} selected", format_count(self.counts.selected)),
+                    let selected = match self.shared.face_counts.selected {
+                        0 => format!("{} selected", format_count(self.shared.counts.selected)),
                         n => format!(
                             "{} splats and {} faces selected",
-                            format_count(self.counts.selected),
+                            format_count(self.shared.counts.selected),
                             format_count(n)
                         ),
                     };
@@ -1038,11 +982,13 @@ impl GausswerkApp {
         let camera = self.camera_focus();
         // Worked out again after the edit (and kept for the frame).
         let target = self.transform_target();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, target) else {
             return;
         };
-        let mut editor = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         follow_up(&mut editor);
     }
 
@@ -1079,9 +1025,9 @@ impl GausswerkApp {
     /// Whether the selection's local axes are being edited this frame: the
     /// Edit toggle is on, or D is held. Only with a selection.
     fn update_axes_editing(&mut self, ctx: &egui::Context) {
-        let has_selection = self.counts.selected > 0 || self.face_counts.selected > 0;
+        let has_selection = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         if !has_selection {
-            self.transform_settings.edit_axes = false;
+            self.shared.transform_settings.edit_axes = false;
         }
         let hold_d = !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| {
@@ -1089,10 +1035,10 @@ impl GausswerkApp {
             });
         self.editing_axes = self.document.is_some()
             && has_selection
-            && (self.transform_settings.edit_axes || hold_d);
+            && (self.shared.transform_settings.edit_axes || hold_d);
         if self.editing_axes {
             // Editing them only makes sense if they're used.
-            self.transform_settings.orientation = gw_plugin_api::Orientation::Local;
+            self.shared.transform_settings.orientation = gw_plugin_api::Orientation::Local;
         }
     }
 
@@ -1176,7 +1122,7 @@ impl GausswerkApp {
     /// The Range depth limit to show in the viewport: while a selection tool
     /// that would use it is active (not while editing axes).
     fn shown_depth_range(&mut self) -> Option<[f32; 2]> {
-        let DepthLimit::Range { near, far } = self.selection_settings.depth else {
+        let DepthLimit::Range { near, far } = self.shared.selection_settings.depth else {
             return None;
         };
         let i = self.active_tool.filter(|_| !self.editing_axes)?;
@@ -1438,7 +1384,7 @@ impl GausswerkApp {
             return;
         };
         if histograms.is_some() {
-            self.histograms = histograms;
+            self.shared.histograms = histograms;
         }
         if pending {
             // Keep polling the readback even if nothing else moves.
@@ -1504,7 +1450,7 @@ impl GausswerkApp {
             return;
         };
         let dirty = doc.take_dirty();
-        self.sh_usage.mark(&dirty);
+        self.shared.sh_usage.mark(&dirty);
         // Every edit bumps the revision; some (like undoing a paste) change
         // the splat count, or only layers, without marking any splat.
         let edited = self.counted_revision != Some(doc.revision());
@@ -1512,8 +1458,8 @@ impl GausswerkApp {
             return;
         }
         if edited {
-            self.counts = doc.state_counts();
-            self.face_counts = doc.face_counts();
+            self.shared.counts = doc.state_counts();
+            self.shared.face_counts = doc.face_counts();
             self.counted_revision = Some(doc.revision());
             self.drawn_faces = doc
                 .drawn_faces()
@@ -1704,7 +1650,7 @@ impl GausswerkApp {
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
                 ToolAction::BakeMesh(request, handle) => match &self.document {
                     Some(doc) => {
-                        let lighting = lighting::to_render(&self.lighting, self.camera.up);
+                        let lighting = lighting::to_render(&self.shared.lighting, self.camera.up);
                         self.jobs.start_bake(ctx, doc, &request, lighting, handle);
                     }
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
@@ -1715,7 +1661,7 @@ impl GausswerkApp {
                         replaced.finish(Err("Replaced by a newer request.".into()));
                     }
                 }
-                ToolAction::SetSplatColors(colors) => self.splat_colors = colors,
+                ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
                 ToolAction::Pick(px, handle) => {
                     self.request_tool_pick(px, handle, ctx.pixels_per_point());
                 }
@@ -1818,7 +1764,7 @@ impl GausswerkApp {
         // Selected faces being transformed show moved (worked out again
         // only when the move or the document changes).
         let moved_faces = match preview {
-            Some(delta) if self.face_counts.selected > 0 || soft.is_some() => {
+            Some(delta) if self.shared.face_counts.selected > 0 || soft.is_some() => {
                 let key = (
                     doc.revision(),
                     delta,
@@ -1869,9 +1815,9 @@ impl GausswerkApp {
         let mut selection_transform = None;
         if let Some(delta) = preview {
             // (Soft selection moves splats near selected faces too.)
-            if self.counts.selected > 0 || soft.is_some() {
+            if self.shared.counts.selected > 0 || soft.is_some() {
                 selection_transform = Some(delta);
-            } else if self.face_counts.selected > 0 {
+            } else if self.shared.face_counts.selected > 0 {
                 // Only the faces move (shown above).
             } else if let Some(active) = layers.get_mut(doc.active_layer()) {
                 // Nothing selected: the whole active layer moves.
@@ -1909,7 +1855,7 @@ impl GausswerkApp {
             self.pending_selection.as_ref(),
             doc,
             &mut self.face_highlights,
-            [tint_selected, self.view_settings.tint_locked],
+            [tint_selected, self.shared.view_settings.tint_locked],
             masks_faces(self.render_state.as_ref()),
         );
         let highlights = placed
@@ -1931,9 +1877,10 @@ impl GausswerkApp {
             .shadow_region
             .get(doc, || edit::scene_sphere(doc, None));
         let relight = lighting::relight(
-            &self.lighting,
+            &self.shared.lighting,
             self.camera.up,
-            self.environment_irradiance.get(self.environment.as_deref()),
+            self.environment_irradiance
+                .get(self.shared.environment.as_deref()),
             shadow_region,
         );
         let extras = FrameExtras {
@@ -1947,7 +1894,7 @@ impl GausswerkApp {
             hide_selection: !tint_selected,
             layers,
             selection_transform,
-            selection_lattice: lattice_preview.filter(|_| self.counts.selected > 0),
+            selection_lattice: lattice_preview.filter(|_| self.shared.counts.selected > 0),
             selection_soft: soft.filter(|_| selection_transform.is_some()),
             pick: self.pick_request.take(),
             depth_range: self.shown_depth_range(),
@@ -1957,11 +1904,11 @@ impl GausswerkApp {
                 splat_shadow_region: shadow_region,
                 ..self.viewport_lighting()
             },
-            splat_exposure: self.lighting.splat_exposure(),
+            splat_exposure: self.shared.lighting.splat_exposure(),
             relight,
             histograms: self.histogram_request.take(),
             values: self.next_values_request(),
-            splat_colors: self.splat_colors.clone(),
+            splat_colors: self.shared.splat_colors.clone(),
             geometry: self.scene_painter.take(),
         };
         let shape = viewport::viewport_shape(
@@ -1969,7 +1916,7 @@ impl GausswerkApp {
             rect,
             render_rect,
             &self.camera,
-            &self.view_settings,
+            &self.shared.view_settings,
             extras,
         );
         painter.set(slot, shape);
@@ -2034,8 +1981,8 @@ impl GausswerkApp {
                     self.pending_selection = None;
                     self.unsent_selection = None;
                 }
-            } else if self.transform_settings.edit_axes {
-                self.transform_settings.edit_axes = false;
+            } else if self.shared.transform_settings.edit_axes {
+                self.shared.transform_settings.edit_axes = false;
             } else if !self.active_tool_mut().is_some_and(|t| t.cancel()) {
                 self.set_tool(None);
             }
@@ -2178,7 +2125,7 @@ impl GausswerkApp {
             });
             ui.menu_button("View", |ui| {
                 // Also at the right end of the viewport's options bar.
-                let view = &mut self.view_settings;
+                let view = &mut self.shared.view_settings;
                 ui.checkbox(&mut view.grid, "Grid");
                 ui.checkbox(&mut view.origin_axes, "Origin axes");
                 ui.checkbox(&mut view.view_cube, "View cube");
@@ -2383,10 +2330,16 @@ impl GausswerkApp {
                     ui.selectable_value(&mut self.camera.up, axis, axis.label());
                 }
             });
-        ui.add(egui::Slider::new(&mut self.view_settings.max_sh_degree, 0..=3).text("SH degree"))
-            .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
-        ui.checkbox(&mut self.view_settings.tint_locked, "Tint locked splats")
-            .on_hover_text("Show locked splats grayed out and tinted blue.");
+        ui.add(
+            egui::Slider::new(&mut self.shared.view_settings.max_sh_degree, 0..=3)
+                .text("SH degree"),
+        )
+        .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
+        ui.checkbox(
+            &mut self.shared.view_settings.tint_locked,
+            "Tint locked splats",
+        )
+        .on_hover_text("Show locked splats grayed out and tinted blue.");
         ui.add(
             egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
                 .logarithmic(true)
@@ -2513,7 +2466,7 @@ impl eframe::App for GausswerkApp {
         let job_message = self.poll_job(&ctx);
         self.sync_gpu();
         if let Some(doc) = self.document.as_deref()
-            && self.sh_usage.update(doc)
+            && self.shared.sh_usage.update(doc)
         {
             ctx.request_repaint();
         }
@@ -2525,7 +2478,7 @@ impl eframe::App for GausswerkApp {
             }
         }
         self.frame_target = self.transform_target();
-        self.tool_preview = self.next_tool_preview.take();
+        self.shared.tool_preview = self.next_tool_preview.take();
         if self.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
         }
@@ -2593,7 +2546,7 @@ impl eframe::App for GausswerkApp {
         let persisted = Persisted {
             dock: self.dock.clone(),
             theme: self.theme,
-            view: self.view_settings.clone(),
+            view: self.shared.view_settings.clone(),
             up_axis: UpAxis::ALL
                 .iter()
                 .position(|a| *a == self.camera.up)
@@ -2601,7 +2554,7 @@ impl eframe::App for GausswerkApp {
             fly_speed: self.camera.fly_speed,
             orthographic: self.camera.projection == Projection::Orthographic,
             fov_degrees: self.camera.fov_y.to_degrees(),
-            lighting: self.lighting.clone(),
+            lighting: self.shared.lighting.clone(),
             walk: self.walk_settings.clone(),
             navigation: self.navigation.settings.clone(),
             layout_version: LAYOUT_VERSION,

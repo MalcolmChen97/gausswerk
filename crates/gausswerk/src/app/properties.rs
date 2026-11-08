@@ -11,13 +11,15 @@ impl GausswerkApp {
     pub(super) fn properties_tab(&mut self, ui: &mut egui::Ui) {
         self.tool_section(ui);
         let camera = self.camera_focus();
-        let busy = self.pending_selection.is_some();
+        let busy = self.busy();
         let reveal = self.reveal_section.take();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let mut ctx = editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+        let mut ctx = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
         let sections = self
             .registry
             .panels_mut()

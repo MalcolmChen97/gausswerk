@@ -140,7 +140,7 @@ impl GausswerkApp {
                 .max_rect(row)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        view_toggles(&mut right, &mut self.view_settings, &mut self.camera);
+        view_toggles(&mut right, &mut self.shared.view_settings, &mut self.camera);
         let toggles = right.min_rect();
         // The options in the rest, laid out as in the bar itself: a scroll
         // area squeezed to the row's height would put its scroll bar over
@@ -171,7 +171,7 @@ impl GausswerkApp {
             self.navigate_options(ui);
             return;
         };
-        let has_selection = self.counts.selected > 0;
+        let has_selection = self.shared.counts.selected > 0;
         let distance = self.camera.distance;
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
@@ -179,20 +179,21 @@ impl GausswerkApp {
         if tool.uses_selection_settings() {
             ui.separator();
             let whole = tool.uses_whole_gaussian();
-            selection_mode_ui(ui, &mut self.selection_settings, whole);
+            selection_mode_ui(ui, &mut self.shared.selection_settings, whole);
         }
         if tool.uses_depth_limit() {
             ui.separator();
-            depth_limit_ui(ui, &mut self.selection_settings.depth, distance);
+            depth_limit_ui(ui, &mut self.shared.selection_settings.depth, distance);
         }
         let mut auto_axes = false;
         if tool.uses_orientation() {
             ui.separator();
-            auto_axes = widgets::orientation_row(ui, &mut self.transform_settings, has_selection);
+            auto_axes =
+                widgets::orientation_row(ui, &mut self.shared.transform_settings, has_selection);
         }
         if tool.uses_soft_selection() {
             ui.separator();
-            widgets::soft_selection_row(ui, &mut self.transform_settings, distance);
+            widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
         separated(ui, |ui| tool.options_ui(ui));
         if auto_axes {

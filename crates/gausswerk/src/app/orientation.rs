@@ -86,7 +86,7 @@ fn canonical_to_view(camera: &OrbitCamera, d: Vec3) -> Vec3 {
 impl GausswerkApp {
     /// The world X, Y and Z axes from the origin, a constant size on screen.
     pub(super) fn draw_origin_axes(&self, painter: &egui::Painter, rect: Rect) {
-        if !self.view_settings.origin_axes {
+        if !self.shared.view_settings.origin_axes {
             return;
         }
         let projector = Projector::new(&self.camera, rect);
@@ -138,7 +138,7 @@ impl GausswerkApp {
     /// The view cube in the viewport's top-right corner: click a face to look
     /// from that side, drag it to orbit.
     pub(super) fn view_cube(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        if !self.view_settings.view_cube
+        if !self.shared.view_settings.view_cube
             || rect.width() < 3.0 * CUBE_AREA
             || rect.height() < 2.0 * CUBE_AREA
         {

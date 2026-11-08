@@ -124,7 +124,7 @@ fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
     harness.state_mut().set_cloud("test".into(), cloud);
     // The grid and orientation overlays would show up in pixel checks (and
     // the view cube take clicks); their own tests turn them on.
-    let view = &mut harness.state_mut().view_settings;
+    let view = &mut harness.state_mut().shared.view_settings;
     view.grid = false;
     view.origin_axes = false;
     view.view_cube = false;
@@ -160,7 +160,7 @@ fn settle(harness: &mut Harness<'_, GausswerkApp>) {
 fn finish_job(harness: &mut Harness<'_, GausswerkApp>) {
     for _ in 0..500 {
         harness.step();
-        if !harness.state().jobs.is_busy() {
+        if !harness.state().jobs.running().is_some() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -231,7 +231,7 @@ fn key(harness: &mut Harness<'_, GausswerkApp>, key: Key, modifiers: Modifiers) 
 }
 
 fn selected(harness: &Harness<'_, GausswerkApp>) -> usize {
-    harness.state().counts.selected
+    harness.state().shared.counts.selected
 }
 
 #[test]
@@ -566,7 +566,7 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
 }
 
 fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
-    harness.state().counts.hidden
+    harness.state().shared.counts.hidden
 }
 
 /// The Properties tab follows what's being worked on: the layer, the
@@ -1103,7 +1103,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.get_by_label("Color by height").click_accesskit();
     harness.run_steps(3);
-    assert!(harness.state().splat_colors.is_some());
+    assert!(harness.state().shared.splat_colors.is_some());
     let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
         let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
         let image = h.render().expect("render");
@@ -1115,7 +1115,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
     harness.get_by_label("Color by height").click_accesskit();
     harness.run_steps(2);
-    assert!(harness.state().splat_colors.is_none());
+    assert!(harness.state().shared.splat_colors.is_none());
     // The selection back, for the menu item below.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 5000);
@@ -1524,7 +1524,7 @@ fn real_scene_relit() {
     shot(&mut harness, "relit_0_captured");
     eprintln!("captured: luma {:.1}", mean_luma(&mut harness));
     // Relit by the sky alone; sky occlusion takes a few frames.
-    let lighting = &mut harness.state_mut().lighting;
+    let lighting = &mut harness.state_mut().shared.lighting;
     lighting.relight = true;
     lighting.sun = false;
     let t = std::time::Instant::now();
@@ -1535,7 +1535,7 @@ fn real_scene_relit() {
     shot(&mut harness, "relit_1_sky");
     eprintln!("sky: luma {:.1}", mean_luma(&mut harness));
     for (k, azimuth) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
-        let lighting = &mut harness.state_mut().lighting;
+        let lighting = &mut harness.state_mut().shared.lighting;
         lighting.sun = true;
         lighting.shadows = true;
         lighting.sun_azimuth = azimuth;
@@ -1554,21 +1554,21 @@ fn real_scene_relit() {
         .state_mut()
         .camera
         .frame_sphere(middle, radius * 0.2);
-    harness.state_mut().lighting.relight = false;
+    harness.state_mut().shared.lighting.relight = false;
     harness.step();
     shot(&mut harness, "relit_5_close_captured");
-    let lighting = &mut harness.state_mut().lighting;
+    let lighting = &mut harness.state_mut().shared.lighting;
     lighting.relight = true;
     lighting.sky_occlusion = false;
     harness.step();
     shot(&mut harness, "relit_6_close_no_sky_occlusion");
-    harness.state_mut().lighting.sky_occlusion = true;
+    harness.state_mut().shared.lighting.sky_occlusion = true;
     for _ in 0..20 {
         harness.step();
     }
     shot(&mut harness, "relit_7_close");
     // The sun's light alone shows its shadows plainly.
-    harness.state_mut().lighting.environment_intensity = 0.0;
+    harness.state_mut().shared.lighting.environment_intensity = 0.0;
     harness.step();
     shot(&mut harness, "relit_8_close_sun_only");
     harness
@@ -1643,15 +1643,15 @@ fn real_mesh_renders() {
     if let Some(zoom) = env("GAUSSWERK_TEST_ZOOM") {
         app.camera.distance /= zoom.parse::<f32>().unwrap();
     }
-    app.lighting.show_environment = true;
-    app.lighting.sun = true;
+    app.shared.lighting.show_environment = true;
+    app.shared.lighting.sun = true;
     // Optionally an environment map too, with the sun matched to it.
     if let Ok(hdri) = std::env::var("GAUSSWERK_TEST_HDRI") {
         let image = gw_io::read_environment(&hdri, &std::fs::read(&hdri).unwrap()).unwrap();
-        app.lighting.match_sun_to(&image);
+        app.shared.lighting.match_sun_to(&image);
         eprintln!(
             "sun at azimuth {:.0}°, elevation {:.0}°",
-            app.lighting.sun_azimuth, app.lighting.sun_elevation
+            app.shared.lighting.sun_azimuth, app.shared.lighting.sun_elevation
         );
         app.set_environment(Some(Arc::new(image)));
     }
@@ -2016,7 +2016,7 @@ fn transform_panel_follows_the_gizmo() {
     harness.step();
     // Mid-drag the panel shows the gizmo's values, read-only.
     assert!(harness.query_by_label("Gizmo in use…").is_some());
-    let preview = harness.state().tool_preview.expect("gizmo preview");
+    let preview = harness.state().shared.tool_preview.expect("gizmo preview");
     shot(&mut harness, "9_panel_follows_gizmo");
     release(&mut harness, b);
     assert!(harness.query_by_label("Gizmo in use…").is_none());
@@ -2048,7 +2048,7 @@ fn scale_dot_is_uniform_and_axes_are_not() {
 
     // The X handle (pointing left from this side) scales only X, even with
     // the panel's "Uniform scale" on: that setting is for numeric input.
-    assert!(harness.state().transform_settings.uniform_scale);
+    assert!(harness.state().shared.transform_settings.uniform_scale);
     let x_handle = center + egui::vec2(-60.0, 0.0);
     drag(&mut harness, x_handle, x_handle + egui::vec2(-40.0, 0.0));
     let s = cloud_scale(&harness);
@@ -2210,11 +2210,11 @@ fn hide_lock_and_incremental_gpu_updates() {
     // Hide everything, then unhide it: the GPU state follows.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     key(&mut harness, Key::H, Modifiers::NONE);
-    assert_eq!(harness.state().counts.hidden, 10_000);
+    assert_eq!(harness.state().shared.counts.hidden, 10_000);
     assert_eq!(selected(&harness), 0);
     assert_eq!(lit_pixels(&mut harness), 0);
     key(&mut harness, Key::H, Modifiers::ALT);
-    assert_eq!(harness.state().counts.hidden, 0);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
     assert_eq!(lit_pixels(&mut harness), shown);
 
     // Lock the left half: Select All then skips it.
@@ -2229,7 +2229,7 @@ fn hide_lock_and_incremental_gpu_updates() {
     let half = selected(&harness);
     assert!(half > 1000 && half < 9000, "{half}");
     key(&mut harness, Key::L, Modifiers::NONE);
-    assert_eq!(harness.state().counts.locked, half);
+    assert_eq!(harness.state().shared.counts.locked, half);
     shot(&mut harness, "20_locked_left_half");
     // Locked splats are still drawn (the active tool may draw a few pixels).
     assert!(lit_pixels(&mut harness).abs_diff(shown) < shown / 100);
@@ -2239,15 +2239,15 @@ fn hide_lock_and_incremental_gpu_updates() {
     // Locked splats can't be hidden either; unlocked, Hide Unselected hides
     // the left half again.
     key(&mut harness, Key::H, Modifiers::SHIFT);
-    assert_eq!(harness.state().counts.hidden, 0);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
     key(&mut harness, Key::L, Modifiers::ALT);
-    assert_eq!(harness.state().counts.locked, 0);
+    assert_eq!(harness.state().shared.counts.locked, 0);
     key(&mut harness, Key::H, Modifiers::SHIFT);
-    assert_eq!(harness.state().counts.hidden, half);
+    assert_eq!(harness.state().shared.counts.hidden, half);
     let right_only = lit_pixels(&mut harness);
     assert!(right_only < shown * 3 / 4, "{right_only} of {shown}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(harness.state().counts.hidden, 0);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
 
     // Duplicating grows the GPU buffers with headroom; undo and redo keep them.
     key(&mut harness, Key::D, Modifiers::COMMAND);
@@ -2455,7 +2455,7 @@ fn local_axes_follow_the_selection() {
     assert!(axes(&harness).abs_diff_eq(frame, 1e-4));
 
     // In Local mode, the move gizmo's Y arrow pushes the patch along its normal.
-    harness.state_mut().transform_settings.orientation = gw_plugin_api::Orientation::Local;
+    harness.state_mut().shared.transform_settings.orientation = gw_plugin_api::Orientation::Local;
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot);
@@ -2558,10 +2558,10 @@ fn local_axes_can_be_turned_by_hand() {
     );
 
     // Esc leaves the Edit toggle.
-    harness.state_mut().transform_settings.edit_axes = true;
+    harness.state_mut().shared.transform_settings.edit_axes = true;
     harness.step();
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert!(!harness.state().transform_settings.edit_axes);
+    assert!(!harness.state().shared.transform_settings.edit_axes);
 }
 
 /// A picked depth turns back into the point it came from, from any camera.
@@ -2762,7 +2762,7 @@ fn view_menu_items_and_their_keys() {
     harness.run_steps(2);
     harness.get_by_label("Mip-Splatting Filter (M)").click();
     harness.step();
-    assert!(harness.state().view_settings.mip_filter);
+    assert!(harness.state().shared.view_settings.mip_filter);
     // (Like any click in a menu, it closes the menu.)
     harness.get_by_label("View").click();
     harness.run_steps(2);
@@ -3408,7 +3408,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
     harness
         .state_mut()
         .import_mesh_layer("quad.glb".into(), layer);
-    harness.state_mut().lighting.environment_rotation = 30.0;
+    harness.state_mut().shared.lighting.environment_rotation = 30.0;
     harness.step();
     harness
         .state_mut()
@@ -3421,10 +3421,10 @@ fn environment_captured_from_the_splats_lights_meshes() {
     }
     let app = harness.state();
     assert!(app.environment_capture.is_none(), "{}", app.status);
-    let env = app.environment.clone().expect("captured");
+    let env = app.shared.environment.clone().expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // It's stored without a turn of its own.
-    assert_eq!(app.lighting.environment_rotation, 0.0);
+    assert_eq!(app.shared.lighting.environment_rotation, 0.0);
     let world_to_env = glam::Mat3::from_quat(app.camera.up.to_y_up());
     let toward = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, -z.signum()));
     let away = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, z.signum()));
@@ -3497,7 +3497,7 @@ fn contact_shadows_darken_splats_around_meshes() {
     );
 
     // The directions are worked through over a few frames.
-    harness.state_mut().lighting.contact_shadows = true;
+    harness.state_mut().shared.lighting.contact_shadows = true;
     for _ in 0..20 {
         harness.step();
     }
@@ -3513,7 +3513,7 @@ fn contact_shadows_darken_splats_around_meshes() {
     assert!((far_on - far_off).abs() < 1.0, "far {far_on} vs {far_off}");
 
     // Strength 0 turns them off at once.
-    harness.state_mut().lighting.contact_strength = 0.0;
+    harness.state_mut().shared.lighting.contact_strength = 0.0;
     harness.step();
     let below_none = luma_around(&mut harness, below);
     assert!(
@@ -3545,7 +3545,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     let captured = luma_around(&mut harness, center);
 
-    let lighting = &mut harness.state_mut().lighting;
+    let lighting = &mut harness.state_mut().shared.lighting;
     lighting.relight = true;
     lighting.sun = false;
     harness.step();
@@ -3554,7 +3554,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     // gets brighter, the other changes nothing.
     let mut with_sun = Vec::new();
     for azimuth in [0.0, 180.0] {
-        let lighting = &mut harness.state_mut().lighting;
+        let lighting = &mut harness.state_mut().shared.lighting;
         lighting.sun = true;
         lighting.sun_elevation = 0.0;
         lighting.sun_azimuth = azimuth;
@@ -3567,7 +3567,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     // (Nearly: splats this flat still take 3 % of the sun as round ones.)
     assert!((back - sky_only).abs() < 4.0, "{back} vs sky {sky_only}");
     // Captured in a brighter light: darker (the sun is behind now).
-    harness.state_mut().lighting.captured_light = 2.0;
+    harness.state_mut().shared.lighting.captured_light = 2.0;
     harness.step();
     let dimmer = luma_around(&mut harness, center);
     assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
@@ -3645,7 +3645,7 @@ fn environment_background_fills_the_view() {
     let view = harness.state().viewport_rect;
     let area = (view.width() * view.height() * ppp * ppp) as usize;
     let before = lit_pixels(&mut harness);
-    harness.state_mut().lighting.show_environment = true;
+    harness.state_mut().shared.lighting.show_environment = true;
     harness.step();
     // The default sky is bright everywhere, also between the splats.
     let after = lit_pixels(&mut harness);
@@ -3745,10 +3745,10 @@ fn spheres_are_lit_by_sun_and_sky() {
     app.camera.distance = 3.0;
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.35;
-    app.lighting.show_environment = true;
-    app.lighting.sun = true;
-    app.lighting.sun_azimuth = 90.0;
-    app.lighting.sun_elevation = 40.0;
+    app.shared.lighting.show_environment = true;
+    app.shared.lighting.sun = true;
+    app.shared.lighting.sun_azimuth = 90.0;
+    app.shared.lighting.sun_elevation = 40.0;
     harness.step();
     harness.step();
     shot(&mut harness, "pbr_spheres");
@@ -3961,7 +3961,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
     harness.get_by_label("Surface").click();
     harness.step();
     assert!(matches!(
-        harness.state().selection_settings.depth,
+        harness.state().shared.selection_settings.depth,
         DepthLimit::Surface { .. }
     ));
     let (count, depths) = stroke(&mut harness);
@@ -3989,7 +3989,7 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
     let center = screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front_z));
     let plain = pixel_at(&mut harness, center);
     let set_range = |harness: &mut Harness<'_, GausswerkApp>, near: f32, far: f32| {
-        harness.state_mut().selection_settings.depth = DepthLimit::Range { near, far };
+        harness.state_mut().shared.selection_settings.depth = DepthLimit::Range { near, far };
         harness.step();
         harness.step();
     };
@@ -4212,7 +4212,7 @@ fn outer_shell_selects_the_inside() {
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).selected_face_count(), 10);
-    assert_eq!(harness.state().face_counts.selected, 10);
+    assert_eq!(harness.state().shared.face_counts.selected, 10);
     // The preview made way for the selection's highlight.
     shot(&mut harness, "outer_shell_selected");
     let p = pixel_at(&mut harness, center);
@@ -4273,7 +4273,7 @@ fn mesh_faces_hide_and_lock() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.step();
     let behind = screen_pos(&harness, glam::Vec3::new(-0.5, 0.3, 0.0));
-    let counts = |harness: &Harness<'_, GausswerkApp>| harness.state().face_counts;
+    let counts = |harness: &Harness<'_, GausswerkApp>| harness.state().shared.face_counts;
 
     // Hide: its faces (with the splats) aren't drawn; unhide brings them back.
     key(&mut harness, Key::A, Modifiers::COMMAND);
@@ -4440,7 +4440,7 @@ fn primitives_fit_selected_faces() {
         .set_document("quad.glb".into(), Document::with_layer(layer));
     harness.step();
     key(&mut harness, Key::A, Modifiers::COMMAND);
-    assert_eq!(harness.state().face_counts.selected, 2);
+    assert_eq!(harness.state().shared.face_counts.selected, 2);
 
     open_panel(&mut harness, "Primitives");
     harness.get_by_label("Mesh").click();
@@ -4461,7 +4461,7 @@ fn primitives_fit_selected_faces() {
     );
     assert!(lo.abs_diff_eq(expected.0, 0.05), "{lo}");
     assert!(hi.abs_diff_eq(expected.1, 0.05), "{hi}");
-    assert_eq!(harness.state().face_counts.selected, 0);
+    assert_eq!(harness.state().shared.face_counts.selected, 0);
 }
 
 #[test]
@@ -4519,7 +4519,7 @@ fn paint_brush_paints_mesh_faces() {
     }
     let p = pixel_at(&mut harness, beside);
     assert!(is_paint(p), "{p:?}");
-    assert_eq!(harness.state().face_counts.selected, 2);
+    assert_eq!(harness.state().shared.face_counts.selected, 2);
 }
 
 #[test]
@@ -4548,7 +4548,7 @@ fn gizmo_moves_selected_faces() {
     // Everything selected: the splats and the quad's faces move together,
     // the quad's layer stays where it is.
     key(&mut harness, Key::A, Modifiers::COMMAND);
-    assert_eq!(harness.state().face_counts.selected, 2);
+    assert_eq!(harness.state().shared.face_counts.selected, 2);
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
@@ -4572,11 +4572,11 @@ fn gizmo_moves_selected_faces() {
         "{splat_shift} vs {shift}"
     );
     // Still selected, and the gizmo follows them.
-    assert_eq!(harness.state().face_counts.selected, 2);
+    assert_eq!(harness.state().shared.face_counts.selected, 2);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(corners(&harness), before);
-    assert_eq!(harness.state().face_counts.selected, 2);
+    assert_eq!(harness.state().shared.face_counts.selected, 2);
 }
 
 #[test]
@@ -4590,8 +4590,8 @@ fn soft_move_carries_the_splats_near_the_selection() {
     let x = |i: usize| grid.positions[i][0];
     let select = SelectionChange::from_fn("t", doc(&harness), |i, _| x(i % 100) < -0.5).unwrap();
     harness.state_mut().execute(Box::new(select));
-    harness.state_mut().transform_settings.soft = true;
-    harness.state_mut().transform_settings.soft_radius = 0.5;
+    harness.state_mut().shared.transform_settings.soft = true;
+    harness.state_mut().shared.transform_settings.soft_radius = 0.5;
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
@@ -4610,7 +4610,7 @@ fn soft_move_carries_the_splats_near_the_selection() {
         "{selected} {near} {farther}"
     );
     assert_eq!(far, 0.0);
-    assert_eq!(harness.state().counts.selected, 25 * 100);
+    assert_eq!(harness.state().shared.counts.selected, 25 * 100);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let back = &doc(&harness).splats().positions;
@@ -4712,7 +4712,7 @@ fn real_splats_to_mesh() {
             }),
         ],
     }));
-    harness.state_mut().lighting.sun = true;
+    harness.state_mut().shared.lighting.sun = true;
     harness.step();
     shoot(&mut harness, "mesh");
 }
@@ -5011,7 +5011,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     }
     app.camera.distance = 7.5;
     app.camera.yaw = 0.25;
-    app.lighting.exposure = 1.5;
+    app.shared.lighting.exposure = 1.5;
     app.project_path = Some(path.clone());
     assert!(app.has_unsaved_changes());
     // A save shares the document: no edits until it has let go of it.
@@ -5029,7 +5029,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let app = harness.state_mut();
     app.set_cloud("other".into(), grid_cloud());
     app.camera.distance = 1.0;
-    app.lighting.exposure = 0.0;
+    app.shared.lighting.exposure = 0.0;
     app.loader.load_path(&ctx, path.clone(), LoadMode::Open);
     finish_files(&mut harness);
     std::fs::remove_file(&path).ok();
@@ -5038,13 +5038,13 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let doc = app.document.as_ref().unwrap();
     // The deleted splats are gone for good; the hidden ones are still hidden.
     assert_eq!(doc.splats().len(), 5000);
-    assert_eq!(app.counts.hidden, 100);
+    assert_eq!(app.shared.counts.hidden, 100);
     assert_eq!(doc.layers().len(), 2);
     assert!(doc.layers()[1].is_mesh() && !doc.layers()[1].visible);
     assert_eq!(doc.active_layer(), 1);
     assert_eq!(app.camera.distance, 7.5);
     assert_eq!(app.camera.yaw, 0.25);
-    assert_eq!(app.lighting.exposure, 1.5);
+    assert_eq!(app.shared.lighting.exposure, 1.5);
     assert_eq!(app.project_path.as_ref(), Some(&path));
     assert!(app.history.undo_name().is_none());
     // The splats made it to the GPU.
@@ -5378,7 +5378,7 @@ fn select_by_attributes_combines_rules_live() {
     for _ in 0..20 {
         harness.step();
     }
-    assert!(harness.state().histograms.is_some());
+    assert!(harness.state().shared.histograms.is_some());
 
     // The "Large splats" preset: the largest 5 %, the rightmost columns.
     harness
@@ -5467,7 +5467,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).splats().sh_rest_count, 45);
-    let usage = &harness.state().sh_usage;
+    let usage = &harness.state().shared.sh_usage;
     assert_eq!(usage.layer(0).map(|b| b.highest()), Some(0));
     let bands = usage.layer(1).expect("counted");
     assert_eq!((bands.highest(), bands.view_dependent()), (3, 50));
@@ -5488,7 +5488,12 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     assert_eq!(doc(&harness).splats().sh_rest_count, 0);
     assert_eq!(harness.state().sh_degree, 0);
     assert_eq!(
-        harness.state().sh_usage.layer(1).map(|b| b.highest()),
+        harness
+            .state()
+            .shared
+            .sh_usage
+            .layer(1)
+            .map(|b| b.highest()),
         Some(0)
     );
 
@@ -5497,7 +5502,12 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     assert_eq!(doc(&harness).splats().sh_rest_count, 45);
     assert_eq!(harness.state().sh_degree, 3);
     assert_eq!(
-        harness.state().sh_usage.layer(1).map(|b| b.highest()),
+        harness
+            .state()
+            .shared
+            .sh_usage
+            .layer(1)
+            .map(|b| b.highest()),
         Some(3)
     );
 }
@@ -5596,13 +5606,18 @@ fn the_lighting_panel_captures_from_the_splats() {
         }
     }
     harness.step();
-    let env = harness.state().environment.clone().expect("captured");
+    let env = harness
+        .state()
+        .shared
+        .environment
+        .clone()
+        .expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     harness.get_by_label("Captured the environment from the splats.");
     // Back to the default sky, from the panel too.
     harness.get_by_label("Default sky").click();
     harness.run_steps(2);
-    assert!(harness.state().environment.is_none());
+    assert!(harness.state().shared.environment.is_none());
 }
 
 /// Layouts saved before lighting became a panel get the panel where their
@@ -6080,19 +6095,19 @@ fn real_project_contact_shadows() {
     harness
         .state_mut()
         .open_project("scene".into(), Some(path.into()), project);
-    let lighting = &harness.state().lighting;
+    let lighting = &harness.state().shared.lighting;
     eprintln!(
         "contact shadows {}, strength {}, reach {}",
         lighting.contact_shadows, lighting.contact_strength, lighting.contact_reach
     );
-    harness.state_mut().lighting.contact_shadows = true;
+    harness.state_mut().shared.lighting.contact_shadows = true;
     // A run is 64 directions, 4 a frame.
     for _ in 0..40 {
         harness.step();
     }
     let on = harness.render().expect("render");
     shot(&mut harness, "contact_on");
-    harness.state_mut().lighting.contact_shadows = false;
+    harness.state_mut().shared.lighting.contact_shadows = false;
     for _ in 0..3 {
         harness.step();
     }
@@ -6448,7 +6463,7 @@ fn grid_and_origin_axes_toggle() {
     harness.step();
     let plain = (lit_pixels(&mut harness), pixels_near(&mut harness, red));
 
-    harness.state_mut().view_settings.grid = true;
+    harness.state_mut().shared.view_settings.grid = true;
     harness.step();
     shot(&mut harness, "grid");
     let lit = lit_pixels(&mut harness);
@@ -6466,10 +6481,10 @@ fn grid_and_origin_axes_toggle() {
     );
 
     // The origin axes add Z in blue (the grid shows X and Z, so turn it off).
-    harness.state_mut().view_settings.grid = false;
+    harness.state_mut().shared.view_settings.grid = false;
     harness.step();
     let before = pixels_near(&mut harness, blue);
-    harness.state_mut().view_settings.origin_axes = true;
+    harness.state_mut().shared.view_settings.origin_axes = true;
     harness.step();
     shot(&mut harness, "origin_axes");
     let blues = pixels_near(&mut harness, blue);
@@ -6482,7 +6497,7 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.state_mut().view_settings.view_cube = true;
+    harness.state_mut().shared.view_settings.view_cube = true;
     let camera = &mut harness.state_mut().camera;
     camera.yaw = 0.3;
     camera.pitch = 0.3;
@@ -6534,10 +6549,10 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
             let camera = &mut harness.state_mut().camera;
             camera.yaw = yaw;
             camera.pitch = pitch;
-            harness.state_mut().view_settings.view_cube = false;
+            harness.state_mut().shared.view_settings.view_cube = false;
             harness.step();
             let without = harness.render().expect("render");
-            harness.state_mut().view_settings.view_cube = true;
+            harness.state_mut().shared.view_settings.view_cube = true;
             harness.step();
             shot(
                 &mut harness,
@@ -6577,7 +6592,7 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
         if let Some(k) = tool_key {
             key(&mut harness, k, Modifiers::NONE);
         }
-        let before = harness.state().view_settings.clone();
+        let before = harness.state().shared.view_settings.clone();
         let projection = harness.state().camera.projection;
         for label in [
             "Grid",
@@ -6590,7 +6605,7 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
             harness.get_by_label(label).click();
             harness.step();
         }
-        let after = &harness.state().view_settings;
+        let after = &harness.state().shared.view_settings;
         assert_ne!(after.grid, before.grid);
         assert_ne!(after.origin_axes, before.origin_axes);
         assert_ne!(after.view_cube, before.view_cube);
@@ -6599,7 +6614,7 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
         assert_ne!(harness.state().camera.projection, projection);
         let rings = after.rings;
         key(&mut harness, Key::O, Modifiers::NONE);
-        assert_ne!(harness.state().view_settings.rings, rings);
+        assert_ne!(harness.state().shared.view_settings.rings, rings);
     }
 }
 
@@ -6760,7 +6775,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let before = pixels_near(&mut harness, red);
     harness.get_by_label("Show").click();
     harness.run_steps(3);
-    assert!(harness.state().splat_colors.is_some());
+    assert!(harness.state().shared.splat_colors.is_some());
     let after = pixels_near(&mut harness, red);
     assert!(after > before + 200, "{before} → {after} red pixels");
     shot(&mut harness, "sandboxed_panel_preview");
@@ -6774,7 +6789,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
 
     harness.get_by_label("Show").click();
     harness.run_steps(3);
-    assert!(harness.state().splat_colors.is_none());
+    assert!(harness.state().shared.splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }
 
@@ -6907,7 +6922,10 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
     harness.run_steps(2);
     harness.get_by_label("Select Isolated").click();
     harness.step();
-    assert!(harness.state().jobs.is_busy(), "running in the background");
+    assert!(
+        harness.state().jobs.running().is_some(),
+        "running in the background"
+    );
     finish_job(&mut harness);
     harness.step();
 
@@ -7018,7 +7036,10 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     harness.step();
     harness.state_mut().run_menu_item("Select Brightest 10%");
     harness.step();
-    assert!(harness.state().jobs.is_busy(), "running in the background");
+    assert!(
+        harness.state().jobs.running().is_some(),
+        "running in the background"
+    );
     finish_job(&mut harness);
     settle(&mut harness);
 

@@ -336,9 +336,11 @@ first apply (a common slip when `apply` caches what it found the first time), or
 step changes other splats than those it opened with `edit_splats`/`edit_states`. Splat data compares with a
 small tolerance, so a transform undone by its inverse passes.
 
-Edits only run while `ctx.can_edit` is true. They're dropped while a selection is
-being read back from the GPU, a background job runs, or a project is being saved.
-Grey out your buttons with it.
+Edits only run while `ctx.can_edit()` is true. They're dropped while a selection is
+being worked out on the GPU, a background job runs, or a project is being saved, and so
+are selections: check it before starting one too. Grey out your buttons with it, and
+use `why_no_edit()` (or `why_no_job()` before `run_job`) for their tooltip. The parts
+behind it are private on purpose, so that every plugin gets the same answer.
 
 ### What else the context offers
 
@@ -370,8 +372,7 @@ The context also carries the editor's state: `selection` and `transform` (shared
 options), `lighting`, `view_settings` (the View menu's render options, such as the Mip
 filter), `environment`, `target` (what transforms act on), `camera` (including whether
 the view is `orthographic`),
-`counts` and `face_counts`, `running_job` and `selection_busy` (`why_no_edit()` and
-`why_no_job()` put them into words for a disabled button). `tool_preview` is the
+`counts` and `face_counts`. `tool_preview` is the
 transform the active tool was previewing last frame (so a panel can show a gizmo drag
 live), `histograms` the last ones counted (check their `tag`), `sh_usage` the SH
 bands each layer uses, and `splat_colors` the colors the splats are drawn with (whoever

@@ -128,7 +128,7 @@ impl Panel for WasmPanel {
                 // Events may ask for edits, which can't be made while one is
                 // under way.
                 let images = &self.images;
-                ui.add_enabled_ui(ctx.can_edit, |ui| draw(ui, widgets, images, &mut events));
+                ui.add_enabled_ui(ctx.can_edit(), |ui| draw(ui, widgets, images, &mut events));
             }
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());

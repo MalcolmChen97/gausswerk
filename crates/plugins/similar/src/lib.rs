@@ -272,7 +272,7 @@ impl Tool for SimilarSelect {
         if std::mem::take(&mut self.fit_radius) {
             self.similarity.radius = Some(ctx.camera.distance * 0.25);
         }
-        let can_select = !ctx.selection_busy && ctx.running_job.is_none();
+        let can_select = ctx.can_edit();
 
         // The cursor: the sampled area, and the mode.
         if let Some(pos) = pointer.filter(|p| ctx.response.rect.contains(*p)) {

@@ -468,7 +468,7 @@ impl Tool for PaintTool {
         if larger {
             self.radius = (self.radius * 1.25).min(300.0);
         }
-        let can_edit = !ctx.selection_busy && ctx.running_job.is_none();
+        let can_edit = ctx.can_edit();
 
         if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target.is_selection() {
             let doc = ctx.document;
@@ -520,7 +520,7 @@ impl Tool for PaintTool {
 
         let radius_px = ctx.points_to_px(self.radius);
         // (A new stroke can only start once the last one's hits were handed
-        // over, `selection_busy`; one still in `finished` then was dropped.)
+        // over, `can_edit`; one still in `finished` then was dropped.)
         if self.stroke.is_none()
             && can_edit
             && ctx.response.hovered()

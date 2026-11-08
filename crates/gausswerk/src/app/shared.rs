@@ -1,0 +1,78 @@
+//! The part of the app that tools, panels and menu items see through their
+//! [`EditorContext`].
+
+use std::sync::Arc;
+
+use glam::Mat4;
+use gw_core::attributes::Histograms;
+use gw_core::environment::HdrImage;
+use gw_core::faces::FaceCounts;
+use gw_core::sh_bands::ShUsage;
+use gw_core::{Document, ShaderColors, StateCounts};
+use gw_plugin_api::{
+    Busy, CameraFocus, EditorContext, LightingSettings, SelectionSettings, ToolAction,
+    TransformSettings, TransformTarget, ViewSettings,
+};
+
+/// The settings and figures the app lends to plugins each frame, kept
+/// together so that [`Shared::context`] can lend them all in one call.
+///
+/// They are a field of [`super::GausswerkApp`] of their own for the borrow
+/// checker's sake: a method on the app would borrow all of it for as long
+/// as the context lives, while a method on this field borrows only it, and
+/// the caller can still use the app's other fields (its plugins, say)
+/// alongside the context.
+#[derive(Default)]
+pub(super) struct Shared {
+    pub selection_settings: SelectionSettings,
+    pub transform_settings: TransformSettings,
+    pub lighting: LightingSettings,
+    pub view_settings: ViewSettings,
+    /// The environment map lighting meshes; `None` = the default sky.
+    pub environment: Option<Arc<HdrImage>>,
+    /// What the active tool previewed last frame (shown live in panels).
+    pub tool_preview: Option<Mat4>,
+    /// The last histograms counted for a panel.
+    pub histograms: Option<Histograms>,
+    /// A plugin's colors for the splats ([`ToolAction::SetSplatColors`]).
+    pub splat_colors: Option<ShaderColors>,
+    /// The SH bands each layer uses (Layers panel), counted a bit per frame.
+    pub sh_usage: ShUsage,
+    /// Cached so the UI doesn't count millions of splats every frame.
+    pub counts: StateCounts,
+    /// Selected, hidden and locked mesh faces, counted with `counts`.
+    pub face_counts: FaceCounts,
+}
+
+impl Shared {
+    /// The context tools, panels and menu items get, on `document`. What
+    /// they ask for goes into `actions`.
+    pub fn context<'a>(
+        &'a mut self,
+        document: &'a Document,
+        busy: Busy,
+        target: TransformTarget,
+        camera: CameraFocus,
+        actions: &'a mut Vec<ToolAction>,
+    ) -> EditorContext<'a> {
+        let mut ctx = EditorContext::new(
+            document,
+            &mut self.selection_settings,
+            &mut self.transform_settings,
+            &mut self.lighting,
+            &mut self.view_settings,
+            busy,
+            target,
+            camera,
+            actions,
+        );
+        ctx.environment = self.environment.as_deref();
+        ctx.tool_preview = self.tool_preview;
+        ctx.histograms = self.histograms.as_ref();
+        ctx.sh_usage = Some(&self.sh_usage);
+        ctx.counts = self.counts;
+        ctx.face_counts = self.face_counts;
+        ctx.splat_colors = self.splat_colors.as_ref();
+        ctx
+    }
+}

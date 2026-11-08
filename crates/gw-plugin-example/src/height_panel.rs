@@ -258,7 +258,7 @@ impl Panel for HeightPanel {
             ui.label("Height");
             ui.add(egui::DragValue::new(&mut self.height).speed(0.01));
         });
-        let idle = !ctx.selection_busy && ctx.can_edit;
+        let idle = ctx.can_edit();
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(idle, egui::Button::new("Select above"))

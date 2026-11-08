@@ -86,7 +86,7 @@ impl Panel for ThinOutPanel {
         });
         // Edits wait while a selection is being read back from the GPU or a
         // background job runs (the app would drop them).
-        let idle = !ctx.selection_busy && ctx.running_job.is_none();
+        let idle = ctx.can_edit();
         let has_selection = ctx.target.selected > 0;
         let button = ui
             .add_enabled(

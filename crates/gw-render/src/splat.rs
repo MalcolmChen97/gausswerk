@@ -1701,12 +1701,6 @@ impl GpuSplats {
         }
     }
 
-    /// Whether a finished selection is still being read back from the GPU.
-    /// Don't start another selection until it is done.
-    pub fn selection_pending(&self) -> bool {
-        self.selection.busy()
-    }
-
     /// The hit bitset of the last finished selection, once it has been read
     /// back (usually a frame or two after it finished). Call every frame.
     pub fn poll_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {

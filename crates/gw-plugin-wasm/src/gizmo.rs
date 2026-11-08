@@ -220,7 +220,7 @@ impl Shown {
         self.configure(ctx);
         self.updated = true;
         let targets = [self.current()];
-        if !(ctx.can_edit || self.dragged()) {
+        if !(ctx.can_edit() || self.dragged()) {
             self.gizmo.update(GizmoInteraction::default(), &targets);
             return None;
         }

@@ -397,16 +397,14 @@ impl GausswerkApp {
         // In a block: the editor context borrows fields of `self` until it ends.
         {
             let camera = self.camera_focus();
-            let busy = self.pending_selection.is_some();
+            let busy = self.busy();
             let editor = match (&self.document, self.frame_target) {
-                (Some(doc), Some(target)) => Some(editor_context!(
-                    self,
-                    doc,
-                    target,
-                    camera,
-                    busy,
-                    &mut self.frame_actions
-                )),
+                (Some(doc), Some(target)) => {
+                    Some(
+                        self.shared
+                            .context(doc, busy, target, camera, &mut self.frame_actions),
+                    )
+                }
                 _ => None,
             };
             for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
@@ -533,7 +531,7 @@ impl GausswerkApp {
                 );
             }
         }
-        let view = &self.view_settings;
+        let view = &self.shared.view_settings;
         out.extend([
             Entry::app(
                 undo.as_deref().unwrap_or("Undo"),
@@ -812,12 +810,13 @@ impl GausswerkApp {
             Action::Tab(tab) => self.show_tab(tab),
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
-                let busy = self.pending_selection.is_some();
+                let busy = self.busy();
                 let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
                     return;
                 };
                 let mut editor =
-                    editor_context!(self, doc, target, camera, busy, &mut self.frame_actions);
+                    self.shared
+                        .context(doc, busy, target, camera, &mut self.frame_actions);
                 let item = &mut self.registry.menu_items_mut()[i];
                 if item.enabled(&editor) {
                     item.run(&mut editor);
@@ -853,9 +852,9 @@ impl GausswerkApp {
             AppCommand::Undo => self.undo(),
             AppCommand::Redo => self.redo(),
             AppCommand::FrameSelection => self.frame_selection(),
-            AppCommand::Grid => self.view_settings.grid ^= true,
-            AppCommand::OriginAxes => self.view_settings.origin_axes ^= true,
-            AppCommand::ViewCube => self.view_settings.view_cube ^= true,
+            AppCommand::Grid => self.shared.view_settings.grid ^= true,
+            AppCommand::OriginAxes => self.shared.view_settings.origin_axes ^= true,
+            AppCommand::ViewCube => self.shared.view_settings.view_cube ^= true,
             AppCommand::ResetLayout => self.reset_layout(),
             AppCommand::HidePanels => self.toggle_panels(ctx),
             AppCommand::NewWorkspace => self.new_workspace(),
