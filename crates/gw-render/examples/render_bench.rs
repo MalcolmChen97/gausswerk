@@ -57,7 +57,7 @@ fn main() {
     let shown: Vec<u32> = (0..doc.splats().len() as u32)
         .filter(|&i| {
             let s = doc.states()[i as usize];
-            s.0 & (SplatState::HIDDEN | SplatState::DELETED) == 0
+            !s.has(SplatState::HIDDEN | SplatState::DELETED)
                 && doc.layers()[doc.layer_of()[i as usize] as usize].is_shown()
         })
         .collect();

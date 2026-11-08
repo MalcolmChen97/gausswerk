@@ -7,7 +7,9 @@ use std::sync::Arc;
 use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
-use gw_plugin_api::{SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons};
+use gw_plugin_api::{
+    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
+};
 use gw_plugin_kit::widgets;
 
 /// The Selection Tools plugin.
@@ -163,8 +165,8 @@ impl Tool for BoxSelect {
         ))
     }
 
-    fn uses_selection_settings(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions::SELECTION
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
@@ -294,8 +296,8 @@ impl Tool for BrushSelect {
         Some(format!("Drag to brush · [ / ]: radius · {MODE_KEYS}"))
     }
 
-    fn uses_selection_settings(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions::SELECTION
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
@@ -420,8 +422,8 @@ impl Tool for LassoSelect {
         ))
     }
 
-    fn uses_selection_settings(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions::SELECTION
     }
 
     fn shortcut(&self) -> Option<egui::Key> {

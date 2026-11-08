@@ -205,7 +205,7 @@
   via a `StrokeUse::Tool` stroke; `Sample::seen` composites them front to back from the click's
   view (the Surface limit only looks at the clicked pixel, often a gap); `Similarity` (color
   tolerance, ignore brightness, optional size factor / opacity ± / radius) builds the filter;
-  tweaking the options bar amends the selection. `widgets::selection_mode`, `Tool::uses_whole_gaussian`.
+  tweaking the options bar amends the selection. `widgets::selection_mode`, no `whole_gaussian` in its `Tool::shared_options`.
 - Shader filters, plugins' GPU seam (`gw_core::ShaderFilter`: WGSL `source` defining
   `fn keep(i: u32) -> bool` + ≤ 16 `vec4` `params`; `SelectionShape::Shader`; GPU
   `gw_render::filter` + `filter.wgsl`): the filter's source, then `project.wgsl`, then the prelude
@@ -237,8 +237,8 @@
   frame; if the splats it went to are gone (re-uploaded, or none), the handle gets an error.
   Separate params uniforms for filters and values (both may run in one frame). The example's
   Height Filter panel measures the lowest, median and highest height.
-- Axes (Global / Local, `TransformSettings::orientation`, shown for tools with
-  `uses_orientation` and in the Transform panel): Local = a layer's rotation (layers always
+- Axes (Global / Local, `TransformSettings::orientation`, shown for tools whose
+  `shared_options` have `orientation` and in the Transform panel): Local = a layer's rotation (layers always
   scale locally), or a selection's axes (`bounds::principal_frame` of
   `Document::selection_stats`: X along the longest extent, Y = scene up made square to X;
   clearly flat selections (mid > 2 × thin spread) get Y = their normal instead). Users can
@@ -378,7 +378,7 @@
   Jacobian; primitives without selected faces are moved if their bounds meet the field's),
   the rigid move of the selected splats, and `DeformBand` (unselected selectable splats
   with weight > 0, `SoftField::band`; undo restores their old subset). It applies only while
-  a tool that `uses_soft_selection` is active (the transform tools; not Align), with
+  a tool with `soft_selection` in its `shared_options` is active (the transform tools; not Align), with
   anything selected, so the Transform panel's selection fields are soft too then. The app
   keeps the field (`App::soft_field`, keyed by document id, revision and radius), made on
   the first preview frame of a drag. Preview: `cs_project` reads the field as an R16Float
@@ -413,7 +413,7 @@
   selection; the falloff is computed there on the CPU (screen distance to the stroke).
   Meanwhile `splat.wgsl` draws the hit splats painted (`FrameParams::paint_preview`, at full
   weight), and the selection highlight is off (`Tool::shows_selection`). Tools opt into the
-  shared depth limit with `Tool::uses_depth_limit`.
+  shared depth limit with `depth_limit` in `Tool::shared_options`.
   Mesh faces get painted too (`gw_core::paint::paint_faces`, `paint/faces.rs`): strokes ask for
   face hits (`StrokeUse::Tool { faces: true }`: the app makes a `FaceStroke` with whole-face
   hits for them, hidden/locked faces never hit) and `Tool::receive_hits` gets them as

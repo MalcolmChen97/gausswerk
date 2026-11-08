@@ -414,7 +414,7 @@ mod tests {
     /// A command that caches what it changed on first apply, then gets
     /// redo wrong by caching again from the already-changed document.
     struct BadRedo {
-        old: Option<Vec<u8>>,
+        old: Option<Vec<SplatState>>,
     }
 
     impl Command for BadRedo {
@@ -424,17 +424,15 @@ mod tests {
         fn apply(&mut self, doc: &mut Document) {
             // Wrong: on redo `old` is already set, and it selects nothing more.
             if self.old.is_none() {
-                self.old = Some(doc.states().iter().map(|s| s.0).collect());
+                self.old = Some(doc.states().to_vec());
                 for s in doc.edit_states(Touch::All) {
                     s.set(SplatState::SELECTED, true);
                 }
             }
         }
         fn revert(&mut self, doc: &mut Document) {
-            let states = doc.edit_states(Touch::All);
-            for (s, &old) in states.iter_mut().zip(self.old.as_ref().unwrap()) {
-                s.0 = old;
-            }
+            doc.edit_states(Touch::All)
+                .copy_from_slice(self.old.as_ref().unwrap());
         }
     }
 

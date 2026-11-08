@@ -34,7 +34,7 @@ pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
     let cloud = doc.splats();
     let n = cloud.sh_rest_count;
     let skip = SplatState::HIDDEN | SplatState::DELETED;
-    let shown = |i: usize| doc.states()[i].0 & skip == 0;
+    let shown = |i: usize| !doc.states()[i].has(skip);
     let mut counts = vec![0usize; doc.layers().len()];
     for i in (0..cloud.len()).filter(|&i| shown(i)) {
         if let Some(c) = counts.get_mut(doc.layer_of()[i] as usize) {

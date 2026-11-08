@@ -124,20 +124,13 @@ pub trait Tool {
         &[]
     }
 
-    /// Whether the shared selection options (mode, "whole Gaussian") apply.
-    fn uses_selection_settings(&self) -> bool {
-        false
-    }
-
-    /// Whether the shared "whole Gaussian" option applies (it does for
-    /// tools selecting with screen shapes).
-    fn uses_whole_gaussian(&self) -> bool {
-        self.uses_selection_settings()
-    }
-
-    /// Whether the shared depth limit applies (it does for selection tools).
-    fn uses_depth_limit(&self) -> bool {
-        self.uses_selection_settings()
+    /// Which of the options all tools share the app shows in the options bar
+    /// while the tool is active (before the tool's own [`Tool::options_ui`]).
+    /// None by default; [`SharedOptions::SELECTION`] for a tool that selects
+    /// with screen shapes, [`SharedOptions::TRANSFORM`] for one that moves
+    /// splats.
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions::NONE
     }
 
     /// Whether selected splats are drawn highlighted while the tool is active.
@@ -157,18 +150,6 @@ pub trait Tool {
         _doc: &Document,
     ) -> Option<Box<dyn Command>> {
         None
-    }
-
-    /// Whether the shared Global / Local orientation setting applies.
-    fn uses_orientation(&self) -> bool {
-        false
-    }
-
-    /// Whether the shared soft selection setting applies
-    /// ([`TransformSettings::soft`]): while the tool is active, the
-    /// transforms it (or a panel) commits move what's near the selection too.
-    fn uses_soft_selection(&self) -> bool {
-        false
     }
 
     /// Tool-specific options, shown in the options bar above the viewport
@@ -247,6 +228,52 @@ pub trait Tool {
     fn redo(&mut self) -> bool {
         false
     }
+}
+
+/// The options shared by all tools that [`Tool::shared_options`] can show,
+/// one `bool` each. Start from a preset and change what differs:
+/// `SharedOptions { whole_gaussian: false, ..SharedOptions::SELECTION }`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SharedOptions {
+    /// The selection mode: Set, Add, Subtract, Intersect
+    /// ([`SelectionSettings::mode`]).
+    pub selection_mode: bool,
+    /// "Whole Gaussian": select every splat a shape touches, not only those
+    /// whose center is inside ([`SelectionSettings::whole_gaussian`]).
+    pub whole_gaussian: bool,
+    /// The selection depth limit ([`SelectionSettings::depth`]).
+    pub depth_limit: bool,
+    /// Global / Local orientation ([`TransformSettings::orientation`]).
+    pub orientation: bool,
+    /// Soft selection ([`TransformSettings::soft`]): while the tool is
+    /// active, the transforms it (or a panel) commits move what's near the
+    /// selection too.
+    pub soft_selection: bool,
+}
+
+impl SharedOptions {
+    /// None of them.
+    pub const NONE: Self = Self {
+        selection_mode: false,
+        whole_gaussian: false,
+        depth_limit: false,
+        orientation: false,
+        soft_selection: false,
+    };
+    /// Those of a tool selecting with screen shapes: mode, whole Gaussian
+    /// and depth limit.
+    pub const SELECTION: Self = Self {
+        selection_mode: true,
+        whole_gaussian: true,
+        depth_limit: true,
+        ..Self::NONE
+    };
+    /// Those of a tool moving splats: orientation and soft selection.
+    pub const TRANSFORM: Self = Self {
+        orientation: true,
+        soft_selection: true,
+        ..Self::NONE
+    };
 }
 
 /// Groups of tools in the tool strip, in strip order.
@@ -698,7 +725,7 @@ pub struct TransformSettings {
     pub edit_axes: bool,
     /// Soft selection: transforms of the selection also move what's near
     /// it, less the farther it is (see `gw_core::soft`), while a tool that
-    /// [`Tool::uses_soft_selection`] is active.
+    /// [`SharedOptions::soft_selection`] is active.
     pub soft: bool,
     /// How far soft selection reaches from the selection, in world units.
     pub soft_radius: f32,

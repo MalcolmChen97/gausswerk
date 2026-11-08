@@ -18,7 +18,8 @@ use gw_core::faces::FaceHits;
 use gw_core::{Command, DepthLimit, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    SelectionKey, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
+    SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam,
+    gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -174,12 +175,11 @@ impl Tool for SimilarSelect {
         )
     }
 
-    fn uses_selection_settings(&self) -> bool {
-        true
-    }
-
-    fn uses_whole_gaussian(&self) -> bool {
-        false
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions {
+            whole_gaussian: false,
+            ..SharedOptions::SELECTION
+        }
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

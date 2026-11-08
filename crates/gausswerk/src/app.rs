@@ -758,7 +758,7 @@ impl GausswerkApp {
         let uses = !self.editing_axes
             && self
                 .active_tool
-                .is_some_and(|i| self.registry.tools_mut()[i].uses_soft_selection());
+                .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
         let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         let doc = self
             .document
@@ -1127,7 +1127,8 @@ impl GausswerkApp {
         };
         let i = self.active_tool.filter(|_| !self.editing_axes)?;
         self.registry.tools_mut()[i]
-            .uses_depth_limit()
+            .shared_options()
+            .depth_limit
             .then_some([near, far])
     }
 

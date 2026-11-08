@@ -427,7 +427,7 @@ impl Command for ChangeStates {
             targets(doc, &self.indices, |i| match on {
                 true => doc.is_selectable(i),
                 // Deleted splats stay deleted, as with Unhide All.
-                false => doc.states()[i].0 & flag != 0 && !doc.states()[i].is_deleted(),
+                false => doc.states()[i].has(flag) && !doc.states()[i].is_deleted(),
             })
         });
         self.before = touched.iter().map(|&i| doc.states()[i as usize]).collect();
@@ -651,8 +651,8 @@ mod tests {
             label: "Hide".into(),
         });
         hide.apply(&mut doc);
-        assert!(doc.states()[1].0 & SplatState::HIDDEN == 0, "locked: left");
-        assert!(doc.states()[3].0 & SplatState::HIDDEN != 0 && !doc.states()[3].is_selected());
+        assert!(!doc.states()[1].is_hidden(), "locked: left");
+        assert!(doc.states()[3].is_hidden() && !doc.states()[3].is_selected());
         hide.revert(&mut doc);
         assert!(doc.states()[3].is_selected());
 
@@ -663,7 +663,7 @@ mod tests {
             label: "Unhide".into(),
         });
         unhide.apply(&mut doc);
-        assert!(doc.states()[2].0 & SplatState::HIDDEN != 0);
+        assert!(doc.states()[2].is_hidden());
     }
 
     /// Plugins' edits undo, redo and mark what they change, as the app's do.

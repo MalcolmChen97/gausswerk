@@ -353,7 +353,7 @@ fn footprint(
     axis_scale: f32,
 ) -> Option<(Footprint, f32)> {
     let splats = doc.splats();
-    if doc.states()[i].0 & (SplatState::HIDDEN | SplatState::DELETED) != 0 {
+    if doc.states()[i].has(SplatState::HIDDEN | SplatState::DELETED) {
         return None;
     }
     let (model, layer_opacity) = layers[doc.layer_of()[i] as usize]?;

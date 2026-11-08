@@ -155,13 +155,15 @@ painter clipped to the viewport, the `scene` painter, its `rect` and the camera 
 Plain-letter `shortcut`s are shared by every tool and menu item, so check the Controls
 window (F1) for free ones. Many plugins are better off without one.
 
-A few flags say which shared options apply while the tool is active, and the options bar
-shows only those: `uses_selection_settings` (mode, "whole Gaussian", depth limit; the
-last two can be turned off on their own with `uses_whole_gaussian` and
-`uses_depth_limit`), `uses_orientation` (Global / Local axes) and `uses_soft_selection`
-(the Soft toggle and radius, `TransformSettings::soft`: while the tool is active, the
-transforms it or a panel commits with `commit_transform` also move what's near the
-selection; the app works that out, so the tool only opts in). `shows_selection`
+`shared_options` says which of the options all tools share apply while the tool is
+active, and the options bar shows only those: a `SharedOptions` with a `bool` each for
+`selection_mode`, `whole_gaussian`, `depth_limit`, `orientation` (Global / Local axes)
+and `soft_selection` (the Soft toggle and radius, `TransformSettings::soft`: while the
+tool is active, the transforms it or a panel commits with `commit_transform` also move
+what's near the selection; the app works that out, so the tool only opts in). Start from
+a preset, `SharedOptions::SELECTION` (the first three) or `SharedOptions::TRANSFORM` (the
+last two), and change what differs:
+`SharedOptions { whole_gaussian: false, ..SharedOptions::SELECTION }`. `shows_selection`
 returning `false` stops drawing the selection highlighted, for tools that show colors,
 like painting.
 
@@ -322,6 +324,9 @@ renderer what to upload again:
   others.
 - `doc.edit_states(&indices)` does the same for the state flags, and
   `doc.set_flags(&indices, SplatState::HIDDEN, true)` is the common case in one call.
+  Flags are `StateFlags` (`SplatState::HIDDEN | SplatState::LOCKED`); a state answers
+  `is_hidden()`, `has(flags)` and so on, and keeps its byte private (`bits()` /
+  `from_bits` for files).
 - `doc.layer_mut(i)` for a layer's settings, `doc.plugin_data_mut()`,
   `doc.set_layer_order(..)`, `doc.add_layer(..)` / `undo_add_layer(..)`,
   `doc.move_to_layer(..)`.

@@ -280,7 +280,8 @@ pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mu
 }
 
 /// The soft selection toggle and radius ([`TransformSettings::soft`]). The
-/// app shows it for tools that [`gw_plugin_api::Tool::uses_soft_selection`].
+/// app shows it for tools whose [`gw_plugin_api::Tool::shared_options`] have
+/// `soft_selection`.
 /// `scale` is a length typical of the scene in view (such as the camera's
 /// distance), for how fast dragging the radius changes it.
 pub fn soft_selection_row(ui: &mut Ui, settings: &mut TransformSettings, scale: f32) {
@@ -303,7 +304,8 @@ pub fn soft_selection_row(ui: &mut Ui, settings: &mut TransformSettings, scale: 
 
 /// The Global / Local switch of [`TransformSettings::orientation`], plus
 /// editing the selection's local axes ([`TransformSettings::edit_axes`]).
-/// The app shows it for tools that [`gw_plugin_api::Tool::uses_orientation`].
+/// The app shows it for tools whose [`gw_plugin_api::Tool::shared_options`]
+/// have `orientation`.
 /// Returns `true` if Auto was clicked: go back to automatic axes
 /// ([`gw_plugin_api::EditorContext::set_local_axes`] with `None`).
 pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_selection: bool) -> bool {

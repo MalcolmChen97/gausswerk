@@ -16,7 +16,8 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::{
-    PickHandle, SelectionSettings, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
+    PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
+    ToolGroup, icons,
 };
 use wasmtime::Store;
 
@@ -588,8 +589,12 @@ impl Tool for WasmTool {
         }
     }
 
-    fn uses_selection_settings(&self) -> bool {
-        self.info.selects
+    fn shared_options(&self) -> SharedOptions {
+        if self.info.selects {
+            SharedOptions::SELECTION
+        } else {
+            SharedOptions::NONE
+        }
     }
 
     fn receive_hits(

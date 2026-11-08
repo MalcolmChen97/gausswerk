@@ -25,7 +25,7 @@ use gw_plugin_api::gw_core::{
 use gw_plugin_api::{
     Busy, CameraFocus, EditorContext, FileFormats, Job, JobError, JobOutput, LightingSettings,
     MeshFormat, OverlayContext, PickHandle, Reader, Registry, ScenePainter, SelectionSettings,
-    SelectionStep, SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, ToolGroup,
+    SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, ToolGroup,
     TransformSettings, TransformTarget, ViewInfo, ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
@@ -1549,7 +1549,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     assert_eq!(tool.icon(), icons::ERASER);
     assert_eq!(tool.shortcut(), Some(egui::Key::X));
     assert_eq!(tool.group(), ToolGroup::Paint);
-    assert!(!tool.uses_selection_settings());
+    assert_eq!(tool.shared_options(), SharedOptions::NONE);
 
     let (a, b) = (
         harness.state().at(100.0, 100.0),
@@ -1619,7 +1619,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.run();
     let app = harness.state_mut();
     app.hits(&[7]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.states()[7].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[7], SplatState::new(SplatState::HIDDEN));
 }
 
 #[test]
@@ -1631,7 +1631,7 @@ fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
     registry.register(plugin);
     let mut harness = tool_harness(ToolApp::new(registry, "Band Select"));
     harness.run();
-    assert!(harness.state_mut().tool().uses_selection_settings());
+    assert!(harness.state_mut().tool().shared_options().selection_mode);
     let width = harness.state().viewport.width();
 
     let (a, b) = (
@@ -2168,7 +2168,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     assert_eq!(yellow_circles(&next), [(a, 50.0)]);
     let app = next.state_mut();
     app.hits(&[7]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.states()[7].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[7], SplatState::new(SplatState::HIDDEN));
 
     // Loaded while its options are shown (and kept from the last frame):
     // they're asked for again, so the checkbox (off now) turns Hide back
@@ -2180,7 +2180,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     next.run();
     let app = next.state_mut();
     app.hits(&[8]).expect("an edit").apply(&mut app.doc);
-    assert_eq!(app.doc.states()[8].0, SplatState::HIDDEN);
+    assert_eq!(app.doc.states()[8], SplatState::new(SplatState::HIDDEN));
 
     // Settings it doesn't understand are left alone; ones it crashes on
     // switch it off.

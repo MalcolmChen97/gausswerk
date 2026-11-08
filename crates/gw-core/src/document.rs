@@ -7,7 +7,7 @@ use crate::cloud::SplatsMut;
 use crate::faces::FaceStates;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
-use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState};
+use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState, StateFlags};
 
 /// Splats per task in the passes over all splats that run in parallel.
 const PASS_CHUNK: usize = 1 << 16;
@@ -522,7 +522,7 @@ impl Document {
     }
 
     /// Sets (`on`) or clears `flag` on the splats at `indices`.
-    pub fn set_flags(&mut self, indices: &[u32], flag: u8, on: bool) {
+    pub fn set_flags(&mut self, indices: &[u32], flag: StateFlags, on: bool) {
         let states = self.edit_states(indices);
         for &i in indices {
             states[i as usize].set(flag, on);
@@ -723,10 +723,7 @@ impl Document {
     /// and not cropped away. What is exported, meshed and walked on.
     pub fn is_drawn(&self, i: usize) -> bool {
         let state = self.states[i];
-        !state.is_deleted()
-            && state.0 & SplatState::HIDDEN == 0
-            && self.layer(i).is_shown()
-            && self.is_kept(i)
+        !state.is_deleted() && !state.is_hidden() && self.layer(i).is_shown() && self.is_kept(i)
     }
 
     /// Whether selection tools may change splat `i`'s selection: not hidden,
@@ -766,8 +763,8 @@ impl Document {
                         counts.deleted += 1;
                         continue;
                     }
-                    counts.hidden += usize::from(s.0 & SplatState::HIDDEN != 0);
-                    counts.locked += usize::from(s.0 & SplatState::LOCKED != 0);
+                    counts.hidden += usize::from(s.is_hidden());
+                    counts.locked += usize::from(s.is_locked());
                     counts.selected += usize::from(s.is_selected() && self.is_selectable(i));
                 }
                 counts
@@ -949,7 +946,7 @@ mod tests {
         let mut doc = Document::new(splats, "t");
         // Every third splat, so each chunk has some.
         for i in (0..n).step_by(3) {
-            doc.states[i].0 |= SplatState::SELECTED;
+            doc.states[i].set(SplatState::SELECTED, true);
         }
         let stats = doc.selection_stats().unwrap();
 

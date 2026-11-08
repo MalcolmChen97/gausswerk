@@ -14,8 +14,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, Tool, ToolContext, ToolGroup, TransformTarget, glam,
-    gw_core, icons,
+    EditorContext, Panel, PanelCategory, SharedOptions, Tool, ToolContext, ToolGroup,
+    TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::widgets;
@@ -139,12 +139,8 @@ impl Tool for TransformTool {
         }
     }
 
-    fn uses_orientation(&self) -> bool {
-        true
-    }
-
-    fn uses_soft_selection(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions::TRANSFORM
     }
 
     /// W/E/R, as in Maya, 3ds Max, Unity and Unreal.

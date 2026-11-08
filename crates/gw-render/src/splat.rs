@@ -367,7 +367,7 @@ fn state_hash(state: &[SplatState], layer_of: &[u16]) -> u64 {
         .iter()
         .zip(layer_of)
         .fold(0xcbf2_9ce4_8422_2325, |h, (s, &layer)| {
-            let word = u64::from(s.0 & !ignored) | (u64::from(layer) << 8);
+            let word = u64::from(s.bits() & !ignored.bits()) | (u64::from(layer) << 8);
             (h ^ word).wrapping_mul(0x0000_0100_0000_01b3)
         })
 }
@@ -1683,7 +1683,7 @@ impl GpuSplats {
             let words: Vec<u32> = state[range.clone()]
                 .par_iter()
                 .zip(&layer_of[range.clone()])
-                .map(|(s, &layer)| u32::from(s.0) | (u32::from(layer) << 8))
+                .map(|(s, &layer)| u32::from(s.bits()) | (u32::from(layer) << 8))
                 .collect();
             queue.write_buffer(
                 &self.state,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::attributes::AttributeFilter;
-use crate::{Command, DirtyChunks, Document, SplatState};
+use crate::{Command, DirtyChunks, Document, SplatState, StateFlags};
 
 /// Which splats under a selection shape can be hit, by their distance from
 /// the camera, so a selection doesn't reach through to what's behind.
@@ -265,7 +265,7 @@ impl SelectionChange {
     }
 
     fn flip(&self, doc: &mut Document) {
-        let flip = |state: &mut SplatState| state.0 ^= SplatState::SELECTED;
+        let flip = |state: &mut SplatState| state.toggle(SplatState::SELECTED);
         match &self.flips {
             Flips::Indices(indices) => {
                 let states = doc.edit_states(indices);
@@ -309,7 +309,7 @@ impl Command for SelectionChange {
 /// are cheap to undo.
 pub struct FlagSelected {
     name: &'static str,
-    flag: u8,
+    flag: StateFlags,
     indices: Vec<u32>,
     /// Whether the splats were selected (and are again after undo).
     selected: bool,
@@ -317,12 +317,17 @@ pub struct FlagSelected {
 
 impl FlagSelected {
     /// Returns `None` if nothing is selected.
-    pub fn new(name: &'static str, doc: &Document, flag: u8) -> Option<Self> {
+    pub fn new(name: &'static str, doc: &Document, flag: StateFlags) -> Option<Self> {
         Self::matching(name, doc, flag, true)
     }
 
     /// For the selectable splats whose selection is `selected`.
-    fn matching(name: &'static str, doc: &Document, flag: u8, selected: bool) -> Option<Self> {
+    fn matching(
+        name: &'static str,
+        doc: &Document,
+        flag: StateFlags,
+        selected: bool,
+    ) -> Option<Self> {
         let indices = doc
             .indices_where(|i| doc.is_selectable(i) && doc.states()[i].is_selected() == selected);
         (!indices.is_empty()).then_some(Self {
@@ -382,15 +387,15 @@ impl Command for FlagSelected {
 /// Deleted splats keep their flags (they stay deleted either way).
 pub struct ClearFlag {
     name: &'static str,
-    flag: u8,
+    flag: StateFlags,
     indices: Vec<u32>,
 }
 
 impl ClearFlag {
     /// Returns `None` if no splat has `flag`.
-    pub fn new(name: &'static str, doc: &Document, flag: u8) -> Option<Self> {
+    pub fn new(name: &'static str, doc: &Document, flag: StateFlags) -> Option<Self> {
         let indices =
-            doc.indices_where(|i| doc.states()[i].0 & flag != 0 && !doc.states()[i].is_deleted());
+            doc.indices_where(|i| doc.states()[i].has(flag) && !doc.states()[i].is_deleted());
         (!indices.is_empty()).then_some(Self {
             name,
             flag,

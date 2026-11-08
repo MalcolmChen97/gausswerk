@@ -57,7 +57,7 @@ pub use selection::{
     ClearFlag, DepthLimit, FlagSelected, SelectionChange, SelectionMode, SelectionShape,
     ShaderColors, ShaderFilter, ShaderValues,
 };
-pub use state::SplatState;
+pub use state::{SplatState, StateFlags};
 pub use transform::{TransformSplats, Trs, transform_command};
 pub use undo_check::assert_undoes;
 pub use up_axis::UpAxis;

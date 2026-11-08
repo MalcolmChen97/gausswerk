@@ -29,7 +29,7 @@ use gw_core::environment::HdrImage;
 use gw_core::plugin_data::PluginData;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, DocumentParts, Layer, LayerContent, SplatCloud,
-    SplatState, Trs, sh_bands,
+    SplatState, StateFlags, Trs, sh_bands,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,7 +53,9 @@ const VERSION: u32 = 2;
 const STATE_PROPERTY: &str = "gw_state";
 const LAYER_PROPERTY: &str = "gw_layer";
 /// The splat flags kept in a project (deletion isn't).
-const KEPT_FLAGS: u8 = SplatState::SELECTED | SplatState::HIDDEN | SplatState::LOCKED;
+const KEPT_FLAGS: StateFlags = SplatState::SELECTED
+    .union(SplatState::HIDDEN)
+    .union(SplatState::LOCKED);
 
 /// A project as read back.
 pub struct Project {
@@ -160,7 +162,7 @@ impl ProjectSave {
         } else {
             sh_bands::layer_bands(doc)
         };
-        let state = |i: usize| f32::from(doc.states()[i].0 & KEPT_FLAGS);
+        let state = |i: usize| f32::from(doc.states()[i].bits() & KEPT_FLAGS.bits());
         for (file, layer) in splat_files {
             let rows = &rows[layer];
             let sh_rest_count = 3 * sh_bands::coefficients(bands[layer]);
@@ -280,7 +282,11 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         }
         match extras.pop().flatten() {
             Some(values) => {
-                state.extend(values.into_iter().map(|v| SplatState(v as u8 & KEPT_FLAGS)));
+                state.extend(
+                    values
+                        .into_iter()
+                        .map(|v| SplatState::from_bits(v as u8 & KEPT_FLAGS.bits())),
+                );
             }
             None => state.extend(std::iter::repeat_n(SplatState::default(), n)),
         }
@@ -1048,7 +1054,7 @@ mod tests {
         // Splats 0 and 2 in layer 1, 1 in layer 0 (hidden).
         let c = cloud(3);
         let layer = |i: usize| [1.0, 0.0, 1.0][i];
-        let state = |i: usize| [0.0, f32::from(SplatState::HIDDEN), 0.0][i];
+        let state = |i: usize| [0.0, f32::from(SplatState::HIDDEN.bits()), 0.0][i];
         let mut bytes = Cursor::new(Vec::new());
         let mut zip = ZipWriter::new(&mut bytes);
         zip.start_file(MANIFEST, SimpleFileOptions::default())
@@ -1076,8 +1082,8 @@ mod tests {
         assert_eq!(back.active_layer(), 1);
         assert_eq!(back.layer_of(), [1, 0, 1]);
         assert_eq!(
-            back.states().iter().map(|s| s.0).collect::<Vec<_>>(),
-            [0, SplatState::HIDDEN, 0]
+            back.states().iter().map(|s| s.bits()).collect::<Vec<_>>(),
+            [0, SplatState::HIDDEN.bits(), 0]
         );
         assert_eq!(back.splats().sh_rest, c.sh_rest);
     }

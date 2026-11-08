@@ -389,7 +389,7 @@ pub(crate) mod tests {
                 0 => SplatState::HIDDEN,
                 1 => SplatState::LOCKED,
                 2..=5 => SplatState::SELECTED,
-                _ => 0,
+                _ => gw_core::StateFlags::NONE,
             };
             state.set(flag, true);
         }

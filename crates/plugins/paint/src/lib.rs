@@ -15,7 +15,8 @@ use gw_core::{Batch, Command, DepthLimit, Document, SelectionMode, SelectionShap
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons, serde_json,
+    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
+    serde_json,
 };
 use gw_plugin_kit::widgets;
 
@@ -353,8 +354,11 @@ impl Tool for PaintTool {
         Some(egui::Key::P)
     }
 
-    fn uses_depth_limit(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions {
+            depth_limit: true,
+            ..SharedOptions::NONE
+        }
     }
 
     fn shows_selection(&self) -> bool {

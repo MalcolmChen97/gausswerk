@@ -591,7 +591,7 @@ plugin sandbox, a Web Worker per plugin):
   Scale tools (there's no shared mode for one gizmo to switch), so a tool switches its
   gizmo's modes from its options or its keys. The app's Global / Local row is about the
   selection's axes (with Edit and Auto buttons acting on the selection), and whether a
-  tool shows it is `Tool::uses_orientation`, which a plugin's tool would have to say at
+  tool shows it is `SharedOptions::orientation`, which a plugin's tool would have to say at
   load in a field `tool-info` can't grow; so the tool picks the orientation itself.
 - The example's Box Select 3D (`box_select.rs`): a click asks for the surface under the
   pointer and puts a box there (a tenth of the distance from the camera across, drawn

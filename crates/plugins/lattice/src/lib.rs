@@ -14,7 +14,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, ViewInfo, glam, gw_core, icons};
+use gw_plugin_api::{SharedOptions, Tool, ToolContext, ToolGroup, ViewInfo, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -346,8 +346,11 @@ impl Tool for LatticeTool {
         Some(egui::Key::T)
     }
 
-    fn uses_orientation(&self) -> bool {
-        true
+    fn shared_options(&self) -> SharedOptions {
+        SharedOptions {
+            orientation: true,
+            ..SharedOptions::NONE
+        }
     }
 
     fn icon(&self) -> &str {

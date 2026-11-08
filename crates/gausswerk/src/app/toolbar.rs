@@ -3,7 +3,9 @@
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
-use gw_plugin_api::{CameraMove, Menu, SelectionSettings, StandardView, ToolGroup, icons};
+use gw_plugin_api::{
+    CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, ToolGroup, icons,
+};
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
@@ -176,22 +178,22 @@ impl GausswerkApp {
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
         title(ui, tool.icon(), tool.name());
-        if tool.uses_selection_settings() {
+        let shared = tool.shared_options();
+        if shared.selection_mode || shared.whole_gaussian {
             ui.separator();
-            let whole = tool.uses_whole_gaussian();
-            selection_mode_ui(ui, &mut self.shared.selection_settings, whole);
+            selection_mode_ui(ui, &mut self.shared.selection_settings, shared);
         }
-        if tool.uses_depth_limit() {
+        if shared.depth_limit {
             ui.separator();
             depth_limit_ui(ui, &mut self.shared.selection_settings.depth, distance);
         }
         let mut auto_axes = false;
-        if tool.uses_orientation() {
+        if shared.orientation {
             ui.separator();
             auto_axes =
                 widgets::orientation_row(ui, &mut self.shared.transform_settings, has_selection);
         }
-        if tool.uses_soft_selection() {
+        if shared.soft_selection {
             ui.separator();
             widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
@@ -472,9 +474,12 @@ fn separated(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
 
 /// Set / Add / Subtract / Intersect, and "Whole Gaussian" for tools
 /// selecting with shapes.
-fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, whole_gaussian: bool) {
-    widgets::selection_mode(ui, &mut settings.mode, true);
-    if whole_gaussian {
+/// The selection mode and "Whole Gaussian", as far as `shared` has them.
+fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, shared: SharedOptions) {
+    if shared.selection_mode {
+        widgets::selection_mode(ui, &mut settings.mode, true);
+    }
+    if shared.whole_gaussian {
         ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
             .on_hover_text(
                 "Select every splat (and mesh face) the shape touches, not only those whose \
