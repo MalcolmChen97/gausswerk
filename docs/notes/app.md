@@ -354,7 +354,11 @@
   Alt + left stands in for the middle button, and so does the plain left button while no
   tool is active. Tools leave Alt + left presses and clicks alone (the kit's pickers and
   gizmo check it). Invert Y turns the vertical orbit too (`NavigationSettings::orbit_angles`,
-  also the view cube's). On the web `pointer_lock::install` prevents a middle press's
+  also the view cube's). `NavigationSettings::zoom_to_cursor` (off by default, Scene panel):
+  the wheel zooms about the point under the cursor, Ctrl + middle drag about the press
+  origin, both at the target's depth (`OrbitCamera::point_at_target_depth`, exact: no
+  far-plane unprojection) via `OrbitCamera::zoom_about`, which scales eye and target
+  towards it, so the whole line of sight stays under the cursor; no GPU pick. On the web `pointer_lock::install` prevents a middle press's
   default, Chrome's autoscroll (eframe's `pointerdown` doesn't).
 - Focus (a middle click in the viewport, or Alt + click, with any tool): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front

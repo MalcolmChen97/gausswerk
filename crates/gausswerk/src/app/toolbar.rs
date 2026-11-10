@@ -320,7 +320,10 @@ impl GausswerkApp {
                             "Tab while flying",
                             "Walk: Space jump, Ctrl crouch, E take off, wheel = size",
                         ),
-                        ("Wheel", "Zoom"),
+                        (
+                            "Wheel",
+                            "Zoom (towards the cursor with Zoom to the cursor, Scene panel)",
+                        ),
                         (
                             "View cube",
                             "Click a face: look from that side; drag: orbit",

@@ -249,6 +249,33 @@ impl OrbitCamera {
         self.distance = (self.distance * factor).clamp(1e-3, 1e6);
     }
 
+    /// Zooms by `factor` about `point` rather than the target: the eye and
+    /// the target both move towards it (Blender's "Zoom to Mouse Position").
+    /// With `point` from [`Self::point_at_target_depth`], what's under the
+    /// cursor stays under it.
+    pub fn zoom_about(&mut self, factor: f32, point: Vec3) {
+        let before = self.distance;
+        self.zoom(factor);
+        // The factor the distance's limits allowed.
+        let k = self.distance / before;
+        self.target = point + (self.target - point) * k;
+    }
+
+    /// The point seen at `ndc` (normalized device coordinates, y up) on the
+    /// plane through the target that faces the camera, in a view of `aspect`.
+    pub fn point_at_target_depth(&self, ndc: glam::Vec2, aspect: f32) -> Vec3 {
+        // At the target's depth both projections show the same rectangle
+        // (orthographic views are scaled to match), so no unprojection is
+        // needed: that of the far plane loses too much in f32.
+        let half_height = self.half_height_at_target();
+        let in_camera = Vec3::new(
+            ndc.x * half_height * aspect,
+            ndc.y * half_height,
+            -self.distance,
+        );
+        self.view_matrix().inverse().transform_point3(in_camera)
+    }
+
     /// Aims at `points` (in local space, placed in the world by `model`) so that
     /// the bulk of them fills the view, ignoring outliers.
     pub fn frame_points(&mut self, points: &[[f32; 3]], model: Mat4) {
@@ -271,6 +298,55 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where `point` is seen, in normalized device coordinates.
+    fn ndc_of(camera: &OrbitCamera, point: Vec3, aspect: f32) -> glam::Vec2 {
+        let clip = camera.projection_matrix(aspect) * camera.view_matrix() * point.extend(1.0);
+        clip.truncate().truncate() / clip.w
+    }
+
+    #[test]
+    fn zooming_about_a_point_keeps_it_under_the_cursor() {
+        let aspect = 1.6;
+        for projection in [Projection::Perspective, Projection::Orthographic] {
+            let mut camera = OrbitCamera {
+                target: Vec3::new(1.0, -2.0, 0.5),
+                yaw: 0.7,
+                pitch: 0.3,
+                distance: 5.0,
+                projection,
+                ..Default::default()
+            };
+            let ndc = glam::Vec2::new(0.6, -0.4);
+            let point = camera.point_at_target_depth(ndc, aspect);
+            assert!((ndc_of(&camera, point, aspect) - ndc).length() < 1e-4);
+            // A point nearer than the target, on the same line of sight.
+            let eye = camera.eye();
+            let nearer = eye + (point - eye) * 0.9;
+            for factor in [0.5, 0.8, 1.7] {
+                camera.zoom_about(factor, point);
+                assert!(
+                    (ndc_of(&camera, point, aspect) - ndc).length() < 1e-4,
+                    "{projection:?} × {factor}"
+                );
+                if projection == Projection::Perspective {
+                    // The eye moves along the line through the cursor.
+                    assert!((ndc_of(&camera, nearer, aspect) - ndc).length() < 1e-3);
+                }
+            }
+            assert!((camera.distance - 5.0 * 0.5 * 0.8 * 1.7).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn zooming_about_the_target_is_a_plain_zoom() {
+        let mut camera = OrbitCamera::default();
+        let target = camera.target;
+        let middle = camera.point_at_target_depth(glam::Vec2::ZERO, 1.0);
+        assert!((middle - target).length() < 1e-4);
+        camera.zoom_about(0.5, middle);
+        assert!((camera.target - target).length() < 1e-4);
+    }
 
     #[test]
     fn standard_view_direction_points_at_the_eye() {

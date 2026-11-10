@@ -2702,6 +2702,53 @@ fn a_middle_click_focuses_on_the_point_under_the_cursor() {
     assert!(harness.state().status.contains("Nothing solid"));
 }
 
+/// Turns the wheel one notch up (zooming in) over `pos`, and lets egui's
+/// smoothed scrolling finish.
+fn wheel(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2) {
+    harness.event(Event::PointerMoved(pos));
+    harness.step();
+    harness.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 100.0),
+        modifiers: Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+    });
+    for _ in 0..20 {
+        harness.step();
+    }
+}
+
+#[test]
+fn the_wheel_zooms_towards_the_cursor_when_asked() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let spot = glam::Vec3::new(0.5, 0.3, 0.0);
+    let at = screen_pos(&harness, spot);
+    // By default towards the orbit target, which stays put.
+    let before = harness.state().camera.clone();
+    wheel(&mut harness, at);
+    let camera = &harness.state().camera;
+    assert!(camera.distance < before.distance * 0.99, "didn't zoom in");
+    assert!((camera.target - before.target).length() < 1e-5);
+
+    // Towards the cursor: what's under it stays there, and the target moves
+    // towards it.
+    harness.state_mut().navigation.settings.zoom_to_cursor = true;
+    let at = screen_pos(&harness, spot);
+    let before = harness.state().camera.clone();
+    wheel(&mut harness, at);
+    let camera = &harness.state().camera;
+    assert!(camera.distance < before.distance * 0.99, "didn't zoom in");
+    let moved = screen_pos(&harness, spot).distance(at);
+    assert!(moved < 0.5, "the spot moved {moved} points");
+    assert!(
+        (camera.target - spot).length() < (before.target - spot).length() * 0.99,
+        "the target didn't move towards the spot"
+    );
+}
+
 #[test]
 fn orthographic_views_and_standard_views() {
     let Some(mut harness) = harness() else {

@@ -2389,6 +2389,12 @@ impl GausswerkApp {
                 .text("Orbit speed"),
         )
         .on_hover_text("How fast middle-drag (or Alt + left drag) orbits.");
+        ui.checkbox(&mut nav.zoom_to_cursor, "Zoom to the cursor")
+            .on_hover_text(
+                "The wheel and Ctrl + middle drag zoom towards what's under the cursor, and \
+                 the point the view orbits around moves along. Off: they zoom towards that \
+                 point.",
+            );
         let mut smoothing_ms = nav.look_smoothing * 1000.0;
         if ui
             .add(

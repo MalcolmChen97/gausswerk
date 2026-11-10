@@ -10,6 +10,8 @@ only.
 
 ### Added
 
+- **Zoom to the cursor** (Scene panel, off by default): the wheel and Ctrl + middle drag
+  zoom towards what's under the cursor instead of the orbit point, which moves along.
 - **Measure from a plane.** The Measure tool has a From plane mode: click a flat surface
   and it fits the plane of the surface around the click (splats or mesh faces), then
   measures later clicks square to it, e.g. the height between two floors wherever you

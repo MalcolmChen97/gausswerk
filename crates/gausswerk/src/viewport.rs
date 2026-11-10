@@ -212,6 +212,8 @@ pub struct NavigationSettings {
     pub look_smoothing: f32,
     /// Moving the mouse up turns the view the other way: looking and orbiting.
     pub invert_y: bool,
+    /// Zoom towards the point under the cursor rather than the orbit target.
+    pub zoom_to_cursor: bool,
 }
 
 impl Default for NavigationSettings {
@@ -221,6 +223,7 @@ impl Default for NavigationSettings {
             orbit_speed: 1.0,
             look_smoothing: 0.03,
             invert_y: false,
+            zoom_to_cursor: false,
         }
     }
 }
@@ -467,12 +470,51 @@ pub fn navigate(
             let (yaw, pitch) = nav.settings.orbit_angles(delta, height);
             camera.orbit(yaw, pitch);
         }
-        // Dragging up (a negative `delta.y`) moves in.
-        Some(CameraDrag::Zoom) => camera.zoom((delta.y / height * ZOOM_PER_HEIGHT).exp()),
+        // Dragging up (a negative `delta.y`) moves in, towards where the
+        // drag started.
+        Some(CameraDrag::Zoom) => {
+            let factor = (delta.y / height * ZOOM_PER_HEIGHT).exp();
+            let origin = ui.input(|i| i.pointer.press_origin());
+            zoom(
+                camera,
+                factor,
+                nav.settings.zoom_to_cursor,
+                response.rect,
+                origin,
+            );
+        }
         None => {}
     }
     if response.hovered() && scroll != 0.0 {
-        camera.zoom((-scroll * 0.002).exp());
+        let factor = (-scroll * 0.002).exp();
+        let cursor = response.hover_pos();
+        zoom(
+            camera,
+            factor,
+            nav.settings.zoom_to_cursor,
+            response.rect,
+            cursor,
+        );
+    }
+}
+
+/// Zooms by `factor`, towards the point under `cursor` (in the viewport
+/// `rect`) if `to_cursor`, else towards the orbit target.
+fn zoom(
+    camera: &mut OrbitCamera,
+    factor: f32,
+    to_cursor: bool,
+    rect: egui::Rect,
+    cursor: Option<egui::Pos2>,
+) {
+    match cursor.filter(|_| to_cursor && rect.height() > 0.0) {
+        Some(cursor) => {
+            let at = (cursor - rect.min) / rect.size();
+            let ndc = glam::Vec2::new(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0);
+            let point = camera.point_at_target_depth(ndc, rect.aspect_ratio());
+            camera.zoom_about(factor, point);
+        }
+        None => camera.zoom(factor),
     }
 }
 
