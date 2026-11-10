@@ -91,7 +91,7 @@ later as an option.
 
 | Key | Does | Change |
 |---|---|---|
-| Q | Back to the last-used selection tool. When one is already active: next (Box → Lasso → Brush). Shift+Q: previous | Lasso loses G, Brush loses B |
+| Q | Back to the last-used selection tool. When one is already active: next in strip order (Box → Brush → Lasso). Shift+Q: previous. Generic: any tools declaring the same key take turns on it | Lasso loses G, Brush loses B |
 | W / E / R | Move / Rotate / Scale | unchanged |
 | C, K, T, U, P | Crop, Similar, Lattice, Measure, Paint | unchanged |
 | F | Frame the selection, or the scene when nothing is selected | was Frame Scene |

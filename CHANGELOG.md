@@ -36,6 +36,13 @@ only.
   tool's pending edit but no longer leaves the tool. The camera's options (FOV, standard
   views, fly speed) are in the Camera options button at the bottom of the tool strip, and
   the status bar says how to move the camera after the tool's hint.
+- **Q picks the selection tools in turn**: from another tool it brings back the selection
+  tool used last, then each press moves on (Box, Brush, Lasso) and Shift+Q goes back.
+  Brush Select no longer has B, nor Lasso Select G.
+- **F frames the selection** (the whole scene when nothing is selected); Home or Shift+F
+  frames the scene.
+- **Enter applies the crop**, as it applies Level, Lattice and Align, and **Ctrl+Z takes
+  back Measure's last point** before undoing edits to the scene.
 - The **Level tool** levels from a single click on the floor (it fits the floor around
   the click); three or more clicks still fit a plane through the points.
 - Every built-in tool, panel, menu and file format is now a **plugin of its own**: a crate
@@ -65,6 +72,11 @@ only.
   default) and call `export!`. `plugins/wasm-minimal` shows a plugin without it.
 - From 0.2 on, the contract only changes in ways older plugins don't notice within a
   minor version, and a test checks each release against the current file.
+
+### Fixed
+
+- A dozen tooltips and hints (Mip-Splatting filter, splat rings, soft selection, local
+  axes, Align, Lasso Select and others) had a long run of spaces in the middle.
 
 ## 0.2.0
 

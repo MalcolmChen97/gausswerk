@@ -93,7 +93,10 @@ pub trait Tool {
     /// Name shown in the UI and used as the undo label of its edits.
     fn name(&self) -> &str;
 
-    /// Key that activates the tool.
+    /// Key that activates the tool. Tools may share one (Box, Brush and
+    /// Lasso Select share Q): it first brings back the one of them used
+    /// last, then each press moves on to the next in the strip, Shift +
+    /// the key back to the previous one.
     fn shortcut(&self) -> Option<egui::Key> {
         None
     }

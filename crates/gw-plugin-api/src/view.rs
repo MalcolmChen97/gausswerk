@@ -30,10 +30,13 @@ pub struct ViewSettings {
 
 impl ViewSettings {
     /// What [`Self::mip_filter`] is for, for its toggles' tooltips.
-    pub const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's                                        antialiased mode. Standard 3DGS scenes look thin and                                        faint with it on.";
+    pub const MIP_FILTER_HELP: &str = "For scenes trained with Mip-Splatting or gsplat's \
+                                       antialiased mode. Standard 3DGS scenes look thin and \
+                                       faint with it on.";
 
     /// What [`Self::rings`] shows, for its toggles' tooltips.
-    pub const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too:                                   shows where splats reach, e.g. those poking through a roof.";
+    pub const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too: \
+                                  shows where splats reach, e.g. those poking through a roof.";
 }
 
 impl Default for ViewSettings {
@@ -55,6 +58,8 @@ impl Default for ViewSettings {
 pub enum CameraMove {
     /// Fit the whole scene in view.
     FrameScene,
+    /// Fit the selection in view, or the whole scene when nothing is selected.
+    FrameSelection,
     /// Look at the camera's target from one side, keeping the distance.
     Look(StandardView),
     /// Switch between a perspective and an orthographic view.

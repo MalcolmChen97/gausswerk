@@ -232,7 +232,8 @@ impl LayersPanel {
         if ui
             .add_enabled(layer.is_shown(), egui::Button::new("Select contents"))
             .on_hover_text(format!(
-                "Select every {what} in the layer, instead of what was selected ·                  Shift: add · Ctrl: subtract · Shift+Ctrl: intersect"
+                "Select every {what} in the layer, instead of what was selected · \
+                 Shift: add · Ctrl: subtract · Shift+Ctrl: intersect"
             ))
             .on_disabled_hover_text("The layer is hidden: show it first.")
             .clicked()

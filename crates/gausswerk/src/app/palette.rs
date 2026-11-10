@@ -90,7 +90,6 @@ enum AppCommand {
     ExportScene(usize),
     Undo,
     Redo,
-    FrameSelection,
     Grid,
     OriginAxes,
     ViewCube,
@@ -539,15 +538,6 @@ impl GausswerkApp {
             .keys("Ctrl+Y".into())
             .keywords(&["again"])
             .enabled(can_edit && redo.is_some(), "Nothing to redo"),
-            Entry::app(
-                "Frame Selection",
-                "Selection bar",
-                icons::FRAME_CORNERS,
-                AppCommand::FrameSelection,
-            )
-            .hint("Point the camera at the selection")
-            .keywords(&["zoom", "focus", "fit", "view selected"])
-            .enabled(self.target_stats.is_some(), "Nothing is selected"),
             Entry::app("Grid", "View menu", icons::GRID_FOUR, AppCommand::Grid)
                 .keywords(&["floor", "show", "hide"])
                 .checked(view.grid),
@@ -839,7 +829,6 @@ impl GausswerkApp {
             }
             AppCommand::Undo => self.undo(),
             AppCommand::Redo => self.redo(),
-            AppCommand::FrameSelection => self.frame_selection(),
             AppCommand::Grid => self.shared.view_settings.grid ^= true,
             AppCommand::OriginAxes => self.shared.view_settings.origin_axes ^= true,
             AppCommand::ViewCube => self.shared.view_settings.view_cube ^= true,

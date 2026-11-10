@@ -286,10 +286,11 @@ pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mu
 /// distance), for how fast dragging the radius changes it.
 pub fn soft_selection_row(ui: &mut Ui, settings: &mut TransformSettings, scale: f32) {
     ui.horizontal(|ui| {
-        ui.toggle_value(&mut settings.soft, "Soft")
-            .on_hover_text(
-                "Soft selection: moving, turning or scaling the selection also moves the                  splats and mesh vertices near it, less the farther they are, so it stays                  joined to what's around it.",
-            );
+        ui.toggle_value(&mut settings.soft, "Soft").on_hover_text(
+            "Soft selection: moving, turning or scaling the selection also moves the \
+                 splats and mesh vertices near it, less the farther they are, so it stays \
+                 joined to what's around it.",
+        );
         ui.add_enabled(
             settings.soft,
             egui::DragValue::new(&mut settings.soft_radius)
@@ -317,7 +318,8 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
                 .on_hover_text(match o {
                     Orientation::Global => "The world's axes.",
                     Orientation::Local => {
-                        "A layer's own axes, or a selection's: X along its longest side and                          Y up, or across a flat patch (its normal)."
+                        "A layer's own axes, or a selection's: X along its longest side and \
+                         Y up, or across a flat patch (its normal)."
                     }
                 });
         }
@@ -325,7 +327,8 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
             let edit = ui
                 .toggle_value(&mut settings.edit_axes, "Edit (D)")
                 .on_hover_text(
-                    "Turn the selection's local axes with a gizmo, without moving it.                      Hold D to edit briefly; Ctrl snaps to 15°.",
+                    "Turn the selection's local axes with a gizmo, without moving it. \
+                     Hold D to edit briefly; Ctrl snaps to 15°.",
                 );
             if edit.changed() && settings.edit_axes {
                 settings.orientation = Orientation::Local;

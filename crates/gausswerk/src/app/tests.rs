@@ -173,6 +173,19 @@ fn set_modifiers(harness: &mut Harness<'_, GausswerkApp>, modifiers: Modifiers) 
     harness.step();
 }
 
+/// Makes the tool called `name` the active one.
+fn pick_tool(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
+    let app = harness.state_mut();
+    let i = app
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == name)
+        .unwrap_or_else(|| panic!("no tool {name}"));
+    app.set_tool(Some(i));
+    harness.step();
+}
+
 /// Left-drags from `a` to `b` over several frames.
 fn drag(harness: &mut Harness<'_, GausswerkApp>, a: Pos2, b: Pos2) {
     let modifiers = harness.ctx.input(|i| i.modifiers);
@@ -280,7 +293,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
     assert_eq!(selected(&harness), three_quarters);
 
     // Ctrl + brush stroke across the middle subtracts a horizontal band.
-    harness.get_by_label("Brush Select (B)").click();
+    harness.get_by_label("Brush Select (Q)").click();
     harness.step();
     let view = harness.state().viewport_rect;
     set_modifiers(&mut harness, Modifiers::COMMAND);
@@ -334,7 +347,7 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    key(&mut harness, Key::Q, Modifiers::NONE);
+    // On Box Select, where the app starts (Q would move on to Brush).
     let view = harness.state().viewport_rect;
     let (a, b) = (view.left_top() + egui::vec2(5.0, 5.0), view.center());
     let press = |pos, pressed| Event::PointerButton {
@@ -1701,7 +1714,7 @@ fn large_scene_selection_timing() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     eprintln!("undo: {:?}", t.elapsed());
 
-    harness.get_by_label("Brush Select (B)").click();
+    harness.get_by_label("Brush Select (Q)").click();
     harness.step();
     let t = std::time::Instant::now();
     let y = view.center().y;
@@ -1945,6 +1958,72 @@ fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
     );
     // Still open, for the next view.
     assert_eq!(tops(&harness), docked + 1);
+}
+
+/// Tools sharing a key take turns on it: Q goes back to the selection tool
+/// used last, then on to the next one; Shift+Q back.
+#[test]
+fn q_cycles_the_selection_tools_and_brings_back_the_last_one() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut press = |key_: Key, modifiers| {
+        key(&mut harness, key_, modifiers);
+        harness.state_mut().active_tool_name().unwrap()
+    };
+    // In the strip's order, from Box Select (where the app starts).
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Brush Select");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Lasso Select");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Box Select");
+    assert_eq!(press(Key::Q, Modifiers::SHIFT), "Lasso Select");
+    // From another tool, Q brings back the last one.
+    assert_eq!(press(Key::W, Modifiers::NONE), "Move");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Lasso Select");
+    // Keys no tool shares still just pick theirs.
+    assert_eq!(press(Key::E, Modifiers::NONE), "Rotate");
+    assert_eq!(press(Key::E, Modifiers::NONE), "Rotate");
+}
+
+/// F frames the selection, or the scene when nothing is selected; Home and
+/// Shift+F always the scene.
+#[test]
+fn f_frames_the_selection_and_home_the_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let framed = |harness: &mut Harness<'_, GausswerkApp>, key_: Key, modifiers| {
+        // Look from elsewhere first, so framing has something to do.
+        harness.state_mut().camera.distance *= 3.0;
+        harness.state_mut().camera.target += glam::Vec3::X;
+        key(harness, key_, modifiers);
+        let camera = &harness.state().camera;
+        (camera.target, camera.distance)
+    };
+    let (scene_target, scene_distance) = framed(&mut harness, Key::Home, Modifiers::NONE);
+    let same = |(t, d): (glam::Vec3, f32)| {
+        (t - scene_target).length() < 1e-4 && (d - scene_distance).abs() < 1e-4
+    };
+    assert!(
+        same(framed(&mut harness, Key::F, Modifiers::NONE)),
+        "nothing selected"
+    );
+    assert!(same(framed(&mut harness, Key::F, Modifiers::SHIFT)));
+
+    // A small corner of the grid, selected.
+    let view = harness.state().viewport_rect;
+    let corner = view.center() + egui::vec2(view.width() * 0.05, view.height() * 0.05);
+    drag(&mut harness, view.center(), corner);
+    settle(&mut harness);
+    assert!(selected(&harness) > 0);
+    let (target, distance) = framed(&mut harness, Key::F, Modifiers::NONE);
+    assert!(
+        distance < scene_distance * 0.5,
+        "{distance} vs {scene_distance}"
+    );
+    assert!((target - scene_target).length() > 1e-3);
+    assert!(same(framed(&mut harness, Key::Home, Modifiers::NONE)));
 }
 
 #[test]
@@ -3741,7 +3820,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
     shot(&mut harness, "mesh_only");
 
     // Box selection finds no splats, but finishes (editing isn't blocked).
-    key(&mut harness, Key::Q, Modifiers::NONE);
+    pick_tool(&mut harness, "Box Select");
     let view = harness.state().viewport_rect;
     drag(
         &mut harness,
@@ -3990,7 +4069,7 @@ fn lasso_selects_what_it_encloses() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Lasso Select (G)").click();
+    harness.get_by_label("Lasso Select (Q)").click();
     harness.step();
     // Around the grid's left half (x < 0), in a few strokes.
     let corners = [
@@ -4046,7 +4125,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Brush Select (B)").click();
+    harness.get_by_label("Brush Select (Q)").click();
     harness.step();
     let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
         let a = screen_pos(harness, glam::Vec3::new(-0.6, 0.1, 0.0));
@@ -4097,7 +4176,7 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Brush Select (B)").click();
+    harness.get_by_label("Brush Select (Q)").click();
     harness.step();
     let view = harness.state().camera.view_matrix();
     let depth = |z: f32| -view.transform_point3(glam::Vec3::new(0.0, 0.0, z)).z;
@@ -6045,6 +6124,12 @@ fn measure_and_set_length_scale_the_scene() {
     click_and_pick(&mut harness, b, Modifiers::NONE);
     // The segment's parts along the axes.
     harness.get_by_label_contains("ΔX 0.5");
+    // Ctrl+Z takes back the last point, and the document is left alone.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(harness.query_by_label_contains("ΔX 0.5").is_none());
+    click_and_pick(&mut harness, b, Modifiers::NONE);
+    harness.get_by_label_contains("ΔX 0.5");
     click_set_length(&mut harness);
     harness.step();
     harness.step();
@@ -6483,7 +6568,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.step();
     assert_eq!(selected(&harness), kept);
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    key(&mut harness, Key::Q, Modifiers::NONE);
+    pick_tool(&mut harness, "Box Select");
     let view = harness.state().viewport_rect;
     drag(
         &mut harness,
@@ -6516,6 +6601,13 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let d = doc(&harness);
     assert!(d.layers()[0].crop.is_some());
     assert_eq!(d.live_count(), 10_000);
+    // Enter applies too.
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    assert!(doc(&harness).layers()[0].crop.is_none());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(doc(&harness).layers()[0].crop.is_some());
 
     // A second volume, with nothing selected: a sphere half the size of the
     // box, in its middle, cutting. The kept half loses about π/16 of itself.
@@ -6537,7 +6629,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let lit_holed = lit_pixels(&mut harness);
     let ratio = lit_holed as f32 / lit as f32;
     assert!((0.7..0.9).contains(&ratio), "{lit_holed} of {lit} lit");
-    key(&mut harness, Key::Q, Modifiers::NONE);
+    pick_tool(&mut harness, "Box Select");
     drag(
         &mut harness,
         view.left_top() + egui::vec2(5.0, 5.0),
@@ -6783,7 +6875,7 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
     harness.step();
     assert_eq!(harness.state().camera.eye().z.signum(), eye_z.signum());
 
-    key(&mut harness, Key::Q, Modifiers::NONE);
+    // On Box Select, where the app starts.
     let at = screen_pos(&harness, glam::Vec3::ZERO);
     let only = |harness: &Harness<'_, GausswerkApp>, i: usize| {
         selected(harness) == 1 && doc(harness).is_selected(i)

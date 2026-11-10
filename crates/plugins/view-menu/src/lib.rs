@@ -1,5 +1,6 @@
 //! The View menu's camera moves and render toggles, with their keys (as in
-//! Blender): F frames the scene, 5 switches the projection, 1 / 3 / 7 look
+//! Blender): F frames the selection (or the scene when nothing is
+//! selected), Home and Shift+F the scene, 5 switches the projection, 1 / 3 / 7 look
 //! from the front, right and top (with Ctrl the opposite side), M and O
 //! toggle the Mip-Splatting filter and splat rings.
 
@@ -23,10 +24,26 @@ impl gw_plugin_api::Plugin for ViewMenuPlugin {
 
 pub fn register(registry: &mut Registry) {
     registry.register_menu_item(CameraItem {
-        name: "Frame Scene",
+        name: "Frame Selection",
         group: "frame",
         submenu: None,
         shortcut: KeyboardShortcut::new(Modifiers::NONE, Key::F),
+        alt_shortcuts: &[],
+        hint: Some("Fit the selection in view; the whole scene when nothing is selected"),
+        keywords: &["zoom", "focus", "fit", "view selected"],
+        camera_move: CameraMove::FrameSelection,
+    });
+    registry.register_menu_item(CameraItem {
+        name: "Frame Scene",
+        group: "frame",
+        submenu: None,
+        shortcut: KeyboardShortcut::new(Modifiers::NONE, Key::Home),
+        alt_shortcuts: &[KeyboardShortcut {
+            modifiers: Modifiers::SHIFT,
+            logical_key: Key::F,
+        }],
+        hint: Some("Fit the whole scene in view"),
+        keywords: &["zoom", "fit", "view all", "home"],
         camera_move: CameraMove::FrameScene,
     });
     registry.register_menu_item(Orthographic);
@@ -48,6 +65,9 @@ pub fn register(registry: &mut Registry) {
             group: "views",
             submenu: Some("Standard Views"),
             shortcut: side.shortcut(),
+            alt_shortcuts: &[],
+            hint: None,
+            keywords: &[],
             camera_move: CameraMove::Look(side),
         });
     }
@@ -59,6 +79,11 @@ struct CameraItem {
     group: &'static str,
     submenu: Option<&'static str>,
     shortcut: KeyboardShortcut,
+    /// More keys that do the same.
+    alt_shortcuts: &'static [KeyboardShortcut],
+    hint: Option<&'static str>,
+    /// More words the command palette finds it by.
+    keywords: &'static [&'static str],
     camera_move: CameraMove,
 }
 
@@ -81,6 +106,18 @@ impl MenuItem for CameraItem {
 
     fn shortcut(&self) -> Option<KeyboardShortcut> {
         Some(self.shortcut)
+    }
+
+    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
+        self.alt_shortcuts
+    }
+
+    fn hint(&self) -> Option<&str> {
+        self.hint
+    }
+
+    fn keywords(&self) -> &[&str] {
+        self.keywords
     }
 
     /// Looking around changes nothing in the document.

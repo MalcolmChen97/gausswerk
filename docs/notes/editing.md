@@ -36,7 +36,7 @@
   undo of that selection 123 → 66, hide 262 → 127, hide of ~1M 221 → 117. Left after a
   whole-scene selection: applying it ~22 ms, `sync_gpu` ~17 (counts, 80 MB of state to the
   GPU), target stats ~14.
-- Editing: `Command`/`History` undo; selection (GPU, Box Q / Brush B / Lasso G, Set/Add/
+- Editing: `Command`/`History` undo; selection (GPU, Box / Brush / Lasso all on Q, Set/Add/
   Subtract/Intersect); transforms (W/E/R gizmo + Transform panel; no selection = active layer's
   transform, selection = baked per layer); Cut/Copy/Paste/Duplicate (Ctrl+X/C/V/D) make new
   layers (`gw_plugin_clipboard`). Copy puts a marker text on the system clipboard because
@@ -328,7 +328,8 @@
   volumes are drawn orange, cutting ones red, the others dimmer. Options (icons, so Apply
   crop stays in view in a 900 px window): Add box / sphere, the edited volume (a list once
   there are several), shape, Keep / Cut, On, Apply crop (`ApplyCrop`: the cut splats become
-  `DELETED`, the crop is removed; one undo step); More options: Fit to selection, Remove
+  `DELETED`, the crop is removed; one undo step; Enter too, unless a text field has the
+  keyboard); More options: Fit to selection, Remove
   volume, Remove crop. The Layers panel shows a
   crop toggle on cropped layers. Not done: drawing the cut part ghosted while the tool is
   active (it's just hidden), crops on mesh layers.
@@ -343,6 +344,9 @@
   click). The normal is turned to the scene's up for a floor or ceiling (|n·up| > 0.7), else
   towards where the camera was at the first click, so heights above a floor are positive.
   A plain click while the plane can't be made starts it again; New plane (or Esc) clears.
+  Ctrl+Z (`Tool::undo`) takes back the last point or click placed since Set length last
+  edited the document (`steps`), then undoes the document as usual: undo keeps the order
+  things happened in.
   The hover preview's distance is unfitted. When looking along the normal, a target's
   perpendicular is too short to see and its label goes above the point. Lengths are painted
   labels, in m/cm once `Document::units_per_meter` is known. Set length

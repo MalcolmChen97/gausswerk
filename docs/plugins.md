@@ -159,7 +159,9 @@ placed (the example Probe tool's pins). It gets an `OverlayContext`: the documen
 painter clipped to the viewport, the `scene` painter, its `rect` and the camera matrices.
 
 Plain-letter `shortcut`s are shared by every tool and menu item, so check the Controls
-window (F1) for free ones. Many plugins are better off without one.
+window (F1) for free ones. Many plugins are better off without one. Tools may share a key
+on purpose (Box, Brush and Lasso Select share Q): it brings back the one of them used last,
+then each press moves on to the next in the strip, and Shift + the key goes back.
 
 `shared_options` says which of the options all tools share apply while the tool is
 active, and the options bar shows only those: a `SharedOptions` with a `bool` each for

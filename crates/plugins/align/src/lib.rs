@@ -388,7 +388,8 @@ impl Tool for AlignTool {
     fn options_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("{} {}", icons::CIRCLE, self.subject)).color(SUBJECT))
             .on_hover_text(
-                "The subject, which Align moves: the selection, or the active layer if                  nothing is selected",
+                "The subject, which Align moves: the selection, or the active layer if \
+                 nothing is selected",
             );
         ui.label(egui::RichText::new(format!("{} Reference", icons::CIRCLE)).color(REFERENCE))
             .on_hover_text("What the subject is aligned to: everything else");
@@ -399,7 +400,8 @@ impl Tool for AlignTool {
         let why_not = match &self.fit {
             Some(Ok(_)) => None,
             Some(Err(FitError::TooFewPairs)) | None => Some(format!(
-                "Place {missing} more pair{}: a point on the subject, then the same spot on                  the reference",
+                "Place {missing} more pair{}: a point on the subject, then the same spot on \
+                 the reference",
                 if missing == 1 { "" } else { "s" }
             )),
             Some(Err(e)) => Some(format!("Can't align: {e}. Spread the points out.")),
@@ -430,7 +432,8 @@ impl Tool for AlignTool {
             egui::Checkbox::new(&mut self.isolate, "Isolate"),
         )
         .on_hover_text(
-            "While placing points, show only the side being clicked on: the subject layer,              or everything else",
+            "While placing points, show only the side being clicked on: the subject layer, \
+             or everything else",
         )
         .on_disabled_hover_text("Only when aligning a whole layer (nothing selected)");
         widgets::more_options(ui, |ui| {

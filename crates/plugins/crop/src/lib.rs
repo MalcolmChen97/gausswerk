@@ -439,7 +439,7 @@ impl Tool for CropTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Drag the dots to resize a volume (another volume's dots edit that one), the gizmo to \
-             move and turn it · Apply crop deletes what the crop cuts"
+             move and turn it · Apply crop (Enter) deletes what the crop cuts"
                 .into(),
         )
     }
@@ -525,7 +525,7 @@ impl Tool for CropTool {
         }
         if ui
             .button("Apply crop")
-            .on_hover_text("Delete what the crop cuts and remove the crop")
+            .on_hover_text("Delete what the crop cuts and remove the crop (Enter)")
             .clicked()
         {
             self.pending = Some(Action::Apply);
@@ -583,6 +583,14 @@ impl Tool for CropTool {
         if !is_splats {
             self.deactivate();
             return;
+        }
+        // Enter applies, as in the other tools with an edit to finish (not
+        // while typing into a field elsewhere).
+        let enter = crop.is_some()
+            && !ctx.ui.ctx().egui_wants_keyboard_input()
+            && ctx.ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if enter && self.pending.is_none() {
+            self.pending = Some(Action::Apply);
         }
         if let Some(action) = self.pending.take() {
             self.act(ctx, index, action);

@@ -76,6 +76,10 @@ pub struct MeasureTool {
     picker: SurfacePicker,
     /// From plane: the clicks, in order.
     clicks: Vec<(Role, SurfacePoint)>,
+    /// Points (or clicks) placed since Set length last edited the document:
+    /// undo takes these back first, then undoes the document as usual, so
+    /// Ctrl+Z goes back in the order things happened.
+    steps: usize,
     plane_picker: PlanePicker,
     /// Distance: draw each segment's legs along the axes.
     axis_legs: bool,
@@ -102,6 +106,7 @@ impl Default for MeasureTool {
             points: Vec::new(),
             picker: SurfacePicker::default(),
             clicks: Vec::new(),
+            steps: 0,
             plane_picker: PlanePicker::default(),
             axis_legs: false,
             readout: Vec::new(),
@@ -187,6 +192,7 @@ impl MeasureTool {
             return;
         };
         ctx.execute(edit);
+        self.steps = 0;
         // The measurement moves with the scene.
         let scene_move = SceneMove::scale_about(center, factor);
         for p in &mut self.points {
@@ -468,14 +474,14 @@ impl Tool for MeasureTool {
     fn hint(&self) -> Option<String> {
         Some(match self.mode {
             Mode::Distance => "Click two points to measure · Shift+click: chain · Set length \
-                               scales the scene · Esc: cancel"
+                               scales the scene · Ctrl+Z: last point · Esc: cancel"
                 .into(),
             Mode::FromPlane if self.clicks.is_empty() => "Click a flat surface for the plane \
                                                           (Shift+click 3 or more points to \
                                                           fit through them) · Esc: cancel"
                 .into(),
             Mode::FromPlane => "Click to measure from the plane · Shift+click: add to the \
-                                plane · Esc: start over"
+                                plane · Ctrl+Z: last point · Esc: start over"
                 .into(),
         })
     }
@@ -489,7 +495,8 @@ impl Tool for MeasureTool {
                     .on_hover_text("Between clicked points, with their ΔX, ΔY and ΔZ");
                 ui.selectable_value(&mut self.mode, Mode::FromPlane, Mode::FromPlane.label())
                     .on_hover_text(
-                        "Square to a plane fitted to the surface: e.g. the height between                          two floors, wherever you click on them",
+                        "Square to a plane fitted to the surface: e.g. the height between \
+                         two floors, wherever you click on them",
                     );
             })
             .response
@@ -572,6 +579,7 @@ impl Tool for MeasureTool {
                         self.points.clear();
                     }
                     self.points.push(point);
+                    self.steps = (self.steps + 1).min(self.points.len());
                     self.note = None;
                 }
                 self.draw_distance(ctx, shift);
@@ -579,6 +587,7 @@ impl Tool for MeasureTool {
             Mode::FromPlane => {
                 if let Some((point, keys)) = self.plane_picker.update(ctx) {
                     self.click_plane(point, keys.shift);
+                    self.steps = (self.steps + 1).min(self.clicks.len());
                     self.note = None;
                 }
                 self.draw_plane(ctx, up, shift);
@@ -597,11 +606,29 @@ impl Tool for MeasureTool {
         let had = !self.points.is_empty() || !self.clicks.is_empty();
         self.points.clear();
         self.clicks.clear();
+        self.steps = 0;
         self.readout.clear();
         self.picker.reset();
         self.plane_picker.reset();
         self.note = None;
         had
+    }
+
+    /// Undo takes back the last point placed since Set length (as Level
+    /// does its points).
+    fn undo(&mut self) -> bool {
+        if self.steps == 0 {
+            return false;
+        }
+        let popped = match self.mode {
+            Mode::Distance => self.points.pop().is_some(),
+            Mode::FromPlane => self.clicks.pop().is_some(),
+        };
+        if popped {
+            self.steps -= 1;
+            self.note = None;
+        }
+        popped
     }
 }
 

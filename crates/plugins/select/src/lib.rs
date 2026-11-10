@@ -301,7 +301,8 @@ impl Tool for BrushSelect {
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
-        Some(egui::Key::B)
+        // Shared with Box and Lasso: Q again moves on to the next one.
+        Some(egui::Key::Q)
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
@@ -418,7 +419,8 @@ impl Tool for LassoSelect {
 
     fn hint(&self) -> Option<String> {
         Some(format!(
-            "Drag around what to select · Click: the splat seen there, again: the one behind ·              {MODE_KEYS}"
+            "Drag around what to select · Click: the splat seen there, again: the one behind · \
+             {MODE_KEYS}"
         ))
     }
 
@@ -427,8 +429,8 @@ impl Tool for LassoSelect {
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
-        // L is Lock, F frames the scene.
-        Some(egui::Key::G)
+        // Shared with Box and Brush: Q again moves on to the next one.
+        Some(egui::Key::Q)
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

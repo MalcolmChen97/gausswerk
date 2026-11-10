@@ -89,7 +89,7 @@ impl GausswerkApp {
                         ui.separator();
                         frame = ui
                             .button(icons::FRAME_CORNERS)
-                            .on_hover_text("Frame Selection")
+                            .on_hover_text("Frame Selection (F)")
                             .clicked();
                         let items = self.registry.menu_items_mut();
                         for (name, icon, label) in BAR_ITEMS {

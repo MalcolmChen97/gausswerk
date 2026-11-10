@@ -50,9 +50,10 @@
   `MenuItem::clipboard` (`ClipboardCommand`: egui-winit turns Ctrl+C/X/V into `Event::Copy` /
   `Cut` / `Paste` and sends no key press, so a shortcut can't catch them), get the pasted text in
   `ctx.pasted` and put the marker text on the system clipboard with `ctx.copy_text`. The View
-  menu's Frame Scene (F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
+  menu's Frame Selection (F: `CameraMove::FrameSelection`, the scene when nothing is selected,
+  `target_stats`), Frame Scene (Home, alt Shift+F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
   Standard Views ▸ submenu (1/3/7, Ctrl = opposite; `view_menu::STANDARD_VIEWS`, also used by
-  the Scene tab and the options bar's Views menu) are `gw_plugin_view_menu` items: camera moves
+  the Scene tab and the tool strip's Camera options) are `gw_plugin_view_menu` items: camera moves
   go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
   moved to the plugin API for it). `MenuItem::checked` draws an item as a checkbox (its keys in
   the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,

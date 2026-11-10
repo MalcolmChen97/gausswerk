@@ -71,7 +71,7 @@ impl GausswerkApp {
             if strip_button(ui, self.show_controls, icons::QUESTION, "Controls (F1)").clicked() {
                 self.show_controls ^= true;
             }
-            if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
+            if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (Home)").clicked() {
                 self.frame_scene();
             }
             // Here rather than in the options bar, whose room is the tools'.
@@ -341,6 +341,10 @@ impl GausswerkApp {
                     "Cancel the drag, then the tool's edit (the tool stays active)",
                 )];
                 tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+                tool_rows.push((
+                    "Q again / Shift+Q",
+                    "Next / previous selection tool (tools sharing a key take turns)",
+                ));
                 tool_rows.push(("D (hold)", "Edit the selection's local axes"));
                 section(ui, "Tools", &tool_rows);
                 let mut editing = vec![

@@ -158,6 +158,8 @@ pub struct GausswerkApp {
     recent_files: Vec<std::path::PathBuf>,
     /// Index into `registry.tools_mut()`; `None` = plain navigation.
     active_tool: Option<usize>,
+    /// For each tool key, the tool picked with it (or otherwise) last.
+    last_on_key: HashMap<egui::Key, usize>,
     /// A section of the Properties tab to unfold next frame, by title: it
     /// was asked for (from the palette, the Window menu or a tool).
     reveal_section: Option<String>,
@@ -487,6 +489,7 @@ impl GausswerkApp {
             workspaces: workspaces::Workspaces::new(&panels),
             recent_files: Vec::new(),
             active_tool: None,
+            last_on_key: HashMap::new(),
             reveal_section: None,
             pending_selection: None,
             unsent_selection: None,
@@ -1080,6 +1083,8 @@ impl GausswerkApp {
         use gw_plugin_api::StandardView as Side;
         match camera_move {
             CameraMove::FrameScene => self.frame_scene(),
+            CameraMove::FrameSelection if self.target_stats.is_some() => self.frame_selection(),
+            CameraMove::FrameSelection => self.frame_scene(),
             CameraMove::ToggleProjection => self.camera.toggle_projection(),
             CameraMove::Look(side) => self.camera.set_standard_view(match side {
                 Side::Front => StandardView::Front,
@@ -1113,6 +1118,33 @@ impl GausswerkApp {
             }
         }
         self.active_tool = tool;
+        if let Some(i) = tool
+            && let Some(key) = self.registry.tools_mut()[i].shortcut()
+        {
+            self.last_on_key.insert(key, i);
+        }
+    }
+
+    /// The tool a press of `key` (`back`: with Shift) picks among
+    /// `sharing`, the tools on that key in strip order: the next one if one
+    /// of them is active (the previous one with Shift), else the one used
+    /// last.
+    fn tool_on_key(&self, key: egui::Key, sharing: &[usize], back: bool) -> usize {
+        match self
+            .active_tool
+            .and_then(|a| sharing.iter().position(|&i| i == a))
+        {
+            Some(at) => {
+                let n = sharing.len();
+                sharing[if back { (at + n - 1) % n } else { (at + 1) % n }]
+            }
+            None => self
+                .last_on_key
+                .get(&key)
+                .copied()
+                .filter(|i| sharing.contains(i))
+                .unwrap_or(sharing[0]),
+        }
     }
 
     /// The tool the app starts on: the strip's first selection tool (found
@@ -2008,18 +2040,37 @@ impl GausswerkApp {
         if flying {
             return;
         }
-        let shortcuts: Vec<_> = self
-            .registry
-            .tools_mut()
-            .iter()
-            .map(|t| t.shortcut())
-            .collect();
-        for (i, key) in shortcuts.into_iter().enumerate() {
-            if let Some(key) = key
-                && menus::consume_exact(ctx, S::new(M::NONE, key))
-            {
-                self.set_tool(Some(i));
+        // Each key with the tools on it, in strip order (by group, then as
+        // registered).
+        let tools = self.registry.tools_mut();
+        let strip_order = |i: usize| {
+            let group = tools[i].group();
+            gw_plugin_api::ToolGroup::ALL
+                .iter()
+                .position(|&g| g == group)
+        };
+        let mut order: Vec<usize> = (0..tools.len()).collect();
+        order.sort_by_key(|&i| (strip_order(i), i));
+        let mut keys: Vec<(egui::Key, Vec<usize>)> = Vec::new();
+        for i in order {
+            let Some(key) = tools[i].shortcut() else {
+                continue;
+            };
+            match keys.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, sharing)) => sharing.push(i),
+                None => keys.push((key, vec![i])),
             }
+        }
+        for (key, sharing) in keys {
+            let back = if menus::consume_exact(ctx, S::new(M::NONE, key)) {
+                false
+            } else if sharing.len() > 1 && menus::consume_exact(ctx, S::new(M::SHIFT, key)) {
+                true
+            } else {
+                continue;
+            };
+            let tool = self.tool_on_key(key, &sharing, back);
+            self.set_tool(Some(tool));
         }
     }
 
@@ -2119,7 +2170,8 @@ impl GausswerkApp {
                         ui.separator();
                         ui.label(egui::RichText::new("Export scene as").weak())
                             .on_hover_text(
-                                "The whole scene, in another program's format: what it                                  keeps depends on the format. Save Project keeps everything.",
+                                "The whole scene, in another program's format: what it \
+                                 keeps depends on the format. Save Project keeps everything.",
                             );
                     }
                     for format in scene_writers {
