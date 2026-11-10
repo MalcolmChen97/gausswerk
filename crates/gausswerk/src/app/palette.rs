@@ -70,8 +70,8 @@ enum Action {
     App(AppCommand),
     /// Index into `Registry::menu_items_mut`.
     MenuItem(usize),
-    /// Index into `Registry::tools_mut`; `None` = Navigate.
-    Tool(Option<usize>),
+    /// Index into `Registry::tools_mut`.
+    Tool(usize),
     /// Brings the tab up (opening it where it belongs if it's closed).
     Tab(Tab),
 }
@@ -285,18 +285,6 @@ impl GausswerkApp {
         let mut out = Vec::new();
 
         // Tools: what a novice most likely looks for.
-        out.push(
-            Entry::new(
-                "tool/Navigate".into(),
-                "Navigate",
-                "Tool",
-                icons::HAND,
-                Action::Tool(None),
-            )
-            .hint("Move the camera; no tool active")
-            .keys("Esc".into())
-            .keywords(&["camera", "orbit", "pan"]),
-        );
         for (i, tool) in self.registry.tools_mut().iter().enumerate() {
             let name = tool.name();
             out.push(
@@ -311,7 +299,7 @@ impl GausswerkApp {
                         name,
                         "Tool",
                         tool.icon(),
-                        Action::Tool(Some(i)),
+                        Action::Tool(i),
                     )
                 }
                 .keywords(tool.keywords())
@@ -806,7 +794,7 @@ impl GausswerkApp {
 
     fn run_palette_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Tool(tool) => self.set_tool(tool),
+            Action::Tool(tool) => self.set_tool(Some(tool)),
             Action::Tab(tab) => self.show_tab(tab),
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
@@ -995,7 +983,7 @@ mod tests {
     fn empty_query_lists_recent_first() {
         let entries: Vec<Entry> = ["a", "b", "c"]
             .iter()
-            .map(|n| Entry::new(format!("x/{n}"), *n, "Tool", "", Action::Tool(None)))
+            .map(|n| Entry::new(format!("x/{n}"), *n, "Tool", "", Action::Tool(0)))
             .collect();
         let recent = vec!["x/c".to_owned()];
         let names: Vec<&str> = ranked(&entries, " ", &recent)

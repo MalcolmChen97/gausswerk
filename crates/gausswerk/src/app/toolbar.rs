@@ -18,10 +18,9 @@ const STRIP_ICON: f32 = 18.0;
 /// Height of the options bar's row, in points.
 const BAR_HEIGHT: f32 = 24.0;
 
-/// What plain navigation does, for the status bar and the Controls window.
-const NAVIGATE_HINT: &str = "Left or middle drag: orbit · Shift: pan · Ctrl: zoom · \
-                             Right drag: fly (Tab: walk) · Wheel: zoom · Middle click: focus · \
-                             F: frame";
+/// How to move the camera, after the tool's hint in the status bar.
+const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle click: focus · \
+                           Right drag: fly";
 
 impl GausswerkApp {
     /// The options bar and the tool strip, at the viewport tab's top and
@@ -62,7 +61,7 @@ impl GausswerkApp {
             .show(ui, |ui| self.tool_strip(ui));
     }
 
-    /// Navigate, then the tools by group; view buttons at the bottom. The
+    /// The tools by group; view buttons at the bottom. The
     /// view buttons are laid out first so they keep their place; the tools
     /// scroll in the space above them when the window is too short for all.
     fn tool_strip(&mut self, ui: &mut egui::Ui) {
@@ -75,6 +74,12 @@ impl GausswerkApp {
             if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (F)").clicked() {
                 self.frame_scene();
             }
+            // Here rather than in the options bar, whose room is the tools'.
+            let camera = strip_button(ui, false, icons::CAMERA, "Camera options");
+            egui::Popup::menu(&camera)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .layout(egui::Layout::top_down(egui::Align::Min))
+                .show(|ui| self.camera_options(ui));
             ui.add(strip_separator());
             egui::ScrollArea::vertical()
                 .id_salt("tool strip")
@@ -86,19 +91,16 @@ impl GausswerkApp {
                 });
         });
         if let Some(tool) = chosen {
-            self.set_tool(tool);
+            self.set_tool(Some(tool));
         }
     }
 
-    /// Navigate and the tools by group; returns the one clicked, if any
-    /// (`Some(None)`: Navigate).
-    fn tool_buttons(&mut self, ui: &mut egui::Ui) -> Option<Option<usize>> {
+    /// The tools by group; returns the one clicked, if any. (Clicking the
+    /// active one keeps it.)
+    fn tool_buttons(&mut self, ui: &mut egui::Ui) -> Option<usize> {
         let mut chosen = None;
-        let navigate = self.active_tool.is_none();
-        if strip_button(ui, navigate, icons::HAND, "Navigate (Esc)").clicked() {
-            chosen = Some(None);
-        }
         let tools = self.registry.tools_mut();
+        let mut first = true;
         for group in ToolGroup::ALL {
             let mut members = (0..tools.len())
                 .filter(|&i| tools[i].group() == group)
@@ -106,7 +108,9 @@ impl GausswerkApp {
             if members.peek().is_none() {
                 continue;
             }
-            ui.add(strip_separator());
+            if !std::mem::take(&mut first) {
+                ui.add(strip_separator());
+            }
             for i in members {
                 let tool = &tools[i];
                 let label = match tool.shortcut() {
@@ -118,7 +122,7 @@ impl GausswerkApp {
                     tool_tooltip(ui, tool.as_ref(), &label);
                 });
                 if response.clicked() {
-                    chosen = Some(Some(i));
+                    chosen = Some(i);
                 }
             }
         }
@@ -126,7 +130,7 @@ impl GausswerkApp {
     }
 
     /// The active tool's name and options: the shared ones it uses first,
-    /// then its own. Camera options while navigating.
+    /// then its own.
     ///
     /// One row that scrolls sideways if it doesn't fit: wrapping would change
     /// the bar's height, and so move the viewport, when the tool changes.
@@ -171,7 +175,6 @@ impl GausswerkApp {
             return;
         }
         let Some(i) = self.active_tool else {
-            self.navigate_options(ui);
             return;
         };
         let has_selection = self.shared.counts.selected > 0;
@@ -204,11 +207,10 @@ impl GausswerkApp {
         }
     }
 
-    /// Camera options, as the "options" of plain navigation.
-    fn navigate_options(&mut self, ui: &mut egui::Ui) {
-        title(ui, icons::HAND, "Navigate");
-        ui.separator();
-        // (Orthographic is a toggle at the bar's right end.)
+    /// The camera's options, in a popup from the tool strip.
+    fn camera_options(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Camera").strong());
+        // (Orthographic is a toggle at the options bar's right end.)
         if self.camera.projection == Projection::Perspective {
             let mut fov = self.camera.fov_y.to_degrees();
             let slider =
@@ -223,19 +225,17 @@ impl GausswerkApp {
                 self.camera.fov_y = fov.to_radians();
             }
         }
-        ui.menu_button("Views", |ui| {
+        // Buttons rather than a submenu: the popup stays open, so several
+        // views can be tried in a row.
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(240.0);
             for side in StandardView::ALL {
                 let keys = ui.ctx().format_shortcut(&side.shortcut());
-                if ui
-                    .add(egui::Button::new(side.label()).shortcut_text(keys))
-                    .clicked()
-                {
+                if ui.button(side.label()).on_hover_text(keys).clicked() {
                     self.move_camera(CameraMove::Look(side));
-                    ui.close();
                 }
             }
         });
-        ui.separator();
         ui.add(
             egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
                 .logarithmic(true)
@@ -252,9 +252,12 @@ impl GausswerkApp {
         match self.active_tool {
             Some(i) => {
                 let tool = &self.registry.tools_mut()[i];
-                tool.hint().unwrap_or_else(|| tool.name().to_owned())
+                let hint = tool.hint().unwrap_or_else(|| tool.name().to_owned());
+                // The left button is the tool's, so how to move the camera
+                // is what a newcomer needs to find.
+                format!("{hint} · {CAMERA_HINT}")
             }
-            None => NAVIGATE_HINT.into(),
+            None => CAMERA_HINT.into(),
         }
     }
 
@@ -311,7 +314,6 @@ impl GausswerkApp {
                             "Alt + left",
                             "Same as the middle button (mice without one, laptops)",
                         ),
-                        ("Left drag (Navigate)", "Same as the middle button"),
                         (
                             "Right drag",
                             "Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed",
@@ -336,7 +338,7 @@ impl GausswerkApp {
                 );
                 let mut tool_rows = vec![(
                     "Esc",
-                    "Cancel the drag, then the tool's edit, then back to Navigate",
+                    "Cancel the drag, then the tool's edit (the tool stays active)",
                 )];
                 tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
                 tool_rows.push(("D (hold)", "Edit the selection's local axes"));

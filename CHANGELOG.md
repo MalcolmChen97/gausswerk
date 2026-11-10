@@ -30,8 +30,12 @@ only.
 - **Camera controls are the same whatever tool is active**, as in Blender: middle drag
   orbits, Shift + middle drag pans, Ctrl + middle drag zooms, and a middle click focuses on
   the point under the cursor (it was a double-click, Alt + double-click with a tool).
-  Alt + left does what the middle button does, for mice without one and laptops. With no
-  tool active, left drag still orbits. Invert mouse look now turns the orbit around too.
+  Alt + left does what the middle button does, for mice without one and laptops. Invert
+  mouse look now turns the orbit around too.
+- **No more Navigate tool.** The app starts on Box Select, and Esc cancels a drag or a
+  tool's pending edit but no longer leaves the tool. The camera's options (FOV, standard
+  views, fly speed) are in the Camera options button at the bottom of the tool strip, and
+  the status bar says how to move the camera after the tool's hint.
 - The **Level tool** levels from a single click on the floor (it fits the floor around
   the click); three or more clicks still fit a plane through the points.
 - Every built-in tool, panel, menu and file format is now a **plugin of its own**: a crate

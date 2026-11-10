@@ -569,6 +569,7 @@ impl GausswerkApp {
             app.plugin_settings = saved.plugin_settings;
             app.palette.recent = saved.palette_recent;
         }
+        app.active_tool = app.rest_tool();
         // Sets the fonts too, the icon font among them.
         app.theme.apply(&cc.egui_ctx);
         app
@@ -1112,6 +1113,18 @@ impl GausswerkApp {
             }
         }
         self.active_tool = tool;
+    }
+
+    /// The tool the app starts on: the strip's first selection tool (found
+    /// by its group, as the app doesn't name plugins), or any tool in a build
+    /// without one. `None` only when no tool is registered at all; the left
+    /// button then moves the camera as the middle one does.
+    fn rest_tool(&mut self) -> Option<usize> {
+        let tools = self.registry.tools_mut();
+        let select = tools
+            .iter()
+            .position(|t| t.group() == gw_plugin_api::ToolGroup::Select);
+        select.or((!tools.is_empty()).then_some(0))
     }
 
     fn active_tool_name(&mut self) -> Option<String> {
@@ -1972,7 +1985,8 @@ impl GausswerkApp {
         }
         if pressed(S::new(M::NONE, Key::Escape)) {
             // One layer per press: the drag in progress, then the tool's
-            // pending edit (or the axes editor), then the tool itself.
+            // pending edit (or the axes editor). The tool stays active, as in
+            // Blender or Photoshop.
             let has_tool = self.editing_axes || self.active_tool.is_some();
             if self.viewport_press && has_tool {
                 // The tool hears of it in `viewport_tab`, which has its context.
@@ -1984,8 +1998,8 @@ impl GausswerkApp {
                 }
             } else if self.shared.transform_settings.edit_axes {
                 self.shared.transform_settings.edit_axes = false;
-            } else if !self.active_tool_mut().is_some_and(|t| t.cancel()) {
-                self.set_tool(None);
+            } else if let Some(tool) = self.active_tool_mut() {
+                tool.cancel();
             }
         }
 

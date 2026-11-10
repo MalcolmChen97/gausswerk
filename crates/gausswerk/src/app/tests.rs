@@ -368,8 +368,12 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
     // The next drag works as usual.
     drag(&mut harness, a, b);
     assert!(selected(&harness) > 0);
+    // With nothing to cancel, Escape leaves the tool and the selection be.
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert_eq!(harness.state_mut().active_tool_name(), None);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
     assert!(selected(&harness) > 0, "Escape cleared the selection");
 
     key(&mut harness, Key::A, Modifiers::ALT);
@@ -614,14 +618,14 @@ fn properties_follow_the_layer_selection_and_tool() {
     harness.run_steps(2);
     harness.get_by_label("Hue");
 
-    // The tool, with a way back to navigating.
-    run_from_palette(&mut harness, "bs");
+    // The tool, picked from the palette.
+    run_from_palette(&mut harness, "brush select");
     harness.run_steps(2);
     shot(&mut harness, "properties");
-    harness.get_by_label("Leave Tool").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state_mut().active_tool_name(), None);
-    assert!(harness.query_by_label("Leave Tool").is_none());
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Brush Select")
+    );
 }
 
 /// Before a file is open, the viewport says how to open one and lists the
@@ -665,7 +669,7 @@ fn the_ui_explains_itself() {
     harness
         .ctx
         .all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
-    harness.get_by_label_contains("Box Select").hover();
+    harness.get_by_label("Box Select (Q)").hover();
     harness.run_steps(2);
     harness.get_by_label("Selects the splats inside a dragged rectangle.");
 
@@ -1900,6 +1904,49 @@ fn every_theme_renders() {
     }
 }
 
+/// There's no Navigate tool: the app starts on Box Select, the camera moves
+/// with the other buttons, and its options are in the tool strip.
+#[test]
+fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    assert!(harness.query_by_label_contains("Navigate").is_none());
+    // A plain left drag selects rather than orbits.
+    let view = harness.state().viewport_rect;
+    let yaw = harness.state().camera.yaw;
+    drag(
+        &mut harness,
+        view.left_top() + egui::vec2(5.0, 5.0),
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    );
+    settle(&mut harness);
+    assert!(selected(&harness) > 0);
+    assert_eq!(harness.state().camera.yaw, yaw);
+
+    // The Scene panel has the views too; the popup adds its own.
+    let tops = |harness: &Harness<'_, GausswerkApp>| harness.query_all_by_label("Top").count();
+    let docked = tops(&harness);
+    harness.get_by_label("Camera options").click();
+    harness.run_steps(2);
+    assert_eq!(tops(&harness), docked + 1);
+    // The popup's is the last one.
+    harness.query_all_by_label("Top").last().unwrap().click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().camera.pitch,
+        std::f32::consts::FRAC_PI_2,
+        "not looking down from the top"
+    );
+    // Still open, for the next view.
+    assert_eq!(tops(&harness), docked + 1);
+}
+
 #[test]
 fn hide_panels_leaves_the_viewport() {
     let Some(mut harness) = harness() else {
@@ -1923,7 +1970,7 @@ fn hide_panels_leaves_the_viewport() {
         assert!(alone.contains_rect(docked), "{alone:?} {docked:?}");
         assert!(alone.area() > docked.area() * 1.2, "{alone:?} {docked:?}");
         // The tool strip stays.
-        assert!(harness.query_by_label("Navigate (Esc)").is_some());
+        assert!(harness.query_by_label("Box Select (Q)").is_some());
         shot(&mut harness, &format!("panels_hidden_{}", theme.label()));
         key(&mut harness, Key::Space, Modifiers::COMMAND);
         harness.step();
@@ -4090,7 +4137,7 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
     harness.step();
 
     // Only shown while a selection tool is active.
-    key(&mut harness, Key::Escape, Modifiers::NONE);
+    key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     assert!(same(pixel_at(&mut harness, center), plain));
 }

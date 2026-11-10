@@ -143,8 +143,9 @@ something to cancel:
    previews or draws something keeps doing so there, without reading the pointer (the
    lattice and crop tools call their own `update`, whose drags only start when the
    button goes down, after resetting their gizmo). The default calls `deactivate`.
-2. Otherwise it calls `cancel`: return `true` if you dropped a pending edit (the
-   lattice's bend, the measure tool's points), or the app leaves the tool.
+2. Otherwise it calls `cancel`: drop a pending edit (the lattice's bend, the measure
+   tool's points) and return `true` if there was one. Esc never leaves the tool: only
+   picking another one does (the app starts on the first selection tool).
 
 Keys: read them in `update` (`ctx.ui.input(|i| i.key_pressed(..))`), as the brushes'
 [ and ] are. By then the app has run its own shortcuts (Delete, H, the tools' letters),

@@ -180,7 +180,7 @@ enum CameraDrag {
 /// What dragging with these buttons held does to the camera, if anything.
 /// The middle button orbits whatever tool is active, Shift pans and Ctrl
 /// zooms. Alt + left acts as the middle button (Blender's "emulate 3 button
-/// mouse"), as does the plain left button while no tool is active.
+/// mouse"), as does the plain left button in a build without any tool.
 fn camera_drag(
     left: bool,
     middle: bool,

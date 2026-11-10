@@ -58,8 +58,9 @@
   the label), `submenu` groups items in a submenu where its first item would be. Undo/redo, save,
   F1 and Esc stay in the app. Esc peels one layer per press: a drag held in the viewport
   (`viewport_press`; the tool gets `Tool::cancel_drag` instead of `update` until the frame the
-  button goes up, `press_cancelled`), then the axes editor, then the tool's `cancel`, then the
-  tool itself (back to Navigate). It never clears the selection (Select None: Ctrl+Shift+A or
+  button goes up, `press_cancelled`), then the axes editor, then the tool's `cancel`. It never
+  leaves the tool (there's no Navigate: the app starts on `rest_tool`, the strip's first
+  selection tool, and only picking another tool leaves one) and never clears the selection (Select None: Ctrl+Shift+A or
   Alt+A, `MenuItem::alt_shortcuts`; Delete Selected also takes Backspace, a Mac's delete key;
   the Align tool claims Backspace while a point is under the cursor). Before any of them, `handle_shortcuts` calls the active
   tool's `Tool::claim_keys(ctx)` (with a document, not while flying or editing axes), so
@@ -351,8 +352,8 @@
   was (saved layouts had Transform) and drops section tabs.
 - Camera mouse (`viewport::camera_drag`, design in `docs/design/input.md`): middle drag
   orbits whatever tool is active, Shift + middle pans, Ctrl + middle zooms (`ZOOM_PER_HEIGHT`);
-  Alt + left stands in for the middle button, and so does the plain left button while no
-  tool is active. Tools leave Alt + left presses and clicks alone (the kit's pickers and
+  Alt + left stands in for the middle button, and so does the plain left button in a build
+  with no tools at all. Tools leave Alt + left presses and clicks alone (the kit's pickers and
   gizmo check it). Invert Y turns the vertical orbit too (`NavigationSettings::orbit_angles`,
   also the view cube's). `NavigationSettings::zoom_to_cursor` (off by default, Scene panel):
   the wheel zooms about the point under the cursor, Ctrl + middle drag about the press
@@ -483,10 +484,11 @@
   stay, a toast (not `notify`: the status bar would keep the message) says how to get
   the panels back and is dismissed when they come back, and the jobs tray shows the job. App-side editing
   helpers (import, save, GPU upload) live in `app/edit.rs`. The viewport tab holds
-  (`app/toolbar.rs`) a tool strip on its left (Navigate, the tools by group, scrolling when the
-  window is too short; Frame and Controls at the bottom, laid out first) and an options bar on top: the tool's name, the
-  shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options;
-  camera options while navigating. The bar is one fixed-height row that scrolls sideways
+  (`app/toolbar.rs`) a tool strip on its left (the tools by group, scrolling when the
+  window is too short; the Camera options popup, Frame and Controls at the bottom, laid out first;
+  the popup holds FOV, the standard views as buttons, so it stays open, and Fly speed) and an options bar on top: the tool's name, the
+  shared settings it uses (selection mode, Whole Gaussian, Depth, Axes), then its own options.
+  The camera's aren't there: the bar's room is the tools' (Crop's didn't fit a narrow window). The bar is one fixed-height row that scrolls sideways
   (wrapping changed its height per tool, which moved the viewport). Its right end holds
   the view toggles (orthographic, grid, origin axes, view cube, Mip-Splatting filter, splat rings; the
   View menu has them too), laid out first in a right-to-left child `Ui`; the options' scroll area gets the
@@ -500,7 +502,7 @@
   web has no window title (eframe ignores `ViewportCommand::Title` there). The command palette
   (`app/palette.rs`; Ctrl+K or Ctrl+Shift+P, the one menus show on the web, where Chrome
   and Edge take Ctrl+K; Help → Find a Command…, or Search at the menu bar's right
-  end) is an `egui::Modal` listing the tools (and Navigate), every closable tab, every
+  end) is an `egui::Modal` listing the tools, every closable tab, every
   plugin menu item (enabled, checked and with its `disabled_hint` as in its menu) and the
   app's own menu entries (`AppCommand`: open/import/save/export per format, undo/redo,
   view toggles, reset layout, themes, Help windows). `score` ranks each query word by

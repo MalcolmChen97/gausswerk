@@ -199,9 +199,9 @@ pub trait Tool {
         None
     }
 
-    /// Escape was pressed while no drag was in progress. Return `true` if the
-    /// tool dropped a pending edit; otherwise the app leaves the tool. So
-    /// the first Escape cancels what the tool is doing, the next leaves it.
+    /// Escape was pressed while no drag was in progress: drop the pending
+    /// edit, if any, and return `true` if there was one. The tool stays
+    /// active either way (only picking another tool leaves it).
     fn cancel(&mut self) -> bool {
         false
     }

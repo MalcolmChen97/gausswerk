@@ -45,7 +45,6 @@ impl GausswerkApp {
         let tool = &self.registry.tools_mut()[i];
         let header = format!("{} {}", tool.icon(), tool.name());
         let hint = tool.hint();
-        let mut leave = false;
         egui::CollapsingHeader::new(egui::RichText::new(header).strong())
             .id_salt("properties tool")
             .default_open(true)
@@ -53,13 +52,6 @@ impl GausswerkApp {
                 if let Some(hint) = hint {
                     ui.label(hint);
                 }
-                leave = ui
-                    .button("Leave Tool")
-                    .on_hover_text("Back to navigating (Esc)")
-                    .clicked();
             });
-        if leave {
-            self.set_tool(None);
-        }
     }
 }

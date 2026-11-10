@@ -109,9 +109,10 @@ fly mode's WASD and Q/E.
 
 ## What Navigate leaves behind
 
-- **Its options** (FOV, the Views menu, Fly speed): in a camera popover at the
-  options bar's right end, next to the projection toggle. The Views stay in the
-  View menu.
+- **Its options** (FOV, the standard views, Fly speed): in a camera popover
+  from the tool strip's bottom group, by Frame scene. Not in the options bar:
+  its room is the tools' (Crop's options didn't fit in a narrow window any
+  more). The Views stay in the View menu.
 - **The status bar** shows the tool's hint followed by a short fixed
   navigation line ("Middle: orbit · Shift+middle: pan · Right: fly · Middle
   click: focus").
