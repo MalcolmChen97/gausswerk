@@ -130,6 +130,11 @@ scene](#drawing-in-the-scene)), the camera matrices (`view`), and the `EditorCon
 `hint`, and its `options_ui` goes in the bar above the viewport. Switching tools
 calls `take_pending`, then `deactivate`.
 
+The camera keeps the other buttons whatever tool is active: middle drag orbits (Shift
+pans, Ctrl zooms), a middle click focuses, right drag flies, and Alt + left stands in
+for the middle button. So a tool starts nothing on an Alt + left press or click; the
+kit's `SurfacePicker` and `gizmo::interact` already leave them alone.
+
 Escape peels off one layer per press; say "Esc: cancel" in the hint if your tool has
 something to cancel:
 1. While the left button is held down in the viewport, it cancels that drag: the app

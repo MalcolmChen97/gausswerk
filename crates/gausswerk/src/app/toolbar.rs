@@ -19,8 +19,9 @@ const STRIP_ICON: f32 = 18.0;
 const BAR_HEIGHT: f32 = 24.0;
 
 /// What plain navigation does, for the status bar and the Controls window.
-const NAVIGATE_HINT: &str = "Left drag: orbit · Right drag: fly (Tab: walk) · Middle drag: pan · \
-                             Wheel: zoom · Double-click: focus · F: frame";
+const NAVIGATE_HINT: &str = "Left or middle drag: orbit · Shift: pan · Ctrl: zoom · \
+                             Right drag: fly (Tab: walk) · Wheel: zoom · Middle click: focus · \
+                             F: frame";
 
 impl GausswerkApp {
     /// The options bar and the tool strip, at the viewport tab's top and
@@ -302,7 +303,15 @@ impl GausswerkApp {
                     ui,
                     "Camera",
                     &[
-                        ("Left drag", "Orbit (Alt + left drag with a tool)"),
+                        ("Middle drag", "Orbit, whatever tool is active"),
+                        ("Shift + middle drag", "Pan"),
+                        ("Ctrl + middle drag", "Zoom"),
+                        ("Middle click", "Focus on the point under the cursor"),
+                        (
+                            "Alt + left",
+                            "Same as the middle button (mice without one, laptops)",
+                        ),
+                        ("Left drag (Navigate)", "Same as the middle button"),
                         (
                             "Right drag",
                             "Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed",
@@ -311,12 +320,7 @@ impl GausswerkApp {
                             "Tab while flying",
                             "Walk: Space jump, Ctrl crouch, E take off, wheel = size",
                         ),
-                        ("Middle drag", "Pan"),
                         ("Wheel", "Zoom"),
-                        (
-                            "Double-click",
-                            "Focus on the point (Alt + double-click with a tool)",
-                        ),
                         (
                             "View cube",
                             "Click a face: look from that side; drag: orbit",

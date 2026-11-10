@@ -458,7 +458,7 @@ impl Panel for PrimitivesPanel {
             .on_hover_text(
                 "Place it in the selection, turned to its axes (a plane lies in a flat \
                  selection). Without a selection, or unticked, it goes to the point the \
-                 camera orbits around (double-click to move that).",
+                 camera orbits around (middle-click to move that).",
             );
         ui.add_enabled_ui(self.at_selection, |ui| {
             ui.indent("fit", |ui| {

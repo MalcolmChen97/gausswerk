@@ -2616,28 +2616,26 @@ fn pick_point_matches_the_pixel_and_depth() {
     }
 }
 
-/// Double-clicks at `pos` with `modifiers` held, then waits for the focus
+/// Clicks `button` at `pos` with `modifiers` held, then waits for any focus
 /// pick and the camera's turn to finish.
-fn double_click(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: Modifiers) {
-    // The harness runs one event per frame and advances 0.25 s per frame, so
-    // the clicks are further apart than egui's usual double-click window.
-    harness
-        .ctx
-        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+fn click_with(
+    harness: &mut Harness<'_, GausswerkApp>,
+    button: PointerButton,
+    pos: Pos2,
+    modifiers: Modifiers,
+) {
     set_modifiers(harness, modifiers);
     harness.event(Event::PointerMoved(pos));
     harness.step();
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers,
-            });
-        }
-        harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        });
     }
+    harness.step();
     set_modifiers(harness, Modifiers::NONE);
     for _ in 0..200 {
         let app = harness.state();
@@ -2650,7 +2648,7 @@ fn double_click(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers: M
 }
 
 #[test]
-fn double_click_focuses_on_the_point_under_the_cursor() {
+fn a_middle_click_focuses_on_the_point_under_the_cursor() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -2659,7 +2657,7 @@ fn double_click_focuses_on_the_point_under_the_cursor() {
     // A point on the grid (the z = 0 plane), off the view's center.
     let spot = glam::Vec3::new(0.5, 0.3, 0.0);
     let at = screen_pos(&harness, spot);
-    double_click(&mut harness, at, Modifiers::NONE);
+    click_with(&mut harness, PointerButton::Middle, at, Modifiers::NONE);
     let camera = &harness.state().camera;
     assert!(
         (camera.target - spot).length() < 0.03,
@@ -2674,21 +2672,33 @@ fn double_click_focuses_on_the_point_under_the_cursor() {
     let view = harness.state().viewport_rect;
     assert!(screen_pos(&harness, spot).distance(view.center()) < 2.0);
 
-    // With a tool active, a plain double-click belongs to the tool...
+    // With a tool active, a plain click (even a double one) belongs to the
+    // tool...
     key(&mut harness, Key::Q, Modifiers::NONE);
     let other = glam::Vec3::new(-0.6, -0.4, 0.0);
     let at = screen_pos(&harness, other);
-    double_click(&mut harness, at, Modifiers::NONE);
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    for _ in 0..2 {
+        click_with(&mut harness, PointerButton::Primary, at, Modifiers::NONE);
+    }
     settle(&mut harness);
     assert!((harness.state().camera.target - spot).length() < 0.03);
-    // ...and Alt + double-click focuses.
-    double_click(&mut harness, at, Modifiers::ALT);
+    // ...while a middle click still focuses, and so does Alt + click, its
+    // stand-in.
+    click_with(&mut harness, PointerButton::Middle, at, Modifiers::NONE);
     assert!((harness.state().camera.target - other).length() < 0.03);
+    click_with(&mut harness, PointerButton::Primary, at, Modifiers::ALT);
+    assert!((harness.state().camera.target - other).length() < 0.03);
+    let back = screen_pos(&harness, spot);
+    click_with(&mut harness, PointerButton::Primary, back, Modifiers::ALT);
+    assert!((harness.state().camera.target - spot).length() < 0.03);
 
     // Nothing there: the camera stays.
     let corner = view.left_top() + egui::vec2(3.0, 3.0);
-    double_click(&mut harness, corner, Modifiers::ALT);
-    assert!((harness.state().camera.target - other).length() < 0.03);
+    click_with(&mut harness, PointerButton::Middle, corner, Modifiers::NONE);
+    assert!((harness.state().camera.target - spot).length() < 0.03);
     assert!(harness.state().status.contains("Nothing solid"));
 }
 
@@ -2725,7 +2735,7 @@ fn orthographic_views_and_standard_views() {
     let (yaw, pitch) = (harness.state().camera.yaw, harness.state().camera.pitch);
     let spot = glam::Vec3::new(0.5, 0.3, 0.0);
     let at = screen_pos(&harness, spot);
-    double_click(&mut harness, at, Modifiers::NONE);
+    click_with(&mut harness, PointerButton::Middle, at, Modifiers::NONE);
     let camera = &harness.state().camera;
     assert!((camera.target - spot).length() < 0.03, "{}", camera.target);
     assert_eq!((camera.yaw, camera.pitch), (yaw, pitch));
@@ -3147,8 +3157,21 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
         drag_with(&mut harness, PointerButton::Middle, a, b);
         let after = harness.state().camera.clone();
         assert!(
+            (after.yaw - before.yaw).abs() > 1e-3,
+            "{tool:?}: middle drag didn't orbit"
+        );
+
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        harness.step();
+        set_modifiers(&mut harness, Modifiers::SHIFT);
+        let before = harness.state().camera.clone();
+        drag_with(&mut harness, PointerButton::Middle, a, b);
+        set_modifiers(&mut harness, Modifiers::NONE);
+        let after = harness.state().camera.clone();
+        assert!(
             (after.target - before.target).length() > 1e-3,
-            "{tool:?}: middle drag didn't pan"
+            "{tool:?}: Shift + middle drag didn't pan"
         );
 
         harness.event(Event::PointerMoved(a));
@@ -3244,8 +3267,8 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert!(is_red(hidden), "{hidden:?}");
     assert!(!is_red(shown) && shown[0] > 40, "{shown:?}");
 
-    // Double-clicking the square focuses on it, not on the grid behind.
-    double_click(&mut harness, behind, Modifiers::NONE);
+    // A middle click on the square focuses on it, not on the grid behind.
+    click_with(&mut harness, PointerButton::Middle, behind, Modifiers::NONE);
     let target = harness.state().camera.target;
     assert!((target.z - z).abs() < 0.02 * z.abs(), "{target} vs z = {z}");
     // The camera turned (from where it stood), so the spot moved on screen.
@@ -6378,7 +6401,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     assert!(boxed.abs_diff(kept) < 100, "box selected {boxed} of {kept}");
     // Picking (focus) finds nothing on the cut half.
     let cut = screen_pos(&harness, glam::Vec3::new(0.5, 0.2, 0.0));
-    double_click(&mut harness, cut, Modifiers::ALT);
+    click_with(&mut harness, PointerButton::Primary, cut, Modifiers::ALT);
     assert!(
         harness.state().status.contains("Nothing solid"),
         "{}",

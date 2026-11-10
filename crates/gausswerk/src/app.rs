@@ -2388,7 +2388,7 @@ impl GausswerkApp {
                 .suffix("×")
                 .text("Orbit speed"),
         )
-        .on_hover_text("How fast left-drag orbits.");
+        .on_hover_text("How fast middle-drag (or Alt + left drag) orbits.");
         let mut smoothing_ms = nav.look_smoothing * 1000.0;
         if ui
             .add(
@@ -2407,7 +2407,8 @@ impl GausswerkApp {
         {
             nav.look_smoothing = smoothing_ms / 1000.0;
         }
-        ui.checkbox(&mut nav.invert_y, "Invert mouse look");
+        ui.checkbox(&mut nav.invert_y, "Invert mouse look")
+            .on_hover_text("Reverses vertical dragging when flying, walking and orbiting.");
     }
 }
 

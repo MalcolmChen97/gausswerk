@@ -192,8 +192,8 @@ impl GausswerkApp {
 
         if response.dragged_by(egui::PointerButton::Primary) {
             let delta = response.drag_delta();
-            let speed = std::f32::consts::PI / rect.height() * self.navigation.settings.orbit_speed;
-            self.camera.orbit(delta.x * speed, delta.y * speed);
+            let (yaw, pitch) = self.navigation.settings.orbit_angles(delta, rect.height());
+            self.camera.orbit(yaw, pitch);
         } else if response.clicked()
             && let Some(view) = hovered
         {

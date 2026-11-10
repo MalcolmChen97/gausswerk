@@ -15,7 +15,7 @@ use gw_plugin_api::egui::{Mesh, Pos2, Rgba, epaint::Vertex};
 /// `GizmoExt::interact` puts a 1 × 1 point widget under the cursor every
 /// frame. That widget lies on top of the viewport, so when a button went down
 /// without the mouse having moved, egui gave the drag to it rather than to
-/// the viewport: middle-drag panning, Alt + left orbiting and right-drag flying
+/// the viewport: middle-drag orbiting, Alt + left orbiting and right-drag flying
 /// were swallowed. Here the viewport's own response says whether the gizmo is
 /// hovered, and Alt + left is left to the camera rather than grabbing a handle.
 pub fn interact(

@@ -169,18 +169,48 @@ pub fn allocate(ui: &mut egui::Ui, extend_up: f32) -> egui::Response {
     ui.allocate_rect(rect, egui::Sense::click_and_drag())
 }
 
+/// What a drag in the viewport does to the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CameraDrag {
+    Orbit,
+    Pan,
+    Zoom,
+}
+
+/// What dragging with these buttons held does to the camera, if anything.
+/// The middle button orbits whatever tool is active, Shift pans and Ctrl
+/// zooms. Alt + left acts as the middle button (Blender's "emulate 3 button
+/// mouse"), as does the plain left button while no tool is active.
+fn camera_drag(
+    left: bool,
+    middle: bool,
+    modifiers: egui::Modifiers,
+    tool_active: bool,
+) -> Option<CameraDrag> {
+    (middle || (left && (modifiers.alt || !tool_active))).then_some(if modifiers.shift {
+        CameraDrag::Pan
+    } else if modifiers.command {
+        CameraDrag::Zoom
+    } else {
+        CameraDrag::Orbit
+    })
+}
+
+/// How much a drag over the viewport's whole height zooms, as a power of e.
+const ZOOM_PER_HEIGHT: f32 = 3.0;
+
 /// Mouse and movement preferences, saved between sessions.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct NavigationSettings {
     /// Mouse-look speed (right drag), as a multiple of the default.
     pub look_speed: f32,
-    /// Orbit speed (left drag), as a multiple of the default.
+    /// Orbit speed (middle drag), as a multiple of the default.
     pub orbit_speed: f32,
     /// How long mouse look lags behind the mouse, in seconds (0 = off). A
     /// little lag evens out uneven frames and mouse reports.
     pub look_smoothing: f32,
-    /// Moving the mouse up looks down.
+    /// Moving the mouse up turns the view the other way: looking and orbiting.
     pub invert_y: bool,
 }
 
@@ -199,6 +229,14 @@ impl NavigationSettings {
     pub const MIN_SPEED: f32 = 0.1;
     pub const MAX_SPEED: f32 = 10.0;
     pub const MAX_SMOOTHING: f32 = 0.2;
+
+    /// The yaw and pitch a drag of `delta` orbits by, in a view `height`
+    /// points tall.
+    pub fn orbit_angles(&self, delta: egui::Vec2, height: f32) -> (f32, f32) {
+        let speed = std::f32::consts::PI / height * self.orbit_speed;
+        let dy = if self.invert_y { -delta.y } else { delta.y };
+        (delta.x * speed, dy * speed)
+    }
 }
 
 /// Radians turned per mouse count (raw motion) at look speed 1.
@@ -307,10 +345,8 @@ pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 
 
 /// Camera controls. Right button held: fly (mouse look, WASD to move, Q/E down/up,
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
-/// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player). Middle
-/// drag pans and the wheel zooms. Left drag orbits and Shift + left drag pans,
-/// unless a tool is active: then the left button belongs to the tool and Alt +
-/// left drag orbits.
+/// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player).
+/// The wheel zooms, and middle drag orbits, pans or zooms (see [`camera_drag`]).
 #[allow(clippy::too_many_arguments)]
 pub fn navigate(
     ui: &egui::Ui,
@@ -423,15 +459,17 @@ pub fn navigate(
     }
 
     let delta = response.drag_delta();
-    let primary = response.dragged_by(egui::PointerButton::Primary);
-    let pan = response.dragged_by(egui::PointerButton::Middle)
-        || (primary && !tool_active && modifiers.shift);
-    let orbit = primary && !pan && (!tool_active || modifiers.alt);
-    if pan {
-        camera.pan(delta.x / height, delta.y / height);
-    } else if orbit {
-        let speed = std::f32::consts::PI / height * nav.settings.orbit_speed;
-        camera.orbit(delta.x * speed, delta.y * speed);
+    let left = response.dragged_by(egui::PointerButton::Primary);
+    let middle = response.dragged_by(egui::PointerButton::Middle);
+    match camera_drag(left, middle, modifiers, tool_active) {
+        Some(CameraDrag::Pan) => camera.pan(delta.x / height, delta.y / height),
+        Some(CameraDrag::Orbit) => {
+            let (yaw, pitch) = nav.settings.orbit_angles(delta, height);
+            camera.orbit(yaw, pitch);
+        }
+        // Dragging up (a negative `delta.y`) moves in.
+        Some(CameraDrag::Zoom) => camera.zoom((delta.y / height * ZOOM_PER_HEIGHT).exp()),
+        None => {}
     }
     if response.hovered() && scroll != 0.0 {
         camera.zoom((-scroll * 0.002).exp());
@@ -632,6 +670,37 @@ fn offset_shape(shape: gw_core::SelectionShape, offset: [f32; 2]) -> gw_core::Se
 mod tests {
     use super::*;
     use glam::{Mat4, Vec3, Vec4};
+
+    #[test]
+    fn the_camera_moves_the_same_with_or_without_a_tool() {
+        use egui::Modifiers as M;
+        for tool in [false, true] {
+            let drag = |left, middle, modifiers| camera_drag(left, middle, modifiers, tool);
+            assert_eq!(drag(false, true, M::NONE), Some(CameraDrag::Orbit));
+            assert_eq!(drag(false, true, M::SHIFT), Some(CameraDrag::Pan));
+            assert_eq!(drag(false, true, M::COMMAND), Some(CameraDrag::Zoom));
+            assert_eq!(drag(true, false, M::ALT), Some(CameraDrag::Orbit));
+            assert_eq!(drag(true, false, M::ALT | M::SHIFT), Some(CameraDrag::Pan));
+            assert_eq!(
+                drag(true, false, M::ALT | M::COMMAND),
+                Some(CameraDrag::Zoom)
+            );
+            assert_eq!(drag(false, false, M::NONE), None);
+        }
+        // With a tool active the left button is the tool's, modifiers and all.
+        for modifiers in [M::NONE, M::SHIFT, M::COMMAND, M::SHIFT | M::COMMAND] {
+            assert_eq!(camera_drag(true, false, modifiers, true), None);
+        }
+    }
+
+    #[test]
+    fn inverting_the_mouse_reverses_only_the_vertical_orbit() {
+        let delta = egui::vec2(10.0, 20.0);
+        let mut settings = NavigationSettings::default();
+        let (yaw, pitch) = settings.orbit_angles(delta, 100.0);
+        settings.invert_y = true;
+        assert_eq!(settings.orbit_angles(delta, 100.0), (yaw, -pitch));
+    }
 
     /// Pixel position (from `rect`'s or `render_rect`'s top left) of a
     /// view-space point.

@@ -283,7 +283,7 @@ impl AttributePanel {
             } else if preset(
                 ui,
                 "Far away",
-                "The 5 % of splats farthest from the orbit point (double-click in the view \
+                "The 5 % of splats farthest from the orbit point (middle-click in the view \
                  to set it): often floaters and distant background.",
             ) {
                 // Measured from the orbit point now; the histogram is from the
@@ -468,7 +468,7 @@ impl AttributePanel {
                     if ui
                         .button(format!("{} Orbit point", icons::CROSSHAIR))
                         .on_hover_text(
-                            "Measure from the point the view orbits around (double-click \
+                            "Measure from the point the view orbits around (middle-click \
                              in the view to move it).",
                         )
                         .clicked()

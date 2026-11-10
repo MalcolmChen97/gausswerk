@@ -29,7 +29,9 @@ fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
 }
 
-/// Listens to the mouse's movement and the lock's changes. Call once at start-up.
+/// Listens to the mouse's movement and the lock's changes, and keeps the
+/// middle button from starting the browser's autoscroll (it orbits and
+/// focuses here). Call once at start-up.
 pub fn install() {
     let Some(page) = document() else {
         return;
@@ -53,6 +55,13 @@ pub fn install() {
             exit();
         }
     });
+    // Chrome on Windows starts autoscroll on a middle press; eframe doesn't
+    // prevent it (its `pointerdown` leaves the default alone).
+    let on_down = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(|event: web_sys::MouseEvent| {
+        if event.button() == 1 {
+            event.prevent_default();
+        }
+    });
     let listen = |name, callback: &JsValue| {
         if let Err(e) = page.add_event_listener_with_callback(name, callback.unchecked_ref()) {
             log::warn!("can't listen to {name}: {e:?}");
@@ -60,9 +69,11 @@ pub fn install() {
     };
     listen("mousemove", on_move.as_ref());
     listen("pointerlockchange", on_change.as_ref());
+    listen("mousedown", on_down.as_ref());
     // The listeners live as long as the page: hand the closures to JS for good.
     on_move.forget();
     on_change.forget();
+    on_down.forget();
 }
 
 /// Adds the movement since the last frame to `raw_input` as raw motion.

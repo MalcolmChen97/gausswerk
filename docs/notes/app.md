@@ -349,14 +349,19 @@
   tab and `reveal_section`, which unfolds it next frame; the palette lists sections as
   "Properties › title". `with_panels` puts Properties where a layout's first section tab
   was (saved layouts had Transform) and drops section tabs.
-- Focus (double-click in the viewport; Alt + double-click while a tool or axes editing is
-  active): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
+- Camera mouse (`viewport::camera_drag`, design in `docs/design/input.md`): middle drag
+  orbits whatever tool is active, Shift + middle pans, Ctrl + middle zooms (`ZOOM_PER_HEIGHT`);
+  Alt + left stands in for the middle button, and so does the plain left button while no
+  tool is active. Tools leave Alt + left presses and clicks alone (the kit's pickers and
+  gizmo check it). Invert Y turns the vertical orbit too (`NavigationSettings::orbit_angles`,
+  also the view cube's). On the web `pointer_lock::install` prevents a middle press's
+  default, Chrome's autoscroll (eframe's `pointerdown` doesn't).
+- Focus (a middle click in the viewport, or Alt + click, with any tool): `FrameParams::pick` runs `pick.wgsl`, which lists every splat drawn at the cursor
   pixel with its depth and opacity there (≤ 16384); `pick::seen_depth` composites them front
   to back and takes the depth where the blend reaches half opacity (or half its total at
   sparse spots; nothing below 25 %). The app turns the camera to that point without moving
   the eye (`OrbitCamera::look_at_from_eye`, eased over 0.25 s); it becomes the orbit/zoom
-  target. GPU readbacks share `readback::Readback`. Note: egui reports a double-click
-  shortly after another click as a triple click, so both are accepted.
+  target. GPU readbacks share `readback::Readback`. Double-click doesn't focus any more.
 - Picks for tools (`EditorContext::pick(viewport_px)` → `ToolAction::Pick` → a `PickHandle`
   whose `result()` is `None` while pending, then the world point or `Some(None)`): the same
   GPU pick as focus. App side one `Pick` at a time (`pending_pick`, with its camera and a

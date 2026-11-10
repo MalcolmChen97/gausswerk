@@ -437,23 +437,12 @@ impl GausswerkApp {
         } else if self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
         }
-        // Double-click focuses on what's under the cursor. With a tool active,
-        // plain clicks are the tool's, so Alt is needed, as for orbiting.
-        let (double, alt, pos) = ui.input(|i| {
-            (
-                // egui reports a double-click shortly after another click as a
-                // triple click.
-                i.pointer
-                    .button_double_clicked(egui::PointerButton::Primary)
-                    || i.pointer
-                        .button_triple_clicked(egui::PointerButton::Primary),
-                i.modifiers.alt,
-                i.pointer.interact_pos(),
-            )
-        });
-        if double
-            && (alt || !tool_active)
-            && let Some(pos) = pos
+        // A middle click (or Alt + click, its stand-in) focuses on what's
+        // under the cursor, whatever tool is active. Tools leave Alt + click
+        // alone.
+        let alt = ui.input(|i| i.modifiers.alt);
+        if (response.clicked_by(egui::PointerButton::Middle) || (response.clicked() && alt))
+            && let Some(pos) = response.interact_pointer_pos()
         {
             self.request_focus(pos, ui.ctx().pixels_per_point());
         }

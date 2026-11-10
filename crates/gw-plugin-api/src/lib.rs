@@ -86,7 +86,9 @@ pub trait Plugin {
 /// An interactive viewport tool, such as box selection or the move gizmo.
 ///
 /// While a tool is active it owns the left mouse button in the viewport; the
-/// camera stays on the other buttons (right = fly, middle = pan, Alt + left = orbit).
+/// camera stays on the other buttons (right = fly, middle = orbit, pan and
+/// zoom, Alt + left = as middle), which the tool must leave alone: start
+/// nothing on an Alt + left press or click (the kit's pickers and gizmo do so).
 pub trait Tool {
     /// Name shown in the UI and used as the undo label of its edits.
     fn name(&self) -> &str;
@@ -811,7 +813,7 @@ impl TransformTarget {
 /// Where the camera looks, e.g. for placing new things in view.
 #[derive(Clone, Copy, Debug)]
 pub struct CameraFocus {
-    /// The point the camera orbits around, in world space (double-clicking
+    /// The point the camera orbits around, in world space (a middle click
     /// moves it to the point under the cursor).
     pub target: Vec3,
     /// Distance from the eye to `target`: a measure of the scale in view.

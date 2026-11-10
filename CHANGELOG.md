@@ -25,6 +25,11 @@ only.
 
 ### Changed
 
+- **Camera controls are the same whatever tool is active**, as in Blender: middle drag
+  orbits, Shift + middle drag pans, Ctrl + middle drag zooms, and a middle click focuses on
+  the point under the cursor (it was a double-click, Alt + double-click with a tool).
+  Alt + left does what the middle button does, for mice without one and laptops. With no
+  tool active, left drag still orbits. Invert mouse look now turns the orbit around too.
 - The **Level tool** levels from a single click on the floor (it fits the floor around
   the click); three or more clicks still fit a plane through the points.
 - Every built-in tool, panel, menu and file format is now a **plugin of its own**: a crate
