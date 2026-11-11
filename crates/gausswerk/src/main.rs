@@ -113,6 +113,9 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    // Before anything uses rayon: in the threaded build, the UI thread's
+    // parallel loops get workers.
+    gw_threads::start();
     pointer_lock::install();
 
     wasm_bindgen_futures::spawn_local(async {

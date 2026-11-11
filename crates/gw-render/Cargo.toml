@@ -25,3 +25,9 @@ pollster = "0.4.0"
 gw-io.workspace = true
 serde_json = "1.0.140"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+# `fxc_tests`: every shader through DX12's FXC compiler. The versions wgpu's
+# DX12 backend uses, so nothing more is built.
+[target.'cfg(windows)'.dev-dependencies]
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D_Fxc"] }

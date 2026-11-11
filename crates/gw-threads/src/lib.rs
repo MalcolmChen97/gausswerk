@@ -6,17 +6,21 @@
 //! - Parallel loops use [rayon]. In work started with [`spawn`] they run on
 //!   the background pool: rayon serves calls from outside a pool only after
 //!   the work already in it, so a long job doesn't hold up the UI thread's
-//!   loops. Everywhere else they run on rayon's global pool: natively one
-//!   thread per core, on the web just the calling thread (the browser's UI
-//!   thread may not wait for workers).
+//!   loops. The UI thread's run on a pool of their own, a thread per core:
+//!   natively rayon's global pool; on the web the one [`start`] makes, of
+//!   the UI thread and workers.
 //!
 //! `cfg(threads)` (set by `build.rs`) says whether there are other threads:
 //! always natively, on the web only in the threaded build. Without them
 //! there is no [`spawn`], and rayon runs everything on the calling thread.
 //!
 //! On the web the UI thread may never wait for a lock (the browser traps
-//! `memory.atomic.wait` there), so work handed to [`spawn`] must not share a
-//! `Mutex` with the UI: send results back through a channel instead.
+//! `memory.atomic.wait` there). Rayon's own waits spin there instead
+//! (`wasm_sync`), but a `std::sync::Mutex`, `OnceLock` or channel `recv`
+//! that the UI thread finds taken traps it. So work handed to [`spawn`] must
+//! not share a `Mutex` with the UI (send results back through a channel),
+//! and a parallel loop the UI thread runs must not lock one either: its
+//! pieces run on workers at the same time.
 
 /// The work handed to [`spawn`] panicked (on the web: or its worker failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +39,21 @@ impl<T: Send> MaybeSend for T {}
 pub trait MaybeSend {}
 #[cfg(target_arch = "wasm32")]
 impl<T> MaybeSend for T {}
+
+/// Gives the calling thread's parallel loops a thread per core. Call it once,
+/// on the UI thread, before anything else uses rayon. Only the threaded web
+/// build needs it: there the UI thread joins a pool with a worker per other
+/// core (rayon's global pool can't have workers: making it would wait for
+/// them to start, which they can't while the UI thread waits). Elsewhere it
+/// does nothing; natively rayon's global pool has a thread per core.
+///
+/// On the web a worker that traps during one of the UI thread's loops (a
+/// panic: the web build can't unwind) leaves the UI thread waiting for it
+/// for good, as a panic on the UI thread itself would stop the app.
+pub fn start() {
+    #[cfg(all(threads, target_arch = "wasm32"))]
+    web::start();
+}
 
 /// Runs `work` on a new thread, with its parallel loops on the background
 /// pool, then calls `done`: natively on the new thread, on the web on this
@@ -157,36 +176,79 @@ mod web {
         })
     }
 
+    /// See [`super::start`]: the UI thread becomes thread 0 of a pool of a
+    /// thread per core, so its parallel loops run there. It runs pieces of
+    /// them itself, and while it waits for the workers' pieces rayon spins
+    /// (`web_spin_lock`) instead of trapping. The workers start once the UI
+    /// thread is back in its event loop; until then it runs whole loops
+    /// alone, as nothing takes its pieces.
+    pub fn start() {
+        let pool = with_workers(
+            ThreadPoolBuilder::new()
+                .num_threads(hardware_concurrency().max(1))
+                .use_current_thread(),
+            || log::error!("a worker of the UI thread's pool crashed"),
+        );
+        match pool {
+            // The UI thread belongs to it from now on, through a
+            // thread-local of rayon's: it must never be dropped.
+            Ok(pool) => {
+                log::info!(
+                    "the UI thread's parallel loops have {} threads",
+                    pool.current_num_threads()
+                );
+                std::mem::forget(pool);
+            }
+            Err(e) => log::warn!("the UI thread's parallel loops run on it alone: {e}"),
+        }
+    }
+
     fn start_pool(id: u32) -> ThreadPool {
-        // Rayon's global pool gets just this thread, so the UI thread's
-        // parallel loops run on it. Started by a worker, its first user, it
-        // would leave them waiting for that worker.
+        // Without `start`, rayon's global pool gets just this thread, so the
+        // UI thread's parallel loops run on it. Started by a worker, its
+        // first user, it would leave them waiting for that worker. After
+        // `start` this fails harmlessly: the UI thread is in a pool already.
         let _ = ThreadPoolBuilder::new()
             .num_threads(1)
             .use_current_thread()
             .build_global();
-        ThreadPoolBuilder::new()
-            .num_threads(hardware_concurrency().max(1))
+        with_workers(
+            ThreadPoolBuilder::new().num_threads(hardware_concurrency().max(1)),
+            move || {
+                log::error!("a background worker crashed");
+                POOL.with_borrow_mut(|pool| {
+                    if pool.as_ref().is_some_and(|(p, _)| *p == id) {
+                        *pool = None;
+                    }
+                });
+            },
+        )
+        .expect("can't start the background workers")
+    }
+
+    /// Builds the pool `builder` describes with a worker per thread (but the
+    /// UI thread, if it's `use_current_thread`). `crashed` runs on this
+    /// thread for each worker that fails.
+    fn with_workers(
+        builder: ThreadPoolBuilder,
+        crashed: impl Fn() + Clone + 'static,
+    ) -> Result<ThreadPool, rayon::ThreadPoolBuildError> {
+        builder
             .spawn_handler(move |thread| {
                 let work = Box::new(move || {
                     thread.run();
                     Ok(())
                 });
+                let crashed = crashed.clone();
                 let done = Box::new(move |result: Result<(), Crashed>| {
                     if result.is_err() {
-                        log::error!("a background worker crashed");
-                        POOL.with_borrow_mut(|pool| {
-                            if pool.as_ref().is_some_and(|(p, _)| *p == id) {
-                                *pool = None;
-                            }
-                        });
+                        crashed();
                     }
                 });
                 spawn(work, done, false);
                 Ok(())
             })
             .build()
-            .expect("can't start the background workers")
     }
 }
 

@@ -137,9 +137,9 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 
 ### Other
 
-- DX12 with FXC: the splat pipeline doesn't build (`X3500` in `splat.wgsl`), so without DXC
-  splats don't show on DX12 (Vulkan is used normally); the other pipelines take ~5 s. wgpu's
-  default `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
+- DX12 with FXC: every shader builds now (`fxc_tests` keeps it so), but FXC is slow on the big
+  ones: ~3 s each for `cs_project` and the splat vertex shader at start-up. wgpu's default
+  `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
   (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
 - Fewer full CPU passes per edit on huge scenes: they run in parallel now (~23 ms per
   selection on 20M splats, 16 cores), but the single-threaded web build still does ~120 ms.
@@ -173,9 +173,12 @@ Notes: `docs/notes/cli.md`.
 ## Web
 
 - The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
-  parallel loops on a rayon pool of workers; see `app.md`) is in place. Open:
-  - The UI thread's parallel loops (SH bands, splat packing, face selection, the per-edit
-    passes) run on it alone on the web.
+  parallel loops on a rayon pool of workers, the UI thread's loops on a pool of it and
+  workers; see `app.md`) is in place. Open:
+  - Work the UI thread still waits for, though on every core now: the walk source
+    (`CollisionSource::new` reads the document, so a worker would need a copy or a
+    shared snapshot of it), applying and undoing big commands, `sync_gpu`.
+  - Time the UI pool's gain on a big scene (not measured yet).
   - Sandboxed plugins on the web (see Plugin API above).
 
 ## Editing tools

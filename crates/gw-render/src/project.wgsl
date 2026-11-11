@@ -278,39 +278,37 @@ fn bernstein_raise(b: ptr<function, array<f32, 6>>, u: f32, degree: i32) {
     (*b)[0] *= 1.0 - u;
 }
 
+// The weights are written into plain local arrays and put into the struct at
+// the end: DX12's FXC can't write a dynamically indexed array that sits in a
+// struct (error X3500), only a local array on its own.
 fn lattice_axis(u: f32, n: i32, bezier: bool) -> AxisWeights {
-    var a: AxisWeights;
+    var w: array<f32, 6>;
+    var d: array<f32, 6>;
     if !bezier {
         let cells = f32(n - 1);
         let s = u * cells;
         let c = clamp(i32(floor(s)), 0, n - 2);
         let t = s - f32(c);
-        a.first = c;
-        a.count = 2;
-        a.w[c] = 1.0 - t;
-        a.w[c + 1] = t;
-        a.d[c] = -cells;
-        a.d[c + 1] = cells;
-        return a;
+        w[c] = 1.0 - t;
+        w[c + 1] = t;
+        d[c] = -cells;
+        d[c + 1] = cells;
+        return AxisWeights(w, d, c, 2);
     }
-    var b: array<f32, 6>;
-    b[0] = 1.0;
+    w[0] = 1.0;
     for (var degree = 1; degree < n - 1; degree++) {
-        bernstein_raise(&b, u, degree);
+        bernstein_raise(&w, u, degree);
     }
     let degree = f32(n - 1);
     for (var i = 0; i < n; i++) {
         var below = 0.0;
         if i > 0 {
-            below = b[i - 1];
+            below = w[i - 1];
         }
-        a.d[i] = degree * (below - b[i]);
+        d[i] = degree * (below - w[i]);
     }
-    bernstein_raise(&b, u, n - 1);
-    a.w = b;
-    a.first = 0;
-    a.count = n;
-    return a;
+    bernstein_raise(&w, u, n - 1);
+    return AxisWeights(w, d, 0, n);
 }
 
 struct Deformed {

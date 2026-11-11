@@ -56,7 +56,7 @@ pub(crate) struct ColorDraw {
 
 /// What a plugin's shader works out per splat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Kind {
+pub(crate) enum Kind {
     /// `fn keep(i: u32) -> bool`: a filter.
     Keep,
     /// `fn value(i: u32) -> f32`.
@@ -357,7 +357,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The whole shader of a filter: its source first, so naga's line numbers
 /// are the filter's own.
-fn assemble(kind: Kind, source: &str) -> String {
+pub(crate) fn assemble(kind: Kind, source: &str) -> String {
     format!("{}\n{}", with_prelude(source), kind.entry_source())
 }
 

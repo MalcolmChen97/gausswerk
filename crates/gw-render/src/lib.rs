@@ -10,6 +10,8 @@
 mod attributes;
 pub mod camera;
 mod filter;
+#[cfg(all(test, windows))]
+mod fxc_tests;
 pub mod grid;
 mod pick;
 mod placement;

@@ -133,8 +133,9 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Gotchas
 
-- The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`); scene GPU
-  tests can skip splats (`render(.., None, ..)`).
+- DX12 without `dxcompiler.dll` compiles shaders with FXC, which can't write a dynamically
+  indexed array inside a struct (`X3500`): write a plain local array, then build the struct.
+  gw-render's `fxc_tests` (Windows, no GPU) runs every shader through FXC; add new modules to it.
 - `cs_project` binds 8 storage buffers, WebGPU's guaranteed maximum; `splat.wgsl` binds the
   layer table as a uniform: at most 256 entries (layers plus their crop volumes), and
   `LayerGpu` is 256 bytes, so the table fills 64 KiB with no room left per entry.
@@ -143,7 +144,8 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - Don't drive the native app with OS-level input (SendInput/PostMessage).
 - Threaded web build: the UI thread can't wait for a lock (browsers trap it), so don't share a
   `Mutex` between a job or worker and the UI; hand results back through a channel or
-  `JobOutput::then`. Gate code that needs another thread on `cfg(threads)`, not `target_arch`.
+  `JobOutput::then`. The UI thread's parallel loops run on workers too (`gw_threads::start`),
+  so they must not lock a `Mutex` or wait on a `OnceLock` either. Gate code that needs another thread on `cfg(threads)`, not `target_arch`.
   Write parallel loops with rayon, never `std::thread::spawn`/`scope` (no threads on the web).
   Don't block inside a rayon task waiting for another one (it may never be run).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`

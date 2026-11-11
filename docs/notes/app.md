@@ -617,10 +617,21 @@
     A job's worker that finished waits for the next job (up to one idle per core; others
     free their stack with `__wbindgen_thread_destroy` and close), which saves starting a
     worker and instantiating the module (some ms); one that failed is terminated. The pool's threads are workers too
-    (rayon's `spawn_handler`), started from the UI thread (a worker's own would end with it);
-    rayon's global pool there is the UI thread alone (`use_current_thread`), so the UI's
-    parallel loops run inline and it never waits for a worker. rayon's `web_spin_lock`
-    makes its locks spin on the UI thread anyway.
+    (rayon's `spawn_handler`), started from the UI thread (a worker's own would end with it).
+  - The UI thread's parallel loops (per-edit passes, `write_state`'s packing, SH bands,
+    face selection, the walk source, ...): `gw_threads::start()`, first thing in the web
+    `main`, makes the UI thread thread 0 (`use_current_thread`) of a pool with a worker per
+    other core (log: "the UI thread's parallel loops have N threads"). Not rayon's global
+    pool: `build_global` waits for its threads to start, and workers start only once the
+    UI thread is back in its event loop. Until they have, the UI thread runs whole loops
+    itself (nothing steals its pieces). While it waits for a worker's piece, rayon's
+    `web_spin_lock` (`wasm_sync`) spins instead of `memory.atomic.wait`. A `std` lock the
+    UI thread finds taken still traps, so loops it runs must not lock a `Mutex` (none do:
+    the only ones in parallel code, COLMAP capture's progress and Decimate's `OnceLock`,
+    run in jobs). A worker that traps mid-loop leaves the UI thread spinning for good, as
+    bad as the panic trapping the UI thread was before. Checked on 3M splats in the threaded
+    build: box select, select all, hide, undo, then Decimate as a job.
+    Without `start` (tests), `start_pool` makes rayon's global pool the UI thread alone.
   - Panics: natively rayon carries a panic back to `install` and `catch_unwind`. The web
     build aborts on panic (a trap): wasm-bindgen 0.2.129 can unwind (`-C panic=unwind`,
     `+exception-handling`) only if every closure it wraps is `UnwindSafe`, which wgpu's

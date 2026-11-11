@@ -1057,8 +1057,11 @@ can't yet say why it needs a right.
   gausswerk --features my-plugin`. There are no folders, memory is capped at 4 GB, and
   `std::thread` doesn't work: jobs, file reading and saving run on Web Workers in the
   threaded web build, and on the UI thread in the single-threaded one. For parallel loops
-  use rayon (`par_iter`, `rayon::join`): in a job they run on the background pool, also on
-  the web.
+  use rayon (`par_iter`, `rayon::join`): in a job they run on the background pool, on the
+  UI thread on a pool of its own, on workers too in the threaded web build. The browser
+  traps the UI thread if it has to wait for a lock, so a loop the UI thread runs must not
+  lock a `std::sync::Mutex` (nor wait on a `OnceLock` or a channel): its pieces run on
+  workers at the same time. Collect results with `map`/`reduce` instead.
 - Edits go through commands. Heavy per-splat work goes on the GPU (a filter) or in a
   job, never in a panel's `ui`.
 

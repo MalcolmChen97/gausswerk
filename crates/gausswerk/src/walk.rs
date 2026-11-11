@@ -372,9 +372,9 @@ impl Walk {
             self.generation += 1;
             let mut next = Collision::new(key, source, self.generation);
             // Nothing to walk on meanwhile: build what's needed now. In the
-            // threaded web build that would hold up the UI thread (its
-            // parallel loops run on it alone), so `request` below builds
-            // those tiles on workers while walking waits for them.
+            // threaded web build `request` below builds those tiles on job
+            // workers instead, so the page keeps drawing (the note shows)
+            // while walking waits for them.
             if self.collision.is_none() && !cfg!(all(target_arch = "wasm32", threads)) {
                 next.build_now(at);
             }

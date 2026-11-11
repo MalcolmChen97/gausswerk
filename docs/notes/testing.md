@@ -59,8 +59,12 @@
     frames (egui passes): poll `nodes` with it to wait for a job, e.g. until no progress bar
     or spinner shows: `while (gausswerk.nodes({role: "progressIndicator"}).length) await
     gausswerk.frames(10)`.
-- The splat pipeline doesn't build with DX12's FXC (`X3500` in `splat.wgsl`, pre-existing);
-  the scene shaders do. Scene GPU tests can skip splats (`render(.., None, ..)`) for that.
+- DX12 without `dxcompiler.dll` (the usual case) compiles shaders with FXC, which refuses
+  some HLSL that DXC, Vulkan and WebGPU take: a dynamically indexed array inside a struct
+  can't be written (`X3500`; the lattice weights once hit it, which kept splats, picking,
+  selection and sky light from building on DX12). gw-render's `fxc_tests` (Windows only, no
+  GPU, ~12 s in debug) translates every entry point to HLSL with naga as wgpu does and
+  compiles it with `d3dcompiler_47.dll`; a new shader module goes into its `modules()`.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`

@@ -120,7 +120,12 @@
   discarding unmarked faces, so a preview uploads N/32 words per step instead of building and
   uploading an index list (~4.6 ms + 12 MB per step for 1M marked faces). Else
   `HighlightFaces::Indices` as before (`highlights_by_index_list_and_by_bitset_match` checks
-  both draw the same).
+  both draw the same, plain and locked). The mask shaders don't take `@builtin(position)`:
+  naga's HLSL puts `SV_PrimitiveID` before `SV_Position` in the pixel shader's input, off
+  the vertex shader's layout, and D3D12 refused the pipeline (E_INVALIDARG, though both
+  stages compile with FXC). `fs_locked_mask` takes the varyings alone (`MaskIn`) and
+  rebuilds a `VsOut` with a zero position (shading never reads it);
+  `fxc_tests::no_fragment_shader_takes_primitive_index_with_position` keeps it so.
   The Surface/click image is drawn on the GPU where it can be: before a step that
   `FaceStroke::needs_seen`, the app calls `edit::render_face_ids` →
   `SceneRenderer::render_face_ids` (`scene/face_ids.rs`, `face_ids.wgsl`) and hands the result

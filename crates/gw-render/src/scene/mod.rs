@@ -1922,8 +1922,7 @@ mod tests {
 
     /// Renders the scene, then `splats` (if any) on top as the app does, from
     /// a camera at the origin looking down -Z; returns the RGBA8 pixels, row
-    /// by row. Without splats, the splat pipeline isn't built at all (it
-    /// doesn't build with DX12's FXC compiler yet; meshes do).
+    /// by row. Without splats, the splat pipeline isn't built at all.
     fn render(
         scenes: &[&MeshScene],
         splats: Option<&SplatCloud>,
@@ -2426,12 +2425,12 @@ mod tests {
         };
         let primitive = wall.nodes[0].mesh.as_ref().unwrap().primitives[0].id;
         // Its first triangle: below the diagonal from bottom left to top right.
-        let shot = |faces: HighlightFaces, needs_masks: bool| {
+        let shot = |faces: HighlightFaces, needs_masks: bool, locked: bool| {
             let layers = TestLayers {
                 highlights: vec![FaceHighlight {
                     draw: 0,
                     primitive,
-                    locked: false,
+                    locked,
                     faces,
                     key: Id::new(),
                 }],
@@ -2440,22 +2439,33 @@ mod tests {
             };
             render_layers(&[&wall], None, &layers, Lighting::default(), 1.0, 0)
         };
-        let Some(indices) = shot(HighlightFaces::Indices(Arc::from([0, 1, 2])), false) else {
+        let indices = |locked| shot(HighlightFaces::Indices(Arc::from([0, 1, 2])), false, locked);
+        let bits = |locked| shot(HighlightFaces::Bits(Arc::from([0b01])), true, locked);
+        let Some(by_index) = indices(false) else {
             eprintln!("no GPU adapter; skipping");
             return;
         };
-        let (marked, unmarked) = (pixel(&indices, 50, 50), pixel(&indices, 14, 14));
+        let (marked, unmarked) = (pixel(&by_index, 50, 50), pixel(&by_index, 14, 14));
         assert!(
             marked[1] > 60 && marked[0] > 200,
             "amber over red: {marked:?}"
         );
         assert!(unmarked[0] > 200 && unmarked[1] < 50, "red: {unmarked:?}");
-        let Some(bits) = shot(HighlightFaces::Bits(Arc::from([0b01])), true) else {
+        let Some(by_bits) = bits(false) else {
             eprintln!("no primitive indices; skipping the bitset");
             return;
         };
-        let differing = indices.iter().zip(&bits).filter(|(a, b)| a != b).count();
-        assert_eq!(differing, 0);
+        let differing =
+            |a: &[[u8; 4]], b: &[[u8; 4]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+        assert_eq!(differing(&by_index, &by_bits), 0);
+        // Locked faces (`fs_locked_mask`, shaded from the varyings alone).
+        let (by_index, by_bits) = (indices(true).unwrap(), bits(true).unwrap());
+        assert_ne!(
+            pixel(&by_index, 50, 50),
+            marked,
+            "locked faces aren't amber"
+        );
+        assert_eq!(differing(&by_index, &by_bits), 0);
     }
 
     #[test]
