@@ -7396,7 +7396,7 @@ fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
 
 /// A sandboxed tool's keys in the real app: ] grows the Erase Brush, while
 /// keys it didn't ask for stay the app's (Delete deletes the selection,
-/// Ctrl+Z undoes, Escape leaves the tool).
+/// Ctrl+Z undoes, Escape cancels, which keeps the tool).
 #[cfg(feature = "wasm-plugins")]
 #[test]
 fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
@@ -7433,8 +7433,15 @@ fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Erase Brush")
     );
+    // With nothing to cancel, Escape changes nothing: the tool stays
+    // active, and it doesn't hear of the key either (Escape can't be one of
+    // its keys), so its settings are as they were.
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert_eq!(harness.state_mut().active_tool_name(), None);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    assert_eq!(brush(&mut harness).as_deref(), Some("1 25 0"));
 }
 
 /// A sandboxed tool's picks and previews in the real app: the Tape
