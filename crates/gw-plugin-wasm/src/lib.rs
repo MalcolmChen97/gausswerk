@@ -43,7 +43,7 @@ mod tool;
 mod widget;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -57,7 +57,7 @@ use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable}
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
-use answer::{Answer, Reply, WasmFrameHook};
+use answer::{Answer, Asking, Pending, Reply, WasmFrameHook};
 use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
@@ -348,6 +348,11 @@ impl Prepared {
         let tool_infos = ask!(tools, call_tools);
         let format_infos = ask!(formats, call_formats);
         let mesh_format_infos = ask!(formats, call_mesh_formats);
+        let owners = panel_infos
+            .iter()
+            .map(|p| Owner::Panel(p.id.clone()))
+            .chain(tool_infos.iter().map(|t| Owner::Tool(t.id.clone())))
+            .collect();
         Ok(WasmPlugin {
             name,
             path,
@@ -370,6 +375,10 @@ impl Prepared {
                 view_ticks: ticks.1,
                 changes: Cell::new(0),
                 answers: answer::Answers::new(),
+                left: RefCell::new(Vec::new()),
+                owners,
+                settings: RefCell::default(),
+                saved: RefCell::default(),
                 broken: OnceCell::new(),
             }),
         })
@@ -515,9 +524,18 @@ struct Instance {
     /// items, events, loaded settings), so views, overlays and tool
     /// options kept from before can tell they're out of date.
     changes: Cell<u64>,
-    /// The answers to its menu items and panels' events, for its frame
-    /// hook to do.
+    /// The answers to its menu items, panels' events and tools' hits, for
+    /// its frame hook to do.
     answers: answer::Answers,
+    /// The answers still to come to a tool's calls when it was
+    /// deactivated, and its name: the frame hook makes their edits.
+    left: RefCell<Vec<(String, Pending<tool::ToolAnswer>)>>,
+    /// Its panels and tools, whose settings are kept.
+    owners: Vec<Owner>,
+    /// Their settings, asked for again after each change.
+    settings: RefCell<Asking<u64, SettingsAnswer>>,
+    /// Their settings as last answered, for the app to save.
+    saved: RefCell<BTreeMap<Owner, String>>,
     /// Why the plugin was switched off, once it trapped. Never cleared, so
     /// a [`OnceCell`], which can lend out its contents for as long as it
     /// lives (unlike a `RefCell`): `disabled_hint` returns a `&str` of it.
@@ -531,6 +549,16 @@ struct Running {
     panels: Option<panels::Guest>,
     tools: Option<tools::Guest>,
 }
+
+/// A panel or tool, by id, whose settings are kept.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Owner {
+    Panel(String),
+    Tool(String),
+}
+
+/// Each panel's and tool's answer to `save-settings`.
+type SettingsAnswer = Vec<(Owner, Result<Option<String>, CallError>)>;
 
 /// Why a call failed.
 #[derive(Debug)]
@@ -623,6 +651,7 @@ impl Instance {
         self.answers.send(Answer {
             from: label.to_owned(),
             reply,
+            one_step: false,
         });
     }
 
@@ -649,6 +678,7 @@ impl Instance {
         self.answers.send(Answer {
             from: title.to_owned(),
             reply,
+            one_step: false,
         });
     }
 
@@ -686,12 +716,6 @@ impl Instance {
             job::start(ctx, &self.template, request);
         }
         started
-    }
-
-    /// `actions`, with the edits and job the last call asked for (a
-    /// tool's), taken out of the store.
-    fn reply(&self, actions: Vec<Action>) -> Reply {
-        Reply::take(actions, &mut self.running.borrow_mut().store)
     }
 
     /// What tool `tool` does about `pointer`. A press or release counts as
@@ -784,11 +808,6 @@ impl Instance {
             .gizmo_dragged = dragged;
     }
 
-    /// The pick, preview and gizmo the last tool call asked for.
-    fn take_asked(&self) -> tool::Asked {
-        tool::take(&mut self.running.borrow_mut().store)
-    }
-
     /// What tool `tool` does with a stroke's hits: the actions it returns
     /// and the edits it asked for.
     fn hits(
@@ -866,6 +885,143 @@ impl Instance {
             let tools = tools.as_ref().expect(NO_TOOLS);
             tools.call_save_tool_settings(store, tool)
         })
+    }
+
+    /// Asks for panel `panel`'s widgets.
+    fn ask_view(&self, panel: &str, doc: &Document) -> Pending<Result<Vec<Widget>, CallError>> {
+        Pending::now(|| self.view(panel, doc))
+    }
+
+    /// Asks for panel `panel`'s shapes in the scene.
+    fn ask_overlay(&self, panel: &str, doc: &Document) -> Pending<Result<Vec<Shape>, CallError>> {
+        Pending::now(|| self.overlay(panel, doc))
+    }
+
+    /// Asks for tool `tool`'s options.
+    fn ask_options(&self, tool: &str) -> Pending<Result<Vec<Widget>, CallError>> {
+        Pending::now(|| self.options(tool))
+    }
+
+    /// Makes a tool's call (`call`: `input`, `key`, `picked` or
+    /// `gizmo-moved`), and checks its answer. One that fails the checks is
+    /// dropped whole, with all it asked for.
+    fn ask_tool(
+        &self,
+        call: impl FnOnce(&Self) -> Result<tools::Response, CallError>,
+    ) -> Pending<tool::ToolAnswer> {
+        Pending::now(|| {
+            let response = call(self)
+                .map_err(|e| e.to_string())
+                .and_then(|r| check_response(&r).map(|()| r));
+            match response {
+                Ok(tools::Response {
+                    actions,
+                    stroke,
+                    marks,
+                }) => {
+                    let store = &mut self.running.borrow_mut().store;
+                    let asked = tool::take(store);
+                    let reply = Reply::take(actions, store);
+                    Ok(tool::ToolReply {
+                        marks,
+                        stroke,
+                        asked,
+                        reply,
+                    })
+                }
+                Err(e) => {
+                    self.discard();
+                    Err(e)
+                }
+            }
+        })
+    }
+
+    /// Hands tool `tool` (named `name`) a stroke's hits; the frame hook
+    /// makes what it asks for, as one undo step.
+    fn ask_hits(&self, name: &str, tool: &str, hits: &[u32], doc: &Document) {
+        let reply = self.hits(tool, hits, doc).map(|(actions, edits)| Reply {
+            actions,
+            edits,
+            job: None,
+        });
+        self.answers.send(Answer {
+            from: name.to_owned(),
+            reply,
+            one_step: true,
+        });
+    }
+
+    /// Leaves the answers still to come of tool `name`, deactivated, to
+    /// the frame hook.
+    fn leave_answers(
+        &self,
+        name: &str,
+        answers: impl IntoIterator<Item = Pending<tool::ToolAnswer>>,
+    ) {
+        let left = answers.into_iter().map(|a| (name.to_owned(), a));
+        self.left.borrow_mut().extend(left);
+    }
+
+    /// Hands those left answers that have come to the frame hook, for their
+    /// edits: the rest of what they say (marks, a stroke, picks, a gizmo)
+    /// is for a tool no longer active, and dropped.
+    fn adopt_left_answers(&self) {
+        self.left.borrow_mut().retain(|(name, pending)| {
+            let Some(answer) = pending.try_take() else {
+                return true;
+            };
+            self.answers.send(Answer {
+                from: name.clone(),
+                reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
+                one_step: false,
+            });
+            false
+        });
+    }
+
+    /// Asks for its panels' and tools' settings again if it changed since
+    /// they were last asked for, and keeps those that have come.
+    fn refresh_settings(&self) {
+        let mut settings = self.settings.borrow_mut();
+        settings.ask_for(self.changes.get(), || {
+            Pending::now(|| {
+                let save = |owner: &Owner| match owner {
+                    Owner::Panel(id) => self.save_settings(id),
+                    Owner::Tool(id) => self.save_tool_settings(id),
+                };
+                self.owners.iter().map(|o| (o.clone(), save(o))).collect()
+            })
+        });
+        let Some(answers) = settings.answer() else {
+            return;
+        };
+        let mut saved = self.saved.borrow_mut();
+        for (owner, answer) in answers {
+            match answer {
+                Ok(Some(settings)) => {
+                    saved.insert(owner, settings);
+                }
+                // Nothing to keep: the app keeps what it saved before.
+                Ok(None) => {
+                    saved.remove(&owner);
+                }
+                // A trap has been logged, and has switched the plugin off
+                // (see `saved_settings`).
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// `owner`'s settings to save, as last answered (asked for again first
+    /// if out of date). None once the plugin has stopped, whose state may
+    /// be half updated: the app keeps what it saved before.
+    fn saved_settings(&self, owner: &Owner) -> Option<String> {
+        self.refresh_settings();
+        if self.broken.get().is_some() {
+            return None;
+        }
+        self.saved.borrow().get(owner).cloned()
     }
 
     /// Hands tool `tool` its saved settings. A change: its options are

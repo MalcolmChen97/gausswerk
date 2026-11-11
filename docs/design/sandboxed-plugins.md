@@ -957,28 +957,34 @@ already; the component model's async (WASI 0.3) could later be used on the same 
   2. The shareable read-only snapshot of the document in `gw-core`.
   3. Plugins run off the UI thread: natively first (a `Store` can live on another
      thread; the time limits stay as they are), then a worker per plugin on the web.
-- **Where step 1 is:**
-  - Done: menu items and panels' events. `gw-plugin-api` has a `FrameHook`, which
-    the app calls every frame a document is loaded, after the tools, panels and menu
-    items and before the frame's edits are made. Each sandboxed plugin registers one
-    (`answer.rs`). A menu item's `run` and a panel's events no longer edit: the call's
-    reply (what it returned, with the edits and job it asked for, taken out of the
-    store as soon as it returns) goes to a channel (`std::sync::mpsc`), and the hook
-    does the replies it finds there, in order, one `edit::Commands` for the frame.
-    Replies wait while edits can't be made, and after one that starts a job. Calls
-    still run inline, so the hook finds the reply in the same frame.
-  - Left: panels' views and overlays and tools' options (to ask for and show the
-    last answer); tools' pointer, key, pick and gizmo calls, whose replies also carry
-    what only an active tool can do (marks, a stroke, picks, a gizmo), dropped if it's
-    no longer active, while their edits are done by the hook either way; and the
-    calls the app needs answered at once:
-    - `Tool::receive_hits` returns a stroke's command: it would return none and the
-      hook would make the edit, a separate undo step from the stroke's selection.
-    - `save_settings` is asked when the app saves: an answer can't wait for it there,
-      so the plugin would need to say its settings when they change (a call into the
-      host, which is additive) for the host to keep.
-    - Loading settings and deactivating a tool expect no answer, so they can be sent
-      and forgotten.
+- **Step 1, done** (`answer.rs`; the app's side in `app.md`, "Sandboxed calls"). No
+  call's answer is waited for where it's used; calls still run inline, so every
+  answer is there in the same frame, and nothing changed for the user.
+  - `gw-plugin-api` has a `FrameHook`, which the app calls every frame a document is
+    loaded, after the tools, panels and menu items and before the frame's edits are
+    made. Each sandboxed plugin registers one. Menu items, panels' events and tools'
+    hits don't edit: their reply (what the call returned, with the edits and job it
+    asked for, taken out of the store as soon as it returns) goes to a channel
+    (`std::sync::mpsc`), and the hook does the replies there in order. They wait while
+    edits can't be made (they'd be dropped), and after one that starts a job.
+  - `receive_hits` returns no command: the hook makes the hits' edit, as one undo step
+    as before. A tool's stroke asks the app for no selection of its own, so it's still
+    the only step.
+  - A view, an overlay and a tool's options are asked for again when their key moves
+    (the document's revision, the plugin's changes), one call at a time, and the last
+    answer is shown meanwhile.
+  - A tool's answers queue and are done in order in its `update`, as before. When it's
+    deactivated, those still to come go to the hook, which makes their edits only: the
+    marks, stroke, picks and gizmo were for the active tool.
+  - Settings, which the app asks for when it saves and can't wait for, are kept by the
+    host: every panel's and tool's are asked for again after each change (by the hook,
+    and by `save_settings`), so no change to the contract was needed. A stopped plugin
+    saves none, as before. Loading settings, an option's change and deactivating a tool
+    expect no answer: they're sent and not waited for.
+  - For step 3: an answer sent from another thread must wake the UI
+    (`egui::Context::request_repaint`, or a worker's message handler doing it), since
+    nothing polls without input; `Pending::now` becomes the place a call is handed
+    over. The path for a deactivated tool's answers can't be exercised before then.
 
 ### Order
 

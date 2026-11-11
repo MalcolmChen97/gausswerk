@@ -1504,6 +1504,11 @@ impl ToolApp {
             };
             tool.update(&mut ctx);
         });
+        // As the app does at the end of the frame.
+        let registry = &mut self.registry;
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            frame_hooks(registry, &mut ctx)
+        });
         self.scene = scene.take();
     }
 
@@ -1552,7 +1557,9 @@ impl ToolApp {
     }
 
     /// What the tool makes of a stroke that hit `splats`, as the app hands
-    /// them over: bit `i % 32` of word `i / 32` for splat `i`.
+    /// them over (bit `i % 32` of word `i / 32` for splat `i`): the edit
+    /// its plugin's frame hook makes then, as the app's would later in the
+    /// frame. What else the plugin asks for stays in `actions`.
     fn hits(&mut self, splats: &[usize]) -> Option<Box<dyn Edit>> {
         let mut bits = vec![0u32; SPLATS.div_ceil(32)];
         for &i in splats {
@@ -1563,7 +1570,20 @@ impl ToolApp {
         let name = self.tool;
         let tools = self.registry.tools_mut().iter_mut();
         let tool = tools.into_iter().find(|t| t.name() == name)?;
-        tool.receive_hits(&bits, &FaceHits::default(), &self.doc)
+        let edit = tool.receive_hits(&bits, &FaceHits::default(), &self.doc);
+        assert!(edit.is_none(), "made by the frame hook");
+        let registry = &mut self.registry;
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            frame_hooks(registry, &mut ctx)
+        });
+        let k = self
+            .actions
+            .iter()
+            .position(|a| matches!(a, ToolAction::Execute(_)))?;
+        match self.actions.remove(k) {
+            ToolAction::Execute(command) => Some(command),
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -1909,7 +1929,7 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
 }
 
 #[test]
-fn a_tools_hits_can_ask_for_gpu_work_done_at_its_next_update() {
+fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     let Some(plugin) = load(limits()) else {
         return;
     };
@@ -1920,8 +1940,6 @@ fn a_tools_hits_can_ask_for_gpu_work_done_at_its_next_update() {
     let app = harness.state_mut();
     app.actions.clear();
     assert!(app.hits(&[5, 6]).is_none(), "no edit");
-    assert!(app.actions.is_empty(), "nothing until the tool's update");
-    harness.run();
     let actions = &harness.state().actions;
     assert!(matches!(
         &actions[..],

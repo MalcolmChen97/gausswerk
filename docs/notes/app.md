@@ -18,9 +18,25 @@
 - Frame hooks (`gw_plugin_api::FrameHook`, `Registry::register_frame_hook`): `run_frame_hooks`
   calls each once a frame while a document is loaded, with an editor context like a menu
   item's on `frame_actions`, last in `ui` before `finish_frame` (after everything that runs
-  tools, panels and menu items). Each sandboxed plugin registers one, which does its menu
-  items' and panels' events' replies (`gw-plugin-wasm/src/answer.rs`; design note, "Calls off
-  the UI thread").
+  tools, panels and menu items). Each sandboxed plugin registers one (`answer.rs`).
+- Sandboxed calls aren't waited for where their answers are used (`gw-plugin-wasm/src/answer.rs`;
+  design note, "Calls off the UI thread"), though they still run inline, so every answer is
+  there in the same frame:
+  - A menu item's, panel event's or tool's hits' reply (what it returned, with the edits and
+    job it asked for, taken out of the store as the call returns) goes to `Instance::answers`
+    (`std::sync::mpsc`); the frame hook does them in order with one `edit::Commands` a frame,
+    waiting while `!can_edit` and after one that starts a job. Hits (`one_step`) become one
+    command through `edit::outcome`, as before; `receive_hits` returns `None`.
+  - Views, overlays and tools' options are `Asking`s keyed as before (`(host::revision,
+    changes)`, `changes`): asked again when the key moves, one call at a time, the last answer
+    shown meanwhile. `Pending::now` makes a call at once and holds its answer in a channel.
+  - A tool's `input`, `key`, `picked` and `gizmo-moved` answers (`ask_tool`, checked there,
+    with the pick, preview and gizmo it asked for) queue in `WasmTool::answers` and are done
+    in order in `update`, as before; on `deactivate` those still to come go to the frame hook
+    (`leave_answers`), which makes only their edits. Not exercised until calls run elsewhere.
+  - Settings: `Instance::saved` keeps every panel's and tool's last `save-settings` answer,
+    asked again (`refresh_settings`) by the frame hook and by `save_settings` whenever
+    `changes` moved; none once the plugin has stopped, so the app keeps what it saved before.
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
   `app/plugins.rs::registry()` loads each plugin crate behind its Cargo feature of
@@ -204,8 +220,9 @@
   allows edits and jobs and calls `changed`. WIT 0.1.10 lets jobs and `hits` ask for GPU
   work: `edit::outcome` keeps `select-by-filter` and `set-splat-colors` in `Outcome::gpu`
   (in order) instead of failing; `job::output` hands them over as the `JobOutput`'s
-  follow-up, and `WasmTool` keeps them with its status for the next `update`, both done
-  by `lib.rs`'s `apply_gpu` (shared with `apply`). WIT 0.1.11 adds the `panels2` export
+  follow-up, and a tool's hits' answer goes to the frame hook (below), which makes the
+  command, then shows the status and does the GPU work, both through `lib.rs`'s `apply_gpu`
+  (shared with `apply`). WIT 0.1.11 adds the `panels2` export
   (world `plugin-with-panels2`, and in `full-plugin`): `panels`' functions and types again,
   with `number`, `text-area`, `image`, `plot` and `progress` widgets. The host works only
   with `panels2`'s types: `widget.rs` holds `check` and `draw` (moved from `panel.rs`) and

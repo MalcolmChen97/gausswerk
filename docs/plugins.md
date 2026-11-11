@@ -272,9 +272,9 @@ is loaded, with an editor context like a menu item's: after the tools, panels an
 menu items have run, before the frame's edits are made, so what it asks for is done
 in the same frame, after what they asked for. It's for finishing what one of them
 started when the result comes after the call: a menu item has a context only while
-`run` runs. Sandboxed plugins' menu items and panel events have their edits made by
-one (`gw-plugin-wasm`'s `answer.rs`), so that their calls can later run off the UI
-thread. A compiled-in plugin with work that comes back later usually runs it as a
+`run` runs. Sandboxed plugins' menu items, panel events and tools' hits have their
+edits made by one (`gw-plugin-wasm`'s `answer.rs`), so that their calls can later run
+off the UI thread. A compiled-in plugin with work that comes back later usually runs it as a
 job instead (`ctx.run_job`, under
 [What else the context offers](#what-else-the-context-offers)), whose follow-up gets
 a context.

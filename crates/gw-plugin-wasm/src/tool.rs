@@ -7,6 +7,7 @@
 //! and commands a compiled-in tool would make. What it draws is data too
 //! (`mark`s), kept and drawn every frame until its next answer.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ use gw_plugin_api::{
 };
 use wasmtime::Store;
 
+use crate::answer::{Asking, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::tools;
 use crate::bindings::exports::gausswerk::plugin::tools::{
     Camera, KeyEvent, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape,
@@ -32,7 +34,7 @@ use crate::host::State;
 use crate::panel::{MAX_SHAPES, color32, kept_settings, point};
 use crate::panel::{line_ok, marker_ok};
 use crate::widget::{Images, draw};
-use crate::{Action, CallError, Instance, Widget, apply_gpu, check, edit};
+use crate::{CallError, Instance, Owner, Widget, check, edit};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
@@ -129,6 +131,20 @@ pub(crate) struct Asked {
     pub preview: Option<PaintPreview>,
     pub gizmo: Option<Request>,
 }
+
+/// What a tool's call gave: what only the tool can do while it's active
+/// (its marks, the next step of its stroke, the pick, preview and gizmo it
+/// asked for), and what it asked of the document (`reply`), which is done
+/// even if it isn't active any more.
+pub(crate) struct ToolReply {
+    pub marks: Vec<Mark>,
+    pub stroke: Option<PluginStroke>,
+    pub asked: Asked,
+    pub reply: Reply,
+}
+
+/// A tool's call's answer, checked, or why it can't be used.
+pub(crate) type ToolAnswer = Result<ToolReply, String>;
 
 /// A store's part in tools' requests.
 #[derive(Default)]
@@ -275,15 +291,13 @@ pub(crate) struct WasmTool {
     pressed: bool,
     /// What the tool draws, from its last response.
     marks: Vec<Mark>,
-    /// The options' widgets (or why they can't be shown), and the
-    /// [`Instance::changes`] they're for.
-    options: Option<(u64, Result<Vec<Widget>, String>)>,
-    /// A message for the status bar, shown at the next `update`: `hits`
-    /// can't show one itself.
-    status: Option<String>,
-    /// The GPU work `hits` asked for (filters, colors), done at the next
-    /// `update`, after its edit, for the same reason.
-    gpu: Vec<Action>,
+    /// The answers to its calls still to be done, oldest first.
+    answers: VecDeque<Pending<ToolAnswer>>,
+    /// The options' widgets, or why they can't be shown.
+    options: Result<Vec<Widget>, String>,
+    /// `options`, asked for again after each of the plugin's
+    /// [`Instance::changes`].
+    asking_options: Asking<u64, Result<Vec<Widget>, CallError>>,
     /// The pick the GPU is working on, and what the tool asked.
     pick: Option<(PickHandle, PickRequest)>,
     /// The pick asked for since, which waits for it: the app works on one
@@ -315,9 +329,9 @@ impl WasmTool {
             last: None,
             pressed: false,
             marks: Vec::new(),
-            options: None,
-            status: None,
-            gpu: Vec::new(),
+            answers: VecDeque::new(),
+            options: Ok(Vec::new()),
+            asking_options: Asking::default(),
             pick: None,
             next_pick: None,
             gizmo: None,
@@ -387,8 +401,10 @@ impl WasmTool {
             camera: camera(ctx),
         };
         self.before_call();
-        let response = self.instance.input(&self.info.id, &pointer, ctx.document);
-        self.respond(ctx, response);
+        let doc = ctx.document;
+        let id = &self.info.id;
+        let answer = self.instance.ask_tool(|i| i.input(id, &pointer, doc));
+        self.take_answers(ctx, answer);
     }
 
     /// Asks the plugin what to do about `key`, and does it.
@@ -407,8 +423,10 @@ impl WasmTool {
             camera: camera(ctx),
         };
         self.before_call();
-        let response = self.instance.key(&self.info.id, &event, ctx.document);
-        self.respond(ctx, response);
+        let doc = ctx.document;
+        let id = &self.info.id;
+        let answer = self.instance.ask_tool(|i| i.key(id, &event, doc));
+        self.take_answers(ctx, answer);
     }
 
     /// Tells the plugin what the GPU found at the pixel it asked about,
@@ -420,8 +438,10 @@ impl WasmTool {
             point: point.map(|p| (p.x, p.y, p.z)),
         };
         self.before_call();
-        let response = self.instance.picked(&self.info.id, pick, ctx.document);
-        self.respond(ctx, response);
+        let doc = ctx.document;
+        let id = &self.info.id;
+        let answer = self.instance.ask_tool(|i| i.picked(id, pick, doc));
+        self.take_answers(ctx, answer);
     }
 
     /// Feeds the pointer to the gizmo, if one is shown, and tells the
@@ -435,10 +455,28 @@ impl WasmTool {
         };
         let transform = gizmo::plugin_transform(&transform);
         self.before_call();
-        let response = self
+        let doc = ctx.document;
+        let id = &self.info.id;
+        let answer = self
             .instance
-            .gizmo_moved(&self.info.id, transform, done, ctx.document);
-        self.respond(ctx, response);
+            .ask_tool(|i| i.gizmo_moved(id, transform, done, doc));
+        self.take_answers(ctx, answer);
+    }
+
+    /// Queues `asked` (an answer to come) after those before it, and does
+    /// those that have come, in order.
+    fn take_answers(&mut self, ctx: &mut ToolContext<'_>, asked: Pending<ToolAnswer>) {
+        self.answers.push_back(asked);
+        self.do_answers(ctx);
+    }
+
+    /// Does the answers that have come, oldest first, up to the first
+    /// still to come.
+    fn do_answers(&mut self, ctx: &mut ToolContext<'_>) {
+        while let Some(answer) = self.answers.front().and_then(Pending::try_take) {
+            self.answers.pop_front();
+            self.respond(ctx, answer);
+        }
     }
 
     /// Hands a pick the GPU has answered to the plugin, then starts the
@@ -463,24 +501,23 @@ impl WasmTool {
         }
     }
 
-    /// Does what the plugin answered to a pointer event or a key, once
-    /// it's checked: its edits, actions, job and stroke, and keeps its
-    /// marks. An answer that fails the checks is dropped whole.
-    fn respond(&mut self, ctx: &mut ToolContext<'_>, response: Result<Response, CallError>) {
-        let response = response
-            .map_err(|e| e.to_string())
-            .and_then(|r| check_response(&r).map(|()| r));
-        let response = match response {
-            Ok(response) => response,
+    /// Does what the plugin answered to a pointer event, a key, a pick or
+    /// a gizmo's drag: its edits, actions, job and stroke, and keeps its
+    /// marks. An answer that failed the checks was dropped whole.
+    fn respond(&mut self, ctx: &mut ToolContext<'_>, answer: ToolAnswer) {
+        let ToolReply {
+            marks,
+            stroke,
+            asked,
+            reply,
+        } = match answer {
+            Ok(answer) => answer,
             Err(e) => {
-                // Nothing it asked for is done.
-                self.instance.discard();
                 self.marks.clear();
                 ctx.set_status(format!("{}: {e}", self.info.name));
                 return;
             }
         };
-        let asked = self.instance.take_asked();
         if let Some(request) = asked.pick {
             // Replaces one still waiting: the tool wants the newer.
             self.next_pick = Some(request);
@@ -493,13 +530,12 @@ impl WasmTool {
             Some(Request::Hide) => self.gizmo = None,
             None => {}
         }
-        self.marks = response.marks;
+        self.marks = marks;
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
         let doc = ctx.document;
         let mut commands = edit::Commands::new(doc);
-        let reply = self.instance.reply(response.actions);
         self.instance.finish(reply, ctx, &mut commands);
-        if let Some(stroke) = response.stroke {
+        if let Some(stroke) = stroke {
             let settings = if self.info.selects {
                 *ctx.selection
             } else {
@@ -605,21 +641,10 @@ impl Tool for WasmTool {
         doc: &Document,
     ) -> Option<Box<dyn Command>> {
         let indices = indices(hits, doc.states().len());
-        let outcome = match self.instance.hits(&self.info.id, &indices, doc) {
-            Ok((actions, edits)) => Ok(edit::outcome(&self.info.name, actions, edits, doc)),
-            Err(e) => Err(e.to_string()),
-        };
-        match outcome {
-            Ok(outcome) => {
-                self.status = outcome.status;
-                self.gpu = outcome.gpu;
-                outcome.command
-            }
-            Err(e) => {
-                self.status = Some(format!("{}: {e}", self.info.name));
-                None
-            }
-        }
+        // Its edit is made by the plugin's frame hook, later in the frame.
+        let (name, id) = (&self.info.name, &self.info.id);
+        self.instance.ask_hits(name, id, &indices, doc);
+        None
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
@@ -627,22 +652,20 @@ impl Tool for WasmTool {
             return;
         }
         let changes = self.instance.changes.get();
-        if self.options.as_ref().is_none_or(|(c, _)| *c != changes) {
-            let mut widgets = match self.instance.options(&self.info.id) {
+        let ask = || self.instance.ask_options(&self.info.id);
+        self.asking_options.ask_for(changes, ask);
+        if let Some(answer) = self.asking_options.answer() {
+            self.options = match answer {
                 Ok(widgets) => check(&widgets).map(|()| widgets),
                 Err(e) => Err(e.to_string()),
             };
-            match &mut widgets {
+            match &mut self.options {
                 Ok(widgets) => self.images.update(ui.ctx(), &self.info.name, widgets),
                 Err(_) => self.images = Images::default(),
             }
-            self.options = Some((changes, widgets));
         }
-        let Some((_, options)) = &mut self.options else {
-            return;
-        };
         let mut events = Vec::new();
-        match options {
+        match &mut self.options {
             Ok(widgets) => draw(ui, widgets, &self.images, &mut events),
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
@@ -655,8 +678,9 @@ impl Tool for WasmTool {
     }
 
     fn save_settings(&self) -> Option<String> {
-        // A trap has been logged, and has switched the plugin off.
-        let saved = self.instance.save_tool_settings(&self.info.id).ok()??;
+        let saved = self
+            .instance
+            .saved_settings(&Owner::Tool(self.info.id.clone()))?;
         kept_settings(saved, &self.info.name)
     }
 
@@ -709,13 +733,8 @@ impl Tool for WasmTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        if let Some(status) = self.status.take() {
-            ctx.set_status(status);
-        }
-        // After `hits`' edit, which the app made when it handed them over.
-        for action in std::mem::take(&mut self.gpu) {
-            apply_gpu(action, ctx);
-        }
+        // Those that came since the last frame, before what's sent now.
+        self.do_answers(ctx);
         // Taken by `claim_keys` this frame; dropped while edits can't be
         // made, as the pointer is.
         let claimed = std::mem::take(&mut self.claimed);
@@ -755,6 +774,10 @@ impl Tool for WasmTool {
         // An answer still to come is dropped with its handle.
         self.pick = None;
         self.next_pick = None;
+        // The plugin's answers still to come are made by its frame hook:
+        // their edits only, as the rest is the active tool's.
+        let answers = self.answers.drain(..);
+        self.instance.leave_answers(&self.info.name, answers);
         let _ = self.instance.deactivate(&self.info.id);
     }
 }

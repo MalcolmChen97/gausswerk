@@ -12,10 +12,11 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelCategory};
 
+use crate::answer::Asking;
 use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
 use crate::bindings::gausswerk::plugin::types::{Line, Marker};
 use crate::widget::{Images, check, draw};
-use crate::{Instance, host};
+use crate::{CallError, Instance, Owner, host};
 
 /// The most shapes a panel's overlay may have; with more it draws none.
 pub const MAX_SHAPES: usize = 10_000;
@@ -47,13 +48,14 @@ pub(crate) struct WasmPanel {
     /// What the last `view` gave, checked: the widgets, or why they can't
     /// be shown.
     view: Result<Vec<Widget>, String>,
-    /// What `view` is for; `None` until the first.
-    view_key: Option<Key>,
+    /// `view`, asked for again when the document or the plugin changes.
+    asking_view: Asking<Key, Result<Vec<Widget>, CallError>>,
     /// The view's images on the GPU.
     images: Images,
-    /// What the last `overlay` gave (checked: empty if it couldn't be
-    /// drawn), and what for.
-    overlay: Option<(Key, Vec<Shape>)>,
+    /// What the last `overlay` gave, checked: empty if it couldn't be
+    /// drawn.
+    overlay: Vec<Shape>,
+    asking_overlay: Asking<Key, Result<Vec<Shape>, CallError>>,
 }
 
 impl WasmPanel {
@@ -73,9 +75,10 @@ impl WasmPanel {
             },
             instance,
             view: Ok(Vec::new()),
-            view_key: None,
+            asking_view: Asking::default(),
             images: Images::default(),
-            overlay: None,
+            overlay: Vec::new(),
+            asking_overlay: Asking::default(),
         }
     }
 
@@ -83,8 +86,19 @@ impl WasmPanel {
         (host::revision(doc), self.instance.changes.get())
     }
 
+    /// Asks for the view again if it's out of date (kept until the
+    /// document or the plugin changes, so an idle panel costs no calls),
+    /// and takes the answer once it has come.
     fn refresh(&mut self, ui: &egui::Ui, doc: &Document) {
-        self.view = match self.instance.view(&self.id, doc) {
+        let key = self.key(doc);
+        // The closure borrows only the fields it uses (`instance`, `id`),
+        // so `asking_view` can be borrowed mutably meanwhile.
+        let ask = || self.instance.ask_view(&self.id, doc);
+        self.asking_view.ask_for(key, ask);
+        let Some(answer) = self.asking_view.answer() else {
+            return;
+        };
+        self.view = match answer {
             Ok(widgets) => check(&widgets).map(|()| widgets),
             Err(e) => Err(e.to_string()),
         };
@@ -92,11 +106,10 @@ impl WasmPanel {
             Ok(widgets) => self.images.update(ui.ctx(), &self.title, widgets),
             Err(_) => self.images = Images::default(),
         }
-        self.view_key = Some(self.key(doc));
         // `view` may have changed what the overlay shows (the example
         // counts in it), and the viewport may already have been drawn this
         // frame: ask again, next frame.
-        self.overlay = None;
+        self.asking_overlay.again();
         ui.ctx().request_repaint();
     }
 }
@@ -115,11 +128,7 @@ impl Panel for WasmPanel {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
             return;
         }
-        // Cached until the document or the plugin changes (an event below,
-        // a menu item), so an idle panel costs no calls into the plugin.
-        if self.view_key != Some(self.key(ctx.document)) {
-            self.refresh(ui, ctx.document);
-        }
+        self.refresh(ui, ctx.document);
         // Collected while drawing and sent afterwards: drawing borrows the
         // widgets, which an answer from the plugin replaces.
         let mut events = Vec::new();
@@ -153,8 +162,10 @@ impl Panel for WasmPanel {
             return;
         }
         let key = self.key(ctx.document);
-        if self.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
-            let shapes = match self.instance.overlay(&self.id, ctx.document) {
+        let ask = || self.instance.ask_overlay(&self.id, ctx.document);
+        self.asking_overlay.ask_for(key, ask);
+        if let Some(answer) = self.asking_overlay.answer() {
+            self.overlay = match answer {
                 Ok(shapes) => match check_shapes(&shapes) {
                     Ok(()) => shapes,
                     Err(e) => {
@@ -165,12 +176,8 @@ impl Panel for WasmPanel {
                 // Trapped: the panel says so.
                 Err(_) => Vec::new(),
             };
-            self.overlay = Some((key, shapes));
         }
-        let Some((_, shapes)) = &self.overlay else {
-            return;
-        };
-        for shape in shapes {
+        for shape in &self.overlay {
             match *shape {
                 Shape::Line(line) => {
                     let stroke = (line.width, color32(line.color));
@@ -186,8 +193,9 @@ impl Panel for WasmPanel {
     }
 
     fn save_settings(&self) -> Option<String> {
-        // A trap has been logged, and has switched the plugin off.
-        let saved = self.instance.save_settings(&self.id).ok()??;
+        let saved = self
+            .instance
+            .saved_settings(&Owner::Panel(self.id.clone()))?;
         kept_settings(saved, &self.title)
     }
 
