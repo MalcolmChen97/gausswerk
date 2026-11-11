@@ -49,6 +49,9 @@ only.
   each in `crates/plugins/`, built only against the plugin API, as yours would be. Help →
   Plugins lists them one by one, and `--no-default-features` builds the app without them
   (`--features plugin-crop,...` adds some back).
+- In the threaded web build, edits on big scenes **use every core**: the work after each
+  selection or edit, GPU uploads and SH band counts no longer run on the page's main
+  thread alone.
 
 ### Plugin API
 
@@ -58,6 +61,9 @@ only.
 - `StandardView::shortcut` (1, 3, 7, with Ctrl the opposite side); `StandardView::ALL` is
   in menu order (Front, Back, Right, Left, Top, Bottom).
 - `ViewSettings::MIP_FILTER_HELP` and `RINGS_HELP`, for toggles of those settings.
+- In the threaded web build, parallel loops run from the UI thread (in a panel, tool or
+  menu item) now run on workers too: they must not lock a `std::sync::Mutex` or wait on a
+  `OnceLock`, which traps the browser's main thread (`docs/plugins.md`).
 
 ### Sandboxed plugins
 
@@ -77,6 +83,9 @@ only.
 
 - A dozen tooltips and hints (Mip-Splatting filter, splat rings, soft selection, local
   axes, Align, Lasso Select and others) had a long run of spaces in the middle.
+- **Splats show on DX12** without `dxcompiler.dll`: splat drawing, picking, selection and
+  sky light didn't build with DX12's FXC shader compiler (Vulkan, the default, was fine).
+- Highlighting selected or locked mesh faces on DX12 no longer fails to build its pipeline.
 
 ## 0.2.0
 
