@@ -996,6 +996,22 @@ impl GausswerkApp {
         follow_up(&mut editor);
     }
 
+    /// Calls the plugins' frame hooks with an editor context like a menu
+    /// item's, if a document is loaded.
+    fn run_frame_hooks(&mut self) {
+        let camera = self.camera_focus();
+        let busy = self.busy();
+        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+            return;
+        };
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
+        for hook in self.registry.frame_hooks_mut() {
+            hook.frame(&mut editor);
+        }
+    }
+
     /// Undoes the active tool's last step if it has a pending edit (like a
     /// lattice being bent), else the last document edit.
     fn undo(&mut self) {
@@ -2607,6 +2623,9 @@ impl eframe::App for GausswerkApp {
         self.close_after_saves_ui(&ctx);
         self.check_close(&ctx);
         self.update_title(&ctx);
+        // After everything that runs tools, panels and menu items, so what
+        // they asked of their plugins this frame can be finished this frame.
+        self.run_frame_hooks();
         self.finish_frame(&ctx);
     }
 

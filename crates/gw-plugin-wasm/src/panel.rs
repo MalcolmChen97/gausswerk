@@ -15,7 +15,7 @@ use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelCategory};
 use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
 use crate::bindings::gausswerk::plugin::types::{Line, Marker};
 use crate::widget::{Images, check, draw};
-use crate::{Instance, edit, host};
+use crate::{Instance, host};
 
 /// The most shapes a panel's overlay may have; with more it draws none.
 pub const MAX_SHAPES: usize = 10_000;
@@ -137,18 +137,15 @@ impl Panel for WasmPanel {
         if events.is_empty() {
             return;
         }
-        // A copy of the reference, so `commands` doesn't borrow `ctx`.
-        let doc = ctx.document;
-        let mut commands = edit::Commands::new(doc);
+        // Their edits are made by the plugin's frame hook, later in the
+        // frame.
         for event in &events {
-            match self.instance.update(&self.id, event, doc) {
-                Ok(actions) => self.instance.finish(actions, ctx, &mut commands),
-                Err(e) => ctx.set_status(format!("{}: {e}", self.title)),
-            }
+            self.instance
+                .ask_update(&self.title, &self.id, event, ctx.document);
         }
         // Now rather than next frame, which may not come until the user
         // moves the mouse again.
-        self.refresh(ui, doc);
+        self.refresh(ui, ctx.document);
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {

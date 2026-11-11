@@ -104,6 +104,7 @@ added.
 | `MenuItem` | A one-shot command in the File, Edit, View or Splats menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat` | A splat file format to open, import and save | `xyz_format.rs` |
 | `MeshFormat` | A mesh file format to open, import and save | `off_format.rs` |
+| `FrameHook` | Work done every frame, outside the plugin's tools, panels and menu items | — |
 
 Every trait method that has a default is optional. The doc comments in
 `gw-plugin-api/src/lib.rs` describe each one.
@@ -263,6 +264,20 @@ and View commands are menu items too (the `plugins/edit-menu`, `clipboard` and
   (its keys go in the label); `run` should flip the setting. See `view_menu.rs`.
 - **Submenus.** `submenu()` lists an item in a submenu of its menu, such as View →
   Standard Views.
+
+### Frame hooks
+
+A `FrameHook` (`registry.register_frame_hook`) is called every frame while a document
+is loaded, with an editor context like a menu item's: after the tools, panels and
+menu items have run, before the frame's edits are made, so what it asks for is done
+in the same frame, after what they asked for. It's for finishing what one of them
+started when the result comes after the call: a menu item has a context only while
+`run` runs. Sandboxed plugins' menu items and panel events have their edits made by
+one (`gw-plugin-wasm`'s `answer.rs`), so that their calls can later run off the UI
+thread. A compiled-in plugin with work that comes back later usually runs it as a
+job instead (`ctx.run_job`, under
+[What else the context offers](#what-else-the-context-offers)), whose follow-up gets
+a context.
 
 ### File formats
 

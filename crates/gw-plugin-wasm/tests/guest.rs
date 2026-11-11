@@ -213,6 +213,16 @@ fn with_context<R>(
     actions: &mut Vec<ToolAction>,
     f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
+    with_busy_context(doc, Busy::default(), actions, f)
+}
+
+/// As [`with_context`], with `busy` keeping edits from being made, or not.
+fn with_busy_context<R>(
+    doc: &Document,
+    busy: Busy,
+    actions: &mut Vec<ToolAction>,
+    f: impl FnOnce(EditorContext<'_>) -> R,
+) -> R {
     let (mut selection, mut transform) =
         (SelectionSettings::default(), TransformSettings::default());
     let (mut lighting, mut view) = (LightingSettings::default(), ViewSettings::default());
@@ -235,7 +245,7 @@ fn with_context<R>(
         &mut transform,
         &mut lighting,
         &mut view,
-        Busy::default(),
+        busy,
         target,
         camera,
         actions,
@@ -243,8 +253,8 @@ fn with_context<R>(
     f(ctx)
 }
 
-/// Runs the menu item labelled `label` the way the app does, for the
-/// actions it leaves.
+/// Runs the menu item labelled `label` the way the app does (then the
+/// frame hooks, which make its edits), for the actions it leaves.
 fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Vec<ToolAction>> {
     let mut actions = Vec::new();
     let item = registry
@@ -254,7 +264,15 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
     let ran = with_context(doc, &mut actions, |mut ctx| {
         item.enabled(&ctx).then(|| item.run(&mut ctx)).is_some()
     });
+    with_context(doc, &mut actions, |mut ctx| frame_hooks(registry, &mut ctx));
     ran.then_some(actions)
+}
+
+/// Calls the frame hooks, as the app does at the end of each frame.
+fn frame_hooks(registry: &mut Registry, ctx: &mut EditorContext<'_>) {
+    for hook in registry.frame_hooks_mut() {
+        hook.frame(ctx);
+    }
 }
 
 #[test]
@@ -288,6 +306,49 @@ fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes
         run_in_app(&mut registry, "Select Faint Splats", &doc).is_none(),
         "greyed out"
     );
+}
+
+/// A menu item's answer is done by the plugin's frame hook, not by the
+/// item: it waits for the hook, and in it while edits can't be made.
+#[test]
+fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut actions = Vec::new();
+    let item = registry
+        .menu_items_mut()
+        .iter_mut()
+        .find(|m| m.name() == "Select Faint Splats")
+        .unwrap();
+    with_context(&doc, &mut actions, |mut ctx| item.run(&mut ctx));
+    assert!(actions.is_empty(), "nothing done by the item itself");
+
+    let busy = Busy {
+        job: Some("Something".into()),
+        ..Busy::default()
+    };
+    with_busy_context(&doc, busy, &mut actions, |mut ctx| {
+        frame_hooks(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "kept while a job runs");
+
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks(&mut registry, &mut ctx)
+    });
+    let edits = |actions: &[ToolAction]| {
+        let edit = |a: &&ToolAction| matches!(a, ToolAction::Execute(_));
+        actions.iter().filter(edit).count()
+    };
+    assert_eq!(edits(&actions), 1);
+    actions.clear();
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "done once");
 }
 
 /// A plugin's panel in a window of its own, as the app's dock would show
@@ -324,6 +385,10 @@ impl App {
             .expect("the panel is registered");
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             panel.ui(ui, &mut ctx)
+        });
+        let registry = &mut self.registry;
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            frame_hooks(registry, &mut ctx)
         });
         // Every panel's overlay, open or not, as the viewport does.
         let scene = ScenePainter::new(1.0);

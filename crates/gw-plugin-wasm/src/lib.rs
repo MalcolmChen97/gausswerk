@@ -28,6 +28,7 @@
 //! before it starts ([`PluginHost::prepare`]), so the app can ask the user
 //! first (see `rights.rs`).
 
+mod answer;
 mod cache;
 mod edit;
 mod files;
@@ -56,6 +57,7 @@ use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable}
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
+use answer::{Answer, Reply, WasmFrameHook};
 use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
@@ -367,6 +369,7 @@ impl Prepared {
                 ticks: ticks.0,
                 view_ticks: ticks.1,
                 changes: Cell::new(0),
+                answers: answer::Answers::new(),
                 broken: OnceCell::new(),
             }),
         })
@@ -512,6 +515,9 @@ struct Instance {
     /// items, events, loaded settings), so views, overlays and tool
     /// options kept from before can tell they're out of date.
     changes: Cell<u64>,
+    /// The answers to its menu items and panels' events, for its frame
+    /// hook to do.
+    answers: answer::Answers,
     /// Why the plugin was switched off, once it trapped. Never cleared, so
     /// a [`OnceCell`], which can lend out its contents for as long as it
     /// lives (unlike a `RefCell`): `disabled_hint` returns a `&str` of it.
@@ -579,17 +585,45 @@ impl Instance {
         self.changes.set(self.changes.get() + 1);
     }
 
-    fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
+    /// Makes a call that may edit (`f`, a menu item or a panel's event)
+    /// on `doc`, and takes what it asked for with what it returned.
+    fn call_editing(
+        &self,
+        doc: &Document,
+        f: impl FnOnce(
+            &mut Running,
+            Resource<LentDocument>,
+        ) -> wasmtime::Result<Result<Vec<Action>, String>>,
+    ) -> Result<Reply, CallError> {
         self.changed();
-        self.call(
-            self.ticks,
-            Some(doc),
-            |Running { store, menus, .. }, doc| {
-                let menus = menus.as_ref().expect("only menus' plugins have menu items");
-                allowing(store, |store| menus.call_run_menu_item(store, id, doc))
-            },
-        )?
+        self.call(self.ticks, Some(doc), |running, doc| {
+            let returned = f(running, doc)?;
+            // Taken now, with the answer they belong to, rather than when
+            // the answer is done: by then other calls may have been made.
+            // (A failed call leaves none: see `edit::allowing`.)
+            let asked = Reply::take(Vec::new(), &mut running.store);
+            // `..asked`: the rest of the fields (the edits, the job) from
+            // `asked`.
+            Ok(returned.map(|actions| Reply { actions, ..asked }))
+        })?
         .map_err(CallError::Plugin)
+    }
+
+    fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Reply, CallError> {
+        self.call_editing(doc, |Running { store, menus, .. }, doc| {
+            let menus = menus.as_ref().expect("only menus' plugins have menu items");
+            allowing(store, |store| menus.call_run_menu_item(store, id, doc))
+        })
+    }
+
+    /// Runs menu item `id` on `doc`, and sends the answer to the frame
+    /// hook; `label` tags a failure.
+    fn ask_menu_item(&self, label: &str, id: &str, doc: &Document) {
+        let reply = self.run_menu_item(id, doc);
+        self.answers.send(Answer {
+            from: label.to_owned(),
+            reply,
+        });
     }
 
     /// Panel `panel`'s widgets.
@@ -601,14 +635,21 @@ impl Instance {
         })
     }
 
-    fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Vec<Action>, CallError> {
-        self.changed();
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, panels, .. } = running;
+    fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Reply, CallError> {
+        self.call_editing(doc, |Running { store, panels, .. }, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
             allowing(store, |store| panels.call_update(store, panel, event, doc))
-        })?
-        .map_err(CallError::Plugin)
+        })
+    }
+
+    /// Tells panel `panel` what the user did, and sends the answer to the
+    /// frame hook; `title` tags a failure.
+    pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event, doc: &Document) {
+        let reply = self.update(panel, event, doc);
+        self.answers.send(Answer {
+            from: title.to_owned(),
+            reply,
+        });
     }
 
     /// Panel `panel`'s shapes in the scene.
@@ -620,28 +661,37 @@ impl Instance {
         })
     }
 
-    /// Does what the last menu item or event asked for: its edits, then
-    /// `actions` (what it returned), then the job it started, if any. Its
+    /// Does what a call asked for: its edits, then its actions, then the
+    /// job it started, if any; and says whether it started one. Its
     /// commands go after `commands`, those made earlier in the frame.
     fn finish(
         &self,
-        actions: Vec<Action>,
+        reply: Reply,
         ctx: &mut EditorContext<'_>,
         commands: &mut edit::Commands<'_>,
-    ) {
-        let (edits, request) = {
-            let store = &mut self.running.borrow_mut().store;
-            (edit::take(store), job::take(store))
-        };
+    ) -> bool {
+        let Reply {
+            actions,
+            edits,
+            job,
+        } = reply;
         for edit in edits {
             ctx.execute(commands.edit(edit));
         }
         for action in actions {
             apply(action, ctx, commands);
         }
-        if let Some(request) = request {
+        let started = job.is_some();
+        if let Some(request) = job {
             job::start(ctx, &self.template, request);
         }
+        started
+    }
+
+    /// `actions`, with the edits and job the last call asked for (a
+    /// tool's), taken out of the store.
+    fn reply(&self, actions: Vec<Action>) -> Reply {
+        Reply::take(actions, &mut self.running.borrow_mut().store)
     }
 
     /// What tool `tool` does about `pointer`. A press or release counts as
@@ -865,9 +915,10 @@ impl WasmPlugin {
         &self.rights
     }
 
-    /// Runs menu item `id` on `doc`, for the actions it asks for.
+    /// Runs menu item `id` on `doc`, for the actions it returns (the
+    /// edits and job it asks for are dropped: its menu items make them).
     pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
-        self.instance.run_menu_item(id, doc)
+        Ok(self.instance.run_menu_item(id, doc)?.actions)
     }
 
     /// Its panels' ids and titles.
@@ -898,7 +949,8 @@ impl WasmPlugin {
         self.instance.overlay(panel, doc)
     }
 
-    /// Tells panel `panel` what the user did, for the actions it asks for.
+    /// Tells panel `panel` what the user did, for the actions it returns
+    /// (the edits and job it asks for are dropped: its panel makes them).
     pub fn update(
         &self,
         panel: &str,
@@ -906,7 +958,7 @@ impl WasmPlugin {
         doc: &Document,
     ) -> Result<Vec<Action>, CallError> {
         self.has_panel(panel)?;
-        self.instance.update(panel, event, doc)
+        Ok(self.instance.update(panel, event, doc)?.actions)
     }
 
     /// Why it was switched off, if it was.
@@ -921,6 +973,7 @@ impl Plugin for WasmPlugin {
     }
 
     fn register(&self, registry: &mut Registry) {
+        registry.register_frame_hook(WasmFrameHook::new(Rc::clone(&self.instance)));
         for item in &self.menu_items {
             registry.register_menu_item(WasmMenuItem {
                 item: item.clone(),
@@ -1032,16 +1085,10 @@ impl MenuItem for WasmMenuItem {
         ctx.can_edit() && self.instance.broken.get().is_none()
     }
 
+    /// Its edits are made by the plugin's frame hook, later in the frame.
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        match self.instance.run_menu_item(&self.item.id, ctx.document) {
-            Ok(actions) => {
-                // A copy of the reference, so `commands` doesn't borrow
-                // `ctx`.
-                let mut commands = edit::Commands::new(ctx.document);
-                self.instance.finish(actions, ctx, &mut commands);
-            }
-            Err(e) => ctx.set_status(format!("{}: {e}", self.item.label)),
-        }
+        self.instance
+            .ask_menu_item(&self.item.label, &self.item.id, ctx.document);
     }
 }
 

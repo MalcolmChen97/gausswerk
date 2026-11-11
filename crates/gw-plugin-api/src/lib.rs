@@ -455,6 +455,17 @@ pub trait MenuItem {
     fn load_settings(&mut self, _saved: &str) {}
 }
 
+/// Work a plugin does every frame, outside its tools, panels and menu
+/// items: finishing what one of them started, such as the edits of an
+/// answer that came after the frame that asked for it. Registered with
+/// [`Registry::register_frame_hook`].
+pub trait FrameHook {
+    /// Called every frame while a document is loaded, after the tools,
+    /// panels and menu items, before the frame's edits are made: what it
+    /// asks for through `ctx` is done this frame, after theirs.
+    fn frame(&mut self, ctx: &mut EditorContext<'_>);
+}
+
 /// The platform's clipboard commands; see [`MenuItem::clipboard`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardCommand {
@@ -1378,6 +1389,7 @@ pub struct Registry {
     tools: Vec<Box<dyn Tool>>,
     panels: Vec<Box<dyn Panel>>,
     menu_items: Vec<Box<dyn MenuItem>>,
+    frame_hooks: Vec<Box<dyn FrameHook>>,
     /// Shared with the threads that read and write files.
     formats: Vec<Arc<dyn SplatFormat>>,
     mesh_formats: Vec<Arc<dyn MeshFormat>>,
@@ -1519,6 +1531,17 @@ impl Registry {
     /// The registered menu items, in registration order.
     pub fn menu_items_mut(&mut self) -> &mut [Box<dyn MenuItem>] {
         &mut self.menu_items
+    }
+
+    /// Adds work to do every frame ([`FrameHook`]).
+    pub fn register_frame_hook(&mut self, hook: impl FrameHook + 'static) {
+        self.frame_hooks.push(Box::new(hook));
+    }
+
+    /// The registered frame hooks, in registration order, which is the
+    /// order they're called in.
+    pub fn frame_hooks_mut(&mut self) -> &mut [Box<dyn FrameHook>] {
+        &mut self.frame_hooks
     }
 
     /// Every tool's, panel's and menu item's settings to keep between

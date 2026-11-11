@@ -15,6 +15,12 @@
   `run_follow_up` calls the follow-up with an editor context on `frame_actions` (the
   transform target worked out again after the command), so its actions are done with the
   frame's, before the render that a selection step needs; the job's message is the status.
+- Frame hooks (`gw_plugin_api::FrameHook`, `Registry::register_frame_hook`): `run_frame_hooks`
+  calls each once a frame while a document is loaded, with an editor context like a menu
+  item's on `frame_actions`, last in `ui` before `finish_frame` (after everything that runs
+  tools, panels and menu items). Each sandboxed plugin registers one, which does its menu
+  items' and panels' events' replies (`gw-plugin-wasm/src/answer.rs`; design note, "Calls off
+  the UI thread").
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
   `app/plugins.rs::registry()` loads each plugin crate behind its Cargo feature of

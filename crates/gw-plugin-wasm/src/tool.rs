@@ -497,7 +497,8 @@ impl WasmTool {
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
         let doc = ctx.document;
         let mut commands = edit::Commands::new(doc);
-        self.instance.finish(response.actions, ctx, &mut commands);
+        let reply = self.instance.reply(response.actions);
+        self.instance.finish(reply, ctx, &mut commands);
         if let Some(stroke) = response.stroke {
             let settings = if self.info.selects {
                 *ctx.selection

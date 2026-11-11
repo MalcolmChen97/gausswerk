@@ -957,6 +957,28 @@ already; the component model's async (WASI 0.3) could later be used on the same 
   2. The shareable read-only snapshot of the document in `gw-core`.
   3. Plugins run off the UI thread: natively first (a `Store` can live on another
      thread; the time limits stay as they are), then a worker per plugin on the web.
+- **Where step 1 is:**
+  - Done: menu items and panels' events. `gw-plugin-api` has a `FrameHook`, which
+    the app calls every frame a document is loaded, after the tools, panels and menu
+    items and before the frame's edits are made. Each sandboxed plugin registers one
+    (`answer.rs`). A menu item's `run` and a panel's events no longer edit: the call's
+    reply (what it returned, with the edits and job it asked for, taken out of the
+    store as soon as it returns) goes to a channel (`std::sync::mpsc`), and the hook
+    does the replies it finds there, in order, one `edit::Commands` for the frame.
+    Replies wait while edits can't be made, and after one that starts a job. Calls
+    still run inline, so the hook finds the reply in the same frame.
+  - Left: panels' views and overlays and tools' options (to ask for and show the
+    last answer); tools' pointer, key, pick and gizmo calls, whose replies also carry
+    what only an active tool can do (marks, a stroke, picks, a gizmo), dropped if it's
+    no longer active, while their edits are done by the hook either way; and the
+    calls the app needs answered at once:
+    - `Tool::receive_hits` returns a stroke's command: it would return none and the
+      hook would make the edit, a separate undo step from the stroke's selection.
+    - `save_settings` is asked when the app saves: an answer can't wait for it there,
+      so the plugin would need to say its settings when they change (a call into the
+      host, which is additive) for the host to keep.
+    - Loading settings and deactivating a tool expect no answer, so they can be sent
+      and forgotten.
 
 ### Order
 
