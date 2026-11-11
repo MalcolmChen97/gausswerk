@@ -8,7 +8,9 @@ formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH)
 refers to), 15 (a gizmo for tools), 16 (rights the user allows) and 17 (contract 0.2:
 one interface per area, a guest SDK, compatibility checks) are implemented
 (`gw-plugin-wasm`, guest SDK `plugins/sdk`, example guests `plugins/wasm-example` and
-`plugins/wasm-minimal`, app feature `wasm-plugins`). Desktop only.
+`plugins/wasm-minimal`, app feature `wasm-plugins`). Desktop only. The web, finding
+plugins and calls off the UI thread are planned in
+[their own section](#plan-the-web-finding-plugins-calls-off-the-ui-thread).
 
 Phases 1 to 16 built contract 0.1, additively, and their sections below use its names
 (`panels2`, `tool-keys`, `start-job-with`, ...). Phase 17 broke it once, on purpose, into
@@ -829,12 +831,137 @@ How the contract changes from here:
 - **Reasons for rights:** a plugin saying why it needs each right, shown when the user
   is asked. It must be read without running the plugin (a custom section of the
   component, or a file next to it), since nothing runs before it's allowed; an export
-  would mean starting it first.
+  would mean starting it first. The manifest section planned below
+  ([Finding and keeping plugins](#finding-and-keeping-plugins)) would carry them.
 - **Finer rights:** "only selects" against "deletes and moves" would need `editing`
   split into interfaces; rights by file format (which formats a plugin adds) could come
   from its exports.
 - **Dropping a plugin at once:** taking a right back takes effect at the next start;
   doing it at once needs `Registry` to remove a plugin's tools, panels, menu items and
   formats (and the app to drop its tabs and settings).
-- **Web:** browsers run WebAssembly but not components yet; `jco` transpiles a component
-  to a core module plus JS glue, which the web build could load.
+- **Web, finding plugins, calls off the UI thread:** planned, see the next section.
+
+## Plan: the web, finding plugins, calls off the UI thread
+
+Status: planned, nothing implemented. Worked out from two spikes (2026-10-27, outside
+the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
+in the browser, a way to find, install and identify plugins (needed on the desktop too),
+and plugin calls that don't block the UI thread (which the web needs for time limits,
+and which fixes the desktop's freezes too).
+
+### Running components in the browser
+
+No browser runs components natively, and none has a date for it. Three ways to run them:
+
+| | wasmtime + Pulley, built for wasm32 | wcmp (a polyfill in Rust) | jco (transpiles to core modules + JS) |
+|---|---|---|---|
+| Host | This one: the same `bindgen!` and adapters | Nearly this one: its `bindgen!` mirrors wasmtime's and compiled our world as is | A second one: the imports again as JS functions, the exports called through JS |
+| 1M-splat loop in the guest | ~70× slower than V8 (Select Faint Splats: 244 ms) | V8's speed (6–7 ms) | V8's speed |
+| Load of the example | 310–430 ms (Cranelift compiling to Pulley) | 66 ms | — |
+| Time and memory limits | Yes: fuel (no epoch thread on the web) | None | None |
+| Size | +2.6 MB gzip | +1.4 MB gzip | Small, plus the transpiler if it runs in the page |
+| Open problems | WASI stubs by hand (`wasmtime-wasi` doesn't build for wasm32-unknown-unknown) | MPL-2.0, not in `deny.toml`'s allowlist; `wcmp-wasm-core-web` pins wasm-bindgen 0.2.126 (the app is on 0.2.129); no `define_unknown_imports_as_traps` | See below |
+
+- **jco fits the trust model worst.** Its JS glue runs with the page's rights, outside
+  the sandbox: glue shipped by a plugin's author is arbitrary JS, so the rights the user
+  allows would mean nothing. The app would have to transpile in the page (shipping jco's
+  transpiler and importing what it writes from a `blob:` URL), which makes code
+  generated from an untrusted file part of the attack surface. And it's a second host,
+  for a contract whose host is about 6300 lines today. wcmp and Pulley write no JS: the
+  component is parsed in Rust, and its core modules run as WebAssembly (or interpreted).
+- **Pulley's speed matters less than the numbers say.** Per-splat work belongs in GPU
+  filters, which a plugin returns as actions, so a call that reads little (a menu item,
+  a panel's update, a tool's hover setting up a filter) stays cheap; a guest looping over
+  every splat suffers. It's the only option that behaves exactly as the desktop does.
+- **wcmp's calls are `async fn`s.** A call that doesn't wait on anything finished on its
+  first poll with a no-op waker, natively and in Node, which is how the spike called it
+  synchronously; that isn't documented. Async there is only the API's shape: the guest
+  runs to the end on whatever thread polls it, so it gives the UI no relief and no limit.
+- **Needed whichever engine:**
+  - Time limits for wcmp or jco: a Web Worker per plugin, terminated on a timeout, which
+    needs calls that don't block (below). Without a worker, an endless loop hangs the
+    tab until the browser offers to stop it, and starts again on reload; so mark each
+    call in storage before it and clear the mark after, and switch off at start-up a
+    plugin whose mark is still there. A `?safe` URL that starts without plugins is the
+    other way out.
+  - Memory limits: rewrite the maximum of each core module's memory before instantiating
+    it (wasmparser and wasm-encoder are in the tree already).
+  - Formats and jobs: natively they get a fresh instance from the `Send + Sync`
+    `InstancePre`. wcmp's and jco's objects are JS handles, so each worker compiles the
+    plugin itself, and the single-threaded build runs them inline.
+  - No compile cache on the web: browsers compile WebAssembly fast enough.
+  - The engine could be a second wasm bundle fetched when the first plugin is installed,
+    so visitors who use none don't download it; the price is a JS bridge between the two
+    (load, call, the imports' callbacks) and a more involved trunk build.
+
+### Finding and keeping plugins
+
+Not only the web's problem: the desktop finds plugins in a folder, and the web has none.
+
+- **Getting the bytes in**, from least to most work: Load plugin… or dropping a `.wasm`
+  on the window (`rfd` works on the web); plugins deployed next to `index.html`, listed
+  in a `plugins.json` (the web's `plugins/` next to the executable); a URL
+  (`?plugin=https://…`), which makes links shareable, always through the rights dialog
+  and never allowed silently, and only from hosts that send CORS headers; a catalog.
+- **Keeping them:** IndexedDB or OPFS. localStorage is too small, and eframe's storage
+  uses it already.
+- **Identity.** A plugin is its file name today: the rights the user allowed and the
+  cache are kept by it, and `name` is an export, so the plugin must run to say it. The
+  web has no lasting file names, and a catalog needs an id and a version anyway. So: a
+  `gausswerk:manifest` custom section with an id (`author.plugin`), version, contract
+  version, description, homepage and a reason for each right, read without running the
+  plugin as its rights are read from its imports. The rights would then be kept by id,
+  with a hash of the bytes so an update is noticed. A component without the section
+  keeps its file name as its id.
+- **A catalog**, after Blender's extensions (4.2 and later): a *repository* is the URL of
+  an index (JSON: id, version, contract version, download URL, sha256, size, rights,
+  description); there's a default one and users can add others. The same on both
+  platforms: the desktop downloads into its plugins folder, the web into its storage.
+  The sandbox and the rights dialog are what let the index be lightly curated: no review
+  of the code, the index's hash checks the download and HTTPS the index. Open: whether
+  an id belongs to (repository, id) or the first one installed wins, and who keeps the
+  default repository. On the web every download host must send CORS headers (GitHub
+  Pages and raw.githubusercontent.com do; release assets need checking).
+
+### Calls off the UI thread
+
+Every call into a plugin runs on the UI thread and returns before the frame goes on, so
+a heavy one freezes the app (see [Costs](#costs)). If instead the host sends a request
+and applies the answer when it comes, a plugin can run on a thread of its own natively
+and on a worker on the web (where terminating the worker is the time limit), the UI never
+waits, and both platforms share one way of calling. Jobs and formats work this way
+already; the component model's async (WASI 0.3) could later be used on the same model.
+
+- **What it costs:**
+  - Answers made against an older document: the user can edit while a plugin works.
+    Idea 13 covers part of it; an answer would also carry the version of the document
+    it was made against, for the host to apply, adjust or drop.
+  - Pointer moves mustn't queue: while a tool is answering, the moves in between are
+    dropped and only the latest sent.
+  - What the host must know within the frame can't be asked: e.g. whether a tool used
+    Escape (see [Next phases](#next-phases)). The rule: what the host needs at once, the
+    plugin declares up front as data (as `keys` is); only what can wait is asked.
+  - A frame or two of lag: a panel shows its last view until the new one comes, and a
+    dragged slider trails by a frame.
+  - Tests step until no call is waiting, instead of checking right after one.
+  - The document, which is lent for one call (`host::DOCUMENT`, a scoped thread-local),
+    can't be lent to another thread, and copying it (about 60 bytes per splat) for every
+    pointer move is too much. Another thread needs a read-only snapshot it can share
+    (e.g. the arrays behind an `Arc`, copied on write by an edit): a change to `gw-core`,
+    which the walk source would use too (`roadmap.md`, Web).
+- **Steps:**
+  1. Calls become requests whose answers the app checks each frame (a channel's
+     `try_recv`, not Rust futures: egui's frame loop already polls), while still running
+     inline on the UI thread, so the answer is there in the same frame. Nothing changes
+     for the user; the call sites then don't change again.
+  2. The shareable read-only snapshot of the document in `gw-core`.
+  3. Plugins run off the UI thread: natively first (a `Store` can live on another
+     thread; the time limits stay as they are), then a worker per plugin on the web.
+
+### Order
+
+Two tracks that don't depend on each other: finding plugins (the manifest section,
+rights kept by id, installing from a file or URL with storage, repositories), which
+helps the desktop at once; and calls off the UI thread (steps 1 to 3). The web needs
+both, plus its engine: Pulley (one host, slow, limits) or wcmp (fast, no limits, a
+license exception and wasm-bindgen's pin to settle), with jco only if both stall.

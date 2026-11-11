@@ -74,7 +74,10 @@ before a plugin gets rights it wasn't given.
 
 **Open:**
 
-- Sandboxed plugins on the web: the next phase in `docs/design/sandboxed-plugins.md`.
+- Sandboxed plugins on the web, finding and installing plugins (a manifest section,
+  repositories), and plugin calls off the UI thread: planned in
+  `docs/design/sandboxed-plugins.md`, "Plan: the web, finding plugins, calls off the UI
+  thread".
 - List the keys the active tool takes (status bar, Controls window). A tool's keys win over
   the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
   shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but
@@ -177,7 +180,7 @@ Notes: `docs/notes/cli.md`.
   workers; see `app.md`) is in place. Open:
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document, so a worker would need a copy or a
-    shared snapshot of it), applying and undoing big commands, `sync_gpu`.
+    shared snapshot of it, as plugin calls off the UI thread would), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
   - Sandboxed plugins on the web (see Plugin API above).
 
