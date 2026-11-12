@@ -1070,11 +1070,12 @@ wasmtime, for its epoch and memory limits. Steps:
 2. **One host on two engines** (mostly done 2026-11-12: `engine.rs`, `wasi.rs`,
    `cfg(wcmp)` from `build.rs`; `cargo test -p gw-plugin-wasm --features wcmp` runs the
    guest tests on wcmp over its wasmtime backend, 38 pass and 18 needing limits, a call
-   thread, formats, jobs or the cache are skipped; the crate builds for wasm32. Run in
-   Node with the browser backend, `prepare_bytes_async` compiles and checks plugins,
-   but `start` fails: instantiating doesn't finish on the first poll there, so `start`
-   needs an `async` form that awaits it, as compiling has. Left: that, then a run in a
-   browser). The host code (`gw-plugin-wasm`) is written against
+   thread, formats, jobs or the cache are skipped; the crate builds for wasm32. With the
+   browser backend instantiating doesn't finish on the first poll, so on wcmp
+   `prepare_bytes_async` and `Prepared::start_async` await compiling and instantiating;
+   the calls then do finish on the first poll. Run in Node from a scratch crate: the
+   example compiles in 20 ms, starts in 10 ms and a panel's `view` reading 1000 splats
+   answers in 4 ms; the 0.1 guest is refused with why). The host code (`gw-plugin-wasm`) is written against
    wasmtime's component API, which wcmp's mirrors (its `bindgen!` compiled our world
    as is): an `engine` module picks wasmtime or wcmp by target, and what differs
    (`Resource`, `Linker`, the store) goes through it. wcmp's calls are `async fn`s that

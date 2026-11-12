@@ -477,33 +477,53 @@ impl Prepared {
     }
 
     /// Starts the plugin and asks it what it adds, for registering.
+    #[cfg(not(wcmp))]
     pub fn start(self) -> engine::Result<WasmPlugin> {
+        let mut store = self.template.store();
+        store.set_epoch_deadline(ticks(self.template.limits.time));
+        let instance = self.template.pre.instantiate(&mut store)?;
+        self.started(store, instance)
+    }
+
+    /// Starts the plugin and asks it what it adds, for registering. On the
+    /// web, instantiating may wait for the browser, and this fails then:
+    /// [`Self::start_async`] waits for it.
+    #[cfg(wcmp)]
+    pub fn start(self) -> engine::Result<WasmPlugin> {
+        engine::now(self.start_async())
+    }
+
+    /// [`Self::start`], waiting for the browser to instantiate the plugin.
+    /// Its calls (asking what it adds, and all later ones) don't wait.
+    #[cfg(wcmp)]
+    pub async fn start_async(self) -> engine::Result<WasmPlugin> {
+        let mut store = Store::new(&self.linked.engine, self.template.state())?;
+        let linked = &self.linked;
+        let instance = linked
+            .linker
+            .instantiate(&mut store, &linked.component)
+            .await?;
+        self.started(store, instance)
+    }
+
+    /// The rest of starting, once instantiated: asks the plugin what it
+    /// adds.
+    fn started(
+        self,
+        mut store: Store<State>,
+        instance: engine::ComponentInstance,
+    ) -> engine::Result<WasmPlugin> {
         let Self {
             template,
-            #[cfg(wcmp)]
-            linked,
             path,
             cached,
             rights,
             manifest,
-            sha256: _,
+            ..
         } = self;
         let limits = template.limits;
         let template = Arc::new(template);
         let ticks = (ticks(limits.time), ticks(limits.view_time));
-        #[cfg(not(wcmp))]
-        let (mut store, instance) = {
-            let mut store = template.store();
-            store.set_epoch_deadline(ticks.0);
-            let instance = template.pre.instantiate(&mut store)?;
-            (store, instance)
-        };
-        #[cfg(wcmp)]
-        let (mut store, instance) = {
-            let mut store = Store::new(&linked.engine, template.state())?;
-            let instance = engine::now(linked.linker.instantiate(&mut store, &linked.component))?;
-            (store, instance)
-        };
         // Each export is looked up on its own: a component built for the
         // `plugin` world has only menus. (A macro, since each interface's
         // `Guest` is a different type.)

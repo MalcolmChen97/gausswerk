@@ -13,11 +13,17 @@
 //! time or memory limits, nor WASI (`wasi.rs` stands in for the parts
 //! Rust's std imports).
 
+/// A running instance of a component.
+#[cfg(not(wcmp))]
+pub(crate) use wasmtime::component::Instance as ComponentInstance;
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::component::{HasSelf, Linker, Resource, ResourceTable};
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::{Result, Store, bail, format_err};
 
+/// A running instance of a component.
+#[cfg(wcmp)]
+pub(crate) use wcmp::Instance as ComponentInstance;
 #[cfg(wcmp)]
 pub(crate) use wcmp::{Error, HasSelf, Linker, Resource, ResourceTable, Result, Store};
 
