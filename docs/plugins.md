@@ -1066,11 +1066,14 @@ when the plugin calls one of these:
 An interface imported for its types alone adds nothing: every mesh format imports
 `files` (its `read-mesh` is lent a `resolver`) and every job `job-control` (for
 `progress`), but only calling `resolve` or `start-job` asks for the right.
-`wasm-tools component wit plugin.wasm` shows what a component imports. Once allowed,
-an update loads without a question as long as it calls nothing that adds a right; one
-that does is asked about again, its new rights marked. A plugin the user refused isn't
-asked about again until its rights change (Help → Plugins can still allow it). A plugin
-says why it needs each right in its manifest (below).
+`wasm-tools component wit plugin.wasm` shows what a component imports. What the user
+allows is kept by the plugin's id (its manifest's, below, or else its file name) with
+the SHA-256 of the file: renamed, it loads as before, but another file (an update, or
+one that only gives the same id) is asked about again, with what changed ("Updated
+from 1.0.0 to 1.1.0") and any new rights marked. A plugin the user refused isn't asked
+about again until its rights change (Help → Plugins can still allow it). Of two files
+with the same id, the first by file name loads and the other doesn't. A plugin says
+why it needs each right in its manifest (below).
 
 ### Manifest
 
@@ -1094,7 +1097,8 @@ it (as it reads the rights from its imports):
 
 - `id` (required): `author.plugin`, two or more parts of lowercase letters, digits, `-`
   and `_` joined by dots, 64 characters at most. The same for every version of the plugin,
-  and no one else's: it names the plugin whatever its file is called.
+  and no one else's: it names the plugin whatever its file is called, and what the user
+  allowed is kept by it.
 - `version` (required): letters, digits, `.`, `-` and `+` (semver suits).
 - `name`, `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown
   before the plugin has run.

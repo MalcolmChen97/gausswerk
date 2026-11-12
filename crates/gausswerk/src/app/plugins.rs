@@ -77,8 +77,8 @@ pub(crate) fn registry() -> Registry {
 }
 
 /// What the user said about a sandboxed plugin, kept between sessions by
-/// its file name (see `sandboxed.rs`). Kept in builds without sandboxed
-/// plugins too, so running one doesn't forget them.
+/// its id (see `sandboxed.rs`). Kept in builds without sandboxed plugins
+/// too, so running one doesn't forget them.
 #[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Approval {
     /// The plugin's name when it last ran; empty if it never has.
@@ -91,9 +91,19 @@ pub(super) struct Approval {
     /// again until it asks for others.
     #[serde(default)]
     pub(super) refused: Option<BTreeSet<String>>,
+    /// The SHA-256 (hex) of the file the user allowed: another file, an
+    /// update or one that only says it's this plugin, is asked about again.
+    /// `None` for approvals kept before files were told apart.
+    #[serde(default)]
+    pub(super) sha256: Option<String>,
+    /// The version its manifest gave when the user allowed it, to say what
+    /// an update was from.
+    #[serde(default)]
+    pub(super) version: Option<String>,
 }
 
-/// Each sandboxed plugin's [`Approval`], by file name.
+/// Each sandboxed plugin's [`Approval`], by its id: its manifest's, or its
+/// file name if it has none.
 pub(super) type Approvals = BTreeMap<String, Approval>;
 
 impl GausswerkApp {

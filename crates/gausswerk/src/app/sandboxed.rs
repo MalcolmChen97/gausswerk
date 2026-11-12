@@ -4,13 +4,20 @@
 //! allowed before loads without a question; any other (a new plugin, or an
 //! update that asks for more) isn't started until the user allows it, in a
 //! dialog at start-up or in the Plugins window, and is registered then. A
-//! refusal is remembered until the plugin asks for other rights. The
-//! answers are kept with the UI state ([`Approvals`]), by file name. What
-//! a plugin says about itself in its manifest (its name, what it does, why
+//! refusal is remembered until the plugin asks for other rights. What a
+//! plugin says about itself in its manifest (its name, what it does, why
 //! it wants each right) is shown with its rights; it explains them, but
 //! grants nothing.
+//!
+//! The answers are kept with the UI state ([`Approvals`]) by the plugin's
+//! id (its manifest's, or its file name if it has none), with the SHA-256
+//! of the file allowed. An id is only the plugin's word, so a plugin loads
+//! without a question only as the very file the user allowed: an update,
+//! or another file saying it's that plugin, is asked about again, with what
+//! changed. Of two files with one id, the first (by file name) is the
+//! plugin, and the other isn't loaded.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -38,21 +45,45 @@ enum Verdict {
 }
 
 impl Approval {
-    fn verdict(&self, wanted: &BTreeSet<String>) -> Verdict {
+    /// What to do with the file whose hash is `sha256`, which wants these
+    /// rights. A refusal holds whatever the file, as long as it asks for
+    /// the same rights: it's the safe side.
+    fn verdict(&self, wanted: &BTreeSet<String>, sha256: &str) -> Verdict {
         if self.refused.as_ref() == Some(wanted) {
             Verdict::Refused
-        } else if wanted.is_subset(&self.allowed) {
+        } else if wanted.is_subset(&self.allowed) && self.sha256.as_deref() == Some(sha256) {
             Verdict::Load
         } else {
             Verdict::Ask
         }
     }
+
+    /// What changed since the user allowed the plugin, if it's another
+    /// file than they allowed (of `version`, if its manifest says).
+    fn change(&self, sha256: &str, version: Option<&str>) -> Option<String> {
+        let allowed = self.sha256.as_deref()?;
+        if allowed == sha256 || self.allowed.is_empty() {
+            return None;
+        }
+        Some(match (self.version.as_deref(), version) {
+            (Some(was), Some(now)) if was != now => {
+                format!("Updated from {was} to {now} since you allowed it.")
+            }
+            // The same version in another file: a rebuild, or a file that
+            // only says it's this plugin.
+            _ => "Its file changed since you allowed it.".to_owned(),
+        })
+    }
 }
 
 /// A sandboxed plugin found at start-up.
 struct Sandboxed {
-    /// Its file name, which its approval is kept by.
+    /// Its id, which its approval is kept by: its manifest's, or its file
+    /// name.
+    id: String,
     file: String,
+    /// The file's SHA-256.
+    sha256: String,
     /// Its name when it last ran, or as its manifest says, or its file
     /// name.
     name: String,
@@ -62,6 +93,8 @@ struct Sandboxed {
     /// The rights allowed before (an update asking for more): the others
     /// are marked as new.
     allowed_before: BTreeSet<String>,
+    /// What changed since it was allowed, if it's another file.
+    change: Option<String>,
     state: State,
 }
 
@@ -75,6 +108,8 @@ enum State {
     Revoked,
     /// Allowed, but it failed to start: why.
     Failed(String),
+    /// Not loaded: the plugin in this file has its id.
+    Clash(String),
 }
 
 /// What the user decided about the plugin at an index of
@@ -137,6 +172,8 @@ impl SandboxedPlugins {
         approvals: &mut Approvals,
     ) -> Self {
         let mut plugins = Vec::new();
+        // Each id's file, the first with it.
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for (path, prepared) in host.prepare_dir(dir) {
             let prepared = match prepared {
                 Ok(prepared) => prepared,
@@ -146,22 +183,39 @@ impl SandboxedPlugins {
                 }
             };
             let file = prepared.file_name().to_owned();
-            let approval = approvals.get(&file).cloned().unwrap_or_default();
             let manifest = prepared.manifest().cloned();
+            let id = manifest.as_ref().map_or(&file, |m| &m.id).clone();
+            let first = files
+                .entry(id.clone())
+                .or_insert_with(|| file.clone())
+                .clone();
+            let approval = approvals.get(&id).cloned().unwrap_or_default();
             let named = manifest.as_ref().and_then(|m| m.name.clone());
+            let sha256 = prepared.sha256().to_owned();
+            let version = manifest.as_ref().map(|m| m.version.as_str());
             let mut plugin = Sandboxed {
                 name: match (approval.name.is_empty(), named) {
                     (false, _) => approval.name.clone(),
                     (true, Some(name)) => name,
                     (true, None) => file.clone(),
                 },
+                change: approval.change(&sha256, version),
+                id,
                 file,
+                sha256,
                 rights: prepared.rights().clone(),
                 manifest,
                 allowed_before: approval.allowed.clone(),
                 state: State::Loaded,
             };
-            match approval.verdict(&keys(prepared.rights())) {
+            if first != plugin.file {
+                log::warn!("not loading {}: {first} has its id", plugin.file);
+                plugin.change = None;
+                plugin.state = State::Clash(first);
+                plugins.push(plugin);
+                continue;
+            }
+            match approval.verdict(&keys(prepared.rights()), &plugin.sha256) {
                 Verdict::Load => {
                     if let Ok(started) = plugin.start(prepared, approvals) {
                         registry.register(started);
@@ -203,8 +257,16 @@ impl SandboxedPlugins {
     ) -> Option<Result<WasmPlugin, String>> {
         let (Decision::Allow(i) | Decision::Refuse(i) | Decision::Revoke(i)) = decision;
         let plugin = self.plugins.get_mut(i)?;
-        let file = plugin.file.clone();
+        let id = plugin.id.clone();
         let wanted = keys(&plugin.rights);
+        // Allowing it allows this very file.
+        let allow = |approval: &mut Approval, plugin: &mut Sandboxed| {
+            approval.allowed = wanted.clone();
+            approval.refused = None;
+            approval.sha256 = Some(plugin.sha256.clone());
+            approval.version = plugin.manifest.as_ref().map(|m| m.version.clone());
+            plugin.change = None;
+        };
         let mut started = None;
         // Takes the state out (leaving `Loaded`) so a `Prepared` can be
         // moved out of it; each arm puts back what it should be.
@@ -213,26 +275,22 @@ impl SandboxedPlugins {
             std::mem::replace(&mut plugin.state, State::Loaded),
         ) {
             (Decision::Allow(_), State::Waiting(prepared) | State::Refused(prepared)) => {
-                let approval = approvals.entry(file).or_default();
-                approval.allowed = wanted;
-                approval.refused = None;
+                allow(approvals.entry(id).or_default(), plugin);
                 started = Some(plugin.start(prepared, approvals));
                 std::mem::replace(&mut plugin.state, State::Loaded)
             }
             (Decision::Allow(_), State::Revoked) => {
-                let approval = approvals.entry(file).or_default();
-                approval.allowed = wanted;
-                approval.refused = None;
+                allow(approvals.entry(id).or_default(), plugin);
                 State::Loaded
             }
             (Decision::Refuse(_), State::Waiting(prepared)) => {
-                // What was allowed before stays: an update refused, then
-                // undone, loads again as before.
-                approvals.entry(file).or_default().refused = Some(wanted);
+                // What was allowed before stays (with its file): an update
+                // refused, then undone, loads again as before.
+                approvals.entry(id).or_default().refused = Some(wanted);
                 State::Refused(prepared)
             }
             (Decision::Revoke(_), State::Loaded) => {
-                let approval = approvals.entry(file).or_default();
+                let approval = approvals.entry(id).or_default();
                 approval.allowed.clear();
                 approval.refused = Some(wanted);
                 State::Revoked
@@ -307,6 +365,7 @@ impl SandboxedPlugins {
                 State::Loaded => "Allowed to:".to_owned(),
                 State::Revoked => "Not allowed from the next start.".to_owned(),
                 State::Failed(why) => format!("Allowed, but it couldn't start: {why}"),
+                State::Clash(first) => format!("Not loaded: {first} has the same id."),
             };
             ui.label(status);
             plugin.rights_ui(ui);
@@ -345,7 +404,7 @@ impl Sandboxed {
         match prepared.start() {
             Ok(plugin) => {
                 self.name = plugin.name().to_owned();
-                approvals.entry(self.file.clone()).or_default().name = self.name.clone();
+                approvals.entry(self.id.clone()).or_default().name = self.name.clone();
                 self.state = State::Loaded;
                 log::info!(
                     "loaded {} ({})",
@@ -363,13 +422,17 @@ impl Sandboxed {
         }
     }
 
-    /// Its name and file, and what its manifest says about it: its id and
-    /// version, what it does and where to read more.
+    /// Its name and file, what changed since it was allowed, and what its
+    /// manifest says about it: its id and version, what it does and where
+    /// to read more.
     fn title_ui(&self, ui: &mut egui::Ui) {
         if self.name == self.file {
             ui.strong(&self.name);
         } else {
             ui.strong(format!("{} ({})", self.name, self.file));
+        }
+        if let Some(change) = &self.change {
+            ui.strong(change);
         }
         let Some(manifest) = &self.manifest else {
             return;
@@ -489,21 +552,67 @@ mod tests {
     fn a_plugin_loads_only_with_every_right_allowed_and_isnt_asked_again_once_refused() {
         let wanted = set(&["scene", "edit"]);
         let approval = |allowed: &[&str], refused: Option<&[&str]>| Approval {
-            name: String::new(),
             allowed: set(allowed),
             refused: refused.map(set),
+            sha256: Some("allowed".into()),
+            ..Approval::default()
         };
-        assert_eq!(Approval::default().verdict(&wanted), Verdict::Ask);
-        assert_eq!(approval(&["scene"], None).verdict(&wanted), Verdict::Ask);
+        let verdict = |approval: Approval| approval.verdict(&wanted, "allowed");
+        assert_eq!(verdict(Approval::default()), Verdict::Ask);
+        assert_eq!(verdict(approval(&["scene"], None)), Verdict::Ask);
         let all = ["scene", "edit", "files"];
-        assert_eq!(approval(&all, None).verdict(&wanted), Verdict::Load);
+        assert_eq!(verdict(approval(&all, None)), Verdict::Load);
         let refused = Some(&["scene", "edit"][..]);
-        assert_eq!(approval(&[], refused).verdict(&wanted), Verdict::Refused);
+        assert_eq!(verdict(approval(&[], refused)), Verdict::Refused);
         // Asking for other rights than those refused asks again...
         let other = Some(&["scene", "edit", "jobs"][..]);
-        assert_eq!(approval(&[], other).verdict(&wanted), Verdict::Ask);
+        assert_eq!(verdict(approval(&[], other)), Verdict::Ask);
         // ...or loads, if it asks for no more than was allowed before.
-        assert_eq!(approval(&all, other).verdict(&wanted), Verdict::Load);
+        assert_eq!(verdict(approval(&all, other)), Verdict::Load);
+
+        // Another file is asked about, whatever it asks for; a refusal of
+        // the same rights holds.
+        let other_file = |approval: Approval| approval.verdict(&wanted, "another");
+        assert_eq!(other_file(approval(&all, None)), Verdict::Ask);
+        let unhashed = Approval {
+            sha256: None,
+            ..approval(&all, None)
+        };
+        assert_eq!(unhashed.verdict(&wanted, "allowed"), Verdict::Ask);
+        assert_eq!(other_file(approval(&[], refused)), Verdict::Refused);
+    }
+
+    #[test]
+    fn another_file_says_what_changed_since_it_was_allowed() {
+        let approval = Approval {
+            allowed: set(&["scene"]),
+            sha256: Some("allowed".into()),
+            version: Some("1.0.0".into()),
+            ..Approval::default()
+        };
+        assert_eq!(approval.change("allowed", Some("1.0.0")), None);
+        assert_eq!(
+            approval.change("another", Some("1.1.0")).as_deref(),
+            Some("Updated from 1.0.0 to 1.1.0 since you allowed it.")
+        );
+        let changed = Some("Its file changed since you allowed it.");
+        assert_eq!(
+            approval.change("another", Some("1.0.0")).as_deref(),
+            changed
+        );
+        assert_eq!(approval.change("another", None).as_deref(), changed);
+        // Nothing to compare with: kept before files were told apart, or
+        // never allowed.
+        let unhashed = Approval {
+            sha256: None,
+            ..approval.clone()
+        };
+        assert_eq!(unhashed.change("another", None), None);
+        let refused = Approval {
+            allowed: BTreeSet::new(),
+            ..approval
+        };
+        assert_eq!(refused.change("another", None), None);
     }
 
     /// A folder of its own for a test, holding the example plugin.
@@ -558,6 +667,8 @@ mod tests {
     }
 
     const NAME: &str = "WebAssembly Example";
+    /// The example's id, in its manifest.
+    const ID: &str = "gausswerk.example";
 
     #[test]
     fn a_new_plugin_waits_for_the_user_and_is_remembered_once_allowed() {
@@ -593,10 +704,13 @@ mod tests {
             harness.query_by_label("Allow").is_none(),
             "the dialog closed"
         );
-        let approval = &approvals["example.wasm"];
+        // Kept by its id, with the very file allowed.
+        let approval = &approvals[ID];
         assert_eq!(approval.allowed, keys(&BTreeSet::from(Right::ALL)));
         assert_eq!(approval.refused, None);
         assert_eq!(approval.name, NAME);
+        assert_eq!(approval.sha256.as_ref().map(String::len), Some(64));
+        assert_eq!(approval.version.as_deref(), Some("0.1.0"));
 
         // The next start: loaded without a question.
         let mut registry = Registry::default();
@@ -612,7 +726,7 @@ mod tests {
         assert!(click(&mut harness, "Don't allow", &mut approvals).is_none());
         harness.run_steps(2);
         harness.get_by_label("Not allowed from the next start.");
-        assert!(approvals["example.wasm"].allowed.is_empty());
+        assert!(approvals[ID].allowed.is_empty());
         let mut registry = Registry::default();
         let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0);
@@ -627,11 +741,13 @@ mod tests {
         let host = PluginHost::new(Default::default()).unwrap();
         // An earlier version only read the scene.
         let mut approvals = Approvals::from([(
-            "example.wasm".to_owned(),
+            ID.to_owned(),
             Approval {
                 name: NAME.into(),
                 allowed: set(&["scene"]),
                 refused: None,
+                sha256: Some("an earlier file".into()),
+                version: Some("0.0.9".into()),
             },
         )]);
         let mut registry = Registry::default();
@@ -639,10 +755,11 @@ mod tests {
         assert_eq!(registry.plugins().count(), 0);
         let mut harness = dialog(plugins);
         harness.run_steps(2);
+        harness.get_by_label("Updated from 0.0.9 to 0.1.0 since you allowed it.");
         // Edit, Jobs and Files are new.
         assert_eq!(harness.query_all_by_label("(new)").count(), 3);
         assert!(click(&mut harness, "Don't allow", &mut approvals).is_none());
-        let approval = &approvals["example.wasm"];
+        let approval = &approvals[ID];
         assert_eq!(approval.allowed, set(&["scene"]), "kept");
         assert_eq!(approval.refused, Some(keys(&BTreeSet::from(Right::ALL))));
 
@@ -658,6 +775,72 @@ mod tests {
         assert!(matches!(started, Some(Ok(_))));
         harness.run_steps(2);
         harness.get_by_label("Allowed to:");
-        assert_eq!(approvals["example.wasm"].refused, None);
+        assert!(
+            harness
+                .query_by_label_contains("since you allowed")
+                .is_none()
+        );
+        let approval = &approvals[ID];
+        assert_eq!(approval.refused, None);
+        assert_eq!(approval.version.as_deref(), Some("0.1.0"));
+    }
+
+    /// `component` with a custom section added at its end: another file,
+    /// the same plugin.
+    fn changed(component: &[u8]) -> Vec<u8> {
+        let (name, payload) = (b"padding", b"x");
+        let size = 1 + name.len() + payload.len();
+        let mut bytes = component.to_vec();
+        bytes.extend([0, size as u8, name.len() as u8]);
+        bytes.extend(name.iter().chain(payload));
+        bytes
+    }
+
+    #[test]
+    fn a_plugin_is_known_by_its_id_and_the_file_allowed_by_its_hash() {
+        let Some(dir) = folder_with_example("by-id") else {
+            return;
+        };
+        let host = PluginHost::new(Default::default()).unwrap();
+        let mut approvals = Approvals::new();
+        let mut registry = Registry::default();
+        let mut plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let started = plugins.decide(Decision::Allow(0), &mut approvals);
+        assert!(matches!(started, Some(Ok(_))));
+        let load = |approvals: &mut Approvals| {
+            let mut registry = Registry::default();
+            let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, approvals);
+            (registry.plugins().count(), plugins)
+        };
+
+        // Renamed, the same file: loaded without a question.
+        let (example, renamed) = (dir.join("example.wasm"), dir.join("renamed.wasm"));
+        std::fs::rename(&example, &renamed).unwrap();
+        let (loaded, plugins) = load(&mut approvals);
+        assert_eq!(loaded, 1);
+        assert!(!plugins.asking);
+
+        // Another file with its id (rebuilt, or one that only says it's
+        // this plugin), asking for no more: asked about, with why.
+        let bytes = std::fs::read(&renamed).unwrap();
+        std::fs::write(&renamed, changed(&bytes)).unwrap();
+        let (loaded, plugins) = load(&mut approvals);
+        assert_eq!(loaded, 0);
+        assert!(plugins.asking);
+        let mut harness = dialog(plugins);
+        harness.run_steps(2);
+        harness.get_by_label("Its file changed since you allowed it.");
+        assert!(harness.query_by_label("(new)").is_none(), "no new rights");
+
+        // Two files with one id: the first by name is the plugin, the
+        // other isn't loaded (nor asked about).
+        std::fs::write(&example, &bytes).unwrap();
+        let (loaded, plugins) = load(&mut approvals);
+        assert_eq!(loaded, 1, "example.wasm, as allowed");
+        assert!(!plugins.asking);
+        let mut harness = list(plugins);
+        harness.run_steps(2);
+        harness.get_by_label("Not loaded: example.wasm has the same id.");
+        assert!(harness.query_by_label("Allow").is_none());
     }
 }

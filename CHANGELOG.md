@@ -81,6 +81,10 @@ only.
   what it does, a homepage) and why it wants each right, in a `gausswerk:manifest` section
   read without running it, and shown when the app asks about its rights. The SDK's
   `manifest!` adds one from a JSON file (`docs/plugins.md`, "Manifest").
+- **What you allow a plugin is kept by its id**, with a hash of the file: renamed, it
+  loads as before, but any other file (an update, or one that only claims the id) is
+  asked about again, with what changed ("Updated from 1.0.0 to 1.1.0"). Plugins you
+  allowed before are asked about once more.
 
 - **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
   load (the log says which version they were built for); rebuild them against the new

@@ -364,15 +364,23 @@
   `Prepared` holds the `Template` (not yet in an `Arc`), path, `cached` and rights;
   `start` runs what `load` did (`load` = `prepare` + `start`, granting everything:
   the tests use it). App: `Persisted::plugin_approvals` (eframe storage, key
-  `gausswerk_ui_v1`, also in builds without the feature) maps a plugin's file name to an
-  `Approval { name, allowed, refused }` of `Right::key`s ("scene", "edit", "jobs",
-  "files"). `GausswerkApp::new` reads the stored state before building the registry;
+  `gausswerk_ui_v1`, also in builds without the feature) maps a plugin's id (its
+  manifest's, else its file name) to an `Approval { name, allowed, refused, sha256,
+  version }`, the rights as `Right::key`s ("scene", "edit", "jobs", "files"), `sha256`
+  (`Prepared::sha256`, of the file's bytes) and `version` (its manifest's) those of the
+  file allowed. `GausswerkApp::new` reads the stored state before building the registry;
   `SandboxedPlugins::load` prepares each file and judges it (`Approval::verdict`):
-  `refused == Some(wanted)` → left, not asked; `wanted ⊆ allowed` → started and
-  registered (its name noted); else waiting. Waiting ones raise a `Modal`
+  `refused == Some(wanted)` → left, not asked (whatever the file); `wanted ⊆ allowed`
+  and the same `sha256` → started and registered (its name noted); else waiting.
+  Another file than allowed gets a line from `Approval::change` in the dialog ("Updated
+  from a to b since you allowed it.", or "Its file changed …" for the same version or
+  none); approvals kept before hashes (`sha256: None`) are asked about once more, with
+  none. Of two files with one id (sorted by path, as `prepare_dir` gives them) the later
+  is `State::Clash`: listed, not loaded, never asked about. Waiting ones raise a `Modal`
   (`prompt_ui`, "Plugins asking for rights"; rights not in a non-empty `allowed` marked
   "(new)"); Allow sets `allowed = wanted`, clears `refused` and starts it, Don't allow
-  sets `refused = wanted` (keeping `allowed`, so a refused update undone loads again);
+  sets `refused = wanted` (keeping `allowed` and its hash, so a refused update undone
+  loads again); Allow also keeps the file's hash and version;
   Decide later, Escape or a click beside it closes it for the session. Help → Plugins
   (`list_ui`) shows every sandboxed plugin's state and rights, with Allow for waiting,
   refused and revoked ones and Don't allow for waiting and loaded ones (revoking clears
@@ -385,7 +393,8 @@
   (`sandboxed::tests`, kittest without a GPU or the app): the verdicts; a new plugin
   waiting, allowed in the dialog, loaded silently next time, revoked in the list and left
   the time after; an update with new rights marked, refused, not asked again, and
-  allowed from the list. `guest.rs` checks the example's rights (all four, before it
+  allowed from the list; renamed (loads), changed by a custom section appended (asked,
+  "Its file changed"), and beside a copy of itself (the second one clashes). `guest.rs` checks the example's rights (all four, before it
   starts and from the cache) and the 0.1.0 fixture's (`Scene`).
 - Plugin manifests (`gw-plugin-wasm/src/manifest.rs`; `docs/plugins.md`, "Manifest"):
   `prepare` reads the file's bytes once (`cache::compile` takes them) and
@@ -400,7 +409,7 @@
   type needs the length). The app shows it (`Sandboxed::title_ui`, `rights_ui`): the
   name a plugin that hasn't run yet is known by (its approval's name wins once it has),
   id and version, description, homepage (`ui.hyperlink`, the address itself shown), and
-  "Why: …" under each right it gives a reason for. Approvals are still kept by file name.
+  "Why: …" under each right it gives a reason for. Approvals are kept by its id.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

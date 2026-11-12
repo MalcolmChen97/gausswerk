@@ -74,7 +74,16 @@ fn key(engine: &Engine, bytes: &[u8]) -> String {
     let mut sha = Sha256::new();
     sha.update(settings.finish().to_le_bytes());
     sha.update(bytes);
-    sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex(&sha.finalize())
+}
+
+/// The SHA-256 of `bytes`, in lowercase hex.
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The component cached in `file`; `None` if there's no such file.

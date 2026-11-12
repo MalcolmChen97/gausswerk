@@ -844,7 +844,8 @@ How the contract changes from here:
 ## Plan: the web, finding plugins, calls off the UI thread
 
 Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins'
-manifests read (see Finding and keeping plugins); the rest planned. Worked out from two
+manifests read and rights kept by id (see Finding and keeping plugins); the rest
+planned. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -917,10 +918,12 @@ Not only the web's problem: the desktop finds plugins in a folder, and the web h
   keeps its file name as its id. Done: the section and its checks (`manifest.rs`,
   `docs/plugins.md`, "Manifest"), with an SDK macro; the contract version comes from the
   imports, as before, rather than the manifest. The app shows it where it asks about
-  rights. Left: keeping rights by id, which needs the open question below settled
-  first: an id is the plugin's own claim, so a different file claiming an allowed
-  plugin's id would load without a question (by file name, only replacing the file
-  does).
+  rights. Done too: rights kept by id with the SHA-256 of the file allowed
+  (2026-11-12). An id is the plugin's own claim, so only the very file allowed loads
+  without a question: another (an update, or a file claiming an allowed plugin's id) is
+  asked about again, saying what changed. The price is a question per update; a
+  catalog's index, whose hashes the user trusts with the repository, could spare it.
+  Of two files with one id, the first by name loads.
 - **A catalog**, after Blender's extensions (4.2 and later): a *repository* is the URL of
   an index (JSON: id, version, contract version, download URL, sha256, size, rights,
   description); there's a default one and users can add others. The same on both

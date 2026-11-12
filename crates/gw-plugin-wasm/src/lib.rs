@@ -260,6 +260,7 @@ impl PluginHost {
             cached,
             rights,
             manifest,
+            sha256: cache::sha256(&bytes),
         })
     }
 
@@ -292,6 +293,7 @@ pub struct Prepared {
     cached: bool,
     rights: BTreeSet<Right>,
     manifest: Option<Manifest>,
+    sha256: String,
 }
 
 impl Prepared {
@@ -315,6 +317,13 @@ impl Prepared {
         &self.template.name
     }
 
+    /// The file's SHA-256, in lowercase hex: what tells this file from
+    /// another that says it's the same plugin (its manifest's id is only
+    /// its word), or from an update of it.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
     /// Starts the plugin and asks it what it adds, for registering.
     pub fn start(self) -> wasmtime::Result<WasmPlugin> {
         let Self {
@@ -323,6 +332,7 @@ impl Prepared {
             cached,
             rights,
             manifest,
+            sha256: _,
         } = self;
         let limits = template.limits;
         let template = Arc::new(template);
