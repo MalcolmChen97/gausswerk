@@ -1053,13 +1053,20 @@ license exception and wasm-bindgen's pin to settle), with jco only if both stall
 and limits come from the worker around them, not the engine. Natively the host stays on
 wasmtime, for its epoch and memory limits. Steps:
 
-1. **The dependency.** wcmp 0.1.2 and `wcmp-wasm-core-web` pin `wasm-bindgen =
-   0.2.126`; the app can't go down to it (wgpu 30 needs `js-sys` 0.3.104, which needs
-   0.2.127), and Cargo builds one wasm-bindgen only. With the pin relaxed to `0.2.126`
-   (caret) both build for `wasm32-unknown-unknown` against 0.2.129 (checked
-   2026-11-12, outside the repo); it has yet to be run. MPL-2.0 gets an exception for
-   the wcmp crates alone in `deny.toml` (file-level copyleft: their files stay MPL, the
-   app stays MIT), and `about.toml` accepts it for the notices.
+1. **The dependency** (done 2026-11-12). wcmp 0.1.2 and `wcmp-wasm-core-web` pin
+   `wasm-bindgen = 0.2.126`; the app can't go down to it (wgpu 30 needs `js-sys`
+   0.3.104, which needs 0.2.127), and Cargo builds one wasm-bindgen only, nor can it
+   relax another crate's requirement. So they come from a fork,
+   `Mistale/wasm-component-model-polyfill` (branch `relax-wasm-bindgen-pin`, one commit
+   on v0.1.2: the pin relaxed to `0.2.126`, caret, which upstream keeps only for its own
+   test tools, its `Cargo.lock` holding 0.2.126 for them; and the one file whose name
+   has a colon renamed, as Windows can't check it out, nor Cargo as a git dependency),
+   through `[patch.crates-io]` at a fixed `rev`, until a release relaxes the pin. They
+   are gw-plugin-wasm's dependencies on wasm32 only, and build there against 0.2.129;
+   they have yet to be run. MPL-2.0 has an exception for the five wcmp crates alone in
+   `deny.toml` (file-level copyleft: their files stay MPL, the app stays MIT), which
+   also allows the fork as a git source; `about.toml` accepts MPL-2.0 for the notices,
+   whose header (`about.hbs`) says where wcmp's source is.
 2. **One host on two engines.** The host code (`gw-plugin-wasm`) is written against
    wasmtime's component API, which wcmp's mirrors (its `bindgen!` compiled our world
    as is): an `engine` module picks wasmtime or wcmp by target, and what differs

@@ -33,6 +33,16 @@ wasmtime = { version = "50.0.1", default-features = false, features = [
 # files, network or environment granted.
 wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p2"] }
 
+# The web's engine: wcmp, the component model over the browser's own
+# WebAssembly, with an API that mirrors wasmtime's (the host moves onto it in
+# step 2 of "The web's engine: wcmp", `docs/design/sandboxed-plugins.md`).
+# MPL-2.0: its files stay MPL, the rest stays MIT (the exception is in
+# `deny.toml`). Built from a fork until upstream relaxes its exact
+# wasm-bindgen pin: see `[patch.crates-io]` in the workspace manifest.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wcmp = "0.1.2"
+wcmp-wasm-core-web = "0.1.2"
+
 [dev-dependencies]
 # Draws panels in tests, without a GPU.
 egui_kittest = "0.36.2"

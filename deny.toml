@@ -28,6 +28,15 @@ confidence-threshold = 0.9
 exceptions = [
     # egui's built-in fonts (Ubuntu-Light, Hack, emoji fonts).
     { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+    # wcmp, the web's engine for sandboxed plugins (gw-plugin-wasm). MPL-2.0 is
+    # a file-level copyleft: these crates' files stay MPL (changes to them
+    # included), the app around them stays MIT. Their source is public (the
+    # fork in [sources]), and Help → Licenses says where it is.
+    { allow = ["MPL-2.0"], crate = "wcmp" },
+    { allow = ["MPL-2.0"], crate = "wcmp-bindgen" },
+    { allow = ["MPL-2.0"], crate = "wcmp-macros" },
+    { allow = ["MPL-2.0"], crate = "wcmp-wasm-core" },
+    { allow = ["MPL-2.0"], crate = "wcmp-wasm-core-web" },
 ]
 
 [bans]
@@ -37,3 +46,6 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# wcmp with its wasm-bindgen pin relaxed, until a release does the same (see
+# `[patch.crates-io]` in the workspace manifest).
+allow-git = ["https://github.com/Mistale/wasm-component-model-polyfill"]

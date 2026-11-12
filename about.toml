@@ -21,6 +21,8 @@ accepted = [
     "Unlicense",
     "OFL-1.1",
     "Ubuntu-font-1.0",
+    # wcmp only (deny.toml has the exception).
+    "MPL-2.0",
 ]
 
 # What ships: the native targets and the web build. Tests aren't distributed.
