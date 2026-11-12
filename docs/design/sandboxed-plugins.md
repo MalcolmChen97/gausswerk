@@ -1048,3 +1048,35 @@ rights kept by id, installing from a file or URL with storage, repositories), wh
 helps the desktop at once; and calls off the UI thread (steps 1 to 3). The web needs
 both, plus its engine: Pulley (one host, slow, limits) or wcmp (fast, no limits, a
 license exception and wasm-bindgen's pin to settle), with jco only if both stall.
+
+**The web's engine: wcmp** (decided 2026-11-12): plugins run at the browser's speed,
+and limits come from the worker around them, not the engine. Natively the host stays on
+wasmtime, for its epoch and memory limits. Steps:
+
+1. **The dependency.** wcmp 0.1.2 and `wcmp-wasm-core-web` pin `wasm-bindgen =
+   0.2.126`; the app can't go down to it (wgpu 30 needs `js-sys` 0.3.104, which needs
+   0.2.127), and Cargo builds one wasm-bindgen only. With the pin relaxed to `0.2.126`
+   (caret) both build for `wasm32-unknown-unknown` against 0.2.129 (checked
+   2026-11-12, outside the repo); it has yet to be run. MPL-2.0 gets an exception for
+   the wcmp crates alone in `deny.toml` (file-level copyleft: their files stay MPL, the
+   app stays MIT), and `about.toml` accepts it for the notices.
+2. **One host on two engines.** The host code (`gw-plugin-wasm`) is written against
+   wasmtime's component API, which wcmp's mirrors (its `bindgen!` compiled our world
+   as is): an `engine` module picks wasmtime or wcmp by target, and what differs
+   (`Resource`, `Linker`, the store) goes through it. wcmp's calls are `async fn`s that
+   finish on the first poll when nothing waits; the host polls once and treats a call
+   that doesn't finish as an error, so the undocumented behaviour is checked, not
+   assumed.
+3. **WASI on the web**, without `wasmtime-wasi` (which doesn't build there): stderr to
+   the console, every other import a trap (wcmp has no
+   `define_unknown_imports_as_traps`: stubs per function, their resource types
+   rewritten to the host's).
+4. **Limits.** Memory: each core module's maximum rewritten before it's instantiated.
+   Time: a call that runs too long in the single-threaded build can't be stopped, so
+   each call is marked in storage before it and cleared after, a plugin whose mark is
+   still there at start-up is switched off, and `?safe` starts without plugins. A
+   worker per plugin (terminated at its limit) needs the host in the worker: the
+   threaded build's workers (`gw-threads`) can run it; the single-threaded build would
+   need a second bundle. Later, after the rest works.
+5. **Getting them in on the web:** Install plugin… and dropping a file (`rfd` gives
+   the bytes), kept in IndexedDB or OPFS, approved by id and hash as on the desktop.
