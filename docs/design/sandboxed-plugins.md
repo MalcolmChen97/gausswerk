@@ -1067,7 +1067,7 @@ wasmtime, for its epoch and memory limits. Steps:
    `deny.toml` (file-level copyleft: their files stay MPL, the app stays MIT), which
    also allows the fork as a git source; `about.toml` accepts MPL-2.0 for the notices,
    whose header (`about.hbs`) says where wcmp's source is.
-2. **One host on two engines** (mostly done 2026-11-12: `engine.rs`, `wasi.rs`,
+2. **One host on two engines** (done 2026-11-12: `engine.rs`, `wasi.rs`,
    `cfg(wcmp)` from `build.rs`; `cargo test -p gw-plugin-wasm --features wcmp` runs the
    guest tests on wcmp over its wasmtime backend, 38 pass and 18 needing limits, a call
    thread, formats, jobs or the cache are skipped; the crate builds for wasm32. With the
@@ -1075,7 +1075,10 @@ wasmtime, for its epoch and memory limits. Steps:
    `prepare_bytes_async` and `Prepared::start_async` await compiling and instantiating;
    the calls then do finish on the first poll. Run in Node from a scratch crate: the
    example compiles in 20 ms, starts in 10 ms and a panel's `view` reading 1000 splats
-   answers in 4 ms; the 0.1 guest is refused with why). The host code (`gw-plugin-wasm`) is written against
+   answers in 4 ms; the 0.1 guest is refused with why. The same in Chromium 156, in a
+   page served from the scratch crate's `--target web` build. Left for step 5: errors
+   the host makes read "host error: …" there, which the app's messages should drop).
+   The host code (`gw-plugin-wasm`) is written against
    wasmtime's component API, which wcmp's mirrors (its `bindgen!` compiled our world
    as is): an `engine` module picks wasmtime or wcmp by target, and what differs
    (`Resource`, `Linker`, the store) goes through it. wcmp's calls are `async fn`s that
