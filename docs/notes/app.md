@@ -165,7 +165,8 @@
   made fresh each frame in `viewport_tab` and taken into `FrameExtras::geometry`; `PanelCategory::Setup` (Lighting, Capture) docks with
   the Edit panels. The old `Tab::Lighting` of saved layouts becomes the Lighting panel in place
   (`dock::with_panels`). The Scene tab keeps the scene info and view settings.
-- Sandboxed plugins (`gw-plugin-wasm`, app feature `wasm-plugins`, not on wasm32; design in
+- Sandboxed plugins (`gw-plugin-wasm`, app feature `wasm-plugins`, on in every release
+  build; this entry is the desktop's, the web's is "Sandboxed plugins on the web"; design in
   `docs/design/sandboxed-plugins.md`): `PluginHost` holds the wasmtime `Engine` (epoch
   interruption, a "plugin clock" thread ticking every 10 ms while the engine lives) and a
   `Linker<State>` with the WIT `host` interface and WASI p2 (sync). `load` compiles a component,

@@ -3,3 +3,8 @@
 # its `wasm_js` feature, enabled in crates/gausswerk/Cargo.toml).
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
+
+# Links the C runtime into the Windows executables, so they don't need the Visual
+# C++ Redistributable (VCRUNTIME140.dll) on the machine they run on. Adds ~0.2 MB.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

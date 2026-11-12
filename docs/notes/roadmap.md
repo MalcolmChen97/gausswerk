@@ -67,21 +67,29 @@ Docs: `docs/plugins.md`.
 - Values and colors, settings between sessions, plugin data in documents.
 - Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
 
-**In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`; on the web too, with calls not
-stopped at their time limit but for formats and jobs in the threaded build, on a worker of
-each plugin's own) add
-menu items, panels (UI as data, with overlays in the scene and saved settings), splat and mesh
+**In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, in every release
+build: wasmtime on the desktop, wcmp on the web, where calls aren't stopped at their time
+limit but for formats and jobs in the threaded build, on a worker apart of each plugin's
+own) add menu items, panels (UI as data, with overlays in the scene and saved settings), splat and mesh
 formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
 surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked
 before a plugin gets rights it wasn't given.
 
 **Open:**
 
-- Sandboxed plugins on the web, and finding and installing plugins (repositories, URLs):
-  planned in `docs/design/sandboxed-plugins.md`, "Plan: the web, finding plugins, calls off
-  the UI thread". Done on the desktop: calls off the UI thread (steps 1 to 3 there),
-  manifests, rights kept by id and hash, and installing from a file; on the web each
-  plugin would get a Web Worker, once it has an engine.
+- Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Plan: the web,
+  finding plugins, calls off the UI thread"):
+  - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
+    app, repositories (a catalog, after Blender's extensions). Installing from a file
+    works everywhere.
+  - Web: menus, panels and tools run on the page, where a call can't be stopped (only
+    marked, so a plugin that hung the page is switched off at the next start); the
+    single-threaded build runs formats and jobs there too. The threaded build's worker
+    apart (step 7) has its own open points: its calls aren't marked, data is copied
+    twice each way, about 8 MB per plugin worker.
+  - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
+  - Drop the wcmp fork once upstream relaxes its wasm-bindgen pin, and `engine.rs`'s
+    `without_jspi` for an option in wcmp's backend.
 - List the keys the active tool takes (status bar, Controls window). A tool's keys win over
   the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
   shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but
@@ -185,7 +193,7 @@ Notes: `docs/notes/cli.md`.
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can now go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
-  - Sandboxed plugins on the web (see Plugin API above).
+  - Sandboxed plugins on the web: in place, with what's left under Plugin API above.
 
 ## Editing tools
 

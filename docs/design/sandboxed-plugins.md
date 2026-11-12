@@ -8,9 +8,12 @@ formats), 4 (background jobs), 5 (splat edits), 6 (tools), 7 (reading higher SH)
 refers to), 15 (a gizmo for tools), 16 (rights the user allows) and 17 (contract 0.2:
 one interface per area, a guest SDK, compatibility checks) are implemented
 (`gw-plugin-wasm`, guest SDK `plugins/sdk`, example guests `plugins/wasm-example` and
-`plugins/wasm-minimal`, app feature `wasm-plugins`). Desktop only. The web, finding
-plugins and calls off the UI thread are planned in
-[their own section](#plan-the-web-finding-plugins-calls-off-the-ui-thread).
+`plugins/wasm-minimal`, app feature `wasm-plugins`, on in every release build). The
+web, finding plugins and calls off the UI thread came after, in
+[their own section](#plan-the-web-finding-plugins-calls-off-the-ui-thread): plugins run
+on the desktop and the web, calls run off the UI thread on the desktop (and formats and
+jobs in the threaded web build), and plugins are installed from a file; finding them
+(URLs, repositories) is still to come.
 
 Phases 1 to 16 built contract 0.1, additively, and their sections below use its names
 (`panels2`, `tool-keys`, `start-job-with`, ...). Phase 17 broke it once, on purpose, into
@@ -1248,5 +1251,7 @@ wasmtime, for its epoch and memory limits. Steps:
      - Each call's data is copied twice each way (encoded, then into the other memory),
        and each plugin with formats or jobs has a worker with the app's whole module
        (its static data, ~8 MB of memory, besides what its calls use).
-     - Checked in Chromium only, not yet Firefox or Safari.
+     - Checked in Chromium and Firefox (2026-11-12, by hand: the example plugins
+       install and work, and the page stays responsive through a big built-in job,
+       splats to mesh on part of a real scene), not yet Safari.
      - The single-threaded build keeps step 6 (calls on the page, which they hold up).
