@@ -53,6 +53,15 @@ pub trait SplatFormat: Send + Sync {
         Err(format!("{} files can't be read", self.name()))
     }
 
+    /// [`Self::read`] with the file shared rather than lent, which is what
+    /// the app calls. Most formats keep this default. One that reads on
+    /// another thread, which may go on after its caller stops waiting (a
+    /// sandboxed plugin's, in the threaded web build), keeps the file
+    /// alive for that thread.
+    fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
+        self.read(&data)
+    }
+
     /// Writes `cloud` (everything visible, in world space). `antialiased`:
     /// the viewport's Mip-Splatting filter is on, for formats that can say
     /// so. Only called if [`Self::can_write`].
@@ -63,6 +72,17 @@ pub trait SplatFormat: Send + Sync {
         _out: &mut dyn std::io::Write,
     ) -> Result<(), String> {
         Err(format!("{} files can't be written", self.name()))
+    }
+
+    /// [`Self::write`] with `cloud` shared rather than lent, which is what
+    /// the app calls; see [`Self::read_shared`].
+    fn write_shared(
+        &self,
+        cloud: Arc<SplatCloud>,
+        antialiased: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        self.write(&cloud, antialiased, out)
     }
 }
 
@@ -111,20 +131,21 @@ pub trait MeshFormat: Send + Sync {
     }
 
     /// [`Self::read`] for the file at `path` (`None` on the web, or for
-    /// data that isn't a file's), which is what the app calls. Most formats
-    /// keep this default, which leaves `path` aside. Sandboxed plugins'
-    /// formats fetch the files a file refers to themselves, from its
-    /// folder (and the folders under it) only, rather than through
+    /// data that isn't a file's), shared rather than lent (see
+    /// [`SplatFormat::read_shared`]), which is what the app calls. Most
+    /// formats keep this default, which leaves `path` aside. Sandboxed
+    /// plugins' formats fetch the files a file refers to themselves, from
+    /// its folder (and the folders under it) only, rather than through
     /// `resolve`, which looks further: an OBJ's textures may be in
     /// `../textures`.
     fn read_from(
         &self,
         path: Option<&Path>,
-        data: &[u8],
+        data: Arc<Vec<u8>>,
         resolve: Resolver<'_>,
     ) -> Result<MeshScene, String> {
         let _ = path;
-        self.read(data, resolve)
+        self.read(&data, resolve)
     }
 
     /// Writes `scene`: the visible mesh layers, a root node each holding

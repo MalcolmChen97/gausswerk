@@ -2972,7 +2972,7 @@ stl ./parts/tri.stl 0 0 3
         panic!("not read as a mesh");
     };
     let scene = format
-        .read_from(Some(&path), list.as_bytes(), &|_| None)
+        .read_from(Some(&path), Arc::new(list.as_bytes().to_vec()), &|_| None)
         .expect("read");
     assert_eq!(scene.nodes.len(), 3);
     let meshes: Vec<_> = scene
@@ -3002,7 +3002,7 @@ stl ./parts/tri.stl 0 0 3
     // Listed twice: one mesh, two nodes.
     let twice = "gwlist\nstl parts/tri.stl\nstl parts/tri.stl 1 0 0\n";
     let scene = format
-        .read_from(Some(&path), twice.as_bytes(), &|_| None)
+        .read_from(Some(&path), Arc::new(twice.as_bytes().to_vec()), &|_| None)
         .unwrap();
     let [a, b] = [0, 1].map(|n| scene.nodes[n].mesh.clone().unwrap());
     assert!(Arc::ptr_eq(&a, &b));
@@ -3012,7 +3012,9 @@ stl ./parts/tri.stl 0 0 3
     assert!(error.contains("isn't in a folder"), "{error}");
     let missing = "gwlist\nstl parts/gone.stl\n";
     let error = format
-        .read_from(Some(&path), missing.as_bytes(), &|_| None)
+        .read_from(Some(&path), Arc::new(missing.as_bytes().to_vec()), &|_| {
+            None
+        })
         .unwrap_err();
     assert_eq!(error, "line 2: parts/gone.stl: not found");
 }
@@ -3040,7 +3042,7 @@ fn the_resolver_keeps_to_the_files_folder() {
     let say = |what: &str| {
         let data = format!("misbehave-mesh:{what}");
         format
-            .read_from(Some(&path), data.as_bytes(), &|_| None)
+            .read_from(Some(&path), Arc::new(data.as_bytes().to_vec()), &|_| None)
             .unwrap_err()
     };
     assert_eq!(say("resolve sub/near.txt"), "read 4 bytes");

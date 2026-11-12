@@ -290,7 +290,10 @@ A `SplatFormat` has a `name`, `extensions` (it saves with the first) and `read` 
 `write` (say which with `can_read` / `can_write`). If the format has a header,
 implement `sniff(data)` so files with the wrong extension still open. Formats are
 tried in registration order. Files are read and written on worker threads, so a
-format must be `Send + Sync` (a plain struct is).
+format must be `Send + Sync` (a plain struct is). The app calls `read_shared` and
+`write_shared`, which share the file and the cloud (`Arc`s) rather than lend them, and by
+default call `read` and `write`: override them only if the format reads or writes on
+another thread of its own, which may outlast the call.
 
 A `MeshFormat` is the same for meshes. `read(data, resolve)` returns a
 `gw_core::mesh::MeshScene` (`MeshScene::single(Mesh::new(name, primitives))` for one
@@ -300,7 +303,8 @@ visible mesh layers, a root node each, with their transforms, colors and hidden 
 baked in; `scene.flatten_into(..)` turns it into one list of triangles if that's all the
 format holds. Written files are Y-up unless `writes_y_up` says otherwise. The app calls
 `read_from(path, data, resolve)`, which also gets the file's path (natively; `None` on the
-web) and by default calls `read`; override it only if the format needs the path itself.
+web), with the file shared (`Arc<Vec<u8>>`), and by default calls `read`; override it only
+if the format needs the path itself.
 
 A `ProjectFormat` reads and writes whole scenes: `read(data, resolve)` returns a
 `Scene`, which is the `document` (all layers, as an `Arc<Document>`) and, optionally,

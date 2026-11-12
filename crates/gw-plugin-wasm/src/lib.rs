@@ -470,14 +470,16 @@ impl PluginHost {
     }
 }
 
-/// `Send` in the threaded web build, where formats' and jobs' calls go to
-/// the plugin's worker (`lane.rs`); any type elsewhere. (An alias for the
-/// bound, as gw-threads' `MaybeSend`.)
+/// `Send + 'static` in the threaded web build, where formats' and jobs'
+/// calls go to the plugin's worker (`lane.rs`) and must own what they use:
+/// that worker may be ended at a time limit after the caller gave up. Any
+/// type elsewhere. (An alias for the bound, as gw-threads' `MaybeSend`.)
 #[cfg(web_threads)]
-pub(crate) trait LaneSend: Send {}
+pub(crate) trait LaneSend: Send + 'static {}
 #[cfg(web_threads)]
-impl<T: Send> LaneSend for T {}
+impl<T: Send + 'static> LaneSend for T {}
 #[cfg(not(web_threads))]
+#[cfg_attr(not(wcmp), allow(dead_code))]
 pub(crate) trait LaneSend {}
 #[cfg(not(web_threads))]
 impl<T> LaneSend for T {}

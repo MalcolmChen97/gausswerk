@@ -783,28 +783,32 @@ impl MeshFormat for WasmMeshFormat {
         self.info.writes_y_up
     }
 
-    /// Without the file's path, there are no files to fetch.
+    /// Without the file's path, there are no files to fetch. Copies `data`:
+    /// the app calls [`Self::read_from`].
     fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
-        self.read_from(None, data, resolve)
+        self.read_from(None, Arc::new(data.to_vec()), resolve)
     }
 
     /// The app's `_resolve` isn't used: the plugin fetches files from
-    /// `path`'s folder alone (see `files.rs`).
+    /// `path`'s folder alone (see `files.rs`). The call owns the file, as
+    /// `WasmFormat::read_shared`'s.
     fn read_from(
         &self,
         path: Option<&Path>,
-        data: &[u8],
+        data: Arc<Vec<u8>>,
         _resolve: Resolver<'_>,
     ) -> Result<MeshScene, String> {
         let room = self.template.limits.host_memory;
+        let files = Files::new(path, room);
+        let id = self.info.id.clone();
         let state = self.template.mesh_call(
-            |state| {
+            move |state| {
                 state.mesh = MeshState::building(room);
-                state.files = Files::new(path, room);
+                state.files = files;
             },
-            |guest, store| {
+            move |guest, store| {
                 let (out, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                engine::now(guest.call_read_mesh(store, &self.info.id, data, out, files))
+                engine::now(guest.call_read_mesh(store, &id, &data, out, files))
             },
             |state| std::mem::take(&mut state.mesh),
         )?;
@@ -812,15 +816,19 @@ impl MeshFormat for WasmMeshFormat {
     }
 
     fn write(&self, scene: &MeshScene, out: &mut dyn std::io::Write) -> Result<(), String> {
+        // The catalog owns what it holds (`Arc`s of the meshes), as the
+        // call must.
         let catalog = Catalog::new(scene);
+        let file = FileState::new(self.template.limits.host_memory);
+        let id = self.info.id.clone();
         let file = self.template.mesh_call(
-            |state| {
+            move |state| {
                 state.mesh.writing = Some(catalog);
-                state.file = FileState::new(self.template.limits.host_memory);
+                state.file = file;
             },
-            |guest, store| {
+            move |guest, store| {
                 let (scene, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                engine::now(guest.call_write_mesh(store, &self.info.id, scene, output))
+                engine::now(guest.call_write_mesh(store, &id, scene, output))
             },
             |state| std::mem::take(&mut state.file),
         )?;

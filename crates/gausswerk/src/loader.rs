@@ -135,19 +135,21 @@ fn is_primary(name: &str, formats: &Formats) -> bool {
 fn read_with_formats(
     name: &str,
     path: Option<&std::path::Path>,
-    bytes: &[u8],
+    bytes: &Arc<Vec<u8>>,
     resolve: gw_io::Resolver,
     formats: &Formats,
 ) -> Result<Content, String> {
     match formats.reader_for(name, bytes) {
         Some(Reader::Splats(format)) => {
-            let file = format.read(bytes)?;
+            let file = format.read_shared(Arc::clone(bytes))?;
             Ok(Content::Splats {
                 cloud: file.cloud,
                 antialiased: file.antialiased,
             })
         }
-        Some(Reader::Mesh(format)) => format.read_from(path, bytes, resolve).map(Content::Mesh),
+        Some(Reader::Mesh(format)) => format
+            .read_from(path, Arc::clone(bytes), resolve)
+            .map(Content::Mesh),
         Some(Reader::Project(format)) => {
             format.read(bytes, resolve).map(|scene| Content::Project {
                 scene: Box::new(scene),
@@ -176,7 +178,7 @@ fn base_name(path: &str) -> &str {
 fn parse(
     name: String,
     path: Option<&std::path::Path>,
-    bytes: &[u8],
+    bytes: &Arc<Vec<u8>>,
     mode: LoadMode,
     resolve: gw_io::Resolver,
     formats: &Formats,
@@ -210,13 +212,17 @@ fn parse(
 /// Parses every primary file among `files` (name, bytes), resolving the
 /// files they refer to among the others by name.
 #[cfg(target_arch = "wasm32")]
-fn parse_batch(files: &[(String, Vec<u8>)], mode: LoadMode, formats: &Formats) -> Vec<JobResult> {
+fn parse_batch(
+    files: &[(String, Arc<Vec<u8>>)],
+    mode: LoadMode,
+    formats: &Formats,
+) -> Vec<JobResult> {
     let resolve = |path: &str| {
         let wanted = base_name(path);
         files
             .iter()
             .find(|(name, _)| base_name(name).eq_ignore_ascii_case(wanted))
-            .map(|(_, bytes)| bytes.clone())
+            .map(|(_, bytes)| bytes.to_vec())
     };
     files
         .iter()
@@ -242,6 +248,12 @@ fn parse_in_background(
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let crash_message = format!("{}: the reader crashed", names.join(", "));
     let crash_tx = tx.clone();
+    // Shared with the formats: a sandboxed plugin's may read on its own
+    // worker, and keep a file after this stops waiting for it.
+    let files: Vec<_> = files
+        .into_iter()
+        .map(|(name, bytes)| (name, Arc::new(bytes)))
+        .collect();
     let parse = move || {
         for result in finish(parse_batch(&files, mode, &formats)) {
             let _ = tx.send((None, result));
@@ -440,7 +452,7 @@ impl Loader {
                     .or_else(|_| std::fs::read(dir.join(base_name(rel))))
                     .ok()
             };
-            let result = match std::fs::read(&path) {
+            let result = match std::fs::read(&path).map(Arc::new) {
                 Ok(bytes) => match parse(name, Some(&path), &bytes, mode, &resolve, &formats) {
                     JobResult::Loaded(Ok(mut loaded)) => {
                         loaded.path = Some(path.clone());
@@ -532,8 +544,8 @@ impl Loader {
         let extension = format.extensions().first().copied().unwrap_or_default();
         let filters = [(format.name(), extension)];
         let write = {
-            let format = Arc::clone(&format);
-            move |_: &str, out: &mut dyn WriteSeek| format.write(&cloud, antialiased, out)
+            let (format, cloud) = (Arc::clone(&format), Arc::new(cloud));
+            move |_: &str, out: &mut dyn WriteSeek| format.write_shared(cloud, antialiased, out)
         };
         self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write)
     }
@@ -760,7 +772,7 @@ mod tests {
         fn read_from(
             &self,
             path: Option<&std::path::Path>,
-            _: &[u8],
+            _: Arc<Vec<u8>>,
             _: gw_io::Resolver,
         ) -> Result<MeshScene, String> {
             let name = path.map_or("none".into(), |p| p.display().to_string());
@@ -777,7 +789,9 @@ mod tests {
         registry.register_mesh_format(WherePath);
         let formats = Formats::of(&registry);
         let read = |path: Option<&std::path::Path>| {
-            let content = read_with_formats("m.where", path, b"", &gw_io::mesh::no_files, &formats);
+            let empty = Arc::new(Vec::new());
+            let content =
+                read_with_formats("m.where", path, &empty, &gw_io::mesh::no_files, &formats);
             match content {
                 Ok(Content::Mesh(scene)) => scene.nodes[0].name.clone(),
                 _ => panic!("not read as a mesh"),

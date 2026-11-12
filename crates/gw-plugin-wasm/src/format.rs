@@ -253,10 +253,18 @@ impl SplatFormat for WasmFormat {
         self.info.can_write
     }
 
+    /// Copies `data`: the app calls [`Self::read_shared`].
     fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
+        self.read_shared(Arc::new(data.to_vec()))
+    }
+
+    /// The call owns the file: in the threaded web build it runs on the
+    /// plugin's worker, which a time limit may end after this has given up.
+    fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
         let file = FileState::new(self.template.limits.host_memory);
-        let file = self.template.file_call(file, |guest, store| {
-            engine::now(guest.call_read(store, &self.info.id, data, Resource::new_borrow(0)))
+        let id = self.info.id.clone();
+        let file = self.template.file_call(file, move |guest, store| {
+            engine::now(guest.call_read(store, &id, &data, Resource::new_borrow(0)))
         })?;
         Ok(SplatFile {
             cloud: file
@@ -266,9 +274,21 @@ impl SplatFormat for WasmFormat {
         })
     }
 
+    /// Copies `cloud`: the app calls [`Self::write_shared`].
     fn write(
         &self,
         cloud: &SplatCloud,
+        antialiased: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        self.write_shared(Arc::new(cloud.clone()), antialiased, out)
+    }
+
+    /// The call owns `cloud`, as [`Self::read_shared`]'s the file, and lends
+    /// it to the plugin on the thread it runs on.
+    fn write_shared(
+        &self,
+        cloud: Arc<SplatCloud>,
         antialiased: bool,
         out: &mut dyn std::io::Write,
     ) -> Result<(), String> {
@@ -276,10 +296,11 @@ impl SplatFormat for WasmFormat {
             antialiased,
             ..FileState::new(self.template.limits.host_memory)
         };
-        let file = CLOUD.set(cloud, || {
-            self.template.file_call(file, |guest, store| {
+        let id = self.info.id.clone();
+        let file = self.template.file_call(file, move |guest, store| {
+            CLOUD.set(&cloud, || {
                 let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                engine::now(guest.call_write(store, &self.info.id, cloud, output))
+                engine::now(guest.call_write(store, &id, cloud, output))
             })
         })?;
         out.write_all(&file.output).map_err(|e| e.to_string())

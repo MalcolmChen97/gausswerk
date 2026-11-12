@@ -1185,8 +1185,9 @@ wasmtime, for its epoch and memory limits. Steps:
      answer (`std::time::Instant` and so `recv_timeout` don't exist on the web;
      `thread::sleep` waits on an atomic): over the file time limit, or once the job's
      progress is cancelled, it asks the keeper to end that generation of the worker,
-     waits until it's ended, and fails. The keeper terminates it and starts the next,
-     with a new channel; calls queued behind the one ended give up unrun. A trap ends
+     waits until the next is in place, and fails. The keeper terminates it, starts the
+     next with a new channel, then marks the last ended; calls queued behind the one
+     ended give up unrun. A trap ends
      only the side instance, made again on the same worker. A host panic crashes the
      worker: its waiting callers give up, and the next call has it started again.
    - Checked in Chromium (release build, 16 threads; the pane hidden, so the page's
@@ -1196,15 +1197,22 @@ wasmtime, for its epoch and memory limits. Steps:
      endless `read` stopped at its limit ("it ran for 60015 ms, over its time limit of
      60000 ms"), the page answering menus meanwhile, then a file read on the new worker;
      Select Brightest 10% as a job; the endless job cancelled (~80 ms), then the next job
-     on a new worker.
+     on a new worker. Again with calls owning their data: the same, a read right after
+     the time limit going to the new worker at once, and 1M points saved through the
+     example's `.xyz` writer on its worker (41.6 MB, the page never busy over 30 ms).
+   - Calls own what they use (`'static`, through `LaneSend`), since `terminate` isn't
+     synchronous: a worker may go on for a moment after its caller gave up. The spike
+     erased a borrowed call's lifetime (`unsafe`) and waited 100 ms after terminating;
+     instead the format traits got shared variants, which the app calls:
+     `SplatFormat::read_shared(Arc<Vec<u8>>)` and `write_shared(Arc<SplatCloud>, ..)`,
+     and `MeshFormat::read_from` takes the bytes as an `Arc<Vec<u8>>` (default methods,
+     so built-in formats are unchanged; `gw-plugin-api`, not WIT). The loader holds a
+     file's bytes in an `Arc` from reading them, a save's cloud from making it. A mesh
+     write's `Catalog` and a job's request, snapshot and progress were owned already.
+     What a terminated worker held (its call, the file's bytes) is leaked, once per
+     call ended. Splat writes on the worker needed this anyway: `CLOUD` (the cloud lent
+     to the plugin's host functions) is a thread-local, set by the call where it runs.
    - Open, before it's more than a spike:
-     - Calls borrow from their caller (the file's bytes: `SplatFormat::read` takes
-       `&[u8]`), so the closure's lifetime is erased (`unsafe`). A caller returns only
-       once the answer came, its call was abandoned before it started, or its worker
-       ended. But `terminate` isn't synchronous: the thread may go on for a moment, so the
-       caller waits `GRACE` (100 ms) more, which is only safe in practice. To be sure,
-       calls should own what they read (the bytes in an `Arc`: a change to the formats'
-       traits in `gw-plugin-api`, not to WIT).
      - A worker terminated while it holds a lock in the shared memory leaves it locked:
        the allocator's would hang the app. The guest runs in memory of its own, so a call
        stuck in the plugin's code holds none; one ended inside a host function might.

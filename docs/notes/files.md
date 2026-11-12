@@ -23,7 +23,10 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   texture each). The loader calls `MeshFormat::read_from(path, data, resolve)` (default:
   `read`), passing the file's path natively; sandboxed formats use it to fetch referenced
   files from that folder and below only, never through the app's `Resolver`
-  (`gw-plugin-wasm/src/files.rs`).
+  (`gw-plugin-wasm/src/files.rs`). The loader holds each file's bytes in an `Arc` and
+  shares them (`read_from`, `SplatFormat::read_shared`; saves `write_shared` an
+  `Arc<SplatCloud>`): in the threaded web build a sandboxed format reads on the plugin's
+  worker, which may outlast the call (see `sandboxed-plugins.md`, step 7).
   A flattened export equals `layer::flatten_meshes` (`layer::tests`).
 - Project formats too (`gw_plugin_api::ProjectFormat`: `read` → `Scene` = `Arc<Document>` plus
   optional camera (`SceneCamera`: the orbit camera's target, yaw, pitch, distance, fov,

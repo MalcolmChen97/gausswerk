@@ -166,20 +166,29 @@ impl Template {
     ) -> Result<JobOutput, JobError> {
         // What the job asked for: its actions and edits.
         type Asked = (Vec<Action>, Vec<Edit>);
-        let call = |side: &mut crate::side::Side| {
+        // The call owns what it uses (see `LaneSend`): a snapshot of the
+        // snapshot (which copies nothing), the progress and the request.
+        let (shared, reporting) = (doc.clone(), progress.clone());
+        let JobRequest {
+            name,
+            job,
+            input,
+            sh_rest,
+        } = request;
+        let call = move |side: &mut crate::side::Side| {
             let crate::side::Side { store, jobs, .. } = side;
             let Some(guest) = jobs else {
                 return Ok(Err("the plugin has no jobs".into()));
             };
-            store.data_mut().job.progress = Some(progress.clone());
-            store.data_mut().job.sh_rest = Some(request.sh_rest);
+            store.data_mut().job.progress = Some(reporting);
+            store.data_mut().job.sh_rest = Some(sh_rest);
             let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-            let actions = host::DOCUMENT.set(&doc, || {
+            let actions = host::DOCUMENT.set(&shared, || {
                 edit::allowing(store, |store| {
                     engine::now(guest.call_run_job(
                         store,
-                        &request.job,
-                        &request.input,
+                        &job,
+                        &input,
                         doc_handle,
                         progress_handle,
                     ))
@@ -198,7 +207,7 @@ impl Template {
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
-            Ok((actions, edits)) => Ok(output(&request.name, actions, edits, &doc)),
+            Ok((actions, edits)) => Ok(output(&name, actions, edits, &doc)),
         }
     }
 
