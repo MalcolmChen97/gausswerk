@@ -69,9 +69,10 @@ jobs:
       # The threaded build at the top, the single-threaded one in `single-thread/`:
       # the threaded page opens that one where it can't be cross-origin isolated
       # (crates/gausswerk/web/isolation.js). A relative public URL lets the builds
-      # be served from any folder.
-      - run: bash crates/gausswerk/trunk-threads.sh build --release --public-url ./ --dist web-dist
-      - run: trunk build --release --public-url ./ --dist web-dist/single-thread
+      # be served from any folder. Both load sandboxed plugins (wasm-plugins), kept
+      # in the browser's storage.
+      - run: bash crates/gausswerk/trunk-threads.sh build --release --features wasm-plugins --public-url ./ --dist web-dist
+      - run: trunk build --release --features wasm-plugins --public-url ./ --dist web-dist/single-thread
       - run: cd web-dist && zip -r ../gausswerk-${{ github.ref_name }}-web.zip .
       - uses: actions/upload-artifact@v4
         with: { name: web, path: "gausswerk-*" }

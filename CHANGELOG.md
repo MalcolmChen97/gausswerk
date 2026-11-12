@@ -73,6 +73,12 @@ only.
 
 ### Sandboxed plugins
 
+- **Plugins on the web.** The web app loads sandboxed plugins too, installed the same way
+  (Help → Plugins → Install plugin…, or dropped on the window) and kept in the browser's
+  storage for the site. In the threaded build a plugin's file formats and jobs run on a
+  worker of its own, so the page stays responsive, a format over its time limit is
+  stopped and a job can be cancelled. In the single-threaded build they run on the page,
+  which waits for them. `?safe` in the address starts without plugins.
 - **Plugins run on a thread of their own**: the app never waits for one, even one that
   runs until its time limit. Their panels, overlays and tools show an answer from the
   frame after the one that asked, and a tool's pointer moves don't queue up while the
