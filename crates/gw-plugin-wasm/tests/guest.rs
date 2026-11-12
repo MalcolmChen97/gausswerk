@@ -771,6 +771,54 @@ fn minimal() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal-0.2.0.wasm")
 }
 
+/// What a plugin says about itself (its `gausswerk:manifest` section) is
+/// read before it runs, as its rights are. One without a manifest has
+/// none; one whose manifest isn't right isn't loaded, with why.
+#[test]
+fn a_plugins_manifest_is_read_before_it_starts() {
+    let Some(component) = component() else {
+        return;
+    };
+    let host = PluginHost::new(limits()).unwrap();
+    let prepared = host.prepare(component).expect("it's prepared");
+    let manifest = prepared.manifest().expect("a manifest");
+    assert_eq!(manifest.id, "gausswerk.example");
+    assert_eq!(manifest.version, "0.1.0");
+    assert_eq!(manifest.name.as_deref(), Some("WebAssembly Example"));
+    let reasons: BTreeSet<_> = manifest.reasons.keys().copied().collect();
+    assert_eq!(
+        reasons,
+        BTreeSet::from([Right::Edit, Right::Jobs, Right::Files])
+    );
+    let plugin = prepared.start().expect("it starts");
+    let id = plugin.manifest().map(|m| m.id.as_str());
+    assert_eq!(id, Some("gausswerk.example"));
+    assert!(host.prepare(&minimal()).unwrap().manifest().is_none());
+
+    // The same component with an id that isn't one in its section (as
+    // long, so the rest of the file stays as it was).
+    let bytes = std::fs::read(component).unwrap();
+    let find = |what: &[u8], from: usize| {
+        let found = bytes[from..].windows(what.len()).position(|w| w == what);
+        from + found.expect("in the file")
+    };
+    let (good, bad) = (b"\"gausswerk.example\"", b"\"Gausswerk.example\"");
+    let at = find(good, find(b"gausswerk:manifest", 0));
+    let mut broken = bytes.clone();
+    broken[at..at + bad.len()].copy_from_slice(bad);
+    let dir = cache_dir("broken-manifest");
+    std::fs::write(dir.join("broken.wasm"), broken).unwrap();
+    let Err(e) = host.prepare(&dir.join("broken.wasm")) else {
+        panic!("loaded with a broken manifest");
+    };
+    let why = format!("{e:#}");
+    assert!(
+        why.contains("its manifest (`gausswerk:manifest`) isn't right"),
+        "{why}"
+    );
+    assert!(why.contains("isn't `author.plugin`"), "{why}");
+}
+
 #[test]
 fn a_plugin_with_only_menus_has_nothing_else() {
     let host = PluginHost::new(limits()).unwrap();

@@ -843,7 +843,9 @@ How the contract changes from here:
 
 ## Plan: the web, finding plugins, calls off the UI thread
 
-Status: planned, nothing implemented. Worked out from two spikes (2026-10-27, outside
+Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins'
+manifests read (see Finding and keeping plugins); the rest planned. Worked out from two
+spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
 and plugin calls that don't block the UI thread (which the web needs for time limits,
@@ -912,7 +914,10 @@ Not only the web's problem: the desktop finds plugins in a folder, and the web h
   version, description, homepage and a reason for each right, read without running the
   plugin as its rights are read from its imports. The rights would then be kept by id,
   with a hash of the bytes so an update is noticed. A component without the section
-  keeps its file name as its id.
+  keeps its file name as its id. Done: the section and its checks (`manifest.rs`,
+  `docs/plugins.md`, "Manifest"), with an SDK macro; the contract version comes from the
+  imports, as before, rather than the manifest. Left: the app showing it and keeping
+  rights by id.
 - **A catalog**, after Blender's extensions (4.2 and later): a *repository* is the URL of
   an index (JSON: id, version, contract version, download URL, sha256, size, rights,
   description); there's a default one and users can add others. The same on both

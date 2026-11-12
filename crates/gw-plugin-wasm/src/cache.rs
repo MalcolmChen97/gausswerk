@@ -32,13 +32,13 @@ pub(crate) fn compile(
     engine: &Engine,
     cache: Option<&Path>,
     path: &Path,
+    bytes: &[u8],
 ) -> wasmtime::Result<(Component, bool)> {
-    let bytes = std::fs::read(path)?;
     let Some(dir) = cache else {
-        return Ok((Component::from_binary(engine, &bytes)?, false));
+        return Ok((Component::from_binary(engine, bytes)?, false));
     };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let file = dir.join(format!("{stem}-{}.{EXTENSION}", key(engine, &bytes)));
+    let file = dir.join(format!("{stem}-{}.{EXTENSION}", key(engine, bytes)));
     match read(engine, &file) {
         Ok(Some(component)) => {
             remove_others(dir, &stem, &file);
@@ -47,7 +47,7 @@ pub(crate) fn compile(
         Ok(None) => {}
         Err(e) => log::warn!("{}: compiling again: {e:#}", file.display()),
     }
-    let component = Component::from_binary(engine, &bytes)?;
+    let component = Component::from_binary(engine, bytes)?;
     // `serialize` gives the compiled code, as `deserialize` takes it back;
     // `write` adds its checksum.
     match component.serialize() {

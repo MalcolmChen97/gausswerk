@@ -1070,7 +1070,43 @@ An interface imported for its types alone adds nothing: every mesh format import
 an update loads without a question as long as it calls nothing that adds a right; one
 that does is asked about again, its new rights marked. A plugin the user refused isn't
 asked about again until its rights change (Help → Plugins can still allow it). A plugin
-can't yet say why it needs a right.
+says why it needs each right in its manifest (below).
+
+### Manifest
+
+A plugin can say who it is and why it wants its rights in a custom section of its
+component named `gausswerk:manifest`, holding JSON, which the app reads without running
+it (as it reads the rights from its imports):
+
+```json
+{
+  "id": "you.trees",
+  "version": "1.2.0",
+  "name": "Trees",
+  "description": "Finds trees in a scan and selects them.",
+  "homepage": "https://example.com/trees",
+  "rights": {
+    "edit": "Deletes the trees it finds, if you ask it to.",
+    "jobs": "Looks for trees in the background."
+  }
+}
+```
+
+- `id` (required): `author.plugin`, two or more parts of lowercase letters, digits, `-`
+  and `_` joined by dots, 64 characters at most. The same for every version of the plugin,
+  and no one else's: it names the plugin whatever its file is called.
+- `version` (required): letters, digits, `.`, `-` and `+` (semver suits).
+- `name`, `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown
+  before the plugin has run.
+- `rights`: a reason for some or all of its rights, by key (`scene`, `edit`, `jobs`,
+  `files`; 300 characters each). It explains a right; it can't grant one.
+
+Fields the app doesn't know are skipped, so later versions can add some. A manifest that
+isn't right (an id that isn't one, an unknown right, a field too long) keeps the plugin
+from loading, with why in the log; a plugin without one is named by its file. In Rust,
+`gausswerk_plugin::manifest!("gausswerk.json")` puts the file (next to `Cargo.toml`) in
+the section, as the example does. In another language, add the section with your linker
+(or `wasm-tools`).
 
 ## Rules
 

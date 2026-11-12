@@ -276,6 +276,43 @@ pub trait Plugin {
     }
 }
 
+/// Puts the JSON file at `$path` (from the crate's root, where its
+/// `Cargo.toml` is) in the component as its manifest: a custom section
+/// named `gausswerk:manifest`, which the app reads without running the
+/// plugin. It says who the plugin is (an `id` such as `"you.trees"`, the
+/// same for every version), its `version`, and optionally its `name`,
+/// `description`, `homepage` and why it wants each right (`rights`: right
+/// keys to reasons). See `docs/plugins.md`, "Manifest". Once per plugin,
+/// at the top level of its crate:
+///
+/// ```ignore
+/// gausswerk_plugin::manifest!("gausswerk.json");
+/// ```
+#[macro_export]
+macro_rules! manifest {
+    ($path:literal) => {
+        const _: () = {
+            const BYTES: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path));
+            // A static with a section of its own becomes a custom section
+            // of the module; `used` keeps the linker from dropping it, as
+            // nothing reads it.
+            #[unsafe(link_section = "gausswerk:manifest")]
+            #[used]
+            static MANIFEST: [u8; BYTES.len()] = {
+                // Copied byte by byte: a `const` can't index a slice into an
+                // array of a length it computes any other way yet.
+                let mut bytes = [0u8; BYTES.len()];
+                let mut i = 0;
+                while i < bytes.len() {
+                    bytes[i] = BYTES[i];
+                    i += 1;
+                }
+                bytes
+            };
+        };
+    };
+}
+
 /// Makes `$plugin`, a type implementing [`Plugin`], the component's
 /// exports. Once per plugin, at the top level of its crate.
 #[macro_export]

@@ -12,6 +12,11 @@ gw-plugin-kit.workspace = true
 log = "0.4.34"
 # Lends the document to the plugin's calls back into the host.
 scoped-tls = "1.0.1"
+# The manifest a plugin carries in a custom section (`manifest.rs`): JSON,
+# found in the component by wasmparser (wasmtime's version of it).
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.140"
+wasmparser = { version = "0.261.0", default-features = false, features = ["std", "component-model"] }
 # Keys the compiled plugins kept between runs (`cache.rs`).
 sha2 = { version = "0.10.9", default-features = false }
 # Only what running components needs: no WAT parser, GC or profiler. Not

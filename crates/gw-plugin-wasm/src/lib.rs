@@ -28,7 +28,8 @@
 //!
 //! What a plugin can do (its [`Right`]s) is read from what it imports,
 //! before it starts ([`PluginHost::prepare`]), so the app can ask the user
-//! first (see `rights.rs`).
+//! first (see `rights.rs`), with what it says about itself in its
+//! [`Manifest`], if it has one (see `manifest.rs`).
 
 mod answer;
 mod cache;
@@ -39,6 +40,7 @@ mod format;
 mod gizmo;
 mod host;
 mod job;
+mod manifest;
 mod mesh;
 mod panel;
 mod rights;
@@ -73,6 +75,7 @@ use calls::Calls;
 pub use calls::wait_for_calls;
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
+pub use manifest::Manifest;
 pub use mesh::MAX_TEXTURE_SIDE;
 pub use panel::{MAX_SHAPES, check_shapes};
 pub use rights::{Right, rights_of};
@@ -207,7 +210,12 @@ impl PluginHost {
     /// and reads its rights from its imports, without starting it: none of
     /// its code has run yet.
     pub fn prepare(&self, path: &Path) -> wasmtime::Result<Prepared> {
-        let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path)?;
+        let bytes = std::fs::read(path)?;
+        let (component, cached) =
+            cache::compile(&self.engine, self.cache.as_deref(), path, &bytes)?;
+        let manifest = manifest::read(&bytes).map_err(|why| {
+            wasmtime::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
+        })?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         // The names of what it imports, which a compiled component from the
         // cache has as well as one compiled now.
@@ -251,6 +259,7 @@ impl PluginHost {
             path: path.to_owned(),
             cached,
             rights,
+            manifest,
         })
     }
 
@@ -282,6 +291,7 @@ pub struct Prepared {
     path: PathBuf,
     cached: bool,
     rights: BTreeSet<Right>,
+    manifest: Option<Manifest>,
 }
 
 impl Prepared {
@@ -293,6 +303,11 @@ impl Prepared {
     /// The file it was loaded from.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// What it says about itself, if it says anything.
+    pub fn manifest(&self) -> Option<&Manifest> {
+        self.manifest.as_ref()
     }
 
     /// The file's name, without its folder.
@@ -307,6 +322,7 @@ impl Prepared {
             path,
             cached,
             rights,
+            manifest,
         } = self;
         let limits = template.limits;
         let template = Arc::new(template);
@@ -372,6 +388,7 @@ impl Prepared {
             path,
             cached,
             rights,
+            manifest,
             menu_items,
             panels: panel_infos,
             formats: format_infos,
@@ -1131,6 +1148,7 @@ pub struct WasmPlugin {
     /// Its compiled code came from the cache.
     cached: bool,
     rights: BTreeSet<Right>,
+    manifest: Option<Manifest>,
     menu_items: Vec<PluginMenuItem>,
     panels: Vec<panels::PanelInfo>,
     formats: Vec<formats::FormatInfo>,
@@ -1154,6 +1172,11 @@ impl WasmPlugin {
     /// What it can do, from what it imports.
     pub fn rights(&self) -> &BTreeSet<Right> {
         &self.rights
+    }
+
+    /// What it says about itself, if it says anything.
+    pub fn manifest(&self) -> Option<&Manifest> {
+        self.manifest.as_ref()
     }
 
     /// Runs menu item `id` on `doc`, for the actions it returns (the

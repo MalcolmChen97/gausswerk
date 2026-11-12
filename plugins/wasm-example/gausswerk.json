@@ -1,0 +1,12 @@
+{
+  "id": "gausswerk.example",
+  "version": "0.1.0",
+  "name": "WebAssembly Example",
+  "description": "Shows what a sandboxed plugin can do: menu items, panels, tools, file formats and background jobs.",
+  "homepage": "https://github.com/Mistale/gausswerk",
+  "rights": {
+    "edit": "Its menu items, panels and tools delete, recolor and add splats.",
+    "jobs": "Isolated Splats and Select Brightest 10% count in the background.",
+    "files": "Its mesh list format reads the meshes the list names, from its folder."
+  }
+}

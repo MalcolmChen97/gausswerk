@@ -387,6 +387,17 @@
   the time after; an update with new rights marked, refused, not asked again, and
   allowed from the list. `guest.rs` checks the example's rights (all four, before it
   starts and from the cache) and the 0.1.0 fixture's (`Scene`).
+- Plugin manifests (`gw-plugin-wasm/src/manifest.rs`; `docs/plugins.md`, "Manifest"):
+  `prepare` reads the file's bytes once (`cache::compile` takes them) and
+  `manifest::read` walks them with `wasmparser::Parser::parse_all`, which goes into the
+  core modules too: a Rust plugin's `#[link_section = "gausswerk:manifest"]` static ends
+  up in its core module's custom sections (and, unused, in a data segment too, about as
+  many bytes again). More than one section, JSON that doesn't parse (serde, unknown
+  fields skipped) or a field that fails its check (`check_id`: `author.plugin`; lengths;
+  no control characters; `http(s)` homepage; right keys) fails `prepare`. `Prepared` and
+  `WasmPlugin` have `manifest()`. The SDK's `manifest!(path)` makes the static from
+  `include_bytes!` (copied into an array of its length in a `const` block, as a static's
+  type needs the length). The app doesn't use it yet.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

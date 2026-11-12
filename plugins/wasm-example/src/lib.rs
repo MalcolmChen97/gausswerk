@@ -954,3 +954,5 @@ fn toggle_colors() -> Vec<Action> {
 }
 
 gausswerk_plugin::export!(Example);
+// Who it is and why it wants its rights, read by the app before it runs.
+gausswerk_plugin::manifest!("gausswerk.json");
