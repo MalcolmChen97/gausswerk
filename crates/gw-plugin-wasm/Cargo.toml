@@ -60,6 +60,8 @@ wcmp-wasm-core-web = "0.1.2"
 anyhow = "1.0.100"
 # Hides JavaScript Promise Integration from the backend (see `engine.rs`).
 js-sys = "0.3"
+# Makes a plugin's side instance again after it stopped (`side.rs`).
+wasm-bindgen-futures = "0.4"
 
 [dev-dependencies]
 # Draws panels in tests, without a GPU.

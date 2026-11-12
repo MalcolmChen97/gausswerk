@@ -847,7 +847,8 @@ Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins
 manifests read, rights kept by id and plugins installed from a file on the desktop
 (see Finding and keeping plugins); on the web, plugins run on wcmp and are installed
 into the browser's storage (see Order), with their memory limited and calls marked
-(step 4), without formats or jobs yet; a worker per plugin and the rest planned. Worked out from two
+(step 4), and their formats and jobs run in a second instance (step 6) in the
+single-threaded build; a worker per plugin and the rest planned. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -1139,3 +1140,24 @@ wasmtime, for its epoch and memory limits. Steps:
    engine adds to the bundle of every visitor (a second bundle fetched with the first
    plugin, as above, would spare that). Errors made by the host read as on the desktop
    (`why`).
+6. **Formats and jobs on the web** (done 2026-11-12: `side.rs`). Natively each file and
+   job gets a fresh instance from the `InstancePre`, on a worker thread. On the web
+   instantiating waits for the browser (wcmp's backend always instantiates through
+   `WebAssembly.instantiate`, a promise; a synchronous `new WebAssembly.Instance` would
+   need a change to it), and a format's `read` can't wait. So each plugin with formats or
+   jobs gets a second instance, its side instance, made as it starts (`start_async` waits
+   for it) and reused: every call gets its store's data afresh, but the guest's memory
+   carries over. A trap, or a format's call over its file time limit (measured, as calls
+   can't be stopped), ends only the side instance, as natively only that file's; another
+   is made in the background (`spawn_local`), and calls meanwhile fail saying so. Side
+   calls are marked as the plugin's others, so an endless one switches the plugin off at
+   the next start. The browser's objects stay on their thread: side instances are kept in
+   a thread-local map, and the `Send + Sync` `Template` holds a key. The single-threaded
+   build runs formats and jobs on the UI thread, where the plugin started; a job then
+   holds the page until it's done, and can't be cancelled. The threaded build runs them
+   on workers, which have no side instance: they fail there, saying so, until calls can
+   be sent to the UI thread (or each plugin has its worker). Along with it, the host's
+   memory for a plugin (`Limits::host_memory`) is 2 GB on the web: 4 GB, natively's, is 0
+   in wasm32's `usize`, which turned away every file a format read. Checked in
+   Chromium: an `.xyz` file read by the example's format, its isolated-splats job, and a
+   format that traps twice, then a file read by a side instance made again.

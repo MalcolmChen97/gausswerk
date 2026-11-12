@@ -457,6 +457,12 @@
   rights before judging them (`allowed` cleared, `refused` set to what they want), with
   an error notice each. `?safe` (`safe()`, `UrlSearchParams`) skips reading storage,
   leaving the marks, with an info notice; the Plugins window says they're not loaded.
+- Formats and jobs on the web: the app does nothing of its own. A plugin's formats join
+  the loader's when it registers (`register_late`), and its jobs go through `run_job` as
+  any; in the single-threaded build both run on the UI thread (`Background` runs a job
+  one poll after it's asked for, the loader parses inline), which is where
+  `gw-plugin-wasm` keeps the plugin's side instance. In the threaded build they run on
+  workers, which have none, and fail saying so.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

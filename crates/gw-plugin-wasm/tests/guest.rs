@@ -1258,7 +1258,6 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_plugins_format_writes_and_reads_files_on_another_thread() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1270,15 +1269,13 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
     // On a thread of its own, as the app's loader does, while the plugin's
     // instance stays on this one: each call starts a fresh instance there.
     let formats: Vec<Arc<dyn SplatFormat>> = registry.formats().to_vec();
-    let (data, read) = std::thread::spawn(move || {
+    let (data, read) = elsewhere(move || {
         let xyz = formats.iter().find(|f| f.name() == "Point list (.xyz)");
         let mut data = Vec::new();
         xyz.unwrap().write(document().splats(), false, &mut data)?;
         let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
         format.read(&data).map(|read| (data, read))
     })
-    .join()
-    .unwrap()
     .expect("written and read");
     assert!(data.starts_with(b"# x y z r g b\n0 0 0 128 128 128\n1 0 0 255 255 255\n"));
 
@@ -1296,7 +1293,6 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let limits = Limits {
         file_time: Duration::from_millis(300),
@@ -1322,15 +1318,57 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     assert!(lists.contains("don't agree"), "{lists}");
     let grow = read("a.txt", b"misbehave:grow");
     assert!(grow.contains("64 MB"), "{grow}");
-    let started = Instant::now();
-    let endless = read("a.txt", b"misbehave:loop");
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(
-        endless.contains("stopped") && endless.contains("interrupt"),
-        "{endless}"
-    );
+    // On wcmp nothing stops a call while it runs.
+    #[cfg(not(wcmp))]
+    {
+        let started = Instant::now();
+        let endless = read("a.txt", b"misbehave:loop");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            endless.contains("stopped") && endless.contains("interrupt"),
+            "{endless}"
+        );
+    }
 
     // Only that file's instance stopped: the plugin carries on.
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
+    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
+}
+
+/// On wcmp a format's call over its time limit can't be stopped, but it
+/// fails once it returns, and ends only the plugin's side instance, which is
+/// made again: the next file and the plugin's menus carry on.
+#[test]
+#[cfg(wcmp)]
+fn a_format_over_its_time_limit_fails_once_it_returns_on_wcmp() {
+    let Some(plugin) = load(Limits {
+        file_time: Duration::ZERO,
+        ..limits()
+    }) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let formats = registry.formats().to_vec();
+    let xyz = format_for(
+        &formats, "a.xyz", b"1 2 3
+",
+    )
+    .expect("a format");
+    for _ in 0..2 {
+        let why = xyz
+            .read(
+                b"1 2 3
+",
+            )
+            .err()
+            .expect("over its limit");
+        assert!(
+            why.contains("the plugin stopped: it ran for")
+                && why.ends_with("over its time limit of 0 ms"),
+            "{why}"
+        );
+    }
     let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
     assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
 }
@@ -1347,19 +1385,38 @@ fn take_job(actions: &mut Vec<ToolAction>) -> Option<Job> {
 }
 
 /// Runs `job` on a thread of its own, as the app does, cancelling it after
-/// `cancel` if given.
+/// `cancel` if given. On wcmp, on this one, where the plugin started, as
+/// the single-threaded web build does: nothing can cancel it there while it
+/// runs.
 fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
     let progress = job.handle.progress().clone();
-    let worker = std::thread::spawn(move || (job.work)(&progress));
-    if let Some(after) = cancel {
-        std::thread::sleep(after);
-        job.handle.cancel();
+    #[cfg(wcmp)]
+    {
+        assert!(cancel.is_none(), "jobs can't be cancelled on wcmp");
+        (job.work)(&progress)
     }
-    worker.join().expect("the job doesn't panic")
+    #[cfg(not(wcmp))]
+    {
+        let worker = std::thread::spawn(move || (job.work)(&progress));
+        if let Some(after) = cancel {
+            std::thread::sleep(after);
+            job.handle.cancel();
+        }
+        worker.join().expect("the job doesn't panic")
+    }
+}
+
+/// `f`'s result, run on a thread of its own as the app's loader does. On
+/// wcmp, on this one, as the single-threaded web build does: the plugin's
+/// formats run where it started there (`side.rs`).
+fn elsewhere<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    #[cfg(wcmp)]
+    return f();
+    #[cfg(not(wcmp))]
+    std::thread::spawn(f).join().unwrap()
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_panel_starts_a_job_that_selects_in_the_background() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1409,7 +1466,6 @@ fn filter_selection(actions: &[ToolAction]) -> Option<(f32, &str)> {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1422,11 +1478,14 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
         take_job(&mut actions).expect("a job asked for")
     };
 
-    // It never checks: the host stops it.
-    let started = Instant::now();
-    let endless = run_job(job("Endless Job", &doc), Some(Duration::from_millis(200)));
-    assert_eq!(endless.err(), Some(JobError::Cancelled));
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // It never checks: the host stops it (not on wcmp, where nothing can).
+    #[cfg(not(wcmp))]
+    {
+        let started = Instant::now();
+        let endless = run_job(job("Endless Job", &doc), Some(Duration::from_millis(200)));
+        assert_eq!(endless.err(), Some(JobError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 
     // Its edit, then its GPU work in the order asked, then its status.
     let Ok(output) = run_job(job("GPU Job", &doc), None) else {
@@ -1459,7 +1518,6 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1612,7 +1670,6 @@ fn edits_are_made_in_order_and_checked_first() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_deletes_splats_once_its_done() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1693,7 +1750,6 @@ fn a_plugin_reads_the_higher_sh_and_sets_them_back() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2836,7 +2892,6 @@ endsolid tri
 ";
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2865,14 +2920,12 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
         scene.nodes.push(node);
     }
     // On a thread of its own, as the app's saver and loader do.
-    let (text, read) = std::thread::spawn(move || {
+    let (text, read) = elsewhere(move || {
         let mut data = Vec::new();
         stl.write(&scene, &mut data)?;
         let read = stl.read(&data, &|_| None)?;
         Ok::<_, String>((String::from_utf8(data).unwrap(), read))
     })
-    .join()
-    .unwrap()
     .expect("written and read");
     assert!(
         text.starts_with("solid gausswerk\nfacet normal 0 0 1\n"),
@@ -2893,7 +2946,6 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_mesh_list_fetches_the_files_it_names_from_its_folder() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2966,7 +3018,6 @@ stl ./parts/tri.stl 0 0 3
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn the_resolver_keeps_to_the_files_folder() {
     let limits = Limits {
         host_memory: 1 << 20,
@@ -3055,7 +3106,6 @@ fn the_resolver_keeps_to_the_files_folder() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn meshes_that_dont_add_up_are_turned_away_with_a_reason() {
     let limits = Limits {
         host_memory: 64 << 20,

@@ -22,7 +22,8 @@
 //! it answers with selection strokes and marks to draw (see `tool.rs` and
 //! `gizmo.rs`). Its file formats and background jobs run on worker
 //! threads, each call in a fresh instance (see `format.rs`,
-//! `mesh.rs` and `job.rs`); a mesh format may fetch the files a file refers
+//! `mesh.rs` and `job.rs`; on the web, in a second instance kept for them,
+//! `side.rs`); a mesh format may fetch the files a file refers
 //! to, from its folder only (see `files.rs`). Compiled code can be kept
 //! between runs (see `cache.rs`).
 //!
@@ -48,6 +49,8 @@ mod memory;
 mod mesh;
 mod panel;
 mod rights;
+#[cfg(wcmp)]
+mod side;
 mod tool;
 #[cfg(wcmp)]
 mod wasi;
@@ -177,7 +180,12 @@ impl Default for Limits {
             view_time: Duration::from_millis(50),
             file_time: Duration::from_secs(60),
             memory: 1 << 30,
+            // On the web the app's whole memory is 4 GB (a 32-bit
+            // `usize`, where 4 << 30 would be 0): half of it.
+            #[cfg(not(target_arch = "wasm32"))]
             host_memory: 4 << 30,
+            #[cfg(target_arch = "wasm32")]
+            host_memory: 2 << 30,
         }
     }
 }
@@ -419,6 +427,7 @@ impl PluginHost {
             jobs: exports
                 .iter()
                 .any(|name| name.starts_with("gausswerk:plugin/jobs@")),
+            side: side::Key::new(),
         };
         Ok(Prepared {
             template,
@@ -559,6 +568,19 @@ impl Prepared {
             .linker
             .instantiate(&mut store, &linked.component)
             .await?;
+        // Its formats and jobs get an instance of their own (`side.rs`).
+        if self.template.jobs || formats::Guest::new(&instance).is_ok() {
+            let template = &self.template;
+            let (name, limits, jobs) = (template.name.clone(), template.limits, template.jobs);
+            let source = side::Source {
+                engine: linked.engine.clone(),
+                linker: Rc::clone(&linked.linker),
+                component: linked.component.clone(),
+                state: Box::new(move || new_state(&name, limits, jobs)),
+                marking: Marking::new(self.id(), linked.marks.clone()),
+            };
+            side::start(&self.template.side, source).await;
+        }
         self.started(store, instance)
     }
 
@@ -628,19 +650,10 @@ impl Prepared {
         let menu_items = ask!(menus, call_menu_items);
         let panel_infos = ask!(panels, call_panels);
         let tool_infos = ask!(tools, call_tools);
-        // Formats run in fresh instances, on worker threads, which wcmp
-        // can't make yet (a store there holds the browser's objects, which
-        // stay on their thread): not asked for there.
-        #[cfg(not(wcmp))]
         let (format_infos, mesh_format_infos) = (
             ask!(formats, call_formats),
             ask!(formats, call_mesh_formats),
         );
-        #[cfg(wcmp)]
-        let (format_infos, mesh_format_infos) = {
-            let _ = formats;
-            (Vec::new(), Vec::new())
-        };
         let owners = panel_infos
             .iter()
             .map(|p| Owner::Panel(p.id.clone()))
@@ -748,15 +761,35 @@ pub(crate) struct Template {
     formats: Option<formats::GuestIndices>,
     #[cfg(not(wcmp))]
     jobs: Option<jobs::GuestIndices>,
-    /// Whether it exports `jobs`: it may then ask for one, which fails
-    /// when run (see [`NOT_ON_THE_WEB`]).
+    /// Whether it exports `jobs`, so it may ask for one.
     #[cfg(wcmp)]
     jobs: bool,
+    /// Its formats' and jobs' instance, on wcmp (see `side.rs`).
+    #[cfg(wcmp)]
+    side: side::Key,
 }
 
-/// Why formats and jobs don't run on wcmp (see [`Prepared::start`]).
-#[cfg(wcmp)]
-pub(crate) const NOT_ON_THE_WEB: &str = "plugins' formats and jobs don't run on the web yet";
+/// The data of a store for one instance of plugin `name`, which exports
+/// `jobs` if `jobs`.
+fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
+    State {
+        name: name.to_owned(),
+        // Nothing granted but stderr, so a guest's panic message shows.
+        #[cfg(not(wcmp))]
+        wasi: WasiCtxBuilder::new().inherit_stderr().build(),
+        #[cfg(wcmp)]
+        stderr: wasi::StderrLines::new(name),
+        table: ResourceTable::new(),
+        #[cfg(not(wcmp))]
+        limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
+        file: Default::default(),
+        mesh: Default::default(),
+        files: Default::default(),
+        job: job::JobState::new(jobs),
+        edit: edit::EditState::new(limits.host_memory),
+        tool: Default::default(),
+    }
+}
 
 impl Template {
     /// The data of a store for one instance.
@@ -765,25 +798,7 @@ impl Template {
         let jobs = self.jobs.is_some();
         #[cfg(wcmp)]
         let jobs = self.jobs;
-        State {
-            name: self.name.clone(),
-            // Nothing granted but stderr, so a guest's panic message shows.
-            #[cfg(not(wcmp))]
-            wasi: WasiCtxBuilder::new().inherit_stderr().build(),
-            #[cfg(wcmp)]
-            stderr: wasi::StderrLines::new(&self.name),
-            table: ResourceTable::new(),
-            #[cfg(not(wcmp))]
-            limits: StoreLimitsBuilder::new()
-                .memory_size(self.limits.memory)
-                .build(),
-            file: Default::default(),
-            mesh: Default::default(),
-            files: Default::default(),
-            job: job::JobState::new(jobs),
-            edit: edit::EditState::new(self.limits.host_memory),
-            tool: Default::default(),
-        }
+        new_state(&self.name, self.limits, jobs)
     }
 
     /// A store for one instance, with the plugin's limits.
@@ -794,25 +809,42 @@ impl Template {
         store
     }
 
-    /// See [`NOT_ON_THE_WEB`].
+    /// Calls `f` with the plugin's `formats` exports in its side instance
+    /// (`side.rs`), with `file` in its store and the time limit for files,
+    /// and returns what `file` holds then. A trap ends only the side
+    /// instance: the plugin's menus, panels and tools carry on.
     #[cfg(wcmp)]
     fn file_call(
         &self,
-        _: format::FileState,
-        _: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
+        file: format::FileState,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
     ) -> Result<format::FileState, String> {
-        Err(NOT_ON_THE_WEB.into())
+        self.mesh_call(
+            |state| state.file = file,
+            f,
+            |state| std::mem::take(&mut state.file),
+        )
     }
 
-    /// See [`NOT_ON_THE_WEB`].
+    /// As [`Self::file_call`], for mesh formats: `setup` readies the store
+    /// for `f`, and `take` takes what it made.
     #[cfg(wcmp)]
     fn mesh_call<R>(
         &self,
-        _: impl FnOnce(&mut State),
-        _: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
-        _: impl FnOnce(&mut State) -> R,
+        setup: impl FnOnce(&mut State),
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
+        take: impl FnOnce(&mut State) -> R,
     ) -> Result<R, String> {
-        Err(NOT_ON_THE_WEB.into())
+        let limit = Some(self.limits.file_time);
+        side::call(&self.side, &self.name, limit, |side| {
+            let side::Side { store, formats, .. } = side;
+            let Some(guest) = formats else {
+                return Ok(Err("the plugin has no formats".into()));
+            };
+            setup(store.data_mut());
+            let result = f(guest, store)?;
+            Ok(result.map(|()| take(store.data_mut())))
+        })
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, with `file` in

@@ -68,7 +68,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
   menu items, panels, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
-  the browser's storage, with no formats or jobs yet, and calls not stopped at their limit).
+  the browser's storage, with calls not stopped at their limit, and formats and jobs on
+  the page's thread, not yet in the threaded build).
   Keep the WIT file additive within its minor version (never change a type or exported
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with

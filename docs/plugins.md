@@ -678,8 +678,10 @@ user allows what it can do (see [Rights](#rights)). It runs in a sandbox: it can
 it only reads what the app lends it and returns what it wants done. Each call has a
 5 s time limit and the plugin a 1 GB memory limit; a plugin that runs over, or crashes,
 is switched off and the app carries on. On the web (`trunk serve --features
-wasm-plugins`) plugins run on another engine, wcmp, and their file formats and jobs don't
-run there yet. The memory limit holds there; the time limit can't stop a call yet: one
+wasm-plugins`) plugins run on another engine, wcmp; their file formats and jobs run in a
+second instance of the plugin, on the page's thread (the threaded build can't run them
+yet), so a job there holds up the page until it's done and can't be cancelled. The
+memory limit holds there; the time limit can't stop a call yet: one
 that runs over switches the plugin off once it returns, and one that never returns hangs
 the page, after which the next start switches that plugin off (`?safe` in the address
 starts without plugins). The design, and what may come next, is in

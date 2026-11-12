@@ -3,7 +3,7 @@
 //! once that call returns, the host takes a snapshot of the document (which
 //! copies nothing) and hands the app a job that runs `run-job` on it on a
 //! worker thread, in a fresh instance of the plugin started from its
-//! [`Template`].
+//! [`Template`] (on the web, in its side instance, `side.rs`).
 
 use crate::engine;
 use crate::engine::Resource;
@@ -18,7 +18,6 @@ use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Edit};
-#[cfg(not(wcmp))]
 use crate::host;
 use crate::host::State;
 use crate::{Action, Template};
@@ -28,8 +27,6 @@ use crate::{Action, Template};
 pub struct LentProgress;
 
 /// A job a plugin asked for.
-// Unused on wcmp, where jobs don't run yet.
-#[cfg_attr(wcmp, allow(dead_code))]
 pub(crate) struct JobRequest {
     name: String,
     job: String,
@@ -157,11 +154,44 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
 }
 
 impl Template {
-    /// Jobs don't run on wcmp yet: see [`crate::NOT_ON_THE_WEB`]. (A plugin
-    /// there can't start one, so this isn't called.)
+    /// Runs a job in the plugin's side instance (`side.rs`), with `doc`
+    /// lent to it. No time limit, as natively; but nothing can cancel it
+    /// while it runs, on the UI thread, which waits for it.
     #[cfg(wcmp)]
-    fn run_job(&self, _: JobRequest, _: Snapshot, _: &Progress) -> Result<JobOutput, JobError> {
-        Err(JobError::Failed(crate::NOT_ON_THE_WEB.into()))
+    fn run_job(
+        &self,
+        request: JobRequest,
+        doc: Snapshot,
+        progress: &Progress,
+    ) -> Result<JobOutput, JobError> {
+        // What the job asked for: its actions and edits.
+        type Asked = (Vec<Action>, Vec<Edit>);
+        let asked = crate::side::call(&self.side, &self.name, None, |side| {
+            let crate::side::Side { store, jobs, .. } = side;
+            let Some(guest) = jobs else {
+                return Ok(Err("the plugin has no jobs".into()));
+            };
+            store.data_mut().job.progress = Some(progress.clone());
+            store.data_mut().job.sh_rest = Some(request.sh_rest);
+            let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
+            let actions = host::DOCUMENT.set(&doc, || {
+                edit::allowing(store, |store| {
+                    engine::now(guest.call_run_job(
+                        store,
+                        &request.job,
+                        &request.input,
+                        doc_handle,
+                        progress_handle,
+                    ))
+                })
+            })?;
+            Ok::<_, engine::Error>(actions.map(|actions| -> Asked { (actions, edit::take(store)) }))
+        });
+        match asked {
+            _ if progress.is_cancelled() => Err(JobError::Cancelled),
+            Err(why) => Err(JobError::Failed(why)),
+            Ok((actions, edits)) => Ok(output(&request.name, actions, edits, &doc)),
+        }
     }
 
     /// Runs a job in a fresh instance, on this thread, with `doc` lent to
@@ -226,8 +256,6 @@ impl Template {
 /// the editor's context, and its last status as the message. `doc` is the
 /// snapshot it ran on, the same as the app's document when the job's
 /// output is applied.
-// Unused on wcmp, where jobs don't run yet.
-#[cfg_attr(wcmp, allow(dead_code))]
 fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Snapshot) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {
