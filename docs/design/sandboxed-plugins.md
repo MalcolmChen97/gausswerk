@@ -846,8 +846,8 @@ How the contract changes from here:
 Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins'
 manifests read, rights kept by id and plugins installed from a file on the desktop
 (see Finding and keeping plugins); on the web, plugins run on wcmp and are installed
-into the browser's storage (see Order), without limits, formats or jobs yet; the rest
-planned. Worked out from two
+into the browser's storage (see Order), with their memory limited and calls marked
+(step 4), without formats or jobs yet; a worker per plugin and the rest planned. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -1099,6 +1099,34 @@ wasmtime, for its epoch and memory limits. Steps:
    worker per plugin (terminated at its limit) needs the host in the worker: the
    threaded build's workers (`gw-threads`) can run it; the single-threaded build would
    need a second bundle. Later, after the rest works.
+   Done 2026-11-12 but for the worker:
+   - Memory (`memory.rs`): before wcmp compiles a plugin, every memory its core
+     modules define gets a maximum of at most the limit, rewritten in the component's
+     bytes (a walk over its sections, the rewritten ones' sizes written again; no
+     dependency). Growing past it fails and Rust's allocator aborts, a trap, as with
+     wasmtime's store limits: the guest test asking for 1.5 GB is switched off on both
+     engines. Each memory gets the whole limit; imported ones are another module's. One
+     that needs more from the start is refused with why.
+   - Time: `Running::call` measures each call on wcmp and switches the plugin off once
+     one returns over its limit ("it ran for 73 ms, over its time limit of 50 ms"), as
+     natively it would have been stopped. And the host marks each call while it runs
+     (`CallMarks`, the app's `LocalMarks` in localStorage, a key per plugin: setting one
+     doesn't wait, and it outlasts the page), and what a plugin is asked as it starts;
+     not instantiating, which waits for the browser while other plugins start. At the
+     next start the app takes the marks left, and a plugin with one has its rights taken
+     back (refused, as if the user had: Help → Plugins can allow it again), with a
+     notice saying why. Another tab of the app starting during a call would take its
+     mark for one left; calls are short, so that's left.
+   - `?safe` in the address starts without reading the plugins kept (installing still
+     works); the marks are then left for the next start.
+   - Traps in the browser: where it has JavaScript Promise Integration (Chromium), wcmp
+     makes each call through `WebAssembly.promising`, and a trap only rejects the
+     call's promise, read on a later microtask; polled once, every trap (a panic, an
+     allocation past the limit) said "the call waited for something", and why was lost.
+     The host's functions never wait, so the engine is made with `WebAssembly.Suspending`
+     hidden for the moment the backend reads it (`engine.rs`, `without_jspi`): calls are
+     then plain ones, as in browsers without JSPI, and a trap fails one at once. An
+     option in wcmp's backend would be cleaner (a change for the fork, or upstream).
 5. **Getting them in on the web** (done 2026-11-12: `sandboxed/web.rs`; `app.md`,
    "Sandboxed plugins on the web"): Install plugin… and dropping a file, kept in OPFS
    (a `plugins` folder of the site's origin private file system: a folder, as on the

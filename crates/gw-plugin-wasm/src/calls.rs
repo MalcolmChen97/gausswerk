@@ -18,10 +18,16 @@
 //! are made as they're sent, on the UI thread, and their answers delivered
 //! the same way, so the rest of the host doesn't change; until each plugin
 //! gets a worker of its own (`docs/design/sandboxed-plugins.md`, "The web's
-//! engine: wcmp", step 4), the UI waits for them.
+//! engine: wcmp", step 4), the UI waits for them. A call there can't be
+//! stopped: one that ran over its time limit switches the plugin off once
+//! it returns, and each is marked while it runs ([`CallMarks`]), so one
+//! that never returns (the page hangs, and is closed) leaves its mark for
+//! the app to find when it next starts.
 
 #[cfg(wcmp)]
 use std::cell::RefCell;
+#[cfg(wcmp)]
+use std::rc::Rc;
 #[cfg(not(wcmp))]
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -33,6 +39,61 @@ use gw_plugin_api::gw_core::Snapshot;
 
 use crate::host::{self, LentDocument};
 use crate::{CallError, Running};
+
+/// Where calls into plugins are marked while they run, on the web, where a
+/// call can't be stopped: one that never returns (an endless loop) hangs
+/// the page, which the user closes, and leaves its mark. The app keeps the
+/// marks where they outlast the page, and switches off a plugin whose mark
+/// it finds when it starts. Calls into one plugin don't overlap; another
+/// plugin's may begin while one starts (instantiating waits for the
+/// browser, so it isn't marked: what the plugin is asked then is).
+#[cfg(wcmp)]
+pub trait CallMarks {
+    /// A call into the plugin `id` (as [`crate::Prepared::id`] says) begins.
+    fn begin(&self, id: &str);
+    /// It returned, or trapped.
+    fn end(&self, id: &str);
+}
+
+/// A plugin's id, with where its calls are marked, if anywhere.
+#[cfg(wcmp)]
+#[derive(Clone)]
+pub(crate) struct Marking {
+    id: Rc<str>,
+    marks: Option<Rc<dyn CallMarks>>,
+}
+
+#[cfg(wcmp)]
+impl Marking {
+    pub fn new(id: &str, marks: Option<Rc<dyn CallMarks>>) -> Self {
+        Self {
+            id: id.into(),
+            marks,
+        }
+    }
+
+    /// Marks a call, until what's returned is dropped (also when the call
+    /// traps; not if it never returns).
+    pub fn begin(&self) -> Marked {
+        if let Some(marks) = &self.marks {
+            marks.begin(&self.id);
+        }
+        Marked(self.clone())
+    }
+}
+
+/// A call marked, until it's dropped.
+#[cfg(wcmp)]
+pub(crate) struct Marked(Marking);
+
+#[cfg(wcmp)]
+impl Drop for Marked {
+    fn drop(&mut self) {
+        if let Some(marks) = &self.0.marks {
+            marks.end(&self.0.id);
+        }
+    }
+}
 
 /// What the plugin's thread and the UI's side both read.
 pub(crate) struct Shared {
@@ -173,12 +234,31 @@ impl Running {
             return Err(CallError::Trapped(why.clone()));
         }
         crate::deadline(&mut self.store, ticks);
+        #[cfg(wcmp)]
+        let (marked, started) = (self.marking.begin(), web_time::Instant::now());
         // A borrowed handle: the component model drops it when the call
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
         let result = match doc {
             Some(doc) => host::DOCUMENT.set(doc, || f(self, handle)),
             None => f(self, handle),
+        };
+        // Not stopped at its limit, but switched off after it, as it would
+        // have been.
+        #[cfg(wcmp)]
+        let result = {
+            drop(marked);
+            let (took, limit) = (started.elapsed(), crate::time_of(ticks));
+            result.and_then(|answer| {
+                if took <= limit {
+                    return Ok(answer);
+                }
+                Err(engine::format_err!(
+                    "it ran for {} ms, over its time limit of {} ms",
+                    took.as_millis(),
+                    limit.as_millis()
+                ))
+            })
         };
         result.map_err(|trap| {
             // With its cause, e.g. "wasm trap: interrupt".

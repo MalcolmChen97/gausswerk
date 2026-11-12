@@ -68,7 +68,7 @@ Docs: `docs/plugins.md`.
 - Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
 
 **In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`; on the web too, without
-time or memory limits, formats or jobs yet) add
+formats or jobs yet, and with calls not stopped at their time limit) add
 menu items, panels (UI as data, with overlays in the scene and saved settings), splat and mesh
 formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
 surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked

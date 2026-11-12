@@ -10,8 +10,9 @@
 //! found on an instance; compiling is `async` (the browser compiles in the
 //! background), and so is each call into a component, though a call that
 //! waits on nothing finishes when first polled ([`now`]); and wcmp has no
-//! time or memory limits, nor WASI (`wasi.rs` stands in for the parts
-//! Rust's std imports).
+//! time or memory limits (the host limits a plugin's memories in its bytes,
+//! `memory.rs`, and marks its calls, `calls.rs`), nor WASI (`wasi.rs` stands
+//! in for the parts Rust's std imports).
 
 /// What preparing or starting a plugin fails with: [`why`] says why.
 #[cfg(not(wcmp))]
@@ -84,10 +85,43 @@ pub(crate) fn engine() -> Result<wcmp::Engine> {
     wcmp::Engine::with_backend(backend)
 }
 
-/// The engine, over its backend: the browser's own WebAssembly.
+/// The engine, over its backend: the browser's own WebAssembly, made
+/// without JavaScript Promise Integration (JSPI).
+///
+/// With JSPI, the backend makes each call through `WebAssembly.promising`,
+/// so a guest may wait on the host. A call that returns does so at once,
+/// but one that traps only rejects its promise, which is read on a later
+/// microtask: polled once ([`now`]), a trap looked like a call that waits,
+/// and why it trapped was lost. The host's functions never wait, so
+/// nothing needs JSPI; without it (as in browsers that don't have it) a
+/// call is a plain one, and a trap fails it at once. The backend has no
+/// option for that, and reads `WebAssembly.Suspending` once, when it's
+/// made: it's hidden meanwhile.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn engine() -> Result<wcmp::Engine> {
-    wcmp::Engine::with_backend(wcmp_wasm_core_web::Web::new())
+    let backend = without_jspi(wcmp_wasm_core_web::Web::new);
+    wcmp::Engine::with_backend(backend)
+}
+
+/// What `make` makes while `WebAssembly.Suspending` is hidden, which is
+/// put back after.
+#[cfg(target_arch = "wasm32")]
+fn without_jspi<T>(make: impl FnOnce() -> T) -> T {
+    use js_sys::Reflect;
+    use js_sys::wasm_bindgen::JsCast as _;
+    let webassembly = Reflect::get(&js_sys::global(), &"WebAssembly".into()).ok();
+    let webassembly = webassembly.and_then(|w| w.dyn_into::<js_sys::Object>().ok());
+    let key = "Suspending".into();
+    let hidden = webassembly.as_ref().and_then(|webassembly| {
+        let suspending = Reflect::get(webassembly, &key).ok()?;
+        let deleted = Reflect::delete_property(webassembly, &key).ok()?;
+        (deleted && !suspending.is_undefined()).then_some(suspending)
+    });
+    let made = make();
+    if let (Some(webassembly), Some(suspending)) = (&webassembly, hidden) {
+        let _ = Reflect::set(webassembly, &key, &suspending);
+    }
+    made
 }
 
 /// What a trap (or another error) says, with its causes, each after a

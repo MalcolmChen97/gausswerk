@@ -42,6 +42,9 @@ mod gizmo;
 mod host;
 mod job;
 mod manifest;
+// Used on wcmp only; its tests run everywhere.
+#[cfg_attr(not(wcmp), allow(dead_code))]
+mod memory;
 mod mesh;
 mod panel;
 mod rights;
@@ -80,7 +83,11 @@ use bindings::exports::gausswerk::plugin::{about, formats, panels, tools};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
+#[cfg(wcmp)]
+pub use calls::CallMarks;
 use calls::Calls;
+#[cfg(wcmp)]
+use calls::Marking;
 pub use calls::wait_for_calls;
 pub use engine::{Error, why};
 use engine::{HasSelf, Linker, Resource, ResourceTable, Store};
@@ -193,6 +200,9 @@ pub struct PluginHost {
     /// wcmp, where the browser compiles them.
     #[cfg_attr(wcmp, allow(dead_code))]
     cache: Option<PathBuf>,
+    /// Where calls are marked while they run, on wcmp, if anywhere.
+    #[cfg(wcmp)]
+    marks: Option<Rc<dyn CallMarks>>,
 }
 
 impl PluginHost {
@@ -243,7 +253,19 @@ impl PluginHost {
             linker: Rc::new(linker),
             limits,
             cache: None,
+            marks: None,
         })
+    }
+
+    /// Marks each call into a plugin in `marks` while it runs (and the
+    /// calls that ask a plugin what it adds as it starts): a call that never
+    /// returns can't be stopped on the web, and leaves its mark.
+    #[cfg(wcmp)]
+    pub fn with_call_marks(self, marks: Rc<dyn CallMarks>) -> Self {
+        Self {
+            marks: Some(marks),
+            ..self
+        }
     }
 
     /// Keeps compiled plugins in `dir` (made when first needed), so a plugin
@@ -280,7 +302,7 @@ impl PluginHost {
         // [`Self::prepare_bytes_async`] waits for it, and this fails.
         #[cfg(wcmp)]
         let (component, cached) = (
-            engine::now(wcmp::Component::new(&self.engine, bytes))?,
+            engine::now(wcmp::Component::new(&self.engine, &self.limited(bytes)?))?,
             false,
         );
         self.prepared(path, bytes, component, cached)
@@ -290,8 +312,16 @@ impl PluginHost {
     /// component.
     #[cfg(wcmp)]
     pub async fn prepare_bytes_async(&self, path: &Path, bytes: &[u8]) -> engine::Result<Prepared> {
-        let component = wcmp::Component::new(&self.engine, bytes).await?;
+        let component = wcmp::Component::new(&self.engine, &self.limited(bytes)?).await?;
         self.prepared(path, bytes, component, false)
+    }
+
+    /// The component in `bytes` with its memories limited (see
+    /// `memory.rs`): wcmp has no limits of its own.
+    #[cfg(wcmp)]
+    fn limited(&self, bytes: &[u8]) -> engine::Result<Vec<u8>> {
+        memory::limit_memories(bytes, self.limits.memory as u64)
+            .map_err(|why| engine::format_err!("{why}"))
     }
 
     /// The names of what `component` imports, each with the functions it
@@ -397,6 +427,7 @@ impl PluginHost {
                 engine: self.engine.clone(),
                 linker: Rc::clone(&self.linker),
                 component,
+                marks: self.marks.clone(),
             },
             path: path.to_owned(),
             cached,
@@ -447,6 +478,8 @@ struct Linked {
     engine: wcmp::Engine,
     linker: Rc<Linker<State>>,
     component: wcmp::Component,
+    /// Where its calls are marked while they run, if anywhere.
+    marks: Option<Rc<dyn CallMarks>>,
 }
 
 impl Prepared {
@@ -468,6 +501,15 @@ impl Prepared {
     /// The file's name, without its folder.
     pub fn file_name(&self) -> &str {
         &self.template.name
+    }
+
+    /// What the plugin is known by: its manifest's id, or its file name if
+    /// it has none.
+    pub fn id(&self) -> &str {
+        match &self.manifest {
+            Some(manifest) => &manifest.id,
+            None => &self.template.name,
+        }
     }
 
     /// The same plugin, as if read from `path`: an update installed into
@@ -527,6 +569,12 @@ impl Prepared {
         mut store: Store<State>,
         instance: engine::ComponentInstance,
     ) -> engine::Result<WasmPlugin> {
+        // Marked while it's asked what it adds (instantiating may wait for
+        // the browser, so it isn't: another plugin may start meanwhile).
+        #[cfg(wcmp)]
+        let marking = Marking::new(self.id(), self.linked.marks.clone());
+        #[cfg(wcmp)]
+        let marked = marking.begin();
         let Self {
             template,
             path,
@@ -599,11 +647,15 @@ impl Prepared {
             .chain(tool_infos.iter().map(|t| Owner::Tool(t.id.clone())))
             .collect();
         // From here on, its calls are made on its own thread.
+        #[cfg(wcmp)]
+        drop(marked);
         let running = Running {
             store,
             menus,
             panels,
             tools,
+            #[cfg(wcmp)]
+            marking,
         };
         let calls = Calls::start(running, template.name.clone())
             .map_err(|e| engine::format_err!("can't start its thread: {e}"))?;
@@ -641,9 +693,16 @@ fn ticks(time: Duration) -> u64 {
     time.as_millis().div_ceil(TICK.as_millis()) as u64
 }
 
+/// The time `ticks` of the clock make.
+#[cfg(wcmp)]
+fn time_of(ticks: u64) -> Duration {
+    TICK.saturating_mul(ticks.try_into().unwrap_or(u32::MAX))
+}
+
 /// Gives the store's next call `ticks` of the clock to run. wcmp has no
-/// clock: there a call isn't stopped (`docs/design/sandboxed-plugins.md`,
-/// "The web's engine: wcmp", step 4).
+/// clock: there a call isn't stopped, but one that ran too long switches the
+/// plugin off once it returns (`Running::call`), and one that never returns
+/// leaves its mark ([`CallMarks`]).
 fn deadline(store: &mut Store<State>, ticks: u64) {
     #[cfg(not(wcmp))]
     store.set_epoch_deadline(ticks);
@@ -860,6 +919,9 @@ pub(crate) struct Running {
     menus: Option<menus::Guest>,
     panels: Option<panels::Guest>,
     tools: Option<tools::Guest>,
+    /// Where its calls are marked while they run, on wcmp.
+    #[cfg(wcmp)]
+    marking: Marking,
 }
 
 /// A panel or tool, by id, whose settings are kept.

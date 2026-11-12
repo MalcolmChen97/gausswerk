@@ -449,6 +449,14 @@
   told it's gone once the page closes. Errors read as on the desktop
   (`gw_plugin_wasm::why`, which drops wcmp's "host error: "). Approvals are kept as on
   the desktop, with the UI state (localStorage).
+- Limits on the web: the host gives a plugin's memories the limit as their maximum
+  (`gw-plugin-wasm`'s `memory.rs`) and switches it off after a call over its time limit.
+  The app gives the host `LocalMarks` (`web.rs`, `CallMarks`): a localStorage key
+  `gausswerk.plugin-call:<id>` while a call into that plugin runs. `load_from_storage`
+  takes the keys left (`LocalMarks::left`, cleared), and `Found` refuses those plugins'
+  rights before judging them (`allowed` cleared, `refused` set to what they want), with
+  an error notice each. `?safe` (`safe()`, `UrlSearchParams`) skips reading storage,
+  leaving the marks, with an info notice; the Plugins window says they're not loaded.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

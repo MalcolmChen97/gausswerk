@@ -2514,6 +2514,7 @@ dependencies = [
  "egui_kittest",
  "gw-plugin-api",
  "gw-plugin-kit",
+ "js-sys",
  "log",
  "scoped-tls",
  "serde",

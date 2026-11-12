@@ -6,19 +6,27 @@
 //! (`spawn_local`), which sends what it came to ([`Event`]) back to the app,
 //! wakes it, and is acted on in the next frame ([`GausswerkApp::receive_sandboxed`])
 //! by the same code as on the desktop.
+//!
+//! A call into a plugin can't be stopped there (until each plugin gets a
+//! worker of its own), so the host marks each while it runs, in the site's
+//! localStorage ([`LocalMarks`]): one that never returns hangs the page,
+//! which the user closes, and its mark is still there at the next start,
+//! which switches that plugin off (its rights taken back, as if the user
+//! had). `?safe` in the address starts without plugins, for when that
+//! isn't enough.
 
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
-use gw_plugin_wasm::{PluginHost, Prepared, WasmPlugin, why};
+use gw_plugin_wasm::{CallMarks, PluginHost, Prepared, WasmPlugin, why};
 use wasm_bindgen_futures::spawn_local;
 
 use super::super::toasts::Notice;
 use super::{
     GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, cant_load, couldnt_start,
-    new_host, not_a_plugin, take_plugins,
+    keys, new_host, not_a_plugin, take_plugins,
 };
 
 /// What a future came to, for the app to act on.
@@ -45,6 +53,8 @@ pub(super) enum Event {
     },
     /// Something the user should hear of went wrong.
     Failed(String),
+    /// Something the user should know.
+    Info(String),
 }
 
 /// Why a plugin was started: what the app says when it has.
@@ -68,6 +78,11 @@ pub(super) struct Web {
     reading: bool,
     /// The events waiting for that.
     later: Vec<Event>,
+    /// The plugins whose call never returned when the page was last open:
+    /// switched off once they're found.
+    interrupted: Vec<String>,
+    /// Started without plugins (`?safe`).
+    safe: bool,
 }
 
 impl Default for Web {
@@ -79,6 +94,8 @@ impl Default for Web {
             ctx: egui::Context::default(),
             reading: false,
             later: Vec::new(),
+            interrupted: Vec::new(),
+            safe: false,
         }
     }
 }
@@ -113,8 +130,18 @@ impl SandboxedPlugins {
     pub(in crate::app) fn load_from_storage(ctx: &egui::Context) -> Self {
         let mut plugins = Self::default();
         plugins.web.ctx = ctx.clone();
-        plugins.web.reading = true;
         let reply = plugins.reply();
+        if safe() {
+            plugins.web.safe = true;
+            reply.send(Event::Info(
+                "Started without plugins, as the address asks (?safe). They're still kept, and \
+                 load without it."
+                    .into(),
+            ));
+            return plugins;
+        }
+        plugins.web.interrupted = LocalMarks::left();
+        plugins.web.reading = true;
         spawn_local(async move {
             let kept = storage::read_all().await.unwrap_or_else(|why| {
                 log::warn!("couldn't read the plugins kept in this browser: {why}");
@@ -148,8 +175,13 @@ impl SandboxedPlugins {
     /// Where plugins are installed to, and what installing one does, for
     /// the Plugins window.
     pub(super) fn place(&self) -> Option<(String, &'static str)> {
+        let place = if self.web.safe {
+            "Kept in this browser's storage for the site; not loaded (?safe)."
+        } else {
+            "Kept in this browser's storage for the site."
+        };
         Some((
-            "Kept in this browser's storage for the site.".to_owned(),
+            place.to_owned(),
             "Keeps a sandboxed plugin (a .wasm file) in this browser's storage for the site. \
              Dropping one on the window does too.",
         ))
@@ -287,9 +319,36 @@ impl GausswerkApp {
                 if let Some(host) = host {
                     plugins.host.get_or_insert(host);
                 }
+                // Switched off as if the user had taken their rights back:
+                // Help → Plugins can allow them again.
+                let interrupted = std::mem::take(&mut plugins.web.interrupted);
+                for prepared in found.iter().filter_map(|(_, p)| p.as_ref().ok()) {
+                    if interrupted.iter().any(|id| id == prepared.id()) {
+                        let approval = self.plugin_approvals.entry(prepared.id().into());
+                        let approval = approval.or_default();
+                        approval.allowed.clear();
+                        approval.refused = Some(keys(prepared.rights()));
+                    }
+                }
                 for (i, prepared) in plugins.add_found(found, &self.plugin_approvals) {
                     plugins.spawn_start(i, prepared, Cause::AtStartUp);
                 }
+                let names: Vec<String> = (plugins.plugins.iter())
+                    .filter(|p| interrupted.contains(&p.id))
+                    .map(|p| p.name.clone())
+                    .collect();
+                for name in names {
+                    log::warn!("switched off {name}: a call into it didn't return");
+                    self.notify(
+                        Notice::Error,
+                        format!(
+                            "Switched off the plugin {name}: a call into it didn't return when \
+                             the page was last open (it may run forever). Help → Plugins can \
+                             allow it again."
+                        ),
+                    );
+                }
+                let plugins = &mut self.sandboxed;
                 plugins.web.reading = false;
                 for event in std::mem::take(&mut plugins.web.later) {
                     self.on_sandboxed(event);
@@ -345,6 +404,60 @@ impl GausswerkApp {
             // A dialog cancelled says nothing.
             Event::Failed(why) if why.is_empty() => {}
             Event::Failed(why) => self.notify(Notice::Error, why),
+            Event::Info(what) => self.notify(Notice::Info, what),
+        }
+    }
+}
+
+/// Whether the address asks to start without plugins (`?safe`).
+fn safe() -> bool {
+    let search = web_sys::window().and_then(|w| w.location().search().ok());
+    let params = search.and_then(|s| web_sys::UrlSearchParams::new_with_str(&s).ok());
+    params.is_some_and(|p| p.has("safe"))
+}
+
+/// Calls marked in the site's localStorage, a key per plugin with a call
+/// running: it outlasts the page, and setting it doesn't wait. (Another
+/// tab of the app starting while a call runs here would take its mark for
+/// one left: calls are short, so that's rare.)
+pub(super) struct LocalMarks;
+
+impl LocalMarks {
+    const PREFIX: &str = "gausswerk.plugin-call:";
+
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    /// The plugins whose marks are left, which are cleared.
+    fn left() -> Vec<String> {
+        let Some(storage) = Self::storage() else {
+            return Vec::new();
+        };
+        let length = storage.length().unwrap_or(0);
+        let keys: Vec<String> = (0..length)
+            .filter_map(|i| storage.key(i).ok().flatten())
+            .filter(|key| key.starts_with(Self::PREFIX))
+            .collect();
+        for key in &keys {
+            let _ = storage.remove_item(key);
+        }
+        keys.iter()
+            .map(|key| key[Self::PREFIX.len()..].to_owned())
+            .collect()
+    }
+}
+
+impl CallMarks for LocalMarks {
+    fn begin(&self, id: &str) {
+        if let Some(storage) = Self::storage() {
+            let _ = storage.set_item(&format!("{}{id}", Self::PREFIX), "");
+        }
+    }
+
+    fn end(&self, id: &str) {
+        if let Some(storage) = Self::storage() {
+            let _ = storage.remove_item(&format!("{}{id}", Self::PREFIX));
         }
     }
 }

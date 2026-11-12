@@ -227,6 +227,9 @@ fn new_host() -> Option<PluginHost> {
         Some(cache) => host.with_cache(cache.join("plugin-cache")),
         None => host,
     };
+    // Calls can't be stopped there: one that never returns leaves its mark.
+    #[cfg(target_arch = "wasm32")]
+    let host = host.with_call_marks(Rc::new(web::LocalMarks));
     Some(host)
 }
 
@@ -248,10 +251,7 @@ fn cant_load(name: &str, error: &gw_plugin_wasm::Error) -> String {
 
 /// The id a plugin's approval is kept by: its manifest's, or its file name.
 fn id_of(prepared: &Prepared) -> String {
-    match prepared.manifest() {
-        Some(manifest) => manifest.id.clone(),
-        None => prepared.file_name().to_owned(),
-    }
+    prepared.id().to_owned()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

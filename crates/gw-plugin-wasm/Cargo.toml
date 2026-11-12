@@ -58,6 +58,8 @@ wcmp = "0.1.2"
 # wcmp's backend in the browser.
 wcmp-wasm-core-web = "0.1.2"
 anyhow = "1.0.100"
+# Hides JavaScript Promise Integration from the backend (see `engine.rs`).
+js-sys = "0.3"
 
 [dev-dependencies]
 # Draws panels in tests, without a GPU.

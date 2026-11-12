@@ -163,6 +163,10 @@ web-sys = { version = "0.3.106", features = [
     "FileSystemGetFileOptions",
     "FileSystemWritableFileStream",
     "WritableStream",
+    # Their calls marked while they run, and `?safe`.
+    "Storage",
+    "Location",
+    "UrlSearchParams",
 ] }
 js-sys = "0.3"
 kittest = { version = "0.4.0", optional = true }
