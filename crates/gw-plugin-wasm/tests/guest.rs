@@ -416,7 +416,8 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
     });
     // The frame is over (its call sent) long before the plugin is
     // stopped. A call made next waits behind it.
-    assert!(started.elapsed() < Duration::from_millis(250));
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(250), "{elapsed:?}");
     with_context(&doc, &mut actions, |mut ctx| {
         menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
     });
@@ -1665,6 +1666,9 @@ struct ToolApp {
     unclaimed: Vec<egui::Key>,
     /// A text field above the options, to take the keyboard.
     text: String,
+    /// Deactivates the tool at the end of the next frame Enter is pressed
+    /// in, after its call is sent, before its answer is taken.
+    deactivate_after_enter: bool,
 }
 
 impl ToolApp {
@@ -1682,6 +1686,7 @@ impl ToolApp {
             viewport: egui::Rect::NOTHING,
             unclaimed: Vec::new(),
             text: String::new(),
+            deactivate_after_enter: false,
         }
     }
 
@@ -1705,6 +1710,8 @@ impl ToolApp {
         // As the app does before its shortcuts: the tool takes its keys
         // first, unless a widget has the keyboard. What's left is the app's.
         let ctx = ui.ctx().clone();
+        // Before the tool claims it.
+        let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
         if !ctx.egui_wants_keyboard_input() {
             tool.claim_keys(&ctx);
         }
@@ -1742,6 +1749,10 @@ impl ToolApp {
             frame_hooks(registry, ui.ctx(), &mut ctx)
         });
         self.scene = scene.take();
+        if self.deactivate_after_enter && enter {
+            self.deactivate_after_enter = false;
+            self.tool().deactivate();
+        }
     }
 
     /// A position in the viewport, from viewport pixels (a point each, in
@@ -2401,6 +2412,48 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     harness.state_mut().tool().deactivate();
     step_answered(&mut harness);
     assert_eq!(gizmo_bounds(&harness), None);
+}
+
+#[test]
+fn a_tool_deactivated_before_its_answer_comes_still_has_its_edits_made() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut app = ToolApp::new(registry, "Box Select 3D");
+    app.view = ViewInfo {
+        view: look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y),
+        proj: perspective(0.8, 1.0, 0.1, 100.0),
+    };
+    let mut harness = tool_harness(app);
+    harness.run();
+    // A box placed where a click finds the surface.
+    let center = harness.state().viewport.center();
+    harness.drag_at(center);
+    step_answered(&mut harness);
+    harness.drop_at(center);
+    step_answered(&mut harness);
+    let picks = harness.state_mut().picks();
+    picks[0].1.finish(Some(Vec3::ZERO));
+    step_answered(&mut harness);
+    assert_eq!(harness.state().scene.lines.len(), 12, "the box");
+    harness.state_mut().actions.clear();
+
+    // Enter: the call is sent as the frame ends, and its answer (select
+    // what's inside, with the box's marks) is for the tool to take in the
+    // next. Deactivated in between, the tool leaves it to the frame hook,
+    // which makes its edit (the selection), once; its marks are the active
+    // tool's, and dropped.
+    harness.state_mut().deactivate_after_enter = true;
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(!harness.state().deactivate_after_enter, "deactivated");
+    let selection = filter_selection(&harness.state().actions);
+    assert_eq!(selection, Some((4.0, "Box Select 3D")));
+    assert!(harness.state().scene.is_empty(), "no marks");
+    harness.state_mut().actions.clear();
+    step_answered(&mut harness);
+    assert_eq!(filter_selection(&harness.state().actions), None, "once");
 }
 
 #[test]

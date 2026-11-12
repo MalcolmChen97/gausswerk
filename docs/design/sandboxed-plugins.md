@@ -1032,8 +1032,9 @@ already; the component model's async (WASI 0.3) could later be used on the same 
   - A call still running when the next frame's edits are made (one slower than a frame,
     while the user edits) still makes them copy what they change: chunked storage (an
     `Arc` per block of splats) would make that copy the blocks changed only.
-  - Left: the web (a Web Worker per plugin, once it has an engine), and a deactivated
-    tool's answers still to come, made by the frame hook but not covered by a test.
+  - A tool deactivated while its answers are still to come leaves them to the frame
+    hook, which makes their edits only (a test covers it).
+  - Left: the web (a Web Worker per plugin, once it has an engine).
 
 ### Order
 
