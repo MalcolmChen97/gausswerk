@@ -845,7 +845,9 @@ How the contract changes from here:
 
 Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins'
 manifests read, rights kept by id and plugins installed from a file on the desktop
-(see Finding and keeping plugins); the rest planned. Worked out from two
+(see Finding and keeping plugins); on the web, plugins run on wcmp and are installed
+into the browser's storage (see Order), without limits, formats or jobs yet; the rest
+planned. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -1085,10 +1087,11 @@ wasmtime, for its epoch and memory limits. Steps:
    finish on the first poll when nothing waits; the host polls once and treats a call
    that doesn't finish as an error, so the undocumented behaviour is checked, not
    assumed.
-3. **WASI on the web**, without `wasmtime-wasi` (which doesn't build there): stderr to
-   the console, every other import a trap (wcmp has no
-   `define_unknown_imports_as_traps`: stubs per function, their resource types
-   rewritten to the host's).
+3. **WASI on the web** (done with step 2: `wasi.rs`, generated from WASI 0.2's WIT),
+   without `wasmtime-wasi` (which doesn't build there): stderr to the log, the clocks
+   the browser's, insecure random numbers from a generator, no environment, stdin
+   closed, and a trap for the rest (secure random numbers, exiting). wcmp has no
+   `define_unknown_imports_as_traps`, so each function has a stand-in.
 4. **Limits.** Memory: each core module's maximum rewritten before it's instantiated.
    Time: a call that runs too long in the single-threaded build can't be stopped, so
    each call is marked in storage before it and cleared after, a plugin whose mark is
@@ -1096,5 +1099,15 @@ wasmtime, for its epoch and memory limits. Steps:
    worker per plugin (terminated at its limit) needs the host in the worker: the
    threaded build's workers (`gw-threads`) can run it; the single-threaded build would
    need a second bundle. Later, after the rest works.
-5. **Getting them in on the web:** Install plugin… and dropping a file (`rfd` gives
-   the bytes), kept in IndexedDB or OPFS, approved by id and hash as on the desktop.
+5. **Getting them in on the web** (done 2026-11-12: `sandboxed/web.rs`; `app.md`,
+   "Sandboxed plugins on the web"): Install plugin… and dropping a file, kept in OPFS
+   (a `plugins` folder of the site's origin private file system: a folder, as on the
+   desktop, with promises where IndexedDB has request callbacks to wrap), approved by
+   id and hash as on the
+   desktop. The app's sandboxed code is one on both platforms but for what waits: the
+   steps that don't (judging, deciding, where an install goes) are shared, and on the
+   web reading storage, compiling and starting are futures whose results the app takes
+   each frame. The feature stays off in the release builds, as on the desktop: the
+   engine adds to the bundle of every visitor (a second bundle fetched with the first
+   plugin, as above, would spare that). Errors made by the host read as on the desktop
+   (`why`).

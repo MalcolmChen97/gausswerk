@@ -1,6 +1,6 @@
 //! Sandboxed plugins: WebAssembly components that export the `plugin` world
-//! of `wit/gausswerk.wit` (or more of `full-plugin`), run with wasmtime
-//! (desktop only).
+//! of `wit/gausswerk.wit` (or more of `full-plugin`), run with wasmtime on
+//! the desktop and wcmp on the web (see `engine.rs`).
 //!
 //! A component can only call the functions the host links in: the `host`
 //! interface (reading the document it's lent, logging) and the parts of WASI
@@ -82,6 +82,7 @@ use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
 use calls::Calls;
 pub use calls::wait_for_calls;
+pub use engine::{Error, why};
 use engine::{HasSelf, Linker, Resource, ResourceTable, Store};
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
@@ -467,6 +468,19 @@ impl Prepared {
     /// The file's name, without its folder.
     pub fn file_name(&self) -> &str {
         &self.template.name
+    }
+
+    /// The same plugin, as if read from `path`: an update installed into
+    /// the file of the version it replaces. Natively, its compiled code is
+    /// kept in the cache under the name it was prepared with.
+    pub fn renamed(mut self, path: &Path) -> Self {
+        self.template.name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.path = path.to_owned();
+        self
     }
 
     /// The file's SHA-256, in lowercase hex: what tells this file from

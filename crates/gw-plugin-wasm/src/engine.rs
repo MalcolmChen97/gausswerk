@@ -13,6 +13,9 @@
 //! time or memory limits, nor WASI (`wasi.rs` stands in for the parts
 //! Rust's std imports).
 
+/// What preparing or starting a plugin fails with: [`why`] says why.
+#[cfg(not(wcmp))]
+pub use wasmtime::Error;
 /// A running instance of a component.
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::component::Instance as ComponentInstance;
@@ -21,11 +24,14 @@ pub(crate) use wasmtime::component::{HasSelf, Linker, Resource, ResourceTable};
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::{Result, Store, bail, format_err};
 
+/// What preparing or starting a plugin fails with: [`why`] says why.
+#[cfg(wcmp)]
+pub use wcmp::Error;
 /// A running instance of a component.
 #[cfg(wcmp)]
 pub(crate) use wcmp::Instance as ComponentInstance;
 #[cfg(wcmp)]
-pub(crate) use wcmp::{Error, HasSelf, Linker, Resource, ResourceTable, Result, Store};
+pub(crate) use wcmp::{HasSelf, Linker, Resource, ResourceTable, Result, Store};
 
 /// An error made by the host, as `format!` would write it: wasmtime's macro
 /// of that name natively.
@@ -87,14 +93,14 @@ pub(crate) fn engine() -> Result<wcmp::Engine> {
 /// What a trap (or another error) says, with its causes, each after a
 /// colon.
 #[cfg(not(wcmp))]
-pub(crate) fn why(error: &wasmtime::Error) -> String {
+pub fn why(error: &Error) -> String {
     format!("{error:#}")
 }
 
 /// What a trap (or another error) says, with its causes, each after a
 /// colon (what wasmtime's `{:#}` writes).
 #[cfg(wcmp)]
-pub(crate) fn why(error: &Error) -> String {
+pub fn why(error: &Error) -> String {
     // The host's own errors, without the "host error: " wcmp puts first.
     if let Error::Host(error) = error {
         return format!("{error:#}");

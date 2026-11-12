@@ -1,6 +1,6 @@
 //! The plugins the app loads (each plugin crate whose Cargo feature is on,
 //! the built-in ones first, then sandboxed ones from the plugins folder,
-//! see `sandboxed.rs`) and the Plugins window (Help → Plugins) that lists
+//! or the browser's storage on the web, see `sandboxed.rs`) and the Plugins window (Help → Plugins) that lists
 //! them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,26 +108,16 @@ pub(super) type Approvals = BTreeMap<String, Approval>;
 
 impl GausswerkApp {
     pub(super) fn plugins_window(&mut self, ctx: &egui::Context) {
-        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-        let (mut decision, mut install) = (None, None);
+        #[cfg(feature = "wasm-plugins")]
+        let (mut decision, mut install) = (None, false);
         egui::Window::new("Plugins")
             .open(&mut self.show_plugins)
             .default_width(360.0)
             .collapsible(false)
             .show(ctx, |ui| {
-                #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-                if let Some(dir) = self.sandboxed.dir() {
-                    let button = ui.button("Install plugin…").on_hover_text(
-                        "Copies a sandboxed plugin (a .wasm file) into the plugins folder.                          Dropping one on the window does too.",
-                    );
-                    if button.clicked() {
-                        install = rfd::FileDialog::new()
-                            .set_title("Install plugin")
-                            .add_filter("Sandboxed plugin", &["wasm"])
-                            .pick_file();
-                    }
-                    ui.weak(format!("Plugins folder: {}", dir.display()));
-                    ui.separator();
+                #[cfg(feature = "wasm-plugins")]
+                {
+                    install = self.sandboxed.install_ui(ui);
                 }
                 // Every built-in feature is a plugin, so there are many.
                 egui::ScrollArea::vertical()
@@ -148,19 +138,19 @@ impl GausswerkApp {
                             }
                             ui.add_space(6.0);
                         }
-                        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+                        #[cfg(feature = "wasm-plugins")]
                         {
                             decision = self.sandboxed.list_ui(ui);
                         }
                     });
             });
-        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        #[cfg(feature = "wasm-plugins")]
         if let Some(decision) = decision {
             self.decide_plugin(decision);
         }
-        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-        if let Some(path) = install {
-            self.install_plugin(&path);
+        #[cfg(feature = "wasm-plugins")]
+        if install {
+            self.install_plugin_dialog();
         }
     }
 }

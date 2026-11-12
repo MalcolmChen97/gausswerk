@@ -42,7 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only. |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `example-plugin`). |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (wasmtime + WIT), desktop only (feature `wasm-plugins`). Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK) and `plugins/wasm-minimal` (raw wit-bindgen), all outside the workspace. |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK) and `plugins/wasm-minimal` (raw wit-bindgen), all outside the workspace. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core` + `gw-io`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` are picked up by a glob). |
@@ -67,7 +67,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
-  desktop only: menu items, panels, splat and mesh formats, jobs, splat edits and tools).
+  menu items, panels, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
+  the browser's storage, without limits, formats or jobs yet).
   Keep the WIT file additive within its minor version (never change a type or exported
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with

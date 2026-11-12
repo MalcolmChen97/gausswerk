@@ -21,13 +21,28 @@
 //! Plugins, or dropping a `.wasm` file on the window), after checking it
 //! loads: it's then judged as at start-up. An update (the same id) goes
 //! into the older one's file.
+//!
+//! On the web (`web.rs`) the plugins folder is one in the site's storage in
+//! the browser (its origin private file system), and reading it, compiling
+//! a plugin and starting one wait for the browser: they're done in futures,
+//! whose results the app takes each frame. What they lead to (judging a
+//! plugin, the dialogs, where an install goes) is the same code as on the
+//! desktop, where they're done at once.
+
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+use std::rc::Rc;
 
 use eframe::egui;
-use gw_plugin_api::{Plugin, Registry};
-use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin};
+use gw_plugin_api::Plugin;
+#[cfg(not(target_arch = "wasm32"))]
+use gw_plugin_api::Registry;
+use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin, why};
 
 use super::plugins::{Approval, Approvals};
 use super::toasts::Notice;
@@ -108,6 +123,9 @@ enum State {
     Waiting(Prepared),
     /// Not started: the user said no.
     Refused(Prepared),
+    /// Allowed, and being started: at once on the desktop, and on the web
+    /// once the browser has instantiated it.
+    Starting,
     Loaded,
     /// Loaded, but not allowed from the next start.
     Revoked,
@@ -138,13 +156,18 @@ pub(super) struct SandboxedPlugins {
     asking: bool,
     /// The folder plugins are found in and installed to, if the app knows
     /// one.
+    #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
     /// What prepares them: made at start-up if there are plugins, else
-    /// when the first is installed.
-    host: Option<PluginHost>,
+    /// when the first is installed. Shared with the futures preparing
+    /// plugins on the web.
+    host: Option<Rc<PluginHost>>,
+    /// The web's futures and what they came to.
+    #[cfg(target_arch = "wasm32")]
+    web: web::Web,
 }
 
-/// What installing a plugin came to ([`SandboxedPlugins::install`]).
+/// What installing a plugin came to.
 pub(super) enum Installed {
     /// Allowed before as this very file: started, for the app to register.
     /// (Boxed, as it's much bigger than the others.)
@@ -160,8 +183,27 @@ pub(super) enum Installed {
     AtNextStart(String),
 }
 
+/// Where a plugin being installed goes ([`SandboxedPlugins::target`]).
+enum Target {
+    /// That very file is installed already: the plugin's name.
+    Already(String),
+    /// Into the plugins folder as `file`: an update of the plugin at
+    /// `older` (into its file), if there's one.
+    File { file: String, older: Option<usize> },
+}
+
+/// What a plugin installed comes to once its file is kept
+/// ([`SandboxedPlugins::installed`]).
+enum Installing {
+    Done(Installed),
+    /// Allowed before as this very file: to start, at this index. (Boxed,
+    /// as it's much bigger than the other.)
+    Start(usize, Box<Prepared>),
+}
+
 /// The plugins folder: `GAUSSWERK_PLUGIN_DIR`, or else `plugins` next to
 /// the executable.
+#[cfg(not(target_arch = "wasm32"))]
 fn plugin_dir() -> Option<PathBuf> {
     match std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
         Some(dir) => Some(PathBuf::from(dir)),
@@ -169,19 +211,22 @@ fn plugin_dir() -> Option<PathBuf> {
     }
 }
 
-/// A host for plugins, keeping their compiled code in `plugin-cache` in
-/// the app's cache folder (see `cache_dir`), so each is compiled once.
+/// A host for plugins. On the desktop it keeps their compiled code in
+/// `plugin-cache` in the app's cache folder (see `cache_dir`), so each is
+/// compiled once; browsers compile them fast enough.
 fn new_host() -> Option<PluginHost> {
-    let mut host = match PluginHost::new(Default::default()) {
+    let host = match PluginHost::new(Default::default()) {
         Ok(host) => host,
         Err(e) => {
-            log::error!("can't run sandboxed plugins: {e:#}");
+            log::error!("can't run sandboxed plugins: {}", why(&e));
             return None;
         }
     };
-    if let Some(cache) = cache_dir() {
-        host = host.with_cache(cache.join("plugin-cache"));
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let host = match cache_dir() {
+        Some(cache) => host.with_cache(cache.join("plugin-cache")),
+        None => host,
+    };
     Some(host)
 }
 
@@ -189,6 +234,16 @@ fn new_host() -> Option<PluginHost> {
 pub(super) fn is_plugin(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+}
+
+/// Why the file named `name` can't be installed, if it isn't a plugin's.
+fn not_a_plugin(name: &str) -> Option<String> {
+    (!is_plugin(Path::new(name))).then(|| format!("{name} isn't a plugin: they're .wasm files."))
+}
+
+/// Why a file named `name` isn't a plugin the app can load: `error`.
+fn cant_load(name: &str, error: &gw_plugin_wasm::Error) -> String {
+    format!("{name} isn't a plugin the app can load: {}", why(error))
 }
 
 /// The id a plugin's approval is kept by: its manifest's, or its file name.
@@ -199,6 +254,7 @@ fn id_of(prepared: &Prepared) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SandboxedPlugins {
     /// Loads the WebAssembly components in the plugins folder (see
     /// `plugin_dir`): see [`Self::load`].
@@ -228,14 +284,133 @@ impl SandboxedPlugins {
         registry: &mut Registry,
         approvals: &mut Approvals,
     ) -> Self {
-        let mut plugins = Vec::new();
+        let found = (host.prepare_dir(&dir).into_iter())
+            .map(|(path, prepared)| (path.display().to_string(), prepared.map_err(|e| why(&e))))
+            .collect();
+        let mut plugins = Self {
+            dir: Some(dir),
+            host: Some(Rc::new(host)),
+            ..Self::default()
+        };
+        for (i, prepared) in plugins.add_found(found, approvals) {
+            if let Ok(started) = plugins.start(i, prepared, approvals) {
+                registry.register(started);
+            }
+        }
+        plugins
+    }
+
+    /// Starts the plugin at `i`, which `prepared` holds: see
+    /// [`Self::started`].
+    fn start(
+        &mut self,
+        i: usize,
+        prepared: Prepared,
+        approvals: &mut Approvals,
+    ) -> Result<WasmPlugin, String> {
+        let started = prepared.start().map_err(|e| why(&e));
+        self.started(i, started, approvals)
+    }
+
+    /// Where plugins are installed to, and what installing one does, for
+    /// the Plugins window.
+    fn place(&self) -> Option<(String, &'static str)> {
+        let dir = self.dir.as_ref()?;
+        Some((
+            format!("Plugins folder: {}", dir.display()),
+            "Copies a sandboxed plugin (a .wasm file) into the plugins folder. Dropping one on \
+             the window does too.",
+        ))
+    }
+
+    /// Installs the plugin in the file at `source` into the plugins folder:
+    /// checked first (compiled, its manifest read), then copied there and
+    /// judged as at start-up (see [`Self::target`] for where it goes).
+    pub(super) fn install(
+        &mut self,
+        source: &Path,
+        approvals: &mut Approvals,
+    ) -> Result<Installed, String> {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(why) = not_a_plugin(&name) {
+            return Err(why);
+        }
+        let dir = self.dir.clone().ok_or("The app has no plugins folder.")?;
+        let host = self.host()?;
+        let bytes = std::fs::read(source).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+        let check = |file: &str| {
+            (host.prepare_bytes(&dir.join(file), &bytes)).map_err(|e| cant_load(&name, &e))
+        };
+        let prepared = check(&name)?;
+        let (file, older) = match self.target(&name, &prepared)? {
+            Target::Already(name) => return Ok(Installed::Already(name)),
+            Target::File { file, older } => (file, older),
+        };
+        // Prepared again as the file it goes to, which keeps its compiled
+        // code under that file's name.
+        let prepared = if file == name {
+            prepared
+        } else {
+            check(&file)?
+        };
+        let path = prepared.path().to_owned();
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, &bytes))
+            .map_err(|e| format!("Couldn't copy {name} to {}: {e}", dir.display()))?;
+        log::info!("installed {}", path.display());
+        match self.installed(prepared, older, approvals) {
+            Installing::Done(installed) => Ok(installed),
+            Installing::Start(i, prepared) => match self.start(i, *prepared, approvals) {
+                Ok(plugin) => Ok(Installed::Started(Box::new(plugin))),
+                Err(why) => Err(couldnt_start(&self.plugins[i].name, &why)),
+            },
+        }
+    }
+
+    /// Acts on `decision` ([`Self::decided`]): a plugin allowed is started
+    /// and returned, for the app to register, or why it couldn't start.
+    pub(super) fn decide(
+        &mut self,
+        decision: Decision,
+        approvals: &mut Approvals,
+    ) -> Option<Result<WasmPlugin, String>> {
+        let (i, prepared) = self.decided(decision, approvals)?;
+        Some(self.start(i, prepared, approvals))
+    }
+}
+
+/// Why the plugin `name` couldn't start, installed.
+fn couldnt_start(name: &str, why: &str) -> String {
+    format!("The plugin {name} couldn't start: {why}")
+}
+
+impl SandboxedPlugins {
+    /// The host, made now if there's none yet.
+    fn host(&mut self) -> Result<Rc<PluginHost>, String> {
+        if self.host.is_none() {
+            self.host = new_host().map(Rc::new);
+        }
+        (self.host.clone()).ok_or_else(|| "Sandboxed plugins can't run here: see the log.".into())
+    }
+
+    /// Adds the plugins `found` at start-up (each file's name, and the
+    /// plugin in it prepared, or why not), in file name order, judged as
+    /// `approvals` say: those whose rights were all allowed for this very
+    /// file are returned, with their indices, to start. One that failed to
+    /// load is skipped (and logged).
+    fn add_found(
+        &mut self,
+        found: Vec<(String, Result<Prepared, String>)>,
+        approvals: &Approvals,
+    ) -> Vec<(usize, Prepared)> {
+        let mut start = Vec::new();
         // Each id's file, the first with it.
         let mut files: BTreeMap<String, String> = BTreeMap::new();
-        for (path, prepared) in host.prepare_dir(&dir) {
+        for (path, prepared) in found {
             let prepared = match prepared {
                 Ok(prepared) => prepared,
-                Err(e) => {
-                    log::warn!("couldn't load {}: {e:#}", path.display());
+                Err(why) => {
+                    log::warn!("couldn't load {path}: {why}");
                     continue;
                 }
             };
@@ -249,116 +424,140 @@ impl SandboxedPlugins {
                 // that's the other plugin's.
                 let mut plugin = Sandboxed::new(&prepared, &Approval::default());
                 plugin.state = State::Clash(first.clone());
-                plugins.push(plugin);
+                self.plugins.push(plugin);
                 continue;
             }
-            let (plugin, started) = Self::judge(prepared, approvals);
-            if let Some(started) = started {
-                registry.register(started);
+            let (plugin, prepared) = Self::judge(prepared, approvals);
+            if let Some(prepared) = prepared {
+                start.push((self.plugins.len(), prepared));
             }
-            plugins.push(plugin);
+            self.plugins.push(plugin);
         }
-        let mut plugins = Self {
-            plugins,
-            asking: false,
-            dir: Some(dir),
-            host: Some(host),
-        };
-        plugins.asking = plugins.any_waiting();
-        plugins
+        self.asking |= self.any_waiting();
+        start
     }
 
-    /// The plugin in `prepared`, judged as `approvals` say: started (and
-    /// returned, for registering) if every right it wants was allowed for
-    /// this very file, else waiting or refused.
-    fn judge(prepared: Prepared, approvals: &mut Approvals) -> (Sandboxed, Option<WasmPlugin>) {
+    /// The plugin in `prepared`, judged as `approvals` say: to start (and
+    /// returned, for starting) if every right it wants was allowed for this
+    /// very file, else waiting or refused.
+    fn judge(prepared: Prepared, approvals: &Approvals) -> (Sandboxed, Option<Prepared>) {
         let approval = approvals
             .get(&id_of(&prepared))
             .cloned()
             .unwrap_or_default();
         let mut plugin = Sandboxed::new(&prepared, &approval);
-        let mut started = None;
-        match approval.verdict(&keys(prepared.rights()), &plugin.sha256) {
-            Verdict::Load => started = plugin.start(prepared, approvals).ok(),
-            Verdict::Ask => plugin.state = State::Waiting(prepared),
-            Verdict::Refused => plugin.state = State::Refused(prepared),
-        }
-        (plugin, started)
-    }
-
-    /// The folder plugins are installed to, if the app knows one.
-    pub(super) fn dir(&self) -> Option<&Path> {
-        self.dir.as_deref()
-    }
-
-    /// Installs the plugin in the file at `source` into the plugins folder:
-    /// checked first (compiled, its manifest read), then copied there and
-    /// judged as at start-up. An update of a plugin there (the same id)
-    /// goes into its file; one that's running can't be swapped, so the
-    /// update loads at the next start. A file of the same name holding
-    /// another plugin is left alone.
-    pub(super) fn install(
-        &mut self,
-        source: &Path,
-        approvals: &mut Approvals,
-    ) -> Result<Installed, String> {
-        let name = source.file_name().unwrap_or_default().to_string_lossy();
-        if !is_plugin(source) {
-            return Err(format!("{name} isn't a plugin: they're .wasm files."));
-        }
-        let dir = self.dir.clone().ok_or("The app has no plugins folder.")?;
-        if self.host.is_none() {
-            self.host = new_host();
-        }
-        let host = (self.host.as_ref()).ok_or("Sandboxed plugins can't run here: see the log.")?;
-        let bytes = std::fs::read(source).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-        let check = |file: &str| {
-            let path = dir.join(file);
-            host.prepare_bytes(&path, &bytes)
-                .map_err(|e| format!("{name} isn't a plugin the app can load: {e:#}"))
+        let mut start = None;
+        plugin.state = match approval.verdict(&keys(prepared.rights()), &plugin.sha256) {
+            Verdict::Load => {
+                start = Some(prepared);
+                State::Starting
+            }
+            Verdict::Ask => State::Waiting(prepared),
+            Verdict::Refused => State::Refused(prepared),
         };
-        let mut prepared = check(&name)?;
-        let id = id_of(&prepared);
+        (plugin, start)
+    }
+
+    /// Notes how starting the plugin at `i` went: started, its name (kept
+    /// in `approvals` too), else why not. Returns it, for registering.
+    fn started(
+        &mut self,
+        i: usize,
+        started: Result<WasmPlugin, String>,
+        approvals: &mut Approvals,
+    ) -> Result<WasmPlugin, String> {
+        let plugin = &mut self.plugins[i];
+        match started {
+            Ok(started) => {
+                plugin.name = started.name().to_owned();
+                approvals.entry(plugin.id.clone()).or_default().name = plugin.name.clone();
+                plugin.state = State::Loaded;
+                log::info!(
+                    "loaded {} ({})",
+                    started.path().display(),
+                    if started.cached() {
+                        "cache"
+                    } else {
+                        "compiled"
+                    }
+                );
+                Ok(started)
+            }
+            Err(why) => {
+                log::warn!("couldn't start {}: {why}", plugin.file);
+                plugin.state = State::Failed(why.clone());
+                Err(why)
+            }
+        }
+    }
+
+    /// Where the plugin in `prepared`, from a file named `name`, is
+    /// installed to. An update of a plugin there (the same id) goes into
+    /// its file. A file of the same name holding another plugin is left
+    /// alone.
+    fn target(&self, name: &str, prepared: &Prepared) -> Result<Target, String> {
+        let id = id_of(prepared);
         let older =
             (self.plugins.iter()).position(|p| p.id == id && !matches!(p.state, State::Clash(_)));
         if let Some(i) = older {
             let older = &self.plugins[i];
             if older.sha256 == prepared.sha256() {
-                return Ok(Installed::Already(older.name.clone()));
+                return Ok(Target::Already(older.name.clone()));
             }
-            if older.file != name {
-                prepared = check(&older.file)?;
-            }
-        } else if self.plugins.iter().any(|p| p.file == name) {
+            return Ok(Target::File {
+                file: older.file.clone(),
+                older: Some(i),
+            });
+        }
+        if self.plugins.iter().any(|p| p.file == name) {
             return Err(format!(
                 "Another plugin is installed as {name}: rename the file to install this one."
             ));
         }
-        let path = prepared.path().to_owned();
-        std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(&path, &bytes))
-            .map_err(|e| format!("Couldn't copy {name} to {}: {e}", dir.display()))?;
-        log::info!("installed {}", path.display());
-        if let Some(i) = older
-            && matches!(self.plugins[i].state, State::Loaded | State::Revoked)
-        {
-            return Ok(Installed::AtNextStart(self.plugins[i].name.clone()));
+        Ok(Target::File {
+            file: name.to_owned(),
+            older: None,
+        })
+    }
+
+    /// The rest of installing the plugin in `prepared`, once its file is
+    /// kept: judged as at start-up, in the place of the plugin at `older`
+    /// it updates, if any. One running can't be swapped: its update loads
+    /// at the next start.
+    fn installed(
+        &mut self,
+        prepared: Prepared,
+        older: Option<usize>,
+        approvals: &Approvals,
+    ) -> Installing {
+        if let Some(i) = older {
+            let state = &self.plugins[i].state;
+            if matches!(state, State::Starting | State::Loaded | State::Revoked) {
+                return Installing::Done(Installed::AtNextStart(self.plugins[i].name.clone()));
+            }
         }
-        let (plugin, started) = Self::judge(prepared, approvals);
-        let name = plugin.name.clone();
-        let installed = match (&plugin.state, started) {
-            (_, Some(started)) => Ok(Installed::Started(Box::new(started))),
-            (State::Waiting(_), None) => Ok(Installed::Waiting(name.clone())),
-            (State::Refused(_), None) => Ok(Installed::Refused(name.clone())),
-            (State::Failed(why), None) => Err(format!("The plugin {name} couldn't start: {why}")),
-            (State::Loaded | State::Revoked | State::Clash(_), None) => unreachable!("judged"),
+        let (plugin, prepared) = Self::judge(prepared, approvals);
+        let i = match older {
+            Some(i) => {
+                self.plugins[i] = plugin;
+                i
+            }
+            None => {
+                self.plugins.push(plugin);
+                self.plugins.len() - 1
+            }
         };
-        match older {
-            Some(i) => self.plugins[i] = plugin,
-            None => self.plugins.push(plugin),
+        if let Some(prepared) = prepared {
+            return Installing::Start(i, Box::new(prepared));
         }
-        self.asking |= matches!(installed, Ok(Installed::Waiting(_)));
-        installed
+        let name = self.plugins[i].name.clone();
+        Installing::Done(match self.plugins[i].state {
+            State::Refused(_) => Installed::Refused(name),
+            _ => {
+                self.asking = true;
+                Installed::Waiting(name)
+            }
+        })
     }
 
     /// The plugins waiting for a decision, with their indices.
@@ -375,13 +574,12 @@ impl SandboxedPlugins {
     }
 
     /// Acts on `decision`, keeping it in `approvals`. A plugin allowed is
-    /// started and returned, for the app to register, or why it couldn't
-    /// start.
-    pub(super) fn decide(
+    /// returned, with its index, to start.
+    fn decided(
         &mut self,
         decision: Decision,
         approvals: &mut Approvals,
-    ) -> Option<Result<WasmPlugin, String>> {
+    ) -> Option<(usize, Prepared)> {
         let (Decision::Allow(i) | Decision::Refuse(i) | Decision::Revoke(i)) = decision;
         let plugin = self.plugins.get_mut(i)?;
         let id = plugin.id.clone();
@@ -394,7 +592,7 @@ impl SandboxedPlugins {
             approval.version = plugin.manifest.as_ref().map(|m| m.version.clone());
             plugin.change = None;
         };
-        let mut started = None;
+        let mut start = None;
         // Takes the state out (leaving `Loaded`) so a `Prepared` can be
         // moved out of it; each arm puts back what it should be.
         plugin.state = match (
@@ -403,8 +601,8 @@ impl SandboxedPlugins {
         ) {
             (Decision::Allow(_), State::Waiting(prepared) | State::Refused(prepared)) => {
                 allow(approvals.entry(id).or_default(), plugin);
-                started = Some(plugin.start(prepared, approvals));
-                std::mem::replace(&mut plugin.state, State::Loaded)
+                start = Some((i, prepared));
+                State::Starting
             }
             (Decision::Allow(_), State::Revoked) => {
                 allow(approvals.entry(id).or_default(), plugin);
@@ -427,7 +625,19 @@ impl SandboxedPlugins {
             (_, state) => state,
         };
         self.asking &= self.any_waiting();
-        started
+        start
+    }
+
+    /// The Plugins window's button installing a plugin, with where they're
+    /// kept: whether it was clicked.
+    pub(super) fn install_ui(&self, ui: &mut egui::Ui) -> bool {
+        let Some((place, hint)) = self.place() else {
+            return false;
+        };
+        let clicked = ui.button("Install plugin…").on_hover_text(hint).clicked();
+        ui.weak(place);
+        ui.separator();
+        clicked
     }
 
     /// The dialog at start-up asking about the plugins waiting for a
@@ -489,6 +699,7 @@ impl SandboxedPlugins {
             let status = match &plugin.state {
                 State::Waiting(_) => "Not loaded: waiting for your decision.".to_owned(),
                 State::Refused(_) => "Not loaded: not allowed.".to_owned(),
+                State::Starting => "Starting…".to_owned(),
                 State::Loaded => "Allowed to:".to_owned(),
                 State::Revoked => "Not allowed from the next start.".to_owned(),
                 State::Failed(why) => format!("Allowed, but it couldn't start: {why}"),
@@ -547,33 +758,6 @@ impl Sandboxed {
         }
     }
 
-    /// Starts the plugin, as `approvals` allow, noting its name there.
-    fn start(
-        &mut self,
-        prepared: Prepared,
-        approvals: &mut Approvals,
-    ) -> Result<WasmPlugin, String> {
-        match prepared.start() {
-            Ok(plugin) => {
-                self.name = plugin.name().to_owned();
-                approvals.entry(self.id.clone()).or_default().name = self.name.clone();
-                self.state = State::Loaded;
-                log::info!(
-                    "loaded {} ({})",
-                    plugin.path().display(),
-                    if plugin.cached() { "cache" } else { "compiled" }
-                );
-                Ok(plugin)
-            }
-            Err(e) => {
-                let why = format!("{e:#}");
-                log::warn!("couldn't start {}: {why}", self.file);
-                self.state = State::Failed(why.clone());
-                Err(why)
-            }
-        }
-    }
-
     /// Its name and file, what changed since it was allowed, and what its
     /// manifest says about it: its id and version, what it does and where
     /// to read more.
@@ -621,6 +805,45 @@ impl Sandboxed {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl GausswerkApp {
+    /// Asks for a plugin's file, and installs it.
+    pub(super) fn install_plugin_dialog(&mut self) {
+        let picked = rfd::FileDialog::new()
+            .set_title("Install plugin")
+            .add_filter("Sandboxed plugin", &["wasm"])
+            .pick_file();
+        if let Some(path) = picked {
+            self.install_plugin(&path);
+        }
+    }
+
+    /// Installs the plugin in the file at `path` (see
+    /// [`SandboxedPlugins::install`]), registering it now if it was allowed
+    /// before, or saying why not.
+    pub(super) fn install_plugin(&mut self, path: &Path) {
+        let installed = self.sandboxed.install(path, &mut self.plugin_approvals);
+        self.report_installed(installed);
+    }
+
+    /// Installs the plugins dropped on the window (`.wasm` files), leaving
+    /// the other files dropped to the loader.
+    pub(super) fn install_dropped_plugins(&mut self, ctx: &egui::Context) {
+        let plugins = ctx.input_mut(|i| take_plugins(&mut i.raw.dropped_files));
+        for file in plugins {
+            self.install_plugin(file.path());
+        }
+    }
+
+    /// Acts on what the user decided about a sandboxed plugin: one allowed
+    /// is registered now.
+    pub(super) fn decide_plugin(&mut self, decision: Decision) {
+        if let Some(started) = self.sandboxed.decide(decision, &mut self.plugin_approvals) {
+            self.report_started(started);
+        }
+    }
+}
+
 impl GausswerkApp {
     /// The dialog asking about new plugins' rights, and what follows.
     pub(super) fn plugin_rights_ui(&mut self, ctx: &egui::Context) {
@@ -629,11 +852,9 @@ impl GausswerkApp {
         }
     }
 
-    /// Installs the plugin in the file at `path` (see
-    /// [`SandboxedPlugins::install`]), registering it now if it was allowed
-    /// before, or saying why not.
-    pub(super) fn install_plugin(&mut self, path: &Path) {
-        match self.sandboxed.install(path, &mut self.plugin_approvals) {
+    /// Says what installing a plugin came to, registering it if it started.
+    fn report_installed(&mut self, installed: Result<Installed, String>) {
+        match installed {
             Ok(Installed::Started(plugin)) => {
                 self.status = format!("Installed and loaded the plugin {}.", plugin.name());
                 self.register_late(*plugin);
@@ -659,27 +880,15 @@ impl GausswerkApp {
         }
     }
 
-    /// Installs the plugins dropped on the window (`.wasm` files), leaving
-    /// the other files dropped to the loader.
-    pub(super) fn install_dropped_plugins(&mut self, ctx: &egui::Context) {
-        let plugins = ctx.input_mut(|i| take_plugins(&mut i.raw.dropped_files));
-        for path in plugins {
-            self.install_plugin(&path);
-        }
-    }
-
-    /// Acts on what the user decided about a sandboxed plugin: one allowed
-    /// is registered now.
-    pub(super) fn decide_plugin(&mut self, decision: Decision) {
-        match self.sandboxed.decide(decision, &mut self.plugin_approvals) {
-            Some(Ok(plugin)) => {
+    /// Says how starting a plugin the user allowed went, registering it if
+    /// it started.
+    fn report_started(&mut self, started: Result<WasmPlugin, String>) {
+        match started {
+            Ok(plugin) => {
                 self.status = format!("Loaded the plugin {}.", plugin.name());
                 self.register_late(plugin);
             }
-            Some(Err(why)) => {
-                self.notify(Notice::Error, format!("The plugin couldn't start: {why}"));
-            }
-            None => {}
+            Err(why) => self.notify(Notice::Error, format!("The plugin couldn't start: {why}")),
         }
     }
 
@@ -703,13 +912,13 @@ impl GausswerkApp {
     }
 }
 
-/// Takes the plugins (`.wasm` files) out of `dropped`: their paths.
-fn take_plugins(dropped: &mut Vec<egui::DroppedFileHandle>) -> Vec<PathBuf> {
+/// Takes the plugins (`.wasm` files) out of `dropped`.
+fn take_plugins(dropped: &mut Vec<egui::DroppedFileHandle>) -> Vec<egui::DroppedFileHandle> {
     let (plugins, others) = std::mem::take(dropped)
         .into_iter()
         .partition::<Vec<_>, _>(|file| is_plugin(file.path()));
     *dropped = others;
-    plugins.iter().map(|file| file.path().to_owned()).collect()
+    plugins
 }
 
 /// A file dropped on the window, for tests: only its path.
@@ -740,6 +949,7 @@ impl egui::DroppedFile for DroppedPath {
 /// eframe keeps the UI state, would be copied between machines with the
 /// user's profile), `~/Library/Caches/Gausswerk` on macOS and
 /// `$XDG_CACHE_HOME/gausswerk` (or `~/.cache/gausswerk`) elsewhere.
+#[cfg(not(target_arch = "wasm32"))]
 fn cache_dir() -> Option<PathBuf> {
     // A relative path in one of these variables is a mistake; ignore it.
     let var = |name| {
@@ -1161,7 +1371,9 @@ mod tests {
     fn plugins_dropped_are_taken_from_the_files_dropped() {
         let handle = |p: &str| DroppedPath::handle(Path::new(p));
         let mut dropped = vec![handle("a.wasm"), handle("scan.ply"), handle("B.WASM")];
-        let plugins = take_plugins(&mut dropped);
+        let plugins: Vec<_> = (take_plugins(&mut dropped).iter())
+            .map(|file| file.path().to_owned())
+            .collect();
         assert_eq!(plugins, [PathBuf::from("a.wasm"), PathBuf::from("B.WASM")]);
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].path(), Path::new("scan.ply"));

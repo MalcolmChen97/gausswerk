@@ -12,7 +12,7 @@ mod palette;
 pub(crate) mod plugins;
 mod project;
 mod properties;
-#[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-plugins")]
 mod sandboxed;
 mod selection_ui;
 mod shared;
@@ -120,7 +120,7 @@ pub struct GausswerkApp {
     /// without them too).
     plugin_approvals: plugins::Approvals,
     /// The sandboxed plugins found at start-up, loaded or waiting.
-    #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-plugins")]
     sandboxed: sandboxed::SandboxedPlugins,
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
@@ -452,6 +452,10 @@ impl GausswerkApp {
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         let sandboxed =
             sandboxed::SandboxedPlugins::load_from_folder(&mut registry, &mut plugin_approvals);
+        // On the web they're read from storage in the background, and
+        // registered as they start.
+        #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
+        let sandboxed = sandboxed::SandboxedPlugins::load_from_storage(&cc.egui_ctx);
 
         // Only mutated on native, where a file can be passed on the command
         // line (not in tests, whose arguments are the test runner's).
@@ -467,7 +471,7 @@ impl GausswerkApp {
             registry,
             plugin_settings: BTreeMap::new(),
             plugin_approvals,
-            #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+            #[cfg(feature = "wasm-plugins")]
             sandboxed,
             render_state,
             loader,
@@ -2539,7 +2543,9 @@ impl eframe::App for GausswerkApp {
             LoadMode::Open
         };
         // Plugins dropped are installed; the other files, loaded.
-        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
+        self.receive_sandboxed();
+        #[cfg(feature = "wasm-plugins")]
         self.install_dropped_plugins(&ctx);
         self.loader.handle_dropped_files(&ctx, drop_mode);
         self.receive_files();
@@ -2620,7 +2626,7 @@ impl eframe::App for GausswerkApp {
         self.licenses_window(&ctx);
         self.about_window(&ctx);
         self.plugins_window(&ctx);
-        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        #[cfg(feature = "wasm-plugins")]
         self.plugin_rights_ui(&ctx);
         self.unsaved_prompt_ui(&ctx);
         self.close_after_saves_ui(&ctx);

@@ -66,8 +66,10 @@ plugin-view-menu = ["dep:gw-plugin-view-menu"]
 # Plugins beyond the built-in tools, each a crate of its own (see
 # docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
 example-plugin = ["dep:gw-plugin-example"]
-# Loads sandboxed plugins (WebAssembly components) from a folder at start-up;
-# desktop only. See "Sandboxed plugins" in docs/plugins.md.
+# Loads sandboxed plugins (WebAssembly components) at start-up: from a folder
+# on the desktop, from the browser's storage for the site on the web (which
+# adds the engine, wcmp, to the bundle). See "Sandboxed plugins" in
+# docs/plugins.md.
 wasm-plugins = ["dep:gw-plugin-wasm"]
 # Puts a JavaScript API on `window.gausswerk` in the web app, to drive it
 # from the console or a script: `trunk serve --features automation`. See
@@ -116,11 +118,11 @@ rayon.workspace = true
 egui_dock = { version = "0.21.1", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.140"
+gw-plugin-wasm = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.36.2", features = ["persistence"] }
 env_logger = "0.11.11"
-gw-plugin-wasm = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # eframe's defaults less its `wgpu`, which turns on egui-wgpu's
@@ -150,6 +152,17 @@ web-sys = { version = "0.3.106", features = [
     "HtmlAnchorElement",
     "Blob",
     "Url",
+    # Sandboxed plugins kept in the origin private file system.
+    "Navigator",
+    "StorageManager",
+    "File",
+    "FileSystemHandle",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemWritableFileStream",
+    "WritableStream",
 ] }
 js-sys = "0.3"
 kittest = { version = "0.4.0", optional = true }

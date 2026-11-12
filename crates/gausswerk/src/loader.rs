@@ -278,10 +278,7 @@ impl Loader {
 
     /// Reads and writes with `formats` from now on: the registry's, after a
     /// plugin registered late (a sandboxed one the user allowed).
-    #[cfg_attr(
-        not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
-        expect(dead_code)
-    )]
+    #[cfg_attr(not(feature = "wasm-plugins"), expect(dead_code))]
     pub fn set_formats(&mut self, formats: Formats) {
         self.formats = formats;
     }

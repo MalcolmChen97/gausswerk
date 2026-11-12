@@ -429,6 +429,26 @@
   install sequence in `sandboxed::tests` (not a plugin, broken, new, again, an update
   while running and while waiting, a name taken), `take_plugins`, and the real app with
   a dropped plugin (`a_plugin_dropped_on_the_window_is_installed_and_asked_about`).
+  The steps that wait on nothing are shared by both platforms: `add_found` (judging the
+  plugins found at start-up), `judge`, `decided`, `target` (where an install goes) and
+  `installed` (judging it once its file is kept) hand back the `Prepared` plugins to
+  start, which are `Starting` until `started` notes how it went. The desktop starts them
+  at once (`start`, `decide`, `install`).
+- Sandboxed plugins on the web (`sandboxed/web.rs`, the same feature): the plugins folder
+  is `plugins` in the origin private file system (`storage`: `read_all`, `keep`, through
+  web-sys's `FileSystemDirectoryHandle`), and reading it, compiling
+  (`prepare_bytes_async`) and starting (`start_async`) wait for the browser, so each is a
+  `spawn_local` future sending an `Event` (`Found`, `Picked`, `Started` with its
+  `Cause`, `Failed`) down a channel and waking egui; `receive_sandboxed`, first in the
+  frame, acts on them with the shared steps. Every plugin registers late
+  (`register_late`), as one allowed after start-up does on the desktop. A
+  plugin picked or dropped while the kept ones are still being read waits for them
+  (`Web::later`), so an update is known as one. An update keeps its older version's file
+  name (`Prepared::renamed`, as recompiling it would mean another wait). The file is
+  kept in the background while the plugin is judged: if keeping it fails, the user is
+  told it's gone once the page closes. Errors read as on the desktop
+  (`gw_plugin_wasm::why`, which drops wcmp's "host error: "). Approvals are kept as on
+  the desktop, with the UI state (localStorage).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

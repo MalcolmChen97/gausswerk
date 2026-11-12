@@ -673,11 +673,13 @@ In `gw-plugin-kit`:
 ## Sandboxed plugins
 
 Everything above is for plugins compiled into the app. A plugin can also be a
-WebAssembly component that the app loads at start-up (feature `wasm-plugins`, desktop
-only), once the user allows what it can do (see [Rights](#rights)). It runs in a sandbox: it can't touch files, the network or the app's memory, and
+WebAssembly component that the app loads at start-up (feature `wasm-plugins`), once the
+user allows what it can do (see [Rights](#rights)). It runs in a sandbox: it can't touch files, the network or the app's memory, and
 it only reads what the app lends it and returns what it wants done. Each call has a
 5 s time limit and the plugin a 1 GB memory limit; a plugin that runs over, or crashes,
-is switched off and the app carries on. The design, and what may come next, is in
+is switched off and the app carries on. On the web (`trunk serve --features
+wasm-plugins`) plugins run on another engine, wcmp, which has neither limit yet, and their
+file formats and jobs don't run there yet. The design, and what may come next, is in
 `docs/design/sandboxed-plugins.md`.
 
 A component adds menu items, panels, splat and mesh file formats, background jobs and
@@ -1037,7 +1039,9 @@ another version of the contract says which); Help → Plugins lists the ones tha
 Users install a plugin with Help → Plugins → Install plugin…, or by dropping its `.wasm`
 file on the window: the app checks that it loads, copies it into the plugins folder and
 asks about its rights. One with the id of a plugin already there replaces that one's
-file (an update), and loads at the next start if the older one is running. The
+file (an update), and loads at the next start if the older one is running. On the web,
+which has no plugins folder, the app keeps them in the browser's storage for the site
+(its origin private file system, cleared with the site's data). The
 host's tests (`cargo test -p gw-plugin-wasm`) build the example and need the
 `wasm32-wasip2` target; without it they skip.
 
