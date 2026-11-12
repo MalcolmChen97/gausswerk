@@ -109,12 +109,26 @@ pub(super) type Approvals = BTreeMap<String, Approval>;
 impl GausswerkApp {
     pub(super) fn plugins_window(&mut self, ctx: &egui::Context) {
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-        let mut decision = None;
+        let (mut decision, mut install) = (None, None);
         egui::Window::new("Plugins")
             .open(&mut self.show_plugins)
             .default_width(360.0)
             .collapsible(false)
             .show(ctx, |ui| {
+                #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+                if let Some(dir) = self.sandboxed.dir() {
+                    let button = ui.button("Install plugin…").on_hover_text(
+                        "Copies a sandboxed plugin (a .wasm file) into the plugins folder.                          Dropping one on the window does too.",
+                    );
+                    if button.clicked() {
+                        install = rfd::FileDialog::new()
+                            .set_title("Install plugin")
+                            .add_filter("Sandboxed plugin", &["wasm"])
+                            .pick_file();
+                    }
+                    ui.weak(format!("Plugins folder: {}", dir.display()));
+                    ui.separator();
+                }
                 // Every built-in feature is a plugin, so there are many.
                 egui::ScrollArea::vertical()
                     .max_height(480.0)
@@ -143,6 +157,10 @@ impl GausswerkApp {
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         if let Some(decision) = decision {
             self.decide_plugin(decision);
+        }
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        if let Some(path) = install {
+            self.install_plugin(&path);
         }
     }
 }

@@ -16,6 +16,11 @@
 //! or another file saying it's that plugin, is asked about again, with what
 //! changed. Of two files with one id, the first (by file name) is the
 //! plugin, and the other isn't loaded.
+//!
+//! A plugin is installed by copying it into the plugins folder (Help →
+//! Plugins, or dropping a `.wasm` file on the window), after checking it
+//! loads: it's then judged as at start-up. An update (the same id) goes
+//! into the older one's file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -123,58 +128,110 @@ pub(super) enum Decision {
     Revoke(usize),
 }
 
-/// The sandboxed plugins found at start-up, loaded or not.
+/// The sandboxed plugins found at start-up or installed since, loaded or
+/// not.
 #[derive(Default)]
 pub(super) struct SandboxedPlugins {
     plugins: Vec<Sandboxed>,
     /// The start-up dialog is shown: until no plugin waits for a decision,
     /// or the user puts it off.
     asking: bool,
+    /// The folder plugins are found in and installed to, if the app knows
+    /// one.
+    dir: Option<PathBuf>,
+    /// What prepares them: made at start-up if there are plugins, else
+    /// when the first is installed.
+    host: Option<PluginHost>,
+}
+
+/// What installing a plugin came to ([`SandboxedPlugins::install`]).
+pub(super) enum Installed {
+    /// Allowed before as this very file: started, for the app to register.
+    /// (Boxed, as it's much bigger than the others.)
+    Started(Box<WasmPlugin>),
+    /// Waiting for the user to allow it: the dialog asks. Its name.
+    Waiting(String),
+    /// The user didn't allow these rights before: Help → Plugins still can.
+    Refused(String),
+    /// The same file was there already.
+    Already(String),
+    /// An update of a plugin that's running, which can't be swapped: it's
+    /// loaded (asked about first) at the next start.
+    AtNextStart(String),
+}
+
+/// The plugins folder: `GAUSSWERK_PLUGIN_DIR`, or else `plugins` next to
+/// the executable.
+fn plugin_dir() -> Option<PathBuf> {
+    match std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(std::env::current_exe().ok()?.with_file_name("plugins")),
+    }
+}
+
+/// A host for plugins, keeping their compiled code in `plugin-cache` in
+/// the app's cache folder (see `cache_dir`), so each is compiled once.
+fn new_host() -> Option<PluginHost> {
+    let mut host = match PluginHost::new(Default::default()) {
+        Ok(host) => host,
+        Err(e) => {
+            log::error!("can't run sandboxed plugins: {e:#}");
+            return None;
+        }
+    };
+    if let Some(cache) = cache_dir() {
+        host = host.with_cache(cache.join("plugin-cache"));
+    }
+    Some(host)
+}
+
+/// Whether `path` is a plugin's file, by its name.
+pub(super) fn is_plugin(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+}
+
+/// The id a plugin's approval is kept by: its manifest's, or its file name.
+fn id_of(prepared: &Prepared) -> String {
+    match prepared.manifest() {
+        Some(manifest) => manifest.id.clone(),
+        None => prepared.file_name().to_owned(),
+    }
 }
 
 impl SandboxedPlugins {
-    /// Loads the WebAssembly components in `GAUSSWERK_PLUGIN_DIR`, or else
-    /// in the `plugins` folder next to the executable: see [`Self::load`].
-    /// Their compiled code is kept in `plugin-cache` in the app's cache
-    /// folder (see `cache_dir`), so each is compiled only once.
+    /// Loads the WebAssembly components in the plugins folder (see
+    /// `plugin_dir`): see [`Self::load`].
     pub(super) fn load_from_folder(registry: &mut Registry, approvals: &mut Approvals) -> Self {
-        let dir = match std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => match std::env::current_exe() {
-                Ok(exe) => exe.with_file_name("plugins"),
-                Err(_) => return Self::default(),
-            },
-        };
-        if !dir.is_dir() {
+        let Some(dir) = plugin_dir() else {
             return Self::default();
-        }
-        let mut host = match PluginHost::new(Default::default()) {
-            Ok(host) => host,
-            Err(e) => {
-                log::error!("can't run sandboxed plugins: {e:#}");
-                return Self::default();
-            }
         };
-        if let Some(cache) = cache_dir() {
-            host = host.with_cache(cache.join("plugin-cache"));
+        // A host only once there are plugins to run: it's made when the
+        // first is installed otherwise.
+        let host = if dir.is_dir() { new_host() } else { None };
+        match host {
+            Some(host) => Self::load(host, dir, registry, approvals),
+            None => Self {
+                dir: Some(dir),
+                ..Self::default()
+            },
         }
-        Self::load(&host, &dir, registry, approvals)
     }
 
     /// Prepares each component in `dir`, starts and registers those whose
     /// rights were all allowed (as `approvals` say), and keeps the others
     /// for the user to decide on. One that fails to load is skipped (and
-    /// logged).
+    /// logged). Plugins installed later go to `dir` too.
     pub(super) fn load(
-        host: &PluginHost,
-        dir: &Path,
+        host: PluginHost,
+        dir: PathBuf,
         registry: &mut Registry,
         approvals: &mut Approvals,
     ) -> Self {
         let mut plugins = Vec::new();
         // Each id's file, the first with it.
         let mut files: BTreeMap<String, String> = BTreeMap::new();
-        for (path, prepared) in host.prepare_dir(dir) {
+        for (path, prepared) in host.prepare_dir(&dir) {
             let prepared = match prepared {
                 Ok(prepared) => prepared,
                 Err(e) => {
@@ -182,56 +239,126 @@ impl SandboxedPlugins {
                     continue;
                 }
             };
-            let file = prepared.file_name().to_owned();
-            let manifest = prepared.manifest().cloned();
-            let id = manifest.as_ref().map_or(&file, |m| &m.id).clone();
+            let file = prepared.file_name();
             let first = files
-                .entry(id.clone())
-                .or_insert_with(|| file.clone())
-                .clone();
-            let approval = approvals.get(&id).cloned().unwrap_or_default();
-            let named = manifest.as_ref().and_then(|m| m.name.clone());
-            let sha256 = prepared.sha256().to_owned();
-            let version = manifest.as_ref().map(|m| m.version.as_str());
-            let mut plugin = Sandboxed {
-                name: match (approval.name.is_empty(), named) {
-                    (false, _) => approval.name.clone(),
-                    (true, Some(name)) => name,
-                    (true, None) => file.clone(),
-                },
-                change: approval.change(&sha256, version),
-                id,
-                file,
-                sha256,
-                rights: prepared.rights().clone(),
-                manifest,
-                allowed_before: approval.allowed.clone(),
-                state: State::Loaded,
-            };
-            if first != plugin.file {
-                log::warn!("not loading {}: {first} has its id", plugin.file);
-                plugin.change = None;
-                plugin.state = State::Clash(first);
+                .entry(id_of(&prepared))
+                .or_insert_with(|| file.to_owned());
+            if first != file {
+                log::warn!("not loading {file}: {first} has its id");
+                // Its name from its manifest or file, not the approval's:
+                // that's the other plugin's.
+                let mut plugin = Sandboxed::new(&prepared, &Approval::default());
+                plugin.state = State::Clash(first.clone());
                 plugins.push(plugin);
                 continue;
             }
-            match approval.verdict(&keys(prepared.rights()), &plugin.sha256) {
-                Verdict::Load => {
-                    if let Ok(started) = plugin.start(prepared, approvals) {
-                        registry.register(started);
-                    }
-                }
-                Verdict::Ask => plugin.state = State::Waiting(prepared),
-                Verdict::Refused => plugin.state = State::Refused(prepared),
+            let (plugin, started) = Self::judge(prepared, approvals);
+            if let Some(started) = started {
+                registry.register(started);
             }
             plugins.push(plugin);
         }
         let mut plugins = Self {
             plugins,
             asking: false,
+            dir: Some(dir),
+            host: Some(host),
         };
         plugins.asking = plugins.any_waiting();
         plugins
+    }
+
+    /// The plugin in `prepared`, judged as `approvals` say: started (and
+    /// returned, for registering) if every right it wants was allowed for
+    /// this very file, else waiting or refused.
+    fn judge(prepared: Prepared, approvals: &mut Approvals) -> (Sandboxed, Option<WasmPlugin>) {
+        let approval = approvals
+            .get(&id_of(&prepared))
+            .cloned()
+            .unwrap_or_default();
+        let mut plugin = Sandboxed::new(&prepared, &approval);
+        let mut started = None;
+        match approval.verdict(&keys(prepared.rights()), &plugin.sha256) {
+            Verdict::Load => started = plugin.start(prepared, approvals).ok(),
+            Verdict::Ask => plugin.state = State::Waiting(prepared),
+            Verdict::Refused => plugin.state = State::Refused(prepared),
+        }
+        (plugin, started)
+    }
+
+    /// The folder plugins are installed to, if the app knows one.
+    pub(super) fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    /// Installs the plugin in the file at `source` into the plugins folder:
+    /// checked first (compiled, its manifest read), then copied there and
+    /// judged as at start-up. An update of a plugin there (the same id)
+    /// goes into its file; one that's running can't be swapped, so the
+    /// update loads at the next start. A file of the same name holding
+    /// another plugin is left alone.
+    pub(super) fn install(
+        &mut self,
+        source: &Path,
+        approvals: &mut Approvals,
+    ) -> Result<Installed, String> {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        if !is_plugin(source) {
+            return Err(format!("{name} isn't a plugin: they're .wasm files."));
+        }
+        let dir = self.dir.clone().ok_or("The app has no plugins folder.")?;
+        if self.host.is_none() {
+            self.host = new_host();
+        }
+        let host = (self.host.as_ref()).ok_or("Sandboxed plugins can't run here: see the log.")?;
+        let bytes = std::fs::read(source).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+        let check = |file: &str| {
+            let path = dir.join(file);
+            host.prepare_bytes(&path, &bytes)
+                .map_err(|e| format!("{name} isn't a plugin the app can load: {e:#}"))
+        };
+        let mut prepared = check(&name)?;
+        let id = id_of(&prepared);
+        let older =
+            (self.plugins.iter()).position(|p| p.id == id && !matches!(p.state, State::Clash(_)));
+        if let Some(i) = older {
+            let older = &self.plugins[i];
+            if older.sha256 == prepared.sha256() {
+                return Ok(Installed::Already(older.name.clone()));
+            }
+            if older.file != name {
+                prepared = check(&older.file)?;
+            }
+        } else if self.plugins.iter().any(|p| p.file == name) {
+            return Err(format!(
+                "Another plugin is installed as {name}: rename the file to install this one."
+            ));
+        }
+        let path = prepared.path().to_owned();
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, &bytes))
+            .map_err(|e| format!("Couldn't copy {name} to {}: {e}", dir.display()))?;
+        log::info!("installed {}", path.display());
+        if let Some(i) = older
+            && matches!(self.plugins[i].state, State::Loaded | State::Revoked)
+        {
+            return Ok(Installed::AtNextStart(self.plugins[i].name.clone()));
+        }
+        let (plugin, started) = Self::judge(prepared, approvals);
+        let name = plugin.name.clone();
+        let installed = match (&plugin.state, started) {
+            (_, Some(started)) => Ok(Installed::Started(Box::new(started))),
+            (State::Waiting(_), None) => Ok(Installed::Waiting(name.clone())),
+            (State::Refused(_), None) => Ok(Installed::Refused(name.clone())),
+            (State::Failed(why), None) => Err(format!("The plugin {name} couldn't start: {why}")),
+            (State::Loaded | State::Revoked | State::Clash(_), None) => unreachable!("judged"),
+        };
+        match older {
+            Some(i) => self.plugins[i] = plugin,
+            None => self.plugins.push(plugin),
+        }
+        self.asking |= matches!(installed, Ok(Installed::Waiting(_)));
+        installed
     }
 
     /// The plugins waiting for a decision, with their indices.
@@ -395,6 +522,31 @@ impl SandboxedPlugins {
 }
 
 impl Sandboxed {
+    /// The plugin in `prepared`, as `approval` (kept by its id) has it, not
+    /// yet judged (said to be loaded).
+    fn new(prepared: &Prepared, approval: &Approval) -> Self {
+        let file = prepared.file_name().to_owned();
+        let manifest = prepared.manifest().cloned();
+        let named = manifest.as_ref().and_then(|m| m.name.clone());
+        let sha256 = prepared.sha256().to_owned();
+        let version = manifest.as_ref().map(|m| m.version.as_str());
+        Sandboxed {
+            name: match (approval.name.is_empty(), named) {
+                (false, _) => approval.name.clone(),
+                (true, Some(name)) => name,
+                (true, None) => file.clone(),
+            },
+            change: approval.change(&sha256, version),
+            id: id_of(prepared),
+            file,
+            sha256,
+            rights: prepared.rights().clone(),
+            manifest,
+            allowed_before: approval.allowed.clone(),
+            state: State::Loaded,
+        }
+    }
+
     /// Starts the plugin, as `approvals` allow, noting its name there.
     fn start(
         &mut self,
@@ -477,6 +629,45 @@ impl GausswerkApp {
         }
     }
 
+    /// Installs the plugin in the file at `path` (see
+    /// [`SandboxedPlugins::install`]), registering it now if it was allowed
+    /// before, or saying why not.
+    pub(super) fn install_plugin(&mut self, path: &Path) {
+        match self.sandboxed.install(path, &mut self.plugin_approvals) {
+            Ok(Installed::Started(plugin)) => {
+                self.status = format!("Installed and loaded the plugin {}.", plugin.name());
+                self.register_late(*plugin);
+            }
+            Ok(Installed::Waiting(name)) => {
+                self.status = format!("Installed the plugin {name}: it loads once you allow it.");
+            }
+            Ok(Installed::Refused(name)) => self.notify(
+                Notice::Info,
+                format!(
+                    "Installed the plugin {name}, which you didn't allow before: Help → \
+                     Plugins can allow it."
+                ),
+            ),
+            Ok(Installed::Already(name)) => {
+                self.status = format!("The plugin {name} is installed already.");
+            }
+            Ok(Installed::AtNextStart(name)) => self.notify(
+                Notice::Info,
+                format!("Updated the plugin {name}: the new version loads at the next start."),
+            ),
+            Err(why) => self.notify(Notice::Error, why),
+        }
+    }
+
+    /// Installs the plugins dropped on the window (`.wasm` files), leaving
+    /// the other files dropped to the loader.
+    pub(super) fn install_dropped_plugins(&mut self, ctx: &egui::Context) {
+        let plugins = ctx.input_mut(|i| take_plugins(&mut i.raw.dropped_files));
+        for path in plugins {
+            self.install_plugin(&path);
+        }
+    }
+
     /// Acts on what the user decided about a sandboxed plugin: one allowed
     /// is registered now.
     pub(super) fn decide_plugin(&mut self, decision: Decision) {
@@ -509,6 +700,38 @@ impl GausswerkApp {
             let tab = dock::Tab::Panel(panel.title.clone());
             dock::show_tab(&mut self.dock, tab, &panels);
         }
+    }
+}
+
+/// Takes the plugins (`.wasm` files) out of `dropped`: their paths.
+fn take_plugins(dropped: &mut Vec<egui::DroppedFileHandle>) -> Vec<PathBuf> {
+    let (plugins, others) = std::mem::take(dropped)
+        .into_iter()
+        .partition::<Vec<_>, _>(|file| is_plugin(file.path()));
+    *dropped = others;
+    plugins.iter().map(|file| file.path().to_owned()).collect()
+}
+
+/// A file dropped on the window, for tests: only its path.
+#[cfg(test)]
+#[derive(Debug)]
+pub(super) struct DroppedPath(PathBuf);
+
+#[cfg(test)]
+impl DroppedPath {
+    pub(super) fn handle(path: &Path) -> egui::DroppedFileHandle {
+        std::sync::Arc::new(Self(path.to_owned()))
+    }
+}
+
+#[cfg(test)]
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
     }
 }
 
@@ -546,6 +769,10 @@ mod tests {
 
     fn set(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    fn host() -> PluginHost {
+        PluginHost::new(Default::default()).unwrap()
     }
 
     #[test]
@@ -675,10 +902,9 @@ mod tests {
         let Some(dir) = folder_with_example("allowed") else {
             return;
         };
-        let host = PluginHost::new(Default::default()).unwrap();
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0, "not started yet");
         assert!(plugins.asking);
 
@@ -714,7 +940,7 @@ mod tests {
 
         // The next start: loaded without a question.
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 1);
         assert!(!plugins.asking);
 
@@ -728,7 +954,7 @@ mod tests {
         harness.get_by_label("Not allowed from the next start.");
         assert!(approvals[ID].allowed.is_empty());
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0);
         assert!(!plugins.asking);
     }
@@ -738,7 +964,6 @@ mod tests {
         let Some(dir) = folder_with_example("refused") else {
             return;
         };
-        let host = PluginHost::new(Default::default()).unwrap();
         // An earlier version only read the scene.
         let mut approvals = Approvals::from([(
             ID.to_owned(),
@@ -751,7 +976,7 @@ mod tests {
             },
         )]);
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0);
         let mut harness = dialog(plugins);
         harness.run_steps(2);
@@ -765,7 +990,7 @@ mod tests {
 
         // The next start doesn't ask; the Plugins window can still allow it.
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0);
         assert!(!plugins.asking);
         let mut harness = list(plugins);
@@ -801,15 +1026,15 @@ mod tests {
         let Some(dir) = folder_with_example("by-id") else {
             return;
         };
-        let host = PluginHost::new(Default::default()).unwrap();
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
-        let mut plugins = SandboxedPlugins::load(&host, &dir, &mut registry, &mut approvals);
+        let mut plugins =
+            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
         let started = plugins.decide(Decision::Allow(0), &mut approvals);
         assert!(matches!(started, Some(Ok(_))));
         let load = |approvals: &mut Approvals| {
             let mut registry = Registry::default();
-            let plugins = SandboxedPlugins::load(&host, &dir, &mut registry, approvals);
+            let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, approvals);
             (registry.plugins().count(), plugins)
         };
 
@@ -842,5 +1067,103 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label("Not loaded: example.wasm has the same id.");
         assert!(harness.query_by_label("Allow").is_none());
+    }
+
+    #[test]
+    fn a_plugin_installed_is_copied_into_the_folder_and_asked_about() {
+        let Some(from) = folder_with_example("install-from") else {
+            return;
+        };
+        let to = from.with_file_name("install-to");
+        let _ = std::fs::remove_dir_all(&to);
+        let mut approvals = Approvals::new();
+        let mut registry = Registry::default();
+        // No folder yet: it's made by the first install.
+        let mut plugins = SandboxedPlugins::load(host(), to.clone(), &mut registry, &mut approvals);
+        let example = from.join("example.wasm");
+        let bytes = std::fs::read(&example).unwrap();
+
+        // Not a plugin, or one that doesn't load: nothing is copied.
+        let error = |plugins: &mut SandboxedPlugins, approvals: &mut Approvals, path: &Path| {
+            plugins.install(path, approvals).err().expect("an error")
+        };
+        let readme = from.join("readme.txt");
+        std::fs::write(&readme, "hello").unwrap();
+        let why = error(&mut plugins, &mut approvals, &readme);
+        assert_eq!(why, "readme.txt isn't a plugin: they're .wasm files.");
+        let broken = from.join("broken.wasm");
+        std::fs::write(&broken, "not a component").unwrap();
+        let why = error(&mut plugins, &mut approvals, &broken);
+        assert!(
+            why.starts_with("broken.wasm isn't a plugin the app can load"),
+            "{why}"
+        );
+        assert!(!to.join("broken.wasm").exists());
+
+        // A new plugin: copied, and asked about.
+        let installed = plugins.install(&example, &mut approvals);
+        assert!(matches!(installed, Ok(Installed::Waiting(ref n)) if n == NAME));
+        assert_eq!(std::fs::read(to.join("example.wasm")).unwrap(), bytes);
+        assert!(plugins.asking);
+        let installed = plugins.install(&example, &mut approvals);
+        assert!(
+            matches!(installed, Ok(Installed::Already(_))),
+            "the same file"
+        );
+        let mut harness = dialog(plugins);
+        harness.run_steps(2);
+        let started = click(&mut harness, "Allow", &mut approvals);
+        assert!(matches!(started, Some(Ok(_))));
+        let (mut plugins, _) = harness.into_state();
+
+        // An update, from a file named otherwise: into the plugin's file,
+        // loaded (and asked about) at the next start, as it's running.
+        let newer = from.join("example-newer.wasm");
+        std::fs::write(&newer, changed(&bytes)).unwrap();
+        let installed = plugins.install(&newer, &mut approvals);
+        assert!(matches!(installed, Ok(Installed::AtNextStart(_))));
+        assert_eq!(
+            std::fs::read(to.join("example.wasm")).unwrap(),
+            changed(&bytes)
+        );
+        assert!(!to.join("example-newer.wasm").exists());
+        let mut registry = Registry::default();
+        let mut plugins = SandboxedPlugins::load(host(), to.clone(), &mut registry, &mut approvals);
+        assert_eq!(registry.plugins().count(), 0);
+        assert!(plugins.asking);
+
+        // Waiting, it's swapped at once: here for the file allowed before,
+        // which starts.
+        let installed = plugins.install(&example, &mut approvals);
+        let Ok(Installed::Started(plugin)) = installed else {
+            panic!("started");
+        };
+        assert_eq!(plugin.name(), NAME);
+        assert!(!plugins.any_waiting());
+        assert_eq!(plugins.plugins.len(), 1);
+        assert_eq!(std::fs::read(to.join("example.wasm")).unwrap(), bytes);
+
+        // Another plugin with its file name is left alone.
+        let other = from.with_file_name("install-other");
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(&other).unwrap();
+        let minimal = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../gw-plugin-wasm/tests/fixtures/minimal-0.2.0.wasm");
+        std::fs::copy(minimal, other.join("example.wasm")).unwrap();
+        let why = error(&mut plugins, &mut approvals, &other.join("example.wasm"));
+        assert!(
+            why.starts_with("Another plugin is installed as example.wasm"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn plugins_dropped_are_taken_from_the_files_dropped() {
+        let handle = |p: &str| DroppedPath::handle(Path::new(p));
+        let mut dropped = vec![handle("a.wasm"), handle("scan.ply"), handle("B.WASM")];
+        let plugins = take_plugins(&mut dropped);
+        assert_eq!(plugins, [PathBuf::from("a.wasm"), PathBuf::from("B.WASM")]);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].path(), Path::new("scan.ply"));
     }
 }

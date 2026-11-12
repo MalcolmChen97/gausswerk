@@ -392,7 +392,7 @@
   `dock::show_tab`. Menus and the tool strip read the registry every frame. Tests
   (`sandboxed::tests`, kittest without a GPU or the app): the verdicts; a new plugin
   waiting, allowed in the dialog, loaded silently next time, revoked in the list and left
-  the time after; an update with new rights marked, refused, not asked again, and
+  the time after; installing (below); an update with new rights marked, refused, not asked again, and
   allowed from the list; renamed (loads), changed by a custom section appended (asked,
   "Its file changed"), and beside a copy of itself (the second one clashes). `guest.rs` checks the example's rights (all four, before it
   starts and from the cache) and the 0.1.0 fixture's (`Scene`).
@@ -410,6 +410,25 @@
   name a plugin that hasn't run yet is known by (its approval's name wins once it has),
   id and version, description, homepage (`ui.hyperlink`, the address itself shown), and
   "Why: …" under each right it gives a reason for. Approvals are kept by its id.
+- Installing plugins (`SandboxedPlugins::install`): Help → Plugins' "Install plugin…"
+  (`rfd::FileDialog`, shown with the plugins folder when the app has one) and `.wasm`
+  files dropped on the window (`install_dropped_plugins`, before the loader's
+  `handle_dropped_files`: `take_plugins` takes them out of `raw.dropped_files`, so the
+  loader sees only the rest). `SandboxedPlugins` keeps the folder (`plugin_dir`, kept even
+  when it doesn't exist yet: the first install makes it) and its `PluginHost` (made at
+  start-up only if the folder exists, else at the first install, `new_host`). Install
+  reads the file and checks it with `PluginHost::prepare_bytes` (compiled, linked and
+  its manifest read, as if at its place in the folder, before anything is written), then
+  by id (`id_of`): the same hash as a plugin listed → `Installed::Already`; another
+  file → written over that plugin's file (prepared again under its name if it differs),
+  `AtNextStart` if it's running (`Loaded` or `Revoked`: the registry can't drop one),
+  else judged (`judge`, shared with `load`) and put in its place. A new id whose file
+  name a listed plugin has is refused; otherwise it's written and judged: `Started`
+  (allowed before as this very file; the app registers it with `register_late`),
+  `Waiting` (raises the dialog), `Refused`, or an error if it fails to start. Tests: the
+  install sequence in `sandboxed::tests` (not a plugin, broken, new, again, an update
+  while running and while waiting, a name taken), `take_plugins`, and the real app with
+  a dropped plugin (`a_plugin_dropped_on_the_window_is_installed_and_asked_about`).
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

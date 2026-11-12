@@ -210,10 +210,15 @@ impl PluginHost {
     /// and reads its rights from its imports, without starting it: none of
     /// its code has run yet.
     pub fn prepare(&self, path: &Path) -> wasmtime::Result<Prepared> {
-        let bytes = std::fs::read(path)?;
-        let (component, cached) =
-            cache::compile(&self.engine, self.cache.as_deref(), path, &bytes)?;
-        let manifest = manifest::read(&bytes).map_err(|why| {
+        self.prepare_bytes(path, &std::fs::read(path)?)
+    }
+
+    /// [`Self::prepare`] for a component's `bytes`, as if read from `path`
+    /// (which needn't exist yet): to check a plugin before it's installed
+    /// there.
+    pub fn prepare_bytes(&self, path: &Path, bytes: &[u8]) -> wasmtime::Result<Prepared> {
+        let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path, bytes)?;
+        let manifest = manifest::read(bytes).map_err(|why| {
             wasmtime::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
         })?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -260,7 +265,7 @@ impl PluginHost {
             cached,
             rights,
             manifest,
-            sha256: cache::sha256(&bytes),
+            sha256: cache::sha256(bytes),
         })
     }
 

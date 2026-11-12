@@ -844,8 +844,8 @@ How the contract changes from here:
 ## Plan: the web, finding plugins, calls off the UI thread
 
 Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins'
-manifests read and rights kept by id (see Finding and keeping plugins); the rest
-planned. Worked out from two
+manifests read, rights kept by id and plugins installed from a file on the desktop
+(see Finding and keeping plugins); the rest planned. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -902,7 +902,9 @@ No browser runs components natively, and none has a date for it. Three ways to r
 Not only the web's problem: the desktop finds plugins in a folder, and the web has none.
 
 - **Getting the bytes in**, from least to most work: Load plugin… or dropping a `.wasm`
-  on the window (`rfd` works on the web); plugins deployed next to `index.html`, listed
+  on the window (`rfd` works on the web; done on the desktop as Install plugin…, which
+  copies the file into the plugins folder: `app.md`, "Installing plugins"); plugins
+  deployed next to `index.html`, listed
   in a `plugins.json` (the web's `plugins/` next to the executable); a URL
   (`?plugin=https://…`), which makes links shareable, always through the rights dialog
   and never allowed silently, and only from hosts that send CORS headers; a catalog.

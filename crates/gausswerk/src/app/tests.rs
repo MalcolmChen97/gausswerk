@@ -483,6 +483,9 @@ fn help_menu_lists_plugins() {
     harness.run_steps(2);
     // Each built-in feature is a plugin of its own, listed by name.
     harness.get_by_label("Selection Tools");
+    // Sandboxed plugins can be installed from there.
+    #[cfg(feature = "wasm-plugins")]
+    harness.get_by_label("Install plugin…");
     let registry = &harness.state().registry;
     let plugin = |name| {
         registry
@@ -7011,6 +7014,54 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     step_answered(&mut harness, 3);
     assert!(harness.state().shared.splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
+}
+
+/// A plugin dropped on the window is installed: copied into the plugins
+/// folder and asked about, and once allowed, registered at once.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/sandboxed-tests/dropped-in-app");
+    let _ = std::fs::remove_dir_all(&dir);
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.sandboxed = super::sandboxed::SandboxedPlugins::load(
+        host,
+        dir.clone(),
+        &mut app.registry,
+        &mut app.plugin_approvals,
+    );
+    let name = "WebAssembly Example";
+    let registered = |app: &GausswerkApp| app.registry.plugins().any(|p| p.name == name);
+    assert!(!registered(harness.state()));
+
+    let dropped = super::sandboxed::DroppedPath::handle(component);
+    harness.input_mut().dropped_files.push(dropped);
+    harness.run_steps(2);
+    assert!(dir.join("gw_wasm_example.wasm").is_file(), "copied");
+    // Not taken for a file to open as well.
+    assert_eq!(
+        harness.state().status,
+        format!("Installed the plugin {name}: it loads once you allow it.")
+    );
+    harness.get_by_label("Plugins asking for rights");
+    assert!(!registered(harness.state()), "not before it's allowed");
+    harness.get_by_label("Allow").click();
+    step_answered(&mut harness, 2);
+    assert!(registered(harness.state()));
+    assert!(
+        harness
+            .query_by_label("Plugins asking for rights")
+            .is_none()
+    );
 }
 
 /// The example sandboxed plugin, registered in the app, with the loader

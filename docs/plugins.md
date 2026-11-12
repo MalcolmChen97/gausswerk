@@ -1033,7 +1033,11 @@ GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run
 
 Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable. A
 component that doesn't load is skipped, with the reason in the log (one built for
-another version of the contract says which); Help → Plugins lists the ones that did. The
+another version of the contract says which); Help → Plugins lists the ones that did.
+Users install a plugin with Help → Plugins → Install plugin…, or by dropping its `.wasm`
+file on the window: the app checks that it loads, copies it into the plugins folder and
+asks about its rights. One with the id of a plugin already there replaces that one's
+file (an update), and loads at the next start if the older one is running. The
 host's tests (`cargo test -p gw-plugin-wasm`) build the example and need the
 `wasm32-wasip2` target; without it they skip.
 

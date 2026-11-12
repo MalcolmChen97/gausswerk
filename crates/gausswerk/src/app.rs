@@ -2538,6 +2538,9 @@ impl eframe::App for GausswerkApp {
         } else {
             LoadMode::Open
         };
+        // Plugins dropped are installed; the other files, loaded.
+        #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
+        self.install_dropped_plugins(&ctx);
         self.loader.handle_dropped_files(&ctx, drop_mode);
         self.receive_files();
         self.receive_selection();

@@ -75,10 +75,11 @@ before a plugin gets rights it wasn't given.
 
 **Open:**
 
-- Sandboxed plugins on the web, and finding and installing plugins (a manifest section,
-  repositories): planned in `docs/design/sandboxed-plugins.md`, "Plan: the web, finding
-  plugins, calls off the UI thread". Calls off the UI thread are done natively (steps 1 to 3
-  there); on the web each plugin would get a Web Worker, once it has an engine.
+- Sandboxed plugins on the web, and finding and installing plugins (repositories, URLs):
+  planned in `docs/design/sandboxed-plugins.md`, "Plan: the web, finding plugins, calls off
+  the UI thread". Done on the desktop: calls off the UI thread (steps 1 to 3 there),
+  manifests, rights kept by id and hash, and installing from a file; on the web each
+  plugin would get a Web Worker, once it has an engine.
 - List the keys the active tool takes (status bar, Controls window). A tool's keys win over
   the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
   shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but

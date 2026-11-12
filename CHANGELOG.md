@@ -85,6 +85,9 @@ only.
   loads as before, but any other file (an update, or one that only claims the id) is
   asked about again, with what changed ("Updated from 1.0.0 to 1.1.0"). Plugins you
   allowed before are asked about once more.
+- **Install plugins** with Help → Plugins → Install plugin…, or by dropping `.wasm` files
+  on the window: each is checked, copied into the plugins folder and asked about. An
+  update of an installed plugin replaces it, from the next start if it's running.
 
 - **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
   load (the log says which version they were built for); rebuild them against the new
