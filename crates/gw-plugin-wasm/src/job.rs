@@ -35,6 +35,31 @@ pub(crate) struct JobRequest {
     sh_rest: bool,
 }
 
+/// What a job asked for: its actions and edits.
+pub(crate) type Asked = (Vec<Action>, Vec<Edit>);
+
+/// Where a job's progress goes.
+pub(crate) enum Reporting {
+    To(Progress),
+    /// On a worker apart (`lane.rs`): to the caller, through its mailbox.
+    #[cfg(web_threads)]
+    Through(Box<dyn Fn(f32)>),
+}
+
+impl Reporting {
+    fn report(&self, fraction: f32) {
+        match self {
+            // Cancelling is checked by the clock natively (see
+            // `Template::run_job`), and by the caller on the web.
+            Self::To(progress) => {
+                let _ = progress.set(fraction);
+            }
+            #[cfg(web_threads)]
+            Self::Through(report) => report(fraction),
+        }
+    }
+}
+
 /// A store's part in jobs.
 pub(crate) struct JobState {
     /// The plugin exports `jobs`, so a job it asks for can be run.
@@ -43,8 +68,8 @@ pub(crate) struct JobState {
     open: bool,
     /// The job it asked for.
     request: Option<JobRequest>,
-    /// The running job's progress, in a job's own store.
-    progress: Option<Progress>,
+    /// Where the running job's progress goes, in a job's own store.
+    pub(crate) progress: Option<Reporting>,
     /// A job's store: whether it asked for the higher SH coefficients.
     sh_rest: Option<bool>,
 }
@@ -105,8 +130,7 @@ impl HostProgress for State {
         let progress = self.job.progress.as_ref();
         let progress = progress.ok_or_else(|| format_err!("no job is running"))?;
         if fraction.is_finite() {
-            // Cancelling is checked by the clock (see `Template::run_job`).
-            let _ = progress.set(fraction);
+            progress.report(fraction.clamp(0.0, 1.0));
         }
         Ok(())
     }
@@ -135,6 +159,38 @@ pub(crate) fn allowing<R>(
     result
 }
 
+/// Runs job `job` with `input` on a side instance (on the page's thread or a
+/// worker apart), with `doc` lent to it: what it asked for, its actions and
+/// edits.
+#[cfg(wcmp)]
+pub(crate) fn run_on(
+    side: &mut crate::side::Side,
+    job: &str,
+    input: &[u8],
+    sh_rest: bool,
+    doc: &crate::call::JobDoc,
+    reporting: Option<Reporting>,
+) -> engine::Result<Result<Asked, String>> {
+    let crate::side::Side { store, jobs, .. } = side;
+    let Some(guest) = jobs else {
+        return Ok(Err("the plugin has no jobs".into()));
+    };
+    store.data_mut().job.progress = reporting;
+    store.data_mut().job.sh_rest = Some(sh_rest);
+    let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let run = || {
+        edit::allowing(store, |store| {
+            engine::now(guest.call_run_job(store, job, input, doc_handle, progress_handle))
+        })
+    };
+    let actions = match doc {
+        crate::call::JobDoc::Shared(doc) => host::DOCUMENT.set(doc, run),
+        #[cfg(wire)]
+        crate::call::JobDoc::Copied(doc) => host::COPIED.set(doc, run),
+    }?;
+    Ok(actions.map(|actions| (actions, edit::take(store))))
+}
+
 /// The job the last call asked for, if any.
 pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
     store.data_mut().job.request.take()
@@ -155,8 +211,10 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
 
 impl Template {
     /// Runs a job in the plugin's side instance (`side.rs`), with `doc`
-    /// lent to it. No time limit, as natively; but nothing can cancel it
-    /// while it runs, on the UI thread, which waits for it.
+    /// lent to it, or in the threaded build on the plugin's worker apart
+    /// (`lane.rs`), with what it reads of `doc` copied there. No time limit,
+    /// as natively; on the page's thread nothing can cancel it while it
+    /// runs, but on a worker apart cancelling ends the worker.
     #[cfg(wcmp)]
     fn run_job(
         &self,
@@ -164,46 +222,22 @@ impl Template {
         doc: Snapshot,
         progress: &Progress,
     ) -> Result<JobOutput, JobError> {
-        // What the job asked for: its actions and edits.
-        type Asked = (Vec<Action>, Vec<Edit>);
-        // The call owns what it uses (see `LaneSend`): a snapshot of the
-        // snapshot (which copies nothing), the progress and the request.
-        let (shared, reporting) = (doc.clone(), progress.clone());
         let JobRequest {
             name,
             job,
             input,
             sh_rest,
         } = request;
-        let call = move |side: &mut crate::side::Side| {
-            let crate::side::Side { store, jobs, .. } = side;
-            let Some(guest) = jobs else {
-                return Ok(Err("the plugin has no jobs".into()));
-            };
-            store.data_mut().job.progress = Some(reporting);
-            store.data_mut().job.sh_rest = Some(sh_rest);
-            let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-            let actions = host::DOCUMENT.set(&shared, || {
-                edit::allowing(store, |store| {
-                    engine::now(guest.call_run_job(
-                        store,
-                        &job,
-                        &input,
-                        doc_handle,
-                        progress_handle,
-                    ))
-                })
-            })?;
-            Ok::<_, engine::Error>(actions.map(|actions| -> Asked { (actions, edit::take(store)) }))
+        let call = crate::call::Call::Job {
+            job,
+            input,
+            sh_rest,
+            // A snapshot of the snapshot, which copies nothing.
+            doc: crate::call::JobDoc::Shared(doc.clone()),
         };
-        // In the threaded build on its worker, which cancelling ends.
-        #[cfg(web_threads)]
-        let asked = match &self.lane {
-            Some(lane) => crate::lane::call(lane, &self.name, None, Some(progress), call),
-            None => crate::side::call(&self.side, &self.name, None, call),
-        };
-        #[cfg(not(web_threads))]
-        let asked = crate::side::call(&self.side, &self.name, None, call);
+        let asked = self
+            .call(call, Some(progress))
+            .and_then(crate::call::Return::into_job);
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
@@ -221,11 +255,9 @@ impl Template {
         progress: &Progress,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
-        // What the job asked for: its actions and edits.
-        type Asked = (Vec<Action>, Vec<Edit>);
         let run = || -> engine::Result<Result<Asked, String>> {
             let mut store = self.store();
-            store.data_mut().job.progress = Some(progress.clone());
+            store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
             store.data_mut().job.sh_rest = Some(request.sh_rest);
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs

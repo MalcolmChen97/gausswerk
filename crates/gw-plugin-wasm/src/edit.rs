@@ -54,6 +54,130 @@ pub(crate) struct Values {
     sh_rest: Option<(Vec<f32>, usize)>,
 }
 
+/// A job's edits come back from a worker apart (`lane.rs`) as bytes,
+/// checked there already.
+#[cfg(wire)]
+mod wire_impls {
+    use super::{Edit, StateChange, Values};
+    use crate::wire::{In, Out, Result, Wire, get_cloud, put_cloud};
+
+    fn change(c: StateChange) -> u8 {
+        match c {
+            StateChange::Delete => 0,
+            StateChange::Hide => 1,
+            StateChange::Unhide => 2,
+            StateChange::Lock => 3,
+            StateChange::Unlock => 4,
+        }
+    }
+
+    fn get_change(input: &mut In<'_>) -> Result<StateChange> {
+        Ok(match input.u8()? {
+            0 => StateChange::Delete,
+            1 => StateChange::Hide,
+            2 => StateChange::Unhide,
+            3 => StateChange::Lock,
+            4 => StateChange::Unlock,
+            n => return Err(format!("state change {n}")),
+        })
+    }
+
+    impl Wire for Edit {
+        fn put(&self, out: &mut Out) {
+            match self {
+                Edit::States {
+                    indices,
+                    change: c,
+                    label,
+                } => {
+                    out.u8(0);
+                    out.pod(indices);
+                    out.u8(change(*c));
+                    out.str(label);
+                }
+                Edit::Splats {
+                    indices,
+                    values,
+                    label,
+                } => {
+                    out.u8(1);
+                    out.pod(indices);
+                    let v = values;
+                    out.some(v.positions.as_ref(), |out, v| out.pod(v));
+                    out.some(v.scales.as_ref(), |out, v| out.pod(v));
+                    out.some(v.rotations.as_ref(), |out, v| out.pod(v));
+                    out.some(v.opacities.as_ref(), |out, v| out.pod(v));
+                    out.some(v.colors.as_ref(), |out, v| out.pod(v));
+                    out.some(v.sh_rest.as_ref(), |out, (v, n)| {
+                        out.pod(v);
+                        out.len(*n);
+                    });
+                    out.str(label);
+                }
+                Edit::Layer {
+                    name,
+                    cloud,
+                    select,
+                    label,
+                } => {
+                    out.u8(2);
+                    out.str(name);
+                    put_cloud(out, cloud, true);
+                    out.bool(*select);
+                    out.str(label);
+                }
+            }
+        }
+
+        fn get(input: &mut In<'_>) -> Result<Self> {
+            Ok(match input.u8()? {
+                0 => Edit::States {
+                    indices: input.pod()?,
+                    change: get_change(input)?,
+                    label: input.str()?,
+                },
+                1 => {
+                    let indices: Vec<u32> = input.pod()?;
+                    let values = Values {
+                        positions: input.some(In::pod)?,
+                        scales: input.some(In::pod)?,
+                        rotations: input.some(In::pod)?,
+                        opacities: input.some(In::pod)?,
+                        colors: input.some(In::pod)?,
+                        sh_rest: input.some(|input| Ok((input.pod()?, input.len()?)))?,
+                    };
+                    let n = indices.len();
+                    let fits = |len: Option<usize>| len.is_none_or(|len| len == n);
+                    let agree = fits(values.positions.as_ref().map(Vec::len))
+                        && fits(values.scales.as_ref().map(Vec::len))
+                        && fits(values.rotations.as_ref().map(Vec::len))
+                        && fits(values.opacities.as_ref().map(Vec::len))
+                        && fits(values.colors.as_ref().map(Vec::len))
+                        && values
+                            .sh_rest
+                            .as_ref()
+                            .is_none_or(|(v, k)| v.len() == n * k);
+                    if !agree {
+                        return Err("an edit whose values don't agree with its splats".into());
+                    }
+                    Edit::Splats {
+                        indices,
+                        values,
+                        label: input.str()?,
+                    }
+                }
+                2 => Edit::Layer {
+                    name: input.str()?,
+                    cloud: get_cloud(input, false)?,
+                    select: input.bool()?,
+                    label: input.str()?,
+                },
+                n => return Err(format!("edit {n}")),
+            })
+        }
+    }
+}
+
 /// A store's part in edits.
 pub(crate) struct EditState {
     /// A call that may edit is running.

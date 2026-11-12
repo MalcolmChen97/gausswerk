@@ -258,8 +258,18 @@ impl SplatFormat for WasmFormat {
         self.read_shared(Arc::new(data.to_vec()))
     }
 
-    /// The call owns the file: in the threaded web build it runs on the
-    /// plugin's worker, which a time limit may end after this has given up.
+    /// The call owns the file: on wcmp it's a value ([`crate::call::Call`]),
+    /// which in the threaded web build goes to the plugin's worker apart.
+    #[cfg(wcmp)]
+    fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
+        let call = crate::call::Call::Read {
+            format: self.info.id.clone(),
+            data,
+        };
+        self.template.call(call, None)?.into_splats()
+    }
+
+    #[cfg(not(wcmp))]
     fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
         let file = FileState::new(self.template.limits.host_memory);
         let id = self.info.id.clone();
@@ -284,8 +294,24 @@ impl SplatFormat for WasmFormat {
         self.write_shared(Arc::new(cloud.clone()), antialiased, out)
     }
 
-    /// The call owns `cloud`, as [`Self::read_shared`]'s the file, and lends
-    /// it to the plugin on the thread it runs on.
+    /// The call owns `cloud`, as [`Self::read_shared`]'s the file.
+    #[cfg(wcmp)]
+    fn write_shared(
+        &self,
+        cloud: Arc<SplatCloud>,
+        antialiased: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        let call = crate::call::Call::Write {
+            format: self.info.id.clone(),
+            cloud,
+            antialiased,
+        };
+        let bytes = self.template.call(call, None)?.into_bytes()?;
+        out.write_all(&bytes).map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(wcmp))]
     fn write_shared(
         &self,
         cloud: Arc<SplatCloud>,
@@ -305,4 +331,48 @@ impl SplatFormat for WasmFormat {
         })?;
         out.write_all(&file.output).map_err(|e| e.to_string())
     }
+}
+
+/// Reads `data` with format `id` of `guest`, holding up to `room` bytes of
+/// it in the host.
+#[cfg(wcmp)]
+pub(crate) fn read_with(
+    guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
+    store: &mut engine::Store<State>,
+    id: &str,
+    data: &[u8],
+    room: usize,
+) -> engine::Result<Result<SplatFile, String>> {
+    store.data_mut().file = FileState::new(room);
+    let result = engine::now(guest.call_read(store, id, data, Resource::new_borrow(0)))?;
+    let file = std::mem::take(&mut store.data_mut().file);
+    Ok(result.map(|()| SplatFile {
+        cloud: file
+            .cloud
+            .unwrap_or_else(|| SplatCloud::with_capacity(0, 0)),
+        antialiased: file.antialiased,
+    }))
+}
+
+/// Writes `cloud` with format `id` of `guest`, lending it to the plugin:
+/// the file's bytes.
+#[cfg(wcmp)]
+pub(crate) fn write_with(
+    guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
+    store: &mut engine::Store<State>,
+    id: &str,
+    cloud: &SplatCloud,
+    antialiased: bool,
+    room: usize,
+) -> engine::Result<Result<Vec<u8>, String>> {
+    store.data_mut().file = FileState {
+        antialiased,
+        ..FileState::new(room)
+    };
+    let result = CLOUD.set(cloud, || {
+        let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
+        engine::now(guest.call_write(store, id, cloud, output))
+    })?;
+    let file = std::mem::take(&mut store.data_mut().file);
+    Ok(result.map(|()| file.output))
 }

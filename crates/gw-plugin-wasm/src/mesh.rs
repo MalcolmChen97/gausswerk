@@ -792,6 +792,22 @@ impl MeshFormat for WasmMeshFormat {
     /// The app's `_resolve` isn't used: the plugin fetches files from
     /// `path`'s folder alone (see `files.rs`). The call owns the file, as
     /// `WasmFormat::read_shared`'s.
+    #[cfg(wcmp)]
+    fn read_from(
+        &self,
+        path: Option<&Path>,
+        data: Arc<Vec<u8>>,
+        _resolve: Resolver<'_>,
+    ) -> Result<MeshScene, String> {
+        let call = crate::call::Call::ReadMesh {
+            format: self.info.id.clone(),
+            path: path.map(Path::to_path_buf),
+            data,
+        };
+        self.template.call(call, None)?.into_mesh()
+    }
+
+    #[cfg(not(wcmp))]
     fn read_from(
         &self,
         path: Option<&Path>,
@@ -815,6 +831,18 @@ impl MeshFormat for WasmMeshFormat {
         Ok(state.finish())
     }
 
+    /// The call owns the scene (`Arc`s of its meshes, copying nothing).
+    #[cfg(wcmp)]
+    fn write(&self, scene: &MeshScene, out: &mut dyn std::io::Write) -> Result<(), String> {
+        let call = crate::call::Call::WriteMesh {
+            format: self.info.id.clone(),
+            scene: scene.clone(),
+        };
+        let bytes = self.template.call(call, None)?.into_bytes()?;
+        out.write_all(&bytes).map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(wcmp))]
     fn write(&self, scene: &MeshScene, out: &mut dyn std::io::Write) -> Result<(), String> {
         // The catalog owns what it holds (`Arc`s of the meshes), as the
         // call must.
@@ -834,4 +862,43 @@ impl MeshFormat for WasmMeshFormat {
         )?;
         out.write_all(&file.output).map_err(|e| e.to_string())
     }
+}
+
+/// Reads the mesh file `data` (at `path`, if known: the files it refers to
+/// are fetched from its folder) with format `id` of `guest`, holding up to
+/// `room` bytes of it in the host.
+#[cfg(wcmp)]
+pub(crate) fn read_mesh_with(
+    guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
+    store: &mut engine::Store<State>,
+    id: &str,
+    path: Option<&Path>,
+    data: &[u8],
+    room: usize,
+) -> engine::Result<Result<MeshScene, String>> {
+    let state = store.data_mut();
+    state.mesh = MeshState::building(room);
+    state.files = Files::new(path, room);
+    let (out, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let result = engine::now(guest.call_read_mesh(store, id, data, out, files))?;
+    let mesh = std::mem::take(&mut store.data_mut().mesh);
+    Ok(result.map(|()| mesh.finish()))
+}
+
+/// Writes `scene` with format `id` of `guest`: the file's bytes.
+#[cfg(wcmp)]
+pub(crate) fn write_mesh_with(
+    guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
+    store: &mut engine::Store<State>,
+    id: &str,
+    scene: &MeshScene,
+    room: usize,
+) -> engine::Result<Result<Vec<u8>, String>> {
+    let state = store.data_mut();
+    state.mesh.writing = Some(Catalog::new(scene));
+    state.file = FileState::new(room);
+    let (scene, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let result = engine::now(guest.call_write_mesh(store, id, scene, output))?;
+    let file = std::mem::take(&mut store.data_mut().file);
+    Ok(result.map(|()| file.output))
 }

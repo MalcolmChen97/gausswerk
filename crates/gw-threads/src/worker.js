@@ -1,7 +1,8 @@
 // Web Workers for the threaded web build (see lib.rs). This file is both the
 // page's helper (`spawn_worker`) and each worker's script: a worker loads the
 // wasm-bindgen glue, instantiates the page's module on its shared memory and
-// runs pieces of work.
+// runs pieces of work. A worker apart instantiates it on a memory of its own
+// instead, and calls a function the module exports.
 
 export function hardware_concurrency() {
   return navigator.hardwareConcurrency || 4;
@@ -15,8 +16,9 @@ const jobs = new Set();
 // and instantiating the module takes some milliseconds.
 const idle = [];
 
-// `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's) or "own"
-// (`spawn_own`: it runs async work, and the function returned ends it).
+// `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's) or "apart"
+// (`spawn_apart`: `work` is the name of an export and its arguments, and the
+// function returned ends it).
 export function spawn_worker(glue, module, memory, work, done, kind) {
   const job = kind === "job";
   let finished = false;
@@ -28,8 +30,10 @@ export function spawn_worker(glue, module, memory, work, done, kind) {
       finished = true;
       jobs.delete(end);
       worker.onmessage = worker.onerror = null;
-      if (!ok) {
-        // It may have trapped half way: never run anything on it again.
+      if (!ok || kind === "apart") {
+        // It may have trapped half way: never run anything on it again. (A
+        // worker apart holds nothing of the page's memory, so it can just
+        // go: the browser frees its own memory with it.)
         worker.terminate();
       } else if (job && idle.length < hardware_concurrency()) {
         idle.push(worker);
@@ -54,7 +58,7 @@ export function spawn_worker(glue, module, memory, work, done, kind) {
     console.error("Gausswerk worker failed:", event.message);
     end(false);
   };
-  worker.postMessage([glue, module, memory, work, kind === "own"]);
+  worker.postMessage([glue, module, memory, work, kind]);
   return () => {
     if (!finished) {
       console.warn("Gausswerk worker ended");
@@ -74,16 +78,24 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
       self.close();
       return;
     }
-    const [glue, module, memory, work, own] = event.data;
+    const [glue, module, memory, work, kind] = event.data;
+    const apart = kind === "apart";
     let ok = false;
     try {
-      // wasm-bindgen runs `main` on the first thread only.
+      // wasm-bindgen runs `main` on the first thread of a memory only: on
+      // the page's, the page; apart (no memory given, so the glue makes
+      // one), this worker.
       ready ??= import(glue).then(async (bindings) => [
         bindings,
-        await bindings.default({ module_or_path: module, memory }),
+        await bindings.default(apart ? { module_or_path: module } : { module_or_path: module, memory }),
       ]);
       const [bindings] = await ready;
-      ok = own ? await bindings.gw_threads_run_own(work) : bindings.gw_threads_run(work);
+      if (apart) {
+        const [entry, args] = work;
+        ok = await bindings[entry](...args);
+      } else {
+        ok = bindings.gw_threads_run(work);
+      }
     } catch (e) {
       console.error("Gausswerk worker:", e);
     }

@@ -93,12 +93,11 @@ fn background_pool() -> &'static rayon::ThreadPool {
 use web::background_pool;
 
 #[cfg(all(threads, target_arch = "wasm32"))]
-pub use web::{Own, spawn_own};
+pub use web::{Apart, alone, spawn_apart};
 
 #[cfg(all(threads, target_arch = "wasm32"))]
 mod web {
     use std::cell::{Cell, RefCell};
-    use std::pin::Pin;
     use std::sync::Arc;
 
     use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -112,17 +111,16 @@ mod web {
     type Work = Box<dyn FnOnce() -> Result<(), Crashed> + Send>;
     type Done = Box<dyn FnOnce(Result<(), Crashed>)>;
 
-    /// [`spawn_own`]'s work: it makes a future, on the worker.
-    type OwnWork = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
-
     #[wasm_bindgen(module = "/src/worker.js")]
     extern "C" {
-        /// Returns the function that ends the worker.
+        /// Returns the function that ends the worker. `work`: a pointer to
+        /// a boxed [`Work`], or for a worker apart, the name of an export
+        /// and its arguments.
         fn spawn_worker(
             glue: &str,
             module: &JsValue,
             memory: &JsValue,
-            work: usize,
+            work: JsValue,
             done: JsValue,
             kind: &str,
         ) -> js_sys::Function;
@@ -142,12 +140,11 @@ mod web {
     /// that isn't is the pool's, always new).
     pub fn spawn(work: Work, done: Done, job: bool) {
         let work = Box::into_raw(Box::new(work)) as usize;
-        start_worker(work, done, if job { "job" } else { "pool" });
+        start_worker(work.into(), done, if job { "job" } else { "pool" });
     }
 
-    /// Starts a worker on `work` (a pointer to a boxed [`Work`] or
-    /// [`OwnWork`], as `kind` says) and returns what ends it.
-    fn start_worker(work: usize, done: Done, kind: &str) -> js_sys::Function {
+    /// Starts a worker on `work`, as `kind` says, and returns what ends it.
+    fn start_worker(work: JsValue, done: Done, kind: &str) -> js_sys::Function {
         // Called once, on this thread, when the worker has finished (`ok`)
         // or failed. A worker that fails leaks `work`: it may have been
         // half run, so it can't be dropped safely here.
@@ -157,61 +154,52 @@ mod web {
         GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind))
     }
 
-    /// A worker of its own, from [`spawn_own`]. Dropping this leaves it
+    /// A worker apart, from [`spawn_apart`]. Dropping this leaves it
     /// running.
-    pub struct Own {
+    pub struct Apart {
         end: js_sys::Function,
     }
 
-    impl Own {
+    impl Apart {
         /// Ends the worker at once, wherever it is in its work (its `done`
-        /// hears it crashed). Anything it holds stays held: a lock in the
-        /// shared memory stays locked, and what it owns is leaked.
+        /// hears it crashed). It holds nothing of this memory, so nothing
+        /// stays locked or leaked: the browser frees its own memory.
         pub fn terminate(&self) {
             let _ = self.end.call0(&JsValue::NULL);
         }
     }
 
-    /// Starts a worker of its own that runs the future `make` makes there,
-    /// in its event loop, so it can wait for the browser (and other threads'
-    /// wakers wake it), then calls `done` on this thread. Its parallel loops
-    /// run on it alone. Call it from the UI thread: a worker's own workers
-    /// end with it.
-    pub fn spawn_own<F>(
-        make: impl FnOnce() -> F + Send + 'static,
+    /// Starts a worker apart: one that instantiates the module on a memory
+    /// of its own rather than this one, so nothing of this side's (no lock,
+    /// no allocation) is ever its, and ending it can't harm this side. It
+    /// runs the module's `main` there first (which must return at once off
+    /// the page), then calls its export `entry` (a `#[wasm_bindgen]`
+    /// function returning a promise) with `args`, which must be things the
+    /// browser can post to a worker: numbers, strings, typed arrays, this
+    /// side's `WebAssembly.Memory`. `done` runs on this thread when the
+    /// promise settles, or the worker fails. Call it from the UI thread.
+    pub fn spawn_apart(
+        entry: &str,
+        args: &js_sys::Array,
         done: impl FnOnce(Result<(), Crashed>) + 'static,
-    ) -> Own
-    where
-        F: Future<Output = ()> + 'static,
-    {
-        let work: OwnWork = Box::new(move || Box::pin(make()));
-        let work = Box::into_raw(Box::new(work)) as usize;
-        Own {
-            end: start_worker(work, Box::new(done), "own"),
+    ) -> Apart {
+        let work = js_sys::Array::of2(&entry.into(), args);
+        Apart {
+            end: start_worker(work.into(), Box::new(done), "apart"),
         }
     }
 
-    /// Starts the future of the work [`spawn_own`] handed to a worker
-    /// (`worker.js` calls it): the promise resolves when it's done.
-    #[wasm_bindgen]
-    pub fn gw_threads_run_own(work: usize) -> js_sys::Promise {
-        // SAFETY: as in `gw_threads_run`, from `spawn_own`.
-        let make = unsafe { Box::from_raw(work as *mut OwnWork) };
-        // This thread alone, for good: rayon's loops on it then run on it,
-        // rather than going to the global pool (which on the web may be
-        // the UI thread alone, busy in its event loop).
-        match ThreadPoolBuilder::new()
+    /// For the instance on a worker apart: rayon's parallel loops run on
+    /// its thread alone (it has no workers of its own, and threads can't
+    /// be spawned on the web). Call it before anything uses rayon there.
+    pub fn alone() {
+        if let Err(e) = ThreadPoolBuilder::new()
             .num_threads(1)
             .use_current_thread()
-            .build()
+            .build_global()
         {
-            Ok(pool) => std::mem::forget(pool),
-            Err(e) => log::warn!("a worker's parallel loops have no pool: {e}"),
+            log::warn!("a worker apart's parallel loops have no pool: {e}");
         }
-        wasm_bindgen_futures::future_to_promise(async move {
-            make().await;
-            Ok(JsValue::TRUE)
-        })
     }
 
     /// Runs the work [`spawn`] handed to a worker (`worker.js` calls it);

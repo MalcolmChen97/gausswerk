@@ -683,8 +683,9 @@ it only reads what the app lends it and returns what it wants done. Each call ha
 5 s time limit and the plugin a 1 GB memory limit; a plugin that runs over, or crashes,
 is switched off and the app carries on. On the web (`trunk serve --features
 wasm-plugins`) plugins run on another engine, wcmp; their file formats and jobs run in a
-second instance of the plugin: in the threaded build on a worker of its own, where a
-format over its time limit is stopped and a job can be cancelled; in the single-threaded
+second instance of the plugin: in the threaded build on a worker of its own (with a
+memory of its own, so stopping it costs the app nothing), where a format over its time
+limit is stopped and a job can be cancelled; in the single-threaded
 build on the page's thread, so a job there holds up the page until it's done and can't be
 cancelled. The
 memory limit holds there; the time limit can't stop a call yet: one

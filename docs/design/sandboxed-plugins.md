@@ -848,8 +848,9 @@ manifests read, rights kept by id and plugins installed from a file on the deskt
 (see Finding and keeping plugins); on the web, plugins run on wcmp and are installed
 into the browser's storage (see Order), with their memory limited and calls marked
 (step 4), and their formats and jobs run in a second instance (step 6): on the page's
-thread in the single-threaded build, and on a worker of the plugin's own in the threaded
-build (step 7, a spike), where a format's time limit and a job's cancel end the worker. Worked out from two
+thread in the single-threaded build, and on a worker apart of the plugin's own (on a memory
+of its own) in the threaded build (step 7), where a format's time limit and a job's cancel
+end the worker. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -1157,67 +1158,95 @@ wasmtime, for its epoch and memory limits. Steps:
    build runs formats and jobs on the UI thread, where the plugin started; a job then
    holds the page until it's done, and can't be cancelled. The threaded build runs them
    on workers, which have no side instance: there step 7 sends them to the plugin's own
-   worker. Along with it, the host's
+   worker apart. Along with it, the host's
    memory for a plugin (`Limits::host_memory`) is 2 GB on the web: 4 GB, natively's, is 0
    in wasm32's `usize`, which turned away every file a format read. Checked in
    Chromium: an `.xyz` file read by the example's format, its isolated-splats job, and a
    format that traps twice, then a file read by a side instance made again.
-7. **A worker per plugin for formats and jobs, threaded build** (spike 2026-11-12:
-   `lane.rs`, gw-threads' `spawn_own`). Every browser that has WebGPU has had Wasm
-   threads for years (Chrome/Edge 92, Firefox 79, Safari 15.2; they need the page
-   cross-origin isolated, which `isolation.js` sees to). The single-threaded build is the
-   fallback where isolation can't be had, so the threaded build's formats and jobs needn't
-   run on the page. They are already called from gw-threads workers (the loader's,
-   `Background`'s), which, unlike the page, may wait: each call goes to the plugin's own
-   worker and the caller waits for the answer. No API changes, no async variants, and no
-   change to wcmp: the worker instantiates through wcmp's promise in its own event loop.
-   - gw-threads: `spawn_own(make, done) -> Own` starts a worker (from the page) that runs
-     the future `make` makes there (`gw_threads_run_own`, `future_to_promise`), its
-     parallel loops on itself alone (a one-thread rayon pool on the current thread);
-     `Own::terminate` ends it (`worker.terminate()`). Futures there are woken from other
-     threads by wasm-bindgen-futures' multithreaded executor (`Atomics.waitAsync`, or its
-     polyfill, a worker per wait, where a browser lacks it).
-   - `lane.rs`: a plugin with formats or jobs gets a `Lane` (in its `Template`, replacing
-     the side instance there). The page's keeper (`spawn_local`) starts the worker,
-     which compiles the plugin's bytes, links them and makes the side instance (as
-     `side.rs`'s, reused, data afresh per call), then runs calls from an
-     `async_channel` one at a time. A caller sends a boxed closure and polls for the
-     answer (`std::time::Instant` and so `recv_timeout` don't exist on the web;
-     `thread::sleep` waits on an atomic): over the file time limit, or once the job's
-     progress is cancelled, it asks the keeper to end that generation of the worker,
-     waits until the next is in place, and fails. The keeper terminates it, starts the
-     next with a new channel, then marks the last ended; calls queued behind the one
-     ended give up unrun. A trap ends
-     only the side instance, made again on the same worker. A host panic crashes the
-     worker: its waiting callers give up, and the next call has it started again.
-   - Checked in Chromium (release build, 16 threads; the pane hidden, so the page's
-     busy spans were measured with a `MessageChannel` ping instead of frames): a
-     1M-point `.xyz` (62 MB) read by the example's format, the page never busy over 30 ms
-     but for adding the layer (47 ms; a built-in PLY of the same splats, 48 ms); an
-     endless `read` stopped at its limit ("it ran for 60015 ms, over its time limit of
-     60000 ms"), the page answering menus meanwhile, then a file read on the new worker;
-     Select Brightest 10% as a job; the endless job cancelled (~80 ms), then the next job
-     on a new worker. Again with calls owning their data: the same, a read right after
-     the time limit going to the new worker at once, and 1M points saved through the
-     example's `.xyz` writer on its worker (41.6 MB, the page never busy over 30 ms).
-   - Calls own what they use (`'static`, through `LaneSend`), since `terminate` isn't
-     synchronous: a worker may go on for a moment after its caller gave up. The spike
-     erased a borrowed call's lifetime (`unsafe`) and waited 100 ms after terminating;
-     instead the format traits got shared variants, which the app calls:
-     `SplatFormat::read_shared(Arc<Vec<u8>>)` and `write_shared(Arc<SplatCloud>, ..)`,
-     and `MeshFormat::read_from` takes the bytes as an `Arc<Vec<u8>>` (default methods,
-     so built-in formats are unchanged; `gw-plugin-api`, not WIT). The loader holds a
-     file's bytes in an `Arc` from reading them, a save's cloud from making it. A mesh
-     write's `Catalog` and a job's request, snapshot and progress were owned already.
-     What a terminated worker held (its call, the file's bytes) is leaked, once per
-     call ended. Splat writes on the worker needed this anyway: `CLOUD` (the cloud lent
-     to the plugin's host functions) is a thread-local, set by the call where it runs.
-   - Open, before it's more than a spike:
-     - A worker terminated while it holds a lock in the shared memory leaves it locked:
-       the allocator's would hang the app. The guest runs in memory of its own, so a call
-       stuck in the plugin's code holds none; one ended inside a host function might.
-     - The time limit counts from sending, so time queued behind another call counts.
+7. **A worker apart per plugin for formats and jobs, threaded build** (2026-11-12:
+   `lane.rs`, `call.rs`, `wire.rs`, gw-threads' `spawn_apart`). Every browser that has
+   WebGPU has had Wasm threads for years (Chrome/Edge 92, Firefox 79, Safari 15.2; they
+   need the page cross-origin isolated, which `isolation.js` sees to). The single-threaded
+   build is the fallback where isolation can't be had, so the threaded build's formats
+   and jobs needn't run on the page. They are already called from gw-threads workers (the
+   loader's, `Background`'s), which, unlike the page, may wait: each call goes to the
+   plugin's own worker and the caller waits for the answer. No API changes, no async
+   variants, and no change to wcmp: the worker instantiates through wcmp's promise in its
+   own event loop.
+   - **On a memory of its own.** The spike's worker shared the app's memory, so ending it
+     (`worker.terminate()`, which can't be refused) could leave a lock in that memory
+     held (the allocator's spins, so the whole app would hang), and leaked what it held:
+     its 2 MB stack, its thread-locals, its side instance, the call's data and what the
+     call had made so far. Making termination safe in shared memory (only ending a worker
+     outside the allocator, a handshake on two atomics, and a Web Lock to learn it had
+     stopped) was weighed and turned down: it still leaked partial results, and held only
+     while no host code took a shared lock, which nothing would check. Instead the
+     plugin's worker is a worker apart: an instance of the app's module on a fresh memory
+     (multi-memory doesn't help: Rust puts everything in memory 0). Nothing of the app's
+     is ever its, so ending it leaves nothing locked or leaked, and the browser frees its
+     memory with it; a bug in host code there can't harm the app's memory either.
+   - gw-threads: `spawn_apart(entry, args, done) -> Apart` starts it (from the page):
+     `worker.js` imports the glue and instantiates the module without a memory, so the
+     glue makes one; wasm-bindgen runs `main` on a memory's first thread, so the app's
+     `main` returns at once without a window. Then it calls the export `entry` (here
+     `gw_plugin_wasm_apart`) with `args`: the app's `WebAssembly.Memory` (to reach the
+     mailbox), the mailbox's index, the generation, and the plugin's seed (bytes, name,
+     id, limits; encoded). `alone()` gives its rayon loops its own thread.
+     `Apart::terminate` ends it.
+   - Calls are values (`call.rs`: `Call` read, write, read-mesh, write-mesh, job;
+     `Return` what each came to), run by `Call::run` on a side instance: on the page's
+     thread in the single-threaded build (`side.rs`), on the worker apart in the
+     threaded one. They cross as bytes (`wire.rs`, `cfg(wire)`: a `Wire` trait,
+     little-endian numbers, lists of plain values copied whole with `bytemuck`; reading
+     checks lengths and that lists agree, and never panics): splat clouds, mesh scenes
+     (textures, materials and meshes each once, as shared; read back with new ids, as
+     ids are per memory), a job's document, actions and edits. A job doesn't get the
+     document but what it reads of it (`host::Copied`: its splats, each one's layer, the
+     layers' matrices, and per splat whether it's selectable and selected, worked out on
+     the caller's side), read through a `Doc` trait that `Snapshot` also implements. The
+     higher SH coefficients go only to a job that asked for them. Natively (the tests on
+     wcmp) every call goes through the encoding, so the guest tests cover it.
+   - The mailbox (`lane.rs`): six `u32`s in the app's memory, the only thing both sides
+     touch, with atomics alone (the worker reaches them through the browser's `Atomics`
+     on the app's memory, and waits with `Atomics.wait`, which workers may). Its `state`
+     is the worker's generation and a phase: idle, claimed, posted, taken, running,
+     ready, room, answered, ended, dead. Every step is a compare-and-swap on the whole
+     word, so a step of a worker already replaced fails. A caller claims the mailbox (one
+     call at a time), puts in where its encoded call is, and waits; the worker copies the
+     call into its memory (taken), runs it, says how long its answer is (ready); the
+     caller makes room and says where (room); the worker copies the answer there
+     (answered). The worker reads the caller's bytes only while taken, and writes only
+     while room, both of which the caller waits out, so its buffers outlive any access.
+     The caller may end a call only while running: over the file time limit (counted
+     from when it starts running, not while it waits its turn) or once the job's progress
+     is cancelled. It marks it ended and asks the page's keeper to replace the worker; the
+     keeper terminates it, moves the mailbox to the next generation, idle, and starts the
+     next. A job's progress comes back through the mailbox too. A worker whose memory
+     grew past 256 MB (a big file: a memory never shrinks) says so with its answer, and
+     the caller has it replaced. A host panic crashes the worker: the keeper marks the
+     generation dead, waiting callers give up (or put a call not yet run in again), and
+     the next call has the keeper start another. A trap ends only the side instance,
+     made again on the same worker. The mailbox itself is leaked (24 bytes per plugin
+     started): a worker ended may touch it a moment more.
+   - Checked in Chromium (release build, 16 threads; the pane hidden, so the page's busy
+     spans were measured with a `MessageChannel` ping instead of frames): a 1M-point
+     `.xyz` (33 MB) read by the example's format in 657 ms, the page busy only adding the
+     layer (70 ms); 1,001,000 points saved through its `.xyz` writer (24.6 MB, 1.4 s, the
+     page never busy over 33 ms); Select Brightest 10% as a job (97,650 selected); the
+     endless job cancelled in 77 to 92 ms, the next job on a new worker done in 292 ms;
+     an endless `read` stopped at its limit ("it ran for 60027 ms, over its time limit of
+     60000 ms"), the page never busy and answering menus meanwhile, the next read on the
+     new worker in 105 ms; a 3M-point read (84 MB) after which the worker was replaced for
+     its memory, and the next read on the new one. A new worker is ready in 12 to 13 ms
+     (the browser keeps the compiled module).
+   - The spike's shared variants of the format traits stay
+     (`SplatFormat::read_shared(Arc<Vec<u8>>)`, `write_shared(Arc<SplatCloud>, ..)`,
+     `MeshFormat::read_from` with an `Arc<Vec<u8>>`; default methods, so built-in formats
+     are unchanged): a call holds the file rather than a copy until it's encoded.
+   - Open:
      - Its calls aren't marked (`CallMarks`): the limit and cancel stand in for them.
-     - Checked in Chromium only; Firefox's and Safari's `waitAsync` (or the polyfill)
-       not yet.
+     - Each call's data is copied twice each way (encoded, then into the other memory),
+       and each plugin with formats or jobs has a worker with the app's whole module
+       (its static data, ~8 MB of memory, besides what its calls use).
+     - Checked in Chromium only, not yet Firefox or Safari.
      - The single-threaded build keeps step 6 (calls on the page, which they hold up).

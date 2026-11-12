@@ -10,6 +10,9 @@ repository.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 log = "0.4.34"
+# Copies lists of plain values whole, as bytes, where a call crosses to a
+# plugin's worker apart (`wire.rs`).
+bytemuck.workspace = true
 # Lends the document to the plugin's calls back into the host.
 scoped-tls = "1.0.1"
 # The manifest a plugin carries in a custom section (`manifest.rs`): JSON,
@@ -62,10 +65,11 @@ anyhow = "1.0.100"
 js-sys = "0.3"
 # Makes a plugin's side instance again after it stopped (`side.rs`).
 wasm-bindgen-futures = "0.4"
-# The threaded web build's workers for formats and jobs (`lane.rs`), and
-# their calls.
+# The threaded web build's workers apart for formats and jobs (`lane.rs`),
+# their calls, and the export each runs.
 gw-threads.workspace = true
 async-channel = "2.5.0"
+wasm-bindgen = "0.2.129"
 
 [dev-dependencies]
 # Draws panels in tests, without a GPU.

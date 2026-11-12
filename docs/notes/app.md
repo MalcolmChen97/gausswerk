@@ -462,8 +462,10 @@
   any; in the single-threaded build both run on the UI thread (`Background` runs a job
   one poll after it's asked for, the loader parses inline), which is where
   `gw-plugin-wasm` keeps the plugin's side instance. In the threaded build they're
-  called from workers, which send them to the plugin's own worker (`lane.rs`, started
-  with `gw_threads::spawn_own`) and wait.
+  called from workers, which send them to the plugin's own worker apart (`lane.rs`,
+  started with `gw_threads::spawn_apart`: an instance of the app's module on a memory of
+  its own, so ending it at a time limit or cancel leaves nothing of the app's locked or
+  leaked) and wait.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as
@@ -782,10 +784,14 @@
     aren't. A pool worker that traps would leave the jobs waiting on it hanging, so
     `worker.js` ends every job worker running as crashed, and the next spawn starts a new
     pool (the old one's threads are leaked).
-  - `spawn_own(make, done)` (web only) starts a worker that runs the future `make` makes
-    there, in its event loop (so it can wait for the browser, and be woken from other
-    threads), its parallel loops on itself alone; `Own::terminate` ends it. For the
-    plugins' own workers (`gw-plugin-wasm`'s `lane.rs`).
+  - `spawn_apart(entry, args, done)` (web only) starts a worker apart: it instantiates
+    the module on a memory of its own (the glue makes one when given none), which runs
+    `main` there first (`main` returns at once without a window), then calls the export
+    `entry` (a `#[wasm_bindgen]` function returning a promise) with `args` (things the
+    browser posts: numbers, typed arrays, the app's `WebAssembly.Memory`).
+    `Apart::terminate` ends it; nothing of the app's memory is its, so nothing stays
+    locked or leaks, and the browser frees its memory. `alone()` gives its rayon loops
+    its own thread. For the plugins' workers (`gw-plugin-wasm`'s `lane.rs`).
   - Used by `Background` (jobs, bake placement, view work), the loader's web reading and
     saving (`parse_in_background`, `save_with`) and walk tiles. Parallel loops (gw-core,
     gw-io, gw-render) use rayon: on the background pool in those, else on the global pool.

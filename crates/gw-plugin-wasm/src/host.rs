@@ -3,7 +3,7 @@
 
 use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
-use gw_plugin_api::gw_core::Snapshot;
+use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 #[cfg(not(wcmp))]
@@ -32,6 +32,167 @@ use crate::tool::ToolState;
 // It's a `Snapshot`, which a `&Document` coerces to: a job lends the one it
 // was started with, and a call on another thread will lend its own.
 scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
+
+// Or, for a job on a worker apart (`lane.rs`), what it reads of one, copied
+// there.
+#[cfg(wire)]
+scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
+
+/// What a plugin reads of the document lent to it: a [`Snapshot`] of the
+/// app's, or a [`Copied`] one.
+pub(crate) trait Doc {
+    fn splats(&self) -> &SplatCloud;
+    /// Each splat's layer.
+    fn layer_of(&self) -> &[u16];
+    fn layer_matrix(&self, layer: usize) -> glam::Mat4;
+    fn is_selectable(&self, i: usize) -> bool;
+    fn is_selected(&self, i: usize) -> bool;
+    fn selected_count(&self) -> usize;
+    /// See [`revision`].
+    fn tag(&self) -> u64;
+}
+
+impl Doc for Snapshot {
+    fn splats(&self) -> &SplatCloud {
+        Snapshot::splats(self)
+    }
+
+    fn layer_of(&self) -> &[u16] {
+        Snapshot::layer_of(self)
+    }
+
+    fn layer_matrix(&self, layer: usize) -> glam::Mat4 {
+        Snapshot::layer_matrix(self, layer)
+    }
+
+    fn is_selectable(&self, i: usize) -> bool {
+        Snapshot::is_selectable(self, i)
+    }
+
+    fn is_selected(&self, i: usize) -> bool {
+        Snapshot::is_selected(self, i)
+    }
+
+    fn selected_count(&self) -> usize {
+        Snapshot::selected_count(self)
+    }
+
+    fn tag(&self) -> u64 {
+        revision(self)
+    }
+}
+
+/// What a job reads of a document, copied to a worker apart in the
+/// threaded web build: its splats, and what the rest of the document (its
+/// layers, their transforms, crops and visibility) comes to for each.
+#[cfg(wire)]
+pub(crate) struct Copied {
+    splats: SplatCloud,
+    layer_of: Vec<u16>,
+    matrices: Vec<glam::Mat4>,
+    /// Per splat: [`SELECTABLE`], [`SELECTED`] (only if selectable).
+    flags: Vec<u8>,
+    selected: usize,
+    tag: u64,
+}
+
+#[cfg(wire)]
+const SELECTABLE: u8 = 1;
+#[cfg(wire)]
+const SELECTED: u8 = 2;
+
+#[cfg(wire)]
+impl Copied {
+    /// Writes what a [`Copied`] of `doc` holds; with `sh_rest`, the higher
+    /// SH coefficients too (else only their count). Works out each splat's
+    /// flags, on this thread.
+    pub(crate) fn put_snapshot(out: &mut crate::wire::Out, doc: &Snapshot, sh_rest: bool) {
+        crate::wire::put_cloud(out, doc.splats(), sh_rest);
+        out.pod(doc.layer_of());
+        let matrices: Vec<[f32; 16]> = (0..doc.layers().len())
+            .map(|l| doc.layer_matrix(l).to_cols_array())
+            .collect();
+        out.pod(&matrices);
+        let flags: Vec<u8> = (0..doc.states().len())
+            .map(|i| match doc.is_selectable(i) {
+                true if doc.states()[i].is_selected() => SELECTABLE | SELECTED,
+                true => SELECTABLE,
+                false => 0,
+            })
+            .collect();
+        out.len(flags.iter().filter(|&&f| f & SELECTED != 0).count());
+        out.pod(&flags);
+        out.u64(revision(doc));
+    }
+}
+
+#[cfg(wire)]
+impl crate::wire::Wire for Copied {
+    fn put(&self, out: &mut crate::wire::Out) {
+        crate::wire::put_cloud(out, &self.splats, true);
+        out.pod(&self.layer_of);
+        let matrices: Vec<[f32; 16]> = self.matrices.iter().map(|m| m.to_cols_array()).collect();
+        out.pod(&matrices);
+        out.len(self.selected);
+        out.pod(&self.flags);
+        out.u64(self.tag);
+    }
+
+    fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
+        let splats = crate::wire::get_cloud(input, true)?;
+        let layer_of: Vec<u16> = input.pod()?;
+        let matrices: Vec<[f32; 16]> = input.pod()?;
+        let selected = input.len()?;
+        let flags: Vec<u8> = input.pod()?;
+        let tag = input.u64()?;
+        let n = splats.len();
+        if layer_of.len() != n || flags.len() != n {
+            return Err("a document whose splats and states don't agree".into());
+        }
+        if layer_of.iter().any(|&l| l as usize >= matrices.len()) {
+            return Err("a document with splats in layers it hasn't".into());
+        }
+        Ok(Self {
+            splats,
+            layer_of,
+            matrices: matrices.iter().map(glam::Mat4::from_cols_array).collect(),
+            flags,
+            selected,
+            tag,
+        })
+    }
+}
+
+#[cfg(wire)]
+impl Doc for Copied {
+    fn splats(&self) -> &SplatCloud {
+        &self.splats
+    }
+
+    fn layer_of(&self) -> &[u16] {
+        &self.layer_of
+    }
+
+    fn layer_matrix(&self, layer: usize) -> glam::Mat4 {
+        self.matrices[layer]
+    }
+
+    fn is_selectable(&self, i: usize) -> bool {
+        self.flags[i] & SELECTABLE != 0
+    }
+
+    fn is_selected(&self, i: usize) -> bool {
+        self.flags[i] & SELECTED != 0
+    }
+
+    fn selected_count(&self) -> usize {
+        self.selected
+    }
+
+    fn tag(&self) -> u64 {
+        self.tag
+    }
+}
 
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
@@ -77,12 +238,15 @@ impl WasiView for State {
 
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
-pub(crate) fn with_document<R>(f: impl FnOnce(&Snapshot) -> R) -> engine::Result<R> {
+pub(crate) fn with_document<R>(f: impl FnOnce(&dyn Doc) -> R) -> engine::Result<R> {
     if DOCUMENT.is_set() {
-        Ok(DOCUMENT.with(f))
-    } else {
-        Err(format_err!("the document is only lent during a call"))
+        return Ok(DOCUMENT.with(|doc| f(doc)));
     }
+    #[cfg(wire)]
+    if COPIED.is_set() {
+        return Ok(COPIED.with(|doc| f(doc)));
+    }
+    Err(format_err!("the document is only lent during a call"))
 }
 
 /// One number for a state of the document: its id (a small counter, one
@@ -184,7 +348,7 @@ impl HostDocument for State {
         count: u32,
     ) -> engine::Result<Vec<bool>> {
         with_document(|doc| {
-            span(start, count, doc.states().len())
+            span(start, count, doc.splats().len())
                 .map(|i| doc.is_selectable(i))
                 .collect()
         })
@@ -195,7 +359,7 @@ impl HostDocument for State {
     }
 
     fn revision(&mut self, _: Resource<LentDocument>) -> engine::Result<u64> {
-        with_document(revision)
+        with_document(|doc| doc.tag())
     }
 
     fn selected(
@@ -205,7 +369,7 @@ impl HostDocument for State {
         count: u32,
     ) -> engine::Result<Vec<bool>> {
         with_document(|doc| {
-            span(start, count, doc.states().len())
+            span(start, count, doc.splats().len())
                 .map(|i| doc.is_selected(i))
                 .collect()
         })

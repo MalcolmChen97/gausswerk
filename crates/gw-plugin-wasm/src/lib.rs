@@ -34,6 +34,8 @@
 
 mod answer;
 mod cache;
+#[cfg(wcmp)]
+mod call;
 mod calls;
 mod edit;
 mod engine;
@@ -57,6 +59,8 @@ mod tool;
 #[cfg(wcmp)]
 mod wasi;
 mod widget;
+#[cfg(wire)]
+mod wire;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,6 +69,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(wcmp)]
+use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter, Snapshot};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
@@ -470,20 +476,6 @@ impl PluginHost {
     }
 }
 
-/// `Send + 'static` in the threaded web build, where formats' and jobs'
-/// calls go to the plugin's worker (`lane.rs`) and must own what they use:
-/// that worker may be ended at a time limit after the caller gave up. Any
-/// type elsewhere. (An alias for the bound, as gw-threads' `MaybeSend`.)
-#[cfg(web_threads)]
-pub(crate) trait LaneSend: Send + 'static {}
-#[cfg(web_threads)]
-impl<T: Send + 'static> LaneSend for T {}
-#[cfg(not(web_threads))]
-#[cfg_attr(not(wcmp), allow(dead_code))]
-pub(crate) trait LaneSend {}
-#[cfg(not(web_threads))]
-impl<T> LaneSend for T {}
-
 /// The host's functions, for wcmp to link a plugin to when it starts.
 #[cfg(wcmp)]
 fn linker(engine: &wcmp::Engine) -> engine::Result<Linker<State>> {
@@ -858,49 +850,27 @@ impl Template {
         store
     }
 
-    /// Calls `f` with the plugin's `formats` exports in its side instance
-    /// (`side.rs`), with `file` in its store and the time limit for files,
-    /// and returns what `file` holds then. A trap ends only the side
-    /// instance: the plugin's menus, panels and tools carry on.
+    /// Makes `call` on the plugin's side instance (`side.rs`), or in the
+    /// threaded build on its worker apart (`lane.rs`), with its time limit
+    /// and a job's `progress`. A trap ends only the side instance (or the
+    /// worker): the plugin's menus, panels and tools carry on.
     #[cfg(wcmp)]
-    fn file_call(
-        &self,
-        file: format::FileState,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>
-        + LaneSend,
-    ) -> Result<format::FileState, String> {
-        self.mesh_call(
-            |state| state.file = file,
-            f,
-            |state| std::mem::take(&mut state.file),
-        )
-    }
-
-    /// As [`Self::file_call`], for mesh formats: `setup` readies the store
-    /// for `f`, and `take` takes what it made.
-    #[cfg(wcmp)]
-    fn mesh_call<R: LaneSend>(
-        &self,
-        setup: impl FnOnce(&mut State) + LaneSend,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>
-        + LaneSend,
-        take: impl FnOnce(&mut State) -> R + LaneSend,
-    ) -> Result<R, String> {
-        let limit = Some(self.limits.file_time);
-        let call = |side: &mut side::Side| {
-            let side::Side { store, formats, .. } = side;
-            let Some(guest) = formats else {
-                return Ok(Err("the plugin has no formats".into()));
-            };
-            setup(store.data_mut());
-            let result = f(guest, store)?;
-            Ok(result.map(|()| take(store.data_mut())))
-        };
+    fn call(&self, call: call::Call, progress: Option<&Progress>) -> Result<call::Return, String> {
+        let limit = call.limit(&self.limits);
         #[cfg(web_threads)]
         if let Some(lane) = &self.lane {
-            return lane::call(lane, &self.name, limit, None, call);
+            return lane.call(&self.name, &call, limit, progress);
         }
-        side::call(&self.side, &self.name, limit, call)
+        let room = self.limits.host_memory;
+        let reporting = progress.map(|progress| job::Reporting::To(progress.clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let call = call::through_wire(call)?;
+        let made = side::call(&self.side, &self.name, limit, move |side| {
+            call.run(side, room, reporting)
+        })?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let made = call::back_through_wire(made)?;
+        Ok(made)
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, with `file` in
