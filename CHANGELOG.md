@@ -73,6 +73,8 @@ only.
 
 ### Sandboxed plugins
 
+- **The released app loads sandboxed plugins**, on Windows and Linux from `plugins/` next
+  to the executable.
 - **Plugins on the web.** The web app loads sandboxed plugins too, installed the same way
   (Help → Plugins → Install plugin…, or dropped on the window) and kept in the browser's
   storage for the site. In the threaded build a plugin's file formats and jobs run on a
