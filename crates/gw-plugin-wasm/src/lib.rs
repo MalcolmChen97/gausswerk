@@ -35,6 +35,7 @@ mod answer;
 mod cache;
 mod calls;
 mod edit;
+mod engine;
 mod files;
 mod format;
 mod gizmo;
@@ -57,9 +58,9 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter, Snapshot};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
+use wasmtime::component::InstancePre;
 use wasmtime::component::types::ComponentItem;
-use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
+use wasmtime::{Config, Engine, StoreLimitsBuilder};
 use wasmtime_wasi::WasiCtxBuilder;
 
 use answer::{Answer, Asking, Pending, Reply, WasmFrameHook};
@@ -73,6 +74,7 @@ use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
 use calls::Calls;
 pub use calls::wait_for_calls;
+use engine::{HasSelf, Linker, Resource, ResourceTable, Store};
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
 pub use manifest::Manifest;
@@ -157,7 +159,7 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
-    pub fn new(limits: Limits) -> wasmtime::Result<Self> {
+    pub fn new(limits: Limits) -> engine::Result<Self> {
         let mut config = Config::new();
         // Calls check the engine's epoch (a counter) at loop heads and
         // function entries, and trap once it passes the store's deadline.
@@ -202,24 +204,24 @@ impl PluginHost {
     /// Compiles (or takes from the cache) and starts the component at
     /// `path`, and asks it what it adds: [`Self::prepare`], then
     /// [`Prepared::start`], whatever its rights.
-    pub fn load(&self, path: &Path) -> wasmtime::Result<WasmPlugin> {
+    pub fn load(&self, path: &Path) -> engine::Result<WasmPlugin> {
         self.prepare(path)?.start()
     }
 
     /// Compiles (or takes from the cache) and links the component at `path`,
     /// and reads its rights from its imports, without starting it: none of
     /// its code has run yet.
-    pub fn prepare(&self, path: &Path) -> wasmtime::Result<Prepared> {
+    pub fn prepare(&self, path: &Path) -> engine::Result<Prepared> {
         self.prepare_bytes(path, &std::fs::read(path)?)
     }
 
     /// [`Self::prepare`] for a component's `bytes`, as if read from `path`
     /// (which needn't exist yet): to check a plugin before it's installed
     /// there.
-    pub fn prepare_bytes(&self, path: &Path, bytes: &[u8]) -> wasmtime::Result<Prepared> {
+    pub fn prepare_bytes(&self, path: &Path, bytes: &[u8]) -> engine::Result<Prepared> {
         let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path, bytes)?;
         let manifest = manifest::read(bytes).map_err(|why| {
-            wasmtime::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
+            engine::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
         })?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         // The names of what it imports, which a compiled component from the
@@ -231,7 +233,7 @@ impl PluginHost {
         let exports = ty.exports(&self.engine).map(|(name, _)| name);
         let mut versions = imports.chain(exports).filter_map(contract_version);
         if let Some(version) = versions.find(|v| !compatible(v)) {
-            wasmtime::bail!(
+            engine::bail!(
                 "built for version {version} of the plugin contract, but this app runs \
                  plugins built for 0.2 (up to {WIT_VERSION})"
             );
@@ -271,7 +273,7 @@ impl PluginHost {
 
     /// Every `.wasm` file in `dir`, prepared ([`Self::prepare`]), in file
     /// name order (a missing folder has none).
-    pub fn prepare_dir(&self, dir: &Path) -> Vec<(PathBuf, wasmtime::Result<Prepared>)> {
+    pub fn prepare_dir(&self, dir: &Path) -> Vec<(PathBuf, engine::Result<Prepared>)> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
@@ -330,7 +332,7 @@ impl Prepared {
     }
 
     /// Starts the plugin and asks it what it adds, for registering.
-    pub fn start(self) -> wasmtime::Result<WasmPlugin> {
+    pub fn start(self) -> engine::Result<WasmPlugin> {
         let Self {
             template,
             path,
@@ -347,7 +349,7 @@ impl Prepared {
         store.set_epoch_deadline(ticks.0);
         let instance = pre.instantiate(&mut store)?;
         let about = about::GuestIndices::new(pre)
-            .map_err(|_| wasmtime::format_err!("the plugin doesn't export `about`"))?
+            .map_err(|_| engine::format_err!("the plugin doesn't export `about`"))?
             .load(&mut store, &instance)?;
         // Each other export is looked up on its own: a component built for
         // the `plugin` world has only menus. (A macro, since each
@@ -498,7 +500,7 @@ impl Template {
     fn file_call(
         &self,
         file: format::FileState,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
     ) -> Result<format::FileState, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
         self.fresh_call(|store, instance| {
@@ -514,7 +516,7 @@ impl Template {
     fn mesh_call<R>(
         &self,
         setup: impl FnOnce(&mut State),
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> wasmtime::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
         take: impl FnOnce(&mut State) -> R,
     ) -> Result<R, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
@@ -534,11 +536,11 @@ impl Template {
         f: impl FnOnce(
             &mut Store<State>,
             &wasmtime::component::Instance,
-        ) -> wasmtime::Result<Result<R, String>>,
+        ) -> engine::Result<Result<R, String>>,
     ) -> Result<R, String> {
         // A closure, so `?` can be used on wasmtime's errors inside it, and
         // they be turned into messages in one place below.
-        let run = || -> wasmtime::Result<Result<R, String>> {
+        let run = || -> engine::Result<Result<R, String>> {
             let mut store = self.store();
             store.set_epoch_deadline(ticks(self.limits.file_time));
             let instance = self.pre.instantiate(&mut store)?;
@@ -634,7 +636,7 @@ type ToolCall = dyn FnOnce(
         &mut Store<State>,
         &tools::Guest,
         Resource<LentDocument>,
-    ) -> wasmtime::Result<Result<tools::Response, String>>
+    ) -> engine::Result<Result<tools::Response, String>>
     + Send;
 
 impl Instance {
@@ -674,7 +676,7 @@ impl Instance {
         &self,
         ticks: u64,
         on_doc: bool,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R> + Send + 'static,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R> + Send + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
         self.post(move |calls, doc| match (on_doc, doc) {
@@ -690,7 +692,7 @@ impl Instance {
         &self,
         ticks: u64,
         on_doc: bool,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R> + Send + 'static,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R> + Send + 'static,
     ) -> Pending<Result<R, CallError>> {
         let (deliver, pending) = answer::pending();
         self.call(ticks, on_doc, f, deliver);
@@ -701,7 +703,7 @@ impl Instance {
     /// switches the plugin off.
     fn tell(
         &self,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<()> + Send + 'static,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<()> + Send + 'static,
     ) {
         self.call(self.ticks, false, f, |_| {});
     }
@@ -715,7 +717,7 @@ impl Instance {
         f: impl FnOnce(
             &mut Running,
             Resource<LentDocument>,
-        ) -> wasmtime::Result<Result<Vec<Action>, String>>
+        ) -> engine::Result<Result<Vec<Action>, String>>
         + Send
         + 'static,
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
@@ -1387,8 +1389,8 @@ impl MenuItem for WasmMenuItem {
 /// allowed.
 fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
-) -> wasmtime::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
     job::allowing(store, |store| edit::allowing(store, f))
 }
 
@@ -1396,8 +1398,8 @@ fn allowing<R>(
 /// `start-job`, edits, picks, previews and gizmos allowed.
 fn allowing_tool<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
-) -> wasmtime::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
     allowing(store, |store| tool::allowing(store, f))
 }
 

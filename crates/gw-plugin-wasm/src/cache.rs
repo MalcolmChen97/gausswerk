@@ -16,6 +16,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::engine;
 use sha2::{Digest, Sha256};
 use wasmtime::Engine;
 use wasmtime::component::Component;
@@ -33,7 +34,7 @@ pub(crate) fn compile(
     cache: Option<&Path>,
     path: &Path,
     bytes: &[u8],
-) -> wasmtime::Result<(Component, bool)> {
+) -> engine::Result<(Component, bool)> {
     let Some(dir) = cache else {
         return Ok((Component::from_binary(engine, bytes)?, false));
     };
@@ -87,7 +88,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The component cached in `file`; `None` if there's no such file.
-fn read(engine: &Engine, file: &Path) -> wasmtime::Result<Option<Component>> {
+fn read(engine: &Engine, file: &Path) -> engine::Result<Option<Component>> {
     // Read rather than `deserialize_file`, which maps the file into memory:
     // on Windows a mapped file can't be replaced or removed while the plugin
     // is loaded, e.g. by another running copy of the app.
@@ -97,11 +98,11 @@ fn read(engine: &Engine, file: &Path) -> wasmtime::Result<Option<Component>> {
         Err(e) => return Err(e.into()),
     };
     let Some(split) = contents.len().checked_sub(CHECKSUM) else {
-        wasmtime::bail!("shorter than a checksum");
+        engine::bail!("shorter than a checksum");
     };
     let (code, checksum) = contents.split_at(split);
     if Sha256::digest(code)[..] != *checksum {
-        wasmtime::bail!("the checksum doesn't match");
+        engine::bail!("the checksum doesn't match");
     }
     // `unsafe`: `deserialize` can't check that `code` is what wasmtime
     // wrote. It checks the header (wasmtime version, settings) and that the

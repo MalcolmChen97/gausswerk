@@ -5,13 +5,15 @@
 //! worker thread, in a fresh instance of the plugin started from its
 //! [`Template`].
 
+use crate::engine;
+use crate::engine::Resource;
+use crate::engine::Store;
+use crate::engine::format_err;
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
 use std::sync::Arc;
-use wasmtime::component::Resource;
-use wasmtime::error::format_err;
-use wasmtime::{Store, UpdateDeadline};
+use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Edit};
@@ -72,7 +74,7 @@ impl Host for State {
         job: String,
         input: Vec<u8>,
         options: JobOptions,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         let state = &mut self.job;
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
@@ -97,7 +99,7 @@ impl Host for State {
 }
 
 impl HostProgress for State {
-    fn report(&mut self, _: Resource<LentProgress>, fraction: f32) -> wasmtime::Result<()> {
+    fn report(&mut self, _: Resource<LentProgress>, fraction: f32) -> engine::Result<()> {
         let progress = self.job.progress.as_ref();
         let progress = progress.ok_or_else(|| format_err!("no job is running"))?;
         if fraction.is_finite() {
@@ -108,7 +110,7 @@ impl HostProgress for State {
     }
 
     // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<LentProgress>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<LentProgress>) -> engine::Result<()> {
         Ok(())
     }
 }
@@ -117,8 +119,8 @@ impl HostProgress for State {
 /// it asks for is kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
-) -> wasmtime::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
     let state = &mut store.data_mut().job;
     state.open = true;
     state.request = None;
@@ -161,7 +163,7 @@ impl Template {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
         // What the job asked for: its actions and edits.
         type Asked = (Vec<Action>, Vec<Edit>);
-        let run = || -> wasmtime::Result<Result<Asked, String>> {
+        let run = || -> engine::Result<Result<Asked, String>> {
             let mut store = self.store();
             store.data_mut().job.progress = Some(progress.clone());
             store.data_mut().job.sh_rest = Some(request.sh_rest);

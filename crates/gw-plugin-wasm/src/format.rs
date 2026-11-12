@@ -6,10 +6,11 @@
 
 use std::sync::Arc;
 
+use crate::engine;
+use crate::engine::Resource;
+use crate::engine::format_err;
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::{SplatFile, SplatFormat};
-use wasmtime::component::Resource;
-use wasmtime::error::format_err;
 
 use crate::Template;
 use crate::bindings::exports::gausswerk::plugin::formats::FormatInfo;
@@ -117,7 +118,7 @@ pub(crate) fn too_large(room: usize) -> String {
 }
 
 /// `f` with the cloud being written, or a trap if there is none.
-fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> wasmtime::Result<R> {
+fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> engine::Result<R> {
     if CLOUD.is_set() {
         Ok(CLOUD.with(f))
     } else {
@@ -130,39 +131,35 @@ fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> wasmtime::Result<R> {
 impl Host for State {}
 
 impl HostCloudBuilder for State {
-    fn add(
-        &mut self,
-        _: Resource<Building>,
-        splats: Splats,
-    ) -> wasmtime::Result<Result<(), String>> {
+    fn add(&mut self, _: Resource<Building>, splats: Splats) -> engine::Result<Result<(), String>> {
         Ok(self.file.add(splats))
     }
 
-    fn set_antialiased(&mut self, _: Resource<Building>, on: bool) -> wasmtime::Result<()> {
+    fn set_antialiased(&mut self, _: Resource<Building>, on: bool) -> engine::Result<()> {
         self.file.antialiased = on;
         Ok(())
     }
 
     // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<Building>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Building>) -> engine::Result<()> {
         Ok(())
     }
 }
 
 impl HostCloud for State {
-    fn splat_count(&mut self, _: Resource<Writing>) -> wasmtime::Result<u32> {
+    fn splat_count(&mut self, _: Resource<Writing>) -> engine::Result<u32> {
         with_cloud(|cloud| cloud.len() as u32)
     }
 
-    fn sh_rest_count(&mut self, _: Resource<Writing>) -> wasmtime::Result<u32> {
+    fn sh_rest_count(&mut self, _: Resource<Writing>) -> engine::Result<u32> {
         with_cloud(|cloud| cloud.sh_rest_count as u32)
     }
 
-    fn antialiased(&mut self, _: Resource<Writing>) -> wasmtime::Result<bool> {
+    fn antialiased(&mut self, _: Resource<Writing>) -> engine::Result<bool> {
         with_cloud(|_| self.file.antialiased)
     }
 
-    fn splats(&mut self, _: Resource<Writing>, start: u32, count: u32) -> wasmtime::Result<Splats> {
+    fn splats(&mut self, _: Resource<Writing>, start: u32, count: u32) -> engine::Result<Splats> {
         with_cloud(|cloud| {
             let span = span(start, count, cloud.len());
             let sh = cloud.sh_rest_count;
@@ -177,21 +174,17 @@ impl HostCloud for State {
         })
     }
 
-    fn drop(&mut self, _: Resource<Writing>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Writing>) -> engine::Result<()> {
         Ok(())
     }
 }
 
 impl HostOutput for State {
-    fn write(
-        &mut self,
-        _: Resource<Output>,
-        bytes: Vec<u8>,
-    ) -> wasmtime::Result<Result<(), String>> {
+    fn write(&mut self, _: Resource<Output>, bytes: Vec<u8>) -> engine::Result<Result<(), String>> {
         Ok(self.file.write(&bytes))
     }
 
-    fn drop(&mut self, _: Resource<Output>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Output>) -> engine::Result<()> {
         Ok(())
     }
 }

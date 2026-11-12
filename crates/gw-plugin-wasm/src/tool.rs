@@ -11,6 +11,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine;
+use crate::engine::Store;
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
@@ -20,7 +22,6 @@ use gw_plugin_api::{
     PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
     ToolGroup, icons,
 };
-use wasmtime::Store;
 
 use crate::answer::{Asking, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::tools;
@@ -172,11 +173,7 @@ impl ToolState {
 }
 
 impl tool_control::Host for State {
-    fn pick_surface(
-        &mut self,
-        (x, y): (f32, f32),
-        tag: u32,
-    ) -> wasmtime::Result<Result<(), String>> {
+    fn pick_surface(&mut self, (x, y): (f32, f32), tag: u32) -> engine::Result<Result<(), String>> {
         let state = &mut self.tool;
         Ok(if !state.open {
             Err(NOT_NOW.into())
@@ -188,7 +185,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn preview_hits(&mut self, paint: HitPaint) -> wasmtime::Result<Result<(), String>> {
+    fn preview_hits(&mut self, paint: HitPaint) -> engine::Result<Result<(), String>> {
         let state = &mut self.tool;
         Ok(if !state.open {
             Err(NOT_NOW.into())
@@ -197,7 +194,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn show_gizmo(&mut self, gizmo: Gizmo) -> wasmtime::Result<Result<(), String>> {
+    fn show_gizmo(&mut self, gizmo: Gizmo) -> engine::Result<Result<(), String>> {
         let state = &mut self.tool;
         Ok(match state.gizmo_refused() {
             Some(why) => Err(why.into()),
@@ -205,7 +202,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn hide_gizmo(&mut self) -> wasmtime::Result<Result<(), String>> {
+    fn hide_gizmo(&mut self) -> engine::Result<Result<(), String>> {
         let state = &mut self.tool;
         Ok(match state.gizmo_refused() {
             Some(why) => Err(why.into()),
@@ -225,8 +222,8 @@ const NOT_NOW: &str = "picks, previews and gizmos can only be asked for during `
 /// [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
-) -> wasmtime::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
     let state = &mut store.data_mut().tool;
     state.open = true;
     state.asked = Asked::default();

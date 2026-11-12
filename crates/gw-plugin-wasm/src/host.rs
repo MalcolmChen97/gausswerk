@@ -1,15 +1,16 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
+use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::Snapshot;
-use wasmtime::component::{Resource, ResourceTable};
-use wasmtime::{StoreLimits, error::format_err};
+use wasmtime::StoreLimits;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
 use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
+use crate::engine;
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
@@ -66,7 +67,7 @@ impl WasiView for State {
 
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
-pub(crate) fn with_document<R>(f: impl FnOnce(&Snapshot) -> R) -> wasmtime::Result<R> {
+pub(crate) fn with_document<R>(f: impl FnOnce(&Snapshot) -> R) -> engine::Result<R> {
     if DOCUMENT.is_set() {
         Ok(DOCUMENT.with(f))
     } else {
@@ -90,14 +91,14 @@ pub(crate) fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize>
 impl types::Host for State {}
 
 impl Host for State {
-    fn log(&mut self, message: String) -> wasmtime::Result<()> {
+    fn log(&mut self, message: String) -> engine::Result<()> {
         log::info!("[{}] {message}", self.name);
         Ok(())
     }
 }
 
 impl HostDocument for State {
-    fn splat_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+    fn splat_count(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
         with_document(|doc| doc.splats().len() as u32)
     }
 
@@ -106,7 +107,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let positions = &doc.splats().positions;
             positions[span(start, count, positions.len())]
@@ -120,7 +121,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let positions = &doc.splats().positions;
             let span = span(start, count, positions.len());
@@ -147,7 +148,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let opacities = &doc.splats().opacities;
             opacities[span(start, count, opacities.len())].to_vec()
@@ -159,7 +160,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let dc = &doc.splats().sh_dc;
             dc[span(start, count, dc.len())].as_flattened().to_vec()
@@ -171,7 +172,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<bool>> {
+    ) -> engine::Result<Vec<bool>> {
         with_document(|doc| {
             span(start, count, doc.states().len())
                 .map(|i| doc.is_selectable(i))
@@ -179,11 +180,11 @@ impl HostDocument for State {
         })
     }
 
-    fn selected_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+    fn selected_count(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
         with_document(|doc| doc.selected_count() as u32)
     }
 
-    fn revision(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u64> {
+    fn revision(&mut self, _: Resource<LentDocument>) -> engine::Result<u64> {
         with_document(revision)
     }
 
@@ -192,7 +193,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<bool>> {
+    ) -> engine::Result<Vec<bool>> {
         with_document(|doc| {
             span(start, count, doc.states().len())
                 .map(|i| doc.is_selected(i))
@@ -205,7 +206,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let scales = &doc.splats().scales;
             scales[span(start, count, scales.len())]
@@ -219,7 +220,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let rotations = &doc.splats().rotations;
             rotations[span(start, count, rotations.len())]
@@ -228,7 +229,7 @@ impl HostDocument for State {
         })
     }
 
-    fn sh_rest_count(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<u32> {
+    fn sh_rest_count(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
         with_document(|doc| doc.splats().sh_rest_count as u32)
     }
 
@@ -237,7 +238,7 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<f32>> {
+    ) -> engine::Result<Vec<f32>> {
         // A job that didn't ask for them reads none (see `job-options`).
         if !self.job.reads_sh_rest() {
             return Ok(Vec::new());
@@ -257,7 +258,7 @@ impl HostDocument for State {
     }
 
     // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<LentDocument>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<LentDocument>) -> engine::Result<()> {
         Ok(())
     }
 }

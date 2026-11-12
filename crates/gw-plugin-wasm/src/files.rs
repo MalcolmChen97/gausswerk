@@ -11,7 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
-use wasmtime::component::Resource;
+use crate::engine;
+use crate::engine::Resource;
 
 use crate::bindings::gausswerk::plugin::files::{Host, HostResolver};
 use crate::host::State;
@@ -152,12 +153,12 @@ impl HostResolver for State {
         &mut self,
         _: Resource<Lent>,
         path: String,
-    ) -> wasmtime::Result<Result<Vec<u8>, String>> {
+    ) -> engine::Result<Result<Vec<u8>, String>> {
         Ok(self.files.fetch(&path))
     }
 
     // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<Lent>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Lent>) -> engine::Result<()> {
         Ok(())
     }
 }

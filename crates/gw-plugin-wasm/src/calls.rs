@@ -15,9 +15,10 @@
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 
+use crate::engine;
+use crate::engine::Resource;
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Snapshot;
-use wasmtime::component::Resource;
 
 use crate::host::{self, LentDocument};
 use crate::{CallError, Running};
@@ -97,7 +98,7 @@ impl Calls {
         &self,
         ticks: u64,
         doc: Option<Snapshot>,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R> + Send + 'static,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R> + Send + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
         self.submit(move |running, shared| {
@@ -115,7 +116,7 @@ impl Running {
         shared: &Shared,
         ticks: u64,
         doc: Option<&Snapshot>,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R>,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R>,
     ) -> Result<R, CallError> {
         if let Some(why) = shared.broken.get() {
             return Err(CallError::Trapped(why.clone()));

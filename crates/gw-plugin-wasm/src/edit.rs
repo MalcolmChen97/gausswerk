@@ -9,11 +9,12 @@
 //! applied, after the commands before them: a selection after a delete
 //! then leaves out the deleted splats.
 
+use crate::engine;
+use crate::engine::Store;
 use gw_plugin_api::gw_core::{
     AddLayer, Batch, Command, Document, Layer, SelectionChange, SelectionMode, Snapshot,
     SplatCloud, SplatState, convert_sh_rest,
 };
-use wasmtime::Store;
 
 use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
@@ -95,7 +96,7 @@ impl Host for State {
         indices: Vec<u32>,
         change: StateChange,
         label: String,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         let bytes = size_of_val(&indices[..]);
         let edit = Edit::States {
             indices,
@@ -110,7 +111,7 @@ impl Host for State {
         indices: Vec<u32>,
         values: Splats,
         label: String,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         let sh = with_document(|doc| doc.splats().sh_rest_count)?;
         let bytes = size_of_val(&indices[..]) + size(&values);
         let result = Values::new(values, indices.len(), sh, false).and_then(|values| {
@@ -130,7 +131,7 @@ impl Host for State {
         splats: Splats,
         select: bool,
         label: String,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         let n = splats.opacities.len();
         if n == 0 {
             return Ok(Err("no splats to add".into()));
@@ -250,8 +251,8 @@ impl Values {
 /// They're kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> wasmtime::Result<Result<R, String>>,
-) -> wasmtime::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
     let state = &mut store.data_mut().edit;
     state.open = true;
     state.edits.clear();

@@ -9,14 +9,15 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::engine;
+use crate::engine::Resource;
+use crate::engine::format_err;
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::{
     AlphaMode, Filter, Id, Material, Mesh, MeshNode, MeshScene, Primitive, Sampler, Texture,
     TextureRef, Wrap,
 };
 use gw_plugin_api::{MeshFormat, Resolver};
-use wasmtime::component::Resource;
-use wasmtime::error::format_err;
 
 use crate::Template;
 use crate::bindings::exports::gausswerk::plugin::formats::MeshFormatInfo;
@@ -545,7 +546,7 @@ impl HostMeshBuilder for State {
         &mut self,
         _: Resource<Building>,
         texture: wit::Texture,
-    ) -> wasmtime::Result<Result<u32, String>> {
+    ) -> engine::Result<Result<u32, String>> {
         Ok(self.mesh.add_texture(texture))
     }
 
@@ -553,7 +554,7 @@ impl HostMeshBuilder for State {
         &mut self,
         _: Resource<Building>,
         material: wit::Material,
-    ) -> wasmtime::Result<Result<u32, String>> {
+    ) -> engine::Result<Result<u32, String>> {
         Ok(self.mesh.add_material(material))
     }
 
@@ -561,7 +562,7 @@ impl HostMeshBuilder for State {
         &mut self,
         _: Resource<Building>,
         name: String,
-    ) -> wasmtime::Result<Result<u32, String>> {
+    ) -> engine::Result<Result<u32, String>> {
         Ok(self.mesh.add_mesh(name))
     }
 
@@ -570,7 +571,7 @@ impl HostMeshBuilder for State {
         _: Resource<Building>,
         mesh: u32,
         material: Option<u32>,
-    ) -> wasmtime::Result<Result<u32, String>> {
+    ) -> engine::Result<Result<u32, String>> {
         Ok(self.mesh.add_primitive(mesh, material))
     }
 
@@ -580,7 +581,7 @@ impl HostMeshBuilder for State {
         mesh: u32,
         primitive: u32,
         vertices: wit::Vertices,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         Ok(self.mesh.add_vertices(mesh, primitive, vertices))
     }
 
@@ -590,7 +591,7 @@ impl HostMeshBuilder for State {
         mesh: u32,
         primitive: u32,
         indices: Vec<u32>,
-    ) -> wasmtime::Result<Result<(), String>> {
+    ) -> engine::Result<Result<(), String>> {
         Ok(self.mesh.add_triangles(mesh, primitive, indices))
     }
 
@@ -598,19 +599,19 @@ impl HostMeshBuilder for State {
         &mut self,
         _: Resource<Building>,
         node: wit::Node,
-    ) -> wasmtime::Result<Result<u32, String>> {
+    ) -> engine::Result<Result<u32, String>> {
         Ok(self.mesh.add_node(node))
     }
 
     // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<Building>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Building>) -> engine::Result<()> {
         Ok(())
     }
 }
 
 impl State {
     /// `f` with the scene being written, or a trap if there is none.
-    fn with_scene<R>(&self, f: impl FnOnce(&Catalog) -> R) -> wasmtime::Result<R> {
+    fn with_scene<R>(&self, f: impl FnOnce(&Catalog) -> R) -> engine::Result<R> {
         match &self.mesh.writing {
             Some(catalog) => Ok(f(catalog)),
             None => Err(format_err!(
@@ -621,15 +622,15 @@ impl State {
 }
 
 impl HostMeshScene for State {
-    fn nodes(&mut self, _: Resource<Writing>) -> wasmtime::Result<Vec<wit::Node>> {
+    fn nodes(&mut self, _: Resource<Writing>) -> engine::Result<Vec<wit::Node>> {
         self.with_scene(|c| c.nodes.clone())
     }
 
-    fn world_transforms(&mut self, _: Resource<Writing>) -> wasmtime::Result<Vec<f32>> {
+    fn world_transforms(&mut self, _: Resource<Writing>) -> engine::Result<Vec<f32>> {
         self.with_scene(|c| c.world.clone())
     }
 
-    fn meshes(&mut self, _: Resource<Writing>) -> wasmtime::Result<Vec<wit::MeshInfo>> {
+    fn meshes(&mut self, _: Resource<Writing>) -> engine::Result<Vec<wit::MeshInfo>> {
         self.with_scene(|c| {
             let info = |(mesh, materials): (&Arc<Mesh>, &Vec<u32>)| wit::MeshInfo {
                 name: mesh.name.clone(),
@@ -651,11 +652,11 @@ impl HostMeshScene for State {
         })
     }
 
-    fn materials(&mut self, _: Resource<Writing>) -> wasmtime::Result<Vec<wit::Material>> {
+    fn materials(&mut self, _: Resource<Writing>) -> engine::Result<Vec<wit::Material>> {
         self.with_scene(|c| c.materials.clone())
     }
 
-    fn texture_count(&mut self, _: Resource<Writing>) -> wasmtime::Result<u32> {
+    fn texture_count(&mut self, _: Resource<Writing>) -> engine::Result<u32> {
         self.with_scene(|c| c.textures.len() as u32)
     }
 
@@ -663,7 +664,7 @@ impl HostMeshScene for State {
         &mut self,
         _: Resource<Writing>,
         index: u32,
-    ) -> wasmtime::Result<Option<wit::Texture>> {
+    ) -> engine::Result<Option<wit::Texture>> {
         self.with_scene(|c| {
             let t = c.textures.get(index as usize)?;
             Some(wit::Texture {
@@ -682,7 +683,7 @@ impl HostMeshScene for State {
         primitive: u32,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<wit::Vertices> {
+    ) -> engine::Result<wit::Vertices> {
         self.with_scene(|c| {
             let Some(p) = c.primitive(mesh, primitive) else {
                 return no_vertices();
@@ -713,7 +714,7 @@ impl HostMeshScene for State {
         primitive: u32,
         start: u32,
         count: u32,
-    ) -> wasmtime::Result<Vec<u32>> {
+    ) -> engine::Result<Vec<u32>> {
         self.with_scene(|c| {
             let Some(p) = c.primitive(mesh, primitive) else {
                 return Vec::new();
@@ -723,7 +724,7 @@ impl HostMeshScene for State {
         })
     }
 
-    fn drop(&mut self, _: Resource<Writing>) -> wasmtime::Result<()> {
+    fn drop(&mut self, _: Resource<Writing>) -> engine::Result<()> {
         Ok(())
     }
 }

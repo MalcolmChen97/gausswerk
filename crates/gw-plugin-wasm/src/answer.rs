@@ -25,10 +25,10 @@
 use std::rc::Rc;
 use std::sync::mpsc;
 
+use crate::engine::Store;
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::gw_core::mesh::Id;
 use gw_plugin_api::{EditorContext, FrameHook, egui};
-use wasmtime::Store;
 
 use crate::bindings::gausswerk::plugin::types::Action;
 use crate::host::State;
