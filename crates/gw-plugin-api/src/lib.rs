@@ -462,8 +462,18 @@ pub trait MenuItem {
 pub trait FrameHook {
     /// Called every frame while a document is loaded, after the tools,
     /// panels and menu items, before the frame's edits are made: what it
-    /// asks for through `ctx` is done this frame, after theirs.
-    fn frame(&mut self, ctx: &mut EditorContext<'_>);
+    /// asks for through `ctx` is done this frame, after theirs. `ui` is
+    /// egui's context, for work on another thread to wake the app with
+    /// (`request_repaint`) once its result is ready, as the app draws
+    /// frames only when something happens.
+    fn frame(&mut self, ui: &egui::Context, ctx: &mut EditorContext<'_>);
+
+    /// Called at the end of every frame, after its edits are made, whether
+    /// or not a document is loaded (`doc`): for work to hand to another
+    /// thread with the document as the frame left it, so that a snapshot
+    /// of it (`doc.snapshot()`) isn't held while the frame's edits are made,
+    /// which would make them copy what they change.
+    fn after_frame(&mut self, _ui: &egui::Context, _doc: Option<&Document>) {}
 }
 
 /// The platform's clipboard commands; see [`MenuItem::clipboard`].

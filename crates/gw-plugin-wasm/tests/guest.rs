@@ -30,7 +30,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
-    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, selection_change,
+    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, selection_change, wait_for_calls,
 };
 
 const SPLATS: usize = 150_000;
@@ -264,15 +264,40 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
     let ran = with_context(doc, &mut actions, |mut ctx| {
         item.enabled(&ctx).then(|| item.run(&mut ctx)).is_some()
     });
-    with_context(doc, &mut actions, |mut ctx| frame_hooks(registry, &mut ctx));
+    // The frame that sends its call, and the next, which does its answer.
+    for _ in 0..2 {
+        with_context(doc, &mut actions, |mut ctx| {
+            frame_hooks_alone(registry, &mut ctx)
+        });
+    }
     ran.then_some(actions)
 }
 
-/// Calls the frame hooks, as the app does at the end of each frame.
-fn frame_hooks(registry: &mut Registry, ctx: &mut EditorContext<'_>) {
+/// Ends a frame as the app does: calls the frame hooks (which do the
+/// answers that have come), then, once the frame's edits would be made,
+/// has them send the calls asked for this frame, and waits for those to be
+/// answered (on the plugins' threads), so the next frame finds them. `ui`
+/// is woken by answers.
+fn frame_hooks(registry: &mut Registry, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
     for hook in registry.frame_hooks_mut() {
-        hook.frame(ctx);
+        hook.frame(ui, ctx);
     }
+    send_calls(registry, ui, Some(ctx.document));
+}
+
+/// Has the frame hooks send the calls asked for since the last time, with
+/// `doc` (as the app does at the end of a frame), and waits for their
+/// answers.
+fn send_calls(registry: &mut Registry, ui: &egui::Context, doc: Option<&Document>) {
+    for hook in registry.frame_hooks_mut() {
+        hook.after_frame(ui, doc);
+    }
+    wait_for_calls();
+}
+
+/// [`frame_hooks`] outside a UI, which no answer needs to wake.
+fn frame_hooks_alone(registry: &mut Registry, ctx: &mut EditorContext<'_>) {
+    frame_hooks(registry, &egui::Context::default(), ctx);
 }
 
 #[test]
@@ -326,18 +351,23 @@ fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
         .unwrap();
     with_context(&doc, &mut actions, |mut ctx| item.run(&mut ctx));
     assert!(actions.is_empty(), "nothing done by the item itself");
+    // The frame ends, and its call is sent.
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks_alone(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "its answer comes later");
 
     let busy = Busy {
         job: Some("Something".into()),
         ..Busy::default()
     };
     with_busy_context(&doc, busy, &mut actions, |mut ctx| {
-        frame_hooks(&mut registry, &mut ctx)
+        frame_hooks_alone(&mut registry, &mut ctx)
     });
     assert!(actions.is_empty(), "kept while a job runs");
 
     with_context(&doc, &mut actions, |mut ctx| {
-        frame_hooks(&mut registry, &mut ctx)
+        frame_hooks_alone(&mut registry, &mut ctx)
     });
     let edits = |actions: &[ToolAction]| {
         let edit = |a: &&ToolAction| matches!(a, ToolAction::Execute(_));
@@ -346,9 +376,160 @@ fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
     assert_eq!(edits(&actions), 1);
     actions.clear();
     with_context(&doc, &mut actions, |mut ctx| {
-        frame_hooks(&mut registry, &mut ctx)
+        frame_hooks_alone(&mut registry, &mut ctx)
     });
     assert!(actions.is_empty(), "done once");
+}
+
+/// The menu item `label` of the plugin in `registry`.
+fn menu_item<'r>(
+    registry: &'r mut Registry,
+    label: &str,
+) -> &'r mut Box<dyn gw_plugin_api::MenuItem> {
+    let items = registry.menu_items_mut().iter_mut();
+    items.into_iter().find(|m| m.name() == label).unwrap()
+}
+
+/// A call runs on the plugin's thread: the UI goes on while it runs, even
+/// one that never returns, until the time limit stops it.
+#[test]
+fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
+    let limits = Limits {
+        time: Duration::from_millis(500),
+        ..limits()
+    };
+    let Some(plugin) = load(limits) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut actions = Vec::new();
+    let ui = egui::Context::default();
+    let started = Instant::now();
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Loop Forever").run(&mut ctx);
+        for hook in registry.frame_hooks_mut() {
+            hook.frame(&ui, &mut ctx);
+            hook.after_frame(&ui, Some(&doc));
+        }
+    });
+    // The frame is over (its call sent) long before the plugin is
+    // stopped. A call made next waits behind it.
+    assert!(started.elapsed() < Duration::from_millis(250));
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    assert!(actions.is_empty());
+
+    // Once stopped: the first is answered with why, the second with the
+    // plugin switched off, in order.
+    for _ in 0..2 {
+        with_context(&doc, &mut actions, |mut ctx| {
+            frame_hooks(&mut registry, &ui, &mut ctx)
+        });
+    }
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    let statuses: Vec<_> = actions
+        .iter()
+        .filter_map(|a| match a {
+            ToolAction::Status(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    let [first, second] = statuses[..] else {
+        panic!("{statuses:?}");
+    };
+    assert!(
+        first.starts_with("Loop Forever: the plugin stopped"),
+        "{first}"
+    );
+    assert!(first.contains("interrupt"), "{first}");
+    assert!(
+        second.starts_with("Select Faint Splats: the plugin stopped"),
+        "{second}"
+    );
+}
+
+/// The plugin's thread wakes the UI once an answer is there, so the frame
+/// that uses it comes without input; the frame hook says which UI.
+#[test]
+fn an_answer_wakes_the_ui() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let ui = egui::Context::default();
+    // A frame, so the context's repaints are counted.
+    let frame = |ui: &egui::Context, registry: &mut Registry| {
+        let mut actions = Vec::new();
+        let mut output = ui.run_ui(egui::RawInput::default(), |_| {
+            with_context(&doc, &mut actions, |mut ctx| {
+                frame_hooks(registry, ui, &mut ctx)
+            });
+        });
+        // The font atlas, which nothing here draws.
+        output.textures_delta.clear();
+        actions
+    };
+    frame(&ui, &mut registry);
+    // Asks for one more frame when it first hears of the UI (for answers
+    // sent before then).
+    assert!(ui.has_requested_repaint());
+    // Frames until nothing more is asked (the settings it asks for in its
+    // first frame are answered, which wakes it once more).
+    for _ in 0..5 {
+        frame(&ui, &mut registry);
+        wait_for_calls();
+        if !ui.has_requested_repaint() {
+            break;
+        }
+    }
+    assert!(!ui.has_requested_repaint(), "nothing asked");
+
+    let mut actions = Vec::new();
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    // Sent at the end of the frame; nothing else asks for one.
+    send_calls(&mut registry, &ui, Some(&doc));
+    assert!(ui.has_requested_repaint(), "woken by the answer");
+    let actions = frame(&ui, &mut registry);
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+}
+
+/// An answer made on a document closed since (another file opened) is
+/// dropped: its edits would land in another scene.
+#[test]
+fn an_answer_for_a_closed_document_is_dropped() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let (old, new) = (document(), document());
+    let mut actions = Vec::new();
+    with_context(&old, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    for _ in 0..2 {
+        with_context(&new, &mut actions, |mut ctx| {
+            frame_hooks_alone(&mut registry, &mut ctx)
+        });
+    }
+    assert!(actions.is_empty(), "nothing done");
+    // The same on the document it was made on.
+    with_context(&new, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    for _ in 0..2 {
+        with_context(&new, &mut actions, |mut ctx| {
+            frame_hooks_alone(&mut registry, &mut ctx)
+        });
+    }
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
 }
 
 /// A plugin's panel in a window of its own, as the app's dock would show
@@ -386,10 +567,6 @@ impl App {
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             panel.ui(ui, &mut ctx)
         });
-        let registry = &mut self.registry;
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
-            frame_hooks(registry, &mut ctx)
-        });
         // Every panel's overlay, open or not, as the viewport does.
         let scene = ScenePainter::new(1.0);
         let ctx = OverlayContext {
@@ -407,6 +584,13 @@ impl App {
             panel.viewport_overlay(&ctx);
         }
         self.scene = scene.take();
+        // Last, as in the app. Its wait means what was asked this frame
+        // has its answer, and its wake-up, before the harness decides
+        // whether to step another frame.
+        let registry = &mut self.registry;
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            frame_hooks(registry, ui.ctx(), &mut ctx)
+        });
     }
 
     /// The edits asked for so far, applied to the document.
@@ -1507,7 +1691,7 @@ impl ToolApp {
         // As the app does at the end of the frame.
         let registry = &mut self.registry;
         with_context(&self.doc, &mut self.actions, |mut ctx| {
-            frame_hooks(registry, &mut ctx)
+            frame_hooks(registry, ui.ctx(), &mut ctx)
         });
         self.scene = scene.take();
     }
@@ -1572,10 +1756,14 @@ impl ToolApp {
         let tool = tools.into_iter().find(|t| t.name() == name)?;
         let edit = tool.receive_hits(&bits, &FaceHits::default(), &self.doc);
         assert!(edit.is_none(), "made by the frame hook");
+        // The frame that sends the call, and the next, which does its
+        // answer.
         let registry = &mut self.registry;
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
-            frame_hooks(registry, &mut ctx)
-        });
+        for _ in 0..2 {
+            with_context(&self.doc, &mut self.actions, |mut ctx| {
+                frame_hooks_alone(registry, &mut ctx)
+            });
+        }
         let k = self
             .actions
             .iter()
@@ -1589,6 +1777,15 @@ impl ToolApp {
 
 fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
     Harness::new_ui_state(|ui, app: &mut ToolApp| app.draw(ui), app)
+}
+
+/// Steps a frame, then the next, which does the answers to what the first
+/// asked of the plugin (they're there once a frame ends: see
+/// [`ToolApp::draw`]). For tests that step frames one by one, as `run`
+/// never settles while a pick is out.
+fn step_answered<S>(harness: &mut Harness<'_, S>) {
+    harness.step();
+    harness.step();
 }
 
 /// Presses and lets go of `key` with `modifiers`, in one frame, after
@@ -1979,7 +2176,7 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     // `step`, not `run`: a frame with a pick out asks for the next, to
     // read the answer, so `run` would never see the frames settle.
     harness.hover_at(a);
-    harness.step();
+    step_answered(&mut harness);
     let picks = harness.state_mut().picks();
     let [([100.0, 100.0], hover)] = &picks[..] else {
         panic!("a pick at the pointer, not {picks:?}");
@@ -1987,34 +2184,34 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
 
     // A move while it's out: asked for, but it waits for the answer.
     harness.hover_at(b);
-    harness.step();
+    step_answered(&mut harness);
     assert!(harness.state_mut().picks().is_empty());
     // The GPU answers: the tool shows the surface, and the waiting pick
     // starts.
     hover.finish(Some(Vec3::new(1.0, 0.0, 0.0)));
-    harness.step();
+    step_answered(&mut harness);
     assert_eq!(harness.state().scene.markers.len(), 1);
     let picks = harness.state_mut().picks();
     let [([150.0, 120.0], hover)] = &picks[..] else {
         panic!("the waiting pick, not {picks:?}");
     };
     hover.finish(None);
-    harness.step();
+    step_answered(&mut harness);
     assert!(harness.state().scene.is_empty(), "nothing solid there");
 
     // A click at each end: the press picks, and the answers become the
     // tape's ends.
     let click = |harness: &mut Harness<'_, ToolApp>, pos, point: Option<Vec3>| {
         harness.drag_at(pos);
-        harness.step();
+        step_answered(harness);
         harness.drop_at(pos);
-        harness.step();
+        step_answered(harness);
         let picks = harness.state_mut().picks();
         let [(_, click)] = &picks[..] else {
             panic!("a pick for the press, not {picks:?}");
         };
         click.finish(point);
-        harness.step();
+        step_answered(harness);
         harness.state_mut().status()
     };
     let status = click(&mut harness, a, None);
@@ -2028,10 +2225,10 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
 
     // Another tool picked: a pick still out is dropped with it.
     harness.hover_at(a);
-    harness.step();
+    step_answered(&mut harness);
     assert_eq!(harness.state_mut().picks().len(), 1);
     harness.state_mut().tool().deactivate();
-    harness.step();
+    step_answered(&mut harness);
     assert!(harness.state().scene.is_empty());
 }
 
@@ -2080,9 +2277,9 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let center = harness.state().viewport.center();
     let click = |harness: &mut Harness<'_, ToolApp>, pos| {
         harness.drag_at(pos);
-        harness.step();
+        step_answered(harness);
         harness.drop_at(pos);
-        harness.step();
+        step_answered(harness);
         harness.state_mut().picks()
     };
     let picks = click(&mut harness, center);
@@ -2090,7 +2287,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
         panic!("a pick for the click, not {picks:?}");
     };
     place.finish(Some(Vec3::ZERO));
-    harness.step();
+    step_answered(&mut harness);
     assert_eq!(harness.state().scene.lines.len(), 12);
     // A tenth of the distance from the camera across.
     let corner = harness.state().scene.lines[0].a;
@@ -2105,12 +2302,12 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     // gizmo's, so the tool asks for no pick; the box follows each move.
     let grab = center + egui::vec2(60.0, 0.0);
     harness.hover_at(grab);
-    harness.step();
+    step_answered(&mut harness);
     harness.state_mut().actions.clear();
     harness.drag_at(grab);
-    harness.step();
+    step_answered(&mut harness);
     harness.hover_at(grab + egui::vec2(40.0, 0.0));
-    harness.step();
+    step_answered(&mut harness);
     let app = harness.state_mut();
     assert!(app.picks().is_empty(), "the press didn't reach `input`");
     assert_eq!(app.status(), None, "not done");
@@ -2118,7 +2315,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     assert!(moved.x > 0.1 && moved.y.abs() < 1e-4, "{moved}");
     // Let go: done, and the box stays there, with the gizmo.
     harness.drop_at(grab + egui::vec2(40.0, 0.0));
-    harness.step();
+    step_answered(&mut harness);
     let status = harness.state_mut().status().expect("done");
     let x = moved.x;
     assert_eq!(
@@ -2133,7 +2330,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
         panic!("a pick for the click, not {picks:?}");
     };
     place.finish(None);
-    harness.step();
+    step_answered(&mut harness);
     let status = harness.state_mut().status();
     assert_eq!(status.as_deref(), Some("Nothing solid there"));
 
@@ -2151,10 +2348,10 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     // Another tool picked: the gizmo goes with the box.
     let picks = click(&mut harness, center);
     picks[0].1.finish(Some(Vec3::ZERO));
-    harness.step();
+    step_answered(&mut harness);
     assert!(gizmo_bounds(&harness).is_some());
     harness.state_mut().tool().deactivate();
-    harness.step();
+    step_answered(&mut harness);
     assert_eq!(gizmo_bounds(&harness), None);
 }
 
@@ -2171,7 +2368,7 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
         proj: perspective(0.8, 1.0, 0.1, 100.0),
     };
     let mut harness = tool_harness(app);
-    harness.step();
+    step_answered(&mut harness);
     // Let go, but still over the viewport: `drop_at` also takes the
     // pointer away, which the Mark Test would answer. The statuses asked
     // for, in order.
@@ -2182,6 +2379,9 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
             pressed: false,
             modifiers: egui::Modifiers::NONE,
         });
+        step_answered(harness);
+        // And one more: a move made while an answer is to come (the end
+        // of a drag's) is held back until it's there, then sent.
         harness.step();
         let actions = std::mem::take(&mut harness.state_mut().actions);
         let statuses = actions.into_iter().filter_map(|a| match a {
@@ -2195,7 +2395,7 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
     let center = harness.state().viewport.center();
     let away = center + egui::vec2(-150.0, -100.0);
     harness.drag_at(away);
-    harness.step();
+    step_answered(&mut harness);
     let statuses = release(&mut harness, away);
     assert_eq!(statuses.last().unwrap(), "Mark Test: released");
     assert!(gizmo_bounds(&harness).is_some_and(|b| b.contains(center)));
@@ -2203,11 +2403,11 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
     // Dragged: both are refused, with why.
     let grab = center + egui::vec2(60.0, 0.0);
     harness.hover_at(grab);
-    harness.step();
+    step_answered(&mut harness);
     harness.drag_at(grab);
-    harness.step();
+    step_answered(&mut harness);
     harness.hover_at(grab + egui::vec2(30.0, 0.0));
-    harness.step();
+    step_answered(&mut harness);
     let status = harness.state_mut().status().unwrap();
     let why = "not while the gizmo is dragged: it follows the pointer until it's let go";
     assert_eq!(status, format!("dragged; {why}; {why}"));
@@ -2271,7 +2471,12 @@ fn a_tools_settings_are_kept_between_sessions() {
     registry.register(load(limits()).unwrap());
     let garbled = [("tool/Erase Brush".to_owned(), "9 x".to_owned())].into();
     registry.load_settings(&garbled);
+    // Asked for, then read once answered (no frame hook runs here).
     let brush = |registry: &mut Registry| -> Option<String> {
+        let tools = registry.tools_mut();
+        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        brush.save_settings();
+        send_calls(registry, &egui::Context::default(), None);
         let tools = registry.tools_mut();
         let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
         brush.save_settings()
@@ -2279,6 +2484,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
     let crashing = [("tool/Mark Test".to_owned(), String::new())].into();
     registry.load_settings(&crashing);
+    send_calls(&mut registry, &egui::Context::default(), None);
     let tools = registry.tools_mut();
     let marks = tools.iter().find(|t| t.name() == "Mark Test").unwrap();
     let hint = marks.hint().unwrap_or_default();

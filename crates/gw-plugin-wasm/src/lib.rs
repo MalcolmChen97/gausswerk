@@ -7,9 +7,11 @@
 //! that Rust's std needs (clocks, random numbers, stderr), with no files,
 //! network or environment variables granted. It asks for edits by returning
 //! [`Action`]s and calling the `editing` interface, which the host turns into
-//! the same kind of commands a compiled-in plugin would make (see `edit.rs`). Each call has a time limit and each plugin a memory
-//! limit; a plugin that traps (crashes, overruns either) is switched off,
-//! and the app carries on.
+//! the same kind of commands a compiled-in plugin would make (see `edit.rs`).
+//! Each call has a time limit and each plugin a memory limit; a plugin that
+//! traps (crashes, overruns either) is switched off, and the app carries on.
+//! Its calls run on a thread of its own, and the app never waits for them:
+//! their answers are used when they come (see `calls.rs` and `answer.rs`).
 //!
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
@@ -30,6 +32,7 @@
 
 mod answer;
 mod cache;
+mod calls;
 mod edit;
 mod files;
 mod format;
@@ -42,7 +45,7 @@ mod rights;
 mod tool;
 mod widget;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -66,6 +69,8 @@ use bindings::exports::gausswerk::plugin::{about, formats, jobs, panels, tools};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
+use calls::Calls;
+pub use calls::wait_for_calls;
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
 pub use mesh::MAX_TEXTURE_SIDE;
@@ -353,6 +358,15 @@ impl Prepared {
             .map(|p| Owner::Panel(p.id.clone()))
             .chain(tool_infos.iter().map(|t| Owner::Tool(t.id.clone())))
             .collect();
+        // From here on, its calls are made on its own thread.
+        let running = Running {
+            store,
+            menus,
+            panels,
+            tools,
+        };
+        let calls = Calls::start(running, template.name.clone())?;
+        let outbox = RefCell::default();
         Ok(WasmPlugin {
             name,
             path,
@@ -364,13 +378,9 @@ impl Prepared {
             mesh_formats: mesh_format_infos,
             tools: tool_infos,
             instance: Rc::new(Instance {
+                calls,
+                outbox,
                 template: Arc::clone(&template),
-                running: RefCell::new(Running {
-                    store,
-                    menus,
-                    panels,
-                    tools,
-                }),
                 ticks: ticks.0,
                 view_ticks: ticks.1,
                 changes: Cell::new(0),
@@ -379,7 +389,6 @@ impl Prepared {
                 owners,
                 settings: RefCell::default(),
                 saved: RefCell::default(),
-                broken: OnceCell::new(),
             }),
         })
     }
@@ -511,9 +520,17 @@ impl Template {
     }
 }
 
-/// A loaded component, shared by its menu items and panels.
+/// A loaded component, shared by its menu items, panels and tools. Its
+/// store is on a thread of its own (see `calls.rs`): this is the UI's side.
 struct Instance {
-    running: RefCell<Running>,
+    /// Sends its calls to its thread.
+    calls: Calls,
+    /// The calls asked for since the last were sent: sent at the end of
+    /// the frame ([`Instance::send`]), after its edits, each with a
+    /// snapshot of the document as they left it. (Sent earlier, a call
+    /// still running when the edits are made would make them copy what
+    /// they change, as its snapshot still holds it.)
+    outbox: RefCell<Vec<Outgoing>>,
     /// For the formats and jobs, which run in instances of their own.
     template: Arc<Template>,
     /// Each call's time limit, in clock ticks.
@@ -536,15 +553,12 @@ struct Instance {
     settings: RefCell<Asking<u64, SettingsAnswer>>,
     /// Their settings as last answered, for the app to save.
     saved: RefCell<BTreeMap<Owner, String>>,
-    /// Why the plugin was switched off, once it trapped. Never cleared, so
-    /// a [`OnceCell`], which can lend out its contents for as long as it
-    /// lives (unlike a `RefCell`): `disabled_hint` returns a `&str` of it.
-    broken: OnceCell<String>,
 }
 
-struct Running {
+/// A started component's store and the exports called on it, on its
+/// thread.
+pub(crate) struct Running {
     store: Store<State>,
-    /// The exports the component has, of those called on the UI thread.
     menus: Option<menus::Guest>,
     panels: Option<panels::Guest>,
     tools: Option<tools::Guest>,
@@ -578,116 +592,182 @@ impl std::fmt::Display for CallError {
     }
 }
 
+/// A call asked for, to send with the document as the frame left it (if
+/// one is open). On the UI's side, so not `Send` itself.
+type Outgoing = Box<dyn FnOnce(&Calls, Option<&Snapshot>)>;
+
+/// What a call into a tool does on the plugin's thread: `input`, `key`,
+/// `picked` or `gizmo-moved`, with its arguments moved in.
+type ToolCall = dyn FnOnce(
+        &mut Store<State>,
+        &tools::Guest,
+        Resource<LentDocument>,
+    ) -> wasmtime::Result<Result<tools::Response, String>>
+    + Send;
+
 impl Instance {
-    /// Makes a call into the plugin (`f`) with `doc` lent to it, if any,
-    /// stopping it after `ticks`. A trap switches the plugin off.
-    fn call<R>(
-        &self,
-        ticks: u64,
-        doc: Option<&Document>,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R>,
-    ) -> Result<R, CallError> {
-        if let Some(why) = self.broken.get() {
-            return Err(CallError::Trapped(why.clone()));
-        }
-        // `&mut *`: a plain mutable reference to the `RefCell`'s contents,
-        // borrowed until the end of this function.
-        let running = &mut *self.running.borrow_mut();
-        running.store.set_epoch_deadline(ticks);
-        // A borrowed handle: the component model drops it when the call
-        // returns, so the plugin can't keep the document.
-        let handle = Resource::<LentDocument>::new_borrow(0);
-        let result = match doc {
-            Some(doc) => host::DOCUMENT.set(doc, || f(running, handle)),
-            None => f(running, handle),
-        };
-        result.map_err(|trap| {
-            // `{:#}` includes the cause, e.g. "wasm trap: interrupt".
-            let why = format!("{trap:#}");
-            log::error!("{}: {why}", running.store.data().name);
-            CallError::Trapped(self.broken.get_or_init(|| why).clone())
-        })
+    /// Why the plugin was switched off, if it was.
+    fn broken(&self) -> Option<&str> {
+        self.calls.shared.broken.get().map(String::as_str)
     }
 
     fn changed(&self) {
         self.changes.set(self.changes.get() + 1);
     }
 
+    /// Asks for `outgoing` to be sent at the end of the frame.
+    fn post(&self, outgoing: impl FnOnce(&Calls, Option<&Snapshot>) + 'static) {
+        self.outbox.borrow_mut().push(Box::new(outgoing));
+    }
+
+    /// Sends the calls asked for since the last time, in order, those that
+    /// take the document with `doc` (as the frame's edits left it). Called
+    /// by the frame hook at the end of each frame, and by [`WasmPlugin`]'s
+    /// own calls.
+    fn send(&self, doc: Option<&Document>) {
+        let outgoing = std::mem::take(&mut *self.outbox.borrow_mut());
+        if outgoing.is_empty() {
+            return;
+        }
+        let snapshot = doc.map(Document::snapshot);
+        for outgoing in outgoing {
+            outgoing(&self.calls, snapshot.as_ref());
+        }
+    }
+
+    /// Makes a call (`f`), on the document if `on_doc`, with `ticks` to
+    /// run, once sent; `deliver` gets its answer, or an error if it needs
+    /// the document and none is open by then.
+    fn call<R: Send + 'static>(
+        &self,
+        ticks: u64,
+        on_doc: bool,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R> + Send + 'static,
+        deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
+    ) {
+        self.post(move |calls, doc| match (on_doc, doc) {
+            (true, None) => deliver(Err(CallError::Plugin("no document is open".into()))),
+            (true, Some(doc)) => calls.call(ticks, Some(doc.clone()), f, deliver),
+            (false, _) => calls.call(ticks, None, f, deliver),
+        });
+    }
+
+    /// Makes a call (`f`), on the document if `on_doc`, whose answer is to
+    /// come.
+    fn ask<R: Send + 'static>(
+        &self,
+        ticks: u64,
+        on_doc: bool,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<R> + Send + 'static,
+    ) -> Pending<Result<R, CallError>> {
+        let (deliver, pending) = answer::pending();
+        self.call(ticks, on_doc, f, deliver);
+        pending
+    }
+
+    /// Makes a call (`f`) that answers nothing. A trap is logged, and
+    /// switches the plugin off.
+    fn tell(
+        &self,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> wasmtime::Result<()> + Send + 'static,
+    ) {
+        self.call(self.ticks, false, f, |_| {});
+    }
+
     /// Makes a call that may edit (`f`, a menu item or a panel's event)
-    /// on `doc`, and takes what it asked for with what it returned.
+    /// on `doc`, and hands `deliver` what it returned with what it asked
+    /// for.
     fn call_editing(
         &self,
         doc: &Document,
         f: impl FnOnce(
             &mut Running,
             Resource<LentDocument>,
-        ) -> wasmtime::Result<Result<Vec<Action>, String>>,
-    ) -> Result<Reply, CallError> {
+        ) -> wasmtime::Result<Result<Vec<Action>, String>>
+        + Send
+        + 'static,
+        deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
+    ) {
         self.changed();
-        self.call(self.ticks, Some(doc), |running, doc| {
+        let made_on = doc.id();
+        let call = move |running: &mut Running, doc| {
             let returned = f(running, doc)?;
-            // Taken now, with the answer they belong to, rather than when
-            // the answer is done: by then other calls may have been made.
-            // (A failed call leaves none: see `edit::allowing`.)
-            let asked = Reply::take(Vec::new(), &mut running.store);
+            // Taken now, with the answer they belong to: the store's next
+            // call starts with none. (A failed call leaves none: see
+            // `edit::allowing`.)
+            let asked = Reply::take(Vec::new(), made_on, &mut running.store);
             // `..asked`: the rest of the fields (the edits, the job) from
             // `asked`.
             Ok(returned.map(|actions| Reply { actions, ..asked }))
-        })?
-        .map_err(CallError::Plugin)
+        };
+        let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
+            deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
+        };
+        self.call(self.ticks, true, call, deliver);
     }
 
-    fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Reply, CallError> {
-        self.call_editing(doc, |Running { store, menus, .. }, doc| {
+    /// Runs menu item `id` on `doc`; `deliver` gets its reply.
+    fn run_menu_item(
+        &self,
+        id: &str,
+        doc: &Document,
+        deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
+    ) {
+        let id = id.to_owned();
+        let call = move |Running { store, menus, .. }: &mut Running, doc| {
             let menus = menus.as_ref().expect("only menus' plugins have menu items");
-            allowing(store, |store| menus.call_run_menu_item(store, id, doc))
-        })
+            allowing(store, |store| menus.call_run_menu_item(store, &id, doc))
+        };
+        self.call_editing(doc, call, deliver);
     }
 
     /// Runs menu item `id` on `doc`, and sends the answer to the frame
     /// hook; `label` tags a failure.
     fn ask_menu_item(&self, label: &str, id: &str, doc: &Document) {
-        let reply = self.run_menu_item(id, doc);
-        self.answers.send(Answer {
-            from: label.to_owned(),
-            reply,
-            one_step: false,
-        });
+        self.run_menu_item(id, doc, self.answers.deliver(label, false));
     }
 
-    /// Panel `panel`'s widgets.
-    fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
-        self.call(self.view_ticks, Some(doc), |running, doc| {
-            let Running { store, panels, .. } = running;
+    /// Tells panel `panel` what the user did; `deliver` gets its reply.
+    fn update(
+        &self,
+        panel: &str,
+        event: &Event,
+        doc: &Document,
+        deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
+    ) {
+        let (panel, event) = (panel.to_owned(), event.clone());
+        let call = move |Running { store, panels, .. }: &mut Running, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_view(store, panel, doc)
-        })
-    }
-
-    fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Reply, CallError> {
-        self.call_editing(doc, |Running { store, panels, .. }, doc| {
-            let panels = panels.as_ref().expect(NO_PANELS);
-            allowing(store, |store| panels.call_update(store, panel, event, doc))
-        })
+            allowing(store, |store| {
+                panels.call_update(store, &panel, &event, doc)
+            })
+        };
+        self.call_editing(doc, call, deliver);
     }
 
     /// Tells panel `panel` what the user did, and sends the answer to the
     /// frame hook; `title` tags a failure.
     pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event, doc: &Document) {
-        let reply = self.update(panel, event, doc);
-        self.answers.send(Answer {
-            from: title.to_owned(),
-            reply,
-            one_step: false,
-        });
+        self.update(panel, event, doc, self.answers.deliver(title, false));
     }
 
-    /// Panel `panel`'s shapes in the scene.
-    fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
-        self.call(self.view_ticks, Some(doc), |running, doc| {
+    /// Asks for panel `panel`'s widgets.
+    fn ask_view(&self, panel: &str) -> Pending<Result<Vec<Widget>, CallError>> {
+        let panel = panel.to_owned();
+        self.ask(self.view_ticks, true, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_overlay(store, panel, doc)
+            panels.call_view(store, &panel, doc)
+        })
+    }
+
+    /// Asks for panel `panel`'s shapes in the scene.
+    fn ask_overlay(&self, panel: &str) -> Pending<Result<Vec<Shape>, CallError>> {
+        let panel = panel.to_owned();
+        self.ask(self.view_ticks, true, move |running, doc| {
+            let Running { store, panels, .. } = running;
+            let panels = panels.as_ref().expect(NO_PANELS);
+            panels.call_overlay(store, &panel, doc)
         })
     }
 
@@ -704,6 +784,7 @@ impl Instance {
             actions,
             edits,
             job,
+            ..
         } = reply;
         for edit in edits {
             ctx.execute(commands.edit(edit));
@@ -718,237 +799,208 @@ impl Instance {
         started
     }
 
+    /// Makes a tool's call (`call`: `input`, `key`, `picked` or
+    /// `gizmo-moved`) on `doc`, with the store told whether its gizmo is
+    /// being `dragged`, and checks its answer. One that fails the checks
+    /// is dropped whole, with all it asked for.
+    fn ask_tool(
+        &self,
+        dragged: bool,
+        doc: &Document,
+        call: Box<ToolCall>,
+    ) -> Pending<tool::ToolAnswer> {
+        let made_on = doc.id();
+        let f = move |running: &mut Running, doc| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            store.data_mut().tool.gizmo_dragged = dragged;
+            let response = allowing_tool(store, |store| call(store, tools, doc))?;
+            Ok(
+                match response.and_then(|r| check_response(&r).map(|()| r)) {
+                    Ok(tools::Response {
+                        actions,
+                        stroke,
+                        marks,
+                    }) => {
+                        let asked = tool::take(store);
+                        let reply = Reply::take(actions, made_on, store);
+                        Ok(tool::ToolReply {
+                            marks,
+                            stroke,
+                            asked,
+                            reply,
+                        })
+                    }
+                    Err(e) => {
+                        discard(store);
+                        Err(e)
+                    }
+                },
+            )
+        };
+        let (deliver, pending) = answer::pending();
+        let deliver = move |answer: Result<tool::ToolAnswer, CallError>| {
+            deliver(answer.unwrap_or_else(|e| Err(e.to_string())))
+        };
+        self.call(self.ticks, true, f, deliver);
+        pending
+    }
+
     /// What tool `tool` does about `pointer`. A press or release counts as
     /// a change (for panels' views); moves don't.
-    fn input(
+    fn ask_input(
         &self,
         tool: &str,
-        pointer: &tools::Pointer,
+        pointer: tools::Pointer,
+        dragged: bool,
         doc: &Document,
-    ) -> Result<tools::Response, CallError> {
+    ) -> Pending<tool::ToolAnswer> {
         if matches!(
             pointer.kind,
             tools::PointerKind::Press | tools::PointerKind::Release
         ) {
             self.changed();
         }
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            allowing_tool(store, |store| tools.call_input(store, tool, pointer, doc))
-        })?
-        .map_err(CallError::Plugin)
+        let tool = tool.to_owned();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            tools.call_input(store, &tool, &pointer, doc)
+        };
+        self.ask_tool(dragged, doc, Box::new(call))
     }
 
     /// What tool `tool` does about one of its keys. A change, as a key
     /// may change its options (a brush's size).
-    fn key(
+    fn ask_key(
         &self,
         tool: &str,
-        event: &tools::KeyEvent,
+        event: tools::KeyEvent,
+        dragged: bool,
         doc: &Document,
-    ) -> Result<tools::Response, CallError> {
+    ) -> Pending<tool::ToolAnswer> {
         self.changed();
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            allowing_tool(store, |store| tools.call_key(store, tool, event, doc))
-        })?
-        .map_err(CallError::Plugin)
+        let tool = tool.to_owned();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            tools.call_key(store, &tool, &event, doc)
+        };
+        self.ask_tool(dragged, doc, Box::new(call))
     }
 
     /// What tool `tool` does about a surface point it asked for. Not a
     /// change, as moves aren't: a tool following the pointer asks at every
     /// move.
-    fn picked(
+    fn ask_picked(
         &self,
         tool: &str,
         pick: tools::SurfacePick,
+        dragged: bool,
         doc: &Document,
-    ) -> Result<tools::Response, CallError> {
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            allowing_tool(store, |store| tools.call_picked(store, tool, pick, doc))
-        })?
-        .map_err(CallError::Plugin)
+    ) -> Pending<tool::ToolAnswer> {
+        let tool = tool.to_owned();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            tools.call_picked(store, &tool, pick, doc)
+        };
+        self.ask_tool(dragged, doc, Box::new(call))
     }
 
     /// What tool `tool` does about a drag of its gizmo, which has taken it
     /// to `transform`. The end of one (`done`) counts as a change, as a
     /// release does.
-    fn gizmo_moved(
+    fn ask_gizmo_moved(
         &self,
         tool: &str,
         transform: GizmoTransform,
         done: bool,
+        dragged: bool,
         doc: &Document,
-    ) -> Result<tools::Response, CallError> {
+    ) -> Pending<tool::ToolAnswer> {
         if done {
             self.changed();
         }
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            allowing_tool(store, |store| {
-                tools.call_gizmo_moved(store, tool, transform, done, doc)
-            })
-        })?
-        .map_err(CallError::Plugin)
-    }
-
-    /// Tells the store whether the active tool's gizmo is being dragged,
-    /// before one of the tool's calls.
-    fn set_gizmo_dragged(&self, dragged: bool) {
-        self.running
-            .borrow_mut()
-            .store
-            .data_mut()
-            .tool
-            .gizmo_dragged = dragged;
-    }
-
-    /// What tool `tool` does with a stroke's hits: the actions it returns
-    /// and the edits it asked for.
-    fn hits(
-        &self,
-        tool: &str,
-        hits: &[u32],
-        doc: &Document,
-    ) -> Result<(Vec<Action>, Vec<edit::Edit>), CallError> {
-        self.changed();
-        self.call(self.ticks, Some(doc), |running, doc| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            let actions = edit::allowing(store, |store| tools.call_hits(store, tool, hits, doc))?;
-            Ok(actions.map(|actions| (actions, edit::take(store))))
-        })?
-        .map_err(CallError::Plugin)
-    }
-
-    fn deactivate(&self, tool: &str) -> Result<(), CallError> {
-        self.changed();
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            tools.call_deactivate(store, tool)
-        })
-    }
-
-    /// Tool `tool`'s options.
-    fn options(&self, tool: &str) -> Result<Vec<Widget>, CallError> {
-        self.call(self.view_ticks, None, |running, _| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            tools.call_options(store, tool)
-        })
-    }
-
-    fn set_option(&self, tool: &str, event: &Event) -> Result<(), CallError> {
-        self.changed();
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            tools.call_set_option(store, tool, event)
-        })
-    }
-
-    /// Drops the edits, job, pick and preview the last call asked for,
-    /// unmade.
-    fn discard(&self) {
-        let store = &mut self.running.borrow_mut().store;
-        edit::take(store);
-        job::take(store);
-        tool::take(store);
-    }
-
-    fn save_settings(&self, panel: &str) -> Result<Option<String>, CallError> {
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, panels, .. } = running;
-            let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_save_settings(store, panel)
-        })
-    }
-
-    fn load_settings(&self, panel: &str, saved: &str) -> Result<(), CallError> {
-        self.changed();
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, panels, .. } = running;
-            let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_load_settings(store, panel, saved)
-        })
-    }
-
-    fn save_tool_settings(&self, tool: &str) -> Result<Option<String>, CallError> {
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            tools.call_save_tool_settings(store, tool)
-        })
-    }
-
-    /// Asks for panel `panel`'s widgets.
-    fn ask_view(&self, panel: &str, doc: &Document) -> Pending<Result<Vec<Widget>, CallError>> {
-        Pending::now(|| self.view(panel, doc))
-    }
-
-    /// Asks for panel `panel`'s shapes in the scene.
-    fn ask_overlay(&self, panel: &str, doc: &Document) -> Pending<Result<Vec<Shape>, CallError>> {
-        Pending::now(|| self.overlay(panel, doc))
-    }
-
-    /// Asks for tool `tool`'s options.
-    fn ask_options(&self, tool: &str) -> Pending<Result<Vec<Widget>, CallError>> {
-        Pending::now(|| self.options(tool))
-    }
-
-    /// Makes a tool's call (`call`: `input`, `key`, `picked` or
-    /// `gizmo-moved`), and checks its answer. One that fails the checks is
-    /// dropped whole, with all it asked for.
-    fn ask_tool(
-        &self,
-        call: impl FnOnce(&Self) -> Result<tools::Response, CallError>,
-    ) -> Pending<tool::ToolAnswer> {
-        Pending::now(|| {
-            let response = call(self)
-                .map_err(|e| e.to_string())
-                .and_then(|r| check_response(&r).map(|()| r));
-            match response {
-                Ok(tools::Response {
-                    actions,
-                    stroke,
-                    marks,
-                }) => {
-                    let store = &mut self.running.borrow_mut().store;
-                    let asked = tool::take(store);
-                    let reply = Reply::take(actions, store);
-                    Ok(tool::ToolReply {
-                        marks,
-                        stroke,
-                        asked,
-                        reply,
-                    })
-                }
-                Err(e) => {
-                    self.discard();
-                    Err(e)
-                }
-            }
-        })
+        let tool = tool.to_owned();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            tools.call_gizmo_moved(store, &tool, transform, done, doc)
+        };
+        self.ask_tool(dragged, doc, Box::new(call))
     }
 
     /// Hands tool `tool` (named `name`) a stroke's hits; the frame hook
     /// makes what it asks for, as one undo step.
-    fn ask_hits(&self, name: &str, tool: &str, hits: &[u32], doc: &Document) {
-        let reply = self.hits(tool, hits, doc).map(|(actions, edits)| Reply {
-            actions,
-            edits,
-            job: None,
+    fn ask_hits(&self, name: &str, tool: &str, hits: Vec<u32>, doc: &Document) {
+        self.changed();
+        let (tool, made_on) = (tool.to_owned(), doc.id());
+        let call = move |running: &mut Running, doc| {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            let actions = edit::allowing(store, |store| tools.call_hits(store, &tool, &hits, doc))?;
+            Ok(actions.map(|actions| Reply {
+                actions,
+                edits: edit::take(store),
+                job: None,
+                made_on,
+            }))
+        };
+        let deliver = self.answers.deliver(name, true);
+        let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
+            deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
+        };
+        self.call(self.ticks, true, call, deliver);
+    }
+
+    fn deactivate(&self, tool: &str) {
+        self.changed();
+        let tool = tool.to_owned();
+        self.tell(move |Running { store, tools, .. }, _| {
+            tools
+                .as_ref()
+                .expect(NO_TOOLS)
+                .call_deactivate(store, &tool)
         });
-        self.answers.send(Answer {
-            from: name.to_owned(),
-            reply,
-            one_step: true,
+    }
+
+    /// Asks for tool `tool`'s options.
+    fn ask_options(&self, tool: &str) -> Pending<Result<Vec<Widget>, CallError>> {
+        let tool = tool.to_owned();
+        self.ask(
+            self.view_ticks,
+            false,
+            move |Running { store, tools, .. }, _| {
+                tools.as_ref().expect(NO_TOOLS).call_options(store, &tool)
+            },
+        )
+    }
+
+    fn set_option(&self, tool: &str, event: &Event) {
+        self.changed();
+        let (tool, event) = (tool.to_owned(), event.clone());
+        self.tell(move |Running { store, tools, .. }, _| {
+            tools
+                .as_ref()
+                .expect(NO_TOOLS)
+                .call_set_option(store, &tool, &event)
+        });
+    }
+
+    fn load_settings(&self, panel: &str, saved: &str) {
+        self.changed();
+        let (panel, saved) = (panel.to_owned(), saved.to_owned());
+        self.tell(move |Running { store, panels, .. }, _| {
+            panels
+                .as_ref()
+                .expect(NO_PANELS)
+                .call_load_settings(store, &panel, &saved)
+        });
+    }
+
+    /// Hands tool `tool` its saved settings. A change: its options are
+    /// asked for again.
+    fn load_tool_settings(&self, tool: &str, saved: &str) {
+        self.changed();
+        let (tool, saved) = (tool.to_owned(), saved.to_owned());
+        self.tell(move |Running { store, tools, .. }, _| {
+            tools
+                .as_ref()
+                .expect(NO_TOOLS)
+                .call_load_tool_settings(store, &tool, &saved)
         });
     }
 
@@ -985,13 +1037,42 @@ impl Instance {
     fn refresh_settings(&self) {
         let mut settings = self.settings.borrow_mut();
         settings.ask_for(self.changes.get(), || {
-            Pending::now(|| {
-                let save = |owner: &Owner| match owner {
-                    Owner::Panel(id) => self.save_settings(id),
-                    Owner::Tool(id) => self.save_tool_settings(id),
-                };
-                self.owners.iter().map(|o| (o.clone(), save(o))).collect()
-            })
+            let (deliver, pending) = answer::pending();
+            let (owners, ticks) = (self.owners.clone(), self.ticks);
+            // All in one go on the plugin's thread, each a call of its own.
+            self.post(move |calls, _| {
+                calls.submit(move |running, shared| {
+                    let save = |running: &mut Running, owner: &Owner| {
+                        running.call(shared, ticks, None, |running, _| {
+                            let Running {
+                                store,
+                                panels,
+                                tools,
+                                ..
+                            } = running;
+                            match owner {
+                                Owner::Panel(id) => panels
+                                    .as_ref()
+                                    .expect(NO_PANELS)
+                                    .call_save_settings(store, id),
+                                Owner::Tool(id) => tools
+                                    .as_ref()
+                                    .expect(NO_TOOLS)
+                                    .call_save_tool_settings(store, id),
+                            }
+                        })
+                    };
+                    let answers = owners
+                        .into_iter()
+                        .map(|owner| {
+                            let answer = save(running, &owner);
+                            (owner, answer)
+                        })
+                        .collect();
+                    deliver(answers);
+                })
+            });
+            pending
         });
         let Some(answers) = settings.answer() else {
             return;
@@ -1014,26 +1095,30 @@ impl Instance {
     }
 
     /// `owner`'s settings to save, as last answered (asked for again first
-    /// if out of date). None once the plugin has stopped, whose state may
-    /// be half updated: the app keeps what it saved before.
+    /// if out of date: the answer is used once it has come). None once the
+    /// plugin has stopped, whose state may be half updated: the app keeps
+    /// what it saved before.
     fn saved_settings(&self, owner: &Owner) -> Option<String> {
         self.refresh_settings();
-        if self.broken.get().is_some() {
+        if self.broken().is_some() {
             return None;
         }
         self.saved.borrow().get(owner).cloned()
     }
+}
 
-    /// Hands tool `tool` its saved settings. A change: its options are
-    /// asked for again.
-    fn load_tool_settings(&self, tool: &str, saved: &str) -> Result<(), CallError> {
-        self.changed();
-        self.call(self.ticks, None, |running, _| {
-            let Running { store, tools, .. } = running;
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            tools.call_load_tool_settings(store, tool, saved)
-        })
-    }
+/// Drops the edits, job, pick and preview the last call asked for,
+/// unmade.
+fn discard(store: &mut Store<State>) {
+    edit::take(store);
+    job::take(store);
+    tool::take(store);
+}
+
+/// The answer of one of [`WasmPlugin`]'s own calls, waited for.
+fn wait<T>(pending: Pending<Result<T, CallError>>) -> Result<T, CallError> {
+    let stopped = || Err(CallError::Trapped("the thread it runs on stopped".into()));
+    pending.wait().unwrap_or_else(stopped)
 }
 
 const NO_PANELS: &str = "only panels' plugins have panels";
@@ -1073,8 +1158,13 @@ impl WasmPlugin {
 
     /// Runs menu item `id` on `doc`, for the actions it returns (the
     /// edits and job it asks for are dropped: its menu items make them).
+    /// Waits for the answer, unlike the app's calls: for tests and tools
+    /// that drive a plugin.
     pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
-        Ok(self.instance.run_menu_item(id, doc)?.actions)
+        let (deliver, pending) = answer::pending();
+        self.instance.run_menu_item(id, doc, deliver);
+        self.instance.send(Some(doc));
+        Ok(wait(pending)?.actions)
     }
 
     /// Its panels' ids and titles.
@@ -1096,13 +1186,17 @@ impl WasmPlugin {
     /// [`check`]ed).
     pub fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
         self.has_panel(panel)?;
-        self.instance.view(panel, doc)
+        let pending = self.instance.ask_view(panel);
+        self.instance.send(Some(doc));
+        wait(pending)
     }
 
     /// Panel `panel`'s shapes in the scene, as the plugin gave them.
     pub fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
         self.has_panel(panel)?;
-        self.instance.overlay(panel, doc)
+        let pending = self.instance.ask_overlay(panel);
+        self.instance.send(Some(doc));
+        wait(pending)
     }
 
     /// Tells panel `panel` what the user did, for the actions it returns
@@ -1114,12 +1208,15 @@ impl WasmPlugin {
         doc: &Document,
     ) -> Result<Vec<Action>, CallError> {
         self.has_panel(panel)?;
-        Ok(self.instance.update(panel, event, doc)?.actions)
+        let (deliver, pending) = answer::pending();
+        self.instance.update(panel, event, doc, deliver);
+        self.instance.send(Some(doc));
+        Ok(wait(pending)?.actions)
     }
 
     /// Why it was switched off, if it was.
     pub fn broken(&self) -> Option<&str> {
-        self.instance.broken.get().map(String::as_str)
+        self.instance.broken()
     }
 }
 
@@ -1234,11 +1331,11 @@ impl MenuItem for WasmMenuItem {
     }
 
     fn disabled_hint(&self) -> Option<&str> {
-        self.instance.broken.get().map(String::as_str)
+        self.instance.broken()
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && self.instance.broken.get().is_none()
+        ctx.can_edit() && self.instance.broken().is_none()
     }
 
     /// Its edits are made by the plugin's frame hook, later in the frame.

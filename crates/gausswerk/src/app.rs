@@ -998,7 +998,7 @@ impl GausswerkApp {
 
     /// Calls the plugins' frame hooks with an editor context like a menu
     /// item's, if a document is loaded.
-    fn run_frame_hooks(&mut self) {
+    fn run_frame_hooks(&mut self, ui: &egui::Context) {
         let camera = self.camera_focus();
         let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
@@ -1008,7 +1008,7 @@ impl GausswerkApp {
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
         for hook in self.registry.frame_hooks_mut() {
-            hook.frame(&mut editor);
+            hook.frame(ui, &mut editor);
         }
     }
 
@@ -2625,8 +2625,12 @@ impl eframe::App for GausswerkApp {
         self.update_title(&ctx);
         // After everything that runs tools, panels and menu items, so what
         // they asked of their plugins this frame can be finished this frame.
-        self.run_frame_hooks();
+        self.run_frame_hooks(&ctx);
         self.finish_frame(&ctx);
+        let doc = self.document.as_deref();
+        for hook in self.registry.frame_hooks_mut() {
+            hook.after_frame(&ctx, doc);
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {

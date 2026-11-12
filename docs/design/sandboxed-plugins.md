@@ -983,8 +983,7 @@ already; the component model's async (WASI 0.3) could later be used on the same 
     expect no answer: they're sent and not waited for.
   - For step 3: an answer sent from another thread must wake the UI
     (`egui::Context::request_repaint`, or a worker's message handler doing it), since
-    nothing polls without input; `Pending::now` becomes the place a call is handed
-    over. The path for a deactivated tool's answers can't be exercised before then.
+    nothing polls without input.
 - **Step 2, done** (`gw-core`'s `Snapshot`; `editing.md`, "Snapshots"). A document keeps
   its parts behind `Arc`s, and `Document::snapshot` shares them: it copies nothing, can
   go to another thread, and keeps what it saw, since an edit copies the part it changes
@@ -996,6 +995,37 @@ already; the component model's async (WASI 0.3) could later be used on the same 
     kept copies the whole cloud. Calls are short and edits wait while a job runs, so it
     should be rare; if not, the cloud's arrays could get an `Arc` each (positions,
     rotations, ... copied apart), a change to `SplatCloud`'s public fields.
+- **Step 3, done natively** (`calls.rs`; `app.md`, "Sandboxed calls"). A started plugin's
+  store moves to a thread of its own, which makes the calls the UI sends it in the order
+  sent, each with a snapshot of the document, and wakes the UI after each (the frame hook
+  hands it egui's context: `FrameHook::frame` gained the parameter). The UI never waits
+  for a plugin; a call that runs until its time limit holds up only that plugin's later
+  calls. What the store must do around a call (taking what it asked for, the gizmo's
+  state, dropping a bad answer's requests) goes with the call, so only its thread
+  touches it. Along with it:
+  - Calls are sent at the end of the frame (`FrameHook::after_frame`, called after the
+    frame's edits are made), not when asked: a snapshot taken when asked would still be
+    held by a call running when the frame's edits are made, which would then copy the
+    cloud (several GB for a big scene). So a call is made on the document as the frame
+    that asked left it, and its answer comes in a later frame, never the same one.
+  - An answer made on a document since closed is dropped; one made on an older revision
+    is made against the document as it is (the commands work out their splats when first
+    applied and skip those gone). Nothing is adjusted yet (idea 13's part): a tool's
+    stroke still lands where the pointer was.
+  - A tool's hovers and drags don't queue behind a busy plugin: while an answer is to
+    come, only the latest is kept, and sent once the answers are in.
+  - A panel asks its overlay again when it asks for its view, since calls are made in
+    order: the overlay is made after the view it may depend on (it used to be asked
+    again when the view's answer came, a frame or two later).
+  - Settings the app saves are the last answered: a change in the last frame or two
+    before saving may be missed.
+  - Tests wait for the plugins' calls (`wait_for_calls`) and step a frame more where an
+    answer is used.
+  - A call still running when the next frame's edits are made (one slower than a frame,
+    while the user edits) still makes them copy what they change: chunked storage (an
+    `Arc` per block of splats) would make that copy the blocks changed only.
+  - Left: the web (a Web Worker per plugin, once it has an engine), and a deactivated
+    tool's answers still to come, made by the frame hook but not covered by a test.
 
 ### Order
 

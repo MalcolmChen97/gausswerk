@@ -91,10 +91,21 @@ impl WasmPanel {
     /// and takes the answer once it has come.
     fn refresh(&mut self, ui: &egui::Ui, doc: &Document) {
         let key = self.key(doc);
-        // The closure borrows only the fields it uses (`instance`, `id`),
-        // so `asking_view` can be borrowed mutably meanwhile.
-        let ask = || self.instance.ask_view(&self.id, doc);
+        let mut asked = false;
+        // The closure borrows only the fields it uses (`instance`, `id`,
+        // `asked`), so `asking_view` can be borrowed mutably meanwhile.
+        let ask = || {
+            asked = true;
+            self.instance.ask_view(&self.id)
+        };
         self.asking_view.ask_for(key, ask);
+        if asked {
+            // The view may change what the overlay shows (the example
+            // counts in it), and an overlay asked before it would be made
+            // before it: ask again (when the viewport is next drawn), after
+            // it. The plugin's thread makes calls in the order asked.
+            self.asking_overlay.again();
+        }
         let Some(answer) = self.asking_view.answer() else {
             return;
         };
@@ -106,11 +117,6 @@ impl WasmPanel {
             Ok(widgets) => self.images.update(ui.ctx(), &self.title, widgets),
             Err(_) => self.images = Images::default(),
         }
-        // `view` may have changed what the overlay shows (the example
-        // counts in it), and the viewport may already have been drawn this
-        // frame: ask again, next frame.
-        self.asking_overlay.again();
-        ui.ctx().request_repaint();
     }
 }
 
@@ -124,7 +130,7 @@ impl Panel for WasmPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        if let Some(why) = self.instance.broken.get() {
+        if let Some(why) = self.instance.broken() {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
             return;
         }
@@ -152,17 +158,16 @@ impl Panel for WasmPanel {
             self.instance
                 .ask_update(&self.title, &self.id, event, ctx.document);
         }
-        // Now rather than next frame, which may not come until the user
-        // moves the mouse again.
+        // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document);
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
-        if self.instance.broken.get().is_some() {
+        if self.instance.broken().is_some() {
             return;
         }
         let key = self.key(ctx.document);
-        let ask = || self.instance.ask_overlay(&self.id, ctx.document);
+        let ask = || self.instance.ask_overlay(&self.id);
         self.asking_overlay.ask_for(key, ask);
         if let Some(answer) = self.asking_overlay.answer() {
             self.overlay = match answer {
@@ -200,8 +205,8 @@ impl Panel for WasmPanel {
     }
 
     fn load_settings(&mut self, saved: &str) {
-        // A trap has been logged, and has switched the plugin off.
-        let _ = self.instance.load_settings(&self.id, saved);
+        // A trap is logged, and switches the plugin off.
+        self.instance.load_settings(&self.id, saved);
     }
 }
 

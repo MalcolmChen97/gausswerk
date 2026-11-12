@@ -289,6 +289,9 @@ pub(crate) struct WasmTool {
     last: Option<([f32; 2], egui::Modifiers)>,
     /// A press was sent, and its release not yet.
     pressed: bool,
+    /// A move (hover or drag) held back while an answer is to come, the
+    /// latest one: moves don't queue up behind a busy plugin.
+    held: Option<(PointerKind, [f32; 2])>,
     /// What the tool draws, from its last response.
     marks: Vec<Mark>,
     /// The answers to its calls still to be done, oldest first.
@@ -328,6 +331,7 @@ impl WasmTool {
             instance,
             last: None,
             pressed: false,
+            held: None,
             marks: Vec::new(),
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
@@ -342,12 +346,6 @@ impl WasmTool {
     /// Its gizmo is being dragged: the pointer is the gizmo's.
     fn gizmo_dragged(&self) -> bool {
         self.gizmo.as_ref().is_some_and(Shown::dragged)
-    }
-
-    /// Tells the store whether the gizmo is being dragged, before a call
-    /// that may ask to show or hide it.
-    fn before_call(&self) {
-        self.instance.set_gizmo_dragged(self.gizmo_dragged());
     }
 
     /// What the pointer did since it was last sent, if anything worth
@@ -400,10 +398,8 @@ impl WasmTool {
             mode: ctx.selection.mode_with(modifiers).into(),
             camera: camera(ctx),
         };
-        self.before_call();
-        let doc = ctx.document;
-        let id = &self.info.id;
-        let answer = self.instance.ask_tool(|i| i.input(id, &pointer, doc));
+        let dragged = self.gizmo_dragged();
+        let answer = (self.instance).ask_input(&self.info.id, pointer, dragged, ctx.document);
         self.take_answers(ctx, answer);
     }
 
@@ -422,10 +418,8 @@ impl WasmTool {
             position,
             camera: camera(ctx),
         };
-        self.before_call();
-        let doc = ctx.document;
-        let id = &self.info.id;
-        let answer = self.instance.ask_tool(|i| i.key(id, &event, doc));
+        let dragged = self.gizmo_dragged();
+        let answer = (self.instance).ask_key(&self.info.id, event, dragged, ctx.document);
         self.take_answers(ctx, answer);
     }
 
@@ -437,10 +431,8 @@ impl WasmTool {
             at: (request.at[0], request.at[1]),
             point: point.map(|p| (p.x, p.y, p.z)),
         };
-        self.before_call();
-        let doc = ctx.document;
-        let id = &self.info.id;
-        let answer = self.instance.ask_tool(|i| i.picked(id, pick, doc));
+        let dragged = self.gizmo_dragged();
+        let answer = (self.instance).ask_picked(&self.info.id, pick, dragged, ctx.document);
         self.take_answers(ctx, answer);
     }
 
@@ -454,12 +446,9 @@ impl WasmTool {
             return;
         };
         let transform = gizmo::plugin_transform(&transform);
-        self.before_call();
-        let doc = ctx.document;
-        let id = &self.info.id;
-        let answer = self
-            .instance
-            .ask_tool(|i| i.gizmo_moved(id, transform, done, doc));
+        let dragged = self.gizmo_dragged();
+        let answer =
+            (self.instance).ask_gizmo_moved(&self.info.id, transform, done, dragged, ctx.document);
         self.take_answers(ctx, answer);
     }
 
@@ -531,6 +520,11 @@ impl WasmTool {
             None => {}
         }
         self.marks = marks;
+        if !reply.is_for(ctx.document) {
+            // Made on a document since closed: its edits and stroke would
+            // land in another scene.
+            return;
+        }
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
         let doc = ctx.document;
         let mut commands = edit::Commands::new(doc);
@@ -620,7 +614,7 @@ impl Tool for WasmTool {
     }
 
     fn hint(&self) -> Option<String> {
-        match self.instance.broken.get() {
+        match self.instance.broken() {
             Some(why) => Some(format!("The plugin stopped: {why}")),
             None => self.info.hint.clone(),
         }
@@ -643,12 +637,12 @@ impl Tool for WasmTool {
         let indices = indices(hits, doc.states().len());
         // Its edit is made by the plugin's frame hook, later in the frame.
         let (name, id) = (&self.info.name, &self.info.id);
-        self.instance.ask_hits(name, id, &indices, doc);
+        self.instance.ask_hits(name, id, indices, doc);
         None
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
-        if self.instance.broken.get().is_some() {
+        if self.instance.broken().is_some() {
             return;
         }
         let changes = self.instance.changes.get();
@@ -672,8 +666,8 @@ impl Tool for WasmTool {
             }
         }
         for event in &events {
-            // A trap has been logged, and has switched the plugin off.
-            let _ = self.instance.set_option(&self.info.id, event);
+            // A trap is logged, and switches the plugin off.
+            self.instance.set_option(&self.info.id, event);
         }
     }
 
@@ -690,7 +684,7 @@ impl Tool for WasmTool {
     fn claim_keys(&mut self, ctx: &egui::Context) {
         // Last frame's are stale if `update` wasn't called.
         self.claimed.clear();
-        if self.keys.is_empty() || self.instance.broken.get().is_some() {
+        if self.keys.is_empty() || self.instance.broken().is_some() {
             return;
         }
         ctx.input_mut(|i| {
@@ -728,8 +722,8 @@ impl Tool for WasmTool {
 
     fn load_settings(&mut self, saved: &str) {
         // Counts as a change, so the options shown are asked for again. A
-        // trap has been logged, and has switched the plugin off.
-        let _ = self.instance.load_tool_settings(&self.info.id, saved);
+        // trap is logged, and switches the plugin off.
+        self.instance.load_tool_settings(&self.info.id, saved);
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -738,7 +732,7 @@ impl Tool for WasmTool {
         // Taken by `claim_keys` this frame; dropped while edits can't be
         // made, as the pointer is.
         let claimed = std::mem::take(&mut self.claimed);
-        if self.instance.broken.get().is_some() {
+        if self.instance.broken().is_some() {
             return;
         }
         if ctx.can_edit() {
@@ -752,6 +746,17 @@ impl Tool for WasmTool {
         self.update_gizmo(ctx);
         if !self.gizmo_dragged()
             && let Some((kind, at)) = self.pointer_event(ctx)
+        {
+            if matches!(kind, PointerKind::Hover | PointerKind::Drag) && !self.answers.is_empty() {
+                // Sent once the plugin has answered, unless a newer move
+                // replaces it, or a press, release or leave makes it moot.
+                self.held = Some((kind, at));
+            } else {
+                self.held = None;
+                self.send(ctx, kind, at);
+            }
+        } else if self.answers.is_empty()
+            && let Some((kind, at)) = self.held.take()
         {
             self.send(ctx, kind, at);
         }
@@ -767,6 +772,7 @@ impl Tool for WasmTool {
         self.claimed.clear();
         self.last = None;
         self.pressed = false;
+        self.held = None;
         self.marks.clear();
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
@@ -778,7 +784,7 @@ impl Tool for WasmTool {
         // their edits only, as the rest is the active tool's.
         let answers = self.answers.drain(..);
         self.instance.leave_answers(&self.info.name, answers);
-        let _ = self.instance.deactivate(&self.info.id);
+        self.instance.deactivate(&self.info.id);
     }
 }
 

@@ -18,25 +18,67 @@
 - Frame hooks (`gw_plugin_api::FrameHook`, `Registry::register_frame_hook`): `run_frame_hooks`
   calls each once a frame while a document is loaded, with an editor context like a menu
   item's on `frame_actions`, last in `ui` before `finish_frame` (after everything that runs
-  tools, panels and menu items). Each sandboxed plugin registers one (`answer.rs`).
-- Sandboxed calls aren't waited for where their answers are used (`gw-plugin-wasm/src/answer.rs`;
-  design note, "Calls off the UI thread"), though they still run inline, so every answer is
-  there in the same frame:
+  tools, panels and menu items). `frame` also gets egui's context, for work on another
+  thread to wake the app with. `after_frame(ui, doc)` is called for every hook after
+  `finish_frame`, document or not, for handing work off with the document as the frame's
+  edits left it. Each sandboxed plugin registers one (`answer.rs`).
+- Sandboxed calls run on a thread per plugin and are never waited for (`gw-plugin-wasm`'s
+  `calls.rs` and `answer.rs`; design note, "Calls off the UI thread"):
+  - `Prepared::start` asks the plugin what it adds on the calling thread, then moves its
+    store and exports (`Running`) to a thread of its own (`Calls::start`, named after the
+    plugin's file), which runs the boxed closures (`Job`s) the UI's side (`Instance`) sends
+    it, in order, until the instance is dropped. `Calls::call` makes a call there with a
+    `Document::snapshot` lent (`host::DOCUMENT`), the time limit, and trap handling (in
+    `Running::call`: `Shared::broken`, a `OnceLock` both sides read), and hands the answer to
+    a `deliver` closure that sends it back through a channel. After each job the thread wakes
+    the UI (`Shared::wake`, the egui context the frame hook sets on its first frame, which
+    then asks for one more frame for answers sent before). Whatever the call needs from the
+    store afterwards (the edits, job, picks and preview it asked for; `discard` for an answer
+    that fails the checks; `gizmo_dragged` set before a tool's call) is done in the same
+    job, so the store is only ever touched on its thread. Calls the app makes for no answer
+    (`deactivate`, `set-option`, loading settings) are `Instance::tell`s.
+  - Calls aren't sent when asked: `Instance::call` puts them in `Instance::outbox` (boxed
+    closures, UI-side), and the frame hook's `after_frame` sends them in order
+    (`Instance::send`), each that takes the document with one snapshot of it as the frame's
+    edits left it (an error answer if none is open). So no snapshot is held while the
+    frame's edits are made, which would make them copy the cloud (see `editing.md`,
+    "Snapshots"), and an answer always comes in a later frame than the call. A call asked
+    in the frame of an edit is made on the edited document, but keyed (a view's revision)
+    as asked, so it's asked once more. `WasmPlugin`'s own calls send at once.
   - A menu item's, panel event's or tool's hits' reply (what it returned, with the edits and
-    job it asked for, taken out of the store as the call returns) goes to `Instance::answers`
-    (`std::sync::mpsc`); the frame hook does them in order with one `edit::Commands` a frame,
-    waiting while `!can_edit` and after one that starts a job. Hits (`one_step`) become one
-    command through `edit::outcome`, as before; `receive_hits` returns `None`.
+    job it asked for) goes to `Instance::answers` (`std::sync::mpsc`; `Answers::deliver`); the
+    frame hook does them in order with one `edit::Commands` a frame, waiting while
+    `!can_edit` and after one that starts a job. Hits (`one_step`) become one command through
+    `edit::outcome`; `receive_hits` returns `None`.
+  - Every `Reply` records the document's id (`made_on`): one made on a document since closed
+    is dropped (`Reply::is_for`). One made on an older revision is made: commands work out
+    their splats against the document when first applied, and skip indices that are gone.
   - Views, overlays and tools' options are `Asking`s keyed as before (`(host::revision,
     changes)`, `changes`): asked again when the key moves, one call at a time, the last answer
-    shown meanwhile. `Pending::now` makes a call at once and holds its answer in a channel.
-  - A tool's `input`, `key`, `picked` and `gizmo-moved` answers (`ask_tool`, checked there,
-    with the pick, preview and gizmo it asked for) queue in `WasmTool::answers` and are done
-    in order in `update`, as before; on `deactivate` those still to come go to the frame hook
-    (`leave_answers`), which makes only their edits. Not exercised until calls run elsewhere.
+    shown meanwhile. A panel asks its overlay again when it asks for its view (which may change
+    what the overlay shows), so the overlay is made after it.
+  - A tool's `input`, `key`, `picked` and `gizmo-moved` answers (`ask_tool`, checked on the
+    plugin's thread, with the pick, preview and gizmo it asked for) queue in
+    `WasmTool::answers` and are done in order in `update`; on `deactivate` those still to come
+    go to the frame hook (`leave_answers`), which makes only their edits (not covered by a
+    test: it needs a deactivation between a call and its answer). Hovers and drags don't
+    queue: one made while an answer is to come waits in `WasmTool::held`, replaced by newer
+    ones and dropped by a press, release or leave, and is sent once the answers are in.
   - Settings: `Instance::saved` keeps every panel's and tool's last `save-settings` answer,
-    asked again (`refresh_settings`) by the frame hook and by `save_settings` whenever
-    `changes` moved; none once the plugin has stopped, so the app keeps what it saved before.
+    asked again (`refresh_settings`, all in one job) by the frame hook and by `save_settings`
+    whenever `changes` moved; `save_settings` uses what has come, so a change made in the
+    last frame or two before the app saves may be missed. None once the plugin has stopped,
+    so the app keeps what it saved before.
+  - `WasmPlugin::run_menu_item`, `view`, `overlay` and `update` wait for their answer
+    (`Pending::wait`): for tests and tools that drive a plugin, not the app.
+  - Tests: `gw_plugin_wasm::wait_for_calls()` waits until every call sent (by any plugin) has
+    run and its answer been sent (`calls::IN_FLIGHT`, a count behind a `Mutex` with a
+    `Condvar`, kept by a `Flight` guard in each job, dropped even if it panics). The guest
+    tests' `frame_hooks` ends a frame as the app does (`frame`, then `send_calls`: every
+    hook's `after_frame`, then the wait), last in `App`/`ToolApp::draw`, so an answer is
+    there in the next frame (`step_answered` steps both); a call made outside a frame takes
+    two (`run_in_app`, `ToolApp::hits`). The app's sandboxed tests step with
+    `step_answered(harness, frames)`, which waits before each frame.
 - Plugins: a `gw_plugin_api::Plugin` registers its tools and panels in `register`;
   `Registry::register(plugin)` records what each one added (Help → Plugins lists it).
   `app/plugins.rs::registry()` loads each plugin crate behind its Cargo feature of

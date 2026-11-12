@@ -6943,6 +6943,17 @@ pub(super) fn wasm_example() -> Option<&'static std::path::Path> {
         .as_deref()
 }
 
+/// Steps `frames` frames, each once the sandboxed plugins have answered
+/// what the frames before asked: their calls run on threads of their own,
+/// and an answer is used in the frame after it comes.
+#[cfg(feature = "wasm-plugins")]
+fn step_answered(harness: &mut Harness<'_, GausswerkApp>, frames: usize) {
+    for _ in 0..frames {
+        gw_plugin_wasm::wait_for_calls();
+        harness.step();
+    }
+}
+
 /// A sandboxed plugin's panel in the real app: drawn in the dock (with an
 /// image of its own), its preview (colors and a box in the scene)
 /// rendered, its selection undone.
@@ -6973,7 +6984,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
         dock::Tab::Panel("Opacity Filter".into()),
         &panels,
     );
-    harness.run_steps(2);
+    step_answered(&mut harness, 2);
     harness.get_by_label("5,000 of 10,000 splats below");
     // An image the plugin made, uploaded through the app's renderer.
     harness.get_by_label("Where the splats below are");
@@ -6983,21 +6994,21 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let red = [1.0, 0.15, 0.1];
     let before = pixels_near(&mut harness, red);
     harness.get_by_label("Show").click();
-    harness.run_steps(3);
+    step_answered(&mut harness, 3);
     assert!(harness.state().shared.splat_colors.is_some());
     let after = pixels_near(&mut harness, red);
     assert!(after > before + 200, "{before} → {after} red pixels");
     shot(&mut harness, "sandboxed_panel_preview");
 
     harness.get_by_label("Select").click();
-    harness.run_steps(2);
+    step_answered(&mut harness, 2);
     assert_eq!(doc(&harness).selected_count(), 5_000);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).selected_count(), 0);
 
     harness.get_by_label("Show").click();
-    harness.run_steps(3);
+    step_answered(&mut harness, 3);
     assert!(harness.state().shared.splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }
@@ -7128,9 +7139,11 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
         dock::Tab::Panel("Isolated Splats".into()),
         &panels,
     );
-    harness.run_steps(2);
+    step_answered(&mut harness, 2);
     harness.get_by_label("Select Isolated").click();
-    harness.step();
+    // The click's frame, which sends the call at its end, and the next,
+    // which starts the job its answer asks for.
+    step_answered(&mut harness, 2);
     assert!(
         harness.state().jobs.running().is_some(),
         "running in the background"
@@ -7244,7 +7257,9 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     harness.state_mut().run_menu_item("Select Brightest 10%");
-    harness.step();
+    // The frame that sends the call, and the next, which starts the job
+    // its answer asks for.
+    step_answered(&mut harness, 2);
     assert!(
         harness.state().jobs.running().is_some(),
         "running in the background"
@@ -7293,6 +7308,8 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
         pos2(view.left() + 5.0, y),
         pos2(view.right() - 5.0, y),
     );
+    // The hits go to the plugin, whose answer is made a frame later.
+    step_answered(&mut harness, 2);
     let erased = doc(&harness).state_counts().deleted;
     assert!(erased > 100 && erased < total / 2, "{erased} of {total}");
     // With a thousands separator from the plugin.
@@ -7313,6 +7330,10 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
         pos2(view.center().x, y - 20.0),
         pos2(view.center().x, y + 20.0),
     );
+    // The release's answer (the stroke's last step) comes a frame later,
+    // then the selection is worked out.
+    step_answered(&mut harness, 2);
+    settle(&mut harness);
     let band = selected(&harness);
     assert!(band > 100 && band < total / 2, "{band} of {total}");
     assert_eq!(harness.state().history.undo_name(), Some("Band Select"));
@@ -7339,8 +7360,12 @@ fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
         .find(|t| t.name() == "Erase Brush")
         .expect("the plugin's brush");
     brush.load_settings("1 50 1");
+    // A frame, whose frame hook asks the plugin for its settings once
+    // loaded (on its thread), and their answer.
+    harness.step();
+    gw_plugin_wasm::wait_for_calls();
     let mut storage = MemoryStorage::default();
-    eframe::App::save(app, &mut storage);
+    eframe::App::save(harness.state_mut(), &mut storage);
     let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
     assert_eq!(saved.plugin_settings["tool/Erase Brush"], "1 50 1");
 }
@@ -7512,6 +7537,8 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     shot(&mut harness, "sandboxed_tool_preview");
     release(&mut harness, b);
     settle(&mut harness);
+    // The hits' answer, made a frame later.
+    step_answered(&mut harness, 2);
     assert!(doc(&harness).state_counts().deleted > 100);
     assert!(
         red_pixels(&mut harness) <= before + 20,

@@ -1,12 +1,8 @@
 //! Answers from a plugin, done after the call that asked for them.
 //!
-//! No call into a plugin is waited for where its answer is used: each
-//! sends its answer to a channel, and what asked checks the channel each
-//! frame. For now every call is still made on the UI thread and sends its
-//! answer as soon as it returns, so the answer is there the same frame; a
-//! call made on another thread later on would send it from there (and wake
-//! the UI, `egui::Context::request_repaint`, so the next frame comes
-//! without input), and nothing that uses the answers would change. See
+//! No call into a plugin is waited for: each is made on the plugin's
+//! thread (see `calls.rs`), which sends its answer to a channel and wakes
+//! the UI, and what asked checks the channel each frame. See
 //! `docs/design/sandboxed-plugins.md`, "Calls off the UI thread".
 //!
 //! - A menu item's or a panel's event's answer (what it returned, and the
@@ -19,11 +15,19 @@
 //! - A tool takes its own answers while it's active (it alone can draw
 //!   its marks, start its stroke), and leaves those still to come to the
 //!   frame hook when it's deactivated, which makes their edits only.
+//!
+//! The user may edit while a plugin works, so an answer may come for an
+//! older revision of the document. Its edits are worked out against the
+//! document as it is when they're made (indices that are gone are
+//! skipped), as those of answers made in one frame always were; one made
+//! on another document (a file opened since) is dropped.
 
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use gw_plugin_api::{EditorContext, FrameHook};
+use gw_plugin_api::gw_core::Document;
+use gw_plugin_api::gw_core::mesh::Id;
+use gw_plugin_api::{EditorContext, FrameHook, egui};
 use wasmtime::Store;
 
 use crate::bindings::gausswerk::plugin::types::Action;
@@ -37,17 +41,26 @@ pub(crate) struct Reply {
     pub actions: Vec<Action>,
     pub edits: Vec<edit::Edit>,
     pub job: Option<JobRequest>,
+    /// The document the call was made on.
+    pub made_on: Id,
 }
 
 impl Reply {
     /// `actions`, with the edits and job the call that returned them asked
     /// for, taken out of `store`, so the next call starts with none.
-    pub fn take(actions: Vec<Action>, store: &mut Store<State>) -> Self {
+    pub fn take(actions: Vec<Action>, made_on: Id, store: &mut Store<State>) -> Self {
         Self {
             actions,
             edits: edit::take(store),
             job: job::take(store),
+            made_on,
         }
+    }
+
+    /// Whether it's for `doc`: not made on a document since closed. Its
+    /// edits would be worked out on another scene.
+    pub fn is_for(&self, doc: &Document) -> bool {
+        self.made_on == doc.id()
     }
 }
 
@@ -81,6 +94,24 @@ impl Answers {
         let _ = self.send.send(answer);
     }
 
+    /// What sends the reply to a call (from `from`) as an answer, on the
+    /// plugin's thread.
+    pub fn deliver(
+        &self,
+        from: &str,
+        one_step: bool,
+    ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
+        let (send, from) = (self.send.clone(), from.to_owned());
+        move |reply| {
+            // Dropped if the instance has gone meanwhile.
+            let _ = send.send(Answer {
+                from,
+                reply,
+                one_step,
+            });
+        }
+    }
+
     /// The oldest answer not done yet, if one has come. Never waits.
     fn next(&self) -> Option<Answer> {
         self.receive.try_recv().ok()
@@ -91,12 +122,23 @@ impl Answers {
 /// the call sends it to.
 pub(crate) struct Pending<T>(mpsc::Receiver<T>);
 
+/// A call's answer still to come, and what the call hands it to, which
+/// goes with it to the plugin's thread.
+pub(crate) fn pending<T: Send + 'static>() -> (impl FnOnce(T) + Send + 'static, Pending<T>) {
+    let (send, receive) = mpsc::channel();
+    // An answer no one waits for any more (its receiver dropped) is
+    // dropped too.
+    let deliver = move |answer| {
+        let _ = send.send(answer);
+    };
+    (deliver, Pending(receive))
+}
+
 impl<T> Pending<T> {
-    /// Makes the call (`call`) now, on this thread: its answer is there at
-    /// once.
+    /// An answer that's there at once.
+    #[cfg(test)]
     pub fn now(call: impl FnOnce() -> T) -> Self {
         let (send, receive) = mpsc::channel();
-        // The receiver is still here.
         let _ = send.send(call());
         Self(receive)
     }
@@ -104,6 +146,13 @@ impl<T> Pending<T> {
     /// The answer, if it has come (and wasn't taken). Never waits.
     pub fn try_take(&self) -> Option<T> {
         self.0.try_recv().ok()
+    }
+
+    /// Waits for the answer: only for [`crate::WasmPlugin`]'s calls that
+    /// return one, not the app's. `None` if it never comes (the plugin's
+    /// thread stopped).
+    pub fn wait(self) -> Option<T> {
+        self.0.recv().ok()
     }
 }
 
@@ -163,8 +212,15 @@ impl WasmFrameHook {
 }
 
 impl FrameHook for WasmFrameHook {
-    fn frame(&mut self, ctx: &mut EditorContext<'_>) {
+    fn frame(&mut self, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
         let instance = &self.instance;
+        // Answers sent from now on wake the UI; those sent before are
+        // picked up by one more frame.
+        let wake = &instance.calls.shared.wake;
+        if wake.get().is_none() {
+            wake.get_or_init(|| ui.clone());
+            ui.request_repaint();
+        }
         instance.refresh_settings();
         instance.adopt_left_answers();
         // A copy of the reference, so `commands` doesn't borrow `ctx`: the
@@ -179,6 +235,9 @@ impl FrameHook for WasmFrameHook {
             && let Some(answer) = instance.answers.next()
         {
             match answer.reply {
+                Ok(reply) if !reply.is_for(doc) => {
+                    log::info!("{}: dropped an answer for a closed document", answer.from);
+                }
                 Ok(reply) if answer.one_step => {
                     let Reply { actions, edits, .. } = reply;
                     let done = edit::outcome(&answer.from, actions, edits, doc);
@@ -202,6 +261,12 @@ impl FrameHook for WasmFrameHook {
                 Err(e) => ctx.set_status(format!("{}: {e}", answer.from)),
             }
         }
+    }
+
+    /// Sends the calls the plugin's menu items, panels, tools and frame
+    /// hook asked for this frame, with the document as its edits left it.
+    fn after_frame(&mut self, _ui: &egui::Context, doc: Option<&Document>) {
+        self.instance.send(doc);
     }
 }
 

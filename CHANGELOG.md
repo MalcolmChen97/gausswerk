@@ -64,8 +64,19 @@ only.
 - In the threaded web build, parallel loops run from the UI thread (in a panel, tool or
   menu item) now run on workers too: they must not lock a `std::sync::Mutex` or wait on a
   `OnceLock`, which traps the browser's main thread (`docs/plugins.md`).
+- `FrameHook` (`Registry::register_frame_hook`): work a plugin does every frame outside its
+  tools, panels and menu items (`frame`), and at the very end of it, after its edits
+  (`after_frame`), for finishing what a call started when its result comes later.
+- `Document::snapshot`: the document as it is, read-only, for another thread to keep while
+  it changes on, copying nothing (an edit copies what it changes while one is kept).
+  Read-only code can take a `&Snapshot` and be handed `&doc`.
 
 ### Sandboxed plugins
+
+- **Plugins run on a thread of their own**: the app never waits for one, even one that
+  runs until its time limit. Their panels, overlays and tools show an answer from the
+  frame after the one that asked, and a tool's pointer moves don't queue up while the
+  plugin is busy. Jobs no longer copy the document.
 
 - **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
   load (the log says which version they were built for); rebuild them against the new
