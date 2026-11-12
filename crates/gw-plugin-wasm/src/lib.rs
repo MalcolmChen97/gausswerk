@@ -770,6 +770,8 @@ impl Template {
             // Nothing granted but stderr, so a guest's panic message shows.
             #[cfg(not(wcmp))]
             wasi: WasiCtxBuilder::new().inherit_stderr().build(),
+            #[cfg(wcmp)]
+            stderr: wasi::StderrLines::new(&self.name),
             table: ResourceTable::new(),
             #[cfg(not(wcmp))]
             limits: StoreLimitsBuilder::new()

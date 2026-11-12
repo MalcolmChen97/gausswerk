@@ -44,6 +44,9 @@ pub(crate) struct State {
     /// WASI, granting nothing but stderr. On wcmp `wasi.rs` stands in.
     #[cfg(not(wcmp))]
     pub wasi: WasiCtx,
+    /// Its stderr, logged a line at a time.
+    #[cfg(wcmp)]
+    pub stderr: crate::wasi::StderrLines,
     pub table: ResourceTable,
     /// The memory limit. wcmp has none yet.
     #[cfg(not(wcmp))]
