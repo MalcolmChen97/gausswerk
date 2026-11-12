@@ -2863,6 +2863,18 @@ fn a_changed_plugin_gets_a_new_cache_file_and_the_old_one_goes() {
             .starts_with("example-old-")
     }));
     assert!(host.load(&path).unwrap().cached());
+
+    // Removed: its code goes, the other's (whose name starts the same) stays.
+    host.forget(&path);
+    let left = cached_files(&cache);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("example-old-")
+    );
 }
 
 /// The plugin's mesh format named `name`.

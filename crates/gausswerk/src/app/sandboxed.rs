@@ -20,7 +20,9 @@
 //! A plugin is installed by copying it into the plugins folder (Help →
 //! Plugins, or dropping a `.wasm` file on the window), after checking it
 //! loads: it's then judged as at start-up. An update (the same id) goes
-//! into the older one's file.
+//! into the older one's file. Removing one (Help → Plugins) deletes its
+//! file and forgets what it was allowed; one running stays loaded until
+//! the app restarts.
 //!
 //! On the web (`web.rs`) the plugins folder is one in the site's storage in
 //! the browser (its origin private file system), and reading it, compiling
@@ -133,6 +135,13 @@ enum State {
     Failed(String),
     /// Not loaded: the plugin in this file has its id.
     Clash(String),
+    /// Removed by the user: its file is gone, and what it was allowed
+    /// forgotten. One that was `running` stays loaded until the app
+    /// restarts (it can't be taken out of the registry); the others aren't
+    /// listed.
+    Removed {
+        running: bool,
+    },
 }
 
 /// What the user decided about the plugin at an index of
@@ -144,6 +153,8 @@ pub(super) enum Decision {
     Refuse(usize),
     /// For a loaded plugin: it isn't loaded from the next start.
     Revoke(usize),
+    /// Its file is deleted, and what it was allowed forgotten.
+    Remove(usize),
 }
 
 /// The sandboxed plugins found at start-up or installed since, loaded or
@@ -377,6 +388,29 @@ impl SandboxedPlugins {
         let (i, prepared) = self.decided(decision, approvals)?;
         Some(self.start(i, prepared, approvals))
     }
+
+    /// Removes the plugin at `i`: its file is deleted from the plugins
+    /// folder (and its compiled code from the cache), then
+    /// [`Self::removed`]. Returns its name and whether it stays loaded
+    /// until the app restarts, or why it couldn't be removed; `None` if it
+    /// was already.
+    pub(super) fn remove(
+        &mut self,
+        i: usize,
+        approvals: &mut Approvals,
+    ) -> Option<Result<(String, bool), String>> {
+        let file = self.removable(i)?;
+        let path = self.dir.as_ref()?.join(file);
+        match std::fs::remove_file(&path) {
+            Ok(()) => log::info!("removed {}", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Some(Err(format!("Couldn't remove {}: {e}", path.display()))),
+        }
+        if let Some(host) = &self.host {
+            host.forget(&path);
+        }
+        self.removed(i, approvals).map(Ok)
+    }
 }
 
 /// Why the plugin `name` couldn't start, installed.
@@ -497,8 +531,20 @@ impl SandboxedPlugins {
     /// alone.
     fn target(&self, name: &str, prepared: &Prepared) -> Result<Target, String> {
         let id = id_of(prepared);
-        let older =
-            (self.plugins.iter()).position(|p| p.id == id && !matches!(p.state, State::Clash(_)));
+        // Removed but still running: a second copy would run beside it.
+        let removed_running = (self.plugins.iter())
+            .find(|p| p.id == id && matches!(p.state, State::Removed { running: true }));
+        if let Some(removed) = removed_running {
+            return Err(format!(
+                "The plugin {} was removed, but runs until the app restarts: install it again \
+                 after that.",
+                removed.name
+            ));
+        }
+        // Those removed are gone, files and all.
+        let here = |p: &&Sandboxed| !matches!(p.state, State::Removed { .. });
+        let older = (self.plugins.iter())
+            .position(|p| here(&p) && p.id == id && !matches!(p.state, State::Clash(_)));
         if let Some(i) = older {
             let older = &self.plugins[i];
             if older.sha256 == prepared.sha256() {
@@ -509,7 +555,7 @@ impl SandboxedPlugins {
                 older: Some(i),
             });
         }
-        if self.plugins.iter().any(|p| p.file == name) {
+        if self.plugins.iter().filter(here).any(|p| p.file == name) {
             return Err(format!(
                 "Another plugin is installed as {name}: rename the file to install this one."
             ));
@@ -573,6 +619,33 @@ impl SandboxedPlugins {
         self.waiting().next().is_some()
     }
 
+    /// The file of the plugin at `i`, if it can be removed (it wasn't
+    /// already).
+    fn removable(&self, i: usize) -> Option<&str> {
+        let plugin = self.plugins.get(i)?;
+        (!matches!(plugin.state, State::Removed { .. })).then_some(plugin.file.as_str())
+    }
+
+    /// Notes that the plugin at `i` was removed, once its file is (or is
+    /// being) deleted: what it was allowed is forgotten, so a plugin
+    /// installed again is asked about as a new one. Returns its name and
+    /// whether it was running, which it goes on doing until the app
+    /// restarts; `None` if it was removed already. (One being started on
+    /// the web wasn't yet: what that comes to is dropped.)
+    fn removed(&mut self, i: usize, approvals: &mut Approvals) -> Option<(String, bool)> {
+        self.removable(i)?;
+        let plugin = &mut self.plugins[i];
+        let running = matches!(plugin.state, State::Loaded | State::Revoked);
+        // A plugin left out for another's id has no approval of its own.
+        if !matches!(plugin.state, State::Clash(_)) {
+            approvals.remove(&plugin.id);
+        }
+        plugin.state = State::Removed { running };
+        let name = plugin.name.clone();
+        self.asking &= self.any_waiting();
+        Some((name, running))
+    }
+
     /// Acts on `decision`, keeping it in `approvals`. A plugin allowed is
     /// returned, with its index, to start.
     fn decided(
@@ -580,7 +653,10 @@ impl SandboxedPlugins {
         decision: Decision,
         approvals: &mut Approvals,
     ) -> Option<(usize, Prepared)> {
-        let (Decision::Allow(i) | Decision::Refuse(i) | Decision::Revoke(i)) = decision;
+        // Removing deletes a file, which the platform's code does: it
+        // doesn't come here (and would change nothing).
+        let (Decision::Allow(i) | Decision::Refuse(i) | Decision::Revoke(i) | Decision::Remove(i)) =
+            decision;
         let plugin = self.plugins.get_mut(i)?;
         let id = plugin.id.clone();
         let wanted = keys(&plugin.rights);
@@ -687,13 +763,17 @@ impl SandboxedPlugins {
     /// The sandboxed plugins in the Plugins window, with their rights and
     /// what the user can change.
     pub(super) fn list_ui(&self, ui: &mut egui::Ui) -> Option<Decision> {
-        if self.plugins.is_empty() {
+        let listed = |p: &Sandboxed| !matches!(p.state, State::Removed { running: false });
+        if !self.plugins.iter().any(listed) {
             return None;
         }
         let mut decision = None;
         ui.separator();
         ui.heading("Sandboxed plugins");
         for (i, plugin) in self.plugins.iter().enumerate() {
+            if !listed(plugin) {
+                continue;
+            }
             ui.add_space(4.0);
             plugin.title_ui(ui);
             let status = match &plugin.state {
@@ -704,8 +784,12 @@ impl SandboxedPlugins {
                 State::Revoked => "Not allowed from the next start.".to_owned(),
                 State::Failed(why) => format!("Allowed, but it couldn't start: {why}"),
                 State::Clash(first) => format!("Not loaded: {first} has the same id."),
+                State::Removed { .. } => "Removed: it stays loaded until the app restarts.".into(),
             };
             ui.label(status);
+            if matches!(plugin.state, State::Removed { .. }) {
+                continue;
+            }
             plugin.rights_ui(ui);
             ui.horizontal(|ui| {
                 let allow = matches!(
@@ -727,6 +811,9 @@ impl SandboxedPlugins {
                     decision = Some(Decision::Revoke(i));
                 }
             });
+            if plugin.remove_ui(ui) {
+                decision = Some(Decision::Remove(i));
+            }
         }
         decision
     }
@@ -784,6 +871,34 @@ impl Sandboxed {
         }
     }
 
+    /// Its Remove… button, which asks first (it deletes the file): whether
+    /// the user said yes.
+    fn remove_ui(&self, ui: &mut egui::Ui) -> bool {
+        // Asking is the list's state alone, kept by egui for the frames
+        // between the clicks.
+        let asking_id = ui.id().with(("remove plugin", &self.file));
+        let asking = ui.data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
+        if !asking {
+            let hint = "Deletes the plugin's file and forgets what you allowed it";
+            if ui.button("Remove…").on_hover_text(hint).clicked() {
+                ui.data_mut(|d| d.insert_temp(asking_id, true));
+            }
+            return false;
+        }
+        ui.label(format!(
+            "Remove {}? Its file is deleted: installing it again asks about its rights anew.",
+            self.name
+        ));
+        let mut yes = false;
+        ui.horizontal(|ui| {
+            yes = ui.button("Remove").clicked();
+            if yes || ui.button("Cancel").clicked() {
+                ui.data_mut(|d| d.remove::<bool>(asking_id));
+            }
+        });
+        yes
+    }
+
     /// Its rights, one per line, those not allowed before marked as new,
     /// each with why it wants it if its manifest says.
     fn rights_ui(&self, ui: &mut egui::Ui) {
@@ -838,6 +953,14 @@ impl GausswerkApp {
     /// Acts on what the user decided about a sandboxed plugin: one allowed
     /// is registered now.
     pub(super) fn decide_plugin(&mut self, decision: Decision) {
+        if let Decision::Remove(i) = decision {
+            match self.sandboxed.remove(i, &mut self.plugin_approvals) {
+                Some(Ok((name, running))) => self.report_removed(&name, running),
+                Some(Err(why)) => self.notify(Notice::Error, why),
+                None => {}
+            }
+            return;
+        }
         if let Some(started) = self.sandboxed.decide(decision, &mut self.plugin_approvals) {
             self.report_started(started);
         }
@@ -878,6 +1001,16 @@ impl GausswerkApp {
             ),
             Err(why) => self.notify(Notice::Error, why),
         }
+    }
+
+    /// Says that the plugin `name` was removed, and whether it's `running`
+    /// until the app restarts.
+    fn report_removed(&mut self, name: &str, running: bool) {
+        self.status = if running {
+            format!("Removed the plugin {name}: it stays loaded until the app restarts.")
+        } else {
+            format!("Removed the plugin {name}.")
+        };
     }
 
     /// Says how starting a plugin the user allowed went, registering it if
@@ -1365,6 +1498,86 @@ mod tests {
             why.starts_with("Another plugin is installed as example.wasm"),
             "{why}"
         );
+    }
+
+    #[test]
+    fn a_plugin_removed_is_deleted_and_forgotten() {
+        let (Some(dir), Some(from)) = (
+            folder_with_example("removed"),
+            folder_with_example("removed-from"),
+        ) else {
+            return;
+        };
+        let source = from.join("example.wasm");
+        let mut approvals = Approvals::new();
+        let mut registry = Registry::default();
+        let mut plugins =
+            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let started = plugins.decide(Decision::Allow(0), &mut approvals);
+        assert!(matches!(started, Some(Ok(_))));
+        assert!(approvals.contains_key(ID));
+
+        // Asked first: Cancel leaves it.
+        let mut harness = list(plugins);
+        harness.run_steps(2);
+        let ask = |harness: &mut Harness<'_, State>| {
+            harness.get_by_label("Remove…").click();
+            harness.run_steps(2);
+            harness.get_by_label_contains(&format!("Remove {NAME}?"));
+        };
+        ask(&mut harness);
+        harness.get_by_label("Cancel").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().1, None);
+        ask(&mut harness);
+        harness.get_by_label("Remove").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state_mut().1.take(), Some(Decision::Remove(0)));
+
+        // Running: its file deleted and its rights forgotten, but loaded
+        // until the app restarts, and listed so.
+        let (mut plugins, _) = harness.into_state();
+        let removed = plugins.remove(0, &mut approvals);
+        assert_eq!(removed, Some(Ok((NAME.to_owned(), true))));
+        assert!(!dir.join("example.wasm").exists());
+        assert!(!approvals.contains_key(ID));
+        assert_eq!(plugins.remove(0, &mut approvals), None, "removed already");
+        // A second copy beside the one running isn't installed.
+        let why = plugins.install(&source, &mut approvals).err();
+        assert!(
+            why.as_ref()
+                .is_some_and(|w| w.contains("runs until the app restarts")),
+            "{why:?}"
+        );
+        let mut harness = list(plugins);
+        harness.run_steps(2);
+        harness.get_by_label("Removed: it stays loaded until the app restarts.");
+        assert!(harness.query_by_label("Remove…").is_none());
+        assert!(harness.query_by_label("Don't allow").is_none());
+
+        // The next start: it's gone. Installed again, it's asked about as
+        // a new plugin.
+        let mut registry = Registry::default();
+        let mut plugins =
+            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        assert_eq!(registry.plugins().count(), 0);
+        assert!(plugins.plugins.is_empty());
+        let installed = plugins.install(&source, &mut approvals);
+        assert!(matches!(installed, Ok(Installed::Waiting(_))));
+        assert!(plugins.asking);
+
+        // Not running: no longer listed, nor asked about, and it can be
+        // installed again at once.
+        let removed = plugins.remove(0, &mut approvals);
+        assert_eq!(removed, Some(Ok((NAME.to_owned(), false))));
+        assert!(!plugins.asking);
+        let mut harness = list(plugins);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Sandboxed plugins").is_none());
+        let (mut plugins, _) = harness.into_state();
+        let installed = plugins.install(&source, &mut approvals);
+        assert!(matches!(installed, Ok(Installed::Waiting(_))));
+        assert!(dir.join("example.wasm").exists());
     }
 
     #[test]

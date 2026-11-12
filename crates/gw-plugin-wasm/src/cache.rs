@@ -166,6 +166,13 @@ fn write(file: &Path, code: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Removes the cache files of the plugin at `path`, which was removed.
+#[cfg(not(wcmp))]
+pub(crate) fn forget(dir: &Path, path: &Path) {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    remove_others(dir, &stem, Path::new(""));
+}
+
 /// Removes the cache files of plugins called `stem` other than `keep`: code
 /// for an older build of it, or another wasmtime.
 #[cfg(not(wcmp))]

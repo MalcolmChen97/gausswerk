@@ -96,6 +96,9 @@ only.
 - **Install plugins** with Help → Plugins → Install plugin…, or by dropping `.wasm` files
   on the window: each is checked, copied into the plugins folder and asked about. An
   update of an installed plugin replaces it, from the next start if it's running.
+- **Remove plugins** in Help → Plugins: its file is deleted (from the plugins folder, or
+  the browser's storage on the web) and what you allowed it forgotten. One that's running
+  stays loaded until the app restarts.
 
 - **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
   load (the log says which version they were built for); rebuild them against the new

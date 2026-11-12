@@ -1051,7 +1051,9 @@ another version of the contract says which); Help → Plugins lists the ones tha
 Users install a plugin with Help → Plugins → Install plugin…, or by dropping its `.wasm`
 file on the window: the app checks that it loads, copies it into the plugins folder and
 asks about its rights. One with the id of a plugin already there replaces that one's
-file (an update), and loads at the next start if the older one is running. On the web,
+file (an update), and loads at the next start if the older one is running. Remove… in
+Help → Plugins deletes a plugin's file and forgets what it was allowed (one running stays
+loaded until the app restarts). On the web,
 which has no plugins folder, the app keeps them in the browser's storage for the site
 (its origin private file system, cleared with the site's data). The
 host's tests (`cargo test -p gw-plugin-wasm`) build the example and need the

@@ -430,6 +430,17 @@
   install sequence in `sandboxed::tests` (not a plugin, broken, new, again, an update
   while running and while waiting, a name taken), `take_plugins`, and the real app with
   a dropped plugin (`a_plugin_dropped_on_the_window_is_installed_and_asked_about`).
+- Removing plugins (`Decision::Remove`, Help → Plugins' "Remove…", which asks first:
+  `Sandboxed::remove_ui`, the question kept in egui's temp data by the plugin's file):
+  `removable` (not removed already), the file deleted (the desktop's `remove` at once,
+  with `PluginHost::forget` taking its compiled code out of the cache; the web's
+  `remove_plugin` in the background, OPFS `removeEntry`), then `removed`: its approval
+  dropped (but for a `Clash`, which has none of its own), so installing it again asks
+  as for a new plugin, and the state `Removed { running }`. One running (`Loaded`,
+  `Revoked`) can't leave the registry, so it stays listed as loaded until the restart,
+  and installing its id meanwhile is refused (a second copy would run beside it); the
+  others aren't listed, and `target` passes over them. A web plugin removed while
+  `Starting` is dropped when it has started. Test: `a_plugin_removed_is_deleted_and_forgotten`.
   The steps that wait on nothing are shared by both platforms: `add_found` (judging the
   plugins found at start-up), `judge`, `decided`, `target` (where an install goes) and
   `installed` (judging it once its file is kept) hand back the `Prepared` plugins to

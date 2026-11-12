@@ -290,6 +290,17 @@ impl PluginHost {
         }
     }
 
+    /// Forgets the plugin at `path`, which was removed: its compiled code
+    /// is taken out of the cache, if there's one (none on wcmp).
+    pub fn forget(&self, path: &Path) {
+        #[cfg(not(wcmp))]
+        if let Some(dir) = &self.cache {
+            cache::forget(dir, path);
+        }
+        #[cfg(wcmp)]
+        let _ = path;
+    }
+
     /// Compiles (or takes from the cache) and starts the component at
     /// `path`, and asks it what it adds: [`Self::prepare`], then
     /// [`Prepared::start`], whatever its rights.

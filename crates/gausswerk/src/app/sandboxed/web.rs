@@ -299,9 +299,37 @@ impl GausswerkApp {
     /// Acts on what the user decided about a sandboxed plugin: one allowed
     /// is started, and registered once it has.
     pub(in crate::app) fn decide_plugin(&mut self, decision: super::Decision) {
+        if let super::Decision::Remove(i) = decision {
+            self.remove_plugin(i);
+            return;
+        }
         if let Some((i, prepared)) = self.sandboxed.decided(decision, &mut self.plugin_approvals) {
             self.sandboxed.spawn_start(i, prepared, Cause::Allowed);
         }
+    }
+
+    /// Removes the plugin at `i`: its file is deleted from this browser's
+    /// storage in the background, and it's noted as removed at once (see
+    /// [`SandboxedPlugins::removed`]). If deleting fails, the user hears,
+    /// and it's back at the next start.
+    fn remove_plugin(&mut self, i: usize) {
+        let Some(file) = self.sandboxed.removable(i).map(str::to_owned) else {
+            return;
+        };
+        let Some((name, running)) = self.sandboxed.removed(i, &mut self.plugin_approvals) else {
+            return;
+        };
+        let reply = self.sandboxed.reply();
+        spawn_local(async move {
+            match storage::remove(&file).await {
+                Ok(()) => log::info!("removed {file} from this browser's storage"),
+                Err(why) => reply.send(Event::Failed(format!(
+                    "Couldn't remove the plugin {file} from this browser's storage ({why}): it's \
+                     back at the next start."
+                ))),
+            }
+        });
+        self.report_removed(&name, running);
     }
 
     /// Acts on what the futures came to since the last frame.
@@ -381,7 +409,12 @@ impl GausswerkApp {
                 let starting = (self.sandboxed.plugins.get(index))
                     .is_some_and(|p| matches!(p.state, State::Starting));
                 if !starting {
-                    log::warn!("a plugin started that wasn't being started");
+                    // Removed while it started: dropped, never registered.
+                    let removed = (self.sandboxed.plugins.get(index))
+                        .is_some_and(|p| matches!(p.state, State::Removed { .. }));
+                    if !removed {
+                        log::warn!("a plugin started that wasn't being started");
+                    }
                     return;
                 }
                 let started = self
@@ -547,6 +580,21 @@ mod storage {
         let file: web_sys::File = wait(handle.get_file()).await?.unchecked_into();
         let buffer = wait(file.array_buffer()).await?;
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+    }
+
+    /// Deletes the file `name`, if it's there.
+    pub(super) async fn remove(name: &str) -> Result<(), String> {
+        let Some(folder) = folder(false).await? else {
+            return Ok(());
+        };
+        match JsFuture::from(folder.remove_entry(name)).await {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let missing =
+                    (error.dyn_ref::<js_sys::Error>()).is_some_and(|e| e.name() == "NotFoundError");
+                if missing { Ok(()) } else { Err(text(error)) }
+            }
+        }
     }
 
     /// Keeps `bytes` as the file `name`, replacing one of that name.
