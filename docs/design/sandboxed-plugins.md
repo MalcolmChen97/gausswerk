@@ -916,8 +916,11 @@ Not only the web's problem: the desktop finds plugins in a folder, and the web h
   with a hash of the bytes so an update is noticed. A component without the section
   keeps its file name as its id. Done: the section and its checks (`manifest.rs`,
   `docs/plugins.md`, "Manifest"), with an SDK macro; the contract version comes from the
-  imports, as before, rather than the manifest. Left: the app showing it and keeping
-  rights by id.
+  imports, as before, rather than the manifest. The app shows it where it asks about
+  rights. Left: keeping rights by id, which needs the open question below settled
+  first: an id is the plugin's own claim, so a different file claiming an allowed
+  plugin's id would load without a question (by file name, only replacing the file
+  does).
 - **A catalog**, after Blender's extensions (4.2 and later): a *repository* is the URL of
   an index (JSON: id, version, contract version, download URL, sha256, size, rights,
   description); there's a default one and users can add others. The same on both

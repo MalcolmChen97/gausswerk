@@ -1101,6 +1101,8 @@ it (as it reads the rights from its imports):
 - `rights`: a reason for some or all of its rights, by key (`scene`, `edit`, `jobs`,
   `files`; 300 characters each). It explains a right; it can't grant one.
 
+The app shows all of it where it asks about a plugin's rights and in Help → Plugins.
+
 Fields the app doesn't know are skipped, so later versions can add some. A manifest that
 isn't right (an id that isn't one, an unknown right, a field too long) keeps the plugin
 from loading, with why in the log; a plugin without one is named by its file. In Rust,

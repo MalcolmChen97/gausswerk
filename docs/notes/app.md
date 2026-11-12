@@ -397,7 +397,10 @@
   no control characters; `http(s)` homepage; right keys) fails `prepare`. `Prepared` and
   `WasmPlugin` have `manifest()`. The SDK's `manifest!(path)` makes the static from
   `include_bytes!` (copied into an array of its length in a `const` block, as a static's
-  type needs the length). The app doesn't use it yet.
+  type needs the length). The app shows it (`Sandboxed::title_ui`, `rights_ui`): the
+  name a plugin that hasn't run yet is known by (its approval's name wins once it has),
+  id and version, description, homepage (`ui.hyperlink`, the address itself shown), and
+  "Why: …" under each right it gives a reason for. Approvals are still kept by file name.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as

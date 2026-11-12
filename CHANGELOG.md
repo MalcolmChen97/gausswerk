@@ -77,6 +77,10 @@ only.
   runs until its time limit. Their panels, overlays and tools show an answer from the
   frame after the one that asked, and a tool's pointer moves don't queue up while the
   plugin is busy. Jobs no longer copy the document.
+- **Manifests**: a plugin can say who it is (an id such as `you.trees`, a version, a name,
+  what it does, a homepage) and why it wants each right, in a `gausswerk:manifest` section
+  read without running it, and shown when the app asks about its rights. The SDK's
+  `manifest!` adds one from a JSON file (`docs/plugins.md`, "Manifest").
 
 - **Breaking: the plugin contract is now version 0.2.** Plugins built for 0.1 no longer
   load (the log says which version they were built for); rebuild them against the new

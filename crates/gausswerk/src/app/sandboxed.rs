@@ -5,14 +5,17 @@
 //! update that asks for more) isn't started until the user allows it, in a
 //! dialog at start-up or in the Plugins window, and is registered then. A
 //! refusal is remembered until the plugin asks for other rights. The
-//! answers are kept with the UI state ([`Approvals`]), by file name.
+//! answers are kept with the UI state ([`Approvals`]), by file name. What
+//! a plugin says about itself in its manifest (its name, what it does, why
+//! it wants each right) is shown with its rights; it explains them, but
+//! grants nothing.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use gw_plugin_api::{Plugin, Registry};
-use gw_plugin_wasm::{PluginHost, Prepared, Right, WasmPlugin};
+use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin};
 
 use super::plugins::{Approval, Approvals};
 use super::toasts::Notice;
@@ -50,9 +53,12 @@ impl Approval {
 struct Sandboxed {
     /// Its file name, which its approval is kept by.
     file: String,
-    /// Its name when it last ran, or its file name.
+    /// Its name when it last ran, or as its manifest says, or its file
+    /// name.
     name: String,
     rights: BTreeSet<Right>,
+    /// What it says about itself, if anything.
+    manifest: Option<Manifest>,
     /// The rights allowed before (an update asking for more): the others
     /// are marked as new.
     allowed_before: BTreeSet<String>,
@@ -141,14 +147,17 @@ impl SandboxedPlugins {
             };
             let file = prepared.file_name().to_owned();
             let approval = approvals.get(&file).cloned().unwrap_or_default();
+            let manifest = prepared.manifest().cloned();
+            let named = manifest.as_ref().and_then(|m| m.name.clone());
             let mut plugin = Sandboxed {
-                name: if approval.name.is_empty() {
-                    file.clone()
-                } else {
-                    approval.name.clone()
+                name: match (approval.name.is_empty(), named) {
+                    (false, _) => approval.name.clone(),
+                    (true, Some(name)) => name,
+                    (true, None) => file.clone(),
                 },
                 file,
                 rights: prepared.rights().clone(),
+                manifest,
                 allowed_before: approval.allowed.clone(),
                 state: State::Loaded,
             };
@@ -354,15 +363,30 @@ impl Sandboxed {
         }
     }
 
+    /// Its name and file, and what its manifest says about it: its id and
+    /// version, what it does and where to read more.
     fn title_ui(&self, ui: &mut egui::Ui) {
         if self.name == self.file {
             ui.strong(&self.name);
         } else {
             ui.strong(format!("{} ({})", self.name, self.file));
         }
+        let Some(manifest) = &self.manifest else {
+            return;
+        };
+        ui.weak(format!("{} {}", manifest.id, manifest.version));
+        if let Some(description) = &manifest.description {
+            ui.label(description);
+        }
+        if let Some(homepage) = &manifest.homepage {
+            // The address itself, not a label over it: it's the plugin's
+            // word, so the user sees where it goes.
+            ui.hyperlink(homepage);
+        }
     }
 
-    /// Its rights, one per line, those not allowed before marked as new.
+    /// Its rights, one per line, those not allowed before marked as new,
+    /// each with why it wants it if its manifest says.
     fn rights_ui(&self, ui: &mut egui::Ui) {
         for right in &self.rights {
             let new = !self.allowed_before.is_empty() && !self.allowed_before.contains(right.key());
@@ -372,6 +396,12 @@ impl Sandboxed {
                     ui.strong("(new)");
                 }
             });
+            let reason = self.manifest.as_ref().and_then(|m| m.reasons.get(right));
+            if let Some(reason) = reason {
+                ui.indent(right.key(), |ui| {
+                    ui.weak(format!("Why: {reason}"));
+                });
+            }
         }
     }
 }
@@ -543,8 +573,14 @@ mod tests {
 
         let mut harness = dialog(plugins);
         harness.run_steps(2);
-        harness.get_by_label("example.wasm");
+        // Named by its manifest before it has run, with what it says.
+        harness.get_by_label(&format!("{NAME} (example.wasm)"));
+        harness.get_by_label("gausswerk.example 0.1.0");
+        harness.get_by_label("https://github.com/Mistale/gausswerk");
         harness.get_by_label(&format!("• {}", Right::Files.description()));
+        harness.get_by_label(
+            "Why: Its mesh list format reads the meshes the list names, from its folder.",
+        );
         // Everything is new for a new plugin: nothing is marked.
         assert!(harness.query_by_label("(new)").is_none());
         let started = click(&mut harness, "Allow", &mut approvals);
