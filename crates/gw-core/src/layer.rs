@@ -99,7 +99,7 @@ impl Default for ContactShadowSettings {
 /// What a layer holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LayerContent {
-    /// The splats in [`Document::splats`] whose [`Document::layer_of`] entry
+    /// The splats in [`Snapshot::splats`](crate::Snapshot::splats) whose [`Snapshot::layer_of`](crate::Snapshot::layer_of) entry
     /// points at this layer.
     Splats,
     /// A mesh scene; the layer has no splats.
@@ -123,7 +123,7 @@ pub struct Layer {
     /// Splat layers: crop volumes that hide the splats outside them (or
     /// inside cutting ones), see [`crate::crop`].
     pub crop: Option<Crop>,
-    /// Deleted layers stay in [`Document::layers`] so indices stay stable.
+    /// Deleted layers stay in [`Snapshot::layers`](crate::Snapshot::layers) so indices stay stable.
     pub removed: bool,
     pub content: LayerContent,
     /// Plugins' own data about the layer, saved in projects: see
@@ -457,7 +457,7 @@ impl Command for AddLayer {
     }
 }
 
-/// Changes the order layers are shown in ([`Document::layer_order`]).
+/// Changes the order layers are shown in ([`Snapshot::layer_order`](crate::Snapshot::layer_order)).
 pub struct SetLayerOrder {
     old: Vec<usize>,
     new: Vec<usize>,

@@ -47,8 +47,9 @@ Level tool (one click or three points), crop volumes and the Align tool (point p
 
 - A better scale guess (5.8× too big on a metric 15M-splat scan). By hand, Measure → Set
   length (units only) sets it.
-- Build the walk source off the UI thread too (~0.3 s for 15M splats). Selections bump the
-  revision, so a selection made while walking costs one rebuild.
+- Build the walk source off the UI thread too (~0.3 s for 15M splats), on a
+  `Document::snapshot` (`editing.md`), with `CollisionSource::new` taking a `&Snapshot`.
+  Selections bump the revision, so a selection made while walking costs one rebuild.
 - Faster tiles (cluster removal is ~25 % of a tile).
 - Smoother voxel-staircase walls.
 
@@ -179,8 +180,7 @@ Notes: `docs/notes/cli.md`.
   parallel loops on a rayon pool of workers, the UI thread's loops on a pool of it and
   workers; see `app.md`) is in place. Open:
   - Work the UI thread still waits for, though on every core now: the walk source
-    (`CollisionSource::new` reads the document, so a worker would need a copy or a
-    shared snapshot of it, as plugin calls off the UI thread would), applying and undoing big commands, `sync_gpu`.
+    (`CollisionSource::new` reads the document; a `Snapshot` can now go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
   - Sandboxed plugins on the web (see Plugin API above).
 

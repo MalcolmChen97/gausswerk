@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::attributes::AttributeFilter;
-use crate::{Command, DirtyChunks, Document, SplatState, StateFlags};
+use crate::{Command, DirtyChunks, Document, Snapshot, SplatState, StateFlags};
 
 /// Which splats under a selection shape can be hit, by their distance from
 /// the camera, so a selection doesn't reach through to what's behind.
@@ -183,7 +183,7 @@ impl SelectionChange {
     /// `new_selected(i, currently_selected)`. Returns `None` if nothing changes.
     pub fn from_fn(
         name: impl Into<String>,
-        doc: &Document,
+        doc: &Snapshot,
         new_selected: impl Fn(usize, bool) -> bool + Sync,
     ) -> Option<Self> {
         let n = doc.states().len();

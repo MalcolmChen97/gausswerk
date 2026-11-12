@@ -431,6 +431,12 @@ ctx.run_job("Select Bright", move |progress| {
 
 Build a `JobOutput` with `..Default::default()` for the fields you leave out.
 
+For a job that reads the document, move a `ctx.document.snapshot()` into it rather than
+copying the arrays it reads: a `Snapshot` copies nothing, has all of the document's reading
+methods (`splats()`, `states()`, `is_selected(i)`, ...), and stays as it was however the
+document changes later. Functions that only read can take `&Snapshot` and be called with
+either.
+
 Hand a job's results to your panel or tool through `then` (or a channel), not through an
 `Arc<Mutex<..>>` that your `ui` locks every frame: in the threaded web build the job runs
 in a Web Worker, and a browser's UI thread traps if it has to wait for a lock a worker
@@ -883,9 +889,10 @@ UI stays responsive:
   is (every splat's brightness, partly sorted), and ends with a GPU filter for it.
 
 As with formats, a job runs in a fresh instance of the plugin, so it sees only `input`
-and the document, which is a copy of the one when the job started (the app makes no edits
-while a job runs). The copy leaves out the higher SH (up to 180 bytes a splat), where
-`doc.sh-rest` reads nothing, unless `options` asks for them (`JobOptions { sh_rest: true }`).
+and the document as it was when the job started (a snapshot; the app makes no edits
+while a job runs). `doc.sh-rest` reads nothing there unless `options` asks for the higher SH
+(`JobOptions { sh_rest: true }`): jobs used to get a copy, and those up to 180 bytes a
+splat were left out of it.
 It has no time limit, but Cancel stops it where it is. The example's Isolated Splats panel
 selects splats with no other within a distance:
 

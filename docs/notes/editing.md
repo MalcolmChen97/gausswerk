@@ -1,7 +1,8 @@
 # Editing, selection and edit tools
 
 - The document's fields are private (`gw-core/src/document.rs`): reads go through slices
-  (`splats()`, `states()`, `layer_of()`, `layers()`, `layer_order()`, ...), changes through
+  (`splats()`, `states()`, `layer_of()`, `layers()`, `layer_order()`, ...), which are
+  `Snapshot`'s methods (below; `Document` derefs to its own), changes through
   the editing methods, so the parallel arrays keep one length, `layer_order` always lists
   every layer once (`from_parts` completes a saved one), and every change bumps `revision`
   (not `History`; `set_active_layer` doesn't, as picking a layer isn't an edit) and marks the
@@ -11,8 +12,19 @@
   `SplatsEdit` also lends the layers, states and layer ids, read-only, since a method call
   borrows the whole document. Structural changes: `add_layer` (returns an `AddedLayer`
   receipt for `undo_add_layer`, which restores the SH layout and filter), `move_to_layer`,
-  `set_sh_rest_count`, `set_layer_order`. `copy_with_splats` keeps id and revision (a wasm
-  job's copy without the higher SH).
+  `set_sh_rest_count`, `set_layer_order`.
+- Snapshots: `Document { contents: Snapshot, dirty }`, and `Snapshot` holds everything
+  else, each part behind an `Arc` (splats, states, layer ids, layers, layer order, faces,
+  plugin data; the small values as they are). `doc.snapshot()` clones the `Arc`s, so it
+  copies nothing and can go to another thread (`Send + Sync`) to be read while the document
+  changes on. The editing methods get what they change through `Arc::make_mut`, which
+  copies that part first if a snapshot still shares it, so a snapshot keeps what it saw.
+  The copy is the whole part: one changed splat copies the whole `SplatCloud` (about 250
+  bytes a splat with SH 3), one changed state all states, so snapshots are kept only while
+  their work runs. `Document` derefs to its snapshot (`impl Deref`), so `doc.splats()` and
+  the other reading methods (`faces.rs`'s too) are `Snapshot`'s, and read-only code can
+  take `&Snapshot` and be handed `&doc` (deref coercion): `SelectionChange::from_fn` does.
+  Used by wasm jobs (`gw-plugin-wasm/src/job.rs`), which used to copy the arrays.
 - Undo checks: `gw_core::assert_undoes(doc, command)` (`gw-core/src/undo_check.rs`) applies,
   undoes and redoes twice against copies of the document (splats within 1e-4 relative,
   rotations up to sign, the rest exactly; not `dirty`/`revision`/`id`), and checks each step

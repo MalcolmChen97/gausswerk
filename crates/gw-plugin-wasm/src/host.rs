@@ -2,7 +2,7 @@
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
 use gw_plugin_api::glam;
-use gw_plugin_api::gw_core::Document;
+use gw_plugin_api::gw_core::Snapshot;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime::{StoreLimits, error::format_err};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -25,7 +25,10 @@ use crate::tool::ToolState;
 // the same thread during the call, read it with `DOCUMENT.with`. Outside a
 // call there is no document, and the borrow checker still sees the
 // reference end with `set`.
-scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Document);
+//
+// It's a `Snapshot`, which a `&Document` coerces to: a job lends the one it
+// was started with, and a call on another thread will lend its own.
+scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
 
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
@@ -63,7 +66,7 @@ impl WasiView for State {
 
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
-pub(crate) fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Result<R> {
+pub(crate) fn with_document<R>(f: impl FnOnce(&Snapshot) -> R) -> wasmtime::Result<R> {
     if DOCUMENT.is_set() {
         Ok(DOCUMENT.with(f))
     } else {
@@ -73,7 +76,7 @@ pub(crate) fn with_document<R>(f: impl FnOnce(&Document) -> R) -> wasmtime::Resu
 
 /// One number for a state of the document: its id (a small counter, one
 /// per document opened) in the top bits, so it also changes with the file.
-pub(crate) fn revision(doc: &Document) -> u64 {
+pub(crate) fn revision(doc: &Snapshot) -> u64 {
     (doc.id().0 << 40) ^ doc.revision()
 }
 
@@ -235,6 +238,10 @@ impl HostDocument for State {
         start: u32,
         count: u32,
     ) -> wasmtime::Result<Vec<f32>> {
+        // A job that didn't ask for them reads none (see `job-options`).
+        if !self.job.reads_sh_rest() {
+            return Ok(Vec::new());
+        }
         with_document(|doc| {
             let cloud = doc.splats();
             let n = cloud.sh_rest_count;

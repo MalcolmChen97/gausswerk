@@ -10,8 +10,8 @@
 //! then leaves out the deleted splats.
 
 use gw_plugin_api::gw_core::{
-    AddLayer, Batch, Command, Document, Layer, SelectionChange, SelectionMode, SplatCloud,
-    SplatState, convert_sh_rest,
+    AddLayer, Batch, Command, Document, Layer, SelectionChange, SelectionMode, Snapshot,
+    SplatCloud, SplatState, convert_sh_rest,
 };
 use wasmtime::Store;
 
@@ -292,7 +292,7 @@ pub(crate) fn outcome(
     name: &str,
     actions: Vec<Action>,
     edits: Vec<Edit>,
-    doc: &Document,
+    doc: &Snapshot,
 ) -> Outcome {
     let mut sequence = Commands::new(doc);
     let mut commands: Vec<_> = edits.into_iter().map(|e| Some(sequence.edit(e))).collect();
@@ -318,14 +318,14 @@ pub(crate) fn outcome(
 
 /// Turns a call's edits and selections into commands, in order.
 pub(crate) struct Commands<'a> {
-    doc: &'a Document,
+    doc: &'a Snapshot,
     /// A command was made already, so the document these are applied to
     /// won't be `doc` any more.
     made: bool,
 }
 
 impl<'a> Commands<'a> {
-    pub fn new(doc: &'a Document) -> Self {
+    pub fn new(doc: &'a Snapshot) -> Self {
         Self { doc, made: false }
     }
 
@@ -386,7 +386,7 @@ impl<'a> Commands<'a> {
 }
 
 /// The splats among `indices` for which `keep` holds, each once, in order.
-fn targets(doc: &Document, indices: &[u32], keep: impl Fn(usize) -> bool) -> Vec<u32> {
+fn targets(doc: &Snapshot, indices: &[u32], keep: impl Fn(usize) -> bool) -> Vec<u32> {
     let mut hit = vec![false; doc.states().len()];
     for &i in indices {
         if let Some(h) = hit.get_mut(i as usize) {

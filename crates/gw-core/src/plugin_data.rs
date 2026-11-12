@@ -1,5 +1,5 @@
 //! Data plugins keep in the document: per layer ([`crate::Layer::plugin_data`])
-//! and for the whole scene ([`crate::Document::plugin_data`]). Each value is
+//! and for the whole scene ([`Snapshot::plugin_data`](crate::Snapshot::plugin_data)). Each value is
 //! a string the plugin encodes as it likes (plain text, JSON, ...), under a
 //! key that starts with the plugin's name, such as `"example/note"`.
 //! Projects save it, and [`SetPluginData`] changes it as an undoable edit.
@@ -15,7 +15,7 @@ pub type PluginData = BTreeMap<String, String>;
 /// Where a [`SetPluginData`] edit goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataOwner {
-    /// The whole scene: [`Document::plugin_data`].
+    /// The whole scene: [`Snapshot::plugin_data`](crate::Snapshot::plugin_data).
     Document,
     /// The layer at this index: [`crate::Layer::plugin_data`].
     Layer(usize),

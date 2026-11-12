@@ -1,11 +1,12 @@
 //! Background jobs from plugins. A plugin asks for one with `start-job`
 //! while a menu item, panel event or tool's call runs;
-//! once that call returns, the host copies what the document resource reads
-//! and hands the app a job that runs `run-job` on a worker thread, in a
-//! fresh instance of the plugin started from its [`Template`].
+//! once that call returns, the host takes a snapshot of the document (which
+//! copies nothing) and hands the app a job that runs `run-job` on it on a
+//! worker thread, in a fresh instance of the plugin started from its
+//! [`Template`].
 
+use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Document, SplatCloud};
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
 use std::sync::Arc;
 use wasmtime::component::Resource;
@@ -26,7 +27,7 @@ pub(crate) struct JobRequest {
     name: String,
     job: String,
     input: Vec<u8>,
-    /// Copy the higher SH coefficients for it.
+    /// Let it read the higher SH coefficients.
     sh_rest: bool,
 }
 
@@ -40,6 +41,8 @@ pub(crate) struct JobState {
     request: Option<JobRequest>,
     /// The running job's progress, in a job's own store.
     progress: Option<Progress>,
+    /// A job's store: whether it asked for the higher SH coefficients.
+    sh_rest: Option<bool>,
 }
 
 impl JobState {
@@ -49,7 +52,16 @@ impl JobState {
             open: false,
             request: None,
             progress: None,
+            sh_rest: None,
         }
+    }
+
+    /// Whether `document.sh-rest` reads the coefficients: always but in a
+    /// job that didn't ask for them. (Jobs used to get a copy of the
+    /// document without them, as the contract says; a snapshot has them,
+    /// so they're hidden instead.)
+    pub fn reads_sh_rest(&self) -> bool {
+        self.sh_rest != Some(false)
     }
 }
 
@@ -124,42 +136,17 @@ pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
     store.data_mut().job.request.take()
 }
 
-/// Hands the app `request` to run in the background, on a copy of the
+/// Hands the app `request` to run in the background, on a snapshot of the
 /// document.
 pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, request: JobRequest) {
-    let doc = snapshot(ctx.document, request.sh_rest);
+    let doc = ctx.document.snapshot();
     let template = Arc::clone(template);
     let name = request.name.clone();
-    // `move`: the closure owns the copy, the template and the request, as
-    // it must to go to another thread.
+    // `move`: the closure owns the snapshot, the template and the request,
+    // as it must to go to another thread.
     ctx.run_job(name, move |progress| {
         template.run_job(request, doc, progress)
     });
-}
-
-/// A copy of what the `document` resource reads, for a job: the app's
-/// document stays on the UI thread. The higher SH coefficients (up to 180
-/// bytes a splat, more than the rest) only if the job asked for them;
-/// otherwise just their count, which `set-splats` checks against, and an
-/// empty `sh_rest`, which `document.sh-rest` reads as none. The struct
-/// update syntax (`..`) fills in the rest from an empty cloud.
-fn snapshot(doc: &Document, sh_rest: bool) -> Document {
-    let splats = SplatCloud {
-        sh_rest: if sh_rest {
-            doc.splats().sh_rest.clone()
-        } else {
-            Vec::new()
-        },
-        positions: doc.splats().positions.clone(),
-        scales: doc.splats().scales.clone(),
-        rotations: doc.splats().rotations.clone(),
-        opacities: doc.splats().opacities.clone(),
-        sh_dc: doc.splats().sh_dc.clone(),
-        sh_rest_count: doc.splats().sh_rest_count,
-        ..SplatCloud::with_capacity(0, 0)
-    };
-    // Same id and revision: the job sees the state it was started on.
-    doc.copy_with_splats(splats)
 }
 
 impl Template {
@@ -168,7 +155,7 @@ impl Template {
     fn run_job(
         &self,
         request: JobRequest,
-        doc: Document,
+        doc: Snapshot,
         progress: &Progress,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
@@ -177,6 +164,7 @@ impl Template {
         let run = || -> wasmtime::Result<Result<Asked, String>> {
             let mut store = self.store();
             store.data_mut().job.progress = Some(progress.clone());
+            store.data_mut().job.sh_rest = Some(request.sh_rest);
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs
             // when the deadline, one tick ahead, is reached, and moves it on
@@ -221,9 +209,9 @@ impl Template {
 /// What a finished job comes to: its edits and selections as one undoable
 /// edit, then its GPU work in the order asked, done on the UI thread with
 /// the editor's context, and its last status as the message. `doc` is the
-/// copy it ran on, the same as the app's document when the job's output
-/// is applied.
-fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Document) -> JobOutput {
+/// snapshot it ran on, the same as the app's document when the job's
+/// output is applied.
+fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Snapshot) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {
         command: outcome.command,

@@ -985,6 +985,17 @@ already; the component model's async (WASI 0.3) could later be used on the same 
     (`egui::Context::request_repaint`, or a worker's message handler doing it), since
     nothing polls without input; `Pending::now` becomes the place a call is handed
     over. The path for a deactivated tool's answers can't be exercised before then.
+- **Step 2, done** (`gw-core`'s `Snapshot`; `editing.md`, "Snapshots"). A document keeps
+  its parts behind `Arc`s, and `Document::snapshot` shares them: it copies nothing, can
+  go to another thread, and keeps what it saw, since an edit copies the part it changes
+  first while a snapshot shares it (`Arc::make_mut`). `Document` derefs to its own
+  snapshot, so reading code is unchanged and can take `&Snapshot`. The host lends a
+  `&Snapshot` (`host::DOCUMENT`), and jobs run on one instead of copying the arrays (a job
+  that didn't ask for the higher SH still reads none, as the contract says).
+  - The copy an edit makes is of a whole part: one splat changed while a snapshot is
+    kept copies the whole cloud. Calls are short and edits wait while a job runs, so it
+    should be rare; if not, the cloud's arrays could get an `Arc` each (positions,
+    rotations, ... copied apart), a change to `SplatCloud`'s public fields.
 
 ### Order
 

@@ -2,7 +2,7 @@
 //! the splats' state flags, so the same tools and modes select triangles too.
 //!
 //! Meshes are shared and never changed in place, so the flags live next to
-//! them, in [`Document::faces`]: a bitset per flag and primitive as a node of
+//! them, in [`Snapshot::faces`]: a bitset per flag and primitive as a node of
 //! a layer places it ([`PlacedPrimitive`]; a mesh two nodes use is selected
 //! in each on its own). Edits that change geometry make new primitives, which
 //! start unselected (hidden and locked faces they keep carry their flags
@@ -23,7 +23,7 @@ use crate::selection::rasterize_polygon;
 use crate::soft::SoftField;
 use crate::{
     AddLayer, Batch, Command, DepthLimit, Document, LayerContent, SelectionMode, SelectionShape,
-    SetLayer,
+    SetLayer, Snapshot,
 };
 use rayon::prelude::*;
 
@@ -156,7 +156,7 @@ impl FaceStates {
     }
 }
 
-/// Face counts by flag (see [`Document::face_counts`]).
+/// Face counts by flag (see [`Snapshot::face_counts`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FaceCounts {
     pub selected: usize,
@@ -175,7 +175,7 @@ pub struct DrawnFaces {
     pub indices: Vec<u32>,
 }
 
-/// A primitive as a layer places it, see [`Document::placed_primitives`].
+/// A primitive as a layer places it, see [`Snapshot::placed_primitives`].
 #[derive(Clone, Copy)]
 pub struct Placed<'a> {
     pub key: PlacedPrimitive,
@@ -184,7 +184,7 @@ pub struct Placed<'a> {
     pub matrix: Mat4,
 }
 
-impl Document {
+impl Snapshot {
     /// The primitives of the visible nodes of shown mesh layers: the faces
     /// that can be selected.
     pub fn placed_primitives(&self) -> Vec<Placed<'_>> {
@@ -1609,7 +1609,7 @@ fn to_pixels(to_clip: Mat4, point: Vec3, size: [usize; 2]) -> [f32; 2] {
 
 /// Draws the faces `doc` places through `view_proj` into a `size` image of
 /// the nearest face's index per pixel (rows top to bottom; [`NO_FACE`]
-/// where none is): numbered across [`Document::placed_primitives`] in
+/// where none is): numbered across [`Snapshot::placed_primitives`] in
 /// order, each primitive's triangles after the last's. Faces too small to
 /// cover a pixel center are drawn as a point at their centroid, so they
 /// can still be picked. Hidden faces, and faces reaching behind a

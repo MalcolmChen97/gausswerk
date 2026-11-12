@@ -50,7 +50,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_plugin_api::gw_core::selection::SelectionChange;
-use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
+use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter, Snapshot};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
 use wasmtime::component::types::ComponentItem;
 use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, ResourceTable};
@@ -1302,7 +1302,7 @@ fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
 /// The edit that combines the splats at `indices` with the selection as
 /// `mode` says; indices past the end are ignored. `None` if nothing changes.
 pub fn selection_change(
-    doc: &Document,
+    doc: &Snapshot,
     indices: &[u32],
     mode: SelectionMode,
     label: String,

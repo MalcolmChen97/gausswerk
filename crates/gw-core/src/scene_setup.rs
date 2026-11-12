@@ -165,7 +165,7 @@ impl Command for SetLayerTransforms {
     }
 }
 
-/// Sets [`Document::units_per_meter`].
+/// Sets [`Snapshot::units_per_meter`](crate::Snapshot::units_per_meter).
 pub struct SetUnits {
     pub old: Option<f32>,
     pub new: Option<f32>,

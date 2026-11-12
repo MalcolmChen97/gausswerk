@@ -183,8 +183,8 @@
   (`start_job` records a `JobRequest` in the store's `JobState` while `job::allowing`
   has it open: `run_menu_item` and `update`; its `progress` resource maps to
   `job::LentProgress`) and the `jobs` export. After a call, `Instance::finish` takes the
-  request and `job::start` makes a `snapshot` of the document (struct update from an empty
-  one) and calls `ctx.run_job`; `Template::run_job` runs it in a fresh store whose
+  request and `job::start` takes a `Document::snapshot` (copying nothing; `editing.md`)
+  and calls `ctx.run_job`; `Template::run_job` runs it in a fresh store whose
   `epoch_deadline_callback` interrupts once the `Progress` is cancelled (deadline one tick
   ahead, moved on each tick), and `job::output` turns its edits and `select`s into one
   `Batch`. WIT 0.1.5 adds edits (`edit.rs`): the imported `editing`
@@ -194,8 +194,9 @@
   and job and makes commands through `edit::Commands`: the first `select` is worked out
   at once (`selection_change`, so one changing nothing makes no undo step), later ones
   and every edit on first apply (`ChangeStates`, `SetSplats`, `Select`; layers are
-  `AddLayer`). A panel shares one `Commands` across a frame's events. The snapshot
-  copies scales, rotations and `sh_rest_count` (with `sh_rest` empty). WIT 0.1.6 adds
+  `AddLayer`). A panel shares one `Commands` across a frame's events. `host::DOCUMENT`
+  lends a `&Snapshot` (a `&Document` coerces to one), and the edit checks (`Commands`,
+  `edit::outcome`) read one. WIT 0.1.6 adds
   tools (`tool.rs`): a `WasmTool` sends `input` only when the pointer moves, presses or
   leaves (`pointer_event`), checks the `Response` (`check_response`), applies it through
   `Instance::finish` plus `ctx.select` for its stroke, and draws its kept marks every
@@ -205,9 +206,10 @@
   `Instance::changes` moves. The host's tests use `limits()` (1 s views: a debug host
   under parallel tests overran 50 ms); `ToolApp` in `tests/guest.rs` puts a tool in a
   kittest viewport. WIT 0.1.7 adds `document.sh-rest` (a slice of `SplatCloud::sh_rest`,
-  empty when its length doesn't match the count, as in a snapshot without them) and
-  `start-job-with`, whose `JobOptions` (`JobRequest::sh_rest`) makes `snapshot` copy
-  `sh_rest` too. WIT 0.1.8 adds the optional `tool-settings` export: `WasmTool`
+  empty when its length doesn't match the count) and
+  `start-job-with`, whose `JobOptions` (`JobRequest::sh_rest`) lets the job read
+  `sh_rest` (without, `JobState::reads_sh_rest` makes `document.sh-rest` read none, as
+  when jobs got a copy without them). WIT 0.1.8 adds the optional `tool-settings` export: `WasmTool`
   implements `Tool::save_settings` / `load_settings` (kept by `Registry` under
   `tool/<name>` like any tool's), capped at 64 kB by `panel::kept_settings` (shared with
   panels); `Instance::load_tool_settings` calls `changed`, so cached options are asked

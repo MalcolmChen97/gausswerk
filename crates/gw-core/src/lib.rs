@@ -46,8 +46,8 @@ pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub use command::{Command, History};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{
-    AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, SplatsEdit, StateCounts,
-    Touch,
+    AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,
+    StateCounts, Touch,
 };
 pub use layer::{
     AddLayer, Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, MergeLayer,
