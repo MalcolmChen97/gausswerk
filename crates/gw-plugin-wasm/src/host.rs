@@ -4,7 +4,9 @@
 use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::Snapshot;
+#[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
+#[cfg(not(wcmp))]
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
@@ -39,8 +41,12 @@ pub struct LentDocument;
 pub(crate) struct State {
     /// The plugin's file name, to tag its log lines.
     pub name: String,
+    /// WASI, granting nothing but stderr. On wcmp `wasi.rs` stands in.
+    #[cfg(not(wcmp))]
     pub wasi: WasiCtx,
     pub table: ResourceTable,
+    /// The memory limit. wcmp has none yet.
+    #[cfg(not(wcmp))]
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).
     pub file: FileState,
@@ -56,6 +62,7 @@ pub(crate) struct State {
     pub tool: ToolState,
 }
 
+#[cfg(not(wcmp))]
 impl WasiView for State {
     fn ctx(&mut self) -> WasiCtxView<'_> {
         WasiCtxView {

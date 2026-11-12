@@ -256,7 +256,7 @@ impl SplatFormat for WasmFormat {
     fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
         let file = FileState::new(self.template.limits.host_memory);
         let file = self.template.file_call(file, |guest, store| {
-            guest.call_read(store, &self.info.id, data, Resource::new_borrow(0))
+            engine::now(guest.call_read(store, &self.info.id, data, Resource::new_borrow(0)))
         })?;
         Ok(SplatFile {
             cloud: file
@@ -279,7 +279,7 @@ impl SplatFormat for WasmFormat {
         let file = CLOUD.set(cloud, || {
             self.template.file_call(file, |guest, store| {
                 let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                guest.call_write(store, &self.info.id, cloud, output)
+                engine::now(guest.call_write(store, &self.info.id, cloud, output))
             })
         })?;
         out.write_all(&file.output).map_err(|e| e.to_string())

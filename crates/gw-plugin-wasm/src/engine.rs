@@ -2,7 +2,107 @@
 //! the web wcmp, whose API mirrors wasmtime's (see
 //! `docs/design/sandboxed-plugins.md`, "The web's engine: wcmp"). The rest
 //! of the host names the engine's types and macros through this module, so
-//! most of it is the same code on both.
+//! most of it is the same code on both. `cfg(wcmp)` is set by `build.rs`:
+//! on the web, and natively with the `wcmp` feature, which runs the tests on
+//! the web's code (over wasmtime, wcmp's native backend).
+//!
+//! What differs beyond names: wcmp has no `InstancePre`, so exports are
+//! found on an instance; compiling is `async` (the browser compiles in the
+//! background), and so is each call into a component, though a call that
+//! waits on nothing finishes when first polled ([`now`]); and wcmp has no
+//! time or memory limits, nor WASI (`wasi.rs` stands in for the parts
+//! Rust's std imports).
 
+#[cfg(not(wcmp))]
 pub(crate) use wasmtime::component::{HasSelf, Linker, Resource, ResourceTable};
+#[cfg(not(wcmp))]
 pub(crate) use wasmtime::{Result, Store, bail, format_err};
+
+#[cfg(wcmp)]
+pub(crate) use wcmp::{Error, HasSelf, Linker, Resource, ResourceTable, Result, Store};
+
+/// An error made by the host, as `format!` would write it: wasmtime's macro
+/// of that name natively.
+#[cfg(wcmp)]
+macro_rules! format_err {
+    ($($message:tt)*) => {
+        $crate::engine::Error::from(::anyhow::anyhow!($($message)*))
+    };
+}
+
+/// Returns early with [`format_err!`]'s error.
+#[cfg(wcmp)]
+macro_rules! bail {
+    ($($message:tt)*) => {
+        return ::core::result::Result::Err($crate::engine::format_err!($($message)*))
+    };
+}
+
+// Macros made with `macro_rules!` are named by path only once re-exported.
+#[cfg(wcmp)]
+pub(crate) use {bail, format_err};
+
+/// A call's result. Natively the call has been made already; with wcmp it's
+/// a future, polled here once: a call that waits on nothing (none of the
+/// host's functions do) finishes then. One that doesn't is an error rather
+/// than a wait, so this is checked, not assumed.
+#[cfg(not(wcmp))]
+pub(crate) fn now<T>(result: Result<T>) -> Result<T> {
+    result
+}
+
+/// A call's result. Natively the call has been made already; with wcmp it's
+/// a future, polled here once: a call that waits on nothing (none of the
+/// host's functions do) finishes then. One that doesn't is an error rather
+/// than a wait, so this is checked, not assumed.
+#[cfg(wcmp)]
+pub(crate) fn now<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    use std::task::{Context, Poll, Waker};
+    let mut call = std::pin::pin!(call);
+    match call.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => bail!("the call waited for something, which a plugin's calls can't"),
+    }
+}
+
+/// The engine, over its backend: wasmtime's, natively.
+#[cfg(all(wcmp, not(target_arch = "wasm32")))]
+pub(crate) fn engine() -> Result<wcmp::Engine> {
+    let backend = wcmp_wasm_core_wasmtime::Wasmtime::new().map_err(|e| format_err!("{e}"))?;
+    wcmp::Engine::with_backend(backend)
+}
+
+/// The engine, over its backend: the browser's own WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn engine() -> Result<wcmp::Engine> {
+    wcmp::Engine::with_backend(wcmp_wasm_core_web::Web::new())
+}
+
+/// What a trap (or another error) says, with its causes, each after a
+/// colon.
+#[cfg(not(wcmp))]
+pub(crate) fn why(error: &wasmtime::Error) -> String {
+    format!("{error:#}")
+}
+
+/// What a trap (or another error) says, with its causes, each after a
+/// colon (what wasmtime's `{:#}` writes).
+#[cfg(wcmp)]
+pub(crate) fn why(error: &Error) -> String {
+    // The host's own errors, without the "host error: " wcmp puts first.
+    if let Error::Host(error) = error {
+        return format!("{error:#}");
+    }
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        // Some errors repeat their source's message in their own.
+        if !text.contains(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    text
+}

@@ -1,0 +1,27 @@
+// What `src/wasi.rs` stands in for on the web, where wcmp runs plugins:
+// the WASI interfaces Rust's std imports (on `wasm32-wasip2`), with
+// nothing granted but stderr (to the log). `deps/` is WASI 0.2.12's own
+// WIT, as wasmtime-wasi 50 ships it (Apache-2.0 WITH LLVM-exception);
+// files and sockets are there only because `wasi:cli`'s worlds name them.
+package gausswerk:web-wasi;
+
+world stand-ins {
+  import wasi:cli/environment@0.2.12;
+  import wasi:cli/exit@0.2.12;
+  import wasi:cli/stdin@0.2.12;
+  import wasi:cli/stdout@0.2.12;
+  import wasi:cli/stderr@0.2.12;
+  import wasi:cli/terminal-input@0.2.12;
+  import wasi:cli/terminal-output@0.2.12;
+  import wasi:cli/terminal-stdin@0.2.12;
+  import wasi:cli/terminal-stdout@0.2.12;
+  import wasi:cli/terminal-stderr@0.2.12;
+  import wasi:io/error@0.2.12;
+  import wasi:io/poll@0.2.12;
+  import wasi:io/streams@0.2.12;
+  import wasi:clocks/monotonic-clock@0.2.12;
+  import wasi:clocks/wall-clock@0.2.12;
+  import wasi:random/random@0.2.12;
+  import wasi:random/insecure@0.2.12;
+  import wasi:random/insecure-seed@0.2.12;
+}

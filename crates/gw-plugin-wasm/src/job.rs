@@ -13,11 +13,14 @@ use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
 use std::sync::Arc;
+#[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Edit};
-use crate::host::{self, State};
+#[cfg(not(wcmp))]
+use crate::host;
+use crate::host::State;
 use crate::{Action, Template};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
@@ -25,6 +28,8 @@ use crate::{Action, Template};
 pub struct LentProgress;
 
 /// A job a plugin asked for.
+// Unused on wcmp, where jobs don't run yet.
+#[cfg_attr(wcmp, allow(dead_code))]
 pub(crate) struct JobRequest {
     name: String,
     job: String,
@@ -152,8 +157,16 @@ pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, reque
 }
 
 impl Template {
+    /// Jobs don't run on wcmp yet: see [`crate::NOT_ON_THE_WEB`]. (A plugin
+    /// there can't start one, so this isn't called.)
+    #[cfg(wcmp)]
+    fn run_job(&self, _: JobRequest, _: Snapshot, _: &Progress) -> Result<JobOutput, JobError> {
+        Err(JobError::Failed(crate::NOT_ON_THE_WEB.into()))
+    }
+
     /// Runs a job in a fresh instance, on this thread, with `doc` lent to
     /// it.
+    #[cfg(not(wcmp))]
     fn run_job(
         &self,
         request: JobRequest,
@@ -213,6 +226,8 @@ impl Template {
 /// the editor's context, and its last status as the message. `doc` is the
 /// snapshot it ran on, the same as the app's document when the job's
 /// output is applied.
+// Unused on wcmp, where jobs don't run yet.
+#[cfg_attr(wcmp, allow(dead_code))]
 fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Snapshot) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {

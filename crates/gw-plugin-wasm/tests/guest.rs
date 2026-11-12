@@ -170,6 +170,7 @@ fn errors_go_back_as_messages() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no time or memory limits on wcmp yet")]
 fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
     let limits = Limits {
         time: Duration::from_millis(200),
@@ -191,6 +192,7 @@ fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no time or memory limits on wcmp yet")]
 fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
     let limits = Limits {
         memory: 256 << 20,
@@ -393,6 +395,7 @@ fn menu_item<'r>(
 /// A call runs on the plugin's thread: the UI goes on while it runs, even
 /// one that never returns, until the time limit stops it.
 #[test]
+#[cfg_attr(wcmp, ignore = "calls run on the UI thread on wcmp")]
 fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
     let limits = Limits {
         time: Duration::from_millis(500),
@@ -745,6 +748,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no time or memory limits on wcmp yet")]
 fn a_slow_view_switches_the_plugin_off() {
     let Some(plugin) = load(Limits::default()) else {
         return;
@@ -849,8 +853,11 @@ fn a_plugin_built_for_the_first_contract_is_turned_away_with_why() {
     let Err(e) = host.prepare(&fixture) else {
         panic!("a 0.1 plugin is prepared");
     };
+    let message = format!("{e:#}");
+    // wcmp (the web) says "host error: " first.
+    let message = message.strip_prefix("host error: ").unwrap_or(&message);
     assert_eq!(
-        format!("{e:#}"),
+        message,
         format!(
             "built for version 0.1.0 of the plugin contract, but this app runs plugins built \
              for 0.2 (up to {})",
@@ -1186,6 +1193,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_plugins_format_writes_and_reads_files_on_another_thread() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1223,6 +1231,7 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let limits = Limits {
         file_time: Duration::from_millis(300),
@@ -1285,6 +1294,7 @@ fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_panel_starts_a_job_that_selects_in_the_background() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1334,6 +1344,7 @@ fn filter_selection(actions: &[ToolAction]) -> Option<(f32, &str)> {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1383,6 +1394,7 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1535,6 +1547,7 @@ fn edits_are_made_in_order_and_checked_first() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_deletes_splats_once_its_done() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -1615,6 +1628,7 @@ fn a_plugin_reads_the_higher_sh_and_sets_them_back() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "jobs don't run on wcmp yet")]
 fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2612,6 +2626,7 @@ fn cached_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no compile cache on wcmp: the browser compiles")]
 fn compiled_plugins_are_cached_between_runs() {
     let Some(component) = component() else {
         return;
@@ -2650,6 +2665,7 @@ fn compiled_plugins_are_cached_between_runs() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no compile cache on wcmp: the browser compiles")]
 fn a_broken_cache_file_is_compiled_again_and_replaced() {
     let Some(component) = component() else {
         return;
@@ -2685,6 +2701,7 @@ fn a_broken_cache_file_is_compiled_again_and_replaced() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "no compile cache on wcmp: the browser compiles")]
 fn a_changed_plugin_gets_a_new_cache_file_and_the_old_one_goes() {
     let Some(component) = component() else {
         return;
@@ -2754,6 +2771,7 @@ endsolid tri
 ";
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2810,6 +2828,7 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn a_mesh_list_fetches_the_files_it_names_from_its_folder() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2882,6 +2901,7 @@ stl ./parts/tri.stl 0 0 3
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn the_resolver_keeps_to_the_files_folder() {
     let limits = Limits {
         host_memory: 1 << 20,
@@ -2970,6 +2990,7 @@ fn the_resolver_keeps_to_the_files_folder() {
 }
 
 #[test]
+#[cfg_attr(wcmp, ignore = "formats don't run on wcmp yet")]
 fn meshes_that_dont_add_up_are_turned_away_with_a_reason() {
     let limits = Limits {
         host_memory: 64 << 20,

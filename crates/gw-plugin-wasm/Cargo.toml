@@ -1,6 +1,6 @@
 [package]
 name = "gw-plugin-wasm"
-description = "Loads sandboxed Gausswerk plugins: WebAssembly components (desktop only)"
+description = "Loads sandboxed Gausswerk plugins: WebAssembly components"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,21 @@ serde_json = "1.0.140"
 wasmparser = { version = "0.261.0", default-features = false, features = ["std", "component-model"] }
 # Keys the compiled plugins kept between runs (`cache.rs`).
 sha2 = { version = "0.10.9", default-features = false }
+# Clocks for the WASI stand-ins on wcmp (`wasi.rs`): std's natively, the
+# browser's on the web.
+web-time = "1.1.0"
+# On the web wcmp is the engine (`src/engine.rs`); natively wasmtime is, or
+# wcmp over wasmtime with the `wcmp` feature, which runs the guest tests on
+# the web's host code (`cargo test -p gw-plugin-wasm --features wcmp`).
+# wcmp is the component model over the browser's own WebAssembly, with an API
+# that mirrors wasmtime's. MPL-2.0: its files stay MPL, the rest stays MIT
+# (the exception is in `deny.toml`). Built from a fork until upstream relaxes
+# its exact wasm-bindgen pin: see `[patch.crates-io]` in the workspace
+# manifest.
+[features]
+wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Only what running components needs: no WAT parser, GC or profiler. Not
 # wasmtime's own compile cache either (many crates and a config file of its
 # own): `cache.rs` keeps compiled plugins instead.
@@ -32,16 +47,17 @@ wasmtime = { version = "50.0.1", default-features = false, features = [
 # The WASI interfaces Rust's std imports (clocks, random, stderr), with no
 # files, network or environment granted.
 wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p2"] }
+wcmp = { version = "0.1.2", optional = true }
+# wcmp's backend natively: wasmtime underneath, for the tests.
+wcmp-wasm-core-wasmtime = { version = "0.1.2", optional = true }
+# The errors host functions make on wcmp (`engine::format_err!`).
+anyhow = { version = "1.0.100", optional = true }
 
-# The web's engine: wcmp, the component model over the browser's own
-# WebAssembly, with an API that mirrors wasmtime's (the host moves onto it in
-# step 2 of "The web's engine: wcmp", `docs/design/sandboxed-plugins.md`).
-# MPL-2.0: its files stay MPL, the rest stays MIT (the exception is in
-# `deny.toml`). Built from a fork until upstream relaxes its exact
-# wasm-bindgen pin: see `[patch.crates-io]` in the workspace manifest.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wcmp = "0.1.2"
+# wcmp's backend in the browser.
 wcmp-wasm-core-web = "0.1.2"
+anyhow = "1.0.100"
 
 [dev-dependencies]
 # Draws panels in tests, without a GPU.

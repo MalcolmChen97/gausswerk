@@ -214,8 +214,11 @@ fn guests_built_for_every_release_still_load() {
                 plugin.register(&mut registry);
                 assert!(!registry.menu_items_mut().is_empty(), "{name}: menu items");
                 assert!(!registry.tools_mut().is_empty(), "{name}: tools");
-                assert!(!registry.formats().is_empty(), "{name}: splat formats");
-                assert!(!registry.mesh_formats().is_empty(), "{name}: mesh formats");
+                // Not on wcmp (the web) yet, which can't run them.
+                if !cfg!(wcmp) {
+                    assert!(!registry.formats().is_empty(), "{name}: splat formats");
+                    assert!(!registry.mesh_formats().is_empty(), "{name}: mesh formats");
+                }
             }
             // Only menus.
             "minimal" => assert_eq!(plugin.panels().count(), 0, "{name}"),

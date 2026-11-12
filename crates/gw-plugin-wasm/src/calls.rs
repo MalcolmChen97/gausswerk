@@ -12,8 +12,19 @@
 //!
 //! A `Store` may be moved to another thread (it's `Send`) but not shared,
 //! which is why it moves to this thread for good and only closures cross.
+//!
+//! On wcmp (the web) there is no such thread: a store there holds the
+//! browser's objects, which stay on the thread that made them. The calls
+//! are made as they're sent, on the UI thread, and their answers delivered
+//! the same way, so the rest of the host doesn't change; until each plugin
+//! gets a worker of its own (`docs/design/sandboxed-plugins.md`, "The web's
+//! engine: wcmp", step 4), the UI waits for them.
 
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+#[cfg(wcmp)]
+use std::cell::RefCell;
+#[cfg(not(wcmp))]
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::engine;
 use crate::engine::Resource;
@@ -40,11 +51,16 @@ pub(crate) struct Shared {
 /// Work for the plugin's thread: usually one call, with what to do with
 /// its answer. `Box<dyn ..>`: closures of different types can go through
 /// one channel as trait objects; `Send`, as they go to another thread.
+#[cfg(not(wcmp))]
 type Job = Box<dyn FnOnce(&mut Running, &Shared) + Send>;
 
 /// The UI's side of a plugin's thread.
 pub(crate) struct Calls {
+    #[cfg(not(wcmp))]
     jobs: mpsc::Sender<Job>,
+    /// The plugin's store, on wcmp, where its calls are made as they're sent.
+    #[cfg(wcmp)]
+    running: RefCell<Running>,
     pub shared: Arc<Shared>,
 }
 
@@ -52,6 +68,7 @@ impl Calls {
     /// Starts the thread for plugin `name`, which owns `running` from now
     /// on and runs what's sent to it until this is dropped (the channel
     /// then closes, and the thread drops the store and ends).
+    #[cfg(not(wcmp))]
     pub fn start(running: Running, name: String) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             name,
@@ -71,8 +88,42 @@ impl Calls {
         Ok(Self { jobs, shared })
     }
 
+    /// Keeps `running` for plugin `name`'s calls, made as they're sent.
+    #[cfg(wcmp)]
+    pub fn start(running: Running, name: String) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            name,
+            broken: OnceLock::new(),
+            wake: OnceLock::new(),
+        });
+        Ok(Self {
+            running: RefCell::new(running),
+            shared,
+        })
+    }
+
+    /// Runs `job` now, on wcmp. A job sent while another runs (which the
+    /// host never does: calls are sent between frames) switches the plugin
+    /// off rather than run inside it.
+    #[cfg(wcmp)]
+    pub fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
+        let flight = Flight::start();
+        match self.running.try_borrow_mut() {
+            Ok(mut running) => job(&mut running, &self.shared),
+            Err(_) => {
+                let why = || "a call was sent while another ran".to_owned();
+                self.shared.broken.get_or_init(why);
+            }
+        }
+        if let Some(ui) = self.shared.wake.get() {
+            ui.request_repaint();
+        }
+        drop(flight);
+    }
+
     /// Sends `job` to the plugin's thread, to run after those sent before.
     /// Once it has run, the thread wakes the UI.
+    #[cfg(not(wcmp))]
     pub fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
         let flight = Flight::start();
         let job: Job = Box::new(move |running, shared| {
@@ -121,7 +172,7 @@ impl Running {
         if let Some(why) = shared.broken.get() {
             return Err(CallError::Trapped(why.clone()));
         }
-        self.store.set_epoch_deadline(ticks);
+        crate::deadline(&mut self.store, ticks);
         // A borrowed handle: the component model drops it when the call
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
@@ -130,8 +181,8 @@ impl Running {
             None => f(self, handle),
         };
         result.map_err(|trap| {
-            // `{:#}` includes the cause, e.g. "wasm trap: interrupt".
-            let why = format!("{trap:#}");
+            // With its cause, e.g. "wasm trap: interrupt".
+            let why = engine::why(&trap);
             log::error!("{}: {why}", shared.name);
             CallError::Trapped(shared.broken.get_or_init(|| why).clone())
         })

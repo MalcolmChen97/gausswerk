@@ -37,6 +37,9 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "wcmp-macros" },
     { allow = ["MPL-2.0"], crate = "wcmp-wasm-core" },
     { allow = ["MPL-2.0"], crate = "wcmp-wasm-core-web" },
+    # Its native backend, for testing the web's host code (gw-plugin-wasm's
+    # `wcmp` feature): not in the app.
+    { allow = ["MPL-2.0"], crate = "wcmp-wasm-core-wasmtime" },
 ]
 
 [bans]

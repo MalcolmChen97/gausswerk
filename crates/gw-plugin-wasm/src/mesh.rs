@@ -804,7 +804,7 @@ impl MeshFormat for WasmMeshFormat {
             },
             |guest, store| {
                 let (out, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                guest.call_read_mesh(store, &self.info.id, data, out, files)
+                engine::now(guest.call_read_mesh(store, &self.info.id, data, out, files))
             },
             |state| std::mem::take(&mut state.mesh),
         )?;
@@ -820,7 +820,7 @@ impl MeshFormat for WasmMeshFormat {
             },
             |guest, store| {
                 let (scene, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                guest.call_write_mesh(store, &self.info.id, scene, output)
+                engine::now(guest.call_write_mesh(store, &self.info.id, scene, output))
             },
             |state| std::mem::take(&mut state.file),
         )?;

@@ -12,23 +12,34 @@
 //! other entries (same stem, another key), so rebuilding a plugin doesn't
 //! grow the folder.
 
+// On wcmp (the web) the browser compiles plugins and nothing is kept: only
+// [`sha256`] is used there.
+#[cfg(not(wcmp))]
 use std::hash::{DefaultHasher, Hash, Hasher};
+#[cfg(not(wcmp))]
 use std::io::Write;
+#[cfg(not(wcmp))]
 use std::path::{Path, PathBuf};
 
+#[cfg(not(wcmp))]
 use crate::engine;
 use sha2::{Digest, Sha256};
+#[cfg(not(wcmp))]
 use wasmtime::Engine;
+#[cfg(not(wcmp))]
 use wasmtime::component::Component;
 
 /// What the cached files end with.
+#[cfg(not(wcmp))]
 const EXTENSION: &str = "cwasm";
 
 /// The length of the SHA-256 at the end of a cache file.
+#[cfg(not(wcmp))]
 const CHECKSUM: usize = 32;
 
 /// Compiles the component at `path`, or loads its code from `cache` if it
 /// was compiled before. Also returns whether it came from the cache.
+#[cfg(not(wcmp))]
 pub(crate) fn compile(
     engine: &Engine,
     cache: Option<&Path>,
@@ -64,6 +75,7 @@ pub(crate) fn compile(
 }
 
 /// The hex SHA-256 of the engine's settings and the component's bytes.
+#[cfg(not(wcmp))]
 fn key(engine: &Engine, bytes: &[u8]) -> String {
     // Wasmtime gives the settings that matter to compiled code (its version,
     // the CPU's features, the `Config`) as something to hash. std's hasher
@@ -88,6 +100,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The component cached in `file`; `None` if there's no such file.
+#[cfg(not(wcmp))]
 fn read(engine: &Engine, file: &Path) -> engine::Result<Option<Component>> {
     // Read rather than `deserialize_file`, which maps the file into memory:
     // on Windows a mapped file can't be replaced or removed while the plugin
@@ -127,6 +140,7 @@ fn read(engine: &Engine, file: &Path) -> engine::Result<Option<Component>> {
 /// temporary file first, flushed to the disk, then renamed over `file`
 /// (which replaces it in one step). One file for both, so they can't get
 /// out of step.
+#[cfg(not(wcmp))]
 fn write(file: &Path, code: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
@@ -154,6 +168,7 @@ fn write(file: &Path, code: &[u8]) -> std::io::Result<()> {
 
 /// Removes the cache files of plugins called `stem` other than `keep`: code
 /// for an older build of it, or another wasmtime.
+#[cfg(not(wcmp))]
 fn remove_others(dir: &Path, stem: &str, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

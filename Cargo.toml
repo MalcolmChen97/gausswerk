@@ -88,6 +88,7 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 [patch.crates-io]
 wcmp = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
 wcmp-wasm-core-web = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
+wcmp-wasm-core-wasmtime = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
 
 [profile.dev]
 # Splat processing is heavy; keep dependencies fast even in debug builds.

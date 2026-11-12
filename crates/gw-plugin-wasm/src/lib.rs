@@ -46,6 +46,8 @@ mod mesh;
 mod panel;
 mod rights;
 mod tool;
+#[cfg(wcmp)]
+mod wasi;
 mod widget;
 
 use std::cell::{Cell, RefCell};
@@ -58,17 +60,23 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::selection::SelectionChange;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter, Snapshot};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
+#[cfg(not(wcmp))]
 use wasmtime::component::InstancePre;
+#[cfg(not(wcmp))]
 use wasmtime::component::types::ComponentItem;
+#[cfg(not(wcmp))]
 use wasmtime::{Config, Engine, StoreLimitsBuilder};
+#[cfg(not(wcmp))]
 use wasmtime_wasi::WasiCtxBuilder;
 
 use answer::{Answer, Asking, Pending, Reply, WasmFrameHook};
+#[cfg(not(wcmp))]
+use bindings::exports::gausswerk::plugin::jobs;
 use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
-use bindings::exports::gausswerk::plugin::{about, formats, jobs, panels, tools};
+use bindings::exports::gausswerk::plugin::{about, formats, panels, tools};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
@@ -92,11 +100,13 @@ pub const WIT_VERSION: &str = "0.2.0";
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
     // per imported interface (implemented in `host.rs`, `edit.rs`, ...), and
-    // for each exported interface a `GuestIndices` that finds it in a
-    // component and a `Guest` whose methods call it. The world's own struct
-    // (`FullPlugin`) is only used to link the imports: it would refuse a
-    // component without every export, and the host looks for each export
-    // on its own instead.
+    // for each exported interface a `Guest` whose methods call it (and,
+    // with wasmtime, a `GuestIndices` that finds it in a component). The
+    // world's own struct (`FullPlugin`) is only used to link the imports: it
+    // would refuse a component without every export, and the host looks for
+    // each export on its own instead. wcmp's macro takes the same input and
+    // generates the same names; its exports' calls are `async fn`s.
+    #[cfg(not(wcmp))]
     wasmtime::component::bindgen!({
         path: "wit",
         world: "full-plugin",
@@ -104,6 +114,22 @@ mod bindings {
         // document handle is used outside its call.
         imports: { default: trappable },
         // The host's types behind the resources it lends.
+        with: {
+            "gausswerk:plugin/host.document": crate::host::LentDocument,
+            "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
+            "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
+            "gausswerk:plugin/splat-io.output": crate::format::Output,
+            "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
+            "gausswerk:plugin/mesh-io.mesh-builder": crate::mesh::Building,
+            "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
+            "gausswerk:plugin/files.resolver": crate::files::Lent,
+        },
+    });
+    #[cfg(wcmp)]
+    wcmp::bindgen!({
+        path: "wit",
+        world: "full-plugin",
+        imports: { default: trappable },
         with: {
             "gausswerk:plugin/host.document": crate::host::LentDocument,
             "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
@@ -151,14 +177,25 @@ impl Default for Limits {
 /// Compiles and runs plugins. One per app: plugins loaded with it share its
 /// compiler and clock.
 pub struct PluginHost {
+    #[cfg(not(wcmp))]
     engine: Engine,
+    #[cfg(wcmp)]
+    engine: wcmp::Engine,
+    #[cfg(not(wcmp))]
     linker: Linker<State>,
+    /// Shared with the plugins prepared, which link to it when started:
+    /// wcmp has no `InstancePre`.
+    #[cfg(wcmp)]
+    linker: Rc<Linker<State>>,
     limits: Limits,
-    /// Where compiled plugins are kept between runs, if anywhere.
+    /// Where compiled plugins are kept between runs, if anywhere. Not on
+    /// wcmp, where the browser compiles them.
+    #[cfg_attr(wcmp, allow(dead_code))]
     cache: Option<PathBuf>,
 }
 
 impl PluginHost {
+    #[cfg(not(wcmp))]
     pub fn new(limits: Limits) -> engine::Result<Self> {
         let mut config = Config::new();
         // Calls check the engine's epoch (a counter) at loop heads and
@@ -192,6 +229,22 @@ impl PluginHost {
         })
     }
 
+    /// On wcmp: no clock (calls aren't stopped there yet), and stand-ins
+    /// for WASI (`wasi.rs`).
+    #[cfg(wcmp)]
+    pub fn new(limits: Limits) -> engine::Result<Self> {
+        let engine = engine::engine()?;
+        let mut linker = Linker::new(&engine);
+        bindings::FullPlugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+        wasi::add_to_linker(&mut linker)?;
+        Ok(Self {
+            engine,
+            linker: Rc::new(linker),
+            limits,
+            cache: None,
+        })
+    }
+
     /// Keeps compiled plugins in `dir` (made when first needed), so a plugin
     /// is compiled only once, not at every start. See `cache.rs`.
     pub fn with_cache(self, dir: impl Into<PathBuf>) -> Self {
@@ -212,35 +265,46 @@ impl PluginHost {
     /// and reads its rights from its imports, without starting it: none of
     /// its code has run yet.
     pub fn prepare(&self, path: &Path) -> engine::Result<Prepared> {
-        self.prepare_bytes(path, &std::fs::read(path)?)
+        let bytes = std::fs::read(path).map_err(|e| engine::format_err!("{e}"))?;
+        self.prepare_bytes(path, &bytes)
     }
 
     /// [`Self::prepare`] for a component's `bytes`, as if read from `path`
     /// (which needn't exist yet): to check a plugin before it's installed
     /// there.
     pub fn prepare_bytes(&self, path: &Path, bytes: &[u8]) -> engine::Result<Prepared> {
+        #[cfg(not(wcmp))]
         let (component, cached) = cache::compile(&self.engine, self.cache.as_deref(), path, bytes)?;
-        let manifest = manifest::read(bytes).map_err(|why| {
-            engine::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
-        })?;
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-        // The names of what it imports, which a compiled component from the
-        // cache has as well as one compiled now.
+        // On the web the browser compiles in the background: there
+        // [`Self::prepare_bytes_async`] waits for it, and this fails.
+        #[cfg(wcmp)]
+        let (component, cached) = (
+            engine::now(wcmp::Component::new(&self.engine, bytes))?,
+            false,
+        );
+        self.prepared(path, bytes, component, cached)
+    }
+
+    /// [`Self::prepare_bytes`], waiting for the browser to compile the
+    /// component.
+    #[cfg(wcmp)]
+    pub async fn prepare_bytes_async(&self, path: &Path, bytes: &[u8]) -> engine::Result<Prepared> {
+        let component = wcmp::Component::new(&self.engine, bytes).await?;
+        self.prepared(path, bytes, component, false)
+    }
+
+    /// The names of what `component` imports, each with the functions it
+    /// calls in it (an interface is imported as an instance; its types are
+    /// listed too), and of what it exports.
+    #[cfg(not(wcmp))]
+    fn interfaces(
+        &self,
+        component: &wasmtime::component::Component,
+    ) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+        // A compiled component from the cache has them as well as one
+        // compiled now.
         let ty = component.component_type();
-        // Said before linking, which would fail with the first import it
-        // can't find.
-        let imports = ty.imports(&self.engine).map(|(name, _)| name);
-        let exports = ty.exports(&self.engine).map(|(name, _)| name);
-        let mut versions = imports.chain(exports).filter_map(contract_version);
-        if let Some(version) = versions.find(|v| !compatible(v)) {
-            engine::bail!(
-                "built for version {version} of the plugin contract, but this app runs \
-                 plugins built for 0.2 (up to {WIT_VERSION})"
-            );
-        }
-        let rights = rights::rights_of(ty.imports(&self.engine).map(|(name, import)| {
-            // An interface is imported as an instance; its functions are
-            // the ones the plugin calls (its types are listed too).
+        let imports = ty.imports(&self.engine).map(|(name, import)| {
             let functions = match import.ty {
                 ComponentItem::ComponentInstance(instance) => instance
                     .exports(&self.engine)
@@ -249,20 +313,90 @@ impl PluginHost {
                     .collect(),
                 _ => Vec::new(),
             };
-            (name, functions)
-        }));
+            (name.to_owned(), functions)
+        });
+        let exports = ty.exports(&self.engine).map(|(name, _)| name.to_owned());
+        (imports.collect(), exports.collect())
+    }
+
+    /// The names of what `component` imports, each with the functions it
+    /// calls in it, and of what it exports.
+    #[cfg(wcmp)]
+    fn interfaces(&self, component: &wcmp::Component) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+        let imports = component.imports.iter().map(|import| {
+            let functions = match &import.ty {
+                wcmp::ExternType::Instance(instance) => instance
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item.ty, wcmp::ExternType::Function(_)))
+                    .map(|item| item.name.clone())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            (import.name.to_string(), functions)
+        });
+        let exports = component
+            .exports
+            .iter()
+            .map(|export| export.name.to_string());
+        (imports.collect(), exports.collect())
+    }
+
+    /// A compiled component, checked and linked.
+    fn prepared(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        #[cfg(not(wcmp))] component: wasmtime::component::Component,
+        #[cfg(wcmp)] component: wcmp::Component,
+        cached: bool,
+    ) -> engine::Result<Prepared> {
+        let manifest = manifest::read(bytes).map_err(|why| {
+            engine::format_err!("its manifest (`{}`) isn't right: {why}", manifest::SECTION)
+        })?;
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (imports, exports) = self.interfaces(&component);
+        // Said before linking, which would fail with the first import it
+        // can't find.
+        let names = imports.iter().map(|(name, _)| name).chain(&exports);
+        let mut versions = names.filter_map(|name| contract_version(name));
+        if let Some(version) = versions.find(|v| !compatible(v)) {
+            engine::bail!(
+                "built for version {version} of the plugin contract, but this app runs \
+                 plugins built for 0.2 (up to {WIT_VERSION})"
+            );
+        }
+        let rights = rights::rights_of(imports);
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
-        let pre = self.linker.instantiate_pre(&component)?;
+        #[cfg(not(wcmp))]
+        let template = {
+            let pre = self.linker.instantiate_pre(&component)?;
+            Template {
+                name: file_name.into_owned(),
+                formats: formats::GuestIndices::new(&pre).ok(),
+                jobs: jobs::GuestIndices::new(&pre).ok(),
+                pre,
+                limits: self.limits,
+            }
+        };
+        // wcmp links when it instantiates (in `start`).
+        #[cfg(wcmp)]
         let template = Template {
             name: file_name.into_owned(),
-            formats: formats::GuestIndices::new(&pre).ok(),
-            jobs: jobs::GuestIndices::new(&pre).ok(),
-            pre,
             limits: self.limits,
+            jobs: exports
+                .iter()
+                .any(|name| name.starts_with("gausswerk:plugin/jobs@")),
         };
         Ok(Prepared {
             template,
+            #[cfg(wcmp)]
+            linked: Linked {
+                engine: self.engine.clone(),
+                linker: Rc::clone(&self.linker),
+                component,
+            },
             path: path.to_owned(),
             cached,
             rights,
@@ -296,11 +430,22 @@ impl PluginHost {
 /// its rights can be shown to the user before any of its code runs.
 pub struct Prepared {
     template: Template,
+    #[cfg(wcmp)]
+    linked: Linked,
     path: PathBuf,
     cached: bool,
     rights: BTreeSet<Right>,
     manifest: Option<Manifest>,
     sha256: String,
+}
+
+/// What starting a plugin takes on wcmp, besides its [`Template`]: the
+/// engine, the linker and the compiled component.
+#[cfg(wcmp)]
+struct Linked {
+    engine: wcmp::Engine,
+    linker: Rc<Linker<State>>,
+    component: wcmp::Component,
 }
 
 impl Prepared {
@@ -335,6 +480,8 @@ impl Prepared {
     pub fn start(self) -> engine::Result<WasmPlugin> {
         let Self {
             template,
+            #[cfg(wcmp)]
+            linked,
             path,
             cached,
             rights,
@@ -343,49 +490,75 @@ impl Prepared {
         } = self;
         let limits = template.limits;
         let template = Arc::new(template);
-        let pre = &template.pre;
-        let mut store = template.store();
         let ticks = (ticks(limits.time), ticks(limits.view_time));
-        store.set_epoch_deadline(ticks.0);
-        let instance = pre.instantiate(&mut store)?;
-        let about = about::GuestIndices::new(pre)
-            .map_err(|_| engine::format_err!("the plugin doesn't export `about`"))?
-            .load(&mut store, &instance)?;
-        // Each other export is looked up on its own: a component built for
-        // the `plugin` world has only menus. (A macro, since each
-        // interface's `GuestIndices` is a different type.)
-        macro_rules! optional {
+        #[cfg(not(wcmp))]
+        let (mut store, instance) = {
+            let mut store = template.store();
+            store.set_epoch_deadline(ticks.0);
+            let instance = template.pre.instantiate(&mut store)?;
+            (store, instance)
+        };
+        #[cfg(wcmp)]
+        let (mut store, instance) = {
+            let mut store = Store::new(&linked.engine, template.state())?;
+            let instance = engine::now(linked.linker.instantiate(&mut store, &linked.component))?;
+            (store, instance)
+        };
+        // Each export is looked up on its own: a component built for the
+        // `plugin` world has only menus. (A macro, since each interface's
+        // `Guest` is a different type.)
+        #[cfg(not(wcmp))]
+        macro_rules! export {
             ($interface:ident) => {
-                match $interface::GuestIndices::new(pre) {
+                match $interface::GuestIndices::new(&template.pre) {
                     Ok(indices) => Some(indices.load(&mut store, &instance)?),
                     Err(_) => None,
                 }
             };
         }
-        let menus = optional!(menus);
-        let panels = optional!(panels);
-        let tools = optional!(tools);
-        let formats = optional!(formats);
+        #[cfg(wcmp)]
+        macro_rules! export {
+            ($interface:ident) => {
+                $interface::Guest::new(&instance).ok()
+            };
+        }
+        let about = export!(about)
+            .ok_or_else(|| engine::format_err!("the plugin doesn't export `about`"))?;
+        let menus = export!(menus);
+        let panels = export!(panels);
+        let tools = export!(tools);
+        let formats = export!(formats);
         // What the plugin adds, through one of its exports; nothing
         // without it.
         macro_rules! ask {
             ($guest:expr, $call:ident) => {
                 match &$guest {
                     Some(guest) => {
-                        store.set_epoch_deadline(ticks.0);
-                        guest.$call(&mut store)?
+                        deadline(&mut store, ticks.0);
+                        engine::now(guest.$call(&mut store))?
                     }
                     None => Vec::new(),
                 }
             };
         }
-        store.set_epoch_deadline(ticks.0);
-        let name = about.call_name(&mut store)?;
+        deadline(&mut store, ticks.0);
+        let name = engine::now(about.call_name(&mut store))?;
         let menu_items = ask!(menus, call_menu_items);
         let panel_infos = ask!(panels, call_panels);
         let tool_infos = ask!(tools, call_tools);
-        let format_infos = ask!(formats, call_formats);
-        let mesh_format_infos = ask!(formats, call_mesh_formats);
+        // Formats run in fresh instances, on worker threads, which wcmp
+        // can't make yet (a store there holds the browser's objects, which
+        // stay on their thread): not asked for there.
+        #[cfg(not(wcmp))]
+        let (format_infos, mesh_format_infos) = (
+            ask!(formats, call_formats),
+            ask!(formats, call_mesh_formats),
+        );
+        #[cfg(wcmp)]
+        let (format_infos, mesh_format_infos) = {
+            let _ = formats;
+            (Vec::new(), Vec::new())
+        };
         let owners = panel_infos
             .iter()
             .map(|p| Owner::Panel(p.id.clone()))
@@ -398,7 +571,8 @@ impl Prepared {
             panels,
             tools,
         };
-        let calls = Calls::start(running, template.name.clone())?;
+        let calls = Calls::start(running, template.name.clone())
+            .map_err(|e| engine::format_err!("can't start its thread: {e}"))?;
         let outbox = RefCell::default();
         Ok(WasmPlugin {
             name,
@@ -433,6 +607,16 @@ fn ticks(time: Duration) -> u64 {
     time.as_millis().div_ceil(TICK.as_millis()) as u64
 }
 
+/// Gives the store's next call `ticks` of the clock to run. wcmp has no
+/// clock: there a call isn't stopped (`docs/design/sandboxed-plugins.md`,
+/// "The web's engine: wcmp", step 4).
+fn deadline(store: &mut Store<State>, ticks: u64) {
+    #[cfg(not(wcmp))]
+    store.set_epoch_deadline(ticks);
+    #[cfg(wcmp)]
+    let _ = (store, ticks);
+}
+
 /// The contract version in an import's or export's name, as
 /// `gausswerk:plugin/host@0.2.0` has it; `None` for other packages' (WASI).
 fn contract_version(name: &str) -> Option<&str> {
@@ -463,40 +647,84 @@ pub(crate) struct Template {
     /// The plugin's file name, to tag its log lines.
     name: String,
     /// The component, compiled and linked.
+    #[cfg(not(wcmp))]
     pre: InstancePre<State>,
     limits: Limits,
     /// Where its `formats` exports are, if it has them.
+    #[cfg(not(wcmp))]
     formats: Option<formats::GuestIndices>,
+    #[cfg(not(wcmp))]
     jobs: Option<jobs::GuestIndices>,
+    /// Whether it exports `jobs`: it may then ask for one, which fails
+    /// when run (see [`NOT_ON_THE_WEB`]).
+    #[cfg(wcmp)]
+    jobs: bool,
 }
 
+/// Why formats and jobs don't run on wcmp (see [`Prepared::start`]).
+#[cfg(wcmp)]
+pub(crate) const NOT_ON_THE_WEB: &str = "plugins' formats and jobs don't run on the web yet";
+
 impl Template {
-    /// A store for one instance, with the plugin's limits.
-    fn store(&self) -> Store<State> {
-        let state = State {
+    /// The data of a store for one instance.
+    fn state(&self) -> State {
+        #[cfg(not(wcmp))]
+        let jobs = self.jobs.is_some();
+        #[cfg(wcmp)]
+        let jobs = self.jobs;
+        State {
             name: self.name.clone(),
             // Nothing granted but stderr, so a guest's panic message shows.
+            #[cfg(not(wcmp))]
             wasi: WasiCtxBuilder::new().inherit_stderr().build(),
             table: ResourceTable::new(),
+            #[cfg(not(wcmp))]
             limits: StoreLimitsBuilder::new()
                 .memory_size(self.limits.memory)
                 .build(),
             file: Default::default(),
             mesh: Default::default(),
             files: Default::default(),
-            job: job::JobState::new(self.jobs.is_some()),
+            job: job::JobState::new(jobs),
             edit: edit::EditState::new(self.limits.host_memory),
             tool: Default::default(),
-        };
-        let mut store = Store::new(self.pre.engine(), state);
+        }
+    }
+
+    /// A store for one instance, with the plugin's limits.
+    #[cfg(not(wcmp))]
+    fn store(&self) -> Store<State> {
+        let mut store = Store::new(self.pre.engine(), self.state());
         store.limiter(|state| &mut state.limits);
         store
+    }
+
+    /// See [`NOT_ON_THE_WEB`].
+    #[cfg(wcmp)]
+    fn file_call(
+        &self,
+        _: format::FileState,
+        _: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
+    ) -> Result<format::FileState, String> {
+        Err(NOT_ON_THE_WEB.into())
+    }
+
+    /// See [`NOT_ON_THE_WEB`].
+    #[cfg(wcmp)]
+    fn mesh_call<R>(
+        &self,
+        _: impl FnOnce(&mut State),
+        _: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
+        _: impl FnOnce(&mut State) -> R,
+    ) -> Result<R, String> {
+        Err(NOT_ON_THE_WEB.into())
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, with `file` in
     /// its store and the time limit for files, and returns what `file`
     /// holds then. A trap ends only this instance: the plugin's others
     /// carry on.
+    #[cfg(not(wcmp))]
     fn file_call(
         &self,
         file: format::FileState,
@@ -513,6 +741,7 @@ impl Template {
 
     /// As [`Self::file_call`], for mesh formats: `setup` readies the store
     /// for `f`, and `take` takes what it made.
+    #[cfg(not(wcmp))]
     fn mesh_call<R>(
         &self,
         setup: impl FnOnce(&mut State),
@@ -531,6 +760,7 @@ impl Template {
     /// Calls `f` with a fresh instance and its store, with the time limit
     /// for files. A trap ends only this instance: the plugin's others carry
     /// on.
+    #[cfg(not(wcmp))]
     fn fresh_call<R>(
         &self,
         f: impl FnOnce(
@@ -750,7 +980,9 @@ impl Instance {
         let id = id.to_owned();
         let call = move |Running { store, menus, .. }: &mut Running, doc| {
             let menus = menus.as_ref().expect("only menus' plugins have menu items");
-            allowing(store, |store| menus.call_run_menu_item(store, &id, doc))
+            allowing(store, |store| {
+                engine::now(menus.call_run_menu_item(store, &id, doc))
+            })
         };
         self.call_editing(doc, call, deliver);
     }
@@ -773,7 +1005,7 @@ impl Instance {
         let call = move |Running { store, panels, .. }: &mut Running, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
             allowing(store, |store| {
-                panels.call_update(store, &panel, &event, doc)
+                engine::now(panels.call_update(store, &panel, &event, doc))
             })
         };
         self.call_editing(doc, call, deliver);
@@ -791,7 +1023,7 @@ impl Instance {
         self.ask(self.view_ticks, true, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_view(store, &panel, doc)
+            engine::now(panels.call_view(store, &panel, doc))
         })
     }
 
@@ -801,7 +1033,7 @@ impl Instance {
         self.ask(self.view_ticks, true, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
-            panels.call_overlay(store, &panel, doc)
+            engine::now(panels.call_overlay(store, &panel, doc))
         })
     }
 
@@ -897,7 +1129,7 @@ impl Instance {
         }
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            tools.call_input(store, &tool, &pointer, doc)
+            engine::now(tools.call_input(store, &tool, &pointer, doc))
         };
         self.ask_tool(dragged, doc, Box::new(call))
     }
@@ -914,7 +1146,7 @@ impl Instance {
         self.changed();
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            tools.call_key(store, &tool, &event, doc)
+            engine::now(tools.call_key(store, &tool, &event, doc))
         };
         self.ask_tool(dragged, doc, Box::new(call))
     }
@@ -931,7 +1163,7 @@ impl Instance {
     ) -> Pending<tool::ToolAnswer> {
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            tools.call_picked(store, &tool, pick, doc)
+            engine::now(tools.call_picked(store, &tool, pick, doc))
         };
         self.ask_tool(dragged, doc, Box::new(call))
     }
@@ -952,7 +1184,7 @@ impl Instance {
         }
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            tools.call_gizmo_moved(store, &tool, transform, done, doc)
+            engine::now(tools.call_gizmo_moved(store, &tool, transform, done, doc))
         };
         self.ask_tool(dragged, doc, Box::new(call))
     }
@@ -965,7 +1197,9 @@ impl Instance {
         let call = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
-            let actions = edit::allowing(store, |store| tools.call_hits(store, &tool, &hits, doc))?;
+            let actions = edit::allowing(store, |store| {
+                engine::now(tools.call_hits(store, &tool, &hits, doc))
+            })?;
             Ok(actions.map(|actions| Reply {
                 actions,
                 edits: edit::take(store),
@@ -984,10 +1218,12 @@ impl Instance {
         self.changed();
         let tool = tool.to_owned();
         self.tell(move |Running { store, tools, .. }, _| {
-            tools
-                .as_ref()
-                .expect(NO_TOOLS)
-                .call_deactivate(store, &tool)
+            engine::now(
+                tools
+                    .as_ref()
+                    .expect(NO_TOOLS)
+                    .call_deactivate(store, &tool),
+            )
         });
     }
 
@@ -998,7 +1234,7 @@ impl Instance {
             self.view_ticks,
             false,
             move |Running { store, tools, .. }, _| {
-                tools.as_ref().expect(NO_TOOLS).call_options(store, &tool)
+                engine::now(tools.as_ref().expect(NO_TOOLS).call_options(store, &tool))
             },
         )
     }
@@ -1007,10 +1243,8 @@ impl Instance {
         self.changed();
         let (tool, event) = (tool.to_owned(), event.clone());
         self.tell(move |Running { store, tools, .. }, _| {
-            tools
-                .as_ref()
-                .expect(NO_TOOLS)
-                .call_set_option(store, &tool, &event)
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            engine::now(tools.call_set_option(store, &tool, &event))
         });
     }
 
@@ -1018,10 +1252,8 @@ impl Instance {
         self.changed();
         let (panel, saved) = (panel.to_owned(), saved.to_owned());
         self.tell(move |Running { store, panels, .. }, _| {
-            panels
-                .as_ref()
-                .expect(NO_PANELS)
-                .call_load_settings(store, &panel, &saved)
+            let panels = panels.as_ref().expect(NO_PANELS);
+            engine::now(panels.call_load_settings(store, &panel, &saved))
         });
     }
 
@@ -1031,10 +1263,8 @@ impl Instance {
         self.changed();
         let (tool, saved) = (tool.to_owned(), saved.to_owned());
         self.tell(move |Running { store, tools, .. }, _| {
-            tools
-                .as_ref()
-                .expect(NO_TOOLS)
-                .call_load_tool_settings(store, &tool, &saved)
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            engine::now(tools.call_load_tool_settings(store, &tool, &saved))
         });
     }
 
@@ -1085,14 +1315,14 @@ impl Instance {
                                 ..
                             } = running;
                             match owner {
-                                Owner::Panel(id) => panels
-                                    .as_ref()
-                                    .expect(NO_PANELS)
-                                    .call_save_settings(store, id),
-                                Owner::Tool(id) => tools
-                                    .as_ref()
-                                    .expect(NO_TOOLS)
-                                    .call_save_tool_settings(store, id),
+                                Owner::Panel(id) => {
+                                    let panels = panels.as_ref().expect(NO_PANELS);
+                                    engine::now(panels.call_save_settings(store, id))
+                                }
+                                Owner::Tool(id) => {
+                                    let tools = tools.as_ref().expect(NO_TOOLS);
+                                    engine::now(tools.call_save_tool_settings(store, id))
+                                }
                             }
                         })
                     };
