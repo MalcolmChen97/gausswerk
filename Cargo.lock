@@ -2511,9 +2511,11 @@ name = "gw-plugin-wasm"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "egui_kittest",
  "gw-plugin-api",
  "gw-plugin-kit",
+ "gw-threads",
  "js-sys",
  "log",
  "scoped-tls",
@@ -2555,9 +2557,11 @@ dependencies = [
 name = "gw-threads"
 version = "0.2.0"
 dependencies = [
+ "js-sys",
  "log",
  "rayon",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

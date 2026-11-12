@@ -15,7 +15,10 @@ const jobs = new Set();
 // and instantiating the module takes some milliseconds.
 const idle = [];
 
-export function spawn_worker(glue, module, memory, work, done, job) {
+// `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's) or "own"
+// (`spawn_own`: it runs async work, and the function returned ends it).
+export function spawn_worker(glue, module, memory, work, done, kind) {
+  const job = kind === "job";
   let finished = false;
   const worker =
     (job && idle.pop()) || new Worker(import.meta.url, { type: "module", name: "Gausswerk worker" });
@@ -36,7 +39,7 @@ export function spawn_worker(glue, module, memory, work, done, job) {
       }
       done(ok);
       // A pool worker that failed leaves the jobs waiting on it hanging.
-      if (!ok && !job) {
+      if (!ok && kind === "pool") {
         for (const endJob of [...jobs]) {
           endJob(false);
         }
@@ -51,7 +54,13 @@ export function spawn_worker(glue, module, memory, work, done, job) {
     console.error("Gausswerk worker failed:", event.message);
     end(false);
   };
-  worker.postMessage([glue, module, memory, work]);
+  worker.postMessage([glue, module, memory, work, kind === "own"]);
+  return () => {
+    if (!finished) {
+      console.warn("Gausswerk worker ended");
+      end(false);
+    }
+  };
 }
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
@@ -65,7 +74,7 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
       self.close();
       return;
     }
-    const [glue, module, memory, work] = event.data;
+    const [glue, module, memory, work, own] = event.data;
     let ok = false;
     try {
       // wasm-bindgen runs `main` on the first thread only.
@@ -74,7 +83,7 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
         await bindings.default({ module_or_path: module, memory }),
       ]);
       const [bindings] = await ready;
-      ok = bindings.gw_threads_run(work);
+      ok = own ? await bindings.gw_threads_run_own(work) : bindings.gw_threads_run(work);
     } catch (e) {
       console.error("Gausswerk worker:", e);
     }

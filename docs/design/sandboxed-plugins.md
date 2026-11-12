@@ -847,8 +847,9 @@ Status: calls off the UI thread done natively (steps 1 to 3, below), and plugins
 manifests read, rights kept by id and plugins installed from a file on the desktop
 (see Finding and keeping plugins); on the web, plugins run on wcmp and are installed
 into the browser's storage (see Order), with their memory limited and calls marked
-(step 4), and their formats and jobs run in a second instance (step 6) in the
-single-threaded build; a worker per plugin and the rest planned. Worked out from two
+(step 4), and their formats and jobs run in a second instance (step 6): on the page's
+thread in the single-threaded build, and on a worker of the plugin's own in the threaded
+build (step 7, a spike), where a format's time limit and a job's cancel end the worker. Worked out from two
 spikes (2026-10-27, outside
 the repo) and a later discussion (2026-11-11). Three pieces: an engine to run components
 in the browser, a way to find, install and identify plugins (needed on the desktop too),
@@ -1155,9 +1156,60 @@ wasmtime, for its epoch and memory limits. Steps:
    a thread-local map, and the `Send + Sync` `Template` holds a key. The single-threaded
    build runs formats and jobs on the UI thread, where the plugin started; a job then
    holds the page until it's done, and can't be cancelled. The threaded build runs them
-   on workers, which have no side instance: they fail there, saying so, until calls can
-   be sent to the UI thread (or each plugin has its worker). Along with it, the host's
+   on workers, which have no side instance: there step 7 sends them to the plugin's own
+   worker. Along with it, the host's
    memory for a plugin (`Limits::host_memory`) is 2 GB on the web: 4 GB, natively's, is 0
    in wasm32's `usize`, which turned away every file a format read. Checked in
    Chromium: an `.xyz` file read by the example's format, its isolated-splats job, and a
    format that traps twice, then a file read by a side instance made again.
+7. **A worker per plugin for formats and jobs, threaded build** (spike 2026-11-12:
+   `lane.rs`, gw-threads' `spawn_own`). Every browser that has WebGPU has had Wasm
+   threads for years (Chrome/Edge 92, Firefox 79, Safari 15.2; they need the page
+   cross-origin isolated, which `isolation.js` sees to). The single-threaded build is the
+   fallback where isolation can't be had, so the threaded build's formats and jobs needn't
+   run on the page. They are already called from gw-threads workers (the loader's,
+   `Background`'s), which, unlike the page, may wait: each call goes to the plugin's own
+   worker and the caller waits for the answer. No API changes, no async variants, and no
+   change to wcmp: the worker instantiates through wcmp's promise in its own event loop.
+   - gw-threads: `spawn_own(make, done) -> Own` starts a worker (from the page) that runs
+     the future `make` makes there (`gw_threads_run_own`, `future_to_promise`), its
+     parallel loops on itself alone (a one-thread rayon pool on the current thread);
+     `Own::terminate` ends it (`worker.terminate()`). Futures there are woken from other
+     threads by wasm-bindgen-futures' multithreaded executor (`Atomics.waitAsync`, or its
+     polyfill, a worker per wait, where a browser lacks it).
+   - `lane.rs`: a plugin with formats or jobs gets a `Lane` (in its `Template`, replacing
+     the side instance there). The page's keeper (`spawn_local`) starts the worker,
+     which compiles the plugin's bytes, links them and makes the side instance (as
+     `side.rs`'s, reused, data afresh per call), then runs calls from an
+     `async_channel` one at a time. A caller sends a boxed closure and polls for the
+     answer (`std::time::Instant` and so `recv_timeout` don't exist on the web;
+     `thread::sleep` waits on an atomic): over the file time limit, or once the job's
+     progress is cancelled, it asks the keeper to end that generation of the worker,
+     waits until it's ended, and fails. The keeper terminates it and starts the next,
+     with a new channel; calls queued behind the one ended give up unrun. A trap ends
+     only the side instance, made again on the same worker. A host panic crashes the
+     worker: its waiting callers give up, and the next call has it started again.
+   - Checked in Chromium (release build, 16 threads; the pane hidden, so the page's
+     busy spans were measured with a `MessageChannel` ping instead of frames): a
+     1M-point `.xyz` (62 MB) read by the example's format, the page never busy over 30 ms
+     but for adding the layer (47 ms; a built-in PLY of the same splats, 48 ms); an
+     endless `read` stopped at its limit ("it ran for 60015 ms, over its time limit of
+     60000 ms"), the page answering menus meanwhile, then a file read on the new worker;
+     Select Brightest 10% as a job; the endless job cancelled (~80 ms), then the next job
+     on a new worker.
+   - Open, before it's more than a spike:
+     - Calls borrow from their caller (the file's bytes: `SplatFormat::read` takes
+       `&[u8]`), so the closure's lifetime is erased (`unsafe`). A caller returns only
+       once the answer came, its call was abandoned before it started, or its worker
+       ended. But `terminate` isn't synchronous: the thread may go on for a moment, so the
+       caller waits `GRACE` (100 ms) more, which is only safe in practice. To be sure,
+       calls should own what they read (the bytes in an `Arc`: a change to the formats'
+       traits in `gw-plugin-api`, not to WIT).
+     - A worker terminated while it holds a lock in the shared memory leaves it locked:
+       the allocator's would hang the app. The guest runs in memory of its own, so a call
+       stuck in the plugin's code holds none; one ended inside a host function might.
+     - The time limit counts from sending, so time queued behind another call counts.
+     - Its calls aren't marked (`CallMarks`): the limit and cancel stand in for them.
+     - Checked in Chromium only; Firefox's and Safari's `waitAsync` (or the polyfill)
+       not yet.
+     - The single-threaded build keeps step 6 (calls on the page, which they hold up).

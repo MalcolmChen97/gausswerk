@@ -14,8 +14,8 @@
 //! instances are kept in a thread-local map, and a [`crate::Template`]
 //! (which formats and jobs share, and which must be `Send + Sync`) holds
 //! only its [`Key`]. In the single-threaded web build formats and jobs run
-//! on the UI thread, where the plugin started; in the threaded one they run
-//! on workers, which have no side instance, and fail saying so.
+//! on the UI thread, where the plugin started; in the threaded one the side
+//! instance is on a worker of the plugin's own instead (`lane.rs`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ pub(crate) struct Side {
 }
 
 impl Side {
-    async fn make(source: &Source) -> engine::Result<Self> {
+    pub(crate) async fn make(source: &Source) -> engine::Result<Self> {
         let mut store = Store::new(&source.engine, (source.state)())?;
         let instance = (source.linker)
             .instantiate(&mut store, &source.component)
@@ -79,6 +79,7 @@ thread_local! {
     static SIDES: RefCell<HashMap<u64, Entry>> = RefCell::default();
 }
 
+#[cfg_attr(web_threads, allow(dead_code))]
 const STARTING: &str = "its formats and jobs are still starting: try again in a moment";
 const STARTING_AGAIN: &str =
     "its formats and jobs are starting again after it stopped: try again in a moment";
@@ -109,6 +110,7 @@ impl Drop for Key {
 /// Makes `key`'s side instance from `source`, waiting for the browser.
 /// Failing doesn't stop the plugin starting: its formats and jobs then fail,
 /// saying why.
+#[cfg_attr(web_threads, allow(dead_code))]
 pub(crate) async fn start(key: &Key, source: Source) {
     let source = Rc::new(source);
     SIDES.with(|sides| {
@@ -220,7 +222,7 @@ pub(crate) fn call<R>(
 /// `state` with what a call reads and writes taken from `fresh`: its
 /// handles' table stays (a call's handles are borrowed, gone when it
 /// returns), and its stderr's line.
-fn afresh(state: &mut State, fresh: State) {
+pub(crate) fn afresh(state: &mut State, fresh: State) {
     let State {
         file,
         mesh,

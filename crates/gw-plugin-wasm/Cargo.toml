@@ -62,6 +62,10 @@ anyhow = "1.0.100"
 js-sys = "0.3"
 # Makes a plugin's side instance again after it stopped (`side.rs`).
 wasm-bindgen-futures = "0.4"
+# The threaded web build's workers for formats and jobs (`lane.rs`), and
+# their calls.
+gw-threads.workspace = true
+async-channel = "2.5.0"
 
 [dev-dependencies]
 # Draws panels in tests, without a GPU.

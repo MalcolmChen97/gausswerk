@@ -4,8 +4,16 @@
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(wcmp)");
+    // The threaded web build (the `atomics` target feature on): formats and
+    // jobs run on a worker of the plugin's own (`lane.rs`).
+    println!("cargo::rustc-check-cfg=cfg(web_threads)");
+    let atomics = std::env::var("CARGO_CFG_TARGET_FEATURE")
+        .is_ok_and(|features| features.split(',').any(|f| f == "atomics"));
     let web = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32");
     if web || std::env::var_os("CARGO_FEATURE_WCMP").is_some() {
         println!("cargo::rustc-cfg=wcmp");
+    }
+    if web && atomics {
+        println!("cargo::rustc-cfg=web_threads");
     }
 }

@@ -42,6 +42,8 @@ mod format;
 mod gizmo;
 mod host;
 mod job;
+#[cfg(web_threads)]
+mod lane;
 mod manifest;
 // Used on wcmp only; its tests run everywhere.
 #[cfg_attr(not(wcmp), allow(dead_code))]
@@ -253,12 +255,9 @@ impl PluginHost {
     #[cfg(wcmp)]
     pub fn new(limits: Limits) -> engine::Result<Self> {
         let engine = engine::engine()?;
-        let mut linker = Linker::new(&engine);
-        bindings::FullPlugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        wasi::add_to_linker(&mut linker)?;
         Ok(Self {
+            linker: Rc::new(linker(&engine)?),
             engine,
-            linker: Rc::new(linker),
             limits,
             cache: None,
             marks: None,
@@ -428,6 +427,8 @@ impl PluginHost {
                 .iter()
                 .any(|name| name.starts_with("gausswerk:plugin/jobs@")),
             side: side::Key::new(),
+            #[cfg(web_threads)]
+            lane: None,
         };
         Ok(Prepared {
             template,
@@ -437,6 +438,8 @@ impl PluginHost {
                 linker: Rc::clone(&self.linker),
                 component,
                 marks: self.marks.clone(),
+                #[cfg(web_threads)]
+                bytes: Arc::new(self.limited(bytes)?),
             },
             path: path.to_owned(),
             cached,
@@ -467,6 +470,27 @@ impl PluginHost {
     }
 }
 
+/// `Send` in the threaded web build, where formats' and jobs' calls go to
+/// the plugin's worker (`lane.rs`); any type elsewhere. (An alias for the
+/// bound, as gw-threads' `MaybeSend`.)
+#[cfg(web_threads)]
+pub(crate) trait LaneSend: Send {}
+#[cfg(web_threads)]
+impl<T: Send> LaneSend for T {}
+#[cfg(not(web_threads))]
+pub(crate) trait LaneSend {}
+#[cfg(not(web_threads))]
+impl<T> LaneSend for T {}
+
+/// The host's functions, for wcmp to link a plugin to when it starts.
+#[cfg(wcmp)]
+fn linker(engine: &wcmp::Engine) -> engine::Result<Linker<State>> {
+    let mut linker = Linker::new(engine);
+    bindings::FullPlugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+    wasi::add_to_linker(&mut linker)?;
+    Ok(linker)
+}
+
 /// A plugin compiled and linked but not started ([`PluginHost::prepare`]):
 /// its rights can be shown to the user before any of its code runs.
 pub struct Prepared {
@@ -489,6 +513,9 @@ struct Linked {
     component: wcmp::Component,
     /// Where its calls are marked while they run, if anywhere.
     marks: Option<Rc<dyn CallMarks>>,
+    /// The component, its memories limited: its worker compiles it again.
+    #[cfg(web_threads)]
+    bytes: Arc<Vec<u8>>,
 }
 
 impl Prepared {
@@ -561,15 +588,31 @@ impl Prepared {
     /// [`Self::start`], waiting for the browser to instantiate the plugin.
     /// Its calls (asking what it adds, and all later ones) don't wait.
     #[cfg(wcmp)]
-    pub async fn start_async(self) -> engine::Result<WasmPlugin> {
+    pub async fn start_async(
+        #[cfg_attr(not(web_threads), allow(unused_mut))] mut self,
+    ) -> engine::Result<WasmPlugin> {
         let mut store = Store::new(&self.linked.engine, self.template.state())?;
         let linked = &self.linked;
         let instance = linked
             .linker
             .instantiate(&mut store, &linked.component)
             .await?;
+        let side = self.template.jobs || formats::Guest::new(&instance).is_ok();
+        // In the threaded build, on a worker of their own (`lane.rs`).
+        #[cfg(web_threads)]
+        if side {
+            let seed = lane::Seed {
+                bytes: Arc::clone(&linked.bytes),
+                name: self.template.name.clone(),
+                id: self.id().to_owned(),
+                limits: self.template.limits,
+                jobs: self.template.jobs,
+            };
+            self.template.lane = Some(lane::Lane::new(seed));
+        }
         // Its formats and jobs get an instance of their own (`side.rs`).
-        if self.template.jobs || formats::Guest::new(&instance).is_ok() {
+        #[cfg(not(web_threads))]
+        if side {
             let template = &self.template;
             let (name, limits, jobs) = (template.name.clone(), template.limits, template.jobs);
             let source = side::Source {
@@ -767,6 +810,10 @@ pub(crate) struct Template {
     /// Its formats' and jobs' instance, on wcmp (see `side.rs`).
     #[cfg(wcmp)]
     side: side::Key,
+    /// Its formats' and jobs' worker, in the threaded web build, if it has
+    /// either (`lane.rs`).
+    #[cfg(web_threads)]
+    lane: Option<lane::Lane>,
 }
 
 /// The data of a store for one instance of plugin `name`, which exports
@@ -817,7 +864,8 @@ impl Template {
     fn file_call(
         &self,
         file: format::FileState,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>
+        + LaneSend,
     ) -> Result<format::FileState, String> {
         self.mesh_call(
             |state| state.file = file,
@@ -829,14 +877,15 @@ impl Template {
     /// As [`Self::file_call`], for mesh formats: `setup` readies the store
     /// for `f`, and `take` takes what it made.
     #[cfg(wcmp)]
-    fn mesh_call<R>(
+    fn mesh_call<R: LaneSend>(
         &self,
-        setup: impl FnOnce(&mut State),
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>,
-        take: impl FnOnce(&mut State) -> R,
+        setup: impl FnOnce(&mut State) + LaneSend,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<(), String>>
+        + LaneSend,
+        take: impl FnOnce(&mut State) -> R + LaneSend,
     ) -> Result<R, String> {
         let limit = Some(self.limits.file_time);
-        side::call(&self.side, &self.name, limit, |side| {
+        let call = |side: &mut side::Side| {
             let side::Side { store, formats, .. } = side;
             let Some(guest) = formats else {
                 return Ok(Err("the plugin has no formats".into()));
@@ -844,7 +893,12 @@ impl Template {
             setup(store.data_mut());
             let result = f(guest, store)?;
             Ok(result.map(|()| take(store.data_mut())))
-        })
+        };
+        #[cfg(web_threads)]
+        if let Some(lane) = &self.lane {
+            return lane::call(lane, &self.name, limit, None, call);
+        }
+        side::call(&self.side, &self.name, limit, call)
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, with `file` in

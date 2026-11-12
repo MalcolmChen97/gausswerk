@@ -461,8 +461,9 @@
   the loader's when it registers (`register_late`), and its jobs go through `run_job` as
   any; in the single-threaded build both run on the UI thread (`Background` runs a job
   one poll after it's asked for, the loader parses inline), which is where
-  `gw-plugin-wasm` keeps the plugin's side instance. In the threaded build they run on
-  workers, which have none, and fail saying so.
+  `gw-plugin-wasm` keeps the plugin's side instance. In the threaded build they're
+  called from workers, which send them to the plugin's own worker (`lane.rs`, started
+  with `gw_threads::spawn_own`) and wait.
 - Plugin API: `Tool` and `Panel` traits get an `EditorContext` and emit `ToolAction`s
   (commands, selection steps, transform/lattice/layer previews, active layer, jobs, view jobs: `RunViewJob` renders a capture's views first).
   `SetSplatColors` sets the app's `splat_colors` (one for all plugins, shown to them as
@@ -781,6 +782,10 @@
     aren't. A pool worker that traps would leave the jobs waiting on it hanging, so
     `worker.js` ends every job worker running as crashed, and the next spawn starts a new
     pool (the old one's threads are leaked).
+  - `spawn_own(make, done)` (web only) starts a worker that runs the future `make` makes
+    there, in its event loop (so it can wait for the browser, and be woken from other
+    threads), its parallel loops on itself alone; `Own::terminate` ends it. For the
+    plugins' own workers (`gw-plugin-wasm`'s `lane.rs`).
   - Used by `Background` (jobs, bake placement, view work), the loader's web reading and
     saving (`parse_in_background`, `save_with`) and walk tiles. Parallel loops (gw-core,
     gw-io, gw-render) use rayon: on the background pool in those, else on the global pool.

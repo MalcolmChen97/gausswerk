@@ -166,7 +166,7 @@ impl Template {
     ) -> Result<JobOutput, JobError> {
         // What the job asked for: its actions and edits.
         type Asked = (Vec<Action>, Vec<Edit>);
-        let asked = crate::side::call(&self.side, &self.name, None, |side| {
+        let call = |side: &mut crate::side::Side| {
             let crate::side::Side { store, jobs, .. } = side;
             let Some(guest) = jobs else {
                 return Ok(Err("the plugin has no jobs".into()));
@@ -186,7 +186,15 @@ impl Template {
                 })
             })?;
             Ok::<_, engine::Error>(actions.map(|actions| -> Asked { (actions, edit::take(store)) }))
-        });
+        };
+        // In the threaded build on its worker, which cancelling ends.
+        #[cfg(web_threads)]
+        let asked = match &self.lane {
+            Some(lane) => crate::lane::call(lane, &self.name, None, Some(progress), call),
+            None => crate::side::call(&self.side, &self.name, None, call),
+        };
+        #[cfg(not(web_threads))]
+        let asked = crate::side::call(&self.side, &self.name, None, call);
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
