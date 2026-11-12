@@ -1251,7 +1251,9 @@ wasmtime, for its epoch and memory limits. Steps:
      - Each call's data is copied twice each way (encoded, then into the other memory),
        and each plugin with formats or jobs has a worker with the app's whole module
        (its static data, ~8 MB of memory, besides what its calls use).
-     - Checked in Chromium and Firefox (2026-11-12, by hand: the example plugins
-       install and work, and the page stays responsive through a big built-in job,
-       splats to mesh on part of a real scene), not yet Safari.
+     - Checked in Chromium and Firefox (2026-11-12, by hand in Firefox: the example
+       plugins install and work, the endless job is cancelled, the endless read stopped
+       at its time limit with the page answering meanwhile and the next read working,
+       and the page stays responsive through a big built-in job, splats to mesh on part
+       of a real scene), not yet Safari.
      - The single-threaded build keeps step 6 (calls on the page, which they hold up).
