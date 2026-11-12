@@ -2,7 +2,7 @@ Third-party licenses
 ====================
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
-  MIT License: 453
+  MIT License: 454
   Apache License 2.0: 40
   Unicode License v3: 19
   BSD 3-Clause "New" or "Revised" License: 6
@@ -18,21 +18,21 @@ Gausswerk uses the following crates, grouped by license. Each license's text fol
 Apache License 2.0
 
 Used by:
-  cranelift-bforest 0.137.0
-  cranelift-codegen-shared 0.137.0
-  cranelift-codegen 0.137.0
-  cranelift-control 0.137.0
-  cranelift-entity 0.137.0
-  cranelift-frontend 0.137.0
-  cranelift-native 0.137.0
+  cranelift-bforest 0.137.1
+  cranelift-codegen-shared 0.137.1
+  cranelift-codegen 0.137.1
+  cranelift-control 0.137.1
+  cranelift-entity 0.137.1
+  cranelift-frontend 0.137.1
+  cranelift-native 0.137.1
   regalloc2 0.15.2
   target-lexicon 0.13.5
-  wasmtime-environ 50.0.0
-  wasmtime-internal-cranelift 50.0.0
-  wasmtime-internal-fiber 50.0.0
-  wasmtime-internal-unwinder 50.0.0
-  wasmtime-wasi 50.0.0
-  wasmtime 50.0.0
+  wasmtime-environ 50.0.1
+  wasmtime-internal-cranelift 50.0.1
+  wasmtime-internal-fiber 50.0.1
+  wasmtime-internal-unwinder 50.0.1
+  wasmtime-wasi 50.0.1
+  wasmtime 50.0.1
 
 
                                  Apache License
@@ -1519,19 +1519,19 @@ Used by:
   ab_glyph 0.2.32
   ab_glyph_rasterizer 0.1.10
   accesskit_winit 0.32.2
-  cranelift-assembler-x64 0.137.0
-  cranelift-bitset 0.137.0
+  cranelift-assembler-x64 0.137.1
+  cranelift-bitset 0.137.1
   owned_ttf_parser 0.25.1
-  pulley-interpreter 50.0.0
-  pulley-macros 50.0.0
+  pulley-interpreter 50.0.1
+  pulley-macros 50.0.1
   spirv 0.4.0+sdk-1.4.341.0
-  wasmtime-internal-component-macro 50.0.0
-  wasmtime-internal-component-util 50.0.0
-  wasmtime-internal-core 50.0.0
-  wasmtime-internal-jit-icache-coherence 50.0.0
-  wasmtime-internal-versioned-export-macros 50.0.0
-  wasmtime-internal-wit-bindgen 50.0.0
-  wasmtime-wasi-io 50.0.0
+  wasmtime-internal-component-macro 50.0.1
+  wasmtime-internal-component-util 50.0.1
+  wasmtime-internal-core 50.0.1
+  wasmtime-internal-jit-icache-coherence 50.0.1
+  wasmtime-internal-versioned-export-macros 50.0.1
+  wasmtime-internal-wit-bindgen 50.0.1
+  wasmtime-wasi-io 50.0.1
 
 Apache License
 Version 2.0, January 2004
@@ -5779,6 +5779,7 @@ Used by:
   gw-io 0.2.0
   gw-plugin-api 0.2.0
   gw-plugin-example 0.2.0
+  gw-plugin-kit 0.2.0
   gw-plugin-wasm 0.2.0
   gw-render 0.2.0
   gw-threads 0.2.0

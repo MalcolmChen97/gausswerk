@@ -101,6 +101,8 @@ only.
 - **Splats show on DX12** without `dxcompiler.dll`: splat drawing, picking, selection and
   sky light didn't build with DX12's FXC shader compiler (Vulkan, the default, was fine).
 - Highlighting selected or locked mesh faces on DX12 no longer fails to build its pipeline.
+- Sandboxed plugins run on wasmtime 50.0.1, which fixes four security advisories
+  (RUSTSEC-2026-0420, -0422, -0423 and -0424).
 
 ## 0.2.0
 
