@@ -323,6 +323,9 @@ impl TrsFields {
     }
 }
 
+/// Size of one X, Y or Z field in the transform grid.
+const FIELD_SIZE: [f32; 2] = [54.0, 18.0];
+
 /// Shows editable XYZ fields. Returns (changed, still being edited).
 fn vec3_row(
     ui: &mut egui::Ui,
@@ -336,7 +339,7 @@ fn vec3_row(
     ui.label(label);
     for (axis, value) in [&mut v.x, &mut v.y, &mut v.z].into_iter().enumerate() {
         let r = ui.add_sized(
-            [54.0, 18.0],
+            FIELD_SIZE,
             DragValue::new(value)
                 .speed(speed)
                 .suffix(suffix)
@@ -398,8 +401,15 @@ fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool) -> 
         .spacing([6.0, 4.0])
         .show(ui, |ui| {
             ui.label("");
+            // Each header is centred in a cell as wide as the fields below
+            // it. (Not `vertical_centered`: a Grid gives its last column
+            // everything up to the panel's right edge, so "Z" would be
+            // centred in that instead of over its column.)
             for axis in ["X", "Y", "Z"] {
-                ui.vertical_centered(|ui| ui.label(egui::RichText::new(axis).weak()));
+                ui.add_sized(
+                    [FIELD_SIZE[0], 0.0],
+                    egui::Label::new(egui::RichText::new(axis).weak()),
+                );
             }
             ui.end_row();
             for (c, a) in [
@@ -661,6 +671,58 @@ impl Panel for TransformPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The X, Y and Z headers sit over their columns, Z (the grid's last
+    /// column) too, in a panel much wider than the grid.
+    #[test]
+    fn axis_headers_are_centred_over_their_fields() {
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = None;
+        // A Grid sizes its columns from the previous pass: run it twice.
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input(), |ui| {
+                let mut fields = TrsFields::IDENTITY;
+                trs_fields(ui, &mut fields, &mut false);
+            });
+            // No renderer takes the font atlas: dropping it unhandled panics.
+            out.textures_delta.clear();
+            output = Some(out);
+        }
+        // The centre x of each painted text, by its text.
+        let centres = |text: &str| -> Vec<f32> {
+            let mut xs: Vec<(f32, f32)> = output
+                .as_ref()
+                .unwrap()
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        let rect = t.visual_bounding_rect();
+                        Some((rect.center().y, rect.center().x))
+                    }
+                    _ => None,
+                })
+                .collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            xs.into_iter().map(|(_, x)| x).collect()
+        };
+        let headers = [centres("X"), centres("Y"), centres("Z")].map(|c| c[0]);
+        // The Position row is the first row of zeros.
+        let fields = &centres("0.00")[..3];
+        for (header, field) in headers.iter().zip(fields) {
+            assert!(
+                (header - field).abs() < 2.0,
+                "header at x {header}, its field at x {field}"
+            );
+        }
+    }
 
     #[test]
     fn scale_fields_stop_short_of_zero() {
