@@ -6413,6 +6413,64 @@ fn level_tool_levels_the_plane_through_clicked_points() {
 }
 
 #[test]
+fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
+    // The grid stands upright (square to Z; up is −Y), turned 20° about up.
+    let turn = glam::Quat::from_rotation_y(20f32.to_radians());
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        *p = (turn * glam::Vec3::from(*p)).to_array();
+    }
+    let heights_before: Vec<f32> = cloud.positions.iter().map(|p| p[1]).collect();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Level").scroll_to_me();
+    for _ in 0..4 {
+        harness.step();
+    }
+    harness.get_by_label("Level").click();
+    harness.step();
+    // The options bar shows the new tool's options from the next frame.
+    harness.run_steps(2);
+    let mode = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::ComboBox)
+        .value("Floor");
+    harness.get(mode).click();
+    harness.run_steps(2);
+    harness.get_by_label("Wall").click();
+    harness.step();
+    for (x, y) in [(-0.5, -0.5), (0.5, -0.4), (0.0, 0.5)] {
+        let at = screen_pos(&harness, turn * glam::Vec3::new(x, y, 0.0));
+        click_and_pick(&mut harness, at, Modifiers::NONE);
+    }
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    // Every splat is now at one depth along Z, the nearest axis, and at the
+    // height it had: the scene turned about up only.
+    let d = doc(&harness);
+    let m = d.layer_matrix(0);
+    let moved: Vec<glam::Vec3> = d
+        .splats()
+        .positions
+        .iter()
+        .map(|p| m.transform_point3((*p).into()))
+        .collect();
+    let depths = moved.iter().map(|p| p.z);
+    let spread =
+        depths.clone().fold(f32::NEG_INFINITY, f32::max) - depths.fold(f32::INFINITY, f32::min);
+    assert!(spread < 0.02, "{spread}");
+    for (p, h) in moved.iter().zip(&heights_before) {
+        assert!((p.y - h).abs() < 1e-3, "{} vs {h}", p.y);
+    }
+    harness.get_by_label_contains("Turned by 20.");
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
+}
+
+#[test]
 fn align_tool_fits_a_layer_to_point_pairs() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

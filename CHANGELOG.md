@@ -24,6 +24,9 @@ only.
   splats and mesh vertices near the selection follow it, less the farther they are (out
   to the Radius; `[` and `]` change it), so a moved patch bends the ground around it
   instead of tearing away. The live preview shows the result as it will be.
+- **Align heading**: the Level tool's Wall mode turns the scene about the up axis only, so a
+  levelled floor stays level, until a clicked wall faces along an axis (the nearest one,
+  or +X, −Z and so on). Click the wall once, or two points along it, or three or more on it.
 
 ### Changed
 

@@ -302,6 +302,16 @@
   field has focus) applies
   `SceneMove::level` like Level Scene, then clears the points so undo undoes the levelling
   (while there are points, the tool's undo takes back the last one).
+  Its Wall mode (the Floor / Wall box first in the options bar; switching clears the points) aligns the
+  heading instead: `wall_facing` gives the wall's point and facing normal, turned toward the
+  camera at the clicks (`SurfacePoint::eye`): one click's surface fit, two points' line
+  (`up × along`, refused when more than 60° from level), or `Plane::through` three or more;
+  a facing within 30° of up is refused ("Not a wall"). `SceneMove::heading` turns about up
+  only (signed angle between the horizontal parts, so a 180° turn can't tip the scene) to
+  the "Faces" choice: the nearest of `scene_setup::horizontal_axes(up)` (≤ 45°), or one of
+  them (a choice no longer square to up, after the up axis changed, falls back to the
+  nearest). The viewport draws the wall's heading and the target axis (dashed, in the
+  axis's color) from the wall's point, and "Off by"; applied as "Align Heading".
 - Align tool (`gw_plugin_align::AlignTool`, Transform group, no key; fit in `gw_core::align`): the
   subject is the transform target (the selection, else the active layer), the reference is
   whatever else is clicked. Clicks alternate: a point on the subject, then the same spot on

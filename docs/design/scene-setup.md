@@ -113,8 +113,12 @@ Applying the level:
    meshes included. Captures (`CaptureRef`) live in layer space, so they follow.
    Preview it with `preview_layer` per layer before committing.
 
-A natural follow-up is **Align heading**: pick two points along a wall, then yaw about up so
-that direction becomes +X. It works the same way with a different rotation.
+**Align heading** (done, the Level tool's Wall mode): once the floor is level, click a wall
+(once, two points along it or three or more on it) and the scene turns about up only, so the
+wall's front faces along a horizontal axis: the nearest one by default (at most 45°), or one
+chosen. `SceneMove::heading` takes the horizontal parts of the wall's facing and the target
+axis and turns by the signed angle between them about up (not `from_rotation_arc`, which for
+opposite directions may pick an axis that tips the scene over). Applied like levelling.
 
 ## 3. Crop volume
 

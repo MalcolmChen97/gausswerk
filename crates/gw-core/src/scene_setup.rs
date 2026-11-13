@@ -49,6 +49,34 @@ pub fn plane_through(points: &[Vec3]) -> Option<(Vec3, Vec3)> {
     Some((centroid, flat_normal(covariance)?))
 }
 
+/// `v` with its part along `up` (unit) taken out, unit length; `None` if
+/// little is left (`v` within 1° of `up`).
+fn horizontal(v: Vec3, up: Vec3) -> Option<Vec3> {
+    let flat = v - up * v.dot(up);
+    (flat.length() > v.length() * 0.0175).then(|| flat.normalize())
+}
+
+/// The world axes square to `up` (±X, ±Y, ±Z): the four headings a wall can
+/// be squared to when `up` is one of the axes, as the scene's up always is.
+pub fn horizontal_axes(up: Vec3) -> impl Iterator<Item = Vec3> {
+    [
+        Vec3::X,
+        Vec3::NEG_X,
+        Vec3::Y,
+        Vec3::NEG_Y,
+        Vec3::Z,
+        Vec3::NEG_Z,
+    ]
+    .into_iter()
+    .filter(move |a| a.dot(up).abs() < 0.5)
+}
+
+/// The axis of [`horizontal_axes`] nearest `facing`'s heading: turning
+/// to it takes at most 45°.
+pub fn nearest_axis(facing: Vec3, up: Vec3) -> Option<Vec3> {
+    horizontal_axes(up).max_by(|a, b| a.dot(facing).total_cmp(&b.dot(facing)))
+}
+
 /// A world-space move of the whole scene: `p ↦ scale · rotation · p +
 /// translation`. Turning, uniform scaling and moving keep each layer's
 /// transform a [`Trs`], so it is applied exactly, not through a matrix
@@ -82,6 +110,25 @@ impl SceneMove {
             scale: 1.0,
             translation,
         }
+    }
+
+    /// Turns about `up` (only, so a level floor stays level), about `pivot`,
+    /// so that `facing`'s horizontal part points along `target`'s. `None` if
+    /// either is (nearly) along `up`, which leaves no heading to turn.
+    pub fn heading(facing: Vec3, pivot: Vec3, up: Vec3, target: Vec3) -> Option<Self> {
+        let up = up.normalize();
+        let from = horizontal(facing, up)?;
+        let to = horizontal(target, up)?;
+        // The signed angle about `up`, rather than `from_rotation_arc`: for
+        // opposite directions that picks any axis square to them, which
+        // could tip the scene over instead of turning it round.
+        let angle = up.dot(from.cross(to)).atan2(from.dot(to));
+        let rotation = Quat::from_axis_angle(up, angle);
+        Some(Self {
+            rotation,
+            scale: 1.0,
+            translation: pivot - rotation * pivot,
+        })
     }
 
     /// Scales by `factor` about `center` (which stays put).
@@ -320,6 +367,41 @@ mod tests {
         let floored = SceneMove::level(normal, pivot, up, true);
         assert!(floored.point(pivot).dot(up).abs() < 1e-5);
         assert!((l.angle_degrees() - normal.angle_between(Vec3::Y).to_degrees()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_heading_turns_about_up_only() {
+        for up in [Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+            // A wall facing 20° off an axis, leaning a little.
+            let side = horizontal_axes(up).next().unwrap();
+            let lean = Quat::from_axis_angle(up.cross(side), 0.1);
+            let facing = Quat::from_axis_angle(up, 0.35) * (lean * side);
+            let pivot = Vec3::new(1.0, -2.0, 3.0);
+            for target in horizontal_axes(up) {
+                let m = SceneMove::heading(facing, pivot, up, target).unwrap();
+                // Up stays up, the pivot stays put.
+                assert!((m.rotation * up).abs_diff_eq(up, 1e-5), "{up} {target}");
+                assert!(m.point(pivot).abs_diff_eq(pivot, 1e-5));
+                // The facing's heading is now the target's.
+                let turned = horizontal(m.rotation * facing, up).unwrap();
+                assert!(turned.abs_diff_eq(target, 1e-5), "{turned} vs {target}");
+            }
+            // The nearest axis is 20° away.
+            let near = nearest_axis(facing, up).unwrap();
+            assert_eq!(near, side);
+            let m = SceneMove::heading(facing, pivot, up, near).unwrap();
+            assert!((m.angle_degrees() - 0.35f32.to_degrees()).abs() < 1e-2);
+        }
+        // Facing straight up (a floor) has no heading.
+        assert!(SceneMove::heading(Vec3::Y, Vec3::ZERO, Vec3::Y, Vec3::X).is_none());
+        assert_eq!(horizontal_axes(Vec3::NEG_Z).count(), 4);
+    }
+
+    #[test]
+    fn a_heading_can_turn_right_round() {
+        let m = SceneMove::heading(Vec3::X, Vec3::ZERO, Vec3::Y, Vec3::NEG_X).unwrap();
+        assert!((m.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-5));
+        assert!((m.rotation * Vec3::X).abs_diff_eq(Vec3::NEG_X, 1e-5));
     }
 
     #[test]
