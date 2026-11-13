@@ -42,16 +42,20 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       # With sandboxed plugins (wasm-plugins), loaded from `plugins/` next to the exe.
-      - run: cargo build --release -p gausswerk -p gw-cli --features gausswerk/wasm-plugins
+      # The dist profile (root Cargo.toml) is release made smaller. Stripped: no
+      # symbol table in the Linux binary (the Windows one keeps its symbols in the
+      # .pdb, which isn't shipped); panic messages keep their file and line.
+      - run: cargo build --profile dist -p gausswerk -p gw-cli --features gausswerk/wasm-plugins
+        env: { CARGO_PROFILE_DIST_STRIP: "symbols" }
       - name: Package
         shell: bash
         run: |
           mkdir pkg
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/gausswerk.exe target/release/gwcli.exe LICENSE pkg/
+            cp target/dist/gausswerk.exe target/dist/gwcli.exe LICENSE pkg/
             7z a gausswerk-${{ github.ref_name }}-windows-x64.zip ./pkg/*
           else
-            cp target/release/gausswerk target/release/gwcli LICENSE pkg/
+            cp target/dist/gausswerk target/dist/gwcli LICENSE pkg/
             tar czf gausswerk-${{ github.ref_name }}-linux-x64.tar.gz -C pkg .
           fi
       - uses: actions/upload-artifact@v4
@@ -71,9 +75,9 @@ jobs:
       # the threaded page opens that one where it can't be cross-origin isolated
       # (crates/gausswerk/web/isolation.js). A relative public URL lets the builds
       # be served from any folder. Both load sandboxed plugins (wasm-plugins), kept
-      # in the browser's storage.
-      - run: bash crates/gausswerk/trunk-threads.sh build --release --features wasm-plugins --public-url ./ --dist web-dist
-      - run: trunk build --release --features wasm-plugins --public-url ./ --dist web-dist/single-thread
+      # in the browser's storage. `--release` runs wasm-opt; the cargo profile is dist.
+      - run: bash crates/gausswerk/trunk-threads.sh build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist
+      - run: trunk build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist/single-thread
       - run: cd web-dist && zip -r ../gausswerk-${{ github.ref_name }}-web.zip .
       - uses: actions/upload-artifact@v4
         with: { name: web, path: "gausswerk-*" }

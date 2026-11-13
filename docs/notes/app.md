@@ -735,6 +735,34 @@
   scrolled to the button (`scroll_to_me` + steps, it animates) in the 900 × 600 test window.
 - Windows: release builds use `windows_subsystem = "windows"` (no console window); startup
   errors and (in release) panics are shown in an `rfd` message box. Debug builds keep the console.
+- Release size: `release.yml` builds with the `dist` profile (root `Cargo.toml`): `release`
+  plus fat LTO, one codegen unit, and the plugin engines (wasmtime, Cranelift,
+  wasmparser, wcmp) at `opt-level = "s"`; the native job strips symbols
+  (`CARGO_PROFILE_DIST_STRIP`; not in the profile, since stripping a wasm module removes
+  its `target_features` section and wasm-opt then rejects the bulk-memory it uses); `log`'s `release_max_level_info` drops debug/trace
+  logging from every crate without debug assertions. Measured 2026-11-13 (Windows exe with
+  `wasm-plugins`, single-thread web wasm after `wasm-opt -Oz`, sizes raw / gzip -9):
+
+  | build | exe | wasm |
+  |---|---|---|
+  | `release` (thin LTO) | 51.4 / 18.1 MB | 24.5 / 8.57 MB |
+  | + fat LTO, 1 codegen unit | 45.9 / 17.0 | 22.3 / 7.65 |
+  | + log cap | 44.4 / 16.4 | |
+  | + engines at `s` (= `dist`) | ~40.4 / ~15.3 | 21.2 / 7.39 |
+
+  gwcli on an 8.2M-splat PLY: fat LTO decimates ~5% faster, convert/SOG unchanged; a full
+  build takes ~400 s instead of ~160 s. Not taken (measured on top of fat LTO):
+  `opt-level = "s"` everywhere (exe 32.9 MB, wasm 15.4 / 6.01 MB; `"z"` 14.7 / 5.61) slows
+  decimate ~20% and SOG writing ~50%; `"s"` for all dependencies but the workspace at 3
+  (exe 38.7 MB, wasm 21.0 MB) costs gwcli nothing but puts egui and wgpu-core at `s`,
+  untimed; `panic = "abort"` (exe 34.2 MB) would make a panicking save, format or job end
+  the app instead of being caught (`catch_unwind` in `loader.rs` and `gw-threads`); leaving
+  out wgpu's GL backend saves only 0.6 MB; `wasm-opt --converge` saves 0.08% in 12 minutes
+  instead of one. Of the wasm's code (before wasm-opt) the plugin engine is ~22% (wcmp
+  3.2 MB, wasmparser 1.2, wasmtime-environ and wasmprinter 0.4 each: wcmp needs
+  wasmtime-environ's `compile`), ron (eframe's persistence) 1.1 MB. Of its data, fonts are
+  ~2.6 MB: egui's defaults (other themes, emoji), Phosphor (whole, as sandboxed plugins
+  name any icon), Manrope and JetBrains Mono. Without `wasm-plugins` the exe is 28.5 MB.
 - Icon (`gausswerk/src/icon.rs`): a bell curve over an orange splat, drawn procedurally at any
   size (window icon rendered at startup). `cargo run -p gausswerk --example icon` writes
   `assets/icon.ico` (16–256 px; embedded in the exe by `build.rs` via `winresource`, and the

@@ -52,6 +52,8 @@ only.
 - In the threaded web build, edits on big scenes **use every core**: the work after each
   selection or edit, GPU uploads and SH band counts no longer run on the page's main
   thread alone.
+- **Smaller downloads**: the Windows app is about a fifth smaller (51 → 40 MB) and the web
+  app's download about 14% smaller, and decimating is a little faster.
 
 ### Plugin API
 

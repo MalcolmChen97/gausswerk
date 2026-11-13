@@ -111,7 +111,9 @@ gw-plugin-clipboard = { workspace = true, optional = true }
 gw-plugin-edit-menu = { workspace = true, optional = true }
 gw-plugin-attributes = { workspace = true, optional = true }
 gw-plugin-view-menu = { workspace = true, optional = true }
-log = "0.4.34"
+# Builds without debug assertions (release, dist) leave out the debug and
+# trace logging of every crate (wgpu's, naga's, wasmtime's): ~1 MB natively.
+log = { version = "0.4.34", features = ["release_max_level_info"] }
 rfd = "0.17.2"
 glam.workspace = true
 rayon.workspace = true
