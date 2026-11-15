@@ -82,6 +82,15 @@ only.
   to build them from with `..` so that fields added later get their defaults. "Across
   releases" in `docs/plugins.md` says how to write a plugin that keeps building as the
   API grows.
+- **Features' algorithms left `gw_core`**, which keeps the data model and what several
+  crates share. Those that more than their plugin runs are crates of their own in
+  `crates/ops/`: `gw_core::meshing` is `gw_op_meshing`, `decimate` is `gw_op_decimate`,
+  `collision` is `gw_op_collision`. The others moved into their plugin: `fill` to
+  `gw_plugin_fill::fill`, `visibility` to `gw_plugin_outer_shell::visibility`, `relight`
+  to `gw_plugin_lighting::relight`, and `plane` to `gw_plugin_kit::plane`. New in
+  `gw_core`: `kdtree` and `parallel` (k-d tree and parallel loops reporting progress), and
+  public `primitive::{logit, sigmoid, Rng}`, `transform::decompose_covariance` and
+  `attributes::view_dependence`.
 
 ### Sandboxed plugins
 

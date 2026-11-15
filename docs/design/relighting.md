@@ -141,7 +141,7 @@ disclaimer:
 - **View-dependent splats** (reflections, shiny materials). Their SH rest holds
   highlights and sky reflections at fixed places, and relighting can't move
   them. The Lighting panel lists relit splat layers whose opacity is more than
-  5 % in view-dependent splats (`gw_core::relight::layer_reports`: sampled; the
+  5 % in view-dependent splats (`gw_plugin_lighting::relight::layer_reports`: sampled; the
   measure of the *View-dependent color* attribute above 0.15, which a matte
   marble statue's 95th percentile stays under), e.g. "⚠ Car: 18 %
   view-dependent: relit as matte, highlights stay". It's measured only while

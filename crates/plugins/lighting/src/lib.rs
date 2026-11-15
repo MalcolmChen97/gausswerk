@@ -3,6 +3,8 @@
 //! meshes; splats keep the light they were captured in unless relit, though
 //! contact shadows darken them either way.
 
+pub mod relight;
+
 use gw_core::Document;
 use gw_core::environment::ToneMapping;
 use gw_core::mesh::Id;
@@ -306,7 +308,7 @@ struct RelightWarning {
     view_dependent: f32,
 }
 
-/// Measures the relit layers (`gw_core::relight`) again only when the
+/// Measures the relit layers ([`relight`]) again only when the
 /// document changes, and only while asked (relighting is on).
 #[derive(Default)]
 struct RelightWarnings {
@@ -320,7 +322,7 @@ impl RelightWarnings {
         let key = (doc.id(), doc.revision());
         if self.key != Some(key) {
             self.key = Some(key);
-            let reports = gw_core::relight::layer_reports(doc);
+            let reports = crate::relight::layer_reports(doc);
             self.warnings = doc
                 .layers()
                 .iter()
@@ -328,7 +330,7 @@ impl RelightWarnings {
                 .filter(|(layer, _)| layer.relit)
                 .filter_map(|(layer, report)| {
                     let share = report?.view_dependent;
-                    (share > gw_core::relight::WARN_SHARE).then(|| RelightWarning {
+                    (share > crate::relight::WARN_SHARE).then(|| RelightWarning {
                         layer: layer.name.clone(),
                         view_dependent: share,
                     })

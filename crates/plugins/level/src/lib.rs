@@ -8,10 +8,10 @@
 //! the same from a selected patch.
 
 use glam::Vec3;
-use gw_core::plane::{FitError, Plane};
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
+use gw_plugin_kit::plane::{FitError, Plane};
 
 use gw_plugin_kit::overlay::{label, to_screen};
 use gw_plugin_kit::widgets::AXIS_COLORS;

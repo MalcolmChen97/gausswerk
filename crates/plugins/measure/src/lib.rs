@@ -8,10 +8,10 @@
 //! depend on clicking two points exactly above each other.
 
 use glam::Vec3;
-use gw_core::plane::Plane;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
+use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::overlay::{label, to_screen};

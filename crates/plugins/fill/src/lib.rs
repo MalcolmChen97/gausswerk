@@ -1,7 +1,9 @@
 //! The Fill Holes panel: patches holes in a selected, roughly flat surface
-//! (see `gw_core::fill`), as a new layer.
+//! (see [`fill`]), as a new layer.
 
-use gw_core::fill::{FillSettings, FillSource};
+pub mod fill;
+
+use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{AddLayer, Layer};
 use gw_plugin_api::egui;

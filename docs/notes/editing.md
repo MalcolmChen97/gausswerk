@@ -281,7 +281,7 @@
   a time (each asked once the last answered: asking per move had picks replaced in the app's
   queue and no answers until the cursor stopped, 1–2 s on the house), re-asked only when the
   cursor or the view moves, and not while a click's pick is out.
-- Planes from clicks (`gw_plugin_kit::PlanePicker`, on `gw_core::plane`): a `SurfacePicker`
+- Planes from clicks (`gw_plugin_kit::PlanePicker`, on `gw_plugin_kit::plane`): a `SurfacePicker`
   whose clicks also fit the plane of the surface around them (`fit_surface`), within the
   "Fit area" radius (points on screen, 25 by default, turned into world units at the
   clicked depth along the camera's right; the hover ring shows it). If faces of a shown

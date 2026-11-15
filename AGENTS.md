@@ -35,7 +35,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 
 | Crate | Responsibility |
 |---|---|
-| `gw-core` | Data model: `SplatCloud` (structure-of-arrays), selection, commands/undo. **No GPU/UI deps.** |
+| `gw-core` | Data model: `SplatCloud` (structure-of-arrays), layers, selection, commands/undo, and what several crates share (bounds, transforms, k-d tree, parallel loops). No feature's algorithms. **No GPU/UI deps.** |
 | `gw-io` | Import/export: PLY (custom parser), `.splat`, `.spz`, SOG; glTF/OBJ meshes. Planned: glTF Gaussian splatting extension, `.ksplat`, compressed PLY. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
@@ -51,6 +51,11 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 ## Architecture rules
 
 - Tools operate on `gw-core` data; the renderer only mirrors that data to the GPU.
+- A feature's algorithms live with its plugin, in a module of the plugin crate that
+  doesn't use egui (`plugins/fill/src/fill.rs`). When more than the plugin runs one
+  (gwcli, the app, another crate's tests), it becomes a crate in `crates/ops/`, on
+  `gw-core` alone, which they all depend on. `gw-core` keeps the data model and what
+  several crates share: a module there that one plugin uses belongs in that plugin.
 - Splats are stored as a structure of arrays (SoA). Values are stored as in 3DGS PLY files
   (log-scales, pre-sigmoid opacity, SH DC + rest).
 - Use per-splat state flags (selected / hidden / locked / deleted), as SuperSplat does.

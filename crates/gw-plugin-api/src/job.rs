@@ -87,7 +87,8 @@ impl From<&str> for JobError {
 /// `Send` means it may be moved to another thread, and `'static` that it
 /// borrows nothing from the caller, which may be gone by the time it runs:
 /// it must own (`move`) everything it uses. Data from the document has to be
-/// copied out first, e.g. with `gw_core::fill::FillSource::gather`.
+/// copied out first, as the Fill Holes plugin does with `FillSource::gather`
+/// (`crates/plugins/fill/src/fill.rs`).
 pub type JobWork = Box<dyn FnOnce(&Progress) -> Result<JobOutput, JobError> + Send + 'static>;
 
 /// A job for the app to run ([`crate::ToolAction::RunJob`]).

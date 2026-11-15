@@ -3,8 +3,8 @@
 //! world points ([`SurfacePicker`]), or the points with the plane of the
 //! surface around each ([`PlanePicker`]).
 
+use crate::plane::{FitError, Plane, SurfaceFit, fit_surface};
 use glam::{Mat4, Vec3};
-use gw_core::plane::{FitError, Plane, SurfaceFit, fit_surface};
 use gw_core::scene_setup::SceneMove;
 
 use crate::overlay::{label, to_screen};
@@ -173,7 +173,7 @@ pub fn plane_of(points: &[SurfacePoint]) -> Result<Plane, &'static str> {
 }
 
 /// Like [`SurfacePicker`], and each click also finds the plane of the
-/// surface around it ([`gw_core::plane::fit_surface`]), within
+/// surface around it ([`crate::plane::fit_surface`]), within
 /// [`Self::radius`] points on screen of the click. For tools that need a
 /// surface's direction, not just a point: Measure's From plane, Level.
 pub struct PlanePicker {

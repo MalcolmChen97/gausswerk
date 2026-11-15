@@ -490,10 +490,7 @@ impl<'a> Evaluator<'a> {
 /// higher SH bands add. Real SH are orthonormal over the sphere, so the mean
 /// square of Σ cₖ Yₖ is Σ cₖ² / 4π. `rest` is channel-major as in PLY files;
 /// the layer's `color` matrix applies to it as to the base color.
-pub(crate) fn view_dependence(
-    rest: impl ExactSizeIterator<Item = f32> + Clone,
-    color: Mat3,
-) -> f32 {
+pub fn view_dependence(rest: impl ExactSizeIterator<Item = f32> + Clone, color: Mat3) -> f32 {
     let per_channel = rest.len() / 3;
     if per_channel == 0 {
         return 0.0;

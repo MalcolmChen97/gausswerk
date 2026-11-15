@@ -5,8 +5,8 @@ Every feature in Gausswerk, built-in or not, is added through the plugin API
 plugins too, a crate each in `crates/plugins/` (Crop is `crates/plugins/crop`, the crate
 `gw-plugin-crop`), and they use the same API you will, with the same limits: each depends
 on `gw-plugin-api` and its helper crate `gw-plugin-kit` only (formats and capture also on
-`gw-io`), never on another plugin or the app, which reaches them only through the
-registry. A test in the app checks this (`builtin_plugins_keep_to_the_plugin_api`). So if
+`gw-io`, and some on a headless algorithm crate in `crates/ops/`), never on another plugin
+or the app, which reaches them only through the registry. A test in the app checks this (`builtin_plugins_keep_to_the_plugin_api`). So if
 a built-in needs something, so will you, and it goes into the API for everyone.
 
 The two crates split what a plugin gets:
@@ -50,6 +50,14 @@ document, commands, undo), `glam`, `egui`, `serde`, `serde_json` and
 `transform_gizmo_egui`. Import them through it (`use gw_plugin_api::glam::Vec3;`)
 rather than adding your own dependencies on them. If you need another crate, it must
 have a permissive license (see "Rules" below).
+
+Your feature's algorithm belongs in your crate, in a module of its own that doesn't use
+egui, so it can be tested without the UI: Fill Holes keeps its in
+`crates/plugins/fill/src/fill.rs`, and its panel in `lib.rs`. An algorithm that something
+besides the plugin runs too, such as `gwcli`, goes in a crate of its own in `crates/ops/`
+instead, on `gw-core` alone, which the plugin and the others depend on: decimating is in
+`crates/ops/decimate` (`gw-op-decimate`). `gw-core` itself holds the data model and what
+several crates share, not features.
 
 The crate has one `Plugin`, which registers everything else:
 
@@ -671,7 +679,7 @@ In `gw-plugin-kit`:
   with any painter (`ctx.painter` in a tool's `update` or an overlay).
 - `SurfacePicker`: hover and click points on the surface (splats or meshes).
 - `PlanePicker`: the same, and each click also fits the plane of the surface around it
-  (`SurfacePoint { point, fit, eye }`, the fit a `gw_core::plane::SurfaceFit`);
+  (`SurfacePoint { point, fit, eye }`, the fit a `gw_plugin_kit::plane::SurfaceFit`);
   `plane_of(&clicks)` makes one `Plane` of them (the first click's fit, or the plane
   through three or more). `radius_ui` is its "Fit area" setting. Measure's From plane and
   the Level tool use it.

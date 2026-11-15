@@ -18,15 +18,18 @@
 //! 4. One flat splat per hole cell, turned to the interpolated surface, tops
 //!    the coverage up.
 
+// gw-core and glam come through the plugin API, as for any plugin.
+use gw_plugin_api::{glam, gw_core};
+
 use std::collections::VecDeque;
 use std::ops::{Add, Mul};
 
 use glam::{Mat3, Quat, Vec2, Vec3};
 
-use crate::bounds::even_range;
-use crate::primitive::{SplatStyle, Surfel, logit, sh_dc_to_rgb, sigmoid, surfels_to_cloud};
-use crate::progress::{Cancelled, Progress, Span};
-use crate::{Document, SplatCloud, Trs};
+use gw_core::bounds::even_range;
+use gw_core::primitive::{SplatStyle, Surfel, logit, sh_dc_to_rgb, sigmoid, surfels_to_cloud};
+use gw_core::progress::{Cancelled, Progress, Span};
+use gw_core::{Document, SplatCloud, Trs};
 
 /// At most this many cells along each side of the grid; coarser cells are
 /// used for larger selections.
@@ -275,7 +278,7 @@ fn fill_sources(
         .filter(|&(i, j)| coverage[j * grid.nx + i] < target - 0.02)
         .collect();
 
-    let mut rng = crate::primitive::Rng::new(settings.seed);
+    let mut rng = gw_core::primitive::Rng::new(settings.seed);
     let mut surfels = Vec::with_capacity(cells.len());
     let mut fill_colors = Vec::with_capacity(cells.len());
     let mut opacities = Vec::with_capacity(cells.len());
@@ -529,7 +532,7 @@ fn donor(
     covered: &[bool],
     i: usize,
     j: usize,
-    rng: &mut crate::primitive::Rng,
+    rng: &mut gw_core::primitive::Rng,
 ) -> Option<(usize, usize)> {
     let mut radius = 2.0f32;
     let max_radius = grid.nx.max(grid.nz) as f32;
@@ -627,8 +630,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitive::rgb_to_sh_dc;
-    use crate::{Command, SelectionChange};
+    use gw_core::primitive::rgb_to_sh_dc;
+    use gw_core::{Command, SelectionChange};
 
     #[test]
     fn push_pull_interpolates_smoothly() {

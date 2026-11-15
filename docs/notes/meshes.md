@@ -66,7 +66,7 @@
   (`sun_size` degrees, 0.53: 16 shadow maps from a Vogel spiral over the disc,
   `soft_sun_visibility`; the frame's shadow map is off). 384 MB of maps during a bake. No
   bounce light (one map layer per direction would leak through roofs).
-- Outer Shell (Process panel, `gw_plugin_outer_shell::ShellPanel`; `gw_core::visibility`): splits off the faces
+- Outer Shell (Process panel, `gw_plugin_outer_shell::ShellPanel`; `gw_plugin_outer_shell::visibility`): splits off the faces
   of the active mesh layer that can't be seen from outside (a scan's interior, seen at most
   through windows or its open underside). Measure (a `run_job`; the result goes to the panel
   through an `Arc<Mutex<..>>`, keyed by document id, layer, and the scenes and transforms of it

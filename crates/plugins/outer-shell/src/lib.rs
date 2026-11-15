@@ -1,15 +1,17 @@
 //! The Outer Shell panel: selects the faces of a mesh layer that can't be
 //! seen from outside (the inside of a scanned building, seen at most through
-//! a window; see `gw_core::visibility`), to be fixed up with the selection
+//! a window; see [`visibility`]), to be fixed up with the selection
 //! tools and then split off or deleted.
+
+pub mod visibility;
 
 use std::sync::{Arc, Mutex};
 
+use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use glam::{Mat4, Vec3};
 use gw_core::faces::{FaceChange, split_off_selected_faces};
 use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
-use gw_core::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};

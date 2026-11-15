@@ -34,7 +34,7 @@
   shadow and exposure in linear light, then `display_color` (`tonemap.wgsl`, prepended to
   `splat.wgsl`) with `Relight::tone_mapping` (`params.w`); unrelit splats keep gamma 2.2 + clip. `FrameParams::relight` (app:
   `LightingSettings::relight`, env SH cached in `IrradianceCache`). Caveats measured, not just
-  stated: `gw_core::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
+  stated: `gw_plugin_lighting::relight::layer_reports` (sampled, 2 passes) → share of opacity in splats with
   `view_dependence` > 0.15 (a matte statue's 95th percentile was 0.13), warned in the Lighting
   tab above 5 %. `render_bench` takes `RELIGHT=1`. Sun shadows (`scene/sun.rs`, `splat/sun.rs`;
   with Hard shadows and `Relight::region` = the app's cached `scene_sphere`, or without

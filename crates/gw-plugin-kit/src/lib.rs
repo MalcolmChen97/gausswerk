@@ -14,6 +14,7 @@
 pub mod gizmo;
 pub mod overlay;
 mod picker;
+pub mod plane;
 pub mod widgets;
 
 pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
