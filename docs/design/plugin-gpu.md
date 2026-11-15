@@ -5,7 +5,9 @@ in the scene, but a few built-in features still need GPU code in the app and the
 written for them alone. This is the plan for the seams that let those features live in
 their plugins, and for what stays in the renderer and why.
 
-## What is built in now
+## What was built in
+
+Before step 1 (below), four features had GPU code of their own:
 
 | Feature (plugin) | What it does on the GPU | What is the feature's own |
 |---|---|---|
@@ -14,7 +16,7 @@ their plugins, and for what stays in the renderer and why.
 | Mesh bake (mesh-to-splats) | Shades sample points with the mesh pass's own lighting (sun shadow maps, sky occlusion, the environment) from many directions and fits SH (`gw-render/src/scene/bake.rs`, `bake.wgsl`) | Spacing, roughness floor, the splats' style |
 | Lattice preview (lattice) | Bends the selected splats inside the projection shader while a point is dragged (`project.wgsl`, also in `pick.wgsl`) | The lattice and its maths |
 
-The app has a `ToolAction` for each (`CaptureEnvironment`, `RunViewJob` with a
+The app had a `ToolAction` for each (`CaptureEnvironment`, `RunViewJob` with a
 `ViewDepthRequest`, `BakeMesh`, `PreviewLattice`), and its own code to drive them over
 frames (`app/capture.rs`, `app/jobs.rs`).
 
@@ -138,8 +140,9 @@ samples, and whose differences give the Jacobian. It needs no variants and works
 deformation, but the preview is only as fine as the grid, so it can differ a little from
 the command's result, and a 3D texture is one more binding in the passes above.
 
-Either waits until a second feature previews a deformation (a bend, twist or warp tool),
-which would also show which of the two fits.
+Decided (2026-11-15): the lattice stays as it is, with `ctx.preview_lattice` and its WGSL
+in the renderer. Either seam waits until a second feature previews a deformation (a bend,
+twist or warp tool), which would also show which of the two fits.
 
 ## What stays in the renderer: the bake
 
@@ -167,7 +170,7 @@ naga before the GPU sees it, results read back as plain data.
    splats-to-mesh plugins. `ToolAction::CaptureEnvironment`, `ViewDepthRequest` and the
    app's capture driver go. Tests: the renderer's (color and depth of a wall, through both
    target formats), the panorama's (CPU), and the app's existing capture and meshing ones.
-2. **Deform** (seam 2), with a test that the preview matches the command: when a second
-   feature needs it (above).
+2. **Deform** (seam 2), with a test that the preview matches the command. Not done: it waits
+   for a second feature that needs it (above).
 3. **Docs** with each step: `docs/plugins.md` ("Drawing the splats from a camera" came with
    step 1), "Not a seam yet", the CHANGELOG's Plugin API section.

@@ -805,7 +805,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color.rgb * alpha, alpha);
 }
 
-// Capture views' depth maps (`view_depth.rs`): the splats' view depth
+// Depth views (`views.rs`, `ViewOutput::Depth`): the splats' view depth
 // blended like a color (premultiplied, back to front), so r / g is the
 // expected depth and g the coverage. Alpha repeats g for the blend.
 @fragment
