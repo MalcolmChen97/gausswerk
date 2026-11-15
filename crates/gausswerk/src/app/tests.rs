@@ -7,6 +7,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
+use super::picking::{Pick, PickUse};
 use super::*;
 use gw_core::DepthLimit;
 use gw_plugin_api::{Job, JobHandle, JobOutput, icons};
@@ -2768,7 +2769,10 @@ fn click_with(
     set_modifiers(harness, Modifiers::NONE);
     for _ in 0..200 {
         let app = harness.state();
-        if app.pending_pick.is_none() && app.focus_anim.is_none() && app.pick_request.is_none() {
+        if app.picking.pending.is_none()
+            && app.picking.focus.is_none()
+            && app.picking.request.is_none()
+        {
             return;
         }
         harness.step();
@@ -6090,7 +6094,10 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
     for _ in 0..200 {
         harness.step();
         let app = harness.state();
-        if app.pending_pick.is_none() && app.queued_pick.is_none() && app.pick_request.is_none() {
+        if app.picking.pending.is_none()
+            && app.picking.queued.is_none()
+            && app.picking.request.is_none()
+        {
             // The tool reads the answer in its next frame.
             harness.step();
             return;
@@ -6247,7 +6254,9 @@ fn real_project_pick_latency() {
     let rect = harness.state().viewport_rect;
     let idle = |h: &Harness<'_, GausswerkApp>| {
         let app = h.state();
-        app.pending_pick.is_none() && app.queued_pick.is_none() && app.pick_request.is_none()
+        app.picking.pending.is_none()
+            && app.picking.queued.is_none()
+            && app.picking.request.is_none()
     };
     let wait = |h: &mut Harness<'_, GausswerkApp>| {
         let t = std::time::Instant::now();
@@ -6354,8 +6363,11 @@ fn measure_hover_keeps_up_with_a_moving_cursor() {
         harness.event(Event::PointerMoved(screen_pos(&harness, world)));
         harness.step();
         let app = harness.state();
-        assert!(app.queued_pick.is_none(), "frame {k}: a hover pick waits");
-        let ndc = app.pending_pick.as_ref().map(|p| p.ndc);
+        assert!(
+            app.picking.queued.is_none(),
+            "frame {k}: a hover pick waits"
+        );
+        let ndc = app.picking.pending.as_ref().map(|p| p.ndc);
         started += usize::from(ndc.is_some() && ndc != last);
         last = ndc;
     }
