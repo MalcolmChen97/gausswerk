@@ -1,0 +1,105 @@
+# Contributing to Gausswerk
+
+Gausswerk aims at hundreds of features, written by many people, so most of what follows is
+about keeping features apart: a new one should touch its own crate and little else.
+
+The rules in full are in [AGENTS.md](AGENTS.md) (written for coding agents, and as binding
+for people). How to add a feature through the plugin API is in
+[docs/plugins.md](docs/plugins.md), and how each existing area works is in
+[docs/notes/](docs/notes/), one note per area. Read the note for the area you're changing
+before you change it.
+
+## Setting up
+
+- Rust stable. `rust-toolchain.toml` installs it, with rustfmt, clippy and the
+  `wasm32-unknown-unknown` target, the first time you run `cargo`.
+- For the sandboxed-plugin tests: `rustup target add wasm32-wasip2` (without it those tests
+  skip themselves).
+- For the web build: [trunk](https://trunkrs.dev). The threaded web build also needs nightly
+  with `rust-src` (`crates/gausswerk/trunk-threads.sh`).
+- On Windows, a full build can run out of virtual memory ("paging file too small", os
+  error 1455): build with fewer jobs (`cargo build -j 4`).
+
+`cargo run` starts the app, `cargo run -p gw-cli -- --help` the command line, and
+`cd crates/gausswerk && trunk serve --open` the web app.
+
+## Where a change goes
+
+| You're adding | It goes in |
+|---|---|
+| A tool, panel, menu item, file format or GPU filter | A plugin crate of its own in `crates/plugins/` (`gw-plugin-<name>`, Cargo feature `plugin-<name>`), registered in `crates/gausswerk/src/app/plugins.rs::registry()`. Start from `crates/gw-plugin-example`. |
+| Its algorithm | A module of that plugin crate that doesn't use egui (like `plugins/fill/src/fill.rs`). |
+| An algorithm more than one crate runs (the CLI, the app, another crate's tests) | A crate of its own in `crates/ops/` (`gw-op-<name>`), on `gw-core` alone. |
+| Code two plugins share, or a plugin and the app | `gw-plugin-kit`, written on the plugin API's public items. |
+| Something a plugin can't do through the API yet | A new seam in `gw-plugin-api`, in a change of its own, then the feature on top. |
+| Data model: splats, layers, selection, commands | `gw-core`. A module there that only one plugin uses belongs in that plugin. |
+
+A built-in plugin depends on `gw-plugin-api` and `gw-plugin-kit` only (plus `gw-io` or
+`ops/*` crates if it needs them), never on another plugin or on the app. The test
+`builtin_plugins_keep_to_the_plugin_api` fails if it does.
+
+Some rules are easy to break without noticing:
+
+- **Every edit goes through a command** (`gw_core::Command`), so it can be undone.
+- **Keep the plugin API growable.** A struct plugins build gets a constructor or `Default`,
+  and built-in plugins fill it with `..` from that. An enum the app hands plugins that may
+  grow is `#[non_exhaustive]`. See "Across releases" in `docs/plugins.md`.
+- **The sandboxed-plugin contract (`gw-plugin-wasm/wit/gausswerk.wit`) only grows** within
+  its minor version, and every change bumps its patch version. `tests/compat.rs` checks it.
+- **The web is a target.** Write parallel loops with rayon, never `std::thread`. Never
+  share a `Mutex` between the UI thread and a job. Keep GPU buffers within per-device
+  limits. AGENTS.md, "Gotchas", has the rest.
+
+## Before you commit
+
+There is no CI yet, so run the checks yourself:
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin
+cargo test --workspace            # plain `cargo test` leaves out gw-cli
+cargo build -p gausswerk --target wasm32-unknown-unknown
+cargo deny check                  # licenses, advisories, sources
+```
+
+If you changed dependencies, also regenerate the notices the app shows:
+`cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt`.
+
+## Tests
+
+- Unit tests sit next to the code. Most features can be tested on a `Document` with a
+  `History`, with no GPU or UI.
+- End-to-end tests drive the real app with `egui_kittest`. They live in
+  `crates/gausswerk/src/app/tests/`, one module per area. Put yours behind your plugin's
+  feature.
+- GPU tests must use the shared device (`harness()` / `harness_with()` in the app's tests,
+  `device()` in gw-render's), never create their own: on NVIDIA, Vulkan devices created
+  side by side deadlock now and then.
+- Tests on real scenes are `#[ignore]`d and driven by `GAUSSWERK_TEST_*` variables. See
+  `docs/notes/testing.md`.
+- A new file reader goes into `crates/gw-io/tests/malformed_files.rs` too, which checks
+  that broken files are refused rather than crashing the app.
+
+## Docs
+
+- Update the note in `docs/notes/` for the area you changed, and `docs/plugins.md` when the
+  plugin API changes.
+- Add a line to `CHANGELOG.md` under "Unreleased", in the section it belongs to (Added,
+  Changed, Plugin API, Sandboxed plugins, Fixed). Write it for users: what they can do now,
+  not how it's done.
+
+## Commits
+
+One change per commit, with a subject of the form `Area: what changed`
+(`Measure: from a plane`, `gw-io: readers tested against broken files`) and a body that
+says why, when that isn't obvious.
+
+## License
+
+Gausswerk is MIT-licensed, and what you contribute is too (see the README). New
+dependencies must have a permissive license (`cargo deny check licenses` enforces the list
+in `deny.toml`). Never copy code from the original Inria 3DGS repositories
+(graphdeco-inria/gaussian-splatting, diff-gaussian-rasterization) or their forks: their
+license allows non-commercial research only. Their published maths and file layouts are
+fine to use. Code copied from a permissive project keeps its copyright notice in a comment.
