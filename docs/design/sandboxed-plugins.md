@@ -62,7 +62,8 @@ plugin sandbox, a Web Worker per plugin):
    plugin makes, so undo, validation and GPU work stay in the host.
 6. **Failures are contained.** Each call runs with a time limit (wasmtime epoch
    interruption: a clock thread bumps the engine's epoch every 10 ms, and generated code
-   traps once it passes the store's deadline) and each plugin with a memory limit
+   traps once it passes the store's deadline, a tick more than the limit, since the
+   next tick may come at once: a call is never stopped early, at most 10 ms late) and each plugin with a memory limit
    (`StoreLimits`). A trap (time out, out of memory, a guest panic) returns an error
    instead of taking down the app; the plugin is switched off for the session (its items
    grey out with the reason), since its state may be half-updated.

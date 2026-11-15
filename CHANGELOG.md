@@ -159,6 +159,7 @@ only.
 - Highlighting selected or locked mesh faces on DX12 no longer fails to build its pipeline.
 - Sandboxed plugins run on wasmtime 50.0.1, which fixes four security advisories
   (RUSTSEC-2026-0420, -0422, -0423 and -0424).
+- A sandboxed plugin's call is no longer stopped up to 10 ms before its time limit.
 
 ## 0.2.0
 

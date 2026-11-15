@@ -577,7 +577,7 @@ impl Prepared {
     #[cfg(not(wcmp))]
     pub fn start(self) -> engine::Result<WasmPlugin> {
         let mut store = self.template.store();
-        store.set_epoch_deadline(ticks(self.template.limits.time));
+        deadline(&mut store, ticks(self.template.limits.time));
         let instance = self.template.pre.instantiate(&mut store)?;
         self.started(store, instance)
     }
@@ -765,8 +765,12 @@ fn time_of(ticks: u64) -> Duration {
 /// plugin off once it returns (`Running::call`), and one that never returns
 /// leaves its mark ([`CallMarks`]).
 fn deadline(store: &mut Store<State>, ticks: u64) {
+    // One tick more: the clock's next tick may come right after the call
+    // starts, so `ticks` of them could make up to a tick less than the
+    // limit. With one more, a call is never stopped before its limit, and at
+    // most a tick after it.
     #[cfg(not(wcmp))]
-    store.set_epoch_deadline(ticks);
+    store.set_epoch_deadline(ticks.saturating_add(1));
     #[cfg(wcmp)]
     let _ = (store, ticks);
 }
@@ -936,7 +940,7 @@ impl Template {
         // they be turned into messages in one place below.
         let run = || -> engine::Result<Result<R, String>> {
             let mut store = self.store();
-            store.set_epoch_deadline(ticks(self.limits.file_time));
+            deadline(&mut store, ticks(self.limits.file_time));
             let instance = self.pre.instantiate(&mut store)?;
             f(&mut store, &instance)
         };

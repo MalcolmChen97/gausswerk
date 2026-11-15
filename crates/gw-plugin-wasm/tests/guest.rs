@@ -498,7 +498,8 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
             frame_hooks(&mut registry, &ui, &mut ctx)
         });
     }
-    assert!(started.elapsed() >= Duration::from_millis(500));
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
     let statuses: Vec<_> = actions
         .iter()
         .filter_map(|a| match a {
