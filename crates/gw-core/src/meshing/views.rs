@@ -978,7 +978,7 @@ pub(super) fn sharpen(
     let reach = SHARPEN_RADIUS.ceil() as i64;
     let n = grid.n.map(|v| v as i64 - 1);
     let moved = AtomicUsize::new(0);
-    super::parallel::for_each_chunk(positions, progress.span(0.6, 1.0), |first, out| {
+    crate::parallel::for_each_chunk(positions, progress.span(0.6, 1.0), |first, out| {
         for (k, out) in out.iter_mut().enumerate() {
             let v = first + k;
             if pinned[v] {

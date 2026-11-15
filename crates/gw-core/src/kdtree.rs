@@ -1,4 +1,5 @@
-//! A k-d tree over points, for finding each splat's nearest neighbours.
+//! A k-d tree over points, for finding each splat's nearest neighbours
+//! (decimating, matching a capture's points to the splats).
 
 use glam::Vec3;
 
@@ -10,7 +11,7 @@ const PARALLEL: usize = 1 << 14;
 
 /// A balanced k-d tree stored as one array: the middle point of every range
 /// splits it (along `axes[mid]`) into the points before and after it.
-pub(crate) struct KdTree {
+pub struct KdTree {
     points: Vec<(Vec3, u32)>,
     axes: Vec<u8>,
 }
@@ -110,7 +111,7 @@ fn search<const K: usize>(
 ///
 /// `K` is a *const generic*: a number that is part of the type, so the
 /// array has a fixed size and lives on the stack.
-pub(crate) struct Nearest<const K: usize> {
+pub struct Nearest<const K: usize> {
     found: [(f32, u32); K],
     len: usize,
     /// Squared distance points must be within to count.

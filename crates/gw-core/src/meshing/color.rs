@@ -5,8 +5,8 @@ use glam::Vec3;
 
 use super::Blob;
 use super::field::Grid;
-use super::parallel::for_each_chunk;
 use super::surface::neighbours;
+use crate::parallel::for_each_chunk;
 use crate::progress::{Cancelled, Span};
 
 /// Blobs are listed in buckets of this many cells per side, so each vertex

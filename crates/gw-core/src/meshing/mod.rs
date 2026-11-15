@@ -46,7 +46,7 @@
 mod color;
 mod decimate;
 mod field;
-pub mod parallel;
+
 mod surface;
 mod views;
 

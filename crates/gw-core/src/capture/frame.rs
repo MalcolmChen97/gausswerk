@@ -10,7 +10,7 @@ use glam::{DMat3, DQuat, DVec3, Vec3};
 
 use super::{Capture, Similarity};
 use crate::align::fit_pairs;
-use crate::decimate::kdtree::{KdTree, Nearest};
+use crate::kdtree::{KdTree, Nearest};
 use crate::progress::{Cancelled, Span};
 
 /// Points each candidate is first scored with.

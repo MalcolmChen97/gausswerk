@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use glam::{Mat3, Vec3};
 
-use super::parallel::for_each_slab;
 use super::{Blob, Cells};
+use crate::parallel::for_each_slab;
 use crate::progress::{Cancelled, Progress, Span};
 
 /// A splat's reach is cut off at this many cells from its center, so huge

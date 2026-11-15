@@ -8,7 +8,7 @@ use glam::Vec3;
 
 use super::Blob;
 use super::field::Grid;
-use super::parallel::for_each_chunk;
+use crate::parallel::for_each_chunk;
 use crate::progress::{Cancelled, Span};
 
 /// The surface found on a tile.

@@ -28,15 +28,14 @@
 //! deleted, so undo is cheap and saving drops them, like any deletion.
 
 mod fit;
-pub(crate) mod kdtree;
 
 use glam::{Mat3, Quat, Vec3};
 
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
-use self::kdtree::{KdTree, Nearest};
+use crate::kdtree::{KdTree, Nearest};
 use rayon::prelude::*;
 
-use crate::meshing::parallel::for_each_chunk;
+use crate::parallel::for_each_chunk;
 use crate::primitive::{logit, sigmoid};
 use crate::progress::{Cancelled, Progress, Span};
 use crate::transform::{MIN_SCALE, decompose_covariance};

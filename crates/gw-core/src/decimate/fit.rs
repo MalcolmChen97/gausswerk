@@ -13,11 +13,11 @@
 
 use glam::{Mat3, Vec2, Vec3};
 
-use super::kdtree::{KdTree, Nearest};
 use super::{Blob, Own, SH_C0, Sym};
+use crate::kdtree::{KdTree, Nearest};
 use rayon::prelude::*;
 
-use crate::meshing::parallel::for_each_chunk;
+use crate::parallel::for_each_chunk;
 use crate::progress::{Cancelled, Span};
 use crate::transform::{MIN_SCALE, decompose_covariance};
 
