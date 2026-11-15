@@ -115,14 +115,14 @@ API only grows:
   update syntax for the rest, so that fields added later get their defaults:
   `SelectionStep { mode, finish, ..SelectionStep::new(shape) }`. Each struct's
   documentation names its starting point (`JobOutput::default()`,
-  `SharedOptions::SELECTION`, `ViewDepthRequest::new`, `BakeRequest::new`,
+  `SharedOptions::SELECTION`, `ViewRequest::new`, `BakeRequest::new`,
   `SplatFile::new`, `Scene::new`). Leave out the `..` only where you want a new field to
   stop your code building, as a format that saves every field does.
 - **Enums the app hands you** that may grow are `#[non_exhaustive]` (`JobOutcome`,
-  `Orientation`): a `match` on one needs a `_` arm, and their methods (`message`,
-  `label`) cover every kind.
+  `Orientation`, `ViewImage`): a `match` on one needs a `_` arm, and their methods
+  (`message`, `label`, `into_color`) cover every kind.
 - **Enums you hand the app** (`ToolAction`, `Menu`, `PanelCategory`, `ToolGroup`,
-  `OpenMode`, `CameraMove`, `StandardView`, `StrokeUse`, `MapSize`, `ViewPick`) may gain
+  `OpenMode`, `CameraMove`, `StandardView`, `StrokeUse`, `ViewOutput`) may gain
   kinds in any release. They aren't marked, so that the app's own `match` on them stays
   exhaustive and a new kind can't go unhandled; build them, but don't `match` on them
   without a `_` arm.
@@ -425,7 +425,7 @@ behind it are private on purpose, so that every plugin gets the same answer.
 | `ctx.set_splat_colors(colors)` | Draws the splats with a WGSL color per splat until set again (below); `None` draws them as they are |
 | `ctx.pick(px)` | The surface point at a viewport pixel, a few frames later (`PickHandle`); `SurfacePicker` wraps it for click-to-pick tools |
 | `ctx.run_job(name, work)` | Runs heavy CPU work in the background with progress and cancel; the work returns the command to run (below) |
-| `ctx.run_view_job(name, request, work)` | The same, after the app renders a capture's views' depth |
+| `ctx.run_view_job(name, request, each, work)` | The same, after the app draws the splats from cameras of yours, in color or as depth (below) |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer if nothing is selected |
@@ -434,7 +434,7 @@ behind it are private on purpose, so that every plugin gets the same answer.
 | `ctx.bake_mesh(request)` | Bakes a mesh layer into splats on the GPU, as a new layer (`JobHandle`) |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU (`ctx.histograms`) |
 | `ctx.open_dialog(mode)` | The file dialog: open, import or environment map |
-| `ctx.set_environment(image)` / `capture_environment()` | Changes the environment map |
+| `ctx.set_environment(image)` | Changes the environment map |
 | `ctx.show_panel(title)` | Opens a panel (anyone's) |
 | `ctx.move_camera(move)` | Frames the scene, looks from a side (`CameraMove::Look(StandardView::Top)`) or switches the projection |
 | `ctx.copy_text(text)` | Puts text on the system clipboard |
@@ -600,6 +600,55 @@ you don't clear someone else's. Setting the same colors each frame costs nothing
 `params` shades the splats again. If the shader doesn't compile, the splats are drawn as they
 are and the status bar says why, once. `height_panel.rs` has a "Color by height" box that
 draws its ramp over the heights it measured.
+
+## Drawing the splats from a camera
+
+`ctx.run_view_job` has the app draw the splats from cameras you give, then runs a job on
+the images: what the scene looks like from a point (the Lighting panel's "Capture from
+splats" draws a cube's six faces and turns them into an environment map), or its depth from
+a capture's photos (Splats to Mesh, Capture → Compare depth).
+
+```rust
+use gw_plugin_api::{ViewCamera, ViewOutput, ViewRequest};
+
+let cameras = vec![ViewCamera::look_to(eye, dir, up, fov_y, 512, 512)];
+let request = ViewRequest {
+    layers: Some(vec![layer]), // these layers, shown or not (None: as the viewport shows them)
+    ..ViewRequest::new(cameras, ViewOutput::Color)
+};
+let handle = ctx.run_view_job(
+    "Measure Coverage",
+    request,
+    // On the UI thread, as each view comes back: keep it cheap.
+    |_index, image| image.into_color().expect("drawn in color"),
+    // In the background once all are in, like run_job's work.
+    move |views, progress| {
+        let covered = views[0].pixels.iter().filter(|p| p[3] > 0.5).count();
+        progress.set(1.0)?;
+        Ok(JobOutput { message: format!("{covered} pixels covered"), ..Default::default() })
+    },
+);
+```
+
+- A `ViewCamera` is a view and a projection matrix in the renderer's conventions
+  (right-handed, looking along −z, y up, Direct3D's 0..1 depth: `glam::camera::rh`) and a
+  size, 1 to 8192 pixels a side. `look_to` makes a perspective one; build the matrices
+  yourself for other lenses (`RenderCamera::view_camera` does a COLMAP view's).
+- `ViewOutput::Color` hands back a `ColorView`: per pixel the linear color premultiplied by
+  coverage, and the coverage. `ViewOutput::Depth` hands back a `ViewDepth`: depth along the
+  camera's view direction, in the view matrix's units, blended like a color (`weighted` and
+  `alpha`; `depth(i)` divides them, `solid(x, y)` keeps only well-covered pixels).
+- The splats are drawn as captured: placed and cropped as in the viewport, without the
+  scene's relighting, exposure, contact shadows, tints or previews. `only_selected`,
+  `mip_filter` and `max_sh_degree` choose the rest; `progress_share` how much of the job's
+  progress drawing counts for (the work's `Span` covers the rest).
+- It's a job: one runs at a time, the document isn't edited meanwhile, and it shows in the
+  status bar with Cancel. The app draws a few views a frame. `each` sees each view as it
+  arrives (in any order, with its index) and keeps what you need, so a job of hundreds of
+  views needn't hold every full image; `work` gets what `each` kept, in the cameras' order.
+- For a capture's views, `gw_io::capture::CaptureViews` picks them, sizes the maps, makes
+  the cameras, cuts each map down to its surface (`map`) and adds the views' priors
+  (`finish`): see `crates/plugins/splats-to-mesh`.
 
 ## Drawing in the scene
 
@@ -1196,8 +1245,9 @@ the section, as the example does. In another language, add the section with your
 Some things still need changes to the app or the renderer:
 
 - render passes of a plugin's own: plugins run per-splat rules, values and colors on the
-  GPU and draw lines, markers and meshes in the scene, but can't run shaders of their own
-  on meshes or the image;
+  GPU, draw lines, markers and meshes in the scene and have the splats drawn from cameras
+  of their own, but can't run shaders of their own on meshes or the image, nor compute
+  passes with buffers of their own (see `docs/design/plugin-gpu.md` for what's planned);
 - sandboxed plugins (above) only add menu items, panels, splat and mesh formats, jobs,
   tools and splat edits so far (no project formats; splat formats can't fetch other
   files; tools can't have Escape), and on the web their calls aren't stopped at their

@@ -78,7 +78,7 @@ only.
 - `JobOutcome` and `Orientation` are `#[non_exhaustive]`: a `match` on one needs a `_`
   arm. `JobOutcome::message` and `Orientation::description` give what the kit's widgets
   showed for each.
-- `SelectionStep::new`, `ViewDepthRequest::new`, `BakeRequest::new` and `SplatFile::new`,
+- `SelectionStep::new`, `ViewRequest::new`, `BakeRequest::new` and `SplatFile::new`,
   to build them from with `..` so that fields added later get their defaults. "Across
   releases" in `docs/plugins.md` says how to write a plugin that keeps building as the
   API grows.
@@ -92,6 +92,15 @@ only.
   `gw_core`: `kdtree` and `parallel` (k-d tree and parallel loops reporting progress), and
   public `primitive::{logit, sigmoid, Rng}`, `transform::decompose_covariance` and
   `attributes::view_dependence`.
+- **Plugins can have the splats drawn from cameras of their own**, in color or as depth:
+  `run_view_job` takes a `ViewRequest` (`ViewCamera`s, `ViewOutput`, which layers) and two
+  closures, one for each view as it comes back and the job's work on them all
+  ("Drawing the splats from a camera" in `docs/plugins.md`). It replaces the request for a
+  capture's depth maps: `ViewDepthRequest`, `MapSize` and `ViewPick` are gone, and
+  `gw_io::capture::CaptureViews` makes a capture's views into such a request and its maps
+  into `ViewMaps`. `capture_environment` is gone too: the Lighting plugin captures on
+  `run_view_job` itself. `EditorContext::environment` is an `Option<&Arc<HdrImage>>`, and the
+  default sky is `gw_core::environment::default_sky`.
 
 ### Sandboxed plugins
 

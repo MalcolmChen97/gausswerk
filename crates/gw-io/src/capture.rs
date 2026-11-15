@@ -32,6 +32,9 @@ use rayon::prelude::*;
 use crate::IoError;
 use crate::colmap;
 
+mod views;
+pub use views::{CaptureViews, MapSize, ViewPick};
+
 const DEPTH_DIRS: [&str; 4] = ["depth", "depths", "depth_maps", "depth_priors"];
 const NORMAL_DIRS: [&str; 4] = ["normals", "normal", "normal_maps", "normal_priors"];
 const ANCHORS_FILE: &str = "depth_anchors.json";
@@ -367,8 +370,8 @@ pub fn prior_normals(
     Ok(Some(out))
 }
 
-/// Which priors [`add_priors`] adds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which priors [`add_priors`] adds (`Default`: none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PriorKinds {
     pub depth: bool,
     pub normals: bool,

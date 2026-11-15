@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
+use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
-    EditorContext, JobError, JobOutput, MapSize, Panel, PanelCategory, Span, ViewDepthRequest,
+    EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput, ViewRequest,
     gw_core,
 };
 
@@ -171,11 +172,24 @@ impl MeshPanel {
             .capture_layer(doc)
             .filter(|_| self.use_views)
             .zip(source.cell(&settings))
-            .map(|(layer, cell)| ViewDepthRequest {
-                only_selected: source.from_selection,
-                priors: self.use_priors && has_priors(doc, layer),
-                normals: self.use_normals && has_normals(doc, layer),
-                ..ViewDepthRequest::new(layer, MapSize::Cell(cell))
+            .and_then(|(layer, cell)| {
+                let l = &doc.layers()[layer];
+                let priors = PriorKinds {
+                    depth: self.use_priors && has_priors(doc, layer),
+                    normals: self.use_normals && has_normals(doc, layer),
+                };
+                let views = CaptureViews::new(
+                    l.capture.clone()?,
+                    &l.transform,
+                    MapSize::Cell(cell),
+                    ViewPick::All,
+                    priors,
+                );
+                let request = ViewRequest {
+                    only_selected: source.from_selection,
+                    ..ViewRequest::new(views.cameras(), ViewOutput::Depth)
+                };
+                Some((Arc::new(views), request, priors.depth || priors.normals))
             });
         let work = move |source: MeshSource, progress: Span<'_>| -> Result<JobOutput, JobError> {
             let Some(mesh) = source.mesh(&settings, empty, progress)? else {
@@ -255,12 +269,20 @@ impl MeshPanel {
             })
         };
         let handle = match views {
-            Some(request) => {
+            Some((views, request, priors)) => {
                 let mut source = source;
-                ctx.run_view_job("Splats to Mesh", request, move |maps, progress| {
-                    source.views = Some(maps);
-                    work(source, progress)
-                })
+                let each = Arc::clone(&views);
+                ctx.run_view_job(
+                    "Splats to Mesh",
+                    request,
+                    move |k, image| each.map(k, image),
+                    move |maps, progress| {
+                        // Adding priors reads and fits a file per view.
+                        let split = if priors { 0.15 } else { 0.0 };
+                        source.views = Some(views.finish(maps, progress.span(0.0, split))?);
+                        work(source, progress.span(split, 1.0))
+                    },
+                )
             }
             None => ctx.run_job("Splats to Mesh", move |progress| {
                 work(source, progress.span(0.0, 1.0))

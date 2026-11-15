@@ -33,6 +33,49 @@ pub struct RenderCamera {
     pub pose: Pose,
 }
 
+impl RenderCamera {
+    /// Nearest and furthest depth drawn, in layer units (the splat shader
+    /// culls closer splats anyway).
+    const NEAR: f32 = 0.01;
+    const FAR: f32 = 1.0e5;
+
+    /// The camera the renderer draws this one with, for a layer placed by
+    /// `world_from_layer`: view depth comes out as the camera's z in layer
+    /// units.
+    pub fn view_camera(&self, world_from_layer: Mat4) -> crate::views::ViewCamera {
+        use glam::Vec4;
+        let pose = &self.pose;
+        let camera_from_layer =
+            Mat4::from_rotation_translation(pose.rotation.as_quat(), pose.translation.as_vec3());
+        // OpenCV axes (y down, looking along +z) to the renderer's (y up,
+        // looking along −z).
+        let flip = Mat4::from_diagonal(Vec4::new(1.0, -1.0, -1.0, 1.0));
+        let view = flip * camera_from_layer * world_from_layer.inverse();
+        let (w, h) = (self.width as f32, self.height as f32);
+        let (f, c) = (self.focal.as_vec2(), self.center.as_vec2());
+        let (near, far) = (Self::NEAR, Self::FAR);
+        // Pixel u = fx·x/z + cx spans 0..w over NDC −1..1 (v: 1..−1); the
+        // depth range is Direct3D's 0..1, as `proj::directx::perspective`.
+        let proj = Mat4::from_cols(
+            Vec4::new(2.0 * f.x / w, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 2.0 * f.y / h, 0.0, 0.0),
+            Vec4::new(
+                1.0 - 2.0 * c.x / w,
+                2.0 * c.y / h - 1.0,
+                far / (near - far),
+                -1.0,
+            ),
+            Vec4::new(0.0, 0.0, near * far / (near - far), 0.0),
+        );
+        crate::views::ViewCamera {
+            view,
+            proj,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
 /// How to make a view's depth map: draw `camera`, then (for a distorted lens)
 /// resample it into `lens`'s pixels.
 #[derive(Clone, Debug, PartialEq)]

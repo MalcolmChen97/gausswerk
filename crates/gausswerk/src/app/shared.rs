@@ -66,7 +66,7 @@ impl Shared {
             camera,
             actions,
         );
-        ctx.environment = self.environment.as_deref();
+        ctx.environment = self.environment.as_ref();
         ctx.tool_preview = self.tool_preview;
         ctx.histograms = self.histograms.as_ref();
         ctx.sh_usage = Some(&self.sh_usage);

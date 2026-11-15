@@ -3,13 +3,21 @@
 //! meshes; splats keep the light they were captured in unless relit, though
 //! contact shadows darken them either way.
 
+pub mod capture;
 pub mod relight;
 
+use std::sync::{Arc, Mutex};
+
 use gw_core::Document;
+use gw_core::environment::HdrImage;
 use gw_core::environment::ToneMapping;
 use gw_core::mesh::Id;
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, LightingSettings, OpenMode, Panel, PanelCategory, gw_core};
+use gw_plugin_api::glam::Mat3;
+use gw_plugin_api::{
+    EditorContext, JobOutput, LightingSettings, OpenMode, Panel, PanelCategory, ViewOutput,
+    ViewRequest, gw_core,
+};
 use gw_plugin_kit::widgets::PanelJob;
 
 /// The Lighting plugin.
@@ -25,11 +33,28 @@ impl gw_plugin_api::Plugin for LightingPlugin {
     }
 }
 
+/// Size of each cube face of an environment capture, in pixels.
+const FACE_SIZE: u32 = 256;
+/// Width of a captured environment.
+const IMAGE_WIDTH: u32 = 1024;
+/// A captured environment's name.
+const CAPTURED: &str = "Captured from the splats";
+
 #[derive(Default)]
 pub struct LightingPanel {
     /// Capturing an environment from the splats.
     capture: PanelJob,
+    /// The last environment captured and the one it was captured over
+    /// (`None`: the default sky). Set from the UI thread only (a job's
+    /// `then`), which reads it too, so the lock is never contended.
+    captured: Arc<Mutex<Option<Captured>>>,
     warnings: RelightWarnings,
+}
+
+/// An environment captured from the splats, and the one under it.
+struct Captured {
+    image: Arc<HdrImage>,
+    base: Option<Arc<HdrImage>>,
 }
 
 impl Panel for LightingPanel {
@@ -113,7 +138,7 @@ impl LightingPanel {
                 .on_disabled_hover_text("There are no splats to capture.")
                 .clicked()
             {
-                self.capture.start(ctx.capture_environment());
+                self.capture_environment(ctx);
             }
             if !self.capture.status.is_empty() {
                 ui.label(egui::RichText::new(&self.capture.status).small().weak());
@@ -144,6 +169,76 @@ impl LightingPanel {
             egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
         )
         .on_disabled_hover_text("Only when shown as background.");
+    }
+}
+
+impl LightingPanel {
+    /// Captures an environment from the splats, seen from the middle of the
+    /// meshes (or the camera's target without any), and lights with it.
+    fn capture_environment(&mut self, ctx: &mut EditorContext<'_>) {
+        let doc = ctx.document;
+        let center = doc
+            .mesh_bounds(None)
+            .map_or(ctx.camera.target, |(lo, hi)| (lo + hi) * 0.5);
+        // What shows where the splats don't: the environment the last
+        // capture was made over if it's still in use, else the one in use.
+        let base = {
+            let captured = self.captured.lock().unwrap_or_else(|e| e.into_inner());
+            match (ctx.environment, captured.as_ref()) {
+                (Some(env), Some(last)) if Arc::ptr_eq(env, &last.image) => last.base.clone(),
+                (env, _) => env.cloned(),
+            }
+        };
+        let to_y_up = Mat3::from_quat(ctx.camera.up_frame.inverse());
+        let base_rotation =
+            Mat3::from_rotation_y(-ctx.lighting.environment_rotation.to_radians()) * to_y_up;
+        // Only the captured splat layers: not ones added to the scene.
+        let layers = (0..doc.layers().len())
+            .filter(|&i| {
+                let layer = &doc.layers()[i];
+                layer.is_shown() && !layer.is_mesh() && layer.contact_shadows.captured
+            })
+            .collect();
+        let request = ViewRequest {
+            layers: Some(layers),
+            mip_filter: ctx.view_settings.mip_filter,
+            max_sh_degree: ctx.view_settings.max_sh_degree,
+            progress_share: 0.8,
+            ..ViewRequest::new(capture::face_cameras(center, FACE_SIZE), ViewOutput::Color)
+        };
+        let slot = Arc::clone(&self.captured);
+        let handle = ctx.run_view_job(
+            "Capture Environment",
+            request,
+            |_, view| view.into_color().expect("views drawn in color"),
+            move |faces, progress| {
+                progress.check()?;
+                let sky = || Arc::new(gw_core::environment::default_sky());
+                let under = base.clone().unwrap_or_else(sky);
+                // Stored with the scene's up axis as +Y and no turn of its own.
+                let image = Arc::new(capture::panorama(
+                    &faces,
+                    CAPTURED,
+                    IMAGE_WIDTH,
+                    to_y_up,
+                    &under,
+                    base_rotation,
+                ));
+                Ok(JobOutput {
+                    message: "Captured the environment from the splats.".into(),
+                    ..Default::default()
+                }
+                .then(move |ctx| {
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Captured {
+                        image: Arc::clone(&image),
+                        base,
+                    });
+                    ctx.lighting.environment_rotation = 0.0;
+                    ctx.set_environment(Some(image));
+                }))
+            },
+        );
+        self.capture.start(handle);
     }
 }
 

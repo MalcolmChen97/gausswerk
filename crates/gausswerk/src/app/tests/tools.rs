@@ -643,7 +643,40 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
 
 #[test]
 fn view_jobs_render_the_capture_then_run_with_the_maps() {
-    use gw_plugin_api::{MapSize, ViewDepthRequest, ViewJob, ViewPick};
+    use gw_core::capture::depth::ViewMap;
+    use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
+    use gw_plugin_api::{JobError, Span, ViewImage, ViewJob, ViewOutput, ViewRequest, ViewSink};
+
+    /// Keeps each view's map, then checks them all. A sink written by hand
+    /// (`run_view_job` makes one from two closures).
+    struct Maps {
+        views: CaptureViews,
+        maps: Vec<Option<ViewMap>>,
+        record: Arc<std::sync::Mutex<Option<Vec<usize>>>>,
+    }
+
+    impl ViewSink for Maps {
+        fn view(&mut self, index: usize, image: ViewImage) {
+            self.maps[index] = Some(self.views.map(index, image));
+        }
+
+        fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError> {
+            let maps = self.maps.into_iter().map(Option::unwrap).collect();
+            let maps = self.views.finish(maps, progress.span(0.0, 0.5))?;
+            progress.set(1.0)?;
+            assert!(maps.views.iter().all(|v| v.prior.is_empty()));
+            assert!(maps.views.iter().all(|v| v.normals.is_empty()));
+            assert_eq!((maps.priors_dropped, maps.normals_dropped), (0, 0));
+            let solid: Vec<usize> = maps.views.iter().map(|v| v.solid_pixels()).collect();
+            *self.record.lock().unwrap() = Some(solid);
+            Ok(JobOutput {
+                command: None,
+                message: "rendered".into(),
+                ..Default::default()
+            })
+        }
+    }
+
     // Opaque splats: the grid with splats as wide as their spacing.
     let mut cloud = grid_cloud();
     for s in &mut cloud.scales {
@@ -659,43 +692,31 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     attach_capture(&mut harness, &dir);
     let _ = std::fs::remove_dir_all(&dir);
 
+    let layer = &doc(&harness).layers()[0];
+    // The capture has no priors: the maps come without.
+    let views = CaptureViews::new(
+        layer.capture.clone().unwrap(),
+        &layer.transform,
+        MapSize::Cell(0.02),
+        ViewPick::All,
+        PriorKinds {
+            depth: true,
+            normals: true,
+        },
+    );
     let seen = Arc::new(std::sync::Mutex::new(None));
-    let record = Arc::clone(&seen);
+    let request = ViewRequest::new(views.cameras(), ViewOutput::Depth);
     let job = ViewJob {
         name: "Views".into(),
         handle: JobHandle::default(),
-        request: ViewDepthRequest {
-            layer: 0,
-            size: MapSize::Cell(0.02),
-            views: ViewPick::All,
-            only_selected: false,
-            alone: false,
-            // The capture has none: the maps come without.
-            priors: true,
-            normals: true,
-        },
-        work: Box::new(move |maps, progress| {
-            progress.set(1.0)?;
-            assert!(maps.views.iter().all(|v| v.prior.is_empty()));
-            assert!(maps.views.iter().all(|v| v.normals.is_empty()));
-            assert_eq!((maps.priors_dropped, maps.normals_dropped), (0, 0));
-            let solid: Vec<usize> = maps.views.iter().map(|v| v.solid_pixels()).collect();
-            *record.lock().unwrap() = Some(solid);
-            Ok(JobOutput {
-                command: None,
-                message: "rendered".into(),
-                ..Default::default()
-            })
+        sink: Box::new(Maps {
+            maps: vec![None; request.cameras.len()],
+            views,
+            record: Arc::clone(&seen),
         }),
+        request,
     };
-    {
-        // Split borrows: the job reads the document while `jobs` changes.
-        let app = harness.state_mut();
-        let doc = app.document.as_ref().unwrap();
-        let frame = jobs::depth_frame(edit::layer_params(doc, &[]), false, false);
-        app.jobs
-            .start_views(app.render_state.as_ref(), doc, job, frame);
-    }
+    harness.state_mut().run_view_job(job);
     finish_job(&mut harness);
     assert_eq!(harness.state().status, "rendered");
     let solid = seen.lock().unwrap().take().expect("the work ran");

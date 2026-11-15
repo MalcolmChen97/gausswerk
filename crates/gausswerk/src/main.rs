@@ -29,7 +29,7 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 /// Asks for the adapter's full buffer size limits: the defaults (128 MiB per
 /// storage binding) cap scenes at ~5M splats. Also for blending into 32-bit
 /// float targets where the adapter can (capture views' depth maps,
-/// `gw_render::view_depth`, are more precise with it), and for primitive
+/// `gw_render::views`, are more precise with it), and for primitive
 /// indices in fragment shaders.
 fn request_device_capabilities(setup: &mut WgpuSetupCreateNew) {
     // Wrap the existing descriptor function and adjust its result.

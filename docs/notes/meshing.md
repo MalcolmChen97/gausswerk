@@ -97,16 +97,17 @@
   depth/z at 1.7 % median error, the file's anchors accepted, normals OpenCV camera space
   (mean cosine 0.89 to the depth's). `GAUSSWERK_TEST_CAPTURE=<dataset> cargo test --release
   -p gw-io -- --ignored --nocapture real_capture` prints what a dataset holds.
-  View depth (stage 2; `gw_core::capture::depth`, `gw_render::view_depth`): each view is drawn
+  View depth (stage 2; `gw_core::capture::depth`, `gw_io::capture::CaptureViews`, drawn by
+  `gw_render::views` for a view job, `ViewOutput::Depth`): each view is drawn
   as a pinhole `RenderCamera` (the lens scaled to the map size; distorted lenses get a pinhole
   holding every ray, ≤ 2× per side, then `ViewDepth::resample` through `Lens::ray`) with the
   normal sort and `fs_depth` (premultiplied (α·z, α): expected camera z in layer units, the
   layer's transform undone in the view matrix), several views a step, each submitted at once,
   read back async. `Rg32Float` if the device has `FLOAT32_BLENDABLE` (the app and the test
   device ask for it), else `Rgba16Float`. `ViewDepth::solid` = surface pixels (α ≥ 0.9, no
-  neighbour step > 5 %). Capture → Compare depth (a view job: `ViewDepthRequest` with
-  `MapSize::Pixels(256)`, `ViewPick::Spread(48)` (`depth::spread_views`, anchored first) and
-  `alone` (only the capture's layer, shown or not); then `gw_io::capture::prior_depth` (prior as
+  neighbour step > 5 %). Capture → Compare depth (a view job: `CaptureViews` with
+  `MapSize::Pixels(256)`, `ViewPick::Spread(48)` (`depth::spread_views`, anchored first),
+  drawing only the capture's layer, shown or not (`ViewRequest::layers`); then `gw_io::capture::prior_depth` (prior as
   camera z at the map's pixels) + `depth::compare_map`/`summarize`, `ViewMaps::view(k)` naming
   each map's view): report shown under the capture and in the status bar. Drawn without the Mip
   filter, as all view jobs (before it moved to the panel it followed the viewport's setting). House (LichtFeld's `Model_80146.ply`, 10M): 5.2 ms per
@@ -117,9 +118,9 @@
   difference images. gw-render's test `device()` now asks for the adapter's full buffer limits.
   Meshing with the views (stage 3; `gw_op_meshing::views`): Splats to Mesh → "Use the
   capture's views" (shown when a shown splat layer has a capture: the active one, else the
-  first) sends `ToolAction::RunViewJob` (`EditorContext::run_view_job`, `ViewDepthRequest`:
-  layer, `MapSize::Cell(cell)`, `ViewPick::All`, only selected): the app (`app/jobs.rs`,
-  `ViewTask`; maps kept by view index so priors line up) renders every view at
+  first) runs a view job (`EditorContext::run_view_job` with `CaptureViews`: the layer's capture,
+  `MapSize::Cell(cell)`, `ViewPick::All`, only selected; the app's `app/jobs.rs` `ViewTask`
+  draws, `CaptureViews::finish` keeps maps by view index so priors line up) rendering every view at
   `depth::map_sizes` (2 pixels per cell at the view's typical depth, ≤ 128M pixels), 8
   readbacks in flight, cuts each map to its solid pixels as it arrives (`ViewMap`), then runs
   the work with `ViewMaps` on a worker (progress: rendering the first 25 %; the work gets a
@@ -149,7 +150,7 @@
   `real_mesh_diff` (ignored; `_MESHES=<a;b>`, `_CAPTURE`, `_PROJECT`, `_DIFF=0.15`) lists
   where mesh b has surface a lacks, in clusters, with the photo that sees each best.
   Depth priors (stage 4; `gw_core::capture::prior`, `gw_io::capture::add_priors`): Splats to
-  Mesh → "Fill thin spots from depth priors" (`ViewDepthRequest::priors`). `ViewMap` depth is
+  Mesh → "Fill thin spots from depth priors" (`PriorKinds::depth`). `ViewMap` depth is
   NaN where the splats are faint, +∞ where covered but at an edge; `add_prior` refits a view's
   anchored prior to its solid depth (robust affine, then a per-region ratio, ≤ 8 regions a
   side; > 5 % median error = dropped) and keeps `PriorPixel`s (index, depth, facing) only at
@@ -161,7 +162,7 @@
   `real_mesh_renders` takes `GAUSSWERK_TEST_UP`/`_YAW`/`_PITCH`/`_ZOOM` (meshes from COLMAP
   splats keep the capture's axes, often −Y up).
   Normal priors (stage 5; `ViewMap::add_normals`, `gw_io::capture::prior_normals`,
-  `views::sharpen`): Splats to Mesh → "Sharpen with normal priors" (`ViewDepthRequest::normals`,
+  `views::sharpen`): Splats to Mesh → "Sharpen with normal priors" (`PriorKinds::normals`,
   `MeshSettings::sharpen`). Normals packed per surface pixel (octahedral, 32 bits; view dropped
   if median |cos| to its depth normals < 0.7); splat rays weigh min(|cos| depth normal, prior
   normal), prior pixels take the prior normal. Sharpening: per vertex (after Taubin, before the

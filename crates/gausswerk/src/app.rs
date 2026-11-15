@@ -1,9 +1,9 @@
 mod about;
 mod axes_editor;
-mod capture;
 mod dialogs;
 mod dock;
 mod edit;
+mod environment;
 mod frame;
 mod jobs;
 mod licenses;
@@ -82,7 +82,7 @@ pub struct GausswerkApp {
     shared: shared::Shared,
     /// The environment loaded, one being captured from the splats, and what
     /// relighting with it needs.
-    environment: capture::EnvironmentState,
+    environment: environment::EnvironmentState,
     /// What the active tool previews this frame (`shared.tool_preview`
     /// next frame).
     next_tool_preview: Option<Mat4>,
@@ -280,7 +280,7 @@ impl GausswerkApp {
             walk_settings: WalkSettings::default(),
             navigation: Navigation::default(),
             shared: shared::Shared::default(),
-            environment: capture::EnvironmentState::default(),
+            environment: environment::EnvironmentState::default(),
             next_tool_preview: None,
             theme: Theme::default(),
             dock: dock::default_layout(&panels),
@@ -420,15 +420,8 @@ impl GausswerkApp {
         self.set_document(name, Document::new(cloud, layer_name));
     }
 
-    /// Uses `image` as the environment map (`None`: the default sky), also
-    /// as the base of environment captures.
-    fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
-        self.environment.base = image.clone();
-        self.use_environment(image);
-    }
-
     /// Lights with `image` (`None`: the default sky).
-    fn use_environment(&mut self, image: Option<Arc<HdrImage>>) {
+    fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
         self.shared.environment = image;
         if let Some(rs) = &self.render_state
             && let Some(res) = rs
@@ -1101,7 +1094,6 @@ impl eframe::App for GausswerkApp {
         self.receive_histograms(&ctx);
         self.receive_values(&ctx);
         self.receive_pick(ctx.pixels_per_point());
-        self.step_environment_capture(&ctx);
         self.animate_focus(&ctx);
         // The unsaved-changes dialog and the command palette take the
         // keyboard (Escape, Enter).

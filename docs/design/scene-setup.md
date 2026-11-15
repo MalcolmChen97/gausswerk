@@ -167,7 +167,7 @@ negative = inverted).
 One WGSL helper, `layer_keeps(layer, local_center) -> bool`, goes next to the existing
 `layer.params.y` visibility checks. There are six: `splat.wgsl` (cs_project),
 `pick.wgsl`, `select.wgsl`, `attributes.wgsl`, `sky.wgsl` and `sky_light.wgsl`. View-depth
-renders (`view_depth.rs`) go through the same layer table.
+renders (`views.rs`) go through the same layer table.
 
 ### CPU
 

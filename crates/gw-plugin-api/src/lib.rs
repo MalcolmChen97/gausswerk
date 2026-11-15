@@ -18,7 +18,6 @@ use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
-use gw_core::capture::depth::ViewMaps;
 use gw_core::environment::HdrImage;
 use gw_core::faces::{FaceCounts, FaceHits};
 use gw_core::lattice::Lattice;
@@ -40,9 +39,10 @@ pub use format::{
     SplatFormat, WriteSeek, format_for,
 };
 pub use gw_core::progress::{Cancelled, Progress, Span};
+pub use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
     FolderJob, FolderWork, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
-    MapSize, ViewDepthRequest, ViewJob, ViewPick, ViewWork,
+    ViewJob, ViewRequest, ViewSink,
 };
 pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;
@@ -923,8 +923,8 @@ pub enum ToolAction {
     BakeMesh(BakeRequest, JobHandle),
     /// Run a long edit in the background (see [`Job`]).
     RunJob(Job),
-    /// Render a capture's views' depth, then run a job with the maps (see
-    /// [`ViewJob`]).
+    /// Draw views of the splats, then run a job with them (see
+    /// [`EditorContext::run_view_job`]).
     RunViewJob(ViewJob),
     /// Count histograms of the splats' attributes; they arrive in
     /// [`EditorContext::histograms`] a few frames later.
@@ -944,10 +944,6 @@ pub enum ToolAction {
     OpenDialog(OpenMode),
     /// Light the scene with this environment map (`None`: the default sky).
     SetEnvironment(Option<Arc<HdrImage>>),
-    /// Capture an environment map from the splats, seen from the middle of
-    /// the meshes, and light with it (a GPU step over a few frames). The
-    /// handle reports its progress like a [`Job`]'s.
-    CaptureEnvironment(JobHandle),
     /// Ask for a folder, then run a job on it (see [`FolderJob`]).
     RunFolderJob(FolderJob),
     /// Show a message in the status bar.
@@ -1062,8 +1058,9 @@ pub struct EditorContext<'a> {
     /// How the viewport shows the scene (View menu): changes show from the
     /// next frame.
     pub view_settings: &'a mut ViewSettings,
-    /// The environment map lighting the scene; `None`: the default sky.
-    pub environment: Option<&'a HdrImage>,
+    /// The environment map lighting the scene; `None`: the default sky
+    /// (`gw_core::environment::default_sky`).
+    pub environment: Option<&'a Arc<HdrImage>>,
     pub target: TransformTarget,
     pub camera: CameraFocus,
     /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
@@ -1276,15 +1273,6 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::SetEnvironment(environment));
     }
 
-    /// Captures an environment map from the splats and lights the scene
-    /// with it ([`ToolAction::CaptureEnvironment`]).
-    pub fn capture_environment(&mut self) -> JobHandle {
-        let handle = JobHandle::default();
-        self.actions
-            .push(ToolAction::CaptureEnvironment(handle.clone()));
-        handle
-    }
-
     /// Asks the user for a folder (titled `title`), then runs `work` on it
     /// in the background like [`EditorContext::run_job`]. If no folder is
     /// chosen the job ends cancelled. The web has no folders: there it
@@ -1358,21 +1346,28 @@ impl<'a> EditorContext<'a> {
         handle
     }
 
-    /// Like [`EditorContext::run_job`], but the app first renders the
-    /// splats' depth from the views of a layer's capture ([`ViewJob`]), and
-    /// `work` gets the maps.
-    pub fn run_view_job(
+    /// Like [`EditorContext::run_job`], but the app first draws the splats
+    /// from the request's cameras ([`ViewRequest`]), a few views a frame.
+    /// `each` turns each view into what the job keeps, on the UI thread as
+    /// the view comes back, so keep it cheap (cut a depth map down, convert
+    /// a color view); it lets a job of many views hold less than every full
+    /// image at once. `work` then gets what `each` made, in the cameras'
+    /// order, in the background like a job's work. Fails at once if a camera
+    /// is empty or too large, or if another job runs.
+    pub fn run_view_job<T: Send + 'static>(
         &mut self,
         name: impl Into<String>,
-        request: ViewDepthRequest,
-        work: impl FnOnce(ViewMaps, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
+        request: ViewRequest,
+        each: impl FnMut(usize, ViewImage) -> T + Send + 'static,
+        work: impl FnOnce(Vec<T>, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
     ) -> JobHandle {
         let handle = JobHandle::default();
+        let sink = job::view_sink(request.cameras.len(), each, work);
         self.actions.push(ToolAction::RunViewJob(ViewJob {
             name: name.into(),
             handle: handle.clone(),
             request,
-            work: Box::new(work),
+            sink,
         }));
         handle
     }

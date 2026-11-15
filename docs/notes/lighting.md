@@ -11,15 +11,18 @@
   `FrameParams::exposure`, `occlusion.y` in `splat.wgsl`, linear light, clipped at white); tone
   mapping is meshes only (PBR Neutral is identity below ~0.76, so it matches splats best).
   Lights meshes only. "Load HDRI…" is `ctx.open_dialog(OpenMode::Environment)`, "Default sky"
-  `ctx.set_environment(None)`. "Capture from splats" (`ctx.capture_environment()` →
-  `ToolAction::CaptureEnvironment`, a `JobHandle` the panel follows with `PanelJob`;
-  `gw_render::probe::ProbeCapture`, app side `app/capture.rs`, cancellable): the captured splat layers seen from the middle of the visible meshes
-  (else the camera target) become the environment map: six 256² cube faces with the normal splat
-  pipeline (`prepare` + `paint`, contact shadows off), one per frame, each submitted at once (so
-  the face's uniforms aren't overwritten) and read back async (`Readback::copy_texture`; works on
-  the web); then resampled into a 1024 × 512 equirect on the CPU, decoded to linear light
-  (premultiplied; sRGB vs non-sRGB targets, BGRA swapped), over `environment.base` (the loaded
-  HDRI or default sky, turned as it was) where coverage < 1. Stored with only the up axis as its
+  `ctx.set_environment(None)`. "Capture from splats" (a view job,
+  `ctx.run_view_job` with six `ViewOutput::Color` cameras from `capture::face_cameras`, the
+  panel following it with `PanelJob`; cancellable): the captured splat layers (shown, not
+  mesh, `contact_shadows.captured`: `ViewRequest::layers`) seen from the middle of the
+  visible meshes (else the camera target) become the environment map: six 256² cube faces
+  drawn by `gw_render::views` (the normal splat pipeline, contact shadows off, several a
+  frame, each submitted at once and read back async; works on the web), decoded there to
+  linear light (premultiplied; sRGB vs non-sRGB targets, BGRA swapped); then resampled into a
+  1024 × 512 equirect in the job (`capture::panorama`, in the plugin), over the base (the
+  environment the panel's last capture was made over if that capture is still in use, else
+  the one in use, or `gw_core::environment::default_sky`; turned as it was) where coverage
+  < 1. The job's `then` sets it. Stored with only the up axis as its
   rotation (the map rotation setting is reset to 0), saved in projects like a loaded HDRI.
   `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_plugin_outliner::OutlinerPanel`): the active mesh layer's node
   tree with per-node visibility (a `SetLayer` with the changed scene).

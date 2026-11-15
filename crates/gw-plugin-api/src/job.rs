@@ -9,8 +9,8 @@
 use std::sync::{Arc, Mutex};
 
 use gw_core::Command;
-use gw_core::capture::depth::ViewMaps;
 use gw_core::progress::{Cancelled, Progress, Span};
+use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
 
 use crate::EditorContext;
 
@@ -113,79 +113,116 @@ pub struct FolderJob {
 pub type FolderWork =
     Box<dyn FnOnce(std::path::PathBuf, &Progress) -> Result<JobOutput, JobError> + Send + 'static>;
 
-/// How big a [`ViewDepthRequest`]'s maps are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MapSize {
-    /// Map pixels about this wide (world units) at each view's typical
-    /// depth, e.g. a meshing lattice's cell.
-    Cell(f32),
-    /// This many pixels along each map's longer side.
-    Pixels(u32),
-}
-
-/// Which of a capture's views a [`ViewDepthRequest`] renders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ViewPick {
-    All,
-    /// Up to this many, evenly picked, anchored ones first
-    /// (`gw_core::capture::depth::spread_views`).
-    Spread(usize),
-}
-
-/// What [`ViewJob`] has the app render before its work runs: the splats'
-/// surface depth from the views of a splat layer's capture
-/// (`gw_core::capture`), as `gw_core::capture::depth::ViewMaps`.
+/// What [`EditorContext::run_view_job`] draws: the splats seen from
+/// `cameras`, as `output` says. They're drawn as captured: placed and
+/// cropped as in the viewport, but without the scene's relighting, exposure,
+/// contact shadows, tints, previews or [`EditorContext::set_splat_colors`].
 ///
-/// Build it from [`ViewDepthRequest::new`] with the struct update syntax,
-/// `ViewDepthRequest { priors: true, ..ViewDepthRequest::new(layer, size) }`,
+/// Build it from [`ViewRequest::new`] with the struct update syntax,
+/// `ViewRequest { only_selected: true, ..ViewRequest::new(cameras, output) }`,
 /// so that fields added later get their defaults.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ViewDepthRequest {
-    /// The splat layer whose capture's views are rendered.
-    pub layer: usize,
-    pub size: MapSize,
-    pub views: ViewPick,
-    /// Draw only the selected splats (else all visible ones).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewRequest {
+    /// The cameras, one view each. Each must be 1 to 8192 pixels wide and
+    /// high (more on most desktop GPUs, up to the device's texture limit).
+    pub cameras: Vec<ViewCamera>,
+    pub output: ViewOutput,
+    /// The layers drawn: `None`, those the viewport shows; else these,
+    /// shown or not.
+    pub layers: Option<Vec<usize>>,
+    /// Draw only the selected splats.
     pub only_selected: bool,
-    /// Draw only this layer's splats, shown or not, as its capture saw them
-    /// (else every visible layer's).
-    pub alone: bool,
-    /// Add the views' depth priors where the splats show no surface
-    /// (`ViewMap::prior`).
-    pub priors: bool,
-    /// Add the views' normal priors where there's a surface
-    /// (`ViewMap::normals`).
-    pub normals: bool,
+    /// Draw with the Mip filter, as the viewport does when
+    /// [`crate::ViewSettings::mip_filter`] is on.
+    pub mip_filter: bool,
+    /// The highest spherical-harmonic degree drawn (0–3), for color.
+    pub max_sh_degree: u32,
+    /// The share of the job's progress drawing the views counts for (0–1);
+    /// the work's [`Span`] covers the rest.
+    pub progress_share: f32,
 }
 
-impl ViewDepthRequest {
-    /// Every view of `layer`'s capture, `size` big, drawing every visible
-    /// splat, without priors.
-    pub fn new(layer: usize, size: MapSize) -> Self {
+impl ViewRequest {
+    /// The splats the viewport shows, seen from `cameras`: all of them, at
+    /// full SH, without the Mip filter; drawing counts for a quarter of the
+    /// job's progress.
+    pub fn new(cameras: Vec<ViewCamera>, output: ViewOutput) -> Self {
         Self {
-            layer,
-            size,
-            views: ViewPick::All,
+            cameras,
+            output,
+            layers: None,
             only_selected: false,
-            alone: false,
-            priors: false,
-            normals: false,
+            mip_filter: false,
+            max_sh_degree: 3,
+            progress_share: 0.25,
         }
     }
 }
 
-/// The work of a [`ViewJob`], given the rendered maps and the part of the
-/// job's progress left for it (rendering takes the first part).
-pub type ViewWork =
-    Box<dyn FnOnce(ViewMaps, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static>;
+/// What a [`ViewJob`] does with its views: the two closures of
+/// [`EditorContext::run_view_job`] behind one trait object, so that
+/// [`crate::ToolAction`] needn't name their types (each closure has a type
+/// of its own). Called by the app.
+pub trait ViewSink: Send {
+    /// View `index` (of the request's cameras) is back. Runs on the UI
+    /// thread.
+    fn view(&mut self, index: usize, image: ViewImage);
 
-/// A job whose work needs a capture's views rendered first, a GPU step the
+    /// Every view is back: the job's work, in the background.
+    ///
+    /// `self: Box<Self>` lets a method of a boxed trait object consume it,
+    /// as `FnOnce` closures inside must be.
+    fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError>;
+}
+
+/// [`ViewSink`] for a closure per view and one for the work.
+struct Sink<T, Each, Work> {
+    each: Each,
+    work: Work,
+    kept: Vec<Option<T>>,
+}
+
+impl<T, Each, Work> ViewSink for Sink<T, Each, Work>
+where
+    T: Send,
+    Each: FnMut(usize, ViewImage) -> T + Send,
+    Work: FnOnce(Vec<T>, Span<'_>) -> Result<JobOutput, JobError> + Send,
+{
+    fn view(&mut self, index: usize, image: ViewImage) {
+        if index < self.kept.len() {
+            self.kept[index] = Some((self.each)(index, image));
+        }
+    }
+
+    fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError> {
+        let Sink { work, kept, .. } = *self;
+        let kept: Option<Vec<T>> = kept.into_iter().collect();
+        let kept = kept.ok_or_else(|| JobError::Failed("A view didn't come back.".into()))?;
+        work(kept, progress)
+    }
+}
+
+/// The sink of [`EditorContext::run_view_job`].
+pub(crate) fn view_sink<T: Send + 'static>(
+    views: usize,
+    each: impl FnMut(usize, ViewImage) -> T + Send + 'static,
+    work: impl FnOnce(Vec<T>, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
+) -> Box<dyn ViewSink> {
+    Box::new(Sink {
+        each,
+        work,
+        kept: (0..views).map(|_| None).collect(),
+    })
+}
+
+/// A job whose work needs views of the splats drawn first, a GPU step the
 /// app runs ([`crate::ToolAction::RunViewJob`]).
 pub struct ViewJob {
+    /// What is being done; shown with the progress.
     pub name: String,
     pub handle: JobHandle,
-    pub request: ViewDepthRequest,
-    pub work: ViewWork,
+    pub request: ViewRequest,
+    pub sink: Box<dyn ViewSink>,
 }
 
 /// How a job ended, as its [`JobHandle`] reports it.

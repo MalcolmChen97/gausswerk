@@ -218,7 +218,7 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    resampled for distorted lenses), readback; compare against prior depth.
    *Done.* `gw_core::capture::depth` (render cameras, resampling, `solid`
    pixels: α ≥ 0.9 and no step over 5 % to a neighbour, comparison),
-   `gw_render::view_depth` (`fs_depth` into `Rg32Float` with
+   `gw_render::views` (`fs_depth` into `Rg32Float` with
    `FLOAT32_BLENDABLE`, else `Rgba16Float`; within 0.13 % / 0.22 % of the
    true depth on a tilted wall), `gw_io::capture::prior_depth`, Capture panel
    → Compare depth. House (LichtFeld's 10M-splat `Model_80146.ply`,
@@ -316,7 +316,7 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
 4. **Depth priors** filling low-alpha pixels, with alignment check and gates.
    *Done.* Splats to Mesh → "Fill thin spots from depth priors" (under the
    views option, shown when the capture has anchored priors;
-   `ViewDepthRequest::priors`): after rendering, the app reads each view's
+   `PriorKinds::depth`): after rendering, the app reads each view's
    prior at its map's pixels (`gw_io::capture::add_priors`, threads) and
    `ViewMap::add_prior` (`gw_core::capture::prior`) refits it to the map's
    solid depth: the anchor fit's robust affine (prior scaled to ~1), then a
@@ -363,7 +363,7 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    edge), priors add a slab about a coarse sample past the cut.
 5. **Normal priors**: sample weights, then vertex refinement.
    *Done.*
-   Splats to Mesh → "Sharpen with normal priors" (`ViewDepthRequest::normals`,
+   Splats to Mesh → "Sharpen with normal priors" (`PriorKinds::normals`,
    `MeshSettings::sharpen`). `gw_io::capture::prior_normals` decodes a
    view's normals (the detected convention) at its map's pixels;
    `ViewMap::add_normals` keeps them, packed octahedrally in 32 bits, at

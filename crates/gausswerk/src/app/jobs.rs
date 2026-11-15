@@ -1,20 +1,18 @@
 //! Runs background jobs (see `gw_plugin_api::Job`): CPU work on a worker
-//! thread, and mesh bakes as GPU batches sent and read back frame by frame.
+//! thread, mesh bakes as GPU batches sent and read back frame by frame, and
+//! view jobs: views of the splats drawn a few a frame, then CPU work on them.
 //! The app polls the running job once a frame. One job runs at a time, and
 //! the document isn't edited meanwhile (`GausswerkApp::can_edit`).
 
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
-use gw_core::capture::depth::{self, ViewMap, ViewMaps, ViewRender};
-use gw_core::capture::{CaptureRef, Pose};
 use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
-use gw_io::capture::{PriorKinds, PriorsDropped};
 use gw_plugin_api::{
-    BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, MapSize,
-    ViewJob, ViewPick, ViewWork,
+    BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob,
+    ViewOutput, ViewRequest, ViewSink,
 };
 use gw_plugin_kit::widgets::format_count;
-use gw_render::view_depth::ViewDepthRender;
+use gw_render::views::ViewRenders;
 use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
 
 use super::edit::layer_params;
@@ -178,12 +176,11 @@ impl Jobs {
         }
     }
 
-    /// Starts `job`: its views rendered as `frame` draws the splats (a few
+    /// Starts `job`: its views drawn as `frame` draws the splats (a few
     /// a frame), then its work in the background.
     pub fn start_views(
         &mut self,
         render_state: Option<&egui_wgpu::RenderState>,
-        doc: &Document,
         job: ViewJob,
         frame: FrameParams,
     ) {
@@ -191,7 +188,7 @@ impl Jobs {
             return;
         }
         let (name, handle) = (job.name.clone(), job.handle.clone());
-        match ViewTask::new(render_state, doc, job, frame) {
+        match ViewTask::new(render_state, job, frame) {
             Ok(task) => {
                 self.running = Some(Running {
                     name,
@@ -449,37 +446,26 @@ impl BakeTask {
 
 /// Rendering readbacks in flight for a view job.
 const VIEW_IN_FLIGHT: usize = 8;
-/// The share of a view job's progress that rendering counts for, and
-/// rendering and reading the priors.
-const RENDERING: f32 = 0.25;
-const PRIORS: f32 = 0.35;
 
 /// Where a view job is.
 enum ViewPhase {
-    /// Rendering the views' depth, a few a frame.
+    /// Drawing the views, a few a frame.
     Rendering(Box<ViewRendering>),
-    /// The job's work, with the maps.
+    /// The job's work, with what it kept of the views.
     Working(Background<Result<JobOutput, JobError>>),
     /// Between the two (for `std::mem::replace`).
     Done,
 }
 
 struct ViewRendering {
-    render: ViewDepthRender,
-    renders: Vec<ViewRender>,
-    /// The capture's views rendered (`renders[k]` is of view `picked[k]`).
-    picked: Vec<usize>,
-    poses: Vec<Pose>,
-    /// By the capture's view index, so priors line up with them.
-    maps: Vec<Option<ViewMap>>,
-    world_from_layer: glam::Mat4,
+    render: ViewRenders,
     frame: FrameParams,
-    /// The capture and which of its priors are added to the maps, if any.
-    priors: Option<(CaptureRef, PriorKinds)>,
-    work: ViewWork,
+    sink: Box<dyn ViewSink>,
+    /// The share of the job's progress drawing counts for.
+    share: f32,
 }
 
-/// A [`ViewJob`]: its views rendered, then its work run with the maps.
+/// A [`ViewJob`]: its views drawn, then its work run with them.
 struct ViewTask {
     phase: ViewPhase,
 }
@@ -487,67 +473,30 @@ struct ViewTask {
 impl ViewTask {
     fn new(
         rs: Option<&egui_wgpu::RenderState>,
-        doc: &Document,
         job: ViewJob,
         frame: FrameParams,
     ) -> Result<Self, String> {
-        let ViewJob { request, work, .. } = job;
-        let Some(layer) = doc.layers().get(request.layer).filter(|l| !l.removed) else {
-            return Err("That layer is gone.".into());
-        };
-        let Some(capture) = layer.capture.clone() else {
-            return Err("The layer has no capture attached.".into());
-        };
+        let ViewJob { request, sink, .. } = job;
         let Some(rs) = rs else {
-            return Err("Rendering the views needs the GPU renderer.".into());
+            return Err("Drawing the views needs the GPU renderer.".into());
         };
         let renderer = rs.renderer.read();
         let Some(res) = renderer.callback_resources.get::<ViewportResources>() else {
             return Err("The viewport isn't set up yet.".into());
         };
-        let picked: Vec<usize> = match request.views {
-            ViewPick::All => (0..capture.views.len()).collect(),
-            ViewPick::Spread(n) => depth::spread_views(&capture, n),
-        };
-        let sizes: Vec<u32> = match request.size {
-            MapSize::Cell(cell) => {
-                // The capture is in the layer's units.
-                let scale = layer.transform.scale.abs().element_sum() / 3.0;
-                let all = depth::map_sizes(&capture, cell / scale.max(1e-9));
-                picked.iter().map(|&v| all[v]).collect()
-            }
-            MapSize::Pixels(n) => vec![n; picked.len()],
-        };
-        let renders: Vec<ViewRender> = picked
-            .iter()
-            .zip(sizes)
-            .map(|(&v, size)| depth::view_render(&capture, &capture.views[v], size))
-            .collect();
-        let world_from_layer = layer.transform.matrix();
-        let render = ViewDepthRender::new(
+        let render = ViewRenders::new(
             &rs.device,
             &res.renderer,
-            renders.iter().map(|r| r.camera.clone()).collect(),
-            world_from_layer,
+            request.cameras,
+            request.output,
             VIEW_IN_FLIGHT,
-        );
+        )?;
         Ok(Self {
             phase: ViewPhase::Rendering(Box::new(ViewRendering {
                 render,
-                poses: picked.iter().map(|&v| capture.views[v].pose).collect(),
-                maps: (0..capture.views.len()).map(|_| None).collect(),
-                renders,
-                picked,
-                world_from_layer,
                 frame,
-                priors: (request.priors || request.normals).then(|| {
-                    let kinds = PriorKinds {
-                        depth: request.priors,
-                        normals: request.normals,
-                    };
-                    (capture.clone(), kinds)
-                }),
-                work,
+                sink,
+                share: request.progress_share.clamp(0.0, 1.0),
             })),
         })
     }
@@ -561,7 +510,7 @@ impl ViewTask {
         match &mut self.phase {
             ViewPhase::Rendering(r) => {
                 let Some(rs) = render_state else {
-                    return Some(Err("Rendering the views needs the GPU renderer.".into()));
+                    return Some(Err("Drawing the views needs the GPU renderer.".into()));
                 };
                 let done = {
                     let mut renderer = rs.renderer.write();
@@ -572,20 +521,19 @@ impl ViewTask {
                         return Some(Err("The viewport isn't set up yet.".into()));
                     };
                     let Some(splats) = splats else {
-                        return Some(Err("There are no splats to render.".into()));
+                        return Some(Err("There are no splats to draw.".into()));
                     };
                     r.render
                         .step(&rs.device, &rs.queue, renderer, splats, &r.frame)
                 };
-                // Each map is cut down to its surface as it arrives, so the
-                // full renders aren't all held at once.
-                for (i, rendered) in r.render.take_finished() {
-                    let map = ViewMap::new(&r.renders[i], r.poses[i], rendered);
-                    r.maps[r.picked[i]] = Some(map);
+                // Each view is handed over as it arrives, so the full images
+                // aren't all held at once.
+                for (i, image) in r.render.take_finished() {
+                    r.sink.view(i, image);
                 }
                 let _ = handle
                     .progress()
-                    .span(0.0, RENDERING)
+                    .span(0.0, r.share)
                     .set(r.render.progress());
                 if !done {
                     return None;
@@ -595,35 +543,9 @@ impl ViewTask {
                     unreachable!("matched above");
                 };
                 let progress = handle.progress().clone();
-                let ViewRendering {
-                    mut maps,
-                    world_from_layer,
-                    priors,
-                    work,
-                    ..
-                } = *r;
+                let ViewRendering { sink, share, .. } = *r;
                 self.phase = ViewPhase::Working(Background::spawn(ctx, move || {
-                    let (dropped, start) = match &priors {
-                        Some((capture, kinds)) => (
-                            gw_io::capture::add_priors(
-                                capture,
-                                &mut maps,
-                                *kinds,
-                                progress.span(RENDERING, PRIORS),
-                            )?,
-                            PRIORS,
-                        ),
-                        None => (PriorsDropped::default(), RENDERING),
-                    };
-                    let view_indices = (0..maps.len()).filter(|&v| maps[v].is_some()).collect();
-                    let maps = ViewMaps {
-                        world_from_layer,
-                        views: maps.into_iter().flatten().collect(),
-                        priors_dropped: dropped.depth,
-                        normals_dropped: dropped.normals,
-                        view_indices,
-                    };
-                    work(maps, progress.span(start, 1.0))
+                    sink.finish(progress.span(share, 1.0))
                 }));
                 None
             }
@@ -640,20 +562,26 @@ fn no_scene() -> JobOutcome {
     JobOutcome::Failed("Open a scene first.".into())
 }
 
-/// How capture views' depth maps draw the splats: placed and shown as in
-/// the viewport (`layers`), without previews or tints (the camera is set
-/// per view).
-pub(super) fn depth_frame(
-    layers: Vec<gw_render::LayerParams>,
-    mip_filter: bool,
-    only_selected: bool,
-) -> FrameParams {
+/// How a view job draws `doc`'s splats: placed and shown as in the viewport
+/// (`layers`, or the request's own), without previews, tints or relighting
+/// (the camera is set per view).
+pub(super) fn view_frame(doc: &Document, request: &ViewRequest) -> FrameParams {
+    let mut layers = layer_params(doc, &[]);
+    if let Some(only) = &request.layers {
+        for (i, (params, layer)) in layers.iter_mut().zip(doc.layers()).enumerate() {
+            params.visible = only.contains(&i) && !layer.removed;
+        }
+    }
+    let max_sh_degree = match request.output {
+        ViewOutput::Color => request.max_sh_degree.min(3),
+        _ => 0,
+    };
     FrameParams {
         view: glam::Mat4::IDENTITY,
         proj: glam::Mat4::IDENTITY,
         viewport_px: [1.0; 2],
-        max_sh_degree: 0,
-        mip_filter,
+        max_sh_degree,
+        mip_filter: request.mip_filter,
         selection: None,
         selection_preview: None,
         tint_locked: false,
@@ -665,7 +593,7 @@ pub(super) fn depth_frame(
         depth_range: None,
         paint_preview: None,
         tint_selected: false,
-        only_selected,
+        only_selected: request.only_selected,
         rings: false,
         mesh_occlusion: false,
         exposure: 1.0,
@@ -697,25 +625,16 @@ impl super::GausswerkApp {
         }
     }
 
-    /// Renders a capture's views' depth, then runs the job on the maps
+    /// Draws a job's views, then runs it on them
     /// ([`gw_plugin_api::ToolAction::RunViewJob`]).
     pub(super) fn run_view_job(&mut self, job: ViewJob) {
         let Some(doc) = &self.document else {
             job.handle.finish(no_scene());
             return;
         };
-        // No Mip filter: the meshing field widens splats without dimming
-        // them, and the views must see them the same way. Dimmed, bars
-        // thinner than a pixel (railings) looked see-through and were carved.
-        let mut layers = layer_params(doc, &[]);
-        if job.request.alone {
-            for (i, params) in layers.iter_mut().enumerate() {
-                params.visible = i == job.request.layer;
-            }
-        }
-        let frame = depth_frame(layers, false, job.request.only_selected);
+        let frame = view_frame(doc, &job.request);
         self.jobs
-            .start_views(self.render_state.as_ref(), doc, job, frame);
+            .start_views(self.render_state.as_ref(), job, frame);
     }
 
     /// Bakes a mesh layer into splats on the GPU

@@ -12,12 +12,15 @@ use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
 use gw_core::{Document, Layer, SetLayer};
-use gw_io::capture::{CaptureError, export_moved, prior_depth, read_capture};
+use gw_io::capture::{
+    CaptureError, CaptureViews, MapSize, PriorKinds, ViewPick, export_moved, prior_depth,
+    read_capture,
+};
 use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
 use gw_plugin_api::{
-    EditorContext, JobError, JobHandle, JobOutput, MapSize, Menu, MenuItem, OverlayContext, Panel,
-    PanelCategory, Registry, ViewDepthRequest, ViewPick, glam, gw_core,
+    EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext, Panel,
+    PanelCategory, Registry, ViewOutput, ViewRequest, glam, gw_core,
 };
 use gw_plugin_kit::widgets::{self, PanelJob};
 
@@ -249,13 +252,26 @@ impl CapturePanel {
     /// Renders the layer's splats from some of its capture's views and
     /// compares their depth with the views' depth priors.
     fn compare_depth(&mut self, ctx: &mut EditorContext<'_>, layer: usize, capture: CaptureRef) {
-        let request = ViewDepthRequest {
-            views: ViewPick::Spread(CHECK_VIEWS),
-            alone: true,
-            ..ViewDepthRequest::new(layer, MapSize::Pixels(CHECK_SIZE))
+        let Some(transform) = ctx.document.layers().get(layer).map(|l| l.transform) else {
+            return;
         };
+        let views = Arc::new(CaptureViews::new(
+            capture.clone(),
+            &transform,
+            MapSize::Pixels(CHECK_SIZE),
+            ViewPick::Spread(CHECK_VIEWS),
+            PriorKinds::default(),
+        ));
+        // The layer alone, shown or not, as its capture saw it.
+        let request = ViewRequest {
+            layers: Some(vec![layer]),
+            ..ViewRequest::new(views.cameras(), ViewOutput::Depth)
+        };
+        let each = Arc::clone(&views);
         let report = Arc::clone(&self.report);
-        let work = move |maps: depth::ViewMaps, progress: gw_core::progress::Span<'_>| {
+        let work = move |maps, progress: gw_core::progress::Span<'_>| {
+            // No priors to add, so putting the maps together takes no time.
+            let maps = views.finish(maps, progress.span(0.0, 0.0))?;
             let mut comparisons = Vec::with_capacity(maps.views.len());
             for (k, map) in maps.views.iter().enumerate() {
                 progress.set(k as f32 / maps.views.len() as f32)?;
@@ -282,8 +298,12 @@ impl CapturePanel {
             }
             .then(move |_| *report.lock().unwrap_or_else(|e| e.into_inner()) = Some(checked)))
         };
-        self.job
-            .start(ctx.run_view_job("Compare Depth", request, work));
+        self.job.start(ctx.run_view_job(
+            "Compare Depth",
+            request,
+            move |k, image| each.map(k, image),
+            work,
+        ));
     }
 }
 

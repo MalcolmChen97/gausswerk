@@ -8,7 +8,7 @@
   (`app/target.rs`: the transform target and local axes, committing transforms), `meshes`
   (`app/frame.rs`: the mesh caches), `project` (`app/project.rs`: file, saved state,
   quitting), `windows` (`app/about.rs`: the Help windows) and `environment`
-  (`app/capture.rs`: the base map, captures, relighting caches). Each frame ends in
+  (`app/environment.rs`: relighting caches). Each frame ends in
   `finish_frame` (`app/frame.rs`): `apply_actions` does this frame's `ToolAction`s, one
   call each (a new action is a method in the module it belongs to and an arm there), then
   `paint_viewport` queues the viewport's drawing. The menu bar is `app/menu_bar.rs`.
@@ -175,7 +175,7 @@
 - More of the context, added when Lighting and Capture moved into the built-in plugins:
   `EditorContext::lighting` (`&mut LightingSettings`, like the selection and transform
   settings) and `environment`; `open_dialog(OpenMode)`, `set_environment`,
-  `capture_environment` (a `JobHandle`), `run_folder_job` (pick a folder, then a job on it),
+  `run_folder_job` (pick a folder, then a job on it),
   `set_status`; `Menu::File` items (listed after Open / Import / Environment map);
   `Panel::viewport_overlay(&OverlayContext)` draws over the viewport every frame for every panel,
   tab open or not, under tool overlays; `Tool::viewport_overlay` the same for every tool but

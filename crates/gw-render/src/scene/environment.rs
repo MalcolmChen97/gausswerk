@@ -6,6 +6,7 @@ use std::f32::consts::PI;
 
 use glam::Vec3;
 use gw_core::environment::HdrImage;
+pub use gw_core::environment::default_sky;
 
 use super::mipmap::MipGenerator;
 
@@ -17,30 +18,6 @@ pub(crate) const SPECULAR_LEVELS: u32 = 7;
 const MAX_SOURCE_WIDTH: u32 = 4096;
 /// GGX samples per prefiltered texel.
 const PREFILTER_SAMPLES: u32 = 96;
-
-/// A neutral studio-like sky, used until an environment map is loaded: a
-/// bright zenith, a soft horizon and a darker floor.
-pub fn default_sky() -> HdrImage {
-    let (w, h) = (256u32, 128u32);
-    let zenith = Vec3::new(0.62, 0.72, 0.9);
-    let horizon = Vec3::new(1.0, 0.98, 0.95);
-    let ground = Vec3::new(0.22, 0.2, 0.18);
-    let mut pixels = Vec::with_capacity((w * h) as usize);
-    for y in 0..h {
-        // Height of the direction: 1 straight up, -1 straight down.
-        let up = (PI * (y as f32 + 0.5) / h as f32).cos();
-        let c = if up >= 0.0 {
-            horizon.lerp(zenith, up.powf(0.6))
-        } else {
-            // A quick blend across the horizon, then the floor.
-            horizon.lerp(ground, (-up * 6.0).min(1.0))
-        };
-        for _ in 0..w {
-            pixels.push(c.to_array());
-        }
-    }
-    HdrImage::new("Default sky", w, h, pixels)
-}
 
 /// Irradiance / π of an equirectangular environment as degree-2 spherical
 /// harmonics (rgb per coefficient, padded to vec4), so a diffuse surface's

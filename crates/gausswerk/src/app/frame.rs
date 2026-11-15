@@ -138,7 +138,6 @@ impl GausswerkApp {
                 ToolAction::ShowPanel(title) => self.show_tab(Tab::Panel(title)),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
                 ToolAction::SetEnvironment(image) => self.set_environment(image),
-                ToolAction::CaptureEnvironment(handle) => self.start_environment_capture(handle),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),
                 ToolAction::Status(message) => self.status = message,
                 ToolAction::MoveCamera(camera_move) => self.move_camera(camera_move),

@@ -36,6 +36,7 @@ pub mod tint;
 pub mod transform;
 mod undo_check;
 mod up_axis;
+pub mod views;
 
 pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub use command::{Command, History};

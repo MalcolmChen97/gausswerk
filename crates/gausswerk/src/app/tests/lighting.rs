@@ -124,18 +124,13 @@ fn environment_captured_from_the_splats_lights_meshes() {
         .state_mut()
         .import_mesh_layer("quad.glb".into(), layer);
     harness.state_mut().shared.lighting.environment_rotation = 30.0;
+    open_panel(&mut harness, "Lighting");
+    harness.get_by_label("Capture from splats").click();
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    // The job's follow-up sets the environment.
     harness.step();
-    harness
-        .state_mut()
-        .start_environment_capture(JobHandle::default());
-    for _ in 0..60 {
-        harness.step();
-        if harness.state().environment.capture.is_none() {
-            break;
-        }
-    }
     let app = harness.state();
-    assert!(app.environment.capture.is_none(), "{}", app.status);
     let env = app.shared.environment.clone().expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // It's stored without a turn of its own.
@@ -409,12 +404,8 @@ fn the_lighting_panel_captures_from_the_splats() {
     harness.step();
     shot(&mut harness, "lighting_panel");
     harness.get_by_label("Capture from splats").click();
-    for _ in 0..60 {
-        harness.step();
-        if harness.state().environment.capture.is_none() {
-            break;
-        }
-    }
+    harness.run_steps(2);
+    finish_job(&mut harness);
     harness.step();
     let env = harness
         .state()
@@ -423,7 +414,9 @@ fn the_lighting_panel_captures_from_the_splats() {
         .clone()
         .expect("captured");
     assert_eq!(env.name, "Captured from the splats");
-    harness.get_by_label("Captured the environment from the splats.");
+    // A job like any other: in the panel, and as a toast or in the status bar.
+    let shown = harness.query_all_by_label("Captured the environment from the splats.");
+    assert!(shown.count() >= 2);
     // Back to the default sky, from the panel too.
     harness.get_by_label("Default sky").click();
     harness.run_steps(2);

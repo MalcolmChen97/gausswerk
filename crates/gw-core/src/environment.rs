@@ -136,3 +136,61 @@ impl std::fmt::Debug for HdrImage {
         )
     }
 }
+
+/// A neutral studio-like sky, used until an environment map is loaded: a
+/// bright zenith, a soft horizon and a darker floor.
+pub fn default_sky() -> HdrImage {
+    let (w, h) = (256u32, 128u32);
+    let zenith = glam::Vec3::new(0.62, 0.72, 0.9);
+    let horizon = glam::Vec3::new(1.0, 0.98, 0.95);
+    let ground = glam::Vec3::new(0.22, 0.2, 0.18);
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        // Height of the direction: 1 straight up, -1 straight down.
+        let up = (std::f32::consts::PI * (y as f32 + 0.5) / h as f32).cos();
+        let c = if up >= 0.0 {
+            horizon.lerp(zenith, up.powf(0.6))
+        } else {
+            // A quick blend across the horizon, then the floor.
+            horizon.lerp(ground, (-up * 6.0).min(1.0))
+        };
+        for _ in 0..w {
+            pixels.push(c.to_array());
+        }
+    }
+    HdrImage::new("Default sky", w, h, pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn equirect_sampling_matches_the_shader_layout() {
+        // An image whose top half is red and bottom half blue: up is red,
+        // down is blue, whichever way you turn.
+        let (w, h) = (16u32, 8u32);
+        let pixels = (0..w * h)
+            .map(|i| {
+                if i / w < h / 2 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 0.0, 1.0]
+                }
+            })
+            .collect();
+        let image = HdrImage::new("halves", w, h, pixels);
+        assert_eq!(image.sample(Vec3::Y), Vec3::X);
+        assert_eq!(image.sample(Vec3::NEG_Y), Vec3::Z);
+        // The center column looks down -Z.
+        let mut pixels = vec![[0.0; 3]; (w * h) as usize];
+        for y in 0..h {
+            pixels[(y * w + w / 2) as usize] = [1.0; 3];
+            pixels[(y * w + w / 2 - 1) as usize] = [1.0; 3];
+        }
+        let image = HdrImage::new("stripe", w, h, pixels);
+        assert!(image.sample(Vec3::NEG_Z).x > 0.99);
+        assert!(image.sample(Vec3::Z).x < 0.01);
+    }
+}
