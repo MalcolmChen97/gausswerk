@@ -70,10 +70,10 @@
   saved as the layer entry's `capture_frame`, applied on reading). `Capture::moved` holds the
   views, points and depth anchors already moved (anchor scale and shift × s, ÷ s for
   disparity), so nothing downstream knows about frames; world-space normal priors decode with
-  `dataset_camera_from_world`. `capture::frame::find_frame`: 24 axis turns × (about the
+  `dataset_camera_from_world`. `gw_plugin_capture::frame::find_frame` (the Capture plugin): 24 axis turns × (about the
   origin / centers matched / centers and sizes matched), scored on 2000 reliable points by
-  the share with a splat center within 4 × 1/200 of the splats' robust radius (k-d tree from
-  `decimate`, searches bounded by `Nearest::within`), the best 6 refined by ICP
+  the share with a splat center within 4 × 1/200 of the splats' robust radius (k-d tree
+  `gw_core::kdtree`, searches bounded by `Nearest::within`), the best 6 refined by ICP
   (`align::fit_pairs`, scale only if the start rescaled) and checked on 20 000 points; a
   refined frame must beat its exact turn by 3 points, so quarter turns stay exact. Attach runs
   it when the capture lines up badly and keeps a frame that lines up well; the panel's

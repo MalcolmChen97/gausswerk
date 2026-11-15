@@ -3,11 +3,13 @@
 //! splats' depth against it, and drawing its cameras in the viewport. Also
 //! File → Attach Capture (COLMAP)…. See `docs/design/capture-priors.md`.
 
+pub mod frame;
+
 use std::sync::{Arc, Mutex};
 
+use crate::frame::find_frame;
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
-use gw_core::capture::frame::find_frame;
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
 use gw_core::{Document, Layer, SetLayer};
 use gw_io::capture::{CaptureError, export_moved, prior_depth, read_capture};

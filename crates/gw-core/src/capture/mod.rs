@@ -10,7 +10,6 @@
 
 pub mod anchor;
 pub mod depth;
-pub mod frame;
 pub mod lens;
 pub mod normals;
 pub mod prior;

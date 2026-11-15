@@ -1001,57 +1001,6 @@ pub(crate) mod tests {
         eprintln!("{}: {:?}, {} observed", v.name, v.anchor, v.observed.len());
     }
 
-    /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> GAUSSWERK_TEST_SPLATS=<.ply>
-    /// cargo test --release -p gw-io -- --ignored --nocapture real_frame`
-    /// finds the frame that lines the capture up with the splats, then again
-    /// with the capture given a quarter turn about X, which it must undo.
-    #[test]
-    #[ignore]
-    fn real_frame() {
-        use gw_core::capture::frame::find_frame;
-        let (Ok(dir), Ok(ply)) = (
-            std::env::var("GAUSSWERK_TEST_CAPTURE"),
-            std::env::var("GAUSSWERK_TEST_SPLATS"),
-        ) else {
-            eprintln!("GAUSSWERK_TEST_CAPTURE or GAUSSWERK_TEST_SPLATS not set");
-            return;
-        };
-        let progress = gw_core::progress::Progress::default();
-        let capture = read_capture(Path::new(&dir), progress.span(0.0, 1.0)).unwrap();
-        let splats = crate::read_splat_ply(&std::fs::read(&ply).unwrap()).unwrap();
-        let stride = splats.positions.len().div_ceil(4_000_000).max(1);
-        let centers: Vec<[f32; 3]> = splats.positions.iter().step_by(stride).copied().collect();
-        drop(splats);
-        eprintln!("as read: {:?}", capture.alignment(&centers));
-
-        let start = std::time::Instant::now();
-        let fit = find_frame(&capture, &centers, progress.span(0.0, 1.0))
-            .unwrap()
-            .unwrap();
-        let moved = capture.moved(&fit.delta);
-        eprintln!(
-            "found {fit:?} in {:.2?}: {:?}",
-            start.elapsed(),
-            moved.alignment(&centers)
-        );
-
-        let turn = gw_core::capture::Similarity {
-            rotation: DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
-            ..gw_core::capture::Similarity::IDENTITY
-        };
-        let turned = moved.moved(&turn);
-        let fit = find_frame(&turned, &centers, progress.span(0.0, 1.0))
-            .unwrap()
-            .unwrap();
-        eprintln!("after a quarter turn: {fit:?}");
-        let back = turned.moved(&fit.delta).frame;
-        assert!(
-            back.abs_diff_eq(&moved.frame, 1e-3, 1e-3, 1e-3 * fit.delta.scale),
-            "{back:?} vs {:?}",
-            moved.frame
-        );
-    }
-
     /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> GAUSSWERK_TEST_EXPORT=<empty
     /// folder> cargo test --release -p gw-io -- --ignored --nocapture
     /// real_export` exports a real dataset scaled ×2, turned and shifted, and

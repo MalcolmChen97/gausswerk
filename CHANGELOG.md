@@ -87,7 +87,8 @@ only.
   `crates/ops/`: `gw_core::meshing` is `gw_op_meshing`, `decimate` is `gw_op_decimate`,
   `collision` is `gw_op_collision`. The others moved into their plugin: `fill` to
   `gw_plugin_fill::fill`, `visibility` to `gw_plugin_outer_shell::visibility`, `relight`
-  to `gw_plugin_lighting::relight`, and `plane` to `gw_plugin_kit::plane`. New in
+  to `gw_plugin_lighting::relight`, `capture::frame` to `gw_plugin_capture::frame`, and
+  `plane` to `gw_plugin_kit::plane`. New in
   `gw_core`: `kdtree` and `parallel` (k-d tree and parallel loops reporting progress), and
   public `primitive::{logit, sigmoid, Rng}`, `transform::decompose_covariance` and
   `attributes::view_dependence`.

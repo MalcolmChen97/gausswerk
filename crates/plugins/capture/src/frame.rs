@@ -4,14 +4,17 @@
 //! onto axes, each about the origin, with the centers matched, and with the
 //! sizes matched too; scores each by the share of sparse points with a splat
 //! nearby, then refines the best few by ICP (nearest splat center per point,
-//! [`crate::align::fit_pairs`] on the close pairs, repeated).
+//! [`gw_core::align::fit_pairs`] on the close pairs, repeated).
+
+// gw-core and glam come through the plugin API, as for any plugin.
+use gw_plugin_api::{glam, gw_core};
 
 use glam::{DMat3, DQuat, DVec3, Vec3};
 
-use super::{Capture, Similarity};
-use crate::align::fit_pairs;
-use crate::kdtree::{KdTree, Nearest};
-use crate::progress::{Cancelled, Span};
+use gw_core::align::fit_pairs;
+use gw_core::capture::{Capture, Similarity};
+use gw_core::kdtree::{KdTree, Nearest};
+use gw_core::progress::{Cancelled, Span};
 
 /// Points each candidate is first scored with.
 const SCORE_POINTS: usize = 2000;
@@ -157,8 +160,8 @@ pub fn find_frame(
     }
     let as_arrays: Vec<[f32; 3]> = check.iter().map(|p| p.to_array()).collect();
     let (Some((p_center, p_radius)), Some((s_center, s_radius))) = (
-        crate::bounds::robust_bounds(&as_arrays),
-        crate::bounds::robust_bounds(&centers),
+        gw_core::bounds::robust_bounds(&as_arrays),
+        gw_core::bounds::robust_bounds(&centers),
     ) else {
         return Ok(None);
     };
@@ -231,7 +234,7 @@ pub fn find_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture::SparsePoints;
+    use gw_core::capture::SparsePoints;
 
     /// Points on three walls of a box, as reliable sparse points.
     fn room() -> Capture {
@@ -267,7 +270,7 @@ mod tests {
     }
 
     fn find(capture: &Capture, centers: &[[f32; 3]]) -> FrameFit {
-        let progress = crate::progress::Progress::default();
+        let progress = gw_core::progress::Progress::default();
         find_frame(capture, centers, progress.span(0.0, 1.0))
             .unwrap()
             .unwrap()
@@ -318,6 +321,58 @@ mod tests {
         assert!(
             fit.delta.abs_diff_eq(&moved, 0.01, 0.01, 0.1),
             "{fit:?} vs {moved:?}"
+        );
+    }
+
+    /// `GAUSSWERK_TEST_CAPTURE=<dataset folder> GAUSSWERK_TEST_SPLATS=<.ply>
+    /// cargo test --release -p gw-plugin-capture -- --ignored --nocapture real_frame`
+    /// finds the frame that lines the capture up with the splats, then again
+    /// with the capture given a quarter turn about X, which it must undo.
+    #[test]
+    #[ignore]
+    fn real_frame() {
+        let (Ok(dir), Ok(ply)) = (
+            std::env::var("GAUSSWERK_TEST_CAPTURE"),
+            std::env::var("GAUSSWERK_TEST_SPLATS"),
+        ) else {
+            eprintln!("GAUSSWERK_TEST_CAPTURE or GAUSSWERK_TEST_SPLATS not set");
+            return;
+        };
+        let progress = gw_core::progress::Progress::default();
+        let capture =
+            gw_io::capture::read_capture(std::path::Path::new(&dir), progress.span(0.0, 1.0))
+                .unwrap();
+        let splats = gw_io::read_splat_ply(&std::fs::read(&ply).unwrap()).unwrap();
+        let stride = splats.positions.len().div_ceil(4_000_000).max(1);
+        let centers: Vec<[f32; 3]> = splats.positions.iter().step_by(stride).copied().collect();
+        drop(splats);
+        eprintln!("as read: {:?}", capture.alignment(&centers));
+
+        let start = std::time::Instant::now();
+        let fit = find_frame(&capture, &centers, progress.span(0.0, 1.0))
+            .unwrap()
+            .unwrap();
+        let moved = capture.moved(&fit.delta);
+        eprintln!(
+            "found {fit:?} in {:.2?}: {:?}",
+            start.elapsed(),
+            moved.alignment(&centers)
+        );
+
+        let turn = gw_core::capture::Similarity {
+            rotation: DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+            ..gw_core::capture::Similarity::IDENTITY
+        };
+        let turned = moved.moved(&turn);
+        let fit = find_frame(&turned, &centers, progress.span(0.0, 1.0))
+            .unwrap()
+            .unwrap();
+        eprintln!("after a quarter turn: {fit:?}");
+        let back = turned.moved(&fit.delta).frame;
+        assert!(
+            back.abs_diff_eq(&moved.frame, 1e-3, 1e-3, 1e-3 * fit.delta.scale),
+            "{back:?} vs {:?}",
+            moved.frame
         );
     }
 }
