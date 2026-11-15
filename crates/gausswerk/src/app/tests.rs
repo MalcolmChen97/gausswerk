@@ -10,8 +10,9 @@ use egui_kittest::kittest::Queryable as _;
 use super::picking::{Pick, PickUse};
 use super::*;
 use glam::Vec3;
+use gw_core::faces;
 use gw_core::{DepthLimit, SelectionChange, SelectionMode, SelectionShape};
-use gw_plugin_api::{Job, JobHandle, JobOutput, StrokeUse, icons};
+use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].

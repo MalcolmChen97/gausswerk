@@ -635,6 +635,11 @@ impl ViewTask {
     }
 }
 
+/// How a job asked for without a scene open ends.
+fn no_scene() -> JobOutcome {
+    JobOutcome::Failed("Open a scene first.".into())
+}
+
 /// How capture views' depth maps draw the splats: placed and shown as in
 /// the viewport (`layers`), without previews or tints (the camera is set
 /// per view).
@@ -671,6 +676,65 @@ pub(super) fn depth_frame(
 }
 
 impl super::GausswerkApp {
+    /// Starts a plugin's job ([`gw_plugin_api::ToolAction::RunJob`]), if a
+    /// scene is open.
+    pub(super) fn run_job(&mut self, ctx: &egui::Context, job: Job) {
+        if self.document.is_some() {
+            self.jobs.start(ctx, job);
+        } else {
+            job.handle.finish(no_scene());
+        }
+    }
+
+    /// Asks for a folder, then starts the job on it
+    /// ([`gw_plugin_api::ToolAction::RunFolderJob`]).
+    pub(super) fn run_folder_job(&mut self, ctx: &egui::Context, job: FolderJob) {
+        if self.document.is_some() {
+            let folder = (self.pick_folder)(&job.title);
+            self.jobs.start_folder(ctx, job, folder);
+        } else {
+            job.handle.finish(no_scene());
+        }
+    }
+
+    /// Renders a capture's views' depth, then runs the job on the maps
+    /// ([`gw_plugin_api::ToolAction::RunViewJob`]).
+    pub(super) fn run_view_job(&mut self, job: ViewJob) {
+        let Some(doc) = &self.document else {
+            job.handle.finish(no_scene());
+            return;
+        };
+        // No Mip filter: the meshing field widens splats without dimming
+        // them, and the views must see them the same way. Dimmed, bars
+        // thinner than a pixel (railings) looked see-through and were carved.
+        let mut layers = layer_params(doc, &[]);
+        if job.request.alone {
+            for (i, params) in layers.iter_mut().enumerate() {
+                params.visible = i == job.request.layer;
+            }
+        }
+        let frame = depth_frame(layers, false, job.request.only_selected);
+        self.jobs
+            .start_views(self.render_state.as_ref(), doc, job, frame);
+    }
+
+    /// Bakes a mesh layer into splats on the GPU
+    /// ([`gw_plugin_api::ToolAction::BakeMesh`]), lit as the scene is.
+    pub(super) fn bake_mesh(
+        &mut self,
+        ctx: &egui::Context,
+        request: &BakeRequest,
+        handle: JobHandle,
+    ) {
+        match &self.document {
+            Some(doc) => {
+                let lighting = crate::lighting::to_render(&self.shared.lighting, self.camera.up);
+                self.jobs.start_bake(ctx, doc, request, lighting, handle);
+            }
+            None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
+        }
+    }
+
     /// The running job as a card at the viewport's bottom-left corner, with
     /// its progress and a Cancel button: in the Floating theme, where it
     /// takes the status bar's place, and while the panels are hidden.

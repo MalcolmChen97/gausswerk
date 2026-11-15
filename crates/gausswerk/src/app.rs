@@ -4,6 +4,7 @@ mod capture;
 mod dialogs;
 mod dock;
 mod edit;
+mod frame;
 mod jobs;
 mod licenses;
 mod menus;
@@ -30,33 +31,25 @@ use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
-use glam::{Mat3, Mat4};
+use glam::Mat4;
 use gw_core::environment::HdrImage;
-use gw_core::faces::{self, FaceCounts, PlacedPrimitive};
-use gw_core::mesh::{Id, MeshScene};
+use gw_core::faces::FaceCounts;
+use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
-use gw_core::{
-    Command, DepthLimit, Document, History, SplatCloud, StateCounts,
-    transform::{rotation_part, transform_command_soft},
-};
-use gw_plugin_api::{
-    Busy, CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, ToolAction,
-};
+use gw_core::{Command, DepthLimit, Document, History, SplatCloud, StateCounts};
+use gw_plugin_api::{Busy, CameraMove, LightingSettings, Menu, PanelCategory, ToolAction};
 use gw_plugin_kit::widgets::{self, format_count};
 use gw_render::{
-    FaceHighlight, FaceSubset, GpuSplats, GridRenderer, HighlightFaces, OrbitCamera, Projection,
-    SceneRenderer, SplatRenderer, StandardView, UpAxis,
+    FaceSubset, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer, SplatRenderer,
+    StandardView, UpAxis,
 };
 
 use crate::lighting;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
-use crate::viewport::{
-    self, FrameExtras, Navigation, NavigationSettings, ViewSettings, ViewportResources,
-};
+use crate::viewport::{Navigation, NavigationSettings, ViewSettings, ViewportResources};
 use crate::walk::{Walk, WalkSettings};
 use dock::Tab;
-use selecting::{masks_faces, shown_faces};
 use toasts::Notice;
 
 /// Key for the UI state saved between sessions.
@@ -194,19 +187,9 @@ pub struct GausswerkApp {
     viewport_rect: egui::Rect,
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
-    /// The document revision and previewed meshes (their primitives) the
-    /// GPU's mesh cache last held (synced in the viewport paint).
-    preview_meshes: Option<(u64, Vec<Id>)>,
-    /// The vertex indices of the selected (and locked) faces, by
-    /// `FaceBits::id`, to highlight them.
-    face_highlights: HashMap<Id, HighlightFaces>,
-    /// The faces left to draw of placed primitives with hidden faces, as
-    /// last synced to the GPU: their draws name the subset instead.
-    drawn_faces: HashMap<PlacedPrimitive, FaceSubset>,
-    /// The mesh layers with selected faces as a transform being previewed
-    /// shows them, and the document revision, transform and soft field
-    /// they're for.
-    moved_faces: Option<MovedFaces>,
+    /// What the GPU's mesh cache and the face highlights were last made
+    /// from.
+    meshes: frame::MeshCaches,
     /// Soft selection's field around the selection, and the document (id,
     /// revision) and radius (bits) it was made for.
     soft_field: Option<((Id, u64, u32), Arc<SoftField>)>,
@@ -295,10 +278,6 @@ const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     egui::Key::S,
 );
-
-/// The document revision and transform a preview of moved faces is for,
-/// and the mesh layers (by index) as it shows them.
-type MovedFaces = ((u64, Mat4, usize), Vec<(usize, MeshScene)>);
 
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -404,11 +383,8 @@ impl GausswerkApp {
             backdrop: None,
             viewport_rect: egui::Rect::NOTHING,
             counted_revision: None,
-            preview_meshes: None,
-            drawn_faces: HashMap::new(),
-            moved_faces: None,
+            meshes: frame::MeshCaches::default(),
             soft_field: None,
-            face_highlights: HashMap::new(),
             file_name: String::new(),
             project_path: None,
             saved: None,
@@ -604,10 +580,8 @@ impl GausswerkApp {
         self.target.clear();
         self.shared.counts = StateCounts::default();
         self.counted_revision = None;
-        self.preview_meshes = None;
+        self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
-        self.drawn_faces.clear();
-        self.moved_faces = None;
         self.file_name = name;
         self.project_path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
@@ -1048,7 +1022,7 @@ impl GausswerkApp {
             self.shared.counts = doc.state_counts();
             self.shared.face_counts = doc.face_counts();
             self.counted_revision = Some(doc.revision());
-            self.drawn_faces = doc
+            self.meshes.drawn_faces = doc
                 .drawn_faces()
                 .into_iter()
                 .map(|d| {
@@ -1061,7 +1035,7 @@ impl GausswerkApp {
                 })
                 .collect();
             // Mesh layers changed maybe: upload new meshes, free unused ones.
-            let subsets: Vec<FaceSubset> = self.drawn_faces.values().cloned().collect();
+            let subsets: Vec<FaceSubset> = self.meshes.drawn_faces.values().cloned().collect();
             edit::sync_meshes(
                 self.render_state.as_ref(),
                 doc,
@@ -1088,340 +1062,6 @@ impl GausswerkApp {
             Ok(None) => {}
             Err(e) => self.notify(Notice::Error, e),
         }
-    }
-
-    /// Applies what tools and panels asked for this frame, then queues the
-    /// splat rendering into the viewport's reserved slot.
-    fn finish_frame(&mut self, ctx: &egui::Context) {
-        let tool_name = self.active_tool_name();
-        let tint_selected = self.target.editing_axes
-            || self
-                .active_tool
-                .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
-        let mut request = None;
-        let mut preview = None;
-        let mut layer_previews = Vec::new();
-        let mut lattice_preview = None;
-        for action in std::mem::take(&mut self.frame_actions) {
-            match action {
-                ToolAction::Execute(command) => {
-                    if self.can_edit() {
-                        self.execute(command);
-                    }
-                }
-                ToolAction::Select(step) => {
-                    if let Some(step) = self.select_step(ctx, step, &tool_name) {
-                        request = Some(step);
-                    }
-                }
-                // A flattened (or NaN) preview would draw garbage: show none.
-                ToolAction::PreviewTransform(delta) if gw_core::transform::is_invertible(delta) => {
-                    preview = Some(delta)
-                }
-                ToolAction::PreviewTransform(_) => {}
-                ToolAction::CommitTransform { delta, name } => {
-                    preview = None;
-                    let soft = self.soft_field();
-                    if self.can_edit()
-                        && let Some(doc) = &self.document
-                        && let Some(command) =
-                            transform_command_soft(doc, delta, name, soft.as_ref())
-                    {
-                        // A transformed selection keeps its axes, turned along.
-                        let frame = self
-                            .target
-                            .frame
-                            .filter(|t| t.is_selection())
-                            .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
-                        self.execute(command);
-                        if let (Some(frame), Some(doc)) = (frame, &self.document) {
-                            self.target.hint = Some((doc.revision(), frame.normalize()));
-                        }
-                    }
-                }
-                ToolAction::SetActiveLayer(layer) => {
-                    if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-                        && doc.layers().get(layer).is_some_and(|l| !l.removed)
-                    {
-                        doc.set_active_layer(layer);
-                        // The transform target follows the active layer.
-                        self.target.cache = None;
-                    }
-                }
-                ToolAction::PreviewLayer { index, layer } => layer_previews.push((index, layer)),
-                ToolAction::PreviewLattice(lattice) => lattice_preview = Some(lattice),
-                ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
-                ToolAction::BakeMesh(request, handle) => match &self.document {
-                    Some(doc) => {
-                        let lighting = lighting::to_render(&self.shared.lighting, self.camera.up);
-                        self.jobs.start_bake(ctx, doc, &request, lighting, handle);
-                    }
-                    None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
-                },
-                ToolAction::RequestHistograms(request) => self.readbacks.ask_histograms(request),
-                ToolAction::ComputeValues(shader, handle) => {
-                    self.readbacks.ask_values(shader, handle)
-                }
-                ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
-                ToolAction::Pick(px, handle) => {
-                    self.request_tool_pick(px, handle, ctx.pixels_per_point());
-                }
-                ToolAction::ShowPanel(title) => self.show_tab(Tab::Panel(title)),
-                ToolAction::OpenDialog(mode) => {
-                    let mode = match mode {
-                        OpenMode::Open => LoadMode::Open,
-                        OpenMode::Import => LoadMode::Import,
-                        OpenMode::Environment => LoadMode::Environment,
-                    };
-                    self.loader.open_dialog(ctx, mode);
-                }
-                ToolAction::SetEnvironment(image) => {
-                    self.environment_base = image.clone();
-                    self.use_environment(image);
-                }
-                ToolAction::CaptureEnvironment(handle) => self.start_environment_capture(handle),
-                ToolAction::RunFolderJob(job) => {
-                    if self.document.is_some() {
-                        let folder = (self.pick_folder)(&job.title);
-                        self.jobs.start_folder(ctx, job, folder);
-                    } else {
-                        job.handle
-                            .finish(JobOutcome::Failed("Open a scene first.".into()));
-                    }
-                }
-                ToolAction::Status(message) => self.status = message,
-                ToolAction::MoveCamera(camera_move) => self.move_camera(camera_move),
-                ToolAction::CopyText(text) => ctx.copy_text(text),
-                ToolAction::RunJob(job) => {
-                    if self.document.is_some() {
-                        self.jobs.start(ctx, job);
-                    } else {
-                        job.handle
-                            .finish(JobOutcome::Failed("Open a scene first.".into()));
-                    }
-                }
-                ToolAction::RunViewJob(job) => match &self.document {
-                    Some(doc) => {
-                        // No Mip filter: the meshing field widens splats
-                        // without dimming them, and the views must see them
-                        // the same way. Dimmed, bars thinner than a pixel
-                        // (railings) looked see-through and were carved.
-                        let mut layers = edit::layer_params(doc, &[]);
-                        if job.request.alone {
-                            for (i, params) in layers.iter_mut().enumerate() {
-                                params.visible = i == job.request.layer;
-                            }
-                        }
-                        let frame = jobs::depth_frame(layers, false, job.request.only_selected);
-                        self.jobs
-                            .start_views(self.render_state.as_ref(), doc, job, frame);
-                    }
-                    None => job
-                        .handle
-                        .finish(JobOutcome::Failed("Open a scene first.".into())),
-                },
-            }
-        }
-        self.sync_gpu();
-        if self.selecting.pending.is_some() || self.picking.pending.is_some() {
-            // Keep polling the GPU readback even if the mouse is still.
-            ctx.request_repaint();
-        }
-        // GPU work goes out with the viewport's paint callback, and egui
-        // drops a discarded pass's paint (a pass laid out again at once, as
-        // when a toast appears): it waits for the next pass, the selection
-        // step here and the pick, histograms and values left in their
-        // fields below. Without that, a stroke whose step was lost would
-        // keep the selection busy for good. The step left from before goes
-        // first, and one made now waits a pass behind it.
-        if ctx.will_discard() {
-            if request.is_some() {
-                self.selecting.unsent = request;
-            }
-            self.viewport_slot = None;
-            return;
-        }
-        let request = match self.selecting.unsent.take() {
-            Some(unsent) => {
-                self.selecting.unsent = request;
-                Some(unsent)
-            }
-            None => request,
-        };
-
-        let Some(ViewportSlot {
-            painter,
-            slot,
-            rect,
-            render_rect,
-        }) = self.viewport_slot.take()
-        else {
-            return;
-        };
-        let soft = preview.and_then(|_| self.soft_field());
-        let Some(doc) = &self.document else {
-            return;
-        };
-        // Selected faces being transformed show moved (worked out again
-        // only when the move or the document changes).
-        let moved_faces = match preview {
-            Some(delta) if self.shared.face_counts.selected > 0 || soft.is_some() => {
-                let key = (
-                    doc.revision(),
-                    delta,
-                    soft.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
-                );
-                if self.moved_faces.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let scenes = faces::preview_transformed_faces(doc, delta, soft.as_deref());
-                    self.moved_faces = Some((key, scenes));
-                }
-                self.moved_faces
-                    .as_ref()
-                    .map_or_else(Vec::new, |(_, scenes)| scenes.clone())
-            }
-            _ => {
-                self.moved_faces = None;
-                Vec::new()
-            }
-        };
-        // A layer being previewed with a different node tree (like hiding
-        // a node in the outliner) shows that tree.
-        let preview_scenes: Vec<_> = layer_previews
-            .iter()
-            .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())))
-            .chain(moved_faces)
-            .collect();
-        // A preview can show meshes the document doesn't have (like the
-        // Outer Shell panel's tinted faces): upload them, again after edits
-        // (syncing with the document alone drops them), and drop them after.
-        let ids: Vec<Id> = preview_scenes
-            .iter()
-            .flat_map(|(_, s)| s.nodes.iter().filter_map(|n| n.mesh.as_ref()))
-            .flat_map(|m| m.primitives.iter().map(|p| p.id))
-            .collect();
-        let had_previews = self
-            .preview_meshes
-            .as_ref()
-            .is_some_and(|(_, ids)| !ids.is_empty());
-        if !ids.is_empty() || had_previews {
-            let key = (doc.revision(), ids);
-            if self.preview_meshes.as_ref() != Some(&key) {
-                let scenes = preview_scenes.iter().map(|(_, s)| s);
-                let subsets: Vec<FaceSubset> = self.drawn_faces.values().cloned().collect();
-                edit::sync_meshes(self.render_state.as_ref(), doc, scenes, &subsets);
-                self.preview_meshes = Some(key);
-            }
-        }
-        let mut layers = edit::layer_params(doc, &layer_previews);
-        let mut selection_transform = None;
-        if let Some(delta) = preview {
-            // (Soft selection moves splats near selected faces too.)
-            if self.shared.counts.selected > 0 || soft.is_some() {
-                selection_transform = Some(delta);
-            } else if self.shared.face_counts.selected > 0 {
-                // Only the faces move (shown above).
-            } else if let Some(active) = layers.get_mut(doc.active_layer()) {
-                // Nothing selected: the whole active layer moves.
-                active.model = delta * active.model;
-            }
-        }
-        let mut mesh_draws = Vec::new();
-        // What each draw places, if it's the document's (not a preview's).
-        let mut placed = Vec::new();
-        for (i, layer) in doc.layers().iter().enumerate() {
-            let preview = preview_scenes.iter().find(|(index, _)| *index == i);
-            let scene = preview.map_or_else(|| layer.mesh_scene(), |(_, scene)| Some(scene));
-            if let Some(scene) = scene {
-                let mut draws = Vec::new();
-                gw_render::scene::collect_draws(scene, &layers[i], &mut draws);
-                for mut draw in draws {
-                    let key = preview.is_none().then_some(PlacedPrimitive {
-                        layer: i,
-                        node: draw.node,
-                        primitive: draw.primitive,
-                    });
-                    // With hidden faces, the rest (if any are left).
-                    if let Some(drawn) = key.and_then(|k| self.drawn_faces.get(&k)) {
-                        if drawn.indices.is_empty() {
-                            continue;
-                        }
-                        draw.primitive = drawn.id;
-                    }
-                    mesh_draws.push(draw);
-                    placed.push(key);
-                }
-            }
-        }
-        let shown = shown_faces(
-            self.selecting.pending.as_ref(),
-            doc,
-            &mut self.face_highlights,
-            [tint_selected, self.shared.view_settings.tint_locked],
-            masks_faces(self.render_state.as_ref()),
-        );
-        let highlights = placed
-            .iter()
-            .enumerate()
-            .flat_map(|(draw, key)| {
-                let key = key.as_ref();
-                let faces = key.and_then(|k| shown.get(k));
-                faces.into_iter().flatten().map(move |f| FaceHighlight {
-                    draw,
-                    primitive: key.map_or(Id(0), |k| k.primitive),
-                    locked: f.locked,
-                    faces: f.faces.clone(),
-                    key: f.key,
-                })
-            })
-            .collect();
-        let shadow_region = self
-            .shadow_region
-            .get(doc, || edit::scene_sphere(doc, None));
-        let relight = lighting::relight(
-            &self.shared.lighting,
-            self.camera.up,
-            self.environment_irradiance
-                .get(self.shared.environment.as_deref()),
-            shadow_region,
-        );
-        let extras = FrameExtras {
-            selection: request,
-            selection_preview: self
-                .selecting
-                .pending
-                .as_ref()
-                .filter(|p| p.tool.is_none() && p.handle.is_none())
-                .map(|p| p.mode),
-            paint_preview: self.selecting.pending.as_ref().and_then(|p| p.paint),
-            hide_selection: !tint_selected,
-            layers,
-            selection_transform,
-            selection_lattice: lattice_preview.filter(|_| self.shared.counts.selected > 0),
-            selection_soft: soft.filter(|_| selection_transform.is_some()),
-            pick: self.picking.request.take(),
-            depth_range: self.shown_depth_range(),
-            mesh_draws,
-            face_highlights: highlights,
-            lighting: gw_render::Lighting {
-                splat_shadow_region: shadow_region,
-                ..self.viewport_lighting()
-            },
-            splat_exposure: self.shared.lighting.splat_exposure(),
-            relight,
-            histograms: self.readbacks.take_histograms(),
-            values: self.readbacks.next_values(),
-            splat_colors: self.shared.splat_colors.clone(),
-            geometry: self.scene_painter.take(),
-        };
-        let shape = viewport::viewport_shape(
-            ctx,
-            rect,
-            render_rect,
-            &self.camera,
-            &self.shared.view_settings,
-            extras,
-        );
-        painter.set(slot, shape);
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {

@@ -2,9 +2,12 @@
 //! axes (or the active layer's), worked out again only when the document
 //! changes, and the axes remembered per selection and turned by hand.
 
+use std::sync::Arc;
+
 use eframe::egui;
-use glam::{Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::SelectionStats;
+use gw_core::transform::{rotation_part, transform_command_soft};
 use gw_plugin_api::TransformTarget;
 
 use super::{GausswerkApp, axes_editor, edit};
@@ -42,6 +45,43 @@ impl Target {
 }
 
 impl GausswerkApp {
+    /// Applies a world-space transform to the target as one undoable edit
+    /// named `name` ([`gw_plugin_api::ToolAction::CommitTransform`]), soft
+    /// selection's field moving what's near too. A transformed selection
+    /// keeps its axes, turned along.
+    pub(super) fn commit_transform(&mut self, delta: Mat4, name: String) {
+        let soft = self.soft_field();
+        if !self.can_edit() {
+            return;
+        }
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let Some(command) = transform_command_soft(doc, delta, name, soft.as_ref()) else {
+            return;
+        };
+        let frame = self
+            .target
+            .frame
+            .filter(|t| t.is_selection())
+            .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
+        self.execute(command);
+        if let (Some(frame), Some(doc)) = (frame, &self.document) {
+            self.target.hint = Some((doc.revision(), frame.normalize()));
+        }
+    }
+
+    /// Makes `layer` the active one (not an edit, so not undoable); the
+    /// transform target follows it.
+    pub(super) fn set_active_layer(&mut self, layer: usize) {
+        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
+            && doc.layers().get(layer).is_some_and(|l| !l.removed)
+        {
+            doc.set_active_layer(layer);
+            self.target.cache = None;
+        }
+    }
+
     /// Whether the selection's local axes are being edited this frame: the
     /// Edit toggle is on, or D is held. Only with a selection.
     pub(super) fn update_axes_editing(&mut self, ctx: &egui::Context) {
