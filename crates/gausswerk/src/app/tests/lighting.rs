@@ -1,0 +1,491 @@
+//! Lighting: the sun and sky, environment maps and captures from the splats, relighting,
+//! contact shadows.
+
+use super::*;
+
+/// Renders a real scene as captured and relit (sky only, then the sun from
+/// a few directions, with shadows) into `GAUSSWERK_TEST_SHOTS`:
+/// `GAUSSWERK_TEST_PLY=scene.ply [GAUSSWERK_TEST_UP=+z] GAUSSWERK_TEST_SHOTS=dir
+/// cargo test --release -p gausswerk -- --ignored --nocapture real_scene_relit`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn real_scene_relit() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
+        eprintln!("GAUSSWERK_TEST_PLY not set");
+        return;
+    };
+    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let Some(mut harness) = harness_with(cloud) else {
+        return;
+    };
+    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
+        let labels = ["+y", "-y", "+z", "-z"];
+        let i = labels
+            .iter()
+            .position(|l| *l == up)
+            .expect("+y, -y, +z or -z");
+        harness.state_mut().camera.up = UpAxis::ALL[i];
+    }
+    // From above at an angle, the whole scene in view.
+    let (middle, radius) = edit::scene_sphere(doc(&harness), None).unwrap();
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = -0.6;
+    camera.yaw = 0.6;
+    camera.frame_sphere(middle, radius * 0.7);
+    harness.step();
+    shot(&mut harness, "relit_0_captured");
+    eprintln!("captured: luma {:.1}", mean_luma(&mut harness));
+    // Relit by the sky alone; sky occlusion takes a few frames.
+    let lighting = &mut harness.state_mut().shared.lighting;
+    lighting.relight = true;
+    lighting.sun = false;
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        harness.step();
+    }
+    eprintln!("sky occlusion: 20 frames in {:.0?}", t.elapsed());
+    shot(&mut harness, "relit_1_sky");
+    eprintln!("sky: luma {:.1}", mean_luma(&mut harness));
+    for (k, azimuth) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
+        let lighting = &mut harness.state_mut().shared.lighting;
+        lighting.sun = true;
+        lighting.shadows = true;
+        lighting.sun_azimuth = azimuth;
+        lighting.sun_elevation = 35.0;
+        let t = std::time::Instant::now();
+        harness.step();
+        eprintln!(
+            "sun at {azimuth}°: frame {:.0?}, luma {:.1}",
+            t.elapsed(),
+            mean_luma(&mut harness)
+        );
+        shot(&mut harness, &format!("relit_{}_sun_{azimuth}", k + 2));
+    }
+    // Close up: as captured, relit without and with sky occlusion.
+    harness
+        .state_mut()
+        .camera
+        .frame_sphere(middle, radius * 0.2);
+    harness.state_mut().shared.lighting.relight = false;
+    harness.step();
+    shot(&mut harness, "relit_5_close_captured");
+    let lighting = &mut harness.state_mut().shared.lighting;
+    lighting.relight = true;
+    lighting.sky_occlusion = false;
+    harness.step();
+    shot(&mut harness, "relit_6_close_no_sky_occlusion");
+    harness.state_mut().shared.lighting.sky_occlusion = true;
+    for _ in 0..20 {
+        harness.step();
+    }
+    shot(&mut harness, "relit_7_close");
+    // The sun's light alone shows its shadows plainly.
+    harness.state_mut().shared.lighting.environment_intensity = 0.0;
+    harness.step();
+    shot(&mut harness, "relit_8_close_sun_only");
+    harness
+        .state_mut()
+        .camera
+        .frame_sphere(middle, radius * 0.7);
+    harness.step();
+    shot(&mut harness, "relit_9_sun_only");
+}
+
+/// Mean luma of the viewport.
+fn mean_luma(harness: &mut Harness<'_, GausswerkApp>) -> f32 {
+    let rect = harness.state().viewport_rect;
+    let image = harness.render().expect("render");
+    let ppp = harness.ctx.pixels_per_point();
+    let (mut sum, mut n) = (0.0f32, 0.0f32);
+    for y in (rect.top() * ppp) as u32..(rect.bottom() * ppp) as u32 {
+        for x in (rect.left() * ppp) as u32..(rect.right() * ppp) as u32 {
+            let [r, g, b, _] = image.get_pixel(x, y).0;
+            sum += 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+            n += 1.0;
+        }
+    }
+    sum / n.max(1.0)
+}
+
+#[test]
+fn environment_captured_from_the_splats_lights_meshes() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A mesh square halfway between the camera and the gray grid: the
+    // capture is taken from its middle, looking at the grid one way.
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-0.1, 0.1, -0.1, 0.1, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.state_mut().shared.lighting.environment_rotation = 30.0;
+    harness.step();
+    harness
+        .state_mut()
+        .start_environment_capture(JobHandle::default());
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().environment.capture.is_none() {
+            break;
+        }
+    }
+    let app = harness.state();
+    assert!(app.environment.capture.is_none(), "{}", app.status);
+    let env = app.shared.environment.clone().expect("captured");
+    assert_eq!(env.name, "Captured from the splats");
+    // It's stored without a turn of its own.
+    assert_eq!(app.shared.lighting.environment_rotation, 0.0);
+    let world_to_env = glam::Mat3::from_quat(app.camera.up.to_y_up());
+    let toward = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, -z.signum()));
+    let away = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, z.signum()));
+    // Away from the grid: the default sky, as it was turned (30°).
+    let sky = gw_render::scene::default_sky();
+    let turned = glam::Mat3::from_rotation_y(-30f32.to_radians()) * world_to_env;
+    let sky_away = sky.sample(turned * glam::Vec3::new(0.0, 0.0, z.signum()));
+    assert!(away.abs_diff_eq(sky_away, 0.05), "{away} vs {sky_away}");
+    // Towards it: the grid's gray (0.5 as stored, ~0.22 in linear light)
+    // over the sky that shows between its small splats: much darker.
+    let sky_toward = sky.sample(turned * glam::Vec3::new(0.0, 0.0, -z.signum()));
+    assert!(
+        toward.x < sky_toward.x * 0.6,
+        "{toward} vs sky {sky_toward}"
+    );
+}
+
+/// Mean luma of the 9 × 9 points around `pos`.
+fn luma_around(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2) -> f32 {
+    let image = harness.render().expect("render");
+    let p = pos * harness.ctx.pixels_per_point();
+    let mut sum = 0.0;
+    for dy in -4..=4 {
+        for dx in -4..=4 {
+            let [r, g, b, _] = image
+                .get_pixel((p.x as i32 + dx) as u32, (p.y as i32 + dy) as u32)
+                .0;
+            sum += 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+        }
+    }
+    sum / 81.0
+}
+
+#[test]
+fn contact_shadows_darken_splats_around_meshes() {
+    // A dense gray splat wall seen face-on, and a mesh square floating just
+    // in front of it: it blocks some of the sky of the wall right under it
+    // (the scene is −Y up).
+    let n = 200;
+    let mut wall = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let s = |k: usize| k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            wall.positions.push([s(i), s(j), 0.0]);
+            wall.scales
+                .push([0.008f32.ln(), 0.008f32.ln(), 0.002f32.ln()]);
+            wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            wall.opacities.push(5.0);
+            wall.sh_dc.push([0.0; 3]);
+        }
+    }
+    let Some(mut harness) = harness_with(wall) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z.signum() * 0.08;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-0.3, 0.3, -0.3, 0.3, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let below = screen_pos(&harness, glam::Vec3::new(0.0, 0.33, 0.0));
+    let far = screen_pos(&harness, glam::Vec3::new(0.7, 0.6, 0.0));
+    let (below_off, far_off) = (
+        luma_around(&mut harness, below),
+        luma_around(&mut harness, far),
+    );
+
+    // The directions are worked through over a few frames.
+    harness.state_mut().shared.lighting.contact_shadows = true;
+    for _ in 0..20 {
+        harness.step();
+    }
+    shot(&mut harness, "contact_shadows");
+    let (below_on, far_on) = (
+        luma_around(&mut harness, below),
+        luma_around(&mut harness, far),
+    );
+    assert!(
+        below_on < below_off * 0.95,
+        "below {below_on} vs {below_off}"
+    );
+    assert!((far_on - far_off).abs() < 1.0, "far {far_on} vs {far_off}");
+
+    // Strength 0 turns them off at once.
+    harness.state_mut().shared.lighting.contact_strength = 0.0;
+    harness.step();
+    let below_none = luma_around(&mut harness, below);
+    assert!(
+        (below_none - below_off).abs() < 1.0,
+        "{below_none} vs {below_off}"
+    );
+}
+
+#[test]
+fn relighting_follows_the_sun_and_the_layer_setting() {
+    // A gray splat wall seen face-on.
+    let n = 100;
+    let mut wall = SplatCloud::with_capacity(n * n, 0);
+    for j in 0..n {
+        for i in 0..n {
+            let s = |k: usize| k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            wall.positions.push([s(i), s(j), 0.0]);
+            wall.scales
+                .push([0.016f32.ln(), 0.016f32.ln(), 0.002f32.ln()]);
+            wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            wall.opacities.push(5.0);
+            wall.sh_dc.push([-0.5; 3]);
+        }
+    }
+    let Some(mut harness) = harness_with(wall) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let center = screen_pos(&harness, glam::Vec3::ZERO);
+    let captured = luma_around(&mut harness, center);
+
+    let lighting = &mut harness.state_mut().shared.lighting;
+    lighting.relight = true;
+    lighting.sun = false;
+    harness.step();
+    let sky_only = luma_around(&mut harness, center);
+    // The sun on the horizon, from either side of the wall: the side seen
+    // gets brighter, the other changes nothing.
+    let mut with_sun = Vec::new();
+    for azimuth in [0.0, 180.0] {
+        let lighting = &mut harness.state_mut().shared.lighting;
+        lighting.sun = true;
+        lighting.sun_elevation = 0.0;
+        lighting.sun_azimuth = azimuth;
+        harness.step();
+        with_sun.push(luma_around(&mut harness, center));
+    }
+    shot(&mut harness, "relit");
+    let (back, front) = (with_sun[0].min(with_sun[1]), with_sun[0].max(with_sun[1]));
+    assert!(front > sky_only + 20.0, "{front} vs sky {sky_only}");
+    // (Nearly: splats this flat still take 3 % of the sun as round ones.)
+    assert!((back - sky_only).abs() < 4.0, "{back} vs sky {sky_only}");
+    // Captured in a brighter light: darker (the sun is behind now).
+    harness.state_mut().shared.lighting.captured_light = 2.0;
+    harness.step();
+    let dimmer = luma_around(&mut harness, center);
+    assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
+
+    // A layer that isn't relit shows as captured.
+    let layer = doc(&harness).layers()[0].clone();
+    harness.state_mut().execute(Box::new(gw_core::SetLayer {
+        name: "Relit".into(),
+        index: 0,
+        old: layer.clone(),
+        new: gw_core::Layer {
+            relit: false,
+            ..layer
+        },
+    }));
+    harness.step();
+    let opted_out = luma_around(&mut harness, center);
+    assert!(
+        (opted_out - captured).abs() < 1.0,
+        "{opted_out} vs {captured}"
+    );
+}
+
+#[test]
+fn environment_background_fills_the_view() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let ppp = harness.ctx.pixels_per_point();
+    let view = harness.state().viewport_rect;
+    let area = (view.width() * view.height() * ppp * ppp) as usize;
+    let before = lit_pixels(&mut harness);
+    harness.state_mut().shared.lighting.show_environment = true;
+    harness.step();
+    // The default sky is bright everywhere, also between the splats.
+    let after = lit_pixels(&mut harness);
+    assert!(
+        after > before && after > area * 9 / 10,
+        "{before} → {after} of {area}"
+    );
+    shot(&mut harness, "environment_background");
+}
+
+#[test]
+fn spheres_are_lit_by_sun_and_sky() {
+    use gw_core::mesh::{Material, MeshNode, MeshScene};
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Five spheres from rough plastic to polished metal, and a floor.
+    let mut scene = MeshScene::default();
+    for k in 0..5 {
+        let t = k as f32 / 4.0;
+        let material = Material {
+            base_color: [0.9, 0.5, 0.2, 1.0],
+            metallic: t,
+            roughness: 1.0 - 0.9 * t,
+            ..Default::default()
+        };
+        let mut node = MeshNode::new(format!("sphere {k}"), None, Mat4::IDENTITY);
+        let center = glam::Vec3::new(-1.0 + 0.5 * k as f32, 0.0, 0.0);
+        node.mesh = Some(std::sync::Arc::new(sphere(center, 0.2, material)));
+        scene.nodes.push(node);
+    }
+    let gray = Material {
+        base_color: [0.5, 0.5, 0.5, 1.0],
+        roughness: 0.9,
+        ..Default::default()
+    };
+    let floor = gw_core::mesh::Primitive::new(
+        vec![
+            [-3.0, -0.2, -3.0],
+            [-3.0, -0.2, 3.0],
+            [3.0, -0.2, 3.0],
+            [3.0, -0.2, -3.0],
+        ],
+        None,
+        vec![0, 1, 2, 0, 2, 3],
+        std::sync::Arc::new(gray),
+    );
+    let mut floor_node = MeshNode::new("floor", None, Mat4::IDENTITY);
+    floor_node.mesh = Some(std::sync::Arc::new(gw_core::mesh::Mesh::new(
+        "floor",
+        vec![floor],
+    )));
+    scene.nodes.push(floor_node);
+    let app = harness.state_mut();
+    app.camera.up = UpAxis::PosY;
+    let layer = app.mesh_layer("spheres.glb", scene);
+    app.set_document("spheres.glb".into(), Document::with_layer(layer));
+    // Frame the spheres, from a little above.
+    app.camera.target = glam::Vec3::ZERO;
+    app.camera.distance = 3.0;
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.35;
+    app.shared.lighting.show_environment = true;
+    app.shared.lighting.sun = true;
+    app.shared.lighting.sun_azimuth = 90.0;
+    app.shared.lighting.sun_elevation = 40.0;
+    harness.step();
+    harness.step();
+    shot(&mut harness, "pbr_spheres");
+    // The rough sphere's side facing the sun (+X) is brighter than the far side.
+    let lum = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    let lit = screen_pos(&harness, glam::Vec3::new(-0.85, 0.05, 0.0));
+    let dark = screen_pos(&harness, glam::Vec3::new(-1.15, 0.05, 0.0));
+    let (lit, dark) = (pixel_at(&mut harness, lit), pixel_at(&mut harness, dark));
+    assert!(lum(lit) > lum(dark) + 60, "{lit:?} vs {dark:?}");
+}
+
+#[test]
+fn the_lighting_panel_captures_from_the_splats() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dock = &mut harness.state_mut().dock;
+    let path = dock
+        .find_tab(&dock::Tab::Panel("Lighting".into()))
+        .expect("Lighting tab");
+    dock.set_active_tab(path).expect("tab exists");
+    harness.step();
+    shot(&mut harness, "lighting_panel");
+    harness.get_by_label("Capture from splats").click();
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().environment.capture.is_none() {
+            break;
+        }
+    }
+    harness.step();
+    let env = harness
+        .state()
+        .shared
+        .environment
+        .clone()
+        .expect("captured");
+    assert_eq!(env.name, "Captured from the splats");
+    harness.get_by_label("Captured the environment from the splats.");
+    // Back to the default sky, from the panel too.
+    harness.get_by_label("Default sky").click();
+    harness.run_steps(2);
+    assert!(harness.state().shared.environment.is_none());
+}
+
+/// A real project's contact shadows, from its saved camera, into
+/// `GAUSSWERK_TEST_SHOTS`: with them (`contact_on`), without
+/// (`contact_off`), and how much they darken each viewport pixel
+/// (`contact_dark`, black = untouched, white = 50 % darker or more):
+/// `GAUSSWERK_TEST_PROJECT=scene.gwproj GAUSSWERK_TEST_SHOTS=dir cargo test
+/// --release -p gausswerk -- --ignored real_project_contact_shadows --nocapture`.
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PROJECT"]
+fn real_project_contact_shadows() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PROJECT") else {
+        eprintln!("GAUSSWERK_TEST_PROJECT not set");
+        return;
+    };
+    let data = std::fs::read(&path).unwrap();
+    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
+    drop(data);
+    let Some(mut harness) = harness() else {
+        return;
+    };
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness
+        .state_mut()
+        .open_project("scene".into(), Some(path.into()), project);
+    let lighting = &harness.state().shared.lighting;
+    eprintln!(
+        "contact shadows {}, strength {}, reach {}",
+        lighting.contact_shadows, lighting.contact_strength, lighting.contact_reach
+    );
+    harness.state_mut().shared.lighting.contact_shadows = true;
+    // A run is 64 directions, 4 a frame.
+    for _ in 0..40 {
+        harness.step();
+    }
+    let on = harness.render().expect("render");
+    shot(&mut harness, "contact_on");
+    harness.state_mut().shared.lighting.contact_shadows = false;
+    for _ in 0..3 {
+        harness.step();
+    }
+    let off = harness.render().expect("render");
+    shot(&mut harness, "contact_off");
+
+    let rect = harness.state().viewport_rect;
+    let ppp = harness.ctx.pixels_per_point();
+    let (x0, y0) = ((rect.left() * ppp) as u32, (rect.top() * ppp) as u32);
+    let (w, h) = ((rect.width() * ppp) as u32, (rect.height() * ppp) as u32);
+    let luma = |p: &image::Rgba<u8>| {
+        0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+    };
+    let dark = image::GrayImage::from_fn(w, h, |x, y| {
+        let (a, b) = (on.get_pixel(x0 + x, y0 + y), off.get_pixel(x0 + x, y0 + y));
+        let d = 1.0 - luma(a) / luma(b).max(1.0);
+        image::Luma([(d.clamp(0.0, 0.5) * 2.0 * 255.0) as u8])
+    });
+    if let Ok(dir) = std::env::var("GAUSSWERK_TEST_SHOTS") {
+        dark.save(std::path::Path::new(&dir).join("contact_dark.png"))
+            .unwrap();
+    }
+}

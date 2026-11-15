@@ -1,0 +1,1045 @@
+//! Selecting splats: box, brush, lasso, clicks, depth limits, the selection bar, Similar,
+//! by attributes, the outer shell, shader filters.
+
+use super::*;
+
+/// Left-drags along `path`, one point per frame.
+fn drag_path(harness: &mut Harness<'_, GausswerkApp>, path: &[Pos2]) {
+    let modifiers = harness.ctx.input(|i| i.modifiers);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.event(Event::PointerMoved(path[0]));
+    harness.step();
+    harness.event(press(path[0], true));
+    harness.step();
+    for &p in &path[1..] {
+        harness.event(Event::PointerMoved(p));
+        harness.step();
+    }
+    harness.event(press(path[path.len() - 1], false));
+    harness.step();
+    settle(harness);
+}
+
+#[test]
+fn box_and_brush_selection_with_modes_and_undo() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let view = harness.state().viewport_rect;
+    assert!(view.width() > 100.0, "viewport not laid out: {view:?}");
+    shot(&mut harness, "0_loaded");
+
+    // Box-select the left half of the viewport. The grid is framed in the
+    // middle, so this takes roughly the half with x < 0.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let mid_x = view.center().x;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(mid_x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    assert!((4500..=5600).contains(&half), "left half selected {half}");
+    shot(&mut harness, "1_box_left_half");
+
+    // Shift adds the top half: three quarters.
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.right() - 5.0, view.center().y),
+    );
+    set_modifiers(&mut harness, Modifiers::NONE);
+    let three_quarters = selected(&harness);
+    assert!(
+        (7000..=8000).contains(&three_quarters),
+        "after adding top half {three_quarters}"
+    );
+    shot(&mut harness, "2_box_add_top");
+
+    // Undo and redo step through the history.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), half);
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), three_quarters);
+
+    // Ctrl + brush stroke across the middle subtracts a horizontal band.
+    harness.get_by_label("Brush Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    let y = view.center().y - 40.0;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, y),
+        pos2(view.right() - 5.0, y),
+    );
+    set_modifiers(&mut harness, Modifiers::NONE);
+    let after_brush = selected(&harness);
+    assert!(
+        after_brush < three_quarters - 500,
+        "brush subtract {three_quarters} -> {after_brush}"
+    );
+    shot(&mut harness, "3_brush_subtract");
+
+    // Intersect mode from the panel: keep only the selection inside a box.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.get_by_label("Intersect").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    let c = view.center();
+    drag(
+        &mut harness,
+        c - egui::vec2(60.0, 60.0),
+        c + egui::vec2(60.0, 60.0),
+    );
+    let intersected = selected(&harness);
+    assert!(
+        intersected > 0 && intersected < after_brush / 4,
+        "intersect {after_brush} -> {intersected}"
+    );
+    shot(&mut harness, "4_box_intersect");
+
+    // Delete removes the selection; undo restores it.
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(doc.live_count(), 10_000 - intersected);
+    assert_eq!(selected(&harness), 0);
+    shot(&mut harness, "5_deleted");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), intersected);
+}
+
+/// Escape during a drag cancels just the drag; the next one leaves the tool.
+/// Backspace deletes (a Mac's delete key) and Alt+A selects nothing.
+#[test]
+fn escape_cancels_the_drag_first_and_alternative_keys() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // On Box Select, where the app starts (Q would move on to Brush).
+    let view = harness.state().viewport_rect;
+    let (a, b) = (view.left_top() + egui::vec2(5.0, 5.0), view.center());
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(a));
+    harness.step();
+    harness.event(press(a, true));
+    harness.step();
+    for k in 1..=4 {
+        harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 4.0)));
+        harness.step();
+    }
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    // The rest of the press does nothing, its release included.
+    harness.event(Event::PointerMoved(
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    ));
+    harness.step();
+    harness.event(press(b, false));
+    harness.step();
+    settle(&mut harness);
+    assert_eq!(selected(&harness), 0, "the cancelled box selected");
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    // The next drag works as usual.
+    drag(&mut harness, a, b);
+    assert!(selected(&harness) > 0);
+    // With nothing to cancel, Escape leaves the tool and the selection be.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    assert!(selected(&harness) > 0, "Escape cleared the selection");
+
+    key(&mut harness, Key::A, Modifiers::ALT);
+    assert_eq!(selected(&harness), 0);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::Backspace, Modifiers::NONE);
+    assert_eq!(harness.state().document.as_ref().unwrap().live_count(), 0);
+}
+
+/// A layer's "Select contents" replaces the selection, splats and mesh
+/// faces alike; with Shift it adds.
+#[test]
+fn select_contents_of_mesh_and_splat_layers() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let triangle = gw_core::mesh::Primitive::new(
+        vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        None,
+        vec![0, 1, 2],
+        Default::default(),
+    );
+    let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![triangle]));
+    harness
+        .state_mut()
+        .execute(Box::new(gw_core::AddLayer::mesh(
+            "Import",
+            gw_core::Layer::mesh("Mesh", scene),
+        )));
+    harness.step();
+    let faces =
+        |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();
+    // The Layer menu acts on the active layer. A menu's first frame only
+    // measures it (its buttons are disabled).
+    let select_contents = |h: &mut Harness<'_, GausswerkApp>, modifiers| {
+        h.get_by_label("Layer ⏷").click();
+        h.step();
+        h.step();
+        set_modifiers(h, modifiers);
+        h.get_by_label("Select contents").click();
+        h.step();
+        set_modifiers(h, Modifiers::NONE);
+        settle(h);
+    };
+
+    // The mesh layer, just added, is the active one.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!((selected(&harness), faces(&harness)), (0, 1));
+
+    // The splat layer, made active directly (the Layers panel's rows are
+    // covered elsewhere).
+    let doc = harness.state_mut().document.as_mut().unwrap();
+    std::sync::Arc::get_mut(doc).unwrap().set_active_layer(0);
+    harness.step();
+    select_contents(&mut harness, Modifiers::SHIFT);
+    assert_eq!((selected(&harness), faces(&harness)), (10_000, 1));
+    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!((selected(&harness), faces(&harness)), (10_000, 0));
+}
+
+/// A plugin's WGSL that doesn't compile selects nothing, and the status bar
+/// says why (rather than wgpu taking the app down).
+#[test]
+fn a_shader_filter_that_does_not_compile_selects_nothing() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let filter = gw_core::ShaderFilter {
+        source: "fn keep(i: u32) -> bool { return nope; }".into(),
+        params: Vec::new(),
+    };
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::Select(gw_plugin_api::SelectionStep {
+            shape: SelectionShape::Shader(Arc::new(filter)),
+            mode: SelectionMode::Set,
+            whole_gaussian: false,
+            depth: DepthLimit::Off,
+            begin: true,
+            finish: true,
+            purpose: StrokeUse::Select,
+            label: Some("Broken".into()),
+            amend: None,
+        }));
+    settle(&mut harness);
+    harness.step();
+    assert_eq!(selected(&harness), 0);
+    let status = &harness.state().status;
+    assert!(
+        status.contains("doesn't compile") && status.contains("nope"),
+        "{status}"
+    );
+}
+
+/// The selection bar shows while something is selected and runs the Edit
+/// menu's commands; a right click (but not a right drag, which flies) opens
+/// the Edit menu in the viewport.
+#[test]
+fn selection_bar_and_right_click_menu() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // By its Hide button: the Transform panel says "… splats selected" too.
+    let hide_label = format!("{} Hide", icons::EYE_SLASH);
+    let bar_shown =
+        |harness: &Harness<'_, GausswerkApp>| harness.query_by_label(&hide_label).is_some();
+    let menu_open = |harness: &Harness<'_, GausswerkApp>| {
+        harness
+            .query_all_by_label_contains("Find a Command")
+            .next()
+            .is_some()
+    };
+    assert!(!bar_shown(&harness));
+
+    // Box-select a patch off-centre, and frame it.
+    run_from_palette(&mut harness, "bs");
+    let (a, b) = (glam::vec3(0.2, 0.2, 0.0), glam::vec3(0.9, 0.9, 0.0));
+    let (pa, pb) = (screen_pos(&harness, a), screen_pos(&harness, b));
+    drag(&mut harness, pa.min(pb), pa.max(pb));
+    let patch = selected(&harness);
+    assert!((1000..3000).contains(&patch), "selected {patch}");
+    harness.run_steps(2);
+    assert!(bar_shown(&harness));
+    shot(&mut harness, "selection_bar");
+    run_from_palette(&mut harness, "frame selection");
+    let target = harness.state().camera.target;
+    let middle = (a + b) * 0.5;
+    assert!(
+        target.distance(middle) < 0.1,
+        "framed {target}, patch around {middle}"
+    );
+
+    // A right drag turns the camera, and opens nothing.
+    let center = harness.state().viewport_rect.center();
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    drag_with(
+        &mut harness,
+        PointerButton::Secondary,
+        center,
+        center + egui::vec2(40.0, 0.0),
+    );
+    harness.run_steps(2);
+    assert!(!menu_open(&harness));
+
+    // A right click opens the Edit menu where it was clicked.
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    harness.event(right_button(false));
+    harness.run_steps(3);
+    assert!(menu_open(&harness));
+    shot(&mut harness, "viewport_menu");
+    harness.get_by_label_contains("Invert Selection").click();
+    harness.run_steps(2);
+    assert!(!menu_open(&harness));
+    assert_eq!(selected(&harness), 10_000 - patch);
+
+    // The bar's buttons are the menu's items.
+    harness.get_by_label(&hide_label).click();
+    harness.run_steps(2);
+    assert_eq!(hidden(&harness), 10_000 - patch);
+    assert_eq!(bar_shown(&harness), selected(&harness) > 0);
+}
+
+/// Selection timing on a real scene:
+/// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn large_scene_selection_timing() {
+    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
+        eprintln!("GAUSSWERK_TEST_PLY not set");
+        return;
+    };
+    let t = std::time::Instant::now();
+    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let n = cloud.len();
+    eprintln!("loaded {n} splats in {:?}", t.elapsed());
+    let Some(mut harness) = harness_with(cloud) else {
+        return;
+    };
+    eprintln!("status: {}", harness.state().status);
+    let view = harness.state().viewport_rect;
+
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let t = std::time::Instant::now();
+    drag(
+        &mut harness,
+        view.min + egui::vec2(2.0, 2.0),
+        view.max - egui::vec2(2.0, 2.0),
+    );
+    eprintln!(
+        "box select of the whole view: {} selected, {:?} for 10 frames + readback",
+        selected(&harness),
+        t.elapsed()
+    );
+    let t = std::time::Instant::now();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    eprintln!("undo: {:?}", t.elapsed());
+
+    harness.get_by_label("Brush Select (Q)").click();
+    harness.step();
+    let t = std::time::Instant::now();
+    let y = view.center().y;
+    drag(
+        &mut harness,
+        pos2(view.left() + 50.0, y),
+        pos2(view.right() - 50.0, y),
+    );
+    eprintln!(
+        "brush stroke: {} selected, {:?}",
+        selected(&harness),
+        t.elapsed()
+    );
+    assert!(selected(&harness) > 0);
+
+    // Move the selection: committing bakes it into the data and re-uploads.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    let t = std::time::Instant::now();
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-90.0, 0.0),
+    );
+    eprintln!("move selection (drag + commit): {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    eprintln!("undo move: {:?}", t.elapsed());
+
+    // Appending splats and undoing that, with buffers that grow with headroom.
+    let mut time = |name: &str, k: Key, modifiers: Modifiers| {
+        let t = std::time::Instant::now();
+        key(&mut harness, k, modifiers);
+        eprintln!("{name}: {:?}", t.elapsed());
+    };
+    time("duplicate", Key::D, Modifiers::COMMAND);
+    time("undo duplicate", Key::Z, Modifiers::COMMAND);
+    time("redo duplicate", Key::Y, Modifiers::COMMAND);
+    time("hide", Key::H, Modifiers::NONE);
+    time("unhide all", Key::H, Modifiers::ALT);
+    drop(time);
+
+    // Small edits on a big scene.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let c = view.center();
+    drag(
+        &mut harness,
+        c - egui::vec2(10.0, 10.0),
+        c + egui::vec2(10.0, 10.0),
+    );
+    eprintln!("small selection: {} selected", selected(&harness));
+    let mut time = |name: &str, k: Key, modifiers: Modifiers| {
+        let t = std::time::Instant::now();
+        key(&mut harness, k, modifiers);
+        eprintln!("{name}: {:?}", t.elapsed());
+    };
+    time("duplicate small", Key::D, Modifiers::COMMAND);
+    time("undo duplicate small", Key::Z, Modifiers::COMMAND);
+    time("redo duplicate small", Key::Y, Modifiers::COMMAND);
+    time("hide small", Key::H, Modifiers::NONE);
+    // For comparison: a frame with nothing to do (no splat is selected now).
+    time("no-op (hide nothing)", Key::H, Modifiers::NONE);
+}
+
+/// Tools sharing a key take turns on it: Q goes back to the selection tool
+/// used last, then on to the next one; Shift+Q back.
+#[test]
+fn q_cycles_the_selection_tools_and_brings_back_the_last_one() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut press = |key_: Key, modifiers| {
+        key(&mut harness, key_, modifiers);
+        harness.state_mut().active_tool_name().unwrap()
+    };
+    // In the strip's order, from Box Select (where the app starts).
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Brush Select");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Lasso Select");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Box Select");
+    assert_eq!(press(Key::Q, Modifiers::SHIFT), "Lasso Select");
+    // From another tool, Q brings back the last one.
+    assert_eq!(press(Key::W, Modifiers::NONE), "Move");
+    assert_eq!(press(Key::Q, Modifiers::NONE), "Lasso Select");
+    // Keys no tool shares still just pick theirs.
+    assert_eq!(press(Key::E, Modifiers::NONE), "Rotate");
+    assert_eq!(press(Key::E, Modifiers::NONE), "Rotate");
+}
+
+#[test]
+fn lasso_selects_what_it_encloses() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Lasso Select (Q)").click();
+    harness.step();
+    // Around the grid's left half (x < 0), in a few strokes.
+    let corners = [
+        glam::Vec3::new(-1.2, 1.2, 0.0),
+        glam::Vec3::new(0.0, 1.2, 0.0),
+        glam::Vec3::new(0.0, -1.2, 0.0),
+        glam::Vec3::new(-1.2, -1.2, 0.0),
+    ];
+    let mut path = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        for t in 0..6 {
+            path.push(screen_pos(&harness, a.lerp(b, t as f32 / 6.0)));
+        }
+    }
+    drag_path(&mut harness, &path);
+    shot(&mut harness, "60_lasso_left_half");
+    let d = doc(&harness);
+    let picked = d.selected_indices();
+    assert!((4800..=5200).contains(&picked.len()), "{}", picked.len());
+    assert!(
+        picked
+            .iter()
+            .all(|&i| d.splats().positions[i as usize][0] < 0.02)
+    );
+}
+
+/// Two grids of overlapping splats, one 0.3 behind the other.
+fn two_grids() -> SplatCloud {
+    let n = 60;
+    let mut cloud = SplatCloud::with_capacity(2 * n * n, 0);
+    for z in [0.0, -0.3] {
+        for j in 0..n {
+            for i in 0..n {
+                let x = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                let y = j as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                cloud.positions.push([x, y, z]);
+                cloud
+                    .scales
+                    .push([0.03f32.ln(), 0.03f32.ln(), 0.003f32.ln()]);
+                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+                cloud.opacities.push(5.0);
+                cloud.sh_dc.push([0.0; 3]);
+            }
+        }
+    }
+    cloud
+}
+
+#[test]
+fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
+    let Some(mut harness) = harness_with(two_grids()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Brush Select (Q)").click();
+    harness.step();
+    let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
+        let a = screen_pos(harness, glam::Vec3::new(-0.6, 0.1, 0.0));
+        let b = screen_pos(harness, glam::Vec3::new(0.6, 0.1, 0.0));
+        drag(harness, a, b);
+        let d = doc(harness);
+        let mut depths: Vec<f32> = d
+            .selected_indices()
+            .iter()
+            .map(|&i| d.splats().positions[i as usize][2])
+            .collect();
+        let count = depths.len();
+        depths.dedup();
+        (count, depths)
+    };
+
+    // Through the whole depth, the stroke takes both grids.
+    let (through, depths) = stroke(&mut harness);
+    assert!(through > 100, "{through}");
+    assert_eq!(depths.len(), 2, "{depths:?}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // On the surface, only the grid in front, under the stroke. (The test
+    // window is narrow: scroll the options bar to the button first.)
+    harness.get_by_label("Surface").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Surface").click();
+    harness.step();
+    assert!(matches!(
+        harness.state().shared.selection_settings.depth,
+        DepthLimit::Surface { .. }
+    ));
+    let (count, depths) = stroke(&mut harness);
+    shot(&mut harness, "61_surface_brush");
+    assert!(count > 50, "{count}");
+    assert_eq!(depths.len(), 1, "{depths:?}");
+    // The camera looks at the grids from +Z or -Z: the front one is nearer.
+    let eye_z = harness.state().camera.view_matrix().inverse().w_axis.z;
+    let front = if eye_z > 0.0 { 0.0 } else { -0.3 };
+    assert_eq!(depths[0], front);
+}
+
+#[test]
+fn range_depth_limit_grays_out_what_it_cannot_reach() {
+    let Some(mut harness) = harness_with(two_grids()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.get_by_label("Brush Select (Q)").click();
+    harness.step();
+    let view = harness.state().camera.view_matrix();
+    let depth = |z: f32| -view.transform_point3(glam::Vec3::new(0.0, 0.0, z)).z;
+    let front_z = if depth(0.0) < depth(-0.3) { 0.0 } else { -0.3 };
+    let front = depth(front_z);
+    let center = screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front_z));
+    let plain = pixel_at(&mut harness, center);
+    let set_range = |harness: &mut Harness<'_, GausswerkApp>, near: f32, far: f32| {
+        harness.state_mut().shared.selection_settings.depth = DepthLimit::Range { near, far };
+        harness.step();
+        harness.step();
+    };
+    let same = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3);
+
+    // In range: as before.
+    set_range(&mut harness, front * 0.5, front * 1.5);
+    assert!(same(pixel_at(&mut harness, center), plain));
+    // In front of the range: cool gray.
+    set_range(&mut harness, front * 1.1, front * 1.5);
+    shot(&mut harness, "62_range_near");
+    let near = pixel_at(&mut harness, center);
+    assert!(!same(near, plain) && near[2] > near[0] + 15, "{near:?}");
+    // Beyond it: warm gray.
+    set_range(&mut harness, front * 0.2, front * 0.5);
+    let far = pixel_at(&mut harness, center);
+    assert!(far[0] > far[2] + 15, "{far:?}");
+
+    // Selected splats outside the range stay yellow.
+    harness.state_mut().run_menu_item("Select All");
+    settle(&mut harness);
+    let selected = pixel_at(&mut harness, center);
+    assert!(
+        selected[0] > selected[2] + 80 && selected[1] > selected[2] + 60,
+        "{selected:?}"
+    );
+    harness.state_mut().run_menu_item("Select None");
+    harness.step();
+
+    // Only shown while a selection tool is active.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    assert!(same(pixel_at(&mut harness, center), plain));
+}
+
+/// The faces of the box `min..max`, without its bottom: a scanned house,
+/// open underneath.
+fn open_box(min: glam::Vec3, max: glam::Vec3) -> gw_core::mesh::Primitive {
+    use glam::Vec3;
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    let s = max - min;
+    let (x, y, z) = (Vec3::X * s.x, Vec3::Y * s.y, Vec3::Z * s.z);
+    for (p, u, v) in [
+        (min + y, x, z),
+        (min, x, y),
+        (min + z, x, y),
+        (min, y, z),
+        (min + x, y, z),
+    ] {
+        let base = positions.len() as u32;
+        positions.extend([p, p + u, p + u + v, p + v].map(|c| c.to_array()));
+        indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+    }
+    let material = gw_core::mesh::Material::default();
+    gw_core::mesh::Primitive::new(positions, None, indices, std::sync::Arc::new(material))
+}
+
+/// Whether a pixel shows the selection's amber over a mesh.
+fn is_amber(p: [u8; 4]) -> bool {
+    p[0] > 150 && p[0] as i32 > p[1] as i32 + 30 && p[1] as i32 > p[2] as i32 + 30
+}
+
+#[test]
+fn outer_shell_selects_the_inside() {
+    use glam::Vec3;
+    use gw_core::mesh::{Mesh, MeshScene};
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A house with a box inside, both open underneath (10 triangles each).
+    let house = open_box(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0));
+    let inside = open_box(Vec3::new(-0.3, 0.7, -0.3), Vec3::new(0.3, 1.3, 0.3));
+    let scene = MeshScene::single(Mesh::new("house", vec![house, inside]));
+    let layer = harness.state().mesh_layer("house.glb", scene);
+    harness
+        .state_mut()
+        .set_document("house.glb".into(), Document::with_layer(layer));
+    harness.step();
+    open_panel(&mut harness, "Outer Shell");
+    harness.get_by_label("Measure").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    harness.get_by_label_contains("10 of 20 faces hidden");
+
+    // The preview shows the hidden faces in red: look up into the house
+    // from below, at the box inside.
+    let target = doc(&harness).layer_matrix(0).transform_point3(Vec3::Y);
+    {
+        let camera = &mut harness.state_mut().camera;
+        camera.target = target;
+        camera.distance = 1.5;
+        camera.pitch = 1.3;
+        let up = camera.up.to_y_up().inverse() * Vec3::Y;
+        if (camera.eye() - target).dot(up) > 0.0 {
+            camera.pitch = -1.3;
+        }
+    }
+    harness.step();
+    let center = screen_pos(&harness, target);
+    // The preview shows while the panel does.
+    move_dialog_aside(&mut harness, "Outer Shell");
+    shot(&mut harness, "outer_shell_preview");
+    assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
+    // The panel is small in the test window: scroll to the checkbox (animated).
+    harness.get_by_label("Preview").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Preview").click();
+    harness.step();
+    assert!(
+        !is_red(pixel_at(&mut harness, center)),
+        "the preview is off"
+    );
+    harness.get_by_label("Preview").click();
+    harness.step();
+
+    harness.get_by_label("Select hidden faces").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Select hidden faces").click();
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).selected_face_count(), 10);
+    assert_eq!(harness.state().shared.face_counts.selected, 10);
+    // The preview made way for the selection's highlight.
+    shot(&mut harness, "outer_shell_selected");
+    let p = pixel_at(&mut harness, center);
+    assert!(is_amber(p), "the selection shows: {p:?}");
+
+    // Ctrl + click with the box tool takes the face under the cursor away.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    drag(&mut harness, center, center);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert_eq!(doc(&harness).selected_face_count(), 9);
+
+    harness
+        .get_by_label("Split off selected faces")
+        .scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label("Split off selected faces").click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 2);
+    let triangles = |i: usize| d.layers()[i].mesh_scene().unwrap().stats().triangles;
+    assert_eq!((triangles(0), triangles(1)), (11, 9));
+    assert_eq!(d.layers()[1].name, "house part");
+    assert_eq!(d.layers()[1].transform, d.layers()[0].transform);
+    assert_eq!(d.active_layer(), 0, "the shell stays active");
+    assert_eq!(d.selected_face_count(), 0);
+
+    // One undo puts the faces back, selected; Delete removes them.
+    harness.state_mut().undo_document();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 1);
+    assert_eq!(d.layers()[0].mesh_scene().unwrap().stats().triangles, 20);
+    assert_eq!(d.selected_face_count(), 9);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    let d = doc(&harness);
+    assert_eq!(d.layers()[0].mesh_scene().unwrap().stats().triangles, 11);
+}
+
+/// Steps until a selection of `count` splats has been made (some take a
+/// pick, then a selection), or panics after a while.
+fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usize) -> bool) {
+    for _ in 0..60 {
+        harness.step();
+        if harness.state().selecting.pending.is_none() && what(selected(harness)) {
+            return;
+        }
+    }
+    panic!("no such selection: {} selected", selected(harness));
+}
+
+/// How many selected splats match `test` (by index).
+fn selected_where(harness: &Harness<'_, GausswerkApp>, test: impl Fn(usize) -> bool) -> usize {
+    let d = doc(harness);
+    (0..d.splats().len())
+        .filter(|&i| d.is_selected(i) && test(i))
+        .count()
+}
+
+#[test]
+fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
+    use gw_core::attributes::{lab_distance, oklab};
+    // The grid's left half in two close reds (bottom and top), the right
+    // half green.
+    let (red, orange) = (
+        glam::Vec3::new(0.8, 0.2, 0.2),
+        glam::Vec3::new(0.8, 0.3, 0.2),
+    );
+    let green = glam::Vec3::new(0.2, 0.7, 0.3);
+    let close = lab_distance(oklab(red), oklab(orange), 1.0);
+    assert!(close > 0.03 && close < 0.07, "{close}");
+    let mut cloud = grid_cloud();
+    for (p, dc) in cloud.positions.iter().zip(&mut cloud.sh_dc) {
+        let color = match (p[0] < 0.0, p[1] < 0.0) {
+            (false, _) => green,
+            (true, true) => red,
+            (true, false) => orange,
+        };
+        *dc = gw_core::primitive::rgb_to_sh_dc(color);
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let is_left = |i: usize| i % 100 < 50;
+    let is_bottom = |i: usize| i / 100 < 50;
+
+    harness.get_by_label("Select Similar (K)").click();
+    harness.step();
+    let at = screen_pos(&harness, glam::Vec3::new(-0.5, -0.5, 0.0));
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    // The default tolerance takes both reds, and no green.
+    wait_for_selection(&mut harness, |n| n > 0);
+    shot(&mut harness, "similar_1_reds");
+    assert_eq!(selected(&harness), 5000);
+    assert_eq!(selected_where(&harness, |i| !is_left(i)), 0);
+    assert_eq!(harness.state().history.undo_name(), Some("Select Similar"));
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    assert_eq!(steps(&harness), 1);
+
+    // A tighter tolerance (dragging the options bar's field left) keeps
+    // only the clicked red, replacing the selection rather than adding a step.
+    let field = || {
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::SpinButton)
+            .label("Color")
+    };
+    // The test window is narrow: scroll the bar to the field (animated).
+    harness.get(field()).scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    let at = harness.get(field()).rect().center();
+    // 0.5 per 300 points: 36 points take 0.08 to 0.02.
+    drag(&mut harness, at, at + egui::vec2(-36.0, 0.0));
+    wait_for_selection(&mut harness, |n| n < 5000);
+    shot(&mut harness, "similar_2_tighter");
+    assert_eq!(selected(&harness), 2500);
+    assert_eq!(
+        selected_where(&harness, |i| is_left(i) && is_bottom(i)),
+        2500
+    );
+    assert_eq!(steps(&harness), 1, "the selection was replaced");
+
+    // Shift + click adds what's like the green.
+    let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.0, 0.0));
+    harness.event(Event::PointerMoved(at));
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::SHIFT,
+        });
+        harness.step();
+    }
+    set_modifiers(&mut harness, Modifiers::NONE);
+    wait_for_selection(&mut harness, |n| n > 2500);
+    assert_eq!(selected(&harness), 7500);
+    assert_eq!(steps(&harness), 2);
+
+    // Each undo takes one selection back.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 2500);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
+}
+
+#[test]
+fn select_by_attributes_combines_rules_live() {
+    // Splats grow from left to right (by column).
+    let mut cloud = grid_cloud();
+    for (i, s) in cloud.scales.iter_mut().enumerate() {
+        let column = (i % 100) as f32 / 99.0;
+        *s = [(0.002 + 0.01 * column).ln(); 3];
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let panels = panel_infos(&mut harness.state_mut().registry);
+    assert!(dock::is_dialog(&panels, "Select by Attributes"));
+    open_panel(&mut harness, "Select by Attributes");
+    // The histograms are counted on the GPU and narrowed in a few rounds.
+    for _ in 0..20 {
+        harness.step();
+    }
+    assert!(harness.state().shared.histograms.is_some());
+
+    // The "Large splats" preset: the largest 5 %, the rightmost columns.
+    harness
+        .get_by_label(&format!("{} Presets", icons::FUNNEL))
+        .click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Large splats").click();
+    wait_for_selection(&mut harness, |n| n > 0);
+    let large = selected(&harness);
+    assert!((400..=600).contains(&large), "{large}");
+    assert_eq!(selected_where(&harness, |i| i % 100 < 90), 0);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    assert_eq!(steps(&harness), 1);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select by Attributes")
+    );
+
+    // And in the upper half: a Height rule, dragged on its histogram from
+    // the middle past the right edge (no upper limit). The panel is small in
+    // the test window: widgets are scrolled into view first (it animates).
+    let add = format!("{} Add rule", icons::PLUS);
+    harness.get_by_label(&add).scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.get_by_label(&add).click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Height").click();
+    for _ in 0..5 {
+        harness.step();
+    }
+    harness.get_by_label("Height histogram").scroll_to_me();
+    for _ in 0..30 {
+        harness.step();
+    }
+    let histogram = harness.get_by_label("Height histogram").rect();
+    drag(
+        &mut harness,
+        histogram.center(),
+        histogram.right_center() + egui::vec2(20.0, 0.0),
+    );
+    wait_for_selection(&mut harness, |n| n < large);
+    shot(&mut harness, "attributes_1_large_and_high");
+    let upper = selected(&harness);
+    assert!(
+        upper.abs_diff(large / 2) <= large / 10,
+        "{upper} of {large}"
+    );
+    // Height is along the scene's up axis, whichever way that is.
+    let up = harness.state().camera.up.to_y_up().inverse() * glam::Vec3::Y;
+    let height = |i: usize| glam::Vec3::from(doc(&harness).splats().positions[i]).dot(up);
+    assert_eq!(selected_where(&harness, |i| height(i) < -0.1), 0);
+    assert_eq!(steps(&harness), 1, "each change replaced the selection");
+
+    // One undo takes it all back.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 0);
+}
+
+/// Presses and releases the left button at `at`, without moving.
+fn click_at(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    harness.event(press(true));
+    harness.step();
+    harness.event(press(false));
+    harness.step();
+    settle(harness);
+}
+
+#[test]
+fn clicking_selects_the_splat_seen_then_the_ones_behind() {
+    // Three splats on the view axis (the camera looks at the XY plane): a
+    // faint one nearest the camera, then two opaque ones.
+    let mut cloud = SplatCloud::with_capacity(3, 0);
+    for z in [-0.5f32, 0.0, 0.5] {
+        cloud.positions.push([0.0, 0.0, z]);
+        cloud.scales.push([0.05f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(6.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    let Some(mut harness) = harness_with(cloud.clone()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Nearest first.
+    let eye_z = harness.state().camera.eye().z;
+    let order: Vec<usize> = if eye_z > 0.0 {
+        vec![2, 1, 0]
+    } else {
+        vec![0, 1, 2]
+    };
+    cloud.opacities[order[0]] = (0.05f32 / 0.95).ln();
+    harness.state_mut().set_cloud("test".into(), cloud);
+    let camera = &mut harness.state_mut().camera;
+    camera.pitch = 0.0;
+    camera.yaw = std::f32::consts::PI;
+    harness.step();
+    assert_eq!(harness.state().camera.eye().z.signum(), eye_z.signum());
+
+    // On Box Select, where the app starts.
+    let at = screen_pos(&harness, glam::Vec3::ZERO);
+    let only = |harness: &Harness<'_, GausswerkApp>, i: usize| {
+        selected(harness) == 1 && doc(harness).is_selected(i)
+    };
+    // The first opaque splat is what's seen; clicking again goes back.
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[1]), "{} selected", selected(&harness));
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[0]));
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[2]));
+    // Somewhere else: nothing there, so Set clears the selection.
+    let corner = at + egui::vec2(200.0, 100.0);
+    click_at(&mut harness, corner);
+    assert_eq!(selected(&harness), 0);
+    // With rings, the nearest ring around the click comes first.
+    key(&mut harness, Key::O, Modifiers::NONE);
+    click_at(&mut harness, at);
+    assert!(only(&harness, order[0]));
+    // A drag is a box again: all three.
+    drag(
+        &mut harness,
+        at - egui::vec2(20.0, 20.0),
+        at + egui::vec2(20.0, 20.0),
+    );
+    assert_eq!(selected(&harness), 3);
+}

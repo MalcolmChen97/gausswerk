@@ -701,7 +701,7 @@ In `gw-plugin-kit`:
 - Unit-test your edits on a `Document` built in the test, with `History` for undo
   (`thin_out_panel.rs`, `xyz_format.rs`). No GPU or UI is needed.
 - End-to-end tests run the real app with `egui_kittest`, in
-  `crates/gausswerk/src/app/tests.rs`. Put yours behind your feature
+  `crates/gausswerk/src/app/tests/` (a module per area). Put yours behind your feature
   (`#[cfg(feature = "my-plugin")]`), as `the_example_plugins_panels_and_menu_item_work`
   does, and run them with `cargo test -p gausswerk --features my-plugin`. GPU tests must
   use the shared device helpers (`harness()`, `harness_with()`), never a device of

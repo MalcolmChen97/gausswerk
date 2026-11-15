@@ -1,0 +1,553 @@
+//! Moving things: the gizmo, the Transform panel, the lattice, local axes, soft selection.
+
+use super::*;
+
+#[test]
+fn gizmo_moves_whole_cloud_or_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Move tool; nothing selected, so the whole cloud moves.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    // Grab the X arrow (it points left on screen from this side) and pull it
+    // further along. The center would hit the Z axis, which faces the camera.
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
+    );
+    shot(&mut harness, "6_moved_cloud");
+    let doc = harness.state().document.as_ref().unwrap();
+    let moved = doc.layers()[0].transform.translation;
+    assert!(
+        moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
+        "expected a move along +X: {moved}"
+    );
+    assert_eq!(
+        doc.splats().positions[0],
+        [-1.0, -1.0, 0.0],
+        "data must not change"
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(doc.layers()[0].transform, gw_core::Trs::IDENTITY);
+
+    // Select the left half, then move only that.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let selected = selected(&harness);
+    assert!(selected > 4000, "selected {selected}");
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    shot(&mut harness, "7_moved_selection");
+    let doc = harness.state().document.as_ref().unwrap();
+    assert_eq!(
+        doc.layers()[0].transform,
+        gw_core::Trs::IDENTITY,
+        "only the selection moves"
+    );
+    let (moved, kept): (Vec<usize>, Vec<usize>) =
+        (0..doc.splats().len()).partition(|&i| doc.states()[i].is_selected());
+    let original = grid_cloud();
+    // Selected splats moved along +X only.
+    for &i in &moved {
+        let [x, y, z] = doc.splats().positions[i];
+        let [x0, y0, z0] = original.positions[i];
+        assert!(x > x0 + 0.05 && y == y0 && z == z0, "splat {i} moved oddly");
+    }
+    assert!(
+        kept.iter()
+            .all(|&i| doc.splats().positions[i] == original.positions[i])
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let doc = harness.state().document.as_ref().unwrap();
+    for (a, b) in doc.splats().positions.iter().zip(&original.positions) {
+        assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
+    }
+}
+
+#[test]
+fn gizmo_scales_whole_cloud() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::R, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    // The outer ring (about 100 px out) scales uniformly; drag it outwards.
+    drag(
+        &mut harness,
+        center + egui::vec2(100.0, 0.0),
+        center + egui::vec2(160.0, 0.0),
+    );
+    shot(&mut harness, "8_scaled_cloud");
+    let scale = harness.state().document.as_ref().unwrap().layers()[0]
+        .transform
+        .scale;
+    assert!(
+        (scale.x - scale.y).abs() < 1e-4 && (scale.x - 1.0).abs() > 0.05,
+        "scale {scale}"
+    );
+}
+
+fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
+    harness.state().document.as_ref().unwrap().layers()[0]
+        .transform
+        .scale
+}
+
+#[test]
+fn transform_panel_follows_the_gizmo() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    let (a, b) = (
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
+    );
+    press_and_move(&mut harness, a, b);
+    // Panels show the preview from the previous frame: settle one frame.
+    harness.step();
+    // Mid-drag the panel shows the gizmo's values, read-only.
+    assert!(harness.query_by_label("Gizmo in use…").is_some());
+    let preview = harness.state().shared.tool_preview.expect("gizmo preview");
+    shot(&mut harness, "9_panel_follows_gizmo");
+    release(&mut harness, b);
+    assert!(harness.query_by_label("Gizmo in use…").is_none());
+    // The committed transform is what was previewed.
+    let committed = harness.state().document.as_ref().unwrap().layers()[0]
+        .transform
+        .matrix();
+    assert!(
+        committed.abs_diff_eq(preview, 1e-4),
+        "{committed} vs {preview}"
+    );
+}
+
+#[test]
+fn scale_dot_is_uniform_and_axes_are_not() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::R, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+
+    // The center dot: up and right grows uniformly.
+    drag(&mut harness, center, center + egui::vec2(30.0, -30.0));
+    let s = cloud_scale(&harness);
+    assert!(s.x > 1.2 && s.x == s.y && s.y == s.z, "dot scale {s}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // The X handle (pointing left from this side) scales only X, even with
+    // the panel's "Uniform scale" on: that setting is for numeric input.
+    assert!(harness.state().shared.transform_settings.uniform_scale);
+    let x_handle = center + egui::vec2(-60.0, 0.0);
+    drag(&mut harness, x_handle, x_handle + egui::vec2(-40.0, 0.0));
+    let s = cloud_scale(&harness);
+    assert!(
+        s.x != 1.0 && s.y == 1.0 && s.z == 1.0,
+        "single-axis scale {s}"
+    );
+}
+
+/// The lattice the Lattice tool fits around the selection by default.
+fn default_lattice(harness: &Harness<'_, GausswerkApp>) -> gw_core::lattice::Lattice {
+    let (min, max) = doc(harness).selection_bounds().expect("a selection");
+    gw_core::lattice::Lattice::around(
+        min,
+        max,
+        glam::Quat::IDENTITY,
+        [3, 3, 3],
+        gw_core::lattice::Interpolation::Smooth,
+    )
+}
+
+/// Box-picks the row of lattice points at the top of the screen, then drags
+/// one of them up. Returns that row's y index in the lattice.
+fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let lattice = default_lattice(harness);
+    let pts: Vec<Pos2> = (0..lattice.points.len())
+        .map(|i| screen_pos(harness, lattice.rest_point(i)))
+        .collect();
+    // The camera's up axis may be -Y, so look at the screen to find the top.
+    let row = if pts[lattice.index(0, 0, 1)].y < pts[lattice.index(0, 2, 1)].y {
+        0
+    } else {
+        2
+    };
+    let top: Vec<Pos2> = (0..pts.len())
+        .filter(|&i| lattice.coords(i)[1] == row)
+        .map(|i| pts[i])
+        .collect();
+    let left = top.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+    let right = top.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+    let highest = top.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+    let lowest = top.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+    let middle_row = pts[lattice.index(0, 1, 1)].y;
+    assert!(middle_row - lowest > 40.0, "rows too close on screen");
+    drag(
+        harness,
+        pos2(left - 20.0, highest - 20.0),
+        pos2(right + 20.0, (lowest + middle_row) * 0.5),
+    );
+    // The left end of the row, far from the gizmo at the row's center.
+    let grab = pts[lattice.index(0, row, 1)];
+    drag(harness, grab, grab + egui::vec2(0.0, -60.0));
+    row
+}
+
+#[test]
+fn lattice_bends_the_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let original = grid_cloud().positions;
+    // Back off, so the whole lattice and the bend stay in view.
+    harness.state_mut().camera.distance *= 1.8;
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::T, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lattice")
+    );
+    let edits = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let before = edits(&harness);
+
+    let row = bend_top_row(&mut harness);
+    shot(&mut harness, "lattice_bent");
+    assert_eq!(positions(&harness), original, "only previewed so far");
+
+    // Undo steps back inside the tool: applying then does nothing.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    assert_eq!(edits(&harness), before);
+    assert_eq!(positions(&harness), original);
+
+    // Redo brings the bend back, and Enter applies it.
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    shot(&mut harness, "lattice_applied");
+    assert_eq!(edits(&harness), before + 1);
+    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    let bent = positions(&harness);
+    // How far grid row `j` (at y = -1 + 2j/99) moved; only y may change.
+    let shift = |j: usize| {
+        let i = j * 100 + 50;
+        let (a, b) = (bent[i], original[i]);
+        assert!(
+            (a[0] - b[0]).abs() < 1e-4 && (a[2] - b[2]).abs() < 1e-4,
+            "{a:?}"
+        );
+        (a[1] - b[1]).abs()
+    };
+    let (near, far) = if row == 0 { (0, 99) } else { (99, 0) };
+    let (near, middle, far) = (shift(near), shift(50), shift(far));
+    assert!(near > 0.1, "dragged side moved {near}");
+    // Barely: the lattice is padded, so the far side is just inside it.
+    assert!(far < near * 0.01, "far side moved {far}");
+    // Smooth bending: the middle moves too, but much less.
+    assert!(
+        middle > 0.01 && middle < near * 0.5,
+        "{near} {middle} {far}"
+    );
+
+    // Undo (now of the document edit) restores the splats exactly.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(positions(&harness), original);
+
+    // Escape drops a bend but keeps the tool, and can itself be undone.
+    harness.step();
+    bend_top_row(&mut harness);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lattice")
+    );
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    assert_eq!(positions(&harness), original);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // Switching tools applies a pending bend rather than losing it.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    let reapplied = positions(&harness);
+    for (a, b) in reapplied.iter().zip(&bent) {
+        assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
+    }
+}
+
+/// The test grid stretched to 2 × 4 (long along Y), then turned 70° about
+/// Y, so its normal points mostly sideways on screen.
+fn tilted_patch() -> (SplatCloud, glam::Quat) {
+    let tilt = glam::Quat::from_rotation_y(70f32.to_radians());
+    let mut cloud = grid_cloud();
+    for p in &mut cloud.positions {
+        let v = tilt * glam::Vec3::new(p[0], p[1] * 2.0, p[2]);
+        *p = v.into();
+    }
+    (cloud, tilt)
+}
+
+#[test]
+fn local_axes_follow_the_selection() {
+    let (cloud, tilt) = tilted_patch();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    // X along the long side, Y the patch's normal (both up to sign).
+    let frame = axes(&harness);
+    let normal = tilt * glam::Vec3::Z;
+    assert!(
+        (frame * glam::Vec3::X).dot(glam::Vec3::Y).abs() > 0.999,
+        "{frame}"
+    );
+    assert!((frame * glam::Vec3::Y).dot(normal).abs() > 0.999, "{frame}");
+
+    // Turning the selection turns its axes exactly with it.
+    let pivot = pivot(&harness);
+    let turn = glam::Quat::from_axis_angle(glam::Vec3::new(0.3, 1.0, -0.2).normalize(), 0.8);
+    let delta = glam::Mat4::from_translation(pivot)
+        * glam::Mat4::from_quat(turn)
+        * glam::Mat4::from_translation(-pivot);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::CommitTransform {
+            delta,
+            name: "Turn".into(),
+        });
+    harness.step();
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(turn * frame, 1e-4));
+    // Undoing goes back to the shape's own axes.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(frame, 1e-4));
+
+    // In Local mode, the move gizmo's Y arrow pushes the patch along its normal.
+    harness.state_mut().shared.transform_settings.orientation = gw_plugin_api::Orientation::Local;
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot);
+    let y_tip = screen_pos(&harness, pivot + frame * glam::Vec3::Y * 0.1);
+    let along = (y_tip - center).normalized();
+    let before = positions(&harness);
+    drag(&mut harness, center + along * 70.0, center + along * 130.0);
+    shot(&mut harness, "local_move_along_normal");
+    let after = positions(&harness);
+    let moved = glam::Vec3::from(after[0]) - glam::Vec3::from(before[0]);
+    assert!(moved.length() > 0.05, "moved {moved}");
+    let y = frame * glam::Vec3::Y;
+    assert!(
+        moved.normalize().dot(y).abs() > 0.999,
+        "moved {moved} vs normal {y}"
+    );
+}
+
+#[test]
+fn local_axes_can_be_turned_by_hand() {
+    let (cloud, _) = tilted_patch();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    let auto = axes(&harness);
+    let set = |h: &mut Harness<'_, GausswerkApp>, a: Option<glam::Quat>| {
+        h.state_mut()
+            .frame_actions
+            .push(ToolAction::SetLocalAxes(a));
+        h.step();
+        h.step();
+    };
+
+    // Set axes stick, are carried through a transform, and come back on undo.
+    let mine = glam::Quat::from_rotation_z(0.4) * auto;
+    set(&mut harness, Some(mine));
+    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
+    let pivot = pivot(&harness);
+    let turn = glam::Quat::from_rotation_y(0.5);
+    let delta = glam::Mat4::from_translation(pivot)
+        * glam::Mat4::from_quat(turn)
+        * glam::Mat4::from_translation(-pivot);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::CommitTransform {
+            delta,
+            name: "Turn".into(),
+        });
+    harness.step();
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(turn * mine, 1e-4));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
+    // Auto goes back to the axes from the shape.
+    set(&mut harness, None);
+    assert!(axes(&harness).abs_diff_eq(auto, 1e-6));
+
+    // Holding D and dragging a ring of the axes gizmo turns the axes only.
+    harness.event(Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert!(harness.state().target.editing_axes);
+    let center = screen_pos(&harness, pivot);
+    let before = positions(&harness);
+    // Along the view-axis ring: a circle of 100 points whatever the view, so
+    // unlike the axis rings it doesn't move with the viewport's shape.
+    drag(
+        &mut harness,
+        center + egui::vec2(0.0, -100.0),
+        center + egui::vec2(70.7, -70.7),
+    );
+    shot(&mut harness, "edit_axes");
+    harness.event(Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert!(!harness.state().target.editing_axes);
+    assert!(
+        !axes(&harness).abs_diff_eq(auto, 1e-3),
+        "the axes should have turned"
+    );
+    assert_eq!(
+        positions(&harness),
+        before,
+        "editing axes must not move splats"
+    );
+
+    // Esc leaves the Edit toggle.
+    harness.state_mut().shared.transform_settings.edit_axes = true;
+    harness.step();
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(!harness.state().shared.transform_settings.edit_axes);
+}
+
+#[test]
+fn scale_fields_cannot_flatten_a_layer() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // The Transform panel's Scale X field: right of the "Scale" label,
+    // under the "X" column heading.
+    let row = harness.get_by_label("Scale").rect().center().y;
+    let column = harness
+        .get_all_by_label("X")
+        .map(|n| n.rect().center())
+        .find(|p| (p.y - row).abs() < 120.0 && p.y < row)
+        .expect("the X column heading")
+        .x;
+    let field = pos2(column, row);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let before = steps(&harness);
+
+    // Dragging far left would take the scale through zero; it stops short.
+    drag(&mut harness, field, field + egui::vec2(-600.0, 0.0));
+    let s = cloud_scale(&harness);
+    assert!(s.is_finite() && s.min_element() > 0.0, "{s}");
+    assert!(s.max_element() <= 1e-3, "dragged down: {s}");
+    assert!(doc(&harness).layers()[0].transform.is_valid());
+    assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
+    // Nothing keeps committing afterwards, and dragging on stays put.
+    for _ in 0..10 {
+        harness.step();
+    }
+    assert_eq!(steps(&harness), before + 1);
+    drag(&mut harness, field, field + egui::vec2(-300.0, 0.0));
+    assert!(cloud_scale(&harness).is_finite());
+    assert!(steps(&harness) <= before + 2);
+
+    // And it can be scaled back up, and undone.
+    drag(&mut harness, field, field + egui::vec2(300.0, 0.0));
+    assert!(cloud_scale(&harness).x > 0.5, "{}", cloud_scale(&harness));
+    while steps(&harness) > before {
+        harness.state_mut().undo_document();
+    }
+    harness.step();
+    assert_eq!(cloud_scale(&harness), glam::Vec3::ONE);
+}
+
+#[test]
+fn soft_move_carries_the_splats_near_the_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Select the grid's left quarter (x < -0.5), soft selection on.
+    let grid = grid_cloud();
+    let x = |i: usize| grid.positions[i][0];
+    let select = SelectionChange::from_fn("t", doc(&harness), |i, _| x(i % 100) < -0.5).unwrap();
+    harness.state_mut().execute(Box::new(select));
+    harness.state_mut().shared.transform_settings.soft = true;
+    harness.state_mut().shared.transform_settings.soft_radius = 0.5;
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    shot(&mut harness, "soft_move");
+    let d = doc(&harness);
+    let moved = |i: usize| d.splats().positions[i][0] - x(i);
+    let (selected, near, farther, far) = (moved(10), moved(35), moved(45), moved(80));
+    assert!(selected > 0.05, "moved along +X: {selected}");
+    assert!(
+        near < selected && farther < near && farther > 0.0,
+        "{selected} {near} {farther}"
+    );
+    assert_eq!(far, 0.0);
+    assert_eq!(harness.state().shared.counts.selected, 25 * 100);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let back = &doc(&harness).splats().positions;
+    for (a, b) in back.iter().zip(&grid.positions) {
+        assert!(
+            glam::Vec3::from(*a).abs_diff_eq((*b).into(), 1e-5),
+            "{a:?} vs {b:?}"
+        );
+    }
+}

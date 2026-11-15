@@ -1,0 +1,658 @@
+//! Layers and files: duplicating, pasting, merging, hiding and locking, SH bands, importing,
+//! opening, projects, unsaved changes.
+
+use super::*;
+
+#[test]
+fn duplicate_paste_and_layer_operations() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Select the left half and duplicate it into a new layer.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    key(&mut harness, Key::D, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats().len(), 10_000 + half);
+    assert_eq!(doc(&harness).layers().len(), 2);
+    assert_eq!(doc(&harness).active_layer(), 1);
+    // The copies are selected, the originals not.
+    assert_eq!(selected(&harness), half);
+    assert!(
+        doc(&harness)
+            .selected_indices()
+            .iter()
+            .all(|&i| i >= 10_000)
+    );
+    shot(&mut harness, "10_duplicated");
+
+    // Moving them leaves the originals alone.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-150.0, 0.0),
+    );
+    let original = grid_cloud();
+    let d = doc(&harness);
+    assert!((0..10_000).all(|i| d.splats().positions[i] == original.positions[i]));
+    assert!(d.splats().positions[10_000][0] > original.positions[0][0] + 0.1);
+    shot(&mut harness, "11_moved_duplicate");
+
+    // Copy + paste (egui turns Ctrl+C / Ctrl+V into these events).
+    harness.event(Event::Copy);
+    harness.step();
+    let marker = harness.state().status.clone();
+    assert!(marker.starts_with("Copied"), "{marker}");
+    harness.event(Event::Paste("Gausswerk splats (copied)".into()));
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).layers().len(), 3);
+    assert_eq!(doc(&harness).splats().len(), 10_000 + 2 * half);
+    // Text that isn't ours doesn't paste splats.
+    harness.event(Event::Paste("some other text".into()));
+    harness.step();
+    assert_eq!(doc(&harness).layers().len(), 3);
+
+    // Delete the pasted layer from the Layers panel's menu, then merge the
+    // duplicate into the base layer.
+    // A menu's first frame only measures it (its buttons are disabled).
+    harness.get_by_label("Layer ⏷").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Delete").click();
+    harness.step();
+    harness.step();
+    assert!(doc(&harness).layers()[2].removed);
+    assert_eq!(doc(&harness).active_layer(), 1);
+    harness.get_by_label("Merge into").click();
+    harness.step();
+    harness.step();
+    let base = doc(&harness).layers()[0].name.clone();
+    // The menu's entry is the last button with that name (the list has one).
+    harness.get_all_by_label(&base).last().unwrap().click();
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers()[1].removed);
+    assert!(d.layer_of().iter().take(10_000 + half).all(|&l| l == 0));
+    assert_eq!(gw_core::layer::flatten(d).len(), 10_000 + half);
+    shot(&mut harness, "12_merged");
+
+    // Undo everything back to the original scene.
+    for _ in 0..10 {
+        key(&mut harness, Key::Z, Modifiers::COMMAND);
+    }
+    let d = doc(&harness);
+    assert_eq!(d.splats().len(), 10_000);
+    assert_eq!(d.layers().len(), 1);
+}
+
+#[test]
+fn import_adds_a_layer() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut extra = grid_cloud();
+    extra.truncate(100);
+    harness.state_mut().import_layer("extra.spz".into(), extra);
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.splats().len(), 10_100);
+    assert_eq!(d.layers()[1].name, "extra");
+    assert_eq!(d.active_layer(), 1);
+    // Listed in the Layers panel with its splat count.
+    assert!(harness.query_by_label("extra 100").is_some());
+}
+
+#[test]
+fn hide_lock_and_incremental_gpu_updates() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let shown = lit_pixels(&mut harness);
+    assert!(shown > 1000, "{shown}");
+    assert_eq!(gpu_size(&harness), (10_000, 10_000));
+
+    // Hide everything, then unhide it: the GPU state follows.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    key(&mut harness, Key::H, Modifiers::NONE);
+    assert_eq!(harness.state().shared.counts.hidden, 10_000);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(lit_pixels(&mut harness), 0);
+    key(&mut harness, Key::H, Modifiers::ALT);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
+    assert_eq!(lit_pixels(&mut harness), shown);
+
+    // Lock the left half: Select All then skips it.
+    harness.get_by_label("Box Select (Q)").click();
+    harness.step();
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    let half = selected(&harness);
+    assert!(half > 1000 && half < 9000, "{half}");
+    key(&mut harness, Key::L, Modifiers::NONE);
+    assert_eq!(harness.state().shared.counts.locked, half);
+    shot(&mut harness, "20_locked_left_half");
+    // Locked splats are still drawn (the active tool may draw a few pixels).
+    assert!(lit_pixels(&mut harness).abs_diff(shown) < shown / 100);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000 - half);
+
+    // Locked splats can't be hidden either; unlocked, Hide Unselected hides
+    // the left half again.
+    key(&mut harness, Key::H, Modifiers::SHIFT);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
+    key(&mut harness, Key::L, Modifiers::ALT);
+    assert_eq!(harness.state().shared.counts.locked, 0);
+    key(&mut harness, Key::H, Modifiers::SHIFT);
+    assert_eq!(harness.state().shared.counts.hidden, half);
+    let right_only = lit_pixels(&mut harness);
+    assert!(right_only < shown * 3 / 4, "{right_only} of {shown}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(harness.state().shared.counts.hidden, 0);
+
+    // Duplicating grows the GPU buffers with headroom; undo and redo keep them.
+    key(&mut harness, Key::D, Modifiers::COMMAND);
+    let n = 10_000 + (10_000 - half);
+    let (len, capacity) = gpu_size(&harness);
+    assert_eq!(len, n);
+    assert!(capacity > n, "no headroom: {capacity}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(gpu_size(&harness), (10_000, capacity));
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+    assert_eq!(gpu_size(&harness), (n, capacity));
+    assert_eq!(doc(&harness).splats().len(), n);
+}
+
+#[test]
+fn layers_reorder_merge_and_rename_in_the_list() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    for name in ["alpha.glb", "beta.glb"] {
+        let layer = harness
+            .state()
+            .mesh_layer(name, red_quad(-0.1, 0.1, -0.1, 0.1, 0.5));
+        harness.state_mut().import_mesh_layer(name.into(), layer);
+        harness.step();
+    }
+    // Shown top to bottom: beta, alpha, test.
+    assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
+    // A layer's row: the button with its name (the status bar has it too).
+    let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
+        let by = egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::Button)
+            .label_contains(name);
+        h.get(by).rect()
+    };
+
+    // Dropping alpha on beta's top edge moves it above beta.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    drag(
+        &mut harness,
+        alpha.center(),
+        egui::pos2(beta.center().x, beta.top() + 2.0),
+    );
+    harness.step();
+    assert_eq!(doc(&harness).layer_order(), [0, 2, 1]);
+    assert!(doc(&harness).layers().iter().all(|l| !l.removed));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
+
+    // Dropping it on the middle of beta merges it into beta; on the splat
+    // layer (another kind) it only moves.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    drag(&mut harness, alpha.center(), beta.center());
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers()[1].removed && !d.layers()[2].removed);
+    assert_eq!(d.layers()[2].mesh_scene().map(|s| s.nodes.len()), Some(2));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    let (alpha, test) = (row(&harness, "⏶ alpha"), row(&harness, "test"));
+    drag(
+        &mut harness,
+        alpha.center(),
+        test.center() + egui::vec2(0.0, 4.0),
+    );
+    harness.step();
+    assert_eq!(doc(&harness).layer_order(), [1, 0, 2]);
+    assert!(doc(&harness).layers().iter().all(|l| !l.removed));
+
+    // Double-clicking a name edits it in place; Enter keeps the new name.
+    let test = row(&harness, "test");
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    harness.event(Event::PointerMoved(test.center()));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: test.center(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.event(Event::Text("ground".into()));
+    harness.step();
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.step();
+    assert_eq!(doc(&harness).layers()[0].name, "ground");
+
+    // Mid-drag: the merge outline (alpha over beta), for the screenshot.
+    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    harness.event(Event::PointerMoved(alpha.center()));
+    harness.step();
+    harness.event(Event::PointerButton {
+        pos: alpha.center(),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    for k in 1..=4 {
+        let t = k as f32 / 4.0;
+        harness.event(Event::PointerMoved(alpha.center().lerp(beta.center(), t)));
+        harness.step();
+    }
+    shot(&mut harness, "layers_panel_drag");
+}
+
+#[test]
+fn opening_a_mesh_file_replaces_the_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let gw_io::Content::Mesh(scene) =
+        gw_io::read_file("tri.obj", obj.as_bytes(), &gw_io::mesh::no_files).unwrap()
+    else {
+        panic!("not a mesh");
+    };
+    let layer = harness.state().mesh_layer("tri.obj", scene);
+    harness
+        .state_mut()
+        .set_document("tri.obj".into(), Document::with_layer(layer));
+    harness.step();
+    let app = harness.state();
+    let d = app.document.as_ref().unwrap();
+    assert_eq!((d.splats().len(), d.layers().len()), (0, 1));
+    assert!(app.status.contains("1 triangles"), "{}", app.status);
+    // The Layers panel counts the new document's layer, not the old one's.
+    assert!(harness.query_by_label("⏶ tri 1 triangle").is_some());
+    let app = harness.state();
+    let d = app.document.as_ref().unwrap();
+    // Framed: the triangle's center is the camera's target, wherever the
+    // scene's up axis turned it.
+    let (lo, hi) = d.mesh_bounds(None).unwrap();
+    assert!((app.camera.target - (lo + hi) * 0.5).length() < 1e-4);
+    // It's drawn (lit by the default sky).
+    assert!(lit_pixels(&mut harness) > 100);
+    shot(&mut harness, "mesh_only");
+
+    // Box selection finds no splats, but finishes (editing isn't blocked).
+    pick_tool(&mut harness, "Box Select");
+    let view = harness.state().viewport_rect;
+    drag(
+        &mut harness,
+        view.left_top() + egui::vec2(20.0, 20.0),
+        view.center(),
+    );
+    assert!(harness.state().can_edit());
+    assert_eq!(selected(&harness), 0);
+}
+
+#[test]
+fn project_saves_and_reopens_with_layers_states_and_camera() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!(
+        "gausswerk_test_{}.{}",
+        std::process::id(),
+        gw_io::project::EXTENSION
+    ));
+    let ctx = harness.ctx.clone();
+    let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let gw_io::Content::Mesh(scene) =
+        gw_io::read_file("tri.obj", obj.as_bytes(), &gw_io::mesh::no_files).unwrap()
+    else {
+        panic!("not a mesh");
+    };
+    let app = harness.state_mut();
+    let mut layer = app.mesh_layer("tri.obj", scene);
+    layer.visible = false;
+    app.import_mesh_layer("tri.obj".into(), layer);
+    let doc = Arc::get_mut(app.document.as_mut().unwrap()).unwrap();
+    let states = doc.edit_states(0..5100);
+    for s in &mut states[..5000] {
+        s.set(gw_core::SplatState::DELETED, true);
+    }
+    for s in &mut states[5000..5100] {
+        s.set(gw_core::SplatState::HIDDEN, true);
+    }
+    app.camera.distance = 7.5;
+    app.camera.yaw = 0.25;
+    app.shared.lighting.exposure = 1.5;
+    app.project.path = Some(path.clone());
+    assert!(app.has_unsaved_changes());
+    // A save shares the document: no edits until it has let go of it.
+    let held = app.document.clone();
+    assert!(app.is_saving() && !app.can_edit() && !app.save_project(&ctx, false));
+    drop(held);
+    assert!(app.can_edit());
+    assert!(app.save_project(&ctx, false));
+    finish_files(&mut harness);
+    let status = &harness.state().status;
+    assert!(status.starts_with("Saved"), "{status}");
+    assert!(!harness.state().has_unsaved_changes() && !harness.state().is_saving());
+
+    // Something else, then the project again.
+    let app = harness.state_mut();
+    app.set_cloud("other".into(), grid_cloud());
+    app.camera.distance = 1.0;
+    app.shared.lighting.exposure = 0.0;
+    app.loader.load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_file(&path).ok();
+
+    let app = harness.state();
+    let doc = app.document.as_ref().unwrap();
+    // The deleted splats are gone for good; the hidden ones are still hidden.
+    assert_eq!(doc.splats().len(), 5000);
+    assert_eq!(app.shared.counts.hidden, 100);
+    assert_eq!(doc.layers().len(), 2);
+    assert!(doc.layers()[1].is_mesh() && !doc.layers()[1].visible);
+    assert_eq!(doc.active_layer(), 1);
+    assert_eq!(app.camera.distance, 7.5);
+    assert_eq!(app.camera.yaw, 0.25);
+    assert_eq!(app.shared.lighting.exposure, 1.5);
+    assert_eq!(app.project.path.as_ref(), Some(&path));
+    assert!(app.history.undo_name().is_none());
+    // The splats made it to the GPU.
+    assert!(lit_pixels(&mut harness) > 1000);
+}
+
+/// Writes the grid as a PLY in the temp folder, for opening.
+fn grid_file(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("{}_{name}", std::process::id()));
+    let mut bytes = Vec::new();
+    gw_io::write(gw_io::Format::Ply, &grid_cloud(), false, &mut bytes).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn opening_over_unsaved_changes_asks_first() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let ctx = harness.ctx.clone();
+    let other = grid_file("other.ply");
+    // Unchanged: opening just replaces.
+    assert!(!harness.state().has_unsaved_changes());
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    assert!(harness.state().project.file_name.ends_with("other.ply"));
+    assert!(harness.state().project.unsaved_prompt.is_none());
+
+    // Changed: the prompt comes up, and the scene stays until it's answered.
+    harness.state_mut().run_menu_item("Select All");
+    harness.step();
+    assert!(harness.state().has_unsaved_changes());
+    harness.state_mut().set_cloud("edited".into(), grid_cloud());
+    harness.state_mut().run_menu_item("Select All");
+    harness.step();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    assert!(harness.state().project.unsaved_prompt.is_some());
+    assert_eq!(harness.state().project.file_name, "edited");
+    // The title marks the unsaved changes.
+    assert_eq!(
+        harness.state().project.title,
+        format!("edited • — Gausswerk {}", env!("CARGO_PKG_VERSION"))
+    );
+
+    harness.get_by_label("Cancel").click();
+    harness.step();
+    assert!(harness.state().project.unsaved_prompt.is_none());
+    assert_eq!(harness.state().project.file_name, "edited");
+
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    harness.get_by_label("Don't save").click();
+    harness.step();
+    assert!(harness.state().project.unsaved_prompt.is_none());
+    assert!(harness.state().project.file_name.ends_with("other.ply"));
+    assert!(!harness.state().has_unsaved_changes());
+
+    // Save: the project is written first, then the file opens.
+    let project = std::env::temp_dir().join(format!(
+        "{}_prompt.{}",
+        std::process::id(),
+        gw_io::project::EXTENSION
+    ));
+    let app = harness.state_mut();
+    app.run_menu_item("Select All");
+    app.project.path = Some(project.clone());
+    harness.step();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, other.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    harness.get_by_label("Save").click();
+    finish_files(&mut harness);
+    harness.step();
+    let app = harness.state();
+    assert!(app.project.unsaved_prompt.is_none(), "{}", app.status);
+    assert!(app.project.file_name.ends_with("other.ply"));
+    assert!(project.exists());
+    std::fs::remove_file(&project).ok();
+    std::fs::remove_file(&other).ok();
+}
+
+#[test]
+fn quitting_with_unsaved_changes_asks_first() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let close = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+    };
+    // Nothing changed: no question.
+    close(&mut harness);
+    assert!(harness.state().project.unsaved_prompt.is_none());
+
+    harness.state_mut().run_menu_item("Select All");
+    harness.step();
+    close(&mut harness);
+    assert!(harness.state().project.unsaved_prompt.is_some());
+    assert!(!harness.state().project.close_confirmed);
+    // The dialog is laid out on its first frame and placed on the next.
+    harness.step();
+    harness.step();
+    harness.get_by_label("Don't save").click();
+    harness.step();
+    let app = harness.state();
+    assert!(app.project.close_confirmed && app.project.unsaved_prompt.is_none());
+}
+
+#[test]
+fn quitting_while_a_file_is_saved_waits_for_it() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let close = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        harness.step();
+    };
+    let target = std::env::temp_dir().join(format!("{}_quit_save.ply", std::process::id()));
+    std::fs::write(&target, b"good").unwrap();
+    let ctx = harness.ctx.clone();
+    // A save that waits to be let go.
+    let slow_save = |harness: &mut Harness<'_, GausswerkApp>| {
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let save = move |_: &str, out: &mut dyn gw_plugin_api::WriteSeek| {
+            out.write_all(b"partial").map_err(|e| e.to_string())?;
+            let _ = wait_for_go.recv();
+            out.write_all(b" and the rest").map_err(|e| e.to_string())
+        };
+        let app = harness.state_mut();
+        app.loader
+            .write_to(&ctx, target.clone(), JobResult::Saved, save);
+        go
+    };
+
+    // Waits, then closes by itself.
+    let go = slow_save(&mut harness);
+    harness.step();
+    assert!(harness.state().project.title.contains("Saving "));
+    close(&mut harness);
+    let app = harness.state();
+    assert!(app.project.close_after_saves && !app.project.close_confirmed);
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Close anyway").is_some());
+    go.send(()).unwrap();
+    finish_files(&mut harness);
+    harness.step();
+    assert!(harness.state().project.close_confirmed);
+    assert_eq!(std::fs::read(&target).unwrap(), b"partial and the rest");
+
+    // Close anyway: the file stays as it was.
+    harness.state_mut().project.close_confirmed = false;
+    std::fs::write(&target, b"good").unwrap();
+    let go = slow_save(&mut harness);
+    close(&mut harness);
+    harness.step();
+    harness.step();
+    harness.get_by_label("Close anyway").click();
+    harness.step();
+    assert!(harness.state().project.close_confirmed);
+    drop(go);
+    finish_files(&mut harness);
+    assert_eq!(std::fs::read(&target).unwrap(), b"good");
+    std::fs::remove_file(&target).ok();
+}
+
+#[test]
+fn layers_show_their_sh_bands_and_reduce_them() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // An SH-3 layer pads the SH-0 grid to SH 3; half its splats use band 3.
+    let mut sh3 = SplatCloud::with_capacity(100, 45);
+    for i in 0..100 {
+        sh3.positions.push([i as f32 * 0.01, 0.5, 0.0]);
+        sh3.scales.push([0.01f32.ln(); 3]);
+        sh3.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        sh3.opacities.push(3.0);
+        sh3.sh_dc.push([0.0; 3]);
+        sh3.sh_rest
+            .extend((0..45).map(|_| if i % 2 == 0 { 0.1 } else { 0.0 }));
+    }
+    harness.state_mut().execute(Box::new(gw_core::AddLayer::new(
+        "Paste",
+        sh3,
+        gw_core::Layer::new("sh3"),
+        false,
+    )));
+    harness.step();
+    harness.step();
+    assert_eq!(doc(&harness).splats().sh_rest_count, 45);
+    let usage = &harness.state().shared.sh_usage;
+    assert_eq!(usage.layer(0).map(|b| b.highest()), Some(0));
+    let bands = usage.layer(1).expect("counted");
+    assert_eq!((bands.highest(), bands.view_dependent()), (3, 50));
+
+    // Layer ⏷ → Reduce SH → Keep SH 0 (menus measure themselves first).
+    harness.get_by_label("Layer ⏷").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("Reduce SH ⏵").click();
+    harness.step();
+    harness.step();
+    harness
+        .get_by_label("Keep SH 0 (no view-dependent color)")
+        .click();
+    harness.step();
+    harness.step();
+    // No layer uses SH any more, so none is stored (or uploaded).
+    assert_eq!(doc(&harness).splats().sh_rest_count, 0);
+    assert_eq!(harness.state().sh_degree, 0);
+    assert_eq!(
+        harness
+            .state()
+            .shared
+            .sh_usage
+            .layer(1)
+            .map(|b| b.highest()),
+        Some(0)
+    );
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats().sh_rest_count, 45);
+    assert_eq!(harness.state().sh_degree, 3);
+    assert_eq!(
+        harness
+            .state()
+            .shared
+            .sh_usage
+            .layer(1)
+            .map(|b| b.highest()),
+        Some(3)
+    );
+}

@@ -1,0 +1,888 @@
+//! Plugins in the app: the example plugin, and sandboxed plugins (panels, formats, jobs,
+//! tools, keys, settings, installing).
+
+use super::*;
+
+/// The example Probe tool's pins stay drawn after switching away from it
+/// ([`gw_plugin_api::Tool::viewport_overlay`]).
+#[cfg(feature = "example-plugin")]
+#[test]
+fn an_inactive_tool_draws_its_overlay() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.5, 0.0));
+    // The pin's color (`probe_tool::PIN`) just around `at`: while the tool
+    // is active, the hover ring darkens its very center.
+    let pinned = |h: &mut Harness<'_, GausswerkApp>| {
+        let image = h.render().expect("render");
+        let ppp = h.ctx.pixels_per_point();
+        [[-3.0, 0.0], [3.0, 0.0], [0.0, -3.0], [0.0, 3.0]]
+            .into_iter()
+            .all(|[dx, dy]| {
+                let p = (at + egui::vec2(dx, dy)) * ppp;
+                let [r, g, b, _] = image.get_pixel(p.x as u32, p.y as u32).0;
+                b > 200 && g > 170 && (60..180).contains(&r)
+            })
+    };
+    assert!(!pinned(&mut harness), "no pin yet");
+    let probe = harness
+        .state_mut()
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Probe")
+        .expect("Probe tool");
+    harness.state_mut().set_tool(Some(probe));
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    // The click's pick takes a few frames to come back.
+    harness.run_steps(10);
+    assert!(pinned(&mut harness), "pinned while active");
+    harness.state_mut().set_tool(None);
+    harness.step();
+    assert!(pinned(&mut harness), "still drawn after leaving");
+}
+
+/// The example plugin's panels and menu item, end to end: dialogs and a
+/// Properties section like built-in ones, their edits undoable. (`cargo test --features
+/// example-plugin`.)
+#[cfg(feature = "example-plugin")]
+#[test]
+fn the_example_plugins_panels_and_menu_item_work() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    let panels = panel_infos(&mut harness.state_mut().registry);
+    assert!(dock::is_dialog(&panels, "Thin Out"));
+    assert!(dock::is_dialog(&panels, "Height Filter"));
+    assert!(dock::is_section(&panels, "Notes"));
+    open_panel(&mut harness, "Thin Out");
+    harness.get_by_label("Thin out selection").click();
+    harness.run_steps(2);
+    let kept = selected(&harness);
+    assert!((4_500..5_500).contains(&kept), "kept {kept}");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+    close_dialog(&mut harness, "Thin Out");
+
+    // Its Notes section of Properties keeps a note on the layer, as one
+    // undo step.
+    open_panel(&mut harness, "Notes");
+    let field = egui::accesskit::Role::MultilineTextInput;
+    scroll_into_view(&mut harness, |h| h.get_by_role(field));
+    harness.get_by_role(field).click();
+    harness.step();
+    harness.event(Event::Text("the porch".into()));
+    harness.step();
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    let note = |h: &Harness<'_, GausswerkApp>| {
+        let data = &doc(h).layers()[0].plugin_data;
+        // The example plugin's `NOTE_KEY`, as it's saved in projects.
+        data.get("example/note").cloned()
+    };
+    assert_eq!(note(&harness).as_deref(), Some("the porch"));
+    assert_eq!(harness.state().history.undo_name(), Some("Edit Note"));
+    assert!(harness.state().has_unsaved_changes());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(note(&harness), None);
+    key(&mut harness, Key::Y, Modifiers::COMMAND);
+
+    // Its Height Filter panel: a WGSL rule run on the GPU, counting
+    // without selecting, then selecting. The grid is the plane z = 0,
+    // y from -1 to 1; the default up axis is -Y.
+    open_panel(&mut harness, "Height Filter");
+    // Off the splats, whose colors are looked at below.
+    move_dialog_aside(&mut harness, "Height Filter");
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Count above").click();
+    settle(&mut harness);
+    harness.step();
+    // Height 0 along -Y: the half with y < 0.
+    harness.get_by_label("5\u{a0}000 splats above");
+    assert_eq!(selected(&harness), 0);
+    harness.get_by_label("Select above").click();
+    settle(&mut harness);
+    assert_eq!(selected(&harness), 5000);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select Above Height")
+    );
+    for i in 0..10_000 {
+        let y = doc(&harness).splats().positions[i][1];
+        assert_eq!(doc(&harness).states()[i].is_selected(), y < 0.0, "{i}: {y}");
+    }
+    // Per-splat values worked out on the GPU: the heights along -Y. Rows
+    // of the grid are 2/99 apart, so the median is the row just above 0.
+    harness.get_by_label("Measure heights").click();
+    settle(&mut harness);
+    harness.run_steps(2);
+    harness.get_by_label("10\u{a0}000 splats: lowest -1.000, median 0.010, highest 1.000");
+    // Drawn: a ramp over those heights, blue at the lowest (y = 1, up being
+    // -Y) to red at the highest. Without a selection, which stays tinted.
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().shared.splat_colors.is_some());
+    let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
+        let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
+        let image = h.render().expect("render");
+        image.get_pixel(at.x as u32, at.y as u32).0
+    };
+    let [r, _, b, _] = color_at(&mut harness, -0.9);
+    assert!(r > 100 && r > 3 * b, "high: {r}, {b}");
+    let [r, _, b, _] = color_at(&mut harness, 0.9);
+    assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(2);
+    assert!(harness.state().shared.splat_colors.is_none());
+    // The selection back, for the menu item below.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 5000);
+    // The height drawn in the scene: a see-through square on y = 0 across
+    // the splats, with an opaque outline. The edge nearer the camera is in
+    // front of the grid of splats, so it shows.
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(3);
+    let (_, radius) = gw_core::bounds::robust_bounds(&doc(&harness).splats().positions).unwrap();
+    let front = harness.state().camera.eye().z.signum() * radius;
+    let at =
+        screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        r > 200 && (130..230).contains(&g) && b < 120,
+        "outline: {r}, {g}, {b}"
+    );
+    // Drawn only while the dialog is open.
+    close_dialog(&mut harness, "Height Filter");
+    harness.run_steps(2);
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        !(r > 200 && (130..230).contains(&g) && b < 120),
+        "outline still drawn: {r}, {g}, {b}"
+    );
+    open_panel(&mut harness, "Height Filter");
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(2);
+    close_dialog(&mut harness, "Height Filter");
+
+    // Its file format: an XYZ point cloud imported as a layer of splats.
+    let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
+    std::fs::write(
+        &path,
+        "0 0 0 255 0 0
+0.5 0.5 0
+1 1 1 0 0 255
+",
+    )
+    .unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Import);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    assert_eq!(d.splats().len(), 10_003, "{}", harness.state().status);
+    assert_eq!(
+        d.layers().last().map(|l| l.name.as_str()),
+        Some(path.file_stem().unwrap().to_str().unwrap())
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).splats().len(), 10_000);
+
+    // Its mesh format: an OFF square imported as a mesh layer.
+    let path = std::env::temp_dir().join(format!("gw_square_{}.off", std::process::id()));
+    std::fs::write(&path, "OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n").unwrap();
+    let layers = doc(&harness).layers().len();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Import);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), layers + 1, "{}", harness.state().status);
+    let gw_core::LayerContent::Mesh(scene) = &d.layers()[layers].content else {
+        panic!("not a mesh layer");
+    };
+    assert_eq!(scene.stats().triangles, 2);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    // Its menu item, by shortcut: half of those 5000.
+    key(&mut harness, Key::T, Modifiers::ALT);
+    harness.step();
+    let kept = selected(&harness);
+    assert!((2_200..2_800).contains(&kept), "kept {kept}");
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Thin Out Selection")
+    );
+}
+
+/// The example plugin's project format: a file of two layers and a camera
+/// opens as a scene, and File → "Export scene as" offers it.
+#[cfg(feature = "example-plugin")]
+#[test]
+fn the_example_project_format_opens_a_scene() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("gw_scene_{}.xyzs", std::process::id()));
+    let scene = "XYZ scene
+camera 0 -2 5 0 0 0 +Z
+layer Red
+0 0 0 255 0 0
+1 0 0 255 0 0
+layer Blue
+0 1 0 0 0 255
+";
+    std::fs::write(&path, scene).unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    let _ = std::fs::remove_file(&path);
+    let d = doc(&harness);
+    let names: Vec<_> = d.layers().iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Red", "Blue"], "{}", harness.state().status);
+    assert_eq!(d.splats().len(), 3);
+    let app = harness.state();
+    assert_eq!(app.camera.up, gw_render::UpAxis::PosZ);
+    let eye = app.camera.eye();
+    assert!(
+        eye.abs_diff_eq(glam::Vec3::new(0.0, -2.0, 5.0), 1e-3),
+        "{eye}"
+    );
+    // Not a Gausswerk project: Save Project asks where.
+    assert!(app.project.path.is_none());
+    assert!(!app.has_unsaved_changes());
+
+    harness.get_by_label("File").click();
+    harness.run_steps(2);
+    harness.get_by_label("Export scene as");
+    harness.get_by_label("XYZ scene…");
+}
+
+/// Steps `frames` frames, each once the sandboxed plugins have answered
+/// what the frames before asked: their calls run on threads of their own,
+/// and an answer is used in the frame after it comes.
+#[cfg(feature = "wasm-plugins")]
+fn step_answered(harness: &mut Harness<'_, GausswerkApp>, frames: usize) {
+    for _ in 0..frames {
+        gw_plugin_wasm::wait_for_calls();
+        harness.step();
+    }
+}
+
+/// A sandboxed plugin's panel in the real app: drawn in the dock (with an
+/// image of its own), its preview (colors and a box in the scene)
+/// rendered, its selection undone.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // The left half of the grid faint (2% opaque).
+    let mut cloud = grid_cloud();
+    for (p, o) in cloud.positions.iter().zip(&mut cloud.opacities) {
+        if p[0] < 0.0 {
+            *o = -4.0;
+        }
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.registry
+        .register(host.load(component).expect("it loads"));
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Opacity Filter".into()),
+        &panels,
+    );
+    step_answered(&mut harness, 2);
+    harness.get_by_label("5,000 of 10,000 splats below");
+    // An image the plugin made, uploaded through the app's renderer.
+    harness.get_by_label("Where the splats below are");
+
+    // The preview's red: the faint splats hardly show, but the box around
+    // them does.
+    let red = [1.0, 0.15, 0.1];
+    let before = pixels_near(&mut harness, red);
+    harness.get_by_label("Show").click();
+    step_answered(&mut harness, 3);
+    assert!(harness.state().shared.splat_colors.is_some());
+    let after = pixels_near(&mut harness, red);
+    assert!(after > before + 200, "{before} → {after} red pixels");
+    shot(&mut harness, "sandboxed_panel_preview");
+
+    harness.get_by_label("Select").click();
+    step_answered(&mut harness, 2);
+    assert_eq!(doc(&harness).selected_count(), 5_000);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
+
+    harness.get_by_label("Show").click();
+    step_answered(&mut harness, 3);
+    assert!(harness.state().shared.splat_colors.is_none());
+    assert!(pixels_near(&mut harness, red) <= before + 20);
+}
+
+/// A plugin dropped on the window is installed: copied into the plugins
+/// folder and asked about, and once allowed, registered at once.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/sandboxed-tests/dropped-in-app");
+    let _ = std::fs::remove_dir_all(&dir);
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.sandboxed = super::sandboxed::SandboxedPlugins::load(
+        host,
+        dir.clone(),
+        &mut app.registry,
+        &mut app.plugin_approvals,
+    );
+    let name = "WebAssembly Example";
+    let registered = |app: &GausswerkApp| app.registry.plugins().any(|p| p.name == name);
+    assert!(!registered(harness.state()));
+
+    let dropped = super::sandboxed::DroppedPath::handle(component);
+    harness.input_mut().dropped_files.push(dropped);
+    harness.run_steps(2);
+    assert!(dir.join("gw_wasm_example.wasm").is_file(), "copied");
+    // Not taken for a file to open as well.
+    assert_eq!(
+        harness.state().status,
+        format!("Installed the plugin {name}: it loads once you allow it.")
+    );
+    harness.get_by_label("Plugins asking for rights");
+    assert!(!registered(harness.state()), "not before it's allowed");
+    harness.get_by_label("Allow").click();
+    step_answered(&mut harness, 2);
+    assert!(registered(harness.state()));
+    assert!(
+        harness
+            .query_by_label("Plugins asking for rights")
+            .is_none()
+    );
+}
+
+/// The example sandboxed plugin, registered in the app, with the loader
+/// told about its formats (the app does that once at start-up, after
+/// loading plugins).
+#[cfg(feature = "wasm-plugins")]
+fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    app.registry
+        .register(host.load(component).expect("it loads"));
+    app.loader = crate::loader::Loader::new(crate::loader::Formats::of(&app.registry));
+}
+
+/// A sandboxed plugin's file format opens a file in the real app: read on
+/// the loader's worker thread, in an instance of its own.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    let path = std::env::temp_dir().join(format!("gausswerk_test_{}.xyz", std::process::id()));
+    let square = "# a red square\n0 0 0 255 0 0\n1 0 0 255 0 0\n0 1 0 255 0 0\n1 1 0 255 0 0\n";
+    std::fs::write(&path, square).unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_file(&path).ok();
+
+    let doc = doc(&harness);
+    assert_eq!(doc.splats().len(), 4);
+    assert_eq!(doc.splats().positions[3], [1.0, 1.0, 0.0]);
+    let red = 0.5 + 0.282_094_8 * doc.splats().sh_dc[0][0];
+    assert!((red - 1.0).abs() < 1e-5, "{red}");
+}
+
+/// A sandboxed plugin's mesh format imports a mesh list in the real app:
+/// the STL files it names fetched from the list's folder (the loader hands
+/// the format the file's path), but not from the folder above.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    let root = std::env::temp_dir().join(format!("gausswerk_test_mesh_{}", std::process::id()));
+    let dir = root.join("model");
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    let triangle = "solid tri\nfacet normal 0 0 1\nouter loop\n\
+        vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+    std::fs::write(dir.join("parts/tri.stl"), triangle).unwrap();
+    std::fs::write(root.join("outside.stl"), triangle).unwrap();
+    let list = dir.join("scene.gwlist");
+    std::fs::write(
+        &list,
+        "gwlist\ncolor 0 255 0\nstl parts/tri.stl\nstl parts/tri.stl 2 0 0\n",
+    )
+    .unwrap();
+    let escape = dir.join("escape.gwlist");
+    std::fs::write(&escape, "gwlist\nstl ../outside.stl\n").unwrap();
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, list, LoadMode::Open);
+    finish_files(&mut harness);
+
+    let d = doc(&harness);
+    let scene = d.layers()[0].mesh_scene().expect("a mesh layer");
+    assert_eq!(scene.nodes.len(), 2);
+    assert_eq!(scene.stats().triangles, 2);
+    let mesh = scene.nodes[0].mesh.as_ref().unwrap();
+    assert_eq!(mesh.primitives[0].material.base_color, [0.0, 1.0, 0.0, 1.0]);
+
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, escape, LoadMode::Open);
+    finish_files(&mut harness);
+    std::fs::remove_dir_all(&root).ok();
+    let status = &harness.state().status;
+    assert!(
+        status.contains("`..` leads out of the file's folder"),
+        "{status}"
+    );
+    assert_eq!(
+        doc(&harness).layers()[0].mesh_scene().unwrap().nodes.len(),
+        2
+    );
+}
+
+/// A sandboxed plugin's panel starts a job that the app runs in the
+/// background, whose selection is one undoable edit.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // The grid's splats are 0.02 apart, within the panel's 0.05, but for
+    // the one moved away.
+    let mut cloud = grid_cloud();
+    cloud.positions[0] = [0.0, 0.0, 5.0];
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Isolated Splats".into()),
+        &panels,
+    );
+    step_answered(&mut harness, 2);
+    harness.get_by_label("Select Isolated").click();
+    // The click's frame, which sends the call at its end, and the next,
+    // which starts the job its answer asks for.
+    step_answered(&mut harness, 2);
+    assert!(
+        harness.state().jobs.running().is_some(),
+        "running in the background"
+    );
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "1 isolated splats");
+    assert_eq!(doc(&harness).selected_count(), 1);
+    assert!(doc(&harness).states()[0].is_selected());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
+}
+
+/// A sandboxed plugin's job deletes splats in the real app, once it's done,
+/// as one undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut cloud = grid_cloud();
+    cloud.positions[0] = [0.0, 0.0, 5.0];
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let panels = panel_infos(&mut app.registry);
+    dock::show_tab(
+        &mut app.dock,
+        dock::Tab::Panel("Isolated Splats".into()),
+        &panels,
+    );
+    // The panel draws once the plugin has answered, on its thread.
+    step_answered(&mut harness, 2);
+    harness.get_by_label("Delete Isolated").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "1 isolated splats deleted");
+    assert!(doc(&harness).states()[0].is_deleted());
+    assert_eq!(doc(&harness).state_counts().deleted, 1);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Delete Isolated Splats")
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+}
+
+/// A sandboxed plugin's job that asked for the higher SH coefficients
+/// reads them and sets them back halved, as one undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut cloud = grid_cloud();
+    cloud.set_sh_rest_count(9);
+    for (k, v) in cloud.sh_rest.iter_mut().enumerate() {
+        *v = (k % 9) as f32 * 0.1;
+    }
+    let before = cloud.sh_rest.clone();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    // The menu, drawn before the toggle of the same name.
+    harness.get_all_by_label("Splats").next().unwrap().click();
+    harness.run_steps(2);
+    harness.get_by_label("Soften View-Dependent Color").click();
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+
+    assert_eq!(harness.state().status, "10,000 splats softened");
+    let halved: Vec<f32> = before.iter().map(|v| v * 0.5).collect();
+    assert_eq!(doc(&harness).splats().sh_rest, halved);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).splats().sh_rest, before);
+}
+
+/// A sandboxed plugin's job that ends in GPU work: it finds how bright the
+/// brightest tenth of the splats is, and the app selects them with the
+/// filter it hands back, once the job's done, as an undo step.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Every tenth splat white, the rest grey.
+    let mut cloud = grid_cloud();
+    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = [if i % 10 == 1 { 1.8 } else { 0.0 }; 3];
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    harness.state_mut().run_menu_item("Select Brightest 10%");
+    // The frame that sends the call, and the next, which starts the job
+    // its answer asks for.
+    step_answered(&mut harness, 2);
+    assert!(
+        harness.state().jobs.running().is_some(),
+        "running in the background"
+    );
+    finish_job(&mut harness);
+    settle(&mut harness);
+
+    assert_eq!(doc(&harness).selected_count(), 1_000);
+    assert!(doc(&harness).states()[1].is_selected() && !doc(&harness).states()[2].is_selected());
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select Brightest 10%")
+    );
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
+}
+
+/// A sandboxed plugin's tools in the real app: the Erase Brush's strokes
+/// are found on the GPU and handed back to the plugin, which deletes what
+/// they hit; Band Select's box is selected as the app's own tools' are.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    let total = doc(&harness).splats().len();
+
+    // By its shortcut: the strip scrolls, and its button is past the end.
+    key(&mut harness, Key::X, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    let view = harness.state().viewport_rect;
+    let y = view.center().y;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, y),
+        pos2(view.right() - 5.0, y),
+    );
+    // The hits go to the plugin, whose answer is made a frame later.
+    step_answered(&mut harness, 2);
+    let erased = doc(&harness).state_counts().deleted;
+    assert!(erased > 100 && erased < total / 2, "{erased} of {total}");
+    // With a thousands separator from the plugin.
+    let status = harness.state().status.replace(',', "");
+    assert_eq!(status, format!("{erased} splats erased"));
+    assert_eq!(harness.state().history.undo_name(), Some("Erase"));
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+
+    let app = harness.state_mut();
+    let tools = app.registry.tools_mut();
+    let band = tools.iter().position(|t| t.name() == "Band Select");
+    app.set_tool(band);
+    harness.step();
+    drag(
+        &mut harness,
+        pos2(view.center().x, y - 20.0),
+        pos2(view.center().x, y + 20.0),
+    );
+    // The release's answer (the stroke's last step) comes a frame later,
+    // then the selection is worked out.
+    step_answered(&mut harness, 2);
+    settle(&mut harness);
+    let band = selected(&harness);
+    assert!(band > 100 && band < total / 2, "{band} of {total}");
+    assert_eq!(harness.state().history.undo_name(), Some("Band Select"));
+}
+
+/// A sandboxed plugin's tool settings are saved with the UI state, as the
+/// app's own tools' are.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let brush = app
+        .registry
+        .tools_mut()
+        .iter_mut()
+        .find(|t| t.name() == "Erase Brush")
+        .expect("the plugin's brush");
+    brush.load_settings("1 50 1");
+    // A frame, whose frame hook asks the plugin for its settings once
+    // loaded (on its thread), and their answer.
+    harness.step();
+    gw_plugin_wasm::wait_for_calls();
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut storage);
+    let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
+    let settings = saved.plugin_settings.0.expect("settings");
+    assert_eq!(settings["tool/Erase Brush"], "1 50 1");
+}
+
+/// A sandboxed tool's keys in the real app: ] grows the Erase Brush, while
+/// keys it didn't ask for stay the app's (Delete deletes the selection,
+/// Ctrl+Z undoes, Escape cancels, which keeps the tool).
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    key(&mut harness, Key::X, Modifiers::NONE);
+    let center = harness.state().viewport_rect.center();
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    let brush = |harness: &mut Harness<'_, GausswerkApp>| {
+        let app = harness.state_mut();
+        let tools = app.registry.tools_mut();
+        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        brush.save_settings()
+    };
+    key(&mut harness, Key::CloseBracket, Modifiers::NONE);
+    assert_eq!(brush(&mut harness).as_deref(), Some("1 25 0"));
+
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let all = selected(&harness);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    assert_eq!(doc(&harness).state_counts().deleted, all);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, 0);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    // With nothing to cancel, Escape changes nothing: the tool stays
+    // active, and it doesn't hear of the key either (Escape can't be one of
+    // its keys), so its settings are as they were.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Erase Brush")
+    );
+    assert_eq!(brush(&mut harness).as_deref(), Some("1 25 0"));
+}
+
+/// A sandboxed tool's picks and previews in the real app: the Tape
+/// Measure gets the surface points the GPU finds under the pointer (and
+/// measures between two clicks), and the Erase Brush's stroke shows what
+/// it hits, red, until it's let go.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    let app = harness.state_mut();
+    let tape = app
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Tape Measure");
+    app.set_tool(tape);
+    harness.step();
+
+    // Half a unit across the grid. Each click's pick waits for the hover
+    // pick before it, and the tool reads the answer at its next frame, so
+    // the steps go on until the plugin has answered.
+    let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
+    click_and_pick(&mut harness, a, Modifiers::NONE);
+    click_and_pick(&mut harness, b, Modifiers::NONE);
+    for _ in 0..200 {
+        if harness.state().status.starts_with("Distance") {
+            break;
+        }
+        harness.step();
+    }
+    let status = harness.state().status.clone();
+    let distance: f32 = status
+        .strip_prefix("Distance: ")
+        .and_then(|d| d.parse().ok())
+        .unwrap_or_else(|| panic!("a distance, not {status:?}"));
+    assert!((distance - 0.5).abs() < 0.02, "{distance}");
+
+    // The paint shown on the hits: red, where the grid is grey.
+    let red_pixels = |harness: &mut Harness<'_, GausswerkApp>| {
+        let image = harness.render().expect("render");
+        let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+        image
+            .enumerate_pixels()
+            .filter(|&(x, y, p)| {
+                view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
+                    && i32::from(p.0[0]) > i32::from(p.0[1]) + 80
+            })
+            .count()
+    };
+    key(&mut harness, Key::X, Modifiers::NONE);
+    let before = red_pixels(&mut harness);
+    let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+    press_and_move(&mut harness, a, b);
+    let during = red_pixels(&mut harness);
+    assert!(during > before + 100, "{before} → {during} red pixels");
+    assert_eq!(doc(&harness).state_counts().deleted, 0, "not erased yet");
+    shot(&mut harness, "sandboxed_tool_preview");
+    release(&mut harness, b);
+    settle(&mut harness);
+    // The hits' answer, made a frame later.
+    step_answered(&mut harness, 2);
+    assert!(doc(&harness).state_counts().deleted > 100);
+    assert!(
+        red_pixels(&mut harness) <= before + 20,
+        "gone with the hits"
+    );
+}

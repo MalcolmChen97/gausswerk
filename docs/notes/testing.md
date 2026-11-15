@@ -6,7 +6,9 @@
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
   mutex. New GPU tests must use those helpers, never create their own device.
-- `gausswerk/src/app/tests.rs`: end-to-end UI tests with `egui_kittest` (real app, wgpu,
+- `gausswerk/src/app/tests.rs` and `tests/*.rs` (a module per area: selection, shell,
+  camera, transform, layers, meshes, lighting, tools, third-party plugins; the shared
+  helpers in `tests.rs`): end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo; with
   `--features wasm-plugins`, the example sandboxed plugin's panel, format, jobs and tools, built into
