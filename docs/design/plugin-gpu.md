@@ -121,10 +121,25 @@ pass and works out the Jacobian that turns each splat's shape by finite differen
 more calls), so a plugin writes positions only. The lattice plugin carries its Bernstein
 maths as WGSL, and `project.wgsl` loses its lattice code.
 
-It's smaller and less urgent than seam 1. The cost is in the details: picking and filters
-see the preview too (`pick.wgsl`, `filter.wgsl`), so all three shaders need the snippet
-spliced in, each checked through FXC, and the previewed positions must still match what
-the lattice's command does to the document (a test compares them).
+It's less urgent than seam 1, and costs more than it looks. `place_splat` (in
+`project.wgsl`, where the lattice is) runs in three pipeline families: the splat pass's
+projection, the pick (`pick.wgsl`) and the brush and box selections (`select.wgsl`); the
+filter and attribute shaders include it with previews off. A snippet means a variant of each
+of the three compiled per deform source, each validated with naga and checked through FXC,
+a cache and an error path like the filters' (a deform that doesn't compile previews
+nothing), and the previewed positions must still match what the lattice's command does to
+the document (a test compares them). What it buys is the lattice's WGSL (about 100 lines)
+and `gw_core::lattice` moving into the lattice plugin, which is the only plugin that
+previews a deformation.
+
+Another way, with no shader of the plugin's: the plugin hands over a displacement field (a
+grid of offsets over a box, worked out on the CPU from its own function), which the renderer
+samples, and whose differences give the Jacobian. It needs no variants and works for any
+deformation, but the preview is only as fine as the grid, so it can differ a little from
+the command's result, and a 3D texture is one more binding in the passes above.
+
+Either waits until a second feature previews a deformation (a bend, twist or warp tool),
+which would also show which of the two fits.
 
 ## What stays in the renderer: the bake
 
@@ -152,6 +167,7 @@ naga before the GPU sees it, results read back as plain data.
    splats-to-mesh plugins. `ToolAction::CaptureEnvironment`, `ViewDepthRequest` and the
    app's capture driver go. Tests: the renderer's (color and depth of a wall, through both
    target formats), the panorama's (CPU), and the app's existing capture and meshing ones.
-2. **Deform** (seam 2), with a test that the preview matches the command.
+2. **Deform** (seam 2), with a test that the preview matches the command: when a second
+   feature needs it (above).
 3. **Docs** with each step: `docs/plugins.md` ("Drawing the splats from a camera" came with
    step 1), "Not a seam yet", the CHANGELOG's Plugin API section.
