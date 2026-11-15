@@ -1200,7 +1200,8 @@ Some things still need changes to the app or the renderer:
   on meshes or the image;
 - sandboxed plugins (above) only add menu items, panels, splat and mesh formats, jobs,
   tools and splat edits so far (no project formats; splat formats can't fetch other
-  files; tools can't have Escape), and not in the web build.
+  files; tools can't have Escape), and on the web their calls aren't stopped at their
+  time limit.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.
