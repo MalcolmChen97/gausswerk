@@ -79,7 +79,7 @@
   steps it with the GPU steps and combines on readback (`receive_selection`); meanwhile
   `FaceStroke::preview` (the mode applied) is highlighted. Highlight: `SceneFrame::highlights`
   (`FaceHighlight`: a draw index, the selected triangles' indices from `faces::marked_indices`,
-  cached by `FaceBits::id` in `App::face_highlights`; previews get a new key per step) are drawn
+  cached by `FaceBits::id` in `App::meshes.highlights`; previews get a new key per step) are drawn
   after the meshes with the mesh vertex shader, `GreaterEqual` and no depth writes (the same
   vertices land at the same depth), culled like their draw, in `fs_highlight`'s amber at 60 %.
   Not on layers being previewed (`preview_layer`). Select All / None / Invert and Delete (Del:
@@ -93,7 +93,7 @@
   make new primitives carry flags over (`carry_flags` with `Replaced { old, new, kept }`; delete
   and split keep hidden + locked, which can't be selected so always stay in the rest). Drawing:
   `Document::drawn_faces` = the shown triangles' indices per placed primitive with hidden faces,
-  keyed by the hidden bits' id; the app keeps them (`App::drawn_faces`, on each edit), passes
+  keyed by the hidden bits' id; the app keeps them (`App::meshes.drawn_faces`, on each edit), passes
   them to `SceneRenderer::sync_meshes` as `FaceSubset`s (an index buffer sharing the
   primitive's vertex buffer: `wgpu::Buffer` clones are handles) and makes the draw name the
   subset (all hidden: no draw), so every pass (shadows, sky maps, contact shadows, picks)
@@ -122,7 +122,7 @@
   projections and each step run in parallel (`par_map`; steps in chunks of 32k triangles,
   whole words of hits), so a box step is ~1 ms (Whole Gaussian ~3 ms, lasso ~5 ms; were 4 / 13
   / 25), `render_faces` bins triangles by row band first (Surface image 131 → 36 ms). The app
-  keeps the last stroke (`App::last_face_stroke`) and reuses it while `FaceStroke::reusable`
+  keeps the last stroke (`App::selecting.last_face_stroke`) and reuses it while `FaceStroke::reusable`
   (camera, viewport, whole, placed primitives with their transforms and hidden/locked set ids
   unchanged), so repeated strokes from one view skip the setup and the Surface image.
   Highlights mark faces by bitset where the device has `Features::PRIMITIVE_INDEX` (requested
@@ -206,7 +206,7 @@
   fixed for 0..1 / hue, else the values' range, which the panel narrows to `bulk_domain`
   (0.5–99.5 %) up to 3 times and resets when > 5 % fall outside. 4M splats: 1.1 ms for both
   passes (`histogram_timing`, ignored). Amending: `SelectionStep::amend` (`SelectionKey`) — when a
-  keyed stroke begins and the last edit is the selection made with that key (`amendable`: key,
+  keyed stroke begins and the last edit is the selection made with that key (`selecting.amendable`: key,
   doc id, revision), the app undoes it first, so re-running with new settings replaces its undo
   step and starts from the selection it started from (exact previews in every mode).
   `SelectionStep::label` names the undo step. A tool switch drops a stroke that never finished
@@ -247,8 +247,8 @@
   per splat, NaN for those not asked (`gw_cs_value`; WGSL folds constant NaN expressions, so it's
   `bitcast<f32>(0x7fc00000u)`). `ctx.compute_values(shader)` → `ValuesHandle` with
   `Result<Vec<f32>, String>` (the compile error instead of values). The app keeps one request
-  waiting (`values_request`; a newer one replaces it, the replaced handle gets an error) and one
-  out (`values_waiting`), sent in `FrameExtras::values` to `SplatRenderer::values` after
+  waiting (`Readbacks::values`, `app/readbacks.rs`; a newer one replaces it, the replaced handle gets an error) and one
+  out (`Readbacks::values_waiting`), sent in `FrameExtras::values` to `SplatRenderer::values` after
   `prepare`; `gw_render::values::SplatValues` holds the output and readback buffers (4 bytes per
   splat each) only while a request is out, on `GpuSplats::values`. `receive_values` polls each
   frame; if the splats it went to are gone (re-uploaded, or none), the handle gets an error.
@@ -262,7 +262,7 @@
   turn the axes: Edit toggle or hold D runs the app's `AxesEditor` (`app/axes_editor.rs`; rotate gizmo, Ctrl snaps
   15°) instead of the active tool, emitting `ToolAction::SetLocalAxes` (`None` = Auto).
   The app remembers frames per selection (`frames`, matched by `SelectionStats::same_as`,
-  last 64) and carries them through committed transforms (`frame_hint`), so they survive
+  last 64) and carries them through committed transforms (`target.hint`), so they survive
   undo/redo and unrelated edits. The lattice cage is fitted in that frame
   (`Lattice::rotation`, `selection_bounds_in`).
 - Level Scene (Transform panel, with a selection; `gw_core::scene_setup`, design in

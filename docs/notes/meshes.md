@@ -98,7 +98,7 @@
   sorted shares live; the split (`FaceVisibility::split` → `Primitive::subset`, all attributes
   kept; untouched meshes stay shared) is redone when the slider is let go, and previewed with
   the hidden faces in unlit pure red (`preview_layer`; the app uploads meshes only previews
-  have to the GPU cache, keyed by revision and primitive ids: `App::preview_meshes`). A
+  have to the GPU cache, keyed by revision and primitive ids: `App::meshes.previews`). A
   measurement is kept while the layer's scene (meshes by identity) and transform stay the same,
   so selecting doesn't drop it. No threshold separates a pit open to the sky (a cellar stairway)
   from a room seen through a window, so the panel doesn't split by itself: "Select hidden faces"

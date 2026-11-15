@@ -18,7 +18,7 @@
   pipeline (`prepare` + `paint`, contact shadows off), one per frame, each submitted at once (so
   the face's uniforms aren't overwritten) and read back async (`Readback::copy_texture`; works on
   the web); then resampled into a 1024 × 512 equirect on the CPU, decoded to linear light
-  (premultiplied; sRGB vs non-sRGB targets, BGRA swapped), over `environment_base` (the loaded
+  (premultiplied; sRGB vs non-sRGB targets, BGRA swapped), over `environment.base` (the loaded
   HDRI or default sky, turned as it was) where coverage < 1. Stored with only the up axis as its
   rotation (the map rotation setting is reset to 0), saved in projects like a loaded HDRI.
   `HdrImage::sample` looks an equirect up by direction. Outliner panel (`gw_plugin_outliner::OutlinerPanel`): the active mesh layer's node

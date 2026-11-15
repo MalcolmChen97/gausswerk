@@ -46,11 +46,11 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
 
 - Projects (`.gwproj`, `gw_io::project`, the `ProjectFormat` `gw_plugin_formats::GwProject`, app side
   `app/project.rs`; design in `docs/design/project-files.md`): File → Save Project (Ctrl+S,
-  natively back to the file it was opened from / saved as, `project_path`; the registered
+  natively back to the file it was opened from / saved as, `project.path`; the registered
   format whose extension is `gwproj`, `loader::is_native`) / Save Project As… (Ctrl+Shift+S);
-  opened like any file (always replaces the scene; `project_path` is only set for `.gwproj`,
+  opened like any file (always replaces the scene; `project.path` is only set for `.gwproj`,
   so a plugin's scene format is never overwritten by Save Project). Exports (`export_scene`)
-  share the document the same way but leave `saved` and `project_path` alone. A scene a format
+  share the document the same way but leave `project.saved` and `project.path` alone. A scene a format
   read must be the only holder of its document (`Arc::try_unwrap`), else it isn't opened. A zip
   (crate `zip`) of stored entries: `project.json` (layers with unbaked transform/adjust, active
   layer, the camera/view/lighting as `settings` JSON that `GwProject` maps to the `Scene`'s
@@ -93,7 +93,7 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   removed when their result is polled): the status bar shows "Saving scene.spz… 120 MB" first,
   strong in the accent color, and the window title "… — Saving scene.spz… — Gausswerk".
   Closing the window while one runs (`check_close`) cancels the close and sets
-  `close_after_saves`: a modal lists the saves, "Gausswerk will close when it's done", with
+  `project.close_after_saves`: a modal lists the saves, "Gausswerk will close when it's done", with
   Close anyway (`Loader::abandon_saves`: cancels them, so their next write fails, and removes
   the temporary files) and Don't close (or Escape). Once they're done the app closes, or asks
   about unsaved changes if there still are some (an export doesn't save them); a failed save

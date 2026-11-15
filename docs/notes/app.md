@@ -1,5 +1,17 @@
 # App shell: jobs, plugin API, camera, walk, UI, platform
 
+- Layout of `GausswerkApp` (`app.rs` and `app/`): state that belongs together is one field
+  of a struct of its own, in the module with the methods using it, so a feature touches
+  its module rather than `app.rs`: `picking` (`app/picking.rs`: picks and focus),
+  `selecting` (`app/selecting.rs`: the selection stroke, its hits, amending, face
+  highlights), `readbacks` (`app/readbacks.rs`: histograms and per-splat values), `target`
+  (`app/target.rs`: the transform target and local axes, committing transforms), `meshes`
+  (`app/frame.rs`: the mesh caches), `project` (`app/project.rs`: file, saved state,
+  quitting), `windows` (`app/about.rs`: the Help windows) and `environment`
+  (`app/capture.rs`: the base map, captures, relighting caches). Each frame ends in
+  `finish_frame` (`app/frame.rs`): `apply_actions` does this frame's `ToolAction`s, one
+  call each (a new action is a method in the module it belongs to and an arm there), then
+  `paint_viewport` queues the viewport's drawing. The menu bar is `app/menu_bar.rs`.
 - Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
   work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +
@@ -17,7 +29,7 @@
   frame's, before the render that a selection step needs; the job's message is the status.
 - Frame hooks (`gw_plugin_api::FrameHook`, `Registry::register_frame_hook`): `run_frame_hooks`
   calls each once a frame while a document is loaded, with an editor context like a menu
-  item's on `frame_actions`, last in `ui` before `finish_frame` (after everything that runs
+  item's on `frame_actions`, last in `ui` before `finish_frame` (`app/frame.rs`; after everything that runs
   tools, panels and menu items). `frame` also gets egui's context, for work on another
   thread to wake the app with. `after_frame(ui, doc)` is called for every hook after
   `finish_frame`, document or not, for handing work off with the document as the frame's
@@ -115,7 +127,7 @@
   `Cut` / `Paste` and sends no key press, so a shortcut can't catch them), get the pasted text in
   `ctx.pasted` and put the marker text on the system clipboard with `ctx.copy_text`. The View
   menu's Frame Selection (F: `CameraMove::FrameSelection`, the scene when nothing is selected,
-  `target_stats`), Frame Scene (Home, alt Shift+F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
+  `target.stats`), Frame Scene (Home, alt Shift+F), Orthographic (5), Mip-Splatting Filter (M), Splat Rings (O) and the
   Standard Views ▸ submenu (1/3/7, Ctrl = opposite; `view_menu::STANDARD_VIEWS`, also used by
   the Scene tab and the tool strip's Camera options) are `gw_plugin_view_menu` items: camera moves
   go through `ctx.move_camera(CameraMove)` and toggles flip `ctx.view_settings` (`ViewSettings`
@@ -528,9 +540,9 @@
   target. GPU readbacks share `readback::Readback`. Double-click doesn't focus any more.
 - Picks for tools (`EditorContext::pick(viewport_px)` → `ToolAction::Pick` → a `PickHandle`
   whose `result()` is `None` while pending, then the world point or `Some(None)`): the same
-  GPU pick as focus. App side one `Pick` at a time (`pending_pick`, with its camera and a
+  GPU pick as focus. App side one `Pick` at a time (`picking.pending`, `app/picking.rs`, with its camera and a
   `PickUse`: `Focus` or `Tool(handle)`; `Pick::point_at` turns the view depth into a point);
-  a tool's pick asked for while one is out waits in `queued_pick`, and a newer one replaces
+  a tool's pick asked for while one is out waits in `picking.queued`, and a newer one replaces
   it (the replaced handle never answers). Focus doesn't queue: it's ignored while a pick is out.
 - Camera (`gw_render::OrbitCamera`): perspective or orthographic (`Projection`, key 5), FOV
   slider (perspective only), standard views (`StandardView`, Blender keys 1/3/7, Ctrl = opposite,
@@ -674,7 +686,7 @@
   the app's and menu items' shortcuts are off. `app/selection_ui.rs`: while anything is
   selected (and not while flying) a selection bar floats at the viewport's bottom centre
   (an `egui::Area`, `CENTER_BOTTOM` pivot, constrained to the viewport): the count, Frame
-  Selection (`frame_selection`: the `target_stats` box, at least 1 % of the scene radius;
+  Selection (`frame_selection`: the `target.stats` box, at least 1 % of the scene radius;
   also in the palette) and the Edit menu items in `BAR_ITEMS`, found by name and run with
   an `EditorContext` like the menu runs them (missing items are skipped). A right click in
   the viewport opens `viewport_menu` (`Popup::context_menu` with its own open command):
@@ -697,9 +709,9 @@
   its corner from last frame's size, so a size change `request_discard`s the frame.
   A discarded pass's paint is dropped, and GPU work rides on the viewport's paint
   callback, so `finish_frame` returns early on `ctx.will_discard()`: the selection step
-  goes to `unsent_selection` (sent first next pass), and the pick, histogram and values
+  goes to `selecting.unsent` (sent first next pass), and the pick, histogram and values
   requests stay in their fields. (Before, a job's GPU follow-up asked in the pass its
-  toast appeared in was lost, and `pending_selection` stayed set for good.)
+  toast appeared in was lost, and `selecting.pending` stayed set for good.)
   Tests don't open `args_os().nth(1)` (it's the test filter there). Default layout:
   viewport | Layers + Outliner / Properties, Lighting, Capture, Scene, History / Generate +
   Process panels. `LAYOUT_VERSION` in `Persisted`: saved layouts older than it are replaced
