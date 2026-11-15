@@ -13,7 +13,7 @@ impl GausswerkApp {
         let camera = self.camera_focus();
         let busy = self.busy();
         let reveal = self.reveal_section.take();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };

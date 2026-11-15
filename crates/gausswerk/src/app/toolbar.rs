@@ -169,7 +169,7 @@ impl GausswerkApp {
         // Fits icon buttons, so the bar is as high for every tool.
         ui.set_min_height(BAR_HEIGHT);
         ui.spacing_mut().slider_width = 90.0;
-        if self.editing_axes {
+        if self.target.editing_axes {
             title(ui, icons::COMPASS, "Edit Axes");
             ui.label(RichText::new("Turns the selection's local axes, not the splats.").weak());
             return;
@@ -246,7 +246,7 @@ impl GausswerkApp {
 
     /// One line on how to use what's active, for the status bar.
     pub(super) fn usage_hint(&mut self) -> String {
-        if self.editing_axes {
+        if self.target.editing_axes {
             return "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into();
         }
         match self.active_tool {

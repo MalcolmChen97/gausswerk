@@ -128,7 +128,7 @@ impl GausswerkApp {
         ui.separator();
         let camera = self.camera_focus();
         let busy = self.busy();
-        let mut editor = match (&self.document, self.frame_target) {
+        let mut editor = match (&self.document, self.target.frame) {
             (Some(doc), Some(target)) => {
                 Some(
                     self.shared
@@ -186,7 +186,7 @@ impl GausswerkApp {
         });
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
         let mut editor = self

@@ -419,7 +419,7 @@ impl GausswerkApp {
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect);
 
-        let tool_active = self.active_tool.is_some() || self.editing_axes;
+        let tool_active = self.active_tool.is_some() || self.target.editing_axes;
         viewport::navigate(
             ui,
             &response,
@@ -449,10 +449,10 @@ impl GausswerkApp {
 
         let busy = self.busy();
         let camera = self.camera_focus();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
-        if self.active_tool.is_none() && !self.editing_axes {
+        if self.active_tool.is_none() && !self.target.editing_axes {
             return;
         }
         let painter = ui.painter_at(rect);
@@ -471,7 +471,7 @@ impl GausswerkApp {
         // (Disjoint field borrows: the tool comes from `registry`, or is the
         // axes editor, while the context borrows `document` and the settings.)
         let tool: &mut dyn gw_plugin_api::Tool = match self.active_tool {
-            _ if self.editing_axes => &mut self.axes_editor,
+            _ if self.target.editing_axes => &mut self.target.axes_editor,
             Some(i) => self.registry.tools_mut()[i].as_mut(),
             None => return,
         };
@@ -532,7 +532,7 @@ impl GausswerkApp {
         ctx.open = true;
         // While the local axes are edited, their gizmo runs instead of the
         // active tool, so that tool draws its overlay too.
-        let running = self.active_tool.filter(|_| !self.editing_axes);
+        let running = self.active_tool.filter(|_| !self.target.editing_axes);
         for (i, tool) in self.registry.tools_mut().iter_mut().enumerate() {
             if Some(i) != running {
                 tool.viewport_overlay(&ctx);
@@ -667,7 +667,7 @@ impl GausswerkApp {
     pub(super) fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };

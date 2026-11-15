@@ -19,6 +19,7 @@ mod sandboxed;
 mod selecting;
 mod selection_ui;
 mod shared;
+mod target;
 mod toasts;
 mod toolbar;
 mod welcome;
@@ -29,18 +30,17 @@ use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4};
 use gw_core::environment::HdrImage;
 use gw_core::faces::{self, FaceCounts, PlacedPrimitive};
 use gw_core::mesh::{Id, MeshScene};
 use gw_core::soft::SoftField;
 use gw_core::{
-    Command, DepthLimit, Document, History, SelectionStats, SplatCloud, StateCounts,
+    Command, DepthLimit, Document, History, SplatCloud, StateCounts,
     transform::{rotation_part, transform_command_soft},
 };
 use gw_plugin_api::{
     Busy, CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, ToolAction,
-    TransformTarget,
 };
 use gw_plugin_kit::widgets::{self, format_count};
 use gw_render::{
@@ -177,21 +177,8 @@ pub struct GausswerkApp {
     picking: picking::Picking,
     /// Actions from tools and panels, applied once all tabs have been drawn.
     frame_actions: Vec<ToolAction>,
-    /// What transform tools act on this frame.
-    frame_target: Option<TransformTarget>,
-    /// `frame_target`, valid for the document revision it was computed at.
-    target_cache: Option<(u64, TransformTarget)>,
-    /// The selection's axes for the document revision they were carried to
-    /// by a transform (see [`TransformTarget::orientation`]).
-    frame_hint: Option<(u64, Quat)>,
-    /// Selections' local axes by their exact stats, most recent last: they
-    /// survive undo, redo and unrelated edits, and axes the user turned stick.
-    frames: Vec<(SelectionStats, Quat)>,
-    /// Stats of the selection in `target_cache`.
-    target_stats: Option<SelectionStats>,
-    /// The local axes are being turned (Edit axes on, or D held) this frame.
-    editing_axes: bool,
-    axes_editor: axes_editor::AxesEditor,
+    /// What transform tools act on this frame, and the selection's axes.
+    target: target::Target,
     /// The left button was held down in the viewport last frame: Escape
     /// then cancels that drag rather than the tool.
     viewport_press: bool,
@@ -410,15 +397,9 @@ impl GausswerkApp {
             scene_painter: gw_plugin_api::ScenePainter::new(1.0),
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
-            frame_target: None,
-            target_cache: None,
-            frame_hint: None,
-            frames: Vec::new(),
-            target_stats: None,
-            editing_axes: false,
+            target: target::Target::default(),
             viewport_press: false,
             press_cancelled: false,
-            axes_editor: axes_editor::AxesEditor::default(),
             viewport_slot: None,
             backdrop: None,
             viewport_rect: egui::Rect::NOTHING,
@@ -620,10 +601,7 @@ impl GausswerkApp {
         self.history.clear();
         self.selecting.clear();
         self.shared.histograms = None;
-        self.target_cache = None;
-        self.frame_hint = None;
-        self.frames.clear();
-        self.target_stats = None;
+        self.target.clear();
         self.shared.counts = StateCounts::default();
         self.counted_revision = None;
         self.preview_meshes = None;
@@ -662,7 +640,7 @@ impl GausswerkApp {
     /// the document or the radius changes.
     fn soft_field(&mut self) -> Option<Arc<SoftField>> {
         let settings = self.shared.transform_settings;
-        let uses = !self.editing_axes
+        let uses = !self.target.editing_axes
             && self
                 .active_tool
                 .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
@@ -904,7 +882,7 @@ impl GausswerkApp {
     fn run_frame_hooks(&mut self, ui: &egui::Context) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
         let mut editor = self
@@ -945,46 +923,6 @@ impl GausswerkApp {
         }
     }
 
-    /// Whether the selection's local axes are being edited this frame: the
-    /// Edit toggle is on, or D is held. Only with a selection.
-    fn update_axes_editing(&mut self, ctx: &egui::Context) {
-        let has_selection = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
-        if !has_selection {
-            self.shared.transform_settings.edit_axes = false;
-        }
-        let hold_d = !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| {
-                i.key_down(egui::Key::D) && i.modifiers.is_none() && !i.pointer.secondary_down()
-            });
-        self.editing_axes = self.document.is_some()
-            && has_selection
-            && (self.shared.transform_settings.edit_axes || hold_d);
-        if self.editing_axes {
-            // Editing them only makes sense if they're used.
-            self.shared.transform_settings.orientation = gw_plugin_api::Orientation::Local;
-        }
-    }
-
-    /// Makes `axes` the selection's local axes, or (with `None`) goes back to
-    /// the ones worked out from its shape.
-    pub(super) fn set_local_axes(&mut self, axes: Option<Quat>) {
-        let (Some(stats), Some((revision, mut target))) = (self.target_stats, self.target_cache)
-        else {
-            return;
-        };
-        match axes {
-            Some(axes) => {
-                remember_frame(&mut self.frames, stats, axes);
-                target.orientation = axes;
-                self.target_cache = Some((revision, target));
-            }
-            None => {
-                self.frames.retain(|(s, _)| !s.same_as(&stats));
-                self.target_cache = None;
-            }
-        }
-    }
-
     fn active_tool_mut(&mut self) -> Option<&mut dyn gw_plugin_api::Tool> {
         let i = self.active_tool?;
         Some(self.registry.tools_mut()[i].as_mut())
@@ -1002,7 +940,7 @@ impl GausswerkApp {
         use gw_plugin_api::StandardView as Side;
         match camera_move {
             CameraMove::FrameScene => self.frame_scene(),
-            CameraMove::FrameSelection if self.target_stats.is_some() => self.frame_selection(),
+            CameraMove::FrameSelection if self.target.stats.is_some() => self.frame_selection(),
             CameraMove::FrameSelection => self.frame_scene(),
             CameraMove::ToggleProjection => self.camera.toggle_projection(),
             CameraMove::Look(side) => self.camera.set_standard_view(match side {
@@ -1086,61 +1024,11 @@ impl GausswerkApp {
         let DepthLimit::Range { near, far } = self.shared.selection_settings.depth else {
             return None;
         };
-        let i = self.active_tool.filter(|_| !self.editing_axes)?;
+        let i = self.active_tool.filter(|_| !self.target.editing_axes)?;
         self.registry.tools_mut()[i]
             .shared_options()
             .depth_limit
             .then_some([near, far])
-    }
-
-    /// The selection's center (or the active layer's), recomputed only when
-    /// the document changed: both scan every splat.
-    fn transform_target(&mut self) -> Option<TransformTarget> {
-        let doc = self.document.as_ref()?;
-        if let Some((revision, target)) = self.target_cache
-            && revision == doc.revision()
-        {
-            return Some(target);
-        }
-        let target = match doc.target_stats() {
-            Some((stats, splats)) => {
-                // Axes carried along by a transform just applied, or the ones
-                // this selection had before (also after undo or redo), else
-                // worked out from its shape.
-                let hint = self.frame_hint.take();
-                let carried = hint.filter(|(r, _)| *r == doc.revision()).map(|(_, f)| f);
-                let orientation = match carried.or_else(|| recall_frame(&self.frames, &stats)) {
-                    Some(frame) => frame,
-                    None => {
-                        // The scene's up axis is +Y of the reference, so a
-                        // patch of ground gets its normal pointing up.
-                        let reference = self.camera.up.to_y_up().inverse();
-                        gw_core::bounds::principal_frame(stats.covariance, reference)
-                    }
-                };
-                remember_frame(&mut self.frames, stats, orientation);
-                self.target_stats = Some(stats);
-                TransformTarget {
-                    pivot: (stats.min + stats.max) * 0.5,
-                    orientation,
-                    selected: splats,
-                    faces: doc.selected_face_count(),
-                }
-            }
-            None => {
-                self.target_stats = None;
-                let layer = doc.active_layer();
-                let pivot = edit::scene_sphere(doc, Some(layer)).map_or(Vec3::ZERO, |(c, _)| c);
-                TransformTarget {
-                    pivot,
-                    orientation: doc.layers()[layer].transform.rotation,
-                    selected: 0,
-                    faces: 0,
-                }
-            }
-        };
-        self.target_cache = Some((doc.revision(), target));
-        Some(target)
     }
 
     /// Mirrors edited document data to the GPU.
@@ -1206,7 +1094,7 @@ impl GausswerkApp {
     /// splat rendering into the viewport's reserved slot.
     fn finish_frame(&mut self, ctx: &egui::Context) {
         let tool_name = self.active_tool_name();
-        let tint_selected = self.editing_axes
+        let tint_selected = self.target.editing_axes
             || self
                 .active_tool
                 .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
@@ -1241,12 +1129,13 @@ impl GausswerkApp {
                     {
                         // A transformed selection keeps its axes, turned along.
                         let frame = self
-                            .frame_target
+                            .target
+                            .frame
                             .filter(|t| t.is_selection())
                             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
                         self.execute(command);
                         if let (Some(frame), Some(doc)) = (frame, &self.document) {
-                            self.frame_hint = Some((doc.revision(), frame.normalize()));
+                            self.target.hint = Some((doc.revision(), frame.normalize()));
                         }
                     }
                 }
@@ -1256,7 +1145,7 @@ impl GausswerkApp {
                     {
                         doc.set_active_layer(layer);
                         // The transform target follows the active layer.
-                        self.target_cache = None;
+                        self.target.cache = None;
                     }
                 }
                 ToolAction::PreviewLayer { index, layer } => layer_previews.push((index, layer)),
@@ -1547,7 +1436,7 @@ impl GausswerkApp {
         let flying = ctx.input(|i| i.pointer.secondary_down());
         if self.document.is_some()
             && !flying
-            && !self.editing_axes
+            && !self.target.editing_axes
             && let Some(tool) = self.active_tool_mut()
         {
             tool.claim_keys(ctx);
@@ -1586,7 +1475,7 @@ impl GausswerkApp {
             // One layer per press: the drag in progress, then the tool's
             // pending edit (or the axes editor). The tool stays active, as in
             // Blender or Photoshop.
-            let has_tool = self.editing_axes || self.active_tool.is_some();
+            let has_tool = self.target.editing_axes || self.active_tool.is_some();
             if self.viewport_press && has_tool {
                 // The tool hears of it in `viewport_tab`, which has its context.
                 self.press_cancelled = true;
@@ -2120,7 +2009,7 @@ impl eframe::App for GausswerkApp {
                 self.toasts.offer_undo(revision);
             }
         }
-        self.frame_target = self.transform_target();
+        self.target.frame = self.transform_target();
         self.shared.tool_preview = self.next_tool_preview.take();
         if self.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
@@ -2227,22 +2116,3 @@ impl eframe::App for GausswerkApp {
 
 #[cfg(test)]
 mod tests;
-
-/// How many selections' axes are remembered.
-const REMEMBERED_FRAMES: usize = 64;
-
-fn recall_frame(frames: &[(SelectionStats, Quat)], stats: &SelectionStats) -> Option<Quat> {
-    frames
-        .iter()
-        .rev()
-        .find(|(s, _)| s.same_as(stats))
-        .map(|(_, frame)| *frame)
-}
-
-fn remember_frame(frames: &mut Vec<(SelectionStats, Quat)>, stats: SelectionStats, frame: Quat) {
-    frames.retain(|(s, _)| !s.same_as(&stats));
-    frames.push((stats, frame));
-    if frames.len() > REMEMBERED_FRAMES {
-        frames.remove(0);
-    }
-}

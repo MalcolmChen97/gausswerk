@@ -45,7 +45,7 @@ impl GausswerkApp {
 
     /// Points the camera at the selection, close enough to fill the view.
     pub(super) fn frame_selection(&mut self) {
-        let Some(stats) = self.target_stats else {
+        let Some(stats) = self.target.stats else {
             return;
         };
         // A single splat has no extent: keep some distance.
@@ -68,7 +68,7 @@ impl GausswerkApp {
         }
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.frame_target) else {
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
         // Made before the closure, which may then only borrow the fields it

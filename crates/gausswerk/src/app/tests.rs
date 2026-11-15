@@ -9,6 +9,7 @@ use egui_kittest::kittest::Queryable as _;
 
 use super::picking::{Pick, PickUse};
 use super::*;
+use glam::Vec3;
 use gw_core::{DepthLimit, SelectionChange, SelectionMode, SelectionShape};
 use gw_plugin_api::{Job, JobHandle, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
@@ -1798,7 +1799,7 @@ fn screen_pos(harness: &Harness<'_, GausswerkApp>, world: glam::Vec3) -> Pos2 {
 }
 
 fn pivot(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
-    harness.state().frame_target.expect("document loaded").pivot
+    harness.state().target.frame.expect("document loaded").pivot
 }
 
 #[test]
@@ -2540,7 +2541,8 @@ fn tilted_patch() -> (SplatCloud, glam::Quat) {
 fn axes(harness: &Harness<'_, GausswerkApp>) -> glam::Quat {
     harness
         .state()
-        .frame_target
+        .target
+        .frame
         .expect("document loaded")
         .orientation
 }
@@ -2657,7 +2659,7 @@ fn local_axes_can_be_turned_by_hand() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
-    assert!(harness.state().editing_axes);
+    assert!(harness.state().target.editing_axes);
     let center = screen_pos(&harness, pivot);
     let before = positions(&harness);
     // Along the view-axis ring: a circle of 100 points whatever the view, so
@@ -2676,7 +2678,7 @@ fn local_axes_can_be_turned_by_hand() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
-    assert!(!harness.state().editing_axes);
+    assert!(!harness.state().target.editing_axes);
     assert!(
         !axes(&harness).abs_diff_eq(auto, 1e-3),
         "the axes should have turned"
