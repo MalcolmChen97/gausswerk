@@ -13,6 +13,7 @@ mod picking;
 pub(crate) mod plugins;
 mod project;
 mod properties;
+mod readbacks;
 #[cfg(feature = "wasm-plugins")]
 mod sandboxed;
 mod selecting;
@@ -29,18 +30,17 @@ use std::sync::Arc;
 use eframe::{egui, egui_wgpu};
 use egui_dock::DockState;
 use glam::{Mat3, Mat4, Quat, Vec3};
-use gw_core::attributes::HistogramRequest;
 use gw_core::environment::HdrImage;
 use gw_core::faces::{self, FaceCounts, PlacedPrimitive};
 use gw_core::mesh::{Id, MeshScene};
 use gw_core::soft::SoftField;
 use gw_core::{
-    Command, DepthLimit, Document, History, SelectionStats, ShaderValues, SplatCloud, StateCounts,
+    Command, DepthLimit, Document, History, SelectionStats, SplatCloud, StateCounts,
     transform::{rotation_part, transform_command_soft},
 };
 use gw_plugin_api::{
     Busy, CameraMove, JobOutcome, LightingSettings, Menu, OpenMode, PanelCategory, ToolAction,
-    TransformTarget, ValuesHandle,
+    TransformTarget,
 };
 use gw_plugin_kit::widgets::{self, format_count};
 use gw_render::{
@@ -166,13 +166,9 @@ pub struct GausswerkApp {
     reveal_section: Option<String>,
     /// The selection stroke being made, and what's kept between strokes.
     selecting: selecting::Selecting,
-    /// Histograms a panel asked for this frame (`shared.histograms`: the
-    /// last ones counted).
-    histogram_request: Option<HistogramRequest>,
-    /// A plugin's per-splat values waiting their turn
-    /// ([`ToolAction::ComputeValues`]), and the ones the GPU works on.
-    values_request: Option<(ShaderValues, ValuesHandle)>,
-    values_waiting: Option<ValuesHandle>,
+    /// Histograms and per-splat values plugins asked for, going out to the
+    /// GPU or read back.
+    readbacks: readbacks::Readbacks,
     /// What plugins draw in the 3D scene this frame, gathered while the
     /// viewport tab runs them and drawn with the frame.
     scene_painter: gw_plugin_api::ScenePainter,
@@ -410,9 +406,7 @@ impl GausswerkApp {
             last_on_key: HashMap::new(),
             reveal_section: None,
             selecting: selecting::Selecting::default(),
-            histogram_request: None,
-            values_request: None,
-            values_waiting: None,
+            readbacks: readbacks::Readbacks::default(),
             scene_painter: gw_plugin_api::ScenePainter::new(1.0),
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
@@ -1149,82 +1143,6 @@ impl GausswerkApp {
         Some(target)
     }
 
-    /// Shows why a plugin's shader filter or colors didn't compile, if one didn't
-    /// (the whole message goes to the log).
-    fn receive_filter_error(&mut self) {
-        let Some(rs) = &self.render_state else {
-            return;
-        };
-        let renderer = rs.renderer.read();
-        let Some(error) = renderer
-            .callback_resources
-            .get::<ViewportResources>()
-            .and_then(|res| res.renderer.take_filter_error())
-        else {
-            return;
-        };
-        log::warn!("plugin shader: {error}");
-        let first = error.lines().next().unwrap_or_default();
-        let message = format!("A plugin's shader doesn't compile: {first} (details in the log)");
-        // Not `notify`, which would borrow all of `self` while the renderer
-        // (holding `error`) still is.
-        self.status = message.clone();
-        self.toasts.push(Notice::Error, message);
-    }
-
-    /// Takes histograms the GPU has read back, for panels to show.
-    fn receive_histograms(&mut self, ctx: &egui::Context) {
-        let Some((histograms, pending)) = self.with_gpu_splats(|splats, rs| {
-            (
-                splats.poll_histograms(&rs.device),
-                splats.histograms_pending(),
-            )
-        }) else {
-            return;
-        };
-        if histograms.is_some() {
-            self.shared.histograms = histograms;
-        }
-        if pending {
-            // Keep polling the readback even if nothing else moves.
-            ctx.request_repaint();
-        }
-    }
-
-    /// The values request to send to the GPU this frame, if none is out.
-    fn next_values_request(&mut self) -> Option<ShaderValues> {
-        if self.values_waiting.is_some() {
-            return None;
-        }
-        let (shader, handle) = self.values_request.take()?;
-        self.values_waiting = Some(handle);
-        Some(shader)
-    }
-
-    /// Hands the values the GPU worked out to whoever asked. The request
-    /// went out with last frame's drawing; if the splats it went to are gone
-    /// (or there were none), it says so.
-    fn receive_values(&mut self, ctx: &egui::Context) {
-        if self.values_waiting.is_none() {
-            return;
-        }
-        let polled = self.with_gpu_splats(|splats, rs| {
-            (splats.poll_values(&rs.device), splats.values_pending())
-        });
-        let answer = match polled {
-            Some((Some(answer), _)) => answer,
-            Some((None, true)) => {
-                // Keep polling the readback even if nothing else moves.
-                ctx.request_repaint();
-                return;
-            }
-            _ => Err("The splats changed before the values came back.".into()),
-        };
-        if let Some(handle) = self.values_waiting.take() {
-            handle.finish(answer);
-        }
-    }
-
     /// Mirrors edited document data to the GPU.
     fn sync_gpu(&mut self) {
         let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
@@ -1351,11 +1269,9 @@ impl GausswerkApp {
                     }
                     None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
                 },
-                ToolAction::RequestHistograms(request) => self.histogram_request = Some(request),
+                ToolAction::RequestHistograms(request) => self.readbacks.ask_histograms(request),
                 ToolAction::ComputeValues(shader, handle) => {
-                    if let Some((_, replaced)) = self.values_request.replace((shader, handle)) {
-                        replaced.finish(Err("Replaced by a newer request.".into()));
-                    }
+                    self.readbacks.ask_values(shader, handle)
                 }
                 ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
                 ToolAction::Pick(px, handle) => {
@@ -1603,8 +1519,8 @@ impl GausswerkApp {
             },
             splat_exposure: self.shared.lighting.splat_exposure(),
             relight,
-            histograms: self.histogram_request.take(),
-            values: self.next_values_request(),
+            histograms: self.readbacks.take_histograms(),
+            values: self.readbacks.next_values(),
             splat_colors: self.shared.splat_colors.clone(),
             geometry: self.scene_painter.take(),
         };
