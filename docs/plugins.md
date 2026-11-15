@@ -95,6 +95,33 @@ To load it, add three lines to the app:
 Then `cargo run --features my-plugin`. Help → Plugins lists what each loaded plugin
 added.
 
+### Across releases
+
+A plugin crate is built into the app from the same source, so the Rust API makes no
+promise between versions yet: while at 0.x, a minor release may change it (CHANGELOG.md
+says how). Sandboxed plugins are the ones with a contract that holds across releases (see
+"Versions" under "Sandboxed plugins"). Written this way, a plugin keeps building when the
+API only grows:
+
+- **Structs you build** start from a constructor, a preset or `Default`, with the struct
+  update syntax for the rest, so that fields added later get their defaults:
+  `SelectionStep { mode, finish, ..SelectionStep::new(shape) }`. Each struct's
+  documentation names its starting point (`JobOutput::default()`,
+  `SharedOptions::SELECTION`, `ViewDepthRequest::new`, `BakeRequest::new`,
+  `SplatFile::new`, `Scene::new`). Leave out the `..` only where you want a new field to
+  stop your code building, as a format that saves every field does.
+- **Enums the app hands you** that may grow are `#[non_exhaustive]` (`JobOutcome`,
+  `Orientation`): a `match` on one needs a `_` arm, and their methods (`message`,
+  `label`) cover every kind.
+- **Enums you hand the app** (`ToolAction`, `Menu`, `PanelCategory`, `ToolGroup`,
+  `OpenMode`, `CameraMove`, `StandardView`, `StrokeUse`, `MapSize`, `ViewPick`) may gain
+  kinds in any release. They aren't marked, so that the app's own `match` on them stays
+  exhaustive and a new kind can't go unhandled; build them, but don't `match` on them
+  without a `_` arm.
+- **Structs the app hands you** (the contexts, `TransformTarget`, `CameraFocus`, the
+  settings) may gain fields: read them by name, and destructure them only with `..`.
+- `gw_core` is re-exported whole, and it changes more often than the API itself.
+
 ## What you can register
 
 | Trait | What it is | Example |

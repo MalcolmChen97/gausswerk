@@ -248,13 +248,9 @@ impl CapturePanel {
     /// compares their depth with the views' depth priors.
     fn compare_depth(&mut self, ctx: &mut EditorContext<'_>, layer: usize, capture: CaptureRef) {
         let request = ViewDepthRequest {
-            layer,
-            size: MapSize::Pixels(CHECK_SIZE),
             views: ViewPick::Spread(CHECK_VIEWS),
-            only_selected: false,
             alone: true,
-            priors: false,
-            normals: false,
+            ..ViewDepthRequest::new(layer, MapSize::Pixels(CHECK_SIZE))
         };
         let report = Arc::clone(&self.report);
         let work = move |maps: depth::ViewMaps, progress: gw_core::progress::Span<'_>| {

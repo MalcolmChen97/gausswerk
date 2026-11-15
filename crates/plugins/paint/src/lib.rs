@@ -11,7 +11,7 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits, triangle_distance};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
-use gw_core::{Batch, Command, DepthLimit, Document, SelectionMode, SelectionShape};
+use gw_core::{Batch, Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
@@ -182,22 +182,18 @@ impl PaintStroke {
         finish: bool,
         depth: DepthLimit,
     ) -> SelectionStep {
+        // Only centers count (as `new` has it), so every hit splat is
+        // within the radius and the falloff reaches all the way to the edge.
         SelectionStep {
-            shape: SelectionShape::Capsule {
-                a: a.to_array(),
-                b: b.to_array(),
-                radius: self.radius_px,
-            },
-            mode: SelectionMode::Set,
-            // Only centers count, so every hit splat is within the radius
-            // and the falloff reaches all the way to the edge.
-            whole_gaussian: false,
             depth,
             begin,
             finish,
             purpose: self.preview(),
-            label: None,
-            amend: None,
+            ..SelectionStep::new(SelectionShape::Capsule {
+                a: a.to_array(),
+                b: b.to_array(),
+                radius: self.radius_px,
+            })
         }
     }
 

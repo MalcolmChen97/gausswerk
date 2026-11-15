@@ -5,7 +5,7 @@ use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 
 use gw_core::primitive::SplatStyle;
 
-use gw_plugin_api::{JobHandle, JobOutcome, Orientation, TransformSettings, icons};
+use gw_plugin_api::{JobHandle, Orientation, TransformSettings, icons};
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -219,10 +219,7 @@ impl PanelJob {
                 true
             }
             Some(outcome) => {
-                self.status = match outcome {
-                    JobOutcome::Done(message) | JobOutcome::Failed(message) => message,
-                    JobOutcome::Cancelled => "Cancelled.".into(),
-                };
+                self.status = outcome.message().to_owned();
                 self.running = None;
                 false
             }
@@ -315,13 +312,7 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
         ui.label("Axes");
         for o in Orientation::ALL {
             ui.selectable_value(&mut settings.orientation, o, o.label())
-                .on_hover_text(match o {
-                    Orientation::Global => "The world's axes.",
-                    Orientation::Local => {
-                        "A layer's own axes, or a selection's: X along its longest side and \
-                         Y up, or across a flat patch (its normal)."
-                    }
-                });
+                .on_hover_text(o.description());
         }
         ui.add_enabled_ui(has_selection, |ui| {
             let edit = ui

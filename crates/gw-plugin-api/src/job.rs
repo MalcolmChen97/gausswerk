@@ -134,6 +134,10 @@ pub enum ViewPick {
 /// What [`ViewJob`] has the app render before its work runs: the splats'
 /// surface depth from the views of a splat layer's capture
 /// (`gw_core::capture`), as `gw_core::capture::depth::ViewMaps`.
+///
+/// Build it from [`ViewDepthRequest::new`] with the struct update syntax,
+/// `ViewDepthRequest { priors: true, ..ViewDepthRequest::new(layer, size) }`,
+/// so that fields added later get their defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewDepthRequest {
     /// The splat layer whose capture's views are rendered.
@@ -153,6 +157,22 @@ pub struct ViewDepthRequest {
     pub normals: bool,
 }
 
+impl ViewDepthRequest {
+    /// Every view of `layer`'s capture, `size` big, drawing every visible
+    /// splat, without priors.
+    pub fn new(layer: usize, size: MapSize) -> Self {
+        Self {
+            layer,
+            size,
+            views: ViewPick::All,
+            only_selected: false,
+            alone: false,
+            priors: false,
+            normals: false,
+        }
+    }
+}
+
 /// The work of a [`ViewJob`], given the rendered maps and the part of the
 /// job's progress left for it (rendering takes the first part).
 pub type ViewWork =
@@ -168,12 +188,28 @@ pub struct ViewJob {
 }
 
 /// How a job ended, as its [`JobHandle`] reports it.
+///
+/// `#[non_exhaustive]`: the app may come to end jobs in other ways, so a
+/// `match` on it outside this crate needs a `_` arm. [`Self::message`]
+/// covers every kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobOutcome {
     /// Finished; holds the output's message.
     Done(String),
     Failed(String),
     Cancelled,
+}
+
+impl JobOutcome {
+    /// What to tell the user: the output's message, why it failed, or
+    /// "Cancelled.".
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Done(message) | Self::Failed(message) => message,
+            Self::Cancelled => "Cancelled.",
+        }
+    }
 }
 
 /// A view of a job for its starter (e.g. a panel showing its progress) and

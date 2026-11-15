@@ -130,12 +130,11 @@ impl Panel for BakePanel {
             .clicked()
             {
                 let handle = ctx.bake_mesh(BakeRequest {
-                    layer: index,
-                    spacing,
                     min_roughness: self.min_roughness,
                     sky_occlusion: self.sky_occlusion,
                     sun_size: self.sun_size,
                     style: self.style,
+                    ..BakeRequest::new(index, spacing)
                 });
                 self.job.start(handle);
             }

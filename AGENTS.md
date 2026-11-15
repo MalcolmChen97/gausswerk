@@ -64,6 +64,12 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
   dependencies). If a helper can't be written that way, add the missing seam to the API
   on its own, then the helper to the kit.
+- Keep the API growable (`docs/plugins.md`, "Across releases"): a struct plugins build
+  gets a constructor, preset or `Default` its docs name, built-in plugins build it with
+  `..` from that; an enum the app hands plugins that may grow is `#[non_exhaustive]`,
+  with what plugins need per kind as methods in the API crate (where matches stay
+  exhaustive); enums plugins hand the app stay unmarked, so the app's matches stay
+  exhaustive.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
   components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;

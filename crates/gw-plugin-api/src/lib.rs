@@ -640,6 +640,10 @@ pub fn modifier_mode(modifiers: egui::Modifiers) -> Option<SelectionMode> {
 /// sequence of steps; the first has `begin`, the last has `finish`, and the
 /// app turns the accumulated hits into one undoable command (or hands them
 /// to the tool, see [`StrokeUse`]).
+///
+/// Build it from [`SelectionStep::new`] with the struct update syntax,
+/// `SelectionStep { mode, finish, ..SelectionStep::new(shape) }`, so that
+/// fields added later get their defaults.
 #[derive(Clone, Debug)]
 pub struct SelectionStep {
     pub shape: SelectionShape,
@@ -659,6 +663,25 @@ pub struct SelectionStep {
     /// selection made with that key (nothing changed since), that edit is
     /// undone first, so the new one starts from the selection it started from.
     pub amend: Option<SelectionKey>,
+}
+
+impl SelectionStep {
+    /// A stroke of one step that sets the selection to the splats whose
+    /// centers `shape` holds, at any depth, labelled with the active
+    /// tool's name.
+    pub fn new(shape: SelectionShape) -> Self {
+        Self {
+            shape,
+            mode: SelectionMode::Set,
+            whole_gaussian: false,
+            depth: DepthLimit::Off,
+            begin: true,
+            finish: true,
+            purpose: StrokeUse::Select,
+            label: None,
+            amend: None,
+        }
+    }
 }
 
 /// Identifies one selection operation across re-runs; see
@@ -780,7 +803,13 @@ impl TransformSettings {
 }
 
 /// Which axes gizmos and numeric fields use.
+///
+/// `#[non_exhaustive]`: more may come (such as the view's axes), so a
+/// `match` on it outside this crate needs a `_` arm. Ask [`Self::label`],
+/// [`Self::description`] and [`TransformSettings::axes`] instead where you
+/// can: they know every kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Orientation {
     /// The world's axes.
     #[default]
@@ -796,6 +825,17 @@ impl Orientation {
         match self {
             Self::Global => "Global",
             Self::Local => "Local",
+        }
+    }
+
+    /// What the axes are, for a tooltip.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Global => "The world's axes.",
+            Self::Local => {
+                "A layer's own axes, or a selection's: X along its longest side and \
+                 Y up, or across a flat patch (its normal)."
+            }
         }
     }
 }
@@ -937,7 +977,10 @@ impl PickHandle {
     }
 }
 
-/// What [`ToolAction::BakeMesh`] bakes, and how.
+/// What [`ToolAction::BakeMesh`] bakes, and how. Build it from
+/// [`BakeRequest::new`] with the struct update syntax,
+/// `BakeRequest { sky_occlusion: false, ..BakeRequest::new(layer, spacing) }`,
+/// so that fields added later get their defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BakeRequest {
     /// Index of a mesh layer.
@@ -952,6 +995,22 @@ pub struct BakeRequest {
     /// The sun's angular diameter in degrees, for soft shadow edges.
     pub sun_size: f32,
     pub style: SplatStyle,
+}
+
+impl BakeRequest {
+    /// Mesh layer `layer` baked with splats `spacing` apart: materials at
+    /// least half rough, sky occlusion on, the real sun's size (0.53°)
+    /// and the default splat style.
+    pub fn new(layer: usize, spacing: f32) -> Self {
+        Self {
+            layer,
+            spacing,
+            min_roughness: 0.5,
+            sky_occlusion: true,
+            sun_size: 0.53,
+            style: SplatStyle::default(),
+        }
+    }
 }
 
 /// What keeps edits from running now. The app fills it in; tools and panels
@@ -1326,17 +1385,13 @@ fn filter_step(
     purpose: StrokeUse,
     label: Option<String>,
 ) -> SelectionStep {
+    // Filters pick splats wherever they are: whole Gaussian and depth
+    // don't matter.
     SelectionStep {
-        shape: SelectionShape::Shader(Arc::new(filter)),
         mode,
-        // Filters pick splats wherever they are: these don't matter.
-        whole_gaussian: false,
-        depth: DepthLimit::Off,
-        begin: true,
-        finish: true,
         purpose,
         label,
-        amend: None,
+        ..SelectionStep::new(SelectionShape::Shader(Arc::new(filter)))
     }
 }
 

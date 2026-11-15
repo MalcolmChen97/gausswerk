@@ -82,10 +82,7 @@ impl SplatFormat for XyzFormat {
             cloud.opacities.push(OPACITY);
             cloud.sh_dc.push(rgb_to_sh_dc(color));
         }
-        Ok(SplatFile {
-            cloud,
-            antialiased: false,
-        })
+        Ok(SplatFile::new(cloud))
     }
 
     fn write(

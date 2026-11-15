@@ -8,7 +8,7 @@ use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
+    SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -117,15 +117,12 @@ impl StrokeSettings {
 
     fn step(&self, shape: SelectionShape, begin: bool, finish: bool) -> SelectionStep {
         SelectionStep {
-            shape,
             mode: self.mode,
             whole_gaussian: self.whole_gaussian,
             depth: self.depth,
             begin,
             finish,
-            purpose: StrokeUse::Select,
-            label: None,
-            amend: None,
+            ..SelectionStep::new(shape)
         }
     }
 }

@@ -16,11 +16,10 @@ use gw_core::attributes::{
     MAX_RULES, OPEN, References, Rule, Scale, from_hsv,
 };
 use gw_core::mesh::Id;
-use gw_core::{DepthLimit, SelectionMode, SelectionShape};
+use gw_core::{SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, SelectionKey, SelectionStep, StrokeUse, glam, gw_core,
-    icons,
+    EditorContext, Panel, PanelCategory, SelectionKey, SelectionStep, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -494,15 +493,11 @@ impl AttributePanel {
         if filter.is_active() || self.previewing {
             let finish = !self.dragging;
             ctx.select(SelectionStep {
-                shape: SelectionShape::Attributes(Arc::new(filter)),
                 mode: self.mode,
-                whole_gaussian: false,
-                depth: DepthLimit::Off,
-                begin: true,
                 finish,
-                purpose: StrokeUse::Select,
                 label: Some("Select by Attributes".into()),
                 amend: Some(self.key),
+                ..SelectionStep::new(SelectionShape::Attributes(Arc::new(filter)))
             });
             self.previewing = !finish;
         }

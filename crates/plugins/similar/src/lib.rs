@@ -15,7 +15,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use gw_core::attributes::{Sample, Similarity};
 use gw_core::faces::FaceHits;
-use gw_core::{Command, DepthLimit, Document, SelectionMode, SelectionShape};
+use gw_core::{Command, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
     SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam,
@@ -103,15 +103,11 @@ impl SimilarSelect {
     fn select_step(&self, last: &LastPick, finish: bool) -> SelectionStep {
         let filter = self.similarity.filter(&last.sample, last.up);
         SelectionStep {
-            shape: SelectionShape::Attributes(Arc::new(filter)),
             mode: last.mode,
-            whole_gaussian: false,
-            depth: DepthLimit::Off,
-            begin: true,
             finish,
-            purpose: StrokeUse::Select,
             label: Some("Select Similar".into()),
             amend: Some(last.key),
+            ..SelectionStep::new(SelectionShape::Attributes(Arc::new(filter)))
         }
     }
 
@@ -328,18 +324,12 @@ impl Tool for SimilarSelect {
             self.missed = false;
             let depth = ctx.selection.depth;
             ctx.select(SelectionStep {
-                shape: SelectionShape::Capsule { a: p, b: p, radius },
-                mode: SelectionMode::Set,
-                whole_gaussian: false,
                 depth,
-                begin: true,
-                finish: true,
                 purpose: StrokeUse::Tool {
                     preview: None,
                     faces: false,
                 },
-                label: None,
-                amend: None,
+                ..SelectionStep::new(SelectionShape::Capsule { a: p, b: p, radius })
             });
             return;
         }

@@ -58,6 +58,8 @@ impl SplatFormat for IoFormat {
 
     fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
         let imported = gw_io::read_format(self.format, data).map_err(|e| e.to_string())?;
+        // Every field, not `..SplatFile::new`: a field added to the API
+        // should stop this building until the formats say what they read.
         Ok(SplatFile {
             cloud: imported.cloud,
             antialiased: imported.antialiased,
@@ -224,6 +226,8 @@ impl CameraSettings {
             && self.distance > 0.0
             && self.yaw.is_finite()
             && self.pitch.is_finite();
+        // Every field, with no `..`: one added to the API should stop this
+        // building until projects save it (as `ProjectSettings` below).
         finite.then(|| SceneCamera {
             target,
             yaw: self.yaw,
@@ -268,6 +272,8 @@ impl ProjectFormat for GwProject {
         // Settings that don't parse (from a newer version, say) are left
         // out rather than refusing the scene.
         let settings: ProjectSettings = serde_json::from_value(settings).unwrap_or_default();
+        // Every field, with no `..Scene::new`: one added to the API should
+        // stop this building until projects save it.
         Ok(Scene {
             document: Arc::new(document),
             environment: environment.map(Arc::new),

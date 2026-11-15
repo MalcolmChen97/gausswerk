@@ -75,6 +75,13 @@ only.
 - `Document::snapshot`: the document as it is, read-only, for another thread to keep while
   it changes on, copying nothing (an edit copies what it changes while one is kept).
   Read-only code can take a `&Snapshot` and be handed `&doc`.
+- `JobOutcome` and `Orientation` are `#[non_exhaustive]`: a `match` on one needs a `_`
+  arm. `JobOutcome::message` and `Orientation::description` give what the kit's widgets
+  showed for each.
+- `SelectionStep::new`, `ViewDepthRequest::new`, `BakeRequest::new` and `SplatFile::new`,
+  to build them from with `..` so that fields added later get their defaults. "Across
+  releases" in `docs/plugins.md` says how to write a plugin that keeps building as the
+  API grows.
 
 ### Sandboxed plugins
 

@@ -15,12 +15,25 @@ use gw_core::{Document, SplatCloud, UpAxis};
 
 use crate::{LightingSettings, Registry, ViewSettings};
 
-/// A splat file as read.
+/// A splat file as read. Build it with [`SplatFile::new`], adding what
+/// else the file says with the struct update syntax,
+/// `SplatFile { antialiased: true, ..SplatFile::new(cloud) }`, so that
+/// fields added later get their defaults.
 pub struct SplatFile {
     pub cloud: SplatCloud,
     /// The file says the scene was trained with anti-aliasing
     /// (Mip-Splatting), so the viewport turns its filter on.
     pub antialiased: bool,
+}
+
+impl SplatFile {
+    /// Just the splats, with nothing else said about them.
+    pub fn new(cloud: SplatCloud) -> Self {
+        Self {
+            cloud,
+            antialiased: false,
+        }
+    }
 }
 
 /// A splat file format, read, written or both. Files are read and written

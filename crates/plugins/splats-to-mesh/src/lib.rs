@@ -10,7 +10,7 @@ use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer,
 use gw_plugin_api::egui;
 use gw_plugin_api::{
     EditorContext, JobError, JobOutput, MapSize, Panel, PanelCategory, Span, ViewDepthRequest,
-    ViewPick, gw_core,
+    gw_core,
 };
 
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
@@ -172,13 +172,10 @@ impl MeshPanel {
             .filter(|_| self.use_views)
             .zip(source.cell(&settings))
             .map(|(layer, cell)| ViewDepthRequest {
-                layer,
-                size: MapSize::Cell(cell),
-                views: ViewPick::All,
                 only_selected: source.from_selection,
-                alone: false,
                 priors: self.use_priors && has_priors(doc, layer),
                 normals: self.use_normals && has_normals(doc, layer),
+                ..ViewDepthRequest::new(layer, MapSize::Cell(cell))
             });
         let work = move |source: MeshSource, progress: Span<'_>| -> Result<JobOutput, JobError> {
             let Some(mesh) = source.mesh(&settings, empty, progress)? else {
