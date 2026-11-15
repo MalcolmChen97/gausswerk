@@ -8,8 +8,8 @@ use glam::Vec3;
 
 use super::Blob;
 use super::field::Grid;
-use crate::parallel::for_each_chunk;
-use crate::progress::{Cancelled, Span};
+use gw_core::parallel::for_each_chunk;
+use gw_core::progress::{Cancelled, Span};
 
 /// The surface found on a tile.
 pub(super) struct Net {
@@ -284,7 +284,7 @@ pub(super) fn relax(positions: &mut [Vec3], indices: &[u32], steps: usize, pinne
     let (start, list) = neighbours(positions.len(), indices);
     let mut next = positions.to_vec();
     // Nothing here is cancelled or shown: it's quick next to the rest.
-    let progress = crate::progress::Progress::default();
+    let progress = gw_core::progress::Progress::default();
     for step in 0..steps * 2 {
         let factor = if step % 2 == 0 { 0.5 } else { -0.53 };
         let current: &[Vec3] = positions;

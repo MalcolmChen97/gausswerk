@@ -1,13 +1,13 @@
-//! Turns a splat file into a mesh (see `gw_core::meshing`), written by
+//! Turns a splat file into a mesh (see `gw_op_meshing`), written by
 //! extension (.glb or .ply):
-//! `cargo run --release -p gw-io --example splat_to_mesh -- in.spz out.glb [cells: count or size] [object|open]`
+//! `cargo run --release -p gw-op-meshing --example splat_to_mesh -- in.spz out.glb [cells: count or size] [object|open]`
 
 use gw_core::Document;
 use gw_core::layer::flatten_meshes;
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
-use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_core::progress::Progress;
 use gw_io::mesh::MeshFormat;
+use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

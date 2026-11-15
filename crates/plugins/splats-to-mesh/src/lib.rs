@@ -1,12 +1,12 @@
 //! The Splats to Mesh panel: turns the selected (or all visible) splats
-//! into a smooth, closed mesh layer (see `gw_core::meshing`).
+//! into a smooth, closed mesh layer (see `gw_op_meshing`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
-use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
+use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
     EditorContext, JobError, JobOutput, MapSize, Panel, PanelCategory, Span, ViewDepthRequest,

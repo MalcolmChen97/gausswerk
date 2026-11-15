@@ -1,6 +1,6 @@
 # Command line (`gwcli`)
 
-- Crate `gw-cli`, binary `gwcli`: `gw-core` + `gw-io` only (no egui/wgpu), so it builds fast
+- Crate `gw-cli`, binary `gwcli`: `gw-core`, `gw-io` and the headless algorithms in `crates/ops/` only (no egui/wgpu), so it builds fast
   and prints normally on Windows (release builds of the app are GUI programs with no console).
   It isn't a default member of the workspace (plain `cargo run` would otherwise have two
   binaries to pick from): `cargo run -p gw-cli -- info scan.ply`, or

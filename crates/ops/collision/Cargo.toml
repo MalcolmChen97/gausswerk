@@ -1,0 +1,18 @@
+[package]
+name = "gw-op-collision"
+description = "Gausswerk: collision with the scene, for walking through it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Headless, like every crate in crates/ops/: the algorithm alone, on gw-core.
+# Used by the app's walk mode.
+[dependencies]
+gw-core.workspace = true
+glam.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+# For the example, which reads and writes files.
+gw-io.workspace = true

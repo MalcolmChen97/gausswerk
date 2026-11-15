@@ -1,0 +1,18 @@
+[package]
+name = "gw-op-decimate"
+description = "Gausswerk: merging splats into fewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Headless, like every crate in crates/ops/: the algorithm alone, on gw-core.
+# Used by the Decimate plugin, gwcli.
+[dependencies]
+gw-core.workspace = true
+glam.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+# For the example, which reads and writes files.
+gw-io.workspace = true

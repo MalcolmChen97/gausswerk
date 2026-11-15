@@ -134,4 +134,4 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   `comment TextureFile`). Referenced files come through a `Resolver` callback: natively next
   to the file, on the web from the files picked/dropped together. OBJ/PLY materials are
   double-sided. Environment maps: `read_environment` (hdr/exr linear, png/jpg linearized).
-  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension; `examples/splat_to_mesh.rs` meshes a splat file.
+  `examples/inspect.rs` prints file statistics (meshes too); `examples/convert.rs` converts by extension; `crates/ops/meshing/examples/splat_to_mesh.rs` meshes a splat file.

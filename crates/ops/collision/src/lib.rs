@@ -30,7 +30,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use glam::{IVec2, IVec3, Quat, Vec3};
 use rayon::prelude::*;
 
-use crate::Document;
+use gw_core::Document;
 
 pub use source::{CollisionSource, TILE, Tile, tiles_around};
 pub use walker::{Body, Walker};

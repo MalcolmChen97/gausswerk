@@ -16,7 +16,7 @@ use std::collections::BinaryHeap;
 
 use glam::Vec3;
 
-use crate::progress::{Cancelled, Span};
+use gw_core::progress::{Cancelled, Span};
 
 const DIM: usize = 6;
 type Point = [f64; DIM];

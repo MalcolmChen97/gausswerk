@@ -65,12 +65,14 @@ pub fn sh_dc_to_rgb(dc: [f32; 3]) -> Vec3 {
     Vec3::splat(0.5) + Vec3::from(dc) * SH_C0
 }
 
-pub(crate) fn logit(p: f32) -> f32 {
+/// Opacity `p` (0..1) as stored: before the sigmoid, as in 3DGS files.
+pub fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-4, 1.0 - 1e-4);
     (p / (1.0 - p)).ln()
 }
 
-pub(crate) fn sigmoid(x: f32) -> f32 {
+/// A stored opacity `x` as the opacity it renders with (0..1).
+pub fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
@@ -461,10 +463,10 @@ impl SelectionSample {
 
 /// A small, fast pseudo-random generator (SplitMix64): reproducible from its
 /// seed, which is all generation needs.
-pub(crate) struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -477,12 +479,12 @@ impl Rng {
     }
 
     /// Uniform in 0..1.
-    pub(crate) fn unit(&mut self) -> f32 {
+    pub fn unit(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
     /// Uniform in -1..1.
-    pub(crate) fn signed(&mut self) -> f32 {
+    pub fn signed(&mut self) -> f32 {
         self.unit() * 2.0 - 1.0
     }
 

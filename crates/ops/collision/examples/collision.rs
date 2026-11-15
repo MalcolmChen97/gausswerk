@@ -1,14 +1,14 @@
 //! Builds walking collision for a splat file and prints how long it took and
-//! what it holds, for tuning `gw_core::collision`:
-//! `cargo run --release -p gw-io --example collision -- scene.ply [cell] [up]`
+//! what it holds, for tuning `gw_op_collision`:
+//! `cargo run --release -p gw-op-collision --example collision -- scene.ply [cell] [up]`
 //! (`cell` in scene units, default 1 % of the scene's height; `up` is
 //! `+y`, `-y` (default, as COLMAP), `+z` or `-z`). Builds the tiles around
 //! the scene's middle, as walking there would; `ALL=1` builds every tile
 //! (one at a time, keeping only the result).
 
 use glam::{Quat, Vec3};
-use gw_core::collision::{CollisionGrid, CollisionParams, CollisionSource, TILE, tiles_around};
 use gw_core::{Document, bounds::robust_bounds};
+use gw_op_collision::{CollisionGrid, CollisionParams, CollisionSource, TILE, tiles_around};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

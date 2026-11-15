@@ -32,14 +32,14 @@ mod fit;
 use glam::{Mat3, Quat, Vec3};
 
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
-use crate::kdtree::{KdTree, Nearest};
+use gw_core::kdtree::{KdTree, Nearest};
 use rayon::prelude::*;
 
-use crate::parallel::for_each_chunk;
-use crate::primitive::{logit, sigmoid};
-use crate::progress::{Cancelled, Progress, Span};
-use crate::transform::{MIN_SCALE, decompose_covariance};
-use crate::{Command, Document, SplatCloud, SplatState, apply_filter_3d};
+use gw_core::parallel::for_each_chunk;
+use gw_core::primitive::{logit, sigmoid};
+use gw_core::progress::{Cancelled, Progress, Span};
+use gw_core::transform::{MIN_SCALE, decompose_covariance};
+use gw_core::{Command, Document, SplatCloud, SplatState, apply_filter_3d};
 
 /// How many splats to keep.
 #[derive(Clone, Copy, Debug, PartialEq)]

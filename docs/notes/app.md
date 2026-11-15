@@ -561,7 +561,7 @@
   (`epaint` `add_line_loop`), which shot lines across the viewport. It's an `interact` widget
   registered after the viewport, so it takes clicks (set the standard view, no easing, as
   the 1/3/7 keys) and drags (orbit) from under the viewport and tools.
-- Walk (`gausswerk/src/walk.rs`, collision in `gw_core::collision`): Tab while right-dragging
+- Walk (`gausswerk/src/walk.rs`, collision in `gw_op_collision`): Tab while right-dragging
   toggles walk/fly (sticky across drags; `walk::intercept_tab` in `raw_input_hook` keeps egui
   from using Tab for focus). Walking: WASD, Shift runs, Ctrl crouches (eye at 0.6×, half
   speed; stands up only where the standing capsule `Walker::fits`), Space jumps, E takes off
@@ -603,7 +603,7 @@
   source is made when the document revision, up axis or scale (> 30 %) changes; walking goes
   on over the old grid until the new one has the tiles around the walker. Densest tile of
   the 15M-splat scan (2.5M splats reach it): ~0.4 s; app peak 3.7 GB walking it at 0.1 m.
-  `gw-io/examples/collision.rs` builds the source and the tiles around a file's middle
+  `ops/collision/examples/collision.rs` builds the source and the tiles around a file's middle
   (`ALL=1`: every tile) and prints timing, memory and ground samples.
 - UI: `egui_dock` tabs (`app/dock.rs`), themes (`theme.rs`), persisted UI state. Every theme
   sets the same spacing (rows 5 points apart, buttons padded 6 × 3, 20 high: roomier than

@@ -31,9 +31,9 @@
   α = 1 − (1 − target)/(1 − coverage) to top up. New layer with the frame as its transform; the
   selection stays so undo + refill with other settings is quick. ~1.1 s per 1M selected (release),
   as a background job: `FillSource::gather` on the UI thread, `FillSource::fill` in the job.
-- Decimate (panel `gw_plugin_decimate::DecimatePanel`, algorithm `gw_core::decimate`): merges the selection
+- Decimate (panel `gw_plugin_decimate::DecimatePanel`, algorithm `gw_op_decimate`): merges the selection
   or all visible unlocked splats down to a budget (`Budget::Share` / `Count`), within each layer.
-  Rounds: k-d tree (`decimate/kdtree.rs`, 8 nearest) → each group's cheapest partner by Runnalls'
+  Rounds: k-d tree (`gw_core::kdtree`, 8 nearest) → each group's cheapest partner by Runnalls'
   cost (mass × log-det growth of the moment-matched covariance, regularized for flat splats, +
   `color_detail` × the same for color variance; mass = α × surface area) → cheapest pairs merge
   greedily, ≤ 25 % of groups per round. Then each group's splat is refit to its *coverage*

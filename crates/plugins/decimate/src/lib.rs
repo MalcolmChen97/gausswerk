@@ -1,9 +1,9 @@
 //! The Decimate panel: fewer splats that look as close to the original as
-//! possible, by merging neighbouring ones (see `gw_core::decimate`).
+//! possible, by merging neighbouring ones (see `gw_op_decimate`).
 
 use gw_core::Document;
-use gw_core::decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_core::mesh::Id;
+use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
 

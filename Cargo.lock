@@ -1928,6 +1928,9 @@ dependencies = [
  "glam 0.34.1",
  "gw-core",
  "gw-io",
+ "gw-op-collision",
+ "gw-op-decimate",
+ "gw-op-meshing",
  "gw-plugin-align",
  "gw-plugin-api",
  "gw-plugin-attributes",
@@ -2248,6 +2251,7 @@ dependencies = [
  "glob",
  "gw-core",
  "gw-io",
+ "gw-op-decimate",
  "serde_json",
 ]
 
@@ -2279,6 +2283,36 @@ dependencies = [
  "serde_json",
  "tobj",
  "zip",
+]
+
+[[package]]
+name = "gw-op-collision"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.1",
+ "gw-core",
+ "gw-io",
+ "rayon",
+]
+
+[[package]]
+name = "gw-op-decimate"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.1",
+ "gw-core",
+ "gw-io",
+ "rayon",
+]
+
+[[package]]
+name = "gw-op-meshing"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.1",
+ "gw-core",
+ "gw-io",
+ "rayon",
 ]
 
 [[package]]
@@ -2340,6 +2374,7 @@ dependencies = [
 name = "gw-plugin-decimate"
 version = "0.2.0"
 dependencies = [
+ "gw-op-decimate",
  "gw-plugin-api",
  "gw-plugin-kit",
 ]
@@ -2487,6 +2522,7 @@ dependencies = [
 name = "gw-plugin-splats-to-mesh"
 version = "0.2.0"
 dependencies = [
+ "gw-op-meshing",
  "gw-plugin-api",
  "gw-plugin-kit",
 ]
@@ -2544,6 +2580,7 @@ dependencies = [
  "glam 0.34.1",
  "gw-core",
  "gw-io",
+ "gw-op-meshing",
  "half",
  "image",
  "log",

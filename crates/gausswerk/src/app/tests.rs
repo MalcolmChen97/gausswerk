@@ -4855,18 +4855,18 @@ fn real_splats_to_mesh() {
     };
     shoot(&mut harness, "splats");
 
-    let settings = gw_core::meshing::MeshSettings {
-        cells: gw_core::meshing::Cells::Count(env("GAUSSWERK_TEST_RES", 256.0) as usize),
+    let settings = gw_op_meshing::MeshSettings {
+        cells: gw_op_meshing::Cells::Count(env("GAUSSWERK_TEST_RES", 256.0) as usize),
         fit: env("GAUSSWERK_TEST_FIT", 0.0) != 0.0,
         simplify: env("GAUSSWERK_TEST_SIMPLIFY", 0.3),
         ..Default::default()
     };
     let empty = match std::env::var("GAUSSWERK_TEST_MODE").as_deref() {
-        Ok("open") => gw_core::meshing::EmptySpace::Off,
-        _ => gw_core::meshing::EmptySpace::Outside,
+        Ok("open") => gw_op_meshing::EmptySpace::Off,
+        _ => gw_op_meshing::EmptySpace::Outside,
     };
     let t = std::time::Instant::now();
-    let source = gw_core::meshing::MeshSource::gather(doc(&harness)).unwrap();
+    let source = gw_op_meshing::MeshSource::gather(doc(&harness)).unwrap();
     let mesh = source
         .mesh(
             &settings,
@@ -4978,12 +4978,12 @@ fn real_splats_decimate() {
     let before = shoot(&mut harness, "before");
 
     let share = env("GAUSSWERK_TEST_SHARE", 0.1);
-    let settings = gw_core::decimate::DecimateSettings {
-        budget: gw_core::decimate::Budget::Share(share),
+    let settings = gw_op_decimate::DecimateSettings {
+        budget: gw_op_decimate::Budget::Share(share),
         color_detail: env("GAUSSWERK_TEST_COLOR", 2.0),
     };
     let t = std::time::Instant::now();
-    let source = gw_core::decimate::DecimateSource::gather(doc(&harness)).unwrap();
+    let source = gw_op_decimate::DecimateSource::gather(doc(&harness)).unwrap();
     let command = source.decimate(&settings, &Default::default()).unwrap();
     eprintln!(
         "{:.2?}: {} → {} splats",

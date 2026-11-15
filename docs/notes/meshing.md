@@ -1,6 +1,6 @@
 # Splats to mesh and captures
 
-- Splats to mesh (Splats to Mesh panel, `gw_plugin_splats_to_mesh::MeshPanel`; `gw_core::meshing/`: `field`,
+- Splats to mesh (Splats to Mesh panel, `gw_plugin_splats_to_mesh::MeshPanel`; `crates/ops/meshing`, `gw_op_meshing`: `field`,
   `surface`, `color`, `decimate`, `parallel`): the selection or all visible splats (hidden ones
   never count, so hiding/selecting shrinks the bounds) → a lattice (`Cells::Count(n)` along the
   longest side, or `Cells::Size(s)` in scene units so parts meshed one by one match; the panel's
@@ -115,7 +115,7 @@
   GAUSSWERK_TEST_CAPTURE=<dataset> [GAUSSWERK_TEST_SHOTS=<dir>] cargo test --release -p
   gw-render -- --ignored --nocapture real_view_depth` prints per view and saves splat | prior |
   difference images. gw-render's test `device()` now asks for the adapter's full buffer limits.
-  Meshing with the views (stage 3; `gw_core::meshing::views`): Splats to Mesh → "Use the
+  Meshing with the views (stage 3; `gw_op_meshing::views`): Splats to Mesh → "Use the
   capture's views" (shown when a shown splat layer has a capture: the active one, else the
   first) sends `ToolAction::RunViewJob` (`EditorContext::run_view_job`, `ViewDepthRequest`:
   layer, `MapSize::Cell(cell)`, `ViewPick::All`, only selected): the app (`app/jobs.rs`,

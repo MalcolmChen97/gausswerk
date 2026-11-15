@@ -174,17 +174,26 @@ mod tests {
     }
 
     /// The built-in plugins keep to the seams a third party's plugin has:
-    /// each depends on the plugin API (and, for files, gw-io) but on no
-    /// other crate of the app and no other plugin, and the app reaches them
-    /// only through the registry, naming them nowhere but in [`registry`].
-    /// Shared code goes in `gw-plugin-kit` (its `widgets`, say) instead, which
-    /// itself builds on the plugin API alone, so it can't grow into a second
-    /// API reaching into the app.
+    /// each depends on the plugin API (and, for files, gw-io, and for
+    /// algorithms others run too, crates in `crates/ops/`) but on no other
+    /// crate of the app and no other plugin, and the app reaches them only
+    /// through the registry, naming them nowhere but in [`registry`]. Shared
+    /// code goes in `gw-plugin-kit` (its `widgets`, say) instead, which itself
+    /// builds on the plugin API alone, so it can't grow into a second API
+    /// reaching into the app. The ops crates are headless: on gw-core (and
+    /// other ops crates) alone, gw-io only for their examples.
     #[test]
     fn builtin_plugins_keep_to_the_plugin_api() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        // Our crates `manifest` may depend on: `Err` naming another.
+        // Our crates `manifest` may depend on (a trailing `*` takes any
+        // name it starts): `Err` naming another.
         let check = |manifest: &Path, allowed: &[&str]| {
+            let allows = |name: &str| {
+                allowed.iter().any(|a| match a.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == *a,
+                })
+            };
             let text = std::fs::read_to_string(manifest)?;
             let mut in_deps = false;
             for line in text.lines().map(str::trim) {
@@ -194,7 +203,7 @@ mod tests {
                     let name = name.trim();
                     let ours = name.starts_with("gw-") || name == "gausswerk";
                     assert!(
-                        !ours || allowed.contains(&name),
+                        !ours || allows(name),
                         "{} depends on {name}: it may use only {allowed:?}",
                         manifest.display()
                     );
@@ -202,14 +211,25 @@ mod tests {
             }
             Ok::<_, std::io::Error>(())
         };
-        let mut plugins = 0;
-        for entry in std::fs::read_dir(crates.join("plugins")).unwrap() {
-            let manifest = entry.unwrap().path().join("Cargo.toml");
-            if check(&manifest, &["gw-plugin-api", "gw-plugin-kit", "gw-io"]).is_ok() {
-                plugins += 1;
+        let count = |folder: &str, allowed: &[&str]| {
+            let mut found = 0;
+            for entry in std::fs::read_dir(crates.join(folder)).unwrap() {
+                let manifest = entry.unwrap().path().join("Cargo.toml");
+                if check(&manifest, allowed).is_ok() {
+                    found += 1;
+                }
             }
-        }
-        assert!(plugins > 0, "no plugins found in {}", crates.display());
+            assert!(
+                found > 0,
+                "no crates found in {}",
+                crates.join(folder).display()
+            );
+        };
+        count(
+            "plugins",
+            &["gw-plugin-api", "gw-plugin-kit", "gw-io", "gw-op-*"],
+        );
+        count("ops", &["gw-core", "gw-io", "gw-op-*"]);
         let kit = crates.join("gw-plugin-kit").join("Cargo.toml");
         check(&kit, &["gw-plugin-api", "gw-core"]).unwrap();
 

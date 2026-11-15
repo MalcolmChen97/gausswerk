@@ -1,6 +1,6 @@
 use super::*;
-use crate::{History, Layer};
 use glam::Vec2;
+use gw_core::{History, Layer};
 
 /// A splat at `p` with scale `s`, opacity `alpha`, display color `rgb` and
 /// view-dependent SH coefficients all `rest`.
@@ -274,8 +274,8 @@ fn splats_merge_only_within_their_layer_and_selection() {
     let mut doc = doc_of(&splats);
     doc.add_layer(
         Layer::new("second"),
-        crate::SplatCloud::default(),
-        crate::SplatState::default(),
+        gw_core::SplatCloud::default(),
+        gw_core::SplatState::default(),
         usize::MAX,
     );
     doc.move_to_layer(&(100..200).collect::<Vec<u32>>(), 1);
@@ -300,8 +300,8 @@ fn stops_when_nothing_is_left_to_merge() {
     let mut doc = doc_of(&[S::at(Vec3::ZERO), S::at(Vec3::ZERO)]);
     doc.add_layer(
         Layer::new("second"),
-        crate::SplatCloud::default(),
-        crate::SplatState::default(),
+        gw_core::SplatCloud::default(),
+        gw_core::SplatState::default(),
         usize::MAX,
     );
     doc.move_to_layer(&[1], 1);

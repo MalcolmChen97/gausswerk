@@ -660,8 +660,8 @@ mod tests {
     fn real_mesh_with_views() {
         use gw_core::Document;
         use gw_core::capture::depth::{ViewMap, ViewMaps};
-        use gw_core::meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh};
         use gw_core::progress::Progress;
+        use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh};
 
         let var = |name: &str| std::env::var(name).ok();
         let capture_path = var("GAUSSWERK_TEST_CAPTURE").expect("set GAUSSWERK_TEST_CAPTURE");

@@ -1,7 +1,7 @@
 use super::*;
-use crate::SplatCloud;
-use crate::primitive::logit;
-use crate::progress::Progress;
+use gw_core::SplatCloud;
+use gw_core::primitive::logit;
+use gw_core::progress::Progress;
 
 const C0: f32 = 0.282_094_8;
 
@@ -471,9 +471,9 @@ const THIN_CAP: f64 = 0.85;
 /// `p.x > THIN_CAP · |p|` (if `thin`) they show no surface, and with
 /// `priors` their depth priors (exact, refit) do.
 fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
-    use crate::capture::depth::{PriorPixel, ViewMap};
-    use crate::capture::{Lens, Pose};
     use glam::{DMat3, DQuat, DVec2, DVec3};
+    use gw_core::capture::depth::{PriorPixel, ViewMap};
+    use gw_core::capture::{Lens, Pose};
     // A pixel about a lattice cell wide at the sphere (64 cells over ~2.6).
     let lens = Lens::pinhole(160, 120, DVec2::splat(150.0), DVec2::new(80.0, 60.0));
     let count = 24;
@@ -689,9 +689,9 @@ fn lawn_cloud() -> SplatCloud {
 /// Each pixel's surface is `noise` (world units) above or below the
 /// lawn at random, as rendered grass is.
 fn lawn_views(noise: f64) -> ViewMaps {
-    use crate::capture::depth::ViewMap;
-    use crate::capture::{Lens, Pose};
     use glam::{DMat3, DQuat, DVec2, DVec3};
+    use gw_core::capture::depth::ViewMap;
+    use gw_core::capture::{Lens, Pose};
     // About 2 pixels per cell 4 away.
     let lens = Lens::pinhole(240, 120, DVec2::splat(128.0), DVec2::new(120.0, 60.0));
     let mut s = 7u64;
@@ -816,9 +816,9 @@ fn railing_cloud() -> SplatCloud {
 /// neighbour missing or over 5 % nearer or further) left out as the
 /// renders' solid pixels leave them out.
 fn railing_views() -> ViewMaps {
-    use crate::capture::depth::ViewMap;
-    use crate::capture::{Lens, Pose};
     use glam::{DMat3, DQuat, DVec2, DVec3};
+    use gw_core::capture::depth::ViewMap;
+    use gw_core::capture::{Lens, Pose};
     // About 2 pixels per cell (64 over 3.3) 3 away.
     let (w, h) = (192u32, 144u32);
     let lens = Lens::pinhole(w, h, DVec2::splat(110.0), DVec2::new(96.0, 72.0));
@@ -987,7 +987,7 @@ fn cube_views() -> ViewMaps {
 /// turned by up to about `noise` radians (a hash per view and pixel), as
 /// its normal prior.
 fn with_normals(mut maps: ViewMaps, normal_at: impl Fn(Vec3) -> Vec3, noise: f32) -> ViewMaps {
-    use crate::capture::depth::{NO_NORMAL, pack_normal};
+    use gw_core::capture::depth::{NO_NORMAL, pack_normal};
     for (k, map) in maps.views.iter_mut().enumerate() {
         let w = map.lens.width;
         let mut normals = vec![NO_NORMAL; map.depth.len()];

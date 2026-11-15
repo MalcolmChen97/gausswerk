@@ -1,11 +1,11 @@
 //! Decimates a splat file to a budget (a share like `0.1` or a count like
 //! `500000`) by merging splats, and saves the result by extension:
-//! `cargo run --release -p gw-io --example decimate -- in.ply out.ply 0.1`
+//! `cargo run --release -p gw-op-decimate --example decimate -- in.ply out.ply 0.1`
 //! Env `COLOR` sets the color detail (default 2).
 
-use gw_core::decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_core::progress::Progress;
 use gw_core::{Document, History};
+use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

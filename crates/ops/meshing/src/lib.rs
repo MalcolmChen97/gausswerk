@@ -58,10 +58,10 @@ use glam::{Mat3, Quat, Vec3};
 use self::decimate::Tolerance;
 use self::field::Grid;
 use self::views::MassGate;
-use crate::capture::depth::ViewMaps;
-use crate::primitive::{sh_dc_to_rgb, sigmoid};
-use crate::progress::{Cancelled, Span};
-use crate::{Document, apply_filter_3d};
+use gw_core::capture::depth::ViewMaps;
+use gw_core::primitive::{sh_dc_to_rgb, sigmoid};
+use gw_core::progress::{Cancelled, Span};
+use gw_core::{Document, apply_filter_3d};
 
 /// The coarse lattice for carving has at most this many samples.
 const COARSE_SAMPLES: usize = 16 << 20;

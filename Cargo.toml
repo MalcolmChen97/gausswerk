@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
-# The app's crates, then the built-in plugins: a crate each in
-# `crates/plugins/` (a glob over `crates/*` would take that folder for one).
+# The app's crates, then the built-in plugins, a crate each in
+# `crates/plugins/`, and the headless algorithms more than one crate runs, a
+# crate each in `crates/ops/` (a glob over `crates/*` would take those folders
+# for crates).
 members = [
     "crates/gausswerk",
     "crates/gw-cli",
@@ -14,6 +16,7 @@ members = [
     "crates/gw-render",
     "crates/gw-threads",
     "crates/plugins/*",
+    "crates/ops/*",
 ]
 # Everything but gw-cli, whose `gwcli` binary would leave plain `cargo run`
 # unable to pick between it and the app. Run it with `cargo run -p gw-cli`;
@@ -30,6 +33,8 @@ default-members = [
     "crates/gw-threads",
     # The built-in plugins, a crate each (see `crates/plugins/`).
     "crates/plugins/*",
+    # The headless algorithms (see `crates/ops/`).
+    "crates/ops/*",
 ]
 
 [workspace.package]
@@ -72,6 +77,10 @@ gw-plugin-clipboard = { path = "crates/plugins/clipboard" }
 gw-plugin-edit-menu = { path = "crates/plugins/edit-menu" }
 gw-plugin-attributes = { path = "crates/plugins/attributes" }
 gw-plugin-view-menu = { path = "crates/plugins/view-menu" }
+# The headless algorithms.
+gw-op-collision = { path = "crates/ops/collision" }
+gw-op-decimate = { path = "crates/ops/decimate" }
+gw-op-meshing = { path = "crates/ops/meshing" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }
@@ -102,6 +111,19 @@ debug = false
 [profile.dev.package.gw-core]
 opt-level = 2
 [profile.dev.package.gw-io]
+opt-level = 2
+# The algorithms out of gw-core: the ops crates, and plugins holding their own.
+[profile.dev.package.gw-op-collision]
+opt-level = 2
+[profile.dev.package.gw-op-decimate]
+opt-level = 2
+[profile.dev.package.gw-op-meshing]
+opt-level = 2
+[profile.dev.package.gw-plugin-fill]
+opt-level = 2
+[profile.dev.package.gw-plugin-outer-shell]
+opt-level = 2
+[profile.dev.package.gw-plugin-lighting]
 opt-level = 2
 [profile.dev.package.gw-render]
 opt-level = 2

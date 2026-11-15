@@ -4,9 +4,9 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 
 use super::*;
-use crate::mesh::{Material, Mesh, MeshScene, Primitive};
-use crate::primitive::{Shape, SplatStyle, surfels_to_cloud};
-use crate::{Layer, SplatCloud};
+use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
+use gw_core::primitive::{Shape, SplatStyle, surfels_to_cloud};
+use gw_core::{Layer, SplatCloud};
 
 const CELL: f32 = 0.1;
 /// Surfaces read up to one cell high (the top of the cell they fall in).
@@ -83,7 +83,9 @@ fn faint_and_hidden_splats_are_not_solid() {
         opacity: 0.01,
         ..Default::default()
     };
-    faint.opacities.fill(crate::primitive::logit(style.opacity));
+    faint
+        .opacities
+        .fill(gw_core::primitive::logit(style.opacity));
     assert_eq!(grid(&document(&[faint])).solid_cells(), 0);
 
     let mut doc = document(&[floor()]);

@@ -1,5 +1,5 @@
 //! Walk mode: right-drag navigation with gravity and collisions (Tab toggles
-//! it with flying). The collision math lives in `gw_core::collision`; this
+//! it with flying). The collision math lives in `gw_op_collision`; this
 //! module keeps the grid up to date and moves the camera with the walker.
 
 use std::collections::HashSet;
@@ -8,11 +8,11 @@ use std::sync::{Arc, mpsc};
 use eframe::egui;
 use glam::Vec3;
 use gw_core::Document;
-use gw_core::collision::{
+use gw_core::mesh::Id;
+use gw_op_collision::{
     Body, CollisionGrid, CollisionParams, CollisionSource, TILE, Tile, TileKey, Walker,
     tiles_around,
 };
-use gw_core::mesh::Id;
 use gw_render::{OrbitCamera, UpAxis};
 use rayon::prelude::*;
 
@@ -106,7 +106,7 @@ struct GridKey {
 }
 
 /// A collision grid and what it's built from. Only the tiles around the
-/// walker are built (see `gw_core::collision`), so memory and build time
+/// walker are built (see `gw_op_collision`), so memory and build time
 /// don't grow with the scene.
 struct Collision {
     key: GridKey,

@@ -345,7 +345,7 @@ pub(crate) fn polar_rotation(a: Mat3) -> Quat {
 
 /// Splits a symmetric positive semi-definite covariance into a rotation and
 /// standard deviations, using Jacobi eigenvalue iteration.
-pub(crate) fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
+pub fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
     let mut m = cov.to_cols_array_2d().map(|c| c.map(f64::from));
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0f64]];
     for _ in 0..20 {

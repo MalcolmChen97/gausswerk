@@ -234,7 +234,7 @@ photos. Pairs with the planned splat-baked textures; its own design doc.
    lawn.
 3. **Views → field.** Free-space seeds and the TSDF from splat depth only (no
    priors yet), as a field option. Compare to the opacity field on the house.
-   *Done.* `gw_core::meshing::views`; Splats to Mesh → "Use the capture's
+   *Done.* `gw_op_meshing::views`; Splats to Mesh → "Use the capture's
    views" (`ToolAction::RunViewJob`: the app renders the views' maps a few
    per frame, then runs the meshing job with them as `ViewMaps`: per view,
    the solid pixels' depth only, NaN elsewhere). Maps get 2 pixels per cell

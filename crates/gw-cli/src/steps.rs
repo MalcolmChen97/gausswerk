@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use clap::{ArgAction, ArgMatches};
 use glam::{EulerRot, Quat, Vec3};
-use gw_core::decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_core::progress::Progress;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms};
 use gw_core::sh_bands::ReduceShBands;
 use gw_core::{Command, Document, UpAxis};
+use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 
 use crate::scene;
 

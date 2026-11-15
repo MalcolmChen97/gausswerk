@@ -14,7 +14,7 @@ use super::{
     BRICK, Brick, CellMap, CollisionParams, Coverage, MAX_SAMPLES, MIN_ALPHA, TileKey, TileMap,
     parallel_chunks, remove_small_clusters,
 };
-use crate::{Document, SplatState};
+use gw_core::{Document, SplatState};
 
 /// Tiles are columns of `TILE` × `TILE` cells, as high as the scene.
 pub const TILE: i32 = 64;
@@ -360,7 +360,7 @@ fn footprint(
     if !doc.is_kept(i) {
         return None;
     }
-    let alpha = crate::primitive::sigmoid(splats.opacities[i]) * layer_opacity;
+    let alpha = gw_core::primitive::sigmoid(splats.opacities[i]) * layer_opacity;
     if alpha < MIN_ALPHA {
         return None;
     }
