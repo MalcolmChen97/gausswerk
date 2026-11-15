@@ -14,6 +14,40 @@ use gw_core::mesh::{AlphaMode, Material, Mesh, MeshNode, MeshScene, Primitive, T
 use super::{Resolver, decode_texture, srgb_to_linear};
 use crate::IoError;
 
+/// `mtl` with its colors written out in full. MTL lets a color give red
+/// alone (`Kd 0.8`: green and blue the same), which tobj 4.0.5 panics on
+/// (as on two values, or none). The text is otherwise kept as it is: not
+/// all of it need be UTF-8.
+fn full_colors(mtl: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(mtl.len() + 64);
+    for line in mtl.split(|&b| b == b'\n') {
+        let mut words = line
+            .split(u8::is_ascii_whitespace)
+            .filter(|w| !w.is_empty());
+        let key = words.next().unwrap_or_default();
+        if [&b"Ka"[..], b"Kd", b"Ks", b"Ke"].contains(&key) {
+            let values: Vec<&[u8]> = words.collect();
+            match values.len() {
+                // No color: tobj would only fail on it.
+                0 => continue,
+                1 | 2 => {
+                    out.extend_from_slice(key);
+                    for i in 0..3 {
+                        out.push(b' ');
+                        out.extend_from_slice(values[i.min(values.len() - 1)]);
+                    }
+                    out.push(b'\n');
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    out
+}
+
 pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
     let options = tobj::LoadOptions {
         triangulate: true,
@@ -24,7 +58,7 @@ pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
     let (models, materials) = tobj::load_obj_buf(&mut BufReader::new(data), &options, |path| {
         let name = path.to_string_lossy();
         let bytes = resolve(&name).ok_or(tobj::LoadError::OpenFileFailed)?;
-        tobj::load_mtl_buf(&mut BufReader::new(bytes.as_slice()))
+        tobj::load_mtl_buf(&mut BufReader::new(full_colors(&bytes).as_slice()))
     })
     .map_err(|e| IoError::Invalid(format!("OBJ: {e}")))?;
     // A missing material library isn't fatal: the meshes still show.
@@ -280,6 +314,16 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
         assert_eq!(m.base_color, [1.0, 0.0, 0.0, 1.0]);
         assert!((m.roughness - 0.1414).abs() < 1e-3);
         assert_eq!(m.base_color_texture.as_ref().unwrap().texture.width, 2);
+    }
+
+    /// A color of red alone is a gray (MTL: green and blue are the same).
+    #[test]
+    fn a_color_of_one_value_is_a_gray() {
+        let resolve = |name: &str| (name == "m.mtl").then(|| b"newmtl red\nKd 0.5\nKs\n".to_vec());
+        let scene = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap();
+        let p = &scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
+        let [r, g, b, _] = p.material.base_color;
+        assert!(r > 0.0 && r == g && g == b, "{:?}", p.material.base_color);
     }
 
     #[test]

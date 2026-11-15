@@ -362,13 +362,16 @@ fn entry<'a>(
         && let Some(start) = file.data_start()
     {
         let start = start as usize;
-        let end = start + file.size() as usize;
-        return data
-            .get(start..end)
+        // Sizes come from the file: checked, never trusted.
+        let end = usize::try_from(file.size())
+            .ok()
+            .and_then(|size| start.checked_add(size));
+        return end
+            .and_then(|end| data.get(start..end))
             .map(Cow::Borrowed)
             .ok_or(IoError::Truncated);
     }
-    let mut bytes = Vec::with_capacity(file.size() as usize);
+    let mut bytes = Vec::with_capacity(crate::zip_entry_capacity(file.size(), data.len()));
     file.read_to_end(&mut bytes)?;
     Ok(Cow::Owned(bytes))
 }

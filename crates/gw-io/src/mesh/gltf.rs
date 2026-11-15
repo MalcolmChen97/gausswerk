@@ -32,8 +32,31 @@ pub fn is_glb(data: &[u8]) -> bool {
     data.starts_with(b"glTF")
 }
 
+/// Parses and validates `data`. gltf-json 1.4.1's validation reads a
+/// primitive's POSITION accessor before checking it's there, and panics on
+/// a file naming one that isn't: the primitives' accessors are checked
+/// first.
+fn parse(data: &[u8]) -> Result<gltf::Gltf, IoError> {
+    let invalid = |e: gltf::Error| IoError::Invalid(format!("glTF: {e}"));
+    let gltf::Gltf { document, blob } =
+        gltf::Gltf::from_slice_without_validation(data).map_err(invalid)?;
+    let json = document.into_json();
+    let accessors = json.accessors.len();
+    let missing = json.meshes.iter().flat_map(|m| &m.primitives).any(|p| {
+        p.attributes.values().any(|a| a.value() >= accessors)
+            || p.indices.is_some_and(|a| a.value() >= accessors)
+    });
+    if missing {
+        return Err(IoError::Invalid(
+            "glTF: a mesh names an accessor that isn't there".into(),
+        ));
+    }
+    let document = gltf::Document::from_json(json).map_err(invalid)?;
+    Ok(gltf::Gltf { document, blob })
+}
+
 pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
-    let gltf = gltf::Gltf::from_slice(data).map_err(|e| IoError::Invalid(format!("glTF: {e}")))?;
+    let gltf = parse(data)?;
     let unsupported: Vec<&str> = gltf
         .extensions_required()
         .filter(|e| !SUPPORTED_REQUIRED.contains(e))

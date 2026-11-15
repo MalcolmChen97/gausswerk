@@ -236,8 +236,31 @@ fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
         }
     }
 
+    let format = format.ok_or_else(|| PlyError::BadHeader("missing `format` line".into()))?;
+    // A header can claim billions of rows: checked against the bytes there
+    // are before anyone reserves room for them. A row takes at least its
+    // scalars (a list at least its count), in ASCII a digit and a space or
+    // newline per property.
+    let mut least = 0usize;
+    for e in &elements {
+        let row: usize = e
+            .properties
+            .iter()
+            .map(|p| match (format, p) {
+                (Format::Ascii, _) => 2,
+                (_, Property::Scalar { ty, .. }) => ty.size(),
+                (_, Property::List { count_ty, .. }) => count_ty.size(),
+            })
+            .sum();
+        least = least.saturating_add(e.count.saturating_mul(row));
+        // The last line may lack its newline. Too few bytes: cut short.
+        if least.saturating_sub(1) > data.len() - body_offset {
+            return Err(PlyError::UnexpectedEof);
+        }
+    }
+
     Ok(Header {
-        format: format.ok_or_else(|| PlyError::BadHeader("missing `format` line".into()))?,
+        format,
         elements,
         comments,
         body_offset,

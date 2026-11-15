@@ -6,6 +6,13 @@
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
   mutex. New GPU tests must use those helpers, never create their own device.
+- `gw-io/tests/malformed_files.rs`: every reader (PLY splats and meshes, SPZ, `.splat`, SOG
+  and its entries, projects and their entries, GLB, OBJ and MTL, COLMAP text and binary)
+  against ~2,000 broken copies of a small valid file each: cut short, bytes changed, huge
+  counts in headers, numbers in text replaced. A reader may refuse them, never panic, and
+  never ask for more than 256 MB at once (a capped global allocator, which names the case
+  and prints a backtrace before the binary aborts). Fixed seed, ~2 s. What it found and
+  how each was fixed is in `files.md`, "Broken files".
 - `gausswerk/src/app/tests.rs` and `tests/*.rs` (a module per area: selection, shell,
   camera, transform, layers, meshes, lighting, tools, third-party plugins; the shared
   helpers in `tests.rs`): end-to-end UI tests with `egui_kittest` (real app, wgpu,

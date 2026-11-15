@@ -136,6 +136,10 @@ only.
 
 ### Fixed
 
+- **Broken files no longer crash the app.** A PLY whose header claims more points than it
+  holds, a SOG or project whose zip claims a huge entry, a glTF naming an accessor that
+  isn't there, or an OBJ material with a short color line is refused with an error (or,
+  for the color, read as MTL defines it: `Kd 0.8` is a gray).
 - Saved UI state that partly no longer reads (after an update changed one part, say the
   panel layout) keeps the rest: before, the layout, theme, view options, recent files and
   the rights allowed sandboxed plugins were all reset to their defaults.

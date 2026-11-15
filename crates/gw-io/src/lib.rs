@@ -19,6 +19,16 @@ pub use mesh::{Resolver, is_environment, read_environment};
 
 pub use ply::{PlyError, read_splat_ply, write_splat_ply};
 
+/// Room to reserve for a zip entry that says it unpacks to `size` bytes,
+/// from an archive of `archive_len`: no more than deflate makes of that
+/// many bytes (about 1032 to 1), and at most 256 MB, so a broken or hostile
+/// size doesn't reserve gigabytes up front. A bigger entry still reads; its
+/// buffer grows as it does.
+pub(crate) fn zip_entry_capacity(size: u64, archive_len: usize) -> usize {
+    let most = (archive_len as u64).saturating_mul(1032).min(256 << 20);
+    size.min(most) as usize
+}
+
 #[derive(Debug)]
 pub enum IoError {
     Ply(PlyError),

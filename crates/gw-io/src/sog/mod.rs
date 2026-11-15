@@ -148,6 +148,8 @@ impl Image {
 /// The files of a SOG zip, read on demand.
 struct Archive<'a> {
     zip: ZipArchive<Cursor<&'a [u8]>>,
+    /// The file's length.
+    len: usize,
 }
 
 impl Archive<'_> {
@@ -156,7 +158,7 @@ impl Archive<'_> {
             .zip
             .by_name(name)
             .map_err(|e| IoError::Invalid(format!("SOG file {name}: {e}")))?;
-        let mut bytes = Vec::with_capacity(file.size() as usize);
+        let mut bytes = Vec::with_capacity(crate::zip_entry_capacity(file.size(), self.len));
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
@@ -216,6 +218,7 @@ pub fn read_sog(data: &[u8]) -> Result<(SplatCloud, bool), IoError> {
     let mut archive = Archive {
         zip: ZipArchive::new(Cursor::new(data))
             .map_err(|e| IoError::Invalid(format!("zip: {e}")))?,
+        len: data.len(),
     };
     let meta: serde_json::Value = serde_json::from_slice(&archive.bytes(META)?)
         .map_err(|e| IoError::Invalid(format!("SOG {META}: {e}")))?;

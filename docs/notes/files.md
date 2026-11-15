@@ -99,6 +99,18 @@ a project, splat or mesh format → `Scene`, `SplatCloud` or `MeshScene` →
   about unsaved changes if there still are some (an export doesn't save them); a failed save
   (`save_failed`) stops the wait and shows its error. On the web a save is a download, made at
   once.
+- Broken files (`gw-io/tests/malformed_files.rs`): readers refuse them, never panic or
+  reserve memory a header asks for without checking it. PLY's header is checked against
+  the body before any row is read (`parse_header`: each row takes at least its scalars,
+  in ASCII two bytes a property): `element vertex 4294967295` in a 2 kB file asked for
+  48 GB. Zip entries (SOG, projects) reserve at most what deflate makes of the archive's
+  bytes, and 256 MB (`zip_entry_capacity`); a stored project entry's end is checked for
+  overflow. Two dependency panics are worked around: gltf-json 1.4.1 validates a
+  primitive's POSITION accessor before checking it exists (`gltf.rs`'s `parse` checks the
+  primitives' accessors, then validates), and tobj 4.0.5 unwraps a color of fewer than
+  three values (`obj.rs`'s `full_colors` writes `Kd 0.8` out as `Kd 0.8 0.8 0.8`, as MTL
+  defines it). Images (textures, SOG, environments) are left to the `image` crate's
+  limits.
 - Formats (`gw-io`): PLY (read ASCII/binary, write binary LE, keeps `filter_3D`); SPZ read v2/v3
   (gzip, `flate2`) and v4 (header + per-stream zstd, `ruzstd`), write v3; `.splat` read/write.
   SPZ axes are read/written unchanged (real exporters store PLY axes, despite the spec's RUB).
