@@ -9,8 +9,8 @@ use egui_kittest::kittest::Queryable as _;
 
 use super::picking::{Pick, PickUse};
 use super::*;
-use gw_core::DepthLimit;
-use gw_plugin_api::{Job, JobHandle, JobOutput, icons};
+use gw_core::{DepthLimit, SelectionChange, SelectionMode, SelectionShape};
+use gw_plugin_api::{Job, JobHandle, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
@@ -150,7 +150,7 @@ fn shot(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
 fn settle(harness: &mut Harness<'_, GausswerkApp>) {
     for _ in 0..30 {
         harness.step();
-        if harness.state().pending_selection.is_none() {
+        if harness.state().selecting.pending.is_none() {
             return;
         }
     }
@@ -5447,7 +5447,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
 fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usize) -> bool) {
     for _ in 0..60 {
         harness.step();
-        if harness.state().pending_selection.is_none() && what(selected(harness)) {
+        if harness.state().selecting.pending.is_none() && what(selected(harness)) {
             return;
         }
     }
