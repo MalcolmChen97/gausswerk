@@ -7,6 +7,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
+use super::persisted::{Persisted, STORAGE_KEY};
 use super::picking::{Pick, PickUse};
 use super::*;
 use glam::Vec3;
@@ -14,6 +15,7 @@ use gw_core::faces;
 use gw_core::{DepthLimit, SelectionChange, SelectionMode, SelectionShape};
 use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
+use gw_render::{Projection, UpAxis};
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
 fn grid_cloud() -> SplatCloud {
@@ -547,9 +549,10 @@ fn tools_settings_are_saved_with_the_ui_state() {
     let mut storage = MemoryStorage::default();
     eframe::App::save(app, &mut storage);
     let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
-    assert_eq!(saved.plugin_settings["tool/Brush Select"], "40");
-    assert_eq!(saved.plugin_settings["panel/Elsewhere"], "kept");
-    assert!(saved.plugin_settings.contains_key("tool/Paint"));
+    let settings = saved.plugin_settings.0.expect("settings");
+    assert_eq!(settings["tool/Brush Select"], "40");
+    assert_eq!(settings["panel/Elsewhere"], "kept");
+    assert!(settings.contains_key("tool/Paint"));
 }
 
 /// A plugin's WGSL that doesn't compile selects nothing, and the status bar
@@ -7491,7 +7494,8 @@ fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
     let mut storage = MemoryStorage::default();
     eframe::App::save(harness.state_mut(), &mut storage);
     let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
-    assert_eq!(saved.plugin_settings["tool/Erase Brush"], "1 50 1");
+    let settings = saved.plugin_settings.0.expect("settings");
+    assert_eq!(settings["tool/Erase Brush"], "1 50 1");
 }
 
 /// A tool that takes Delete for itself before the app's shortcuts

@@ -136,6 +136,9 @@ only.
 
 ### Fixed
 
+- Saved UI state that partly no longer reads (after an update changed one part, say the
+  panel layout) keeps the rest: before, the layout, theme, view options, recent files and
+  the rights allowed sandboxed plugins were all reset to their defaults.
 - A dozen tooltips and hints (Mip-Splatting filter, splat rings, soft selection, local
   axes, Align, Lasso Select and others) had a long run of spaces in the middle.
 - **Splats show on DX12** without `dxcompiler.dll`: splat drawing, picking, selection and

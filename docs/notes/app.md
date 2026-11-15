@@ -12,6 +12,15 @@
   `finish_frame` (`app/frame.rs`): `apply_actions` does this frame's `ToolAction`s, one
   call each (a new action is a method in the module it belongs to and an arm there), then
   `paint_viewport` queues the viewport's drawing. The menu bar is `app/menu_bar.rs`.
+- UI state between sessions (`app/persisted.rs`): `Persisted`, one RON value in eframe's
+  storage under `gausswerk_ui_v1` (natively `%APPDATA%/Gausswerk/data/app.ron`, on the web
+  local storage). Every field is a `Lenient<T>`, read on its own from RON's raw text of it:
+  a field that doesn't read (missing, or its type changed, e.g. egui_dock's layout after
+  an update) is `None` and keeps the app's default, the others load. `restore` applies the
+  fields that read, `persisted` builds what `save` writes; a new field goes in all three.
+  Never rename a field (the old one's value would be dropped). Text that isn't RON at all
+  loses everything, with a warning in the log (eframe's own `get_value` only logs at
+  debug level).
 - Background jobs (`gw_plugin_api::Job`, app side `app/jobs.rs`): `EditorContext::run_job(name,
   work)` with a `Send + 'static` closure taking a `gw_core::progress::Progress` (fraction +
   cancel; `?` on `Cancelled` → `JobError::Cancelled`) and returning a `JobOutput` (command +

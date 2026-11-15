@@ -11,6 +11,7 @@ mod menu_bar;
 mod menus;
 mod orientation;
 mod palette;
+mod persisted;
 mod picking;
 pub(crate) mod plugins;
 mod project;
@@ -38,74 +39,19 @@ use gw_core::faces::FaceCounts;
 use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
 use gw_core::{Command, DepthLimit, Document, History, SplatCloud, StateCounts};
-use gw_plugin_api::{Busy, CameraMove, LightingSettings, ToolAction};
+use gw_plugin_api::{Busy, CameraMove, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
-    FaceSubset, GpuSplats, GridRenderer, OrbitCamera, Projection, SceneRenderer, SplatRenderer,
-    StandardView, UpAxis,
+    FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, StandardView,
 };
 
 use crate::lighting;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
-use crate::viewport::{Navigation, NavigationSettings, ViewSettings, ViewportResources};
+use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::{Walk, WalkSettings};
 use dock::Tab;
 use toasts::Notice;
-
-/// Key for the UI state saved between sessions.
-const STORAGE_KEY: &str = "gausswerk_ui_v1";
-
-/// UI state saved between sessions.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Persisted {
-    dock: DockState<Tab>,
-    theme: Theme,
-    view: ViewSettings,
-    up_axis: usize,
-    fly_speed: f32,
-    // Added later: `default` lets state saved before them still load.
-    #[serde(default)]
-    orthographic: bool,
-    #[serde(default = "default_fov_degrees")]
-    fov_degrees: f32,
-    #[serde(default)]
-    lighting: LightingSettings,
-    #[serde(default)]
-    walk: WalkSettings,
-    #[serde(default)]
-    navigation: NavigationSettings,
-    /// [`LAYOUT_VERSION`] when `dock` was saved (0 before it existed).
-    #[serde(default)]
-    layout_version: u32,
-    /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
-    #[serde(default)]
-    plugin_settings: BTreeMap<String, String>,
-    /// The rights the user allowed sandboxed plugins, by file name.
-    #[serde(default)]
-    plugin_approvals: plugins::Approvals,
-    /// The commands last run from the command palette, most recent first.
-    #[serde(default)]
-    palette_recent: Vec<String>,
-    /// Every workspace, the active one's layout also in `dock` (which
-    /// builds from before workspaces read). Empty if saved before them.
-    #[serde(default)]
-    workspaces: Vec<workspaces::Workspace>,
-    /// Index of the active one.
-    #[serde(default)]
-    workspace: usize,
-    /// Files opened and projects saved, most recent first (natively).
-    #[serde(default)]
-    recent_files: Vec<std::path::PathBuf>,
-}
-
-/// Bumped when the default layout changes enough that saved layouts should
-/// be replaced by it once.
-const LAYOUT_VERSION: u32 = 2;
-
-fn default_fov_degrees() -> f32 {
-    OrbitCamera::DEFAULT_FOV_DEGREES
-}
 
 pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,
@@ -290,16 +236,14 @@ impl GausswerkApp {
 
         // Read first: sandboxed plugins start only with the rights the user
         // allowed them.
-        let mut saved = cc
-            .storage
-            .and_then(|s| eframe::get_value::<Persisted>(s, STORAGE_KEY));
+        let mut saved = persisted::load(cc.storage);
         #[cfg_attr(
             not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
             expect(unused_mut)
         )]
         let mut plugin_approvals = saved
             .as_mut()
-            .map(|s| std::mem::take(&mut s.plugin_approvals))
+            .and_then(|s| s.plugin_approvals.0.take())
             .unwrap_or_default();
         let mut registry = plugins::registry();
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
@@ -372,32 +316,7 @@ impl GausswerkApp {
             sh_degree: 0,
         };
         if let Some(saved) = saved {
-            if saved.layout_version >= LAYOUT_VERSION {
-                (app.workspaces, app.dock) = workspaces::Workspaces::restore(
-                    saved.workspaces,
-                    saved.workspace,
-                    saved.dock,
-                    &panels,
-                );
-            }
-            app.recent_files = saved.recent_files;
-            app.theme = saved.theme;
-            app.shared.view_settings = saved.view;
-            app.camera.up = UpAxis::ALL.get(saved.up_axis).copied().unwrap_or_default();
-            app.camera.fly_speed = saved.fly_speed;
-            if saved.orthographic {
-                app.camera.projection = Projection::Orthographic;
-            }
-            app.camera.fov_y = saved
-                .fov_degrees
-                .clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES)
-                .to_radians();
-            app.shared.lighting = saved.lighting;
-            app.walk_settings = saved.walk;
-            app.navigation.settings = saved.navigation;
-            app.registry.load_settings(&saved.plugin_settings);
-            app.plugin_settings = saved.plugin_settings;
-            app.palette.recent = saved.palette_recent;
+            app.restore(saved, &panels);
         }
         app.active_tool = app.rest_tool();
         // Sets the fonts too, the icon font among them.
@@ -1277,35 +1196,7 @@ impl eframe::App for GausswerkApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let persisted = Persisted {
-            dock: self.dock.clone(),
-            theme: self.theme,
-            view: self.shared.view_settings.clone(),
-            up_axis: UpAxis::ALL
-                .iter()
-                .position(|a| *a == self.camera.up)
-                .unwrap_or(1),
-            fly_speed: self.camera.fly_speed,
-            orthographic: self.camera.projection == Projection::Orthographic,
-            fov_degrees: self.camera.fov_y.to_degrees(),
-            lighting: self.shared.lighting.clone(),
-            walk: self.walk_settings.clone(),
-            navigation: self.navigation.settings.clone(),
-            layout_version: LAYOUT_VERSION,
-            plugin_settings: {
-                let mut settings = self.plugin_settings.clone();
-                settings.extend(self.registry.save_settings());
-                settings
-            },
-            plugin_approvals: self.plugin_approvals.clone(),
-            palette_recent: self.palette.recent.clone(),
-            workspaces: self
-                .workspaces
-                .to_save(&self.dock, &panel_infos(&mut self.registry)),
-            workspace: self.workspaces.active,
-            recent_files: self.recent_files.clone(),
-        };
-        eframe::set_value(storage, STORAGE_KEY, &persisted);
+        eframe::set_value(storage, persisted::STORAGE_KEY, &self.persisted());
     }
 }
 
