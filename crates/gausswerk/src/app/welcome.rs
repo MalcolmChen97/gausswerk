@@ -132,7 +132,7 @@ impl GausswerkApp {
             .on_hover_text("How to move the camera, and the keys")
             .clicked()
         {
-            self.show_controls = true;
+            self.windows.controls = true;
         }
     }
 

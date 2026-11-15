@@ -111,7 +111,7 @@ impl GausswerkApp {
         #[cfg(feature = "wasm-plugins")]
         let (mut decision, mut install) = (None, false);
         egui::Window::new("Plugins")
-            .open(&mut self.show_plugins)
+            .open(&mut self.windows.plugins)
             .default_width(360.0)
             .collapsible(false)
             .show(ctx, |ui| {

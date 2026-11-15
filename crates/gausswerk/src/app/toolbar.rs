@@ -68,8 +68,8 @@ impl GausswerkApp {
         let mut chosen = None;
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            if strip_button(ui, self.show_controls, icons::QUESTION, "Controls (F1)").clicked() {
-                self.show_controls ^= true;
+            if strip_button(ui, self.windows.controls, icons::QUESTION, "Controls (F1)").clicked() {
+                self.windows.controls ^= true;
             }
             if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (Home)").clicked() {
                 self.frame_scene();
@@ -282,7 +282,7 @@ impl GausswerkApp {
         let [view_keys, commands] = [view_keys, commands]
             .map(|rows| rows.into_iter().map(|(_, k, n)| (k, n)).collect::<Vec<_>>());
         egui::Window::new("Controls")
-            .open(&mut self.show_controls)
+            .open(&mut self.windows.controls)
             .resizable(false)
             // Wide enough for the longest line, so nothing gets cut off.
             .min_width(640.0)

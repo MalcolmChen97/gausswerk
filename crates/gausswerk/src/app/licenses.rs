@@ -34,7 +34,7 @@ fn lines() -> &'static [&'static str] {
 impl GausswerkApp {
     pub(super) fn licenses_window(&mut self, ctx: &egui::Context) {
         egui::Window::new("Licenses")
-            .open(&mut self.show_licenses)
+            .open(&mut self.windows.licenses)
             .default_size([640.0, 480.0])
             .collapsible(false)
             .show(ctx, |ui| {

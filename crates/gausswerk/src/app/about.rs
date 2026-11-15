@@ -5,6 +5,19 @@ use eframe::egui;
 
 use super::GausswerkApp;
 
+/// Which of the Help menu's windows are open.
+#[derive(Default)]
+pub(super) struct HelpWindows {
+    /// Controls (Help → Controls, F1).
+    pub(super) controls: bool,
+    /// About Gausswerk.
+    pub(super) about: bool,
+    /// Licenses.
+    pub(super) licenses: bool,
+    /// Plugins.
+    pub(super) plugins: bool,
+}
+
 /// This build's version, from the workspace manifest (`Cargo.toml`), which
 /// a release tag must match.
 pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -16,7 +29,7 @@ pub(super) fn app_title() -> String {
 
 impl GausswerkApp {
     pub(super) fn about_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_about;
+        let mut open = self.windows.about;
         let mut licenses = false;
         egui::Window::new("About Gausswerk")
             .open(&mut open)
@@ -48,9 +61,9 @@ impl GausswerkApp {
                     ));
                 }
             });
-        self.show_about = open && !licenses;
+        self.windows.about = open && !licenses;
         if licenses {
-            self.show_licenses = true;
+            self.windows.licenses = true;
         }
     }
 }

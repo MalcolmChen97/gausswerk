@@ -207,12 +207,14 @@ impl GausswerkApp {
             &placed,
         );
         let shadow_region = self
+            .environment
             .shadow_region
             .get(doc, || edit::scene_sphere(doc, None));
         let relight = lighting::relight(
             &self.shared.lighting,
             self.camera.up,
-            self.environment_irradiance
+            self.environment
+                .irradiance
                 .get(self.shared.environment.as_deref()),
             shadow_region,
         );

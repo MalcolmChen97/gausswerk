@@ -18,6 +18,20 @@ const FACE_SIZE: u32 = 256;
 /// Width of the equirectangular result.
 const IMAGE_WIDTH: u32 = 1024;
 
+/// The environment the scene is lit with, beyond the map itself (that's
+/// `shared.environment`, which plugins see).
+#[derive(Default)]
+pub(super) struct EnvironmentState {
+    /// The environment loaded (or the default sky), which shows where an
+    /// environment captured from the splats has no splats.
+    pub(super) base: Option<Arc<gw_core::environment::HdrImage>>,
+    /// A capture from the splats in progress.
+    pub(super) capture: Option<EnvironmentCapture>,
+    /// The environment map's irradiance, for relighting splats.
+    pub(super) irradiance: crate::lighting::IrradianceCache,
+    pub(super) shadow_region: crate::lighting::ShadowRegion,
+}
+
 /// A capture in progress ([`gw_plugin_api::ToolAction::CaptureEnvironment`]).
 pub(super) struct EnvironmentCapture {
     probe: ProbeCapture,
@@ -35,7 +49,7 @@ impl GausswerkApp {
             handle.finish(JobOutcome::Failed("Nothing to capture.".into()));
             return;
         };
-        if self.environment_capture.is_some() {
+        if self.environment.capture.is_some() {
             handle.finish(JobOutcome::Failed("A capture is running already.".into()));
             return;
         }
@@ -50,7 +64,7 @@ impl GausswerkApp {
         match ProbeCapture::new(&rs.device, &res.renderer, center, FACE_SIZE) {
             Ok(probe) => {
                 let lighting = crate::lighting::to_render(&self.shared.lighting, self.camera.up);
-                self.environment_capture = Some(EnvironmentCapture {
+                self.environment.capture = Some(EnvironmentCapture {
                     probe,
                     base_rotation: lighting.environment_rotation,
                     handle,
@@ -72,19 +86,20 @@ impl GausswerkApp {
     /// environment map.
     pub(super) fn step_environment_capture(&mut self, ctx: &egui::Context) {
         let cancelled = self
-            .environment_capture
+            .environment
+            .capture
             .as_ref()
             .is_some_and(|c| c.handle.progress().is_cancelled());
-        if cancelled && let Some(capture) = self.environment_capture.take() {
+        if cancelled && let Some(capture) = self.environment.capture.take() {
             capture.handle.finish(JobOutcome::Cancelled);
             return;
         }
         let (Some(capture), Some(doc), Some(rs)) = (
-            &mut self.environment_capture,
+            &mut self.environment.capture,
             &self.document,
             &self.render_state,
         ) else {
-            if let Some(capture) = self.environment_capture.take() {
+            if let Some(capture) = self.environment.capture.take() {
                 capture.handle.finish(JobOutcome::Cancelled);
             }
             return;
@@ -131,7 +146,7 @@ impl GausswerkApp {
             let Some(splats) = splats else {
                 let message = "Nothing to capture: there are no splats.";
                 capture.handle.finish(JobOutcome::Failed(message.into()));
-                self.environment_capture = None;
+                self.environment.capture = None;
                 self.status = message.into();
                 self.toasts.push(Notice::Error, message);
                 return;
@@ -147,8 +162,8 @@ impl GausswerkApp {
             return;
         }
 
-        let capture = self.environment_capture.take().expect("checked above");
-        let base = match &self.environment_base {
+        let capture = self.environment.capture.take().expect("checked above");
+        let base = match &self.environment.base {
             Some(image) => Arc::clone(image),
             None => Arc::new(gw_render::scene::default_sky()),
         };

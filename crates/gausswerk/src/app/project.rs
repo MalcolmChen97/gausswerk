@@ -22,6 +22,29 @@ pub(super) enum AfterPrompt {
     Close,
 }
 
+/// The scene's file and whether it's saved, and quitting with unsaved work.
+#[derive(Default)]
+pub(super) struct ProjectState {
+    /// What the scene was opened as, for the status bar.
+    pub(super) file_name: String,
+    /// The project file the scene was opened from or last saved as
+    /// (natively), where Save Project writes.
+    pub(super) path: Option<std::path::PathBuf>,
+    /// The document state (id, revision) that is saved in a project or is
+    /// as it was opened, and the one a project save is writing.
+    pub(super) saved: Option<(gw_core::mesh::Id, u64)>,
+    pub(super) saving: Option<(gw_core::mesh::Id, u64)>,
+    /// Asking whether to save unsaved work before replacing it or quitting.
+    pub(super) unsaved_prompt: Option<UnsavedPrompt>,
+    /// The user chose to quit without saving: let the window close.
+    pub(super) close_confirmed: bool,
+    /// The user asked to quit while files were being written: close once
+    /// they're done (unless one fails).
+    pub(super) close_after_saves: bool,
+    /// The window title last set.
+    pub(super) title: String,
+}
+
 pub(super) struct UnsavedPrompt {
     action: AfterPrompt,
     /// The user chose to save; the action runs once that has worked.
@@ -85,7 +108,7 @@ impl GausswerkApp {
     pub(super) fn has_unsaved_changes(&self) -> bool {
         self.document
             .as_ref()
-            .is_some_and(|doc| self.saved != Some((doc.id(), doc.revision())))
+            .is_some_and(|doc| self.project.saved != Some((doc.id(), doc.revision())))
     }
 
     /// The whole scene, for a project format to write. Edits wait until
@@ -109,7 +132,7 @@ impl GausswerkApp {
     /// The scene's name with `format`'s extension, to suggest when saving.
     fn suggested_name(&self, format: &dyn ProjectFormat) -> String {
         let extension = format.extensions().first().copied().unwrap_or("scene");
-        let stem = edit::file_stem(&self.file_name)
+        let stem = edit::file_stem(&self.project.file_name)
             .trim()
             .replace(['/', '\\'], "_");
         let stem = if stem.is_empty() { "scene" } else { &stem };
@@ -137,14 +160,14 @@ impl GausswerkApp {
         let path = if save_as {
             None
         } else {
-            self.project_path.clone()
+            self.project.path.clone()
         };
         let done = JobResult::ProjectSaved;
         let started = self
             .loader
             .save_scene(ctx, &name, path, format, scene, done);
         if started {
-            self.saving = Some(state);
+            self.project.saving = Some(state);
             self.status = "Saving the project…".into();
         }
         started
@@ -168,26 +191,26 @@ impl GausswerkApp {
 
     /// A project save has finished.
     pub(super) fn project_saved(&mut self, result: Result<String, String>) {
-        let saving = self.saving.take();
+        let saving = self.project.saving.take();
         match result {
             Ok(path) => {
-                self.saved = saving;
+                self.project.saved = saving;
                 // Natively that's the full path: Save Project writes there next.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    self.project_path = Some(path.clone().into());
+                    self.project.path = Some(path.clone().into());
                     self.remember_file(path.clone().into());
                 }
-                self.file_name = file_name(&path).to_owned();
+                self.project.file_name = file_name(&path).to_owned();
                 self.notify(Notice::Done, format!("Saved {path}"));
-                if let Some(prompt) = self.unsaved_prompt.take_if(|p| p.saving) {
+                if let Some(prompt) = self.project.unsaved_prompt.take_if(|p| p.saving) {
                     self.after_prompt(prompt.action);
                 }
             }
             Err(msg) => {
                 self.save_failed(msg);
                 // Ask again.
-                if let Some(prompt) = &mut self.unsaved_prompt {
+                if let Some(prompt) = &mut self.project.unsaved_prompt {
                     prompt.saving = false;
                 }
             }
@@ -199,12 +222,12 @@ impl GausswerkApp {
     pub(super) fn save_failed(&mut self, msg: String) {
         log::error!("{msg}");
         self.notify(Notice::Error, msg);
-        self.close_after_saves = false;
+        self.project.close_after_saves = false;
     }
 
     /// Asks whether to save before `action`.
     pub(super) fn ask_about_unsaved(&mut self, action: AfterPrompt) {
-        self.unsaved_prompt = Some(UnsavedPrompt {
+        self.project.unsaved_prompt = Some(UnsavedPrompt {
             action,
             saving: false,
         });
@@ -213,7 +236,7 @@ impl GausswerkApp {
     fn after_prompt(&mut self, action: AfterPrompt) {
         match action {
             AfterPrompt::Open(loaded) => self.apply_loaded(*loaded),
-            AfterPrompt::Close => self.close_confirmed = true,
+            AfterPrompt::Close => self.project.close_confirmed = true,
         }
     }
 
@@ -221,7 +244,7 @@ impl GausswerkApp {
     /// while a file is being written waits for it; once the user has
     /// answered, or the files are written, the window closes.
     pub(super) fn check_close(&mut self, ctx: &egui::Context) {
-        if self.close_confirmed {
+        if self.project.close_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -230,21 +253,21 @@ impl GausswerkApp {
                 // Quitting now would cut the file short: finish first. That
                 // takes over from a question about opening a file.
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.unsaved_prompt = None;
-                self.close_after_saves = true;
+                self.project.unsaved_prompt = None;
+                self.project.close_after_saves = true;
             } else if self.has_unsaved_changes() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.ask_about_unsaved(AfterPrompt::Close);
             }
         }
         // The saves are done (a failed one stops the wait).
-        if self.close_after_saves && self.loader.saves().is_empty() {
-            self.close_after_saves = false;
+        if self.project.close_after_saves && self.loader.saves().is_empty() {
+            self.project.close_after_saves = false;
             if self.has_unsaved_changes() {
                 // An export doesn't save the changes.
                 self.ask_about_unsaved(AfterPrompt::Close);
             } else {
-                self.close_confirmed = true;
+                self.project.close_confirmed = true;
                 ctx.request_repaint();
             }
         }
@@ -252,7 +275,7 @@ impl GausswerkApp {
 
     /// The dialog shown while quitting waits for files to be written.
     pub(super) fn close_after_saves_ui(&mut self, ctx: &egui::Context) {
-        if !self.close_after_saves {
+        if !self.project.close_after_saves {
             return;
         }
         let mut close_anyway = false;
@@ -279,11 +302,11 @@ impl GausswerkApp {
         if close_anyway {
             // The targets stay as they were.
             self.loader.abandon_saves();
-            self.close_after_saves = false;
-            self.close_confirmed = true;
+            self.project.close_after_saves = false;
+            self.project.close_confirmed = true;
         } else if stay || modal.should_close() {
             // Escape or a click beside the dialog stays too; the saves go on.
-            self.close_after_saves = false;
+            self.project.close_after_saves = false;
         }
     }
 
@@ -292,7 +315,7 @@ impl GausswerkApp {
         let mut title = match &self.document {
             Some(_) => format!(
                 "{}{} — ",
-                self.file_name,
+                self.project.file_name,
                 if self.has_unsaved_changes() {
                     " •"
                 } else {
@@ -306,15 +329,15 @@ impl GausswerkApp {
             title += &format!("Saving {}… — ", saving.name);
         }
         title += &super::about::app_title();
-        if title != self.title {
+        if title != self.project.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.title = title;
+            self.project.title = title;
         }
     }
 
     /// The dialog asking whether to save unsaved changes.
     pub(super) fn unsaved_prompt_ui(&mut self, ctx: &egui::Context) {
-        let Some(prompt) = &self.unsaved_prompt else {
+        let Some(prompt) = &self.project.unsaved_prompt else {
             return;
         };
         let what = match &prompt.action {
@@ -337,7 +360,7 @@ impl GausswerkApp {
             }
             ui.label(format!(
                 "{} has changes that aren't saved in a project. Save them before {what}?",
-                self.file_name
+                self.project.file_name
             ));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -359,23 +382,23 @@ impl GausswerkApp {
         match answer {
             Some(Answer::Save) => {
                 if self.save_project(ctx, false)
-                    && let Some(prompt) = &mut self.unsaved_prompt
+                    && let Some(prompt) = &mut self.project.unsaved_prompt
                 {
                     if matches!(prompt.action, AfterPrompt::Close) {
                         // Like quitting during any other save.
-                        self.unsaved_prompt = None;
-                        self.close_after_saves = true;
+                        self.project.unsaved_prompt = None;
+                        self.project.close_after_saves = true;
                     } else {
                         prompt.saving = true;
                     }
                 }
             }
             Some(Answer::Discard) => {
-                if let Some(prompt) = self.unsaved_prompt.take() {
+                if let Some(prompt) = self.project.unsaved_prompt.take() {
                     self.after_prompt(prompt.action);
                 }
             }
-            Some(Answer::Cancel) => self.unsaved_prompt = None,
+            Some(Answer::Cancel) => self.project.unsaved_prompt = None,
             None => {}
         }
     }
@@ -417,7 +440,7 @@ impl GausswerkApp {
             apply_camera(&camera, &mut self.camera);
         }
         self.set_environment(environment);
-        self.project_path = path;
+        self.project.path = path;
     }
 }
 

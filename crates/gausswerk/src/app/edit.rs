@@ -249,9 +249,10 @@ impl GausswerkApp {
         };
         let cloud = flatten(doc);
         let stem = self
+            .project
             .file_name
             .rsplit_once('.')
-            .map_or(self.file_name.as_str(), |(stem, _)| stem);
+            .map_or(self.project.file_name.as_str(), |(stem, _)| stem);
         let stem = if stem.is_empty() { "scene" } else { stem };
         let extension = format.extensions().first().copied().unwrap_or("splats");
         let name = format!("{stem}.{extension}");
@@ -292,9 +293,10 @@ impl GausswerkApp {
             return;
         }
         let stem = self
+            .project
             .file_name
             .rsplit_once('.')
-            .map_or(self.file_name.as_str(), |(stem, _)| stem);
+            .map_or(self.project.file_name.as_str(), |(stem, _)| stem);
         let stem = if stem.is_empty() { "scene" } else { stem };
         let extension = format.extensions().first().copied().unwrap_or("mesh");
         let name = format!("{stem}_mesh.{extension}");

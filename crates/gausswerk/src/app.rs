@@ -133,13 +133,9 @@ pub struct GausswerkApp {
     navigation: Navigation,
     /// What tools and panels see of the app ([`shared::Shared::context`]).
     shared: shared::Shared,
-    /// The environment loaded (or the default sky), which shows where an
-    /// environment captured from the splats has no splats.
-    environment_base: Option<Arc<HdrImage>>,
-    environment_capture: Option<capture::EnvironmentCapture>,
-    /// The environment map's irradiance, for relighting splats.
-    environment_irradiance: crate::lighting::IrradianceCache,
-    shadow_region: crate::lighting::ShadowRegion,
+    /// The environment loaded, one being captured from the splats, and what
+    /// relighting with it needs.
+    environment: capture::EnvironmentState,
     /// What the active tool previews this frame (`shared.tool_preview`
     /// next frame).
     next_tool_preview: Option<Mat4>,
@@ -193,34 +189,14 @@ pub struct GausswerkApp {
     /// Soft selection's field around the selection, and the document (id,
     /// revision) and radius (bits) it was made for.
     soft_field: Option<((Id, u64, u32), Arc<SoftField>)>,
-    file_name: String,
-    /// The project file the scene was opened from or last saved as
-    /// (natively), where Save Project writes.
-    project_path: Option<std::path::PathBuf>,
-    /// The document state (id, revision) that is saved in a project or is
-    /// as it was opened, and the one a project save is writing.
-    saved: Option<(Id, u64)>,
-    saving: Option<(Id, u64)>,
-    /// Asking whether to save unsaved work before replacing it or quitting.
-    unsaved_prompt: Option<project::UnsavedPrompt>,
-    /// The user chose to quit without saving: let the window close.
-    close_confirmed: bool,
-    /// The user asked to quit while files were being written: close once
-    /// they're done (unless one fails).
-    close_after_saves: bool,
-    /// The window title last set.
-    title: String,
-    /// The Controls window (Help → Controls, F1) is open.
-    show_controls: bool,
+    /// The scene's file and whether it's saved, and quitting with unsaved
+    /// work.
+    project: project::ProjectState,
     /// Only the viewport is shown: the menu bar, status bar and dock are
     /// hidden (Window → Hide Panels, Ctrl+Space).
     panels_hidden: bool,
-    /// The About window (Help → About Gausswerk) is open.
-    show_about: bool,
-    /// The Licenses window (Help → Licenses) is open.
-    show_licenses: bool,
-    /// The Plugins window (Help → Plugins) is open.
-    show_plugins: bool,
+    /// Which of the Help menu's windows are open.
+    windows: about::HelpWindows,
     /// The command palette (Ctrl+K or Ctrl+Shift+P).
     palette: palette::Palette,
     /// Panels open as floating dialogs.
@@ -359,10 +335,7 @@ impl GausswerkApp {
             walk_settings: WalkSettings::default(),
             navigation: Navigation::default(),
             shared: shared::Shared::default(),
-            environment_base: None,
-            environment_capture: None,
-            environment_irradiance: Default::default(),
-            shadow_region: Default::default(),
+            environment: capture::EnvironmentState::default(),
             next_tool_preview: None,
             theme: Theme::default(),
             dock: dock::default_layout(&panels),
@@ -385,19 +358,9 @@ impl GausswerkApp {
             counted_revision: None,
             meshes: frame::MeshCaches::default(),
             soft_field: None,
-            file_name: String::new(),
-            project_path: None,
-            saved: None,
-            saving: None,
-            unsaved_prompt: None,
-            close_confirmed: false,
-            close_after_saves: false,
-            title: String::new(),
-            show_controls: false,
+            project: project::ProjectState::default(),
+            windows: about::HelpWindows::default(),
             panels_hidden: false,
-            show_about: false,
-            show_licenses: false,
-            show_plugins: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
             docked: Vec::new(),
@@ -540,7 +503,7 @@ impl GausswerkApp {
     /// Uses `image` as the environment map (`None`: the default sky), also
     /// as the base of environment captures.
     fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
-        self.environment_base = image.clone();
+        self.environment.base = image.clone();
         self.use_environment(image);
     }
 
@@ -572,7 +535,7 @@ impl GausswerkApp {
         // Free the old scene's GPU buffers before the new one is uploaded.
         edit::drop_gpu_copy(self.render_state.as_ref());
         // Just opened: nothing to save yet.
-        self.saved = Some((doc.id(), doc.revision()));
+        self.project.saved = Some((doc.id(), doc.revision()));
         self.document = Some(Arc::new(doc));
         self.history.clear();
         self.selecting.clear();
@@ -582,8 +545,8 @@ impl GausswerkApp {
         self.counted_revision = None;
         self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
-        self.file_name = name;
-        self.project_path = None;
+        self.project.file_name = name;
+        self.project.path = None;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
         self.sync_gpu();
     }
@@ -766,7 +729,7 @@ impl GausswerkApp {
                     };
                     ui.label(format!(
                         "{}{}: {} — {selected}",
-                        self.file_name,
+                        self.project.file_name,
                         if self.has_unsaved_changes() {
                             " •"
                         } else {
@@ -1098,7 +1061,7 @@ impl GausswerkApp {
             self.save_project(ctx, false);
         }
         if pressed(S::new(M::NONE, Key::F1)) {
-            self.show_controls ^= true;
+            self.windows.controls ^= true;
         }
         if pressed(HIDE_PANELS) {
             self.toggle_panels(ctx);
@@ -1399,7 +1362,7 @@ impl GausswerkApp {
                     .add(egui::Button::new("Controls").shortcut_text("F1"))
                     .clicked()
                 {
-                    self.show_controls = true;
+                    self.windows.controls = true;
                     ui.close();
                 }
                 if ui
@@ -1407,16 +1370,16 @@ impl GausswerkApp {
                     .on_hover_text("The plugins in this build and what they add")
                     .clicked()
                 {
-                    self.show_plugins = true;
+                    self.windows.plugins = true;
                     ui.close();
                 }
                 if ui.button("Licenses").clicked() {
-                    self.show_licenses = true;
+                    self.windows.licenses = true;
                     ui.close();
                 }
                 ui.separator();
                 if ui.button("About Gausswerk").clicked() {
-                    self.show_about = true;
+                    self.windows.about = true;
                     ui.close();
                 }
             });
@@ -1631,7 +1594,7 @@ impl eframe::App for GausswerkApp {
         self.animate_focus(&ctx);
         // The unsaved-changes dialog and the command palette take the
         // keyboard (Escape, Enter).
-        if self.unsaved_prompt.is_none() && !self.palette.is_open() {
+        if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.handle_shortcuts(&ctx);
         }
         self.update_axes_editing(&ctx);
@@ -1651,12 +1614,12 @@ impl eframe::App for GausswerkApp {
         }
         self.target.frame = self.transform_target();
         self.shared.tool_preview = self.next_tool_preview.take();
-        if self.unsaved_prompt.is_none() && !self.palette.is_open() {
+        if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
         }
         // Before the panels, so the keys it takes (arrows, Enter) don't reach
         // them, and what it runs shows this frame.
-        if self.unsaved_prompt.is_none() {
+        if self.project.unsaved_prompt.is_none() {
             self.palette_ui(&ctx);
         }
 

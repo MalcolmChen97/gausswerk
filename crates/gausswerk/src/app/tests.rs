@@ -460,7 +460,7 @@ fn help_menu_shows_licenses() {
     harness.run_steps(2);
     harness.get_by_label("Licenses").click();
     harness.run_steps(2);
-    assert!(harness.state().show_licenses);
+    assert!(harness.state().windows.licenses);
     // The first line of Gausswerk's own license, at the top of the list.
     harness.get_by_label("MIT License");
     shot(&mut harness, "licenses");
@@ -473,7 +473,7 @@ fn help_menu_shows_the_version() {
     harness.run_steps(2);
     harness.get_by_label("About Gausswerk").click();
     harness.run_steps(2);
-    assert!(harness.state().show_about);
+    assert!(harness.state().windows.about);
     harness.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
 }
 
@@ -1264,7 +1264,7 @@ layer Blue
         "{eye}"
     );
     // Not a Gausswerk project: Save Project asks where.
-    assert!(app.project_path.is_none());
+    assert!(app.project.path.is_none());
     assert!(!app.has_unsaved_changes());
 
     harness.get_by_label("File").click();
@@ -3621,12 +3621,12 @@ fn environment_captured_from_the_splats_lights_meshes() {
         .start_environment_capture(JobHandle::default());
     for _ in 0..60 {
         harness.step();
-        if harness.state().environment_capture.is_none() {
+        if harness.state().environment.capture.is_none() {
             break;
         }
     }
     let app = harness.state();
-    assert!(app.environment_capture.is_none(), "{}", app.status);
+    assert!(app.environment.capture.is_none(), "{}", app.status);
     let env = app.shared.environment.clone().expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // It's stored without a turn of its own.
@@ -5218,7 +5218,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     app.camera.distance = 7.5;
     app.camera.yaw = 0.25;
     app.shared.lighting.exposure = 1.5;
-    app.project_path = Some(path.clone());
+    app.project.path = Some(path.clone());
     assert!(app.has_unsaved_changes());
     // A save shares the document: no edits until it has let go of it.
     let held = app.document.clone();
@@ -5251,7 +5251,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert_eq!(app.camera.distance, 7.5);
     assert_eq!(app.camera.yaw, 0.25);
     assert_eq!(app.shared.lighting.exposure, 1.5);
-    assert_eq!(app.project_path.as_ref(), Some(&path));
+    assert_eq!(app.project.path.as_ref(), Some(&path));
     assert!(app.history.undo_name().is_none());
     // The splats made it to the GPU.
     assert!(lit_pixels(&mut harness) > 1000);
@@ -5281,8 +5281,8 @@ fn opening_over_unsaved_changes_asks_first() {
         .loader
         .load_path(&ctx, other.clone(), LoadMode::Open);
     finish_files(&mut harness);
-    assert!(harness.state().file_name.ends_with("other.ply"));
-    assert!(harness.state().unsaved_prompt.is_none());
+    assert!(harness.state().project.file_name.ends_with("other.ply"));
+    assert!(harness.state().project.unsaved_prompt.is_none());
 
     // Changed: the prompt comes up, and the scene stays until it's answered.
     harness.state_mut().run_menu_item("Select All");
@@ -5296,18 +5296,18 @@ fn opening_over_unsaved_changes_asks_first() {
         .loader
         .load_path(&ctx, other.clone(), LoadMode::Open);
     finish_files(&mut harness);
-    assert!(harness.state().unsaved_prompt.is_some());
-    assert_eq!(harness.state().file_name, "edited");
+    assert!(harness.state().project.unsaved_prompt.is_some());
+    assert_eq!(harness.state().project.file_name, "edited");
     // The title marks the unsaved changes.
     assert_eq!(
-        harness.state().title,
+        harness.state().project.title,
         format!("edited • — Gausswerk {}", env!("CARGO_PKG_VERSION"))
     );
 
     harness.get_by_label("Cancel").click();
     harness.step();
-    assert!(harness.state().unsaved_prompt.is_none());
-    assert_eq!(harness.state().file_name, "edited");
+    assert!(harness.state().project.unsaved_prompt.is_none());
+    assert_eq!(harness.state().project.file_name, "edited");
 
     harness
         .state_mut()
@@ -5316,8 +5316,8 @@ fn opening_over_unsaved_changes_asks_first() {
     finish_files(&mut harness);
     harness.get_by_label("Don't save").click();
     harness.step();
-    assert!(harness.state().unsaved_prompt.is_none());
-    assert!(harness.state().file_name.ends_with("other.ply"));
+    assert!(harness.state().project.unsaved_prompt.is_none());
+    assert!(harness.state().project.file_name.ends_with("other.ply"));
     assert!(!harness.state().has_unsaved_changes());
 
     // Save: the project is written first, then the file opens.
@@ -5328,7 +5328,7 @@ fn opening_over_unsaved_changes_asks_first() {
     ));
     let app = harness.state_mut();
     app.run_menu_item("Select All");
-    app.project_path = Some(project.clone());
+    app.project.path = Some(project.clone());
     harness.step();
     harness
         .state_mut()
@@ -5339,8 +5339,8 @@ fn opening_over_unsaved_changes_asks_first() {
     finish_files(&mut harness);
     harness.step();
     let app = harness.state();
-    assert!(app.unsaved_prompt.is_none(), "{}", app.status);
-    assert!(app.file_name.ends_with("other.ply"));
+    assert!(app.project.unsaved_prompt.is_none(), "{}", app.status);
+    assert!(app.project.file_name.ends_with("other.ply"));
     assert!(project.exists());
     std::fs::remove_file(&project).ok();
     std::fs::remove_file(&other).ok();
@@ -5364,20 +5364,20 @@ fn quitting_with_unsaved_changes_asks_first() {
     };
     // Nothing changed: no question.
     close(&mut harness);
-    assert!(harness.state().unsaved_prompt.is_none());
+    assert!(harness.state().project.unsaved_prompt.is_none());
 
     harness.state_mut().run_menu_item("Select All");
     harness.step();
     close(&mut harness);
-    assert!(harness.state().unsaved_prompt.is_some());
-    assert!(!harness.state().close_confirmed);
+    assert!(harness.state().project.unsaved_prompt.is_some());
+    assert!(!harness.state().project.close_confirmed);
     // The dialog is laid out on its first frame and placed on the next.
     harness.step();
     harness.step();
     harness.get_by_label("Don't save").click();
     harness.step();
     let app = harness.state();
-    assert!(app.close_confirmed && app.unsaved_prompt.is_none());
+    assert!(app.project.close_confirmed && app.project.unsaved_prompt.is_none());
 }
 
 #[test]
@@ -5416,21 +5416,21 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
     // Waits, then closes by itself.
     let go = slow_save(&mut harness);
     harness.step();
-    assert!(harness.state().title.contains("Saving "));
+    assert!(harness.state().project.title.contains("Saving "));
     close(&mut harness);
     let app = harness.state();
-    assert!(app.close_after_saves && !app.close_confirmed);
+    assert!(app.project.close_after_saves && !app.project.close_confirmed);
     harness.step();
     harness.step();
     assert!(harness.query_by_label("Close anyway").is_some());
     go.send(()).unwrap();
     finish_files(&mut harness);
     harness.step();
-    assert!(harness.state().close_confirmed);
+    assert!(harness.state().project.close_confirmed);
     assert_eq!(std::fs::read(&target).unwrap(), b"partial and the rest");
 
     // Close anyway: the file stays as it was.
-    harness.state_mut().close_confirmed = false;
+    harness.state_mut().project.close_confirmed = false;
     std::fs::write(&target, b"good").unwrap();
     let go = slow_save(&mut harness);
     close(&mut harness);
@@ -5438,7 +5438,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
     harness.step();
     harness.get_by_label("Close anyway").click();
     harness.step();
-    assert!(harness.state().close_confirmed);
+    assert!(harness.state().project.close_confirmed);
     drop(go);
     finish_files(&mut harness);
     assert_eq!(std::fs::read(&target).unwrap(), b"good");
@@ -5807,7 +5807,7 @@ fn the_lighting_panel_captures_from_the_splats() {
     harness.get_by_label("Capture from splats").click();
     for _ in 0..60 {
         harness.step();
-        if harness.state().environment_capture.is_none() {
+        if harness.state().environment.capture.is_none() {
             break;
         }
     }

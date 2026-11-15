@@ -578,7 +578,7 @@ impl GausswerkApp {
         if let Some(doc) = &self.document {
             egui::Grid::new("scene info").num_columns(2).show(ui, |ui| {
                 ui.label("File");
-                ui.label(&self.file_name);
+                ui.label(&self.project.file_name);
                 ui.end_row();
                 ui.label("Splats");
                 ui.label(format_count(doc.splats().len()));

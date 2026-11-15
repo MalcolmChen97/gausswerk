@@ -840,10 +840,10 @@ impl GausswerkApp {
                 self.theme = theme;
                 theme.apply(ctx);
             }
-            AppCommand::Controls => self.show_controls = true,
-            AppCommand::Plugins => self.show_plugins = true,
-            AppCommand::Licenses => self.show_licenses = true,
-            AppCommand::About => self.show_about = true,
+            AppCommand::Controls => self.windows.controls = true,
+            AppCommand::Plugins => self.windows.plugins = true,
+            AppCommand::Licenses => self.windows.licenses = true,
+            AppCommand::About => self.windows.about = true,
         }
     }
 }
