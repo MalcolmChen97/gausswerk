@@ -6,6 +6,14 @@
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
   mutex. New GPU tests must use those helpers, never create their own device.
+- CI (`.github/workflows/ci.yml`, on pushes to main that change more than docs, and on pull
+  requests): fmt, `cargo deny` (advisories only warn), clippy with `-D warnings` (the
+  workspace, the app with its optional features, the web build), the app without default
+  features, and the workspace's tests with `gausswerk/wasm-plugins,example-plugin` in one
+  build. Linux only, to save a private repo's minutes; Windows-only tests (`fxc_tests`) run
+  locally. The runner has no GPU, and `WGPU_BACKEND=metal` makes sure no software rasterizer
+  is found either, so every GPU test skips: they run locally. Most of a run is the cold
+  build; later runs reuse main's cache (`Swatinem/rust-cache`).
 - `gw-io/tests/malformed_files.rs`: every reader (PLY splats and meshes, SPZ, `.splat`, SOG
   and its entries, projects and their entries, GLB, OBJ and MTL, COLMAP text and binary)
   against ~2,000 broken copies of a small valid file each: cut short, bytes changed, huge

@@ -52,7 +52,9 @@ Some rules are easy to break without noticing:
 
 ## Before you commit
 
-There is no CI yet, so run the checks yourself:
+CI (`.github/workflows/ci.yml`) runs these on pushes to main and on pull requests, on Linux
+and without a GPU, so the GPU tests skip there. Run them yourself before you push, the
+tests with a GPU:
 
 ```sh
 cargo fmt --all

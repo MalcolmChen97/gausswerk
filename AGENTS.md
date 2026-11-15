@@ -144,6 +144,9 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
   mutex. New GPU tests must use those helpers, never create their own device.
+- CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), the web
+  build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
+  The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.
 - End-to-end UI tests live in `gausswerk/src/app/tests/` (`egui_kittest`, real app + wgpu), a
   module per area; helpers more than one area uses are in `app/tests.rs`.
   Real-scene tests are `#[ignore]`d and driven by `GAUSSWERK_TEST_*` variables; see

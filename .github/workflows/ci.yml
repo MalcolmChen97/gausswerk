@@ -1,0 +1,69 @@
+# The checks CONTRIBUTING.md lists under "Before you commit", on pushes to main and on pull
+# requests. Kept cheap, since a private repo pays for its minutes:
+# - Linux only (a Windows runner counts twice); Windows is where the author builds, and
+#   release.yml builds both.
+# - One job, so the steps share one build cache and one setup.
+# - Not run for changes to docs alone; a newer push cancels a run still going.
+# - No GPU: the GPU tests skip themselves (WGPU_BACKEND below). They run locally.
+name: CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug info: a smaller target/ (and cache), and faster links.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # A backend Linux doesn't have, so no test finds an adapter and the GPU tests skip,
+  # rather than run on whatever software rasterizer the runner image happens to have.
+  WGPU_BACKEND: metal
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Well above a cold run; a hung test shouldn't burn the default six hours.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Linux system libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      # For the sandboxed-plugin tests, which build the example guest (they skip without it).
+      - run: rustup target add wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Pull requests read main's cache but don't write their own over it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-deny }
+      - name: Dependency licenses, bans and sources
+        run: cargo deny check licenses bans sources
+      # A new advisory against a dependency shows as a warning here rather than failing
+      # every push until it is dealt with.
+      - name: Dependency advisories
+        run: cargo deny check advisories
+        continue-on-error: true
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy, the app with its optional features
+        run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin -- -D warnings
+      - name: Clippy, the web build
+        run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+      - name: The app without its default features
+        run: cargo check -p gausswerk --no-default-features
+      # One build for both: the workspace's tests, and the app's with sandboxed and
+      # example plugins (the app's tests are GPU tests, so most of them skip here).
+      - name: Tests
+        run: cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
