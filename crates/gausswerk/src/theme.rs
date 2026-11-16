@@ -6,8 +6,12 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontFamily, Margin, St
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Theme {
-    /// Neutral dark grays, like most 3D tools.
+    /// The default: the viewport fills the window and the panels are
+    /// see-through cards over it, with a violet accent and its own fonts
+    /// (Manrope, JetBrains Mono). See [`Theme::floating`].
     #[default]
+    Floating,
+    /// Neutral dark grays, like most 3D tools.
     Graphite,
     /// egui's own dark theme.
     Dark,
@@ -15,10 +19,6 @@ pub enum Theme {
     Midnight,
     /// Warm dark browns with an orange accent.
     Ember,
-    /// The viewport fills the window and the panels are see-through cards
-    /// over it, with a violet accent and its own fonts (Manrope, JetBrains
-    /// Mono). See [`Theme::floating`].
-    Floating,
     Light,
 }
 
@@ -35,12 +35,13 @@ const FLOATING_GAP: i8 = 8;
 const CARD_RADIUS: u8 = 12;
 
 impl Theme {
+    /// In menu order, the default first.
     pub const ALL: [Theme; 6] = [
+        Self::Floating,
         Self::Graphite,
         Self::Dark,
         Self::Midnight,
         Self::Ember,
-        Self::Floating,
         Self::Light,
     ];
 

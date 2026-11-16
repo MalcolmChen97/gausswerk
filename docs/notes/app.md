@@ -638,10 +638,10 @@
   the scene renderer's composite (`Lighting::background_top`) when it draws meshes or an
   environment. Its top stays at most 40 in the dark themes, which `lit_pixels` in the tests
   takes as background. Other renders (bakes, captures) keep a flat `BACKGROUND_GRAY`.
-  The Floating theme (`Theme::floating`) draws the viewport under the whole window, the
-  panels being see-through cards over it (`floating_visuals`: panels 80% opaque, menus and
-  windows 96%, brighter text; Manrope and JetBrains Mono, variable fonts in
-  `assets/fonts` set to weights 500/450 with `FontTweak::coords`, their OFL notices
+  The Floating theme (`Theme::floating`, the default since 0.3) draws the viewport under
+  the whole window, the panels being see-through cards over it (`floating_visuals`: panels
+  80% opaque, menus and windows 96%, brighter text; Manrope and JetBrains Mono, variable
+  fonts in `assets/fonts` set to weights 500/450 with `FontTweak::coords`, their OFL notices
   appended in Help → Licenses; 7/10/14-point corners). `ui` reserves a `Backdrop` (two
   shape slots in the root painter, before any panel) that `viewport_tab` fills with the
   gradient and the scene. The viewport tab stays the viewport for the camera, tools,

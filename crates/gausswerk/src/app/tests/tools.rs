@@ -356,6 +356,14 @@ fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3
     gw_core::primitive::sh_dc_to_rgb(doc(harness).splats().sh_dc[i])
 }
 
+/// The center of the grid splat nearest (x, y). A one-point stroke on the
+/// Surface depth limit takes the surface at its center pixel only, and the
+/// gaps between the grid's splats have none (see the roadmap, Selection).
+fn grid_point(x: f32, y: f32) -> glam::Vec3 {
+    let snap = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() / 99.0 * 2.0 - 1.0;
+    glam::Vec3::new(snap(x), snap(y), 0.0)
+}
+
 /// Viewport pixels clearly greener than they are red.
 fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
@@ -434,7 +442,8 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     // Ctrl + click picks up the gray far from the stroke; painting with it
     // takes the stroke back toward gray.
     set_modifiers(&mut harness, Modifiers::COMMAND);
-    let far = screen_pos(&harness, glam::Vec3::new(0.0, 0.8, 0.0));
+    // (Picking up looks at the surface: on a splat, not between two.)
+    let far = screen_pos(&harness, grid_point(0.0, 0.8));
     drag(&mut harness, far, far);
     set_modifiers(&mut harness, Modifiers::NONE);
     assert_eq!(

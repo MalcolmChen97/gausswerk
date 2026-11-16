@@ -129,10 +129,13 @@ fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
     gpu.clone().map(WgpuSetup::Existing)
 }
 
-/// The app as it starts, with nothing open.
+/// The app as it starts, with nothing open, in the default (Floating) theme.
+/// The window is big enough for that theme's cards to show every tool in the
+/// strip and the options of every tool in the bar: a button scrolled out of
+/// sight still has its rect, and a click there lands on what covers it.
 fn empty_harness() -> Option<Harness<'static, GausswerkApp>> {
     let mut harness = Harness::builder()
-        .with_size([900.0, 600.0])
+        .with_size([1200.0, 800.0])
         .wgpu_setup(shared_gpu()?)
         .build_eframe(|cc| GausswerkApp::new(cc));
     harness.set_render_every_step(true);
@@ -337,7 +340,9 @@ fn doc<'a>(harness: &'a Harness<'_, GausswerkApp>) -> &'a Document {
 /// Viewport pixels that show something other than the background.
 fn lit_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
-    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    // A pixel in from the edges: in the Floating theme the viewport's edge
+    // touches the cards' antialiased borders.
+    let view = (harness.state().viewport_rect * harness.ctx.pixels_per_point()).shrink(1.0);
     image
         .enumerate_pixels()
         .filter(|&(x, y, p)| {

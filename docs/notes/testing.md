@@ -27,7 +27,9 @@
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo; with
   `--features wasm-plugins`, the example sandboxed plugin's panel, format, jobs and tools, built into
-  `target/wasm-example-tests`). `cargo test -p gw-plugin-wasm` needs no GPU: it draws
+  `target/wasm-example-tests`). The app runs in a 1200 × 800 window in its default
+  (Floating) theme: in a smaller one, tools and options scroll out of sight, and a
+  click at a hidden button's rect lands on what covers it. `cargo test -p gw-plugin-wasm` needs no GPU: it draws
   sandboxed panels with egui_kittest alone, reads and writes files with their formats,
   runs their jobs on threads of their own, applies and undoes their edits, and drives
   their tools with simulated pointer input.

@@ -787,6 +787,10 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
     for theme in [crate::theme::Theme::Light, crate::theme::Theme::Graphite] {
         theme.apply(&harness.ctx);
         harness.state_mut().theme = theme;
+        // Fonts set now take effect next frame (Floating's differ), and
+        // the layout moves once they do.
+        harness.step();
+        harness.step();
         for (yaw, pitch) in views.clone() {
             let camera = &mut harness.state_mut().camera;
             camera.yaw = yaw;
