@@ -6,10 +6,22 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
-## Unreleased
+## 0.3.0
 
 ### Added
 
+- **Floating theme, the new default**: the scene fills the whole window, with the panels,
+  bars and tabs as see-through rounded cards over it, and the part of the scene no card
+  covers works as the viewport. It has its own fonts (Manrope, JetBrains Mono). An app
+  that ran before keeps the theme it had: Window → Theme → Floating switches to it.
+- **Hide Panels** (Window menu, Ctrl+Space) leaves only the viewport with its tool strip
+  and options bar; a toast says how to get the panels back.
+- In the Floating theme, and while the panels are hidden, the running job shows in a
+  **tray card** at the viewport's bottom-left.
+- A finished job's toast offers **Undo** while its edit is still the latest.
+- X, Y and Z number fields (Transform, Lattice) have a stripe of their axis's color.
+- The web app shows a **loading screen** while it downloads, and says why if it can't
+  start.
 - **Zoom to the cursor** (Scene panel, off by default): the wheel and Ctrl + middle drag
   zoom towards what's under the cursor instead of the orbit point, which moves along.
 - **Measure from a plane.** The Measure tool has a From plane mode: click a flat surface
@@ -57,9 +69,31 @@ only.
   thread alone.
 - **Smaller downloads**: the Windows app is about a fifth smaller (51 → 40 MB) and the web
   app's download about 14% smaller, and decimating is a little faster.
+- **Lower memory peaks** when big edits add splats: duplicating 17.8M of a 19.8M-splat
+  scene peaks at 9.6 GB instead of 11.1, and loading it at 4.3 GB instead of 4.9.
 
 ### Plugin API
 
+- **Breaking: the helpers moved to a crate of their own, `gw-plugin-kit`**, and
+  `gw-plugin-api` keeps only the contract (traits, registry, contexts, requests). Add
+  `gw-plugin-kit` to your plugin's dependencies and import `widgets`, `gizmo`, `overlay`
+  (`to_screen`, `label`) and the surface pickers (`SurfacePicker`, `PlanePicker`) from
+  `gw_plugin_kit` instead.
+- **Breaking: `Document`'s fields are private.** Read through its methods (`splats()`,
+  `states()`, `layers()`, `layer_order()`, `layer_of()` …) and edit through those that mark
+  what they change and bump the revision themselves: `edit_splats` / `edit_states` (the
+  arrays as slices, marking the splats named), `set_flags`, `move_to_layer`, `layer_mut`,
+  `add_layer` and others. A command no longer marks dirty chunks itself.
+- **Breaking: `EditorContext::can_edit()`, `why_no_edit()` and `why_no_job()`** replace
+  its `selection_busy`, `running_job` and `can_edit` fields, and also count a project
+  being saved.
+- **Breaking: `Tool::shared_options`** replaces `uses_selection_settings`,
+  `uses_whole_gaussian`, `uses_depth_limit`, `uses_orientation` and
+  `uses_soft_selection`: return a `SharedOptions`, built from its `SELECTION` or
+  `TRANSFORM` preset (`SharedOptions { whole_gaussian: false, ..SharedOptions::SELECTION }`).
+- **Breaking: splat state flags are typed.** `SplatState`'s byte is private and its flags
+  are `StateFlags` (`has()`, `is_hidden()`, `is_locked()`, `toggle()`, `bits()` /
+  `from_bits()`); `set_flags`, `FlagSelected` and `ClearFlag` take `StateFlags`.
 - In `widgets`: `format_length` (lengths in m/cm when the scene's scale is known),
   `splat_style_ui` and `variation_ui` (how generated splats look), and `orientation_row`
   (the Global / Local axes switch).
@@ -160,6 +194,11 @@ only.
 - Sandboxed plugins run on wasmtime 50.0.1, which fixes four security advisories
   (RUSTSEC-2026-0420, -0422, -0423 and -0424).
 - A sandboxed plugin's call is no longer stopped up to 10 ms before its time limit.
+- Selecting, Select Similar, Select by Attributes and painting wait while a project is
+  being saved, as other edits do: started during a save, their edit was dropped.
+- A job whose result is applied on the GPU, such as a selection, could wait for it forever
+  when its toast appeared (seen with Select Brightest 10%, in the Edit menu of the example
+  sandboxed plugin `plugins/wasm-example`, which isn't part of the app).
 
 ## 0.2.0
 

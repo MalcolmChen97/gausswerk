@@ -677,7 +677,7 @@
   end shows the active tool's hint. A tool strip button's tooltip has the tool's name and
   key, its `description()` and its hint, one control per line. Help → Controls (F1) lists every control.
   The version (`CARGO_PKG_VERSION`, the workspace's) ends the window title ("file • —
-  Gausswerk 0.2.0", `app/project.rs::update_title`, and `main.rs`'s first title) and is in
+  Gausswerk 0.3.0", `app/project.rs::update_title`, and `main.rs`'s first title) and is in
   Help → About Gausswerk (`app/about.rs`, with a Copy version button for bug reports): the
   web has no window title (eframe ignores `ViewportCommand::Title` there). The command palette
   (`app/palette.rs`; Ctrl+K or Ctrl+Shift+P, the one menus show on the web, where Chrome

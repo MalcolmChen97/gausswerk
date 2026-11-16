@@ -11,7 +11,6 @@ gw-core.workspace = true
 glam.workspace = true
 egui = { version = "0.36.2", default-features = false }
 egui-phosphor = { version = "0.14.0", default-features = false, features = ["regular"] }
-mint = "0.5"
 transform-gizmo-egui = "0.11.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.140"

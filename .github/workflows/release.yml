@@ -1,7 +1,7 @@
 # Builds Windows, Linux and web packages when a `v*` tag is pushed, and attaches them to a
 # GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
 # To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit,
-# then `git tag v0.2.0 && git push origin main v0.2.0`.
+# then `git tag v0.3.0 && git push origin main v0.3.0`.
 name: Release
 on:
   push:
@@ -90,7 +90,7 @@ jobs:
         with: { path: src }
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
-      # The notes: the version's section of CHANGELOG.md, from its "## 0.2.0" heading to
+      # The notes: the version's section of CHANGELOG.md, from its "## 0.3.0" heading to
       # the next one; GitHub's generated notes if it has none.
       - name: Release notes
         run: |
