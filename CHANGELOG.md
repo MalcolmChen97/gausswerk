@@ -6,6 +6,8 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
+## Unreleased
+
 ## 0.3.0
 
 ### Added
