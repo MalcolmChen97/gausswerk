@@ -17,8 +17,8 @@
 //! browser's objects, which stay on the thread that made them. The calls
 //! are made as they're sent, on the UI thread, and their answers delivered
 //! the same way, so the rest of the host doesn't change; until each plugin
-//! gets a worker of its own (`docs/design/sandboxed-plugins.md`, "The web's
-//! engine: wcmp", step 4), the UI waits for them. A call there can't be
+//! gets a worker of its own (`docs/design/sandboxed-plugins.md`, "Open on
+//! the web"), the UI waits for them. A call there can't be
 //! stopped: one that ran over its time limit switches the plugin off once
 //! it returns, and each is marked while it runs ([`CallMarks`]), so one
 //! that never returns (the page hangs, and is closed) leaves its mark for
