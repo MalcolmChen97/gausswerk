@@ -44,12 +44,12 @@ Level tool (one click or three points; its Wall mode aligns the heading), crop v
 
 ## Walk
 
-- A better scale guess (5.8× too big on a metric 15M-splat scan). By hand, Measure → Set
+- A better scale guess (it's often far off on metric scans). By hand, Measure → Set
   length (units only) sets it.
-- Build the walk source off the UI thread too (~0.3 s for 15M splats), on a
+- Build the walk source off the UI thread too, on a
   `Document::snapshot`, with `CollisionSource::new` taking a `&Snapshot`.
   Selections bump the revision, so a selection made while walking costs one rebuild.
-- Faster tiles (cluster removal is ~25 % of a tile).
+- Faster tiles (cluster removal is a big part of a tile).
 - Smoother voxel-staircase walls.
 
 ## Plugin API
@@ -76,16 +76,16 @@ before a plugin gets rights it wasn't given.
 
 **Open:**
 
-- Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Plan: the web,
-  finding plugins, calls off the UI thread"):
+- Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Finding and
+  keeping plugins" and "Open on the web"):
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
     app, repositories (a catalog, after Blender's extensions). Installing from a file
     works everywhere.
   - Web: menus, panels and tools run on the page, where a call can't be stopped (only
     marked, so a plugin that hung the page is switched off at the next start); the
     single-threaded build runs formats and jobs there too. The threaded build's worker
-    apart (step 7) has its own open points: its calls aren't marked, data is copied
-    twice each way, about 8 MB per plugin worker.
+    apart has its own open points: its calls aren't marked, data is copied
+    twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - Drop the wcmp fork once upstream relaxes its wasm-bindgen pin, and `engine.rs`'s
     `without_jspi` for an option in wcmp's backend.
@@ -122,18 +122,18 @@ before a plugin gets rights it wasn't given.
 
 ### Decimate
 
-Asked for after a 10M → 1M porch bake came out as polka dots. The refit is done.
+Asked for after a big-to-small bake came out as polka dots. The refit is done.
 
 - A merge cost from the coverage/color error of the fitted merge, instead of Runnalls.
   Runnalls grows with mass, so all groups end up the same size; flat areas should get big,
   stretched splats and detail small ones.
 - Refit merged colors too.
-- Bake dense → decimate to a final budget in one job (adaptive bake). ~2.5 GB for 10M SH-3
-  splats, so maybe per part.
+- Bake dense → decimate to a final budget in one job (adaptive bake). The dense bake is
+  big, so maybe per part.
 
 ### Fill
 
-- Multithreaded (~1.1 s per 1M selected splats).
+- Multithreaded.
 - A coverage preview overlay.
 
 ## File formats
@@ -141,36 +141,35 @@ Asked for after a 10M → 1M porch bake came out as polka dots. The refit is don
 - glTF `KHR_gaussian_splatting` import/export.
 - PlayCanvas compressed PLY (`chunk` element, currently refused in `ply.rs`).
 - SOG: unbundled `meta.json` folders.
-- SOG: smaller files. Needs a better lossless WebP encoder: ours are 10–20 % bigger than
-  splat-transform's, and 2.5× on near-constant images.
+- SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
+  splat-transform's, by far on near-constant images.
 - Projects: keep a texture's or HDRI's original bytes, so saving again doesn't re-encode it.
 
 ## Rendering and performance
 
 ### Splat frame time
 
-The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwidth).
+The sort is now the biggest part.
 
 - Fewer key bits (24-bit log depth = 3 passes).
 - Fused count/scatter (onesweep).
 - Subgroups where available.
-- The draw (~6.5 ms, input-limited) might move to a compute rasterizer like Brush's.
+- The draw (input-limited) might move to a compute rasterizer like Brush's.
 
 ### Other
 
 - DX12 with FXC: every shader builds now (`fxc_tests` keeps it so), but FXC is slow on the big
-  ones: ~3 s each for `cs_project` and the splat vertex shader at start-up. wgpu's default
+  ones (`cs_project` and the splat vertex shader) at start-up. wgpu's default
   `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
   (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
-- Fewer full CPU passes per edit on huge scenes: they run in parallel now (~23 ms per
-  selection on 20M splats, 16 cores), but the single-threaded web build still does ~120 ms.
+- Fewer full CPU passes per edit on huge scenes: they run in parallel now, but the
+  single-threaded web build still does them on one thread.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
-- Lower memory peaks when big edits add splats. Duplicating 17.8M of the house scene's 19.8M
-  splats (SH 0) peaks at ~9.6 GB (~3.3 GB before it), ~7.7 GB after. What's
-  left is mostly GPU buffers, which Windows charges commit for: ~97 B per splat, sized for
-  1.25× the splats, and `SplatRenderer::resize` keeps the old ones (~1.9 GB) alive next to
-  the new (~4.6 GB) until its copy is done. Ideas:
+- Lower memory peaks when big edits add splats. Duplicating most of a big scene peaks at
+  about three times the memory it started with. What's left is mostly GPU buffers, which
+  Windows charges commit for: they're sized for 1.25× the splats, and
+  `SplatRenderer::resize` keeps the old ones alive next to the new until its copy is done. Ideas:
   - The scratch buffers (projected records 28 B, sort keys/values 16 B per splat) aren't
     copied: drop the old ones before making the new.
   - Less headroom when the growth itself is big (the 25 % is for repeated pastes).
