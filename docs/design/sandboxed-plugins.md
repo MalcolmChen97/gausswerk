@@ -773,17 +773,24 @@ How the contract changes from here:
 - Components are compiled with Cranelift when first loaded (about 35 ms for the
   example), then kept in the cache: about 3 times their `.wasm` size on disk, in the
   user's local (not roaming) cache folder.
-- Calls run on the UI thread: a menu item that reads every splat of a large cloud
-  freezes the UI while it runs (its 5 s time limit applies).
-- A job's copy of the document costs about 60 bytes per splat, made on the UI thread
-  when it starts, and up to 180 more for the higher SH if the job asks for them.
+- Natively, calls run on the plugin's own thread ("Calls off the UI thread", step 3), so
+  a menu item that reads every splat of a large cloud no longer freezes the UI; it holds
+  up that plugin's later calls instead (its 5 s time limit applies), and its answer comes
+  a frame or more after the call. On the web, menus, panels and tools still run on the
+  page, which waits for them (and can't stop one at its limit); so do formats and jobs
+  in the single-threaded build.
+- A call or job reads a `Document::snapshot`, which copies nothing when taken (step 2).
+  An edit made while one is held copies the part of the document it changes, the whole
+  cloud for one changed splat; calls are short and edits wait while a job runs, so it
+  should be rare.
 - An edit holds its values twice while it's checked and kept (the plugin's list, the
   host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
-- An active tool is called once per pointer move, on the UI thread, with the 5 s limit
-  of other calls; a hover that does real work (reading the document) slows the UI. Each
-  of its keys' events (a press, each repeat, a release) is a call too, and so is each
-  answered pick, of which a tool that picks while hovering gets about one per GPU
-  readback (a frame or a few), and each frame a gizmo is dragged and moves.
+- An active tool is called when the pointer moves, presses or releases, with the 5 s
+  limit of other calls; while an answer is to come only the latest move is kept, so a
+  slow hover lags behind the pointer rather than queueing. Each of its keys' events (a
+  press, each repeat, a release) is a call too, and so is each answered pick, of which a
+  tool that picks while hovering gets about one per GPU readback (a frame or a few), and
+  each frame a gizmo is dragged and moves.
 - A slider being dragged calls `update` and `view` once a frame; cheap for the example
   (a shader parameter changes), but a plugin doing real work per event should wait for
   `done`.
@@ -947,9 +954,10 @@ Not only the web's problem: the desktop finds plugins in a folder, and the web h
 
 ### Calls off the UI thread
 
-Every call into a plugin runs on the UI thread and returns before the frame goes on, so
-a heavy one freezes the app (see [Costs](#costs)). If instead the host sends a request
-and applies the answer when it comes, a plugin can run on a thread of its own natively
+Before this plan, every call into a plugin ran on the UI thread and returned before the
+frame went on, so a heavy one froze the app (natively, step 3 below has ended that). If
+instead the host sends a request and applies the answer when it comes, a plugin can run
+on a thread of its own natively
 and on a worker on the web (where terminating the worker is the time limit), the UI never
 waits, and both platforms share one way of calling. Jobs and formats work this way
 already; the component model's async (WASI 0.3) could later be used on the same model.
