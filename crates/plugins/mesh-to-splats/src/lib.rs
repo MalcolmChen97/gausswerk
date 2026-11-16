@@ -1,6 +1,5 @@
 //! The Mesh to Splats panel: bakes the active mesh layer, lit as the viewport
-//! shows it, into a splat layer that standard splat viewers can show (see
-//! `docs/design/mesh-to-splat.md`). The bake runs on the GPU, so the panel
+//! shows it, into a splat layer that standard splat viewers can show. The bake runs on the GPU, so the panel
 //! asks the app for it with a [`BakeRequest`].
 
 use gw_core::bake::{spacing_for_budget, surface_area};
@@ -40,6 +39,9 @@ impl Default for BakePanel {
     fn default() -> Self {
         Self {
             budget: 1_000_000,
+            // A splat's SH holds a sun highlight poorly: against the mesh
+            // render, ~29 dB at roughness 0.5 rising to ~40 at 0.8, where a
+            // diffuse surface gets ~42 (`scene::tests::baked_*`).
             min_roughness: 0.5,
             sky_occlusion: true,
             sun_size: 0.53,

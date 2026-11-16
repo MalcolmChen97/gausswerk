@@ -17,8 +17,6 @@ Open work, roughly by area. Move items out as they land.
 
 ### Relighting
 
-Design: `docs/design/relighting.md`.
-
 - Detect sunny captures. Luminance vs normal needs the normal's sign: try orienting by the
   scene up, or outward from local centroids.
 - Relit splats in "Capture from splats".
@@ -29,8 +27,6 @@ Design: `docs/design/relighting.md`.
 
 ## Scene setup
 
-Design: `docs/design/scene-setup.md`.
-
 **Done:** Level Scene, the pick API, Measure + Set length (with ΔX/ΔY/ΔZ and From plane), the
 Level tool (one click or three points; its Wall mode aligns the heading), crop volumes and the Align tool (point pairs).
 
@@ -38,16 +34,20 @@ Level tool (one click or three points; its Wall mode aligns the heading), crop v
 
 - Align: refine with ICP after the point pairs, or isolate a selection subject.
 - Draw the cut part ghosted while cropping.
-- Save measurements in projects.
-- Reference planes kept in the document, shared by tools (plane crop, select by side,
-  section view, mirror): see the end of section 1 of the design.
+- Save measurements in projects (as annotations); snap Measure to mesh vertices.
+- Crops on mesh layers.
+- Reference planes kept in the document (named, shown, saved in `.gwproj`, in world or
+  layer space), made with `PlanePicker` and shared by tools: a plane crop (a half-space),
+  select by side, a section view, mirroring, aligning scans by matching planes, snapping,
+  Measure from a saved plane. Worth designing once a second of those is wanted; until
+  then a plane lives in the tool that made it.
 
 ## Walk
 
 - A better scale guess (5.8× too big on a metric 15M-splat scan). By hand, Measure → Set
   length (units only) sets it.
 - Build the walk source off the UI thread too (~0.3 s for 15M splats), on a
-  `Document::snapshot` (`editing.md`), with `CollisionSource::new` taking a `&Snapshot`.
+  `Document::snapshot`, with `CollisionSource::new` taking a `&Snapshot`.
   Selections bump the revision, so a selection made while walking costs one rebuild.
 - Faster tiles (cluster removal is ~25 % of a tile).
 - Smoother voxel-staircase walls.
@@ -143,6 +143,7 @@ Asked for after a 10M → 1M porch bake came out as polka dots. The refit is don
 - SOG: unbundled `meta.json` folders.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours are 10–20 % bigger than
   splat-transform's, and 2.5× on near-constant images.
+- Projects: keep a texture's or HDRI's original bytes, so saving again doesn't re-encode it.
 
 ## Rendering and performance
 
@@ -166,7 +167,7 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
 - Lower memory peaks when big edits add splats. Duplicating 17.8M of the house scene's 19.8M
-  splats (SH 0) peaks at ~9.6 GB (~3.3 GB before it), ~7.7 GB after (see `splats.md`). What's
+  splats (SH 0) peaks at ~9.6 GB (~3.3 GB before it), ~7.7 GB after. What's
   left is mostly GPU buffers, which Windows charges commit for: ~97 B per splat, sized for
   1.25× the splats, and `SplatRenderer::resize` keeps the old ones (~1.9 GB) alive next to
   the new (~4.6 GB) until its copy is done. Ideas:
@@ -181,8 +182,6 @@ The sort is now the biggest part (~4.8 ms for 14.5M keys, ~1/3 of memory bandwid
 
 ## Command line
 
-Notes: `docs/notes/cli.md`.
-
 - Cleanup steps: apply a project's crops, delete by attribute rules (opacity, scale, …),
   crop by box/sphere.
 - Formats through the plugin registry (plugins' formats too), once it can be built without
@@ -194,7 +193,7 @@ Notes: `docs/notes/cli.md`.
 
 - The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
   parallel loops on a rayon pool of workers, the UI thread's loops on a pool of it and
-  workers; see `app.md`) is in place. Open:
+  workers) is in place. Open:
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can now go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
@@ -203,6 +202,9 @@ Notes: `docs/notes/cli.md`.
 ## Editing tools
 
 - Gizmo snapping, and orientations beyond Global and Local (view, surface normal).
+- Trackpad gestures (two fingers orbit, Shift + two fingers pan, pinch zoom).
+- A key-remapping UI: the default bindings in one table that the Controls window and the
+  hints read from.
 - Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's
   field, `gw_core::soft`, as Move/Rotate/Scale use it), multithreaded apply.
 
@@ -226,7 +228,8 @@ selected faces, painting faces.
 
 **Open:**
 
-- Save face flags (hidden, locked) in projects.
+- Save face flags (hidden, locked) and the face selection in projects.
+- Cut, copy and paste of faces (splats only now).
 - A cheaper drag preview for faces of big meshes (index subsets moved by the draw matrix).
 - A live preview while painting faces.
 - Leave hidden faces out of the bake.
@@ -234,23 +237,22 @@ selected faces, painting faces.
 
 ### Mesh-to-splat
 
-Design: `docs/design/mesh-to-splat.md`.
-
 - More than one GPU batch in flight, if the frame-paced bake is slow.
 - Spacing from the scene's splat size.
 - Two-sided shading for double-sided thin geometry (now mirrored).
 - Scene splats in the sun's (and sky) maps.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
+- A short training pass against renders of the mesh, starting from the bake: it would fix
+  the blending between overlapping splats, which the per-splat fit ignores.
+- Shadows from the object onto the scene: darken nearby scene splats by a visibility
+  ratio, as an undoable command.
 
 ## Splats to mesh
 
-Design: `docs/design/capture-priors.md`. Uses the capture (COLMAP cameras, LichtFeld MoGe-2
-depth/normal priors, pinhole + OPENCV) for free-space carving, a TSDF field and normal
-refinement.
-
-**Done:** stages 1–4 (the capture data, view depth renders, the views in the field, depth
-priors) and stage 5 (normal priors; house: reference → mesh median 2.38 → 2.05 cm).
+**Done:** meshing with the capture (COLMAP cameras, LichtFeld MoGe-2 depth and normal
+priors): view depth renders, free-space carving, a TSDF field, depth priors, sharpening with
+normal priors.
 
 **Open:**
 
@@ -265,7 +267,13 @@ priors) and stage 5 (normal priors; house: reference → mesh median 2.38 → 2.
   - Open mode skips the fill, so it's unaffected.
 - Harsh color transitions in some meshes (simplifier color weight? surfaces between
   differently colored splat layers?).
-- Textures baked from the splats instead of vertex colors.
+- Textures baked from the splats instead of vertex colors, or from the capture's photos
+  (the best view per face, seam levelling as in Waechter et al. 2014, exposure evened out
+  across photos).
+- Fisheye captures: render several pinhole faces (as LichtFeld does) or a cube.
+- Can free-space carving remove what users want kept (thin glass, net curtains)? Maybe a
+  per-layer opt-out.
+- The weight of priors against splat depth: one number now; from each view's anchor fit?
 - A sparse field (only bricks near splats), so empty tiles cost nothing.
 - Multithread the flood fill and Surface Nets.
 - Optimal (solved) vertex placement when simplifying.

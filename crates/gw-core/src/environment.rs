@@ -6,7 +6,9 @@ use crate::mesh::Id;
 /// How HDR colors (meshes, relit splats) are mapped to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToneMapping {
-    /// Khronos PBR Neutral: base colors stay true, highlights roll off.
+    /// Khronos PBR Neutral: base colors stay true, highlights roll off. The
+    /// default: it's the identity below ~0.76, so meshes match the splats
+    /// next to them, which aren't tone-mapped unless relit.
     #[default]
     Neutral,
     /// Filmic ACES curve: more contrast, saturated colors shift.

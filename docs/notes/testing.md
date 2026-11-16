@@ -19,8 +19,7 @@
   against ~2,000 broken copies of a small valid file each: cut short, bytes changed, huge
   counts in headers, numbers in text replaced. A reader may refuse them, never panic, and
   never ask for more than 256 MB at once (a capped global allocator, which names the case
-  and prints a backtrace before the binary aborts). Fixed seed, ~2 s. What it found and
-  how each was fixed is in `files.md`, "Broken files".
+  and prints a backtrace before the binary aborts). Fixed seed, ~2 s.
 - `gausswerk/src/app/tests.rs` and `tests/*.rs` (a module per area: selection, shell,
   camera, transform, layers, meshes, lighting, tools, third-party plugins; the shared
   helpers in `tests.rs`): end-to-end UI tests with `egui_kittest` (real app, wgpu,
@@ -33,25 +32,37 @@
   sandboxed panels with egui_kittest alone, reads and writes files with their formats,
   runs their jobs on threads of their own, applies and undoes their edits, and drives
   their tools with simulated pointer input.
-  `GAUSSWERK_TEST_SHOTS=<dir>` saves frames. `GAUSSWERK_TEST_PLY=<file> cargo test --release -p
-  gausswerk -- --ignored --nocapture` times selection, transforms, duplicate/undo and hide on a
-  real scene. On the 19.8M-splat house scene a small edit cost ~100–150 ms on top of a ~120 ms
-  test frame, mostly CPU passes over all splats (counts, selection center, command building),
-  before those passes ran in parallel (now ~10–60 ms; numbers in `editing.md`). The test
-  peaks at ~9.6 GB (house scene, 19.8M splats; was ~11 GB, see `splats.md`).
-  `cargo test --release -p gw-core --test edit_timing -- --ignored --nocapture` times those
-  passes alone, with no GPU (see `editing.md`).
-  `GAUSSWERK_TEST_MESH=<file> [GAUSSWERK_TEST_HDRI=<file>] GAUSSWERK_TEST_SHOTS=<dir> cargo
-  test -p gausswerk -- --ignored real_mesh` renders a real mesh (Khronos DamagedHelmet works).
-  `GAUSSWERK_TEST_PLY=<file> [GAUSSWERK_TEST_UP=+z] [GAUSSWERK_TEST_UNITS=0.035]
-  GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored --nocapture
-  real_scene_walk` drops a walker above the scene's middle and walks (the house is +Z up).
-  `GAUSSWERK_TEST_PROJECT=<file.gwproj> cargo test --release -p gausswerk -- --ignored --nocapture
-  real_project_pick_latency` times the Measure tool's hover picks (house `splat.gwproj`, 1600×1000:
-  ~21 ms frames, a pick answered in 2 frames; ~5 GB peak memory). `real_project_contact_shadows`
-  (same variables plus `GAUSSWERK_TEST_SHOTS`) renders the project's saved view with and without
-  contact shadows, and `contact_dark.png`: how much they darken each pixel (white = 50 %+);
-  house debug project ~3 GB peak.
+- Real-scene tests and timings are `#[ignore]`d; run one with `cargo test --release -p <crate>
+  -- --ignored --nocapture <name>` and the variables it needs (its `ignore` reason names
+  them; the optional ones are read at its top). `GAUSSWERK_TEST_SHOTS=<dir>` saves frames
+  where a test draws any. Memory: the house scene (19.8M splats) peaks at ~9.6 GB in
+  `large_scene_selection_timing`, its project at ~5 GB in `real_project_pick_latency` and
+  ~3 GB in `real_project_contact_shadows`; check before running one beside other work.
+
+  | Crate | Test | Variables |
+  |---|---|---|
+  | gausswerk | `large_scene_selection_timing` (selection, transforms, duplicate, hide) | `_PLY` |
+  | gausswerk | `real_scene_walk`, `real_scene_relit` | `_PLY`, `_UP` (+z for the house), `_UNITS` |
+  | gausswerk | `real_project_pick_latency`, `real_project_contact_shadows` | `_PROJECT` |
+  | gausswerk | `real_mesh_renders` (DamagedHelmet works) | `_MESH`, `_HDRI`, `_UP`, `_YAW`, `_PITCH`, `_ZOOM` |
+  | gausswerk | `real_splats_to_mesh` | `_SPLATS`, `_RES`, `_MODE`, `_FIT`, `_SIMPLIFY`, `_ZOOM`, `_PITCH` |
+  | gausswerk | `real_splats_decimate` | `_SPLATS`, `_SHARE`, `_COLOR`, `_ZOOM` |
+  | gausswerk | `face_image_timing` | none |
+  | gw-core | `selection_edit_timing` (`--test edit_timing`, CPU only) | `GW_TIMING_SPLATS` (20M, ~1.2 GB) |
+  | gw-core | `face_selection_timing` | none |
+  | gw-io | `real_capture`, `real_export` | `_CAPTURE`, `_EXPORT` (an empty folder) |
+  | gw-io | `real_project_round_trip` | `_SPLATS`, `_SH3_LAYER` |
+  | gw-render | `real_view_depth` | `_SPLATS`, `_CAPTURE`, `_SIZE`, `_VIEWS` |
+  | gw-render | `real_mesh_with_views` | `_PROJECT` or `_SPLATS`, `_CAPTURE`, `_LAYER`, `_CELLS`, `_REFERENCE`, `_OUT` |
+  | gw-render | `real_mesh_shots`, `real_mesh_diff` | `_MESHES` (`a.ply;b.ply`), `_CAPTURE`, `_VIEW`, `_BACK`, `_DIFF`, `_OUT` |
+  | gw-render | `histogram_timing`, `contact_shadow_timing` | `_SPLATS_N` |
+  | gw-plugin-capture | `real_frame` | `_SPLATS`, `_CAPTURE` |
+  | gw-plugin-fill | `large_fill_timing` | none |
+
+  `_X` is short for `GAUSSWERK_TEST_X`. Benchmarks outside the tests:
+  `gw-render/examples/render_bench.rs` (a `.gwproj`'s saved camera, GPU timestamps;
+  `RELIGHT=1`), `ops/collision/examples/collision.rs` (walk tiles around a file's middle;
+  `ALL=1` for every tile), and `gw-io`'s examples (`inspect`, `convert`, `sh_bands`).
 - Driving the web app (`automation.rs`, feature `automation`: `trunk serve --features
   automation`, also with `trunk-threads.sh`): `window.gausswerk` reads the UI through egui's
   AccessKit tree, queried with `kittest` as the egui_kittest tests do (an egui `Plugin` copies
@@ -82,7 +93,7 @@
   some HLSL that DXC, Vulkan and WebGPU take: a dynamically indexed array inside a struct
   can't be written (`X3500`; the lattice weights once hit it, which kept splats, picking,
   selection and sky light from building on DX12). gw-render's `fxc_tests` (Windows only, no
-  GPU, ~12 s in debug) translates every entry point to HLSL with naga as wgpu does and
+  GPU) translates every entry point to HLSL with naga as wgpu does and
   compiles it with `d3dcompiler_47.dll`; a new shader module goes into its `modules()`.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).

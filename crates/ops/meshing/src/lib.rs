@@ -133,6 +133,7 @@ impl Default for MeshSettings {
             min_opacity: 0.05,
             fit: false,
             simplify: 0.3,
+            // At 1 the simplifier merged a house's tile and brick texture away.
             color_detail: 3.0,
             tile: 0,
             sharpen: true,

@@ -185,6 +185,10 @@ impl MeshPanel {
                     ViewPick::All,
                     priors,
                 );
+                // Without the Mip filter (`ViewRequest::new`'s default): the
+                // field widens splats without dimming them, and views drawn
+                // dimmed saw through sub-pixel bars (porch railings), so the
+                // free space and the TSDF carved them away.
                 let request = ViewRequest {
                     only_selected: source.from_selection,
                     ..ViewRequest::new(views.cameras(), ViewOutput::Depth)

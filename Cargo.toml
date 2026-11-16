@@ -145,6 +145,12 @@ codegen-units = 1
 # Not `strip` here: in wasm it also removes the section that tells wasm-opt
 # which features the module uses, and wasm-opt then rejects it. release.yml
 # strips the native builds (CARGO_PROFILE_DIST_STRIP).
+#
+# Tried and not taken: `opt-level = "s"` for everything (exe ~33 MB) slowed
+# decimating ~20% and SOG writing ~50%; `panic = "abort"` (~34 MB) would end
+# the app when a save, format or job panics, which is caught now
+# (`catch_unwind` in the loader and gw-threads); leaving out wgpu's GL backend
+# saved 0.6 MB; `wasm-opt --converge` 0.08% for 12 minutes instead of one.
 
 # The sandboxed plugins' engines optimized for size: over a third of the Windows
 # exe is wasmtime and Cranelift (17 MB; 4.6 MB less this way). The code Cranelift makes
