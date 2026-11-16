@@ -1,5 +1,5 @@
 //! Measuring on the surface, and giving the scene its real-world scale from
-//! one measurement (Set length). See `docs/design/scene-setup.md`.
+//! one measurement (Set length).
 //!
 //! Two modes: Distance measures between clicked points (a chain of them),
 //! with each segment's ΔX, ΔY and ΔZ; From plane fits the plane of the

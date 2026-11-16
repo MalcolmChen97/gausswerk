@@ -2,7 +2,7 @@
 //! that keep what's inside them or cut it away. One volume at a time is
 //! edited: face handles resize it, a gizmo moves and turns it, and pressing
 //! another volume's handle edits that one. Apply turns the cut into deleted
-//! splats. See `docs/design/scene-setup.md`.
+//! splats.
 
 use glam::{Mat4, Vec3};
 use gw_core::crop::{ApplyCrop, Crop, CropShape, CropVolume, fit_box};

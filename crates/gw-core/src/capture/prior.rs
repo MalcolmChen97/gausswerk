@@ -1,6 +1,6 @@
-//! Depth priors for meshing (stage 4 of `docs/design/capture-priors.md`): a
+//! Depth priors for meshing: a
 //! view's prior where its splats show no surface, so meshing can fill spots
-//! the splats left thin. And normal priors (stage 5), which weigh the views'
+//! the splats left thin. And normal priors, which weigh the views'
 //! rays and sharpen the mesh ([`ViewMap::add_normals`]).
 //!
 //! A prior anchored to the sparse points is a few percent off, and not

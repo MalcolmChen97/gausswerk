@@ -1,7 +1,7 @@
 //! The Capture panel: attaching the capture a splat layer was trained from
 //! (a COLMAP dataset with optional depth and normal priors), checking the
 //! splats' depth against it, and drawing its cameras in the viewport. Also
-//! File → Attach Capture (COLMAP)…. See `docs/design/capture-priors.md`.
+//! File → Attach Capture (COLMAP)….
 
 pub mod frame;
 

@@ -1,4 +1,4 @@
-//! Relighting splats (`docs/design/relighting.md`): each relit splat's
+//! Relighting splats: each relit splat's
 //! diffuse color is scaled by the light the scene's environment and sun give
 //! a surface facing its normal, divided by the light a reference overcast sky
 //! gave it when it was captured. Occlusion in the capture is in both and

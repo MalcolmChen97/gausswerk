@@ -5,9 +5,9 @@ about keeping features apart: a new one should touch its own crate and little el
 
 The rules in full are in [AGENTS.md](AGENTS.md) (written for coding agents, and as binding
 for people). How to add a feature through the plugin API is in
-[docs/plugins.md](docs/plugins.md), and how each existing area works is in
-[docs/notes/](docs/notes/), one note per area. Read the note for the area you're changing
-before you change it.
+[docs/plugins.md](docs/plugins.md). How each existing area works is in its code: module
+docs, and comments where the reason for a choice isn't obvious. Open work is in
+[docs/notes/roadmap.md](docs/notes/roadmap.md).
 
 ## Setting up
 
@@ -85,8 +85,9 @@ If you changed dependencies, also regenerate the notices the app shows:
 
 ## Docs
 
-- Update the note in `docs/notes/` for the area you changed, and `docs/plugins.md` when the
-  plugin API changes.
+- Explain a non-obvious choice in a comment next to its code, above all what was tried and
+  didn't work. Update `docs/plugins.md` when the plugin API changes, and
+  `docs/notes/roadmap.md` with what your change finishes or leaves open.
 - Add a line to `CHANGELOG.md` under "Unreleased", in the section it belongs to (Added,
   Changed, Plugin API, Sandboxed plugins, Fixed). Write it for users: what they can do now,
   not how it's done.

@@ -1,7 +1,6 @@
 //! The capture a splat layer was trained from: COLMAP cameras and sparse
 //! points, and optionally per-image depth and normal priors (monocular
-//! estimates). Meshing can use it where the splats alone are unsure; see
-//! `docs/design/capture-priors.md`.
+//! estimates). Meshing can use it where the splats alone are unsure.
 //!
 //! A capture lives in the frame the layer's splats were trained in, i.e. the
 //! layer's local space: the layer's transform applies to it as to its splats.

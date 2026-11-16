@@ -1,4 +1,4 @@
-//! Baking meshes into splats (see `docs/design/mesh-to-splat.md`). This
+//! Baking meshes into splats. This
 //! module places the splats: where they go on the mesh surface, how they're
 //! oriented and sized, and the surface attributes a shader needs to shade
 //! them (normals, tangents, texture coordinates and their footprint). The

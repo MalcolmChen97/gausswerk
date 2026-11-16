@@ -1,7 +1,6 @@
 //! Planes in the scene, and finding the plane of the surface around a point:
 //! from the splats drawn near it, or the mesh faces there. Measure (From
-//! plane) and Level use them through `gw_plugin_kit::PlanePicker`. See
-//! `docs/design/scene-setup.md`.
+//! plane) and Level use them through `gw_plugin_kit::PlanePicker`.
 
 use glam::{Mat3, Vec3};
 use rayon::prelude::*;

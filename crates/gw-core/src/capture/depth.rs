@@ -1,5 +1,4 @@
-//! Depth maps of the splats as a capture's views see them (stage 2 of
-//! `docs/design/capture-priors.md`): the pinhole camera each view is drawn
+//! Depth maps of the splats as a capture's views see them: the pinhole camera each view is drawn
 //! with, resampling a distorted lens's pixels from that pinhole render, and
 //! comparing a map with the view's depth prior.
 //!

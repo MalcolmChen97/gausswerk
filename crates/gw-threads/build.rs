@@ -1,6 +1,6 @@
 //! Sets `cfg(threads)`: there are threads besides the calling one. Always
 //! natively; on the web only in the threaded build, which turns on the
-//! `atomics` target feature (see docs/notes/app.md).
+//! `atomics` target feature (`crates/gausswerk/trunk-threads.sh`).
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(threads)");

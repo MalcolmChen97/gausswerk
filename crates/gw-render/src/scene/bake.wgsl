@@ -1,4 +1,4 @@
-// Baking mesh shading into splat colors (docs/design/mesh-to-splat.md). Each
+// Baking mesh shading into splat colors. Each
 // invocation takes one sample placed on a mesh (gw_core::bake::Sample),
 // samples its material, lights it from many directions, maps the light to
 // display colors as the viewport does, and fits degree-3 spherical harmonics.

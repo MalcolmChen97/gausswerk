@@ -1,5 +1,4 @@
-//! What a capture's views add to meshing (stage 3 of
-//! `docs/design/capture-priors.md`). Each view's map of the splats' surface
+//! What a capture's views add to meshing. Each view's map of the splats' surface
 //! depth ([`ViewMaps`]) says where the surface is, seen from where, and that
 //! the space between the camera and it is empty:
 //!
@@ -844,8 +843,7 @@ struct NormalSample {
     weight: f32,
 }
 
-/// Sharpens a tile's surface with the views' normal priors (stage 5 of
-/// `docs/design/capture-priors.md`): each vertex goes to where the planes
+/// Sharpens a tile's surface with the views' normal priors: each vertex goes to where the planes
 /// of the views' surface samples within [`SHARPEN_RADIUS`] cells of it
 /// meet (their point from the splats' or the depth prior's depth, their
 /// normal from the normal prior), least squares, held a little where it

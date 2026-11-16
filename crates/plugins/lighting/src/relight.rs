@@ -1,5 +1,5 @@
 //! What relighting can't do well, measured on the splats so the UI can say
-//! so (`docs/design/relighting.md`). Relighting treats every splat as a matte
+//! so. Relighting treats every splat as a matte
 //! surface; splats whose color changes with the viewing angle (reflections,
 //! shiny materials) keep their captured highlights in place.
 

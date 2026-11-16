@@ -2,8 +2,7 @@
 //! everywhere (drawing, picking, selecting, export, collision), until the
 //! crop is applied (the cut splats become deleted) or removed. A crop is a
 //! list of volumes, each keeping what's inside it or cutting it away, so
-//! several boxes can trim a layer that no single box fits. See
-//! `docs/design/scene-setup.md`.
+//! several boxes can trim a layer that no single box fits.
 
 use glam::Vec3;
 

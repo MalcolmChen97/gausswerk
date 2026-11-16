@@ -150,7 +150,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - End-to-end UI tests live in `gausswerk/src/app/tests/` (`egui_kittest`, real app + wgpu), a
   module per area; helpers more than one area uses are in `app/tests.rs`.
   Real-scene tests are `#[ignore]`d and driven by `GAUSSWERK_TEST_*` variables; see
-  `docs/notes/testing.md` and the area notes for each one.
+  `docs/notes/testing.md`, which lists them.
 
 ## Gotchas
 
@@ -173,24 +173,17 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   (perl treats it as alternation); use the editor tool instead.
 - glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
-## Feature notes
+## Docs
 
-How to add a feature through the plugin API (tools, panels, menu items, formats, GPU
-filters, state) is in `docs/plugins.md`; keep it in step when the API changes. Detailed
-notes on how each implemented feature works (types, shaders, design choices,
-measured timings) are in `docs/notes/`. Read the one for the area you're working in, and
-keep it up to date when you change that area. Longer designs are in `docs/design/`.
+The code is the reference for how a feature works: module docs say what a module is for,
+and comments say why where it isn't obvious. Put the reason for a choice next to the code
+it explains, above all what was tried and didn't work (so nobody tries it again), rather
+than in a separate document. Keep measured timings out of comments unless the code depends
+on them; a test or example that measures them is better.
 
-| Note | Covers |
+| Doc | Covers |
 |---|---|
-| `files.md` | Open/save pipeline, `.gwproj` projects, unsaved changes, splat/mesh formats |
-| `splats.md` | Layers, SH bands per layer, splat rendering pipeline + timings, incremental GPU sync |
-| `editing.md` | Commands/undo, selection shapes and depth limits, select by attributes / Similar, axes, lattice, paint |
-| `generate-process.md` | Primitives, Fill Holes, Decimate |
-| `meshes.md` | Mesh data model, scene renderer (PBR, IBL, shadows), mesh-to-splat bake |
-| `lighting.md` | Lighting panel, environment capture, relighting, sun/sky occlusion, contact shadows |
-| `meshing.md` | Splats to mesh, COLMAP captures, view depth, meshing with views and depth priors |
-| `app.md` | Background jobs, plugin API, focus, camera, walk + collision, UI/dock/toolbar, Windows, icon, web |
-| `cli.md` | `gwcli`: info, run steps and their order, batches, merging, outputs |
-| `testing.md` | Test setup and the real-scene test commands |
-| `roadmap.md` | Next steps and open work |
+| `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
+| `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |
+| `docs/notes/testing.md` | Test setup, CI, the real-scene tests and their variables, driving the web app |
+| `docs/design/` | Designs for work still open: one is deleted (its leftovers moved to the roadmap) once its work is done |

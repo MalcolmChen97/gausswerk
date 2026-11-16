@@ -14,7 +14,7 @@
 //! depth min–max normalized per image) and `depth/depth_anchors.json` with a
 //! per-image fit of the depth to the sparse points. We fit our own anchors on
 //! a sample of images, use the file's for all if they agree, and otherwise
-//! fit every image ourselves. See `docs/design/capture-priors.md`.
+//! fit every image ourselves.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

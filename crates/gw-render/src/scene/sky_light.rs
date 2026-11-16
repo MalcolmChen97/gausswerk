@@ -1,4 +1,4 @@
-//! Sky occlusion of relit splats (`docs/design/relighting.md`, stage 3):
+//! Sky occlusion of relit splats:
 //! how much of the sky each splat sees, and where, so the new light reaches
 //! it as the captured light did. A splat under eaves saw half the overcast
 //! sky; under a new sky it still sees half, but the sun reaches it fully.

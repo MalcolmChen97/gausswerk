@@ -4,8 +4,7 @@
 //! Its Wall mode then sets the heading: it turns the scene about up only, so
 //! a clicked wall (one click, two points along it or three on it) faces
 //! along a horizontal axis.
-//! See `docs/design/scene-setup.md`; Level Scene in the Transform panel does
-//! the same from a selected patch.
+//! Level Scene in the Transform panel does the same from a selected patch.
 
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, horizontal_axes, nearest_axis};

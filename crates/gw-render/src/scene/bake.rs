@@ -1,7 +1,7 @@
 //! Baking lit meshes into splat colors on the GPU (`bake.wgsl`): each
 //! sample placed by `gw_core::bake::place` is shaded with the mesh pass's own
 //! lighting from many directions and fitted with degree-3 spherical
-//! harmonics. See `docs/design/mesh-to-splat.md`.
+//! harmonics.
 
 use std::ops::Range;
 use std::sync::Arc;

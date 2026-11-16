@@ -1,6 +1,5 @@
 //! Project files (`.gwproj`): a whole scene with its layers and editor state,
-//! to carry on working in a later session. Design notes in
-//! `docs/design/project-files.md`.
+//! to carry on working in a later session.
 //!
 //! A project is a zip of stored (uncompressed) entries, so big ones read
 //! straight out of the file's bytes and every part is an ordinary file:

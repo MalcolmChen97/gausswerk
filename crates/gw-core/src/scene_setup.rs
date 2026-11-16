@@ -1,6 +1,6 @@
 //! Setting a scene up after import: levelling it (turning every layer so a
 //! flat patch, a floor, lies square to the up axis) and giving it a real-world
-//! scale from a measured length. See `docs/design/scene-setup.md`.
+//! scale from a measured length.
 
 use glam::{Mat3, Quat, Vec3};
 

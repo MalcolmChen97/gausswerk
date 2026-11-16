@@ -7,7 +7,7 @@ fn main() {
 
     // `cfg(threads)`: work can run on other threads (`src/threads.rs`).
     // Always natively; on the web only in the threaded build, which turns
-    // on the `atomics` target feature (see docs/notes/app.md).
+    // on the `atomics` target feature (`trunk-threads.sh`).
     println!("cargo:rustc-check-cfg=cfg(threads)");
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let atomics = std::env::var("CARGO_CFG_TARGET_FEATURE")
