@@ -111,12 +111,6 @@ before a plugin gets rights it wasn't given.
 
 - Translucent surfaces have no opaque fragment, so nothing limits there.
 - Meshes don't count as surface yet.
-- A one-point stroke (a click of Brush Select or Paint, Paint's Ctrl+click pick-up, which
-  always looks at the surface) takes the surface at its center pixel only
-  (`select.wgsl`'s `in_ball`): there, a gap between splats or a hole in the scan means
-  no hits, even with splats all around under the brush. Look for the surface within the
-  brush's radius instead, e.g. the nearest depth found, once per step rather than per
-  splat.
 
 ## Generate and process
 

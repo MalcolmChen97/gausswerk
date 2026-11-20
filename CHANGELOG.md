@@ -19,6 +19,10 @@ only.
   the splats in 8 bits per channel, rounding after every one, so many faint overlapping
   splats (a sky dome, say) showed swirls and steps; it now blends them in 16-bit floats,
   as SuperSplat does. Views drawn for plugins are blended the same way.
+- **A brush click over a gap selects again.** With the Surface depth limit, a click of
+  Brush Select or Paint (and Paint's Ctrl+click pick-up) over a gap between splats or a
+  hole in the scan selected nothing, even with splats all around under the brush. It
+  now takes the surface nearest the click within the brush.
 - PLY files whose header says `comment SplatRenderMode: mip` (trained with anti-aliasing,
   without Mip-Splatting's `filter_3D` column) now turn on the anti-aliasing filter when
   opened.

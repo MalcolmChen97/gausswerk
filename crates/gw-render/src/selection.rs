@@ -3,7 +3,9 @@
 //! undoable command.
 //!
 //! A click (`SelectionShape::Click`) lists the splats under its pixel instead,
-//! and a second pass (`choose`, one workgroup) marks the one seen there.
+//! and a second pass (`choose`, one workgroup) marks the one seen there. A
+//! brush step on the surface has a pass before (`brush_ends`) that finds the
+//! surface at its two ends.
 //!
 //! Two viewport-sized images help: the surface (view depth of the nearest
 //! fairly opaque splat per pixel, drawn by `SplatRenderer::prepare` for the
@@ -71,6 +73,8 @@ pub(crate) struct SelectPipeline {
     pipeline: wgpu::ComputePipeline,
     /// Picks a click's splat from the candidates `pipeline` listed.
     choose: wgpu::ComputePipeline,
+    /// Finds the surface at a brush step's ends, before `pipeline`.
+    brush_ends: wgpu::ComputePipeline,
 }
 
 impl SelectPipeline {
@@ -93,6 +97,7 @@ impl SelectPipeline {
         Self {
             pipeline: entry("splat selection", "main"),
             choose: entry("splat click choice", "choose"),
+            brush_ends: entry("brush surface ends", "brush_ends"),
         }
     }
 }
@@ -117,6 +122,9 @@ pub(crate) struct SelectTargets {
     pub surface_depth: wgpu::TextureView,
     mask: wgpu::Texture,
     bind_group: wgpu::BindGroup,
+    /// The surface alone, for `brush_ends` (its derived layout has only
+    /// the bindings it uses).
+    ends_bind_group: wgpu::BindGroup,
     /// What the surface image was drawn for; `None` = not drawn yet.
     pub surface_for: Option<SurfaceKey>,
 }
@@ -172,12 +180,21 @@ impl SelectTargets {
                 },
             ],
         });
+        let ends_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("brush surface ends image"),
+            layout: &pipeline.brush_ends.get_bind_group_layout(1),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&surface),
+            }],
+        });
         Self {
             size,
             surface,
             surface_depth,
             mask,
             bind_group,
+            ends_bind_group,
             surface_for: None,
         }
     }
@@ -193,6 +210,8 @@ pub(crate) struct SelectionBuffers {
     bind_group: wgpu::BindGroup,
     /// For `choose`, whose (derived) layout has only the bindings it uses.
     choose_bind_group: wgpu::BindGroup,
+    /// For `brush_ends`, likewise.
+    ends_bind_group: wgpu::BindGroup,
     /// Made for the viewport size of the first selection, remade when it changes.
     targets: Option<SelectTargets>,
     readback: Readback,
@@ -251,14 +270,30 @@ impl SelectionBuffers {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let entries = [&params, centers, covs, state, &hits, layers, &candidates]
-            .into_iter()
-            .enumerate()
-            .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding: binding as u32,
-                resource: buffer.as_entire_binding(),
-            })
-            .collect::<Vec<_>>();
+        // The brush step's surface depth at its two ends (`ends`).
+        let ends = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("brush surface ends"),
+            size: 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let entries = [
+            &params,
+            centers,
+            covs,
+            state,
+            &hits,
+            layers,
+            &candidates,
+            &ends,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+            binding: binding as u32,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect::<Vec<_>>();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat selection"),
             layout: &pipeline.pipeline.get_bind_group_layout(0),
@@ -269,12 +304,18 @@ impl SelectionBuffers {
             layout: &pipeline.choose.get_bind_group_layout(0),
             entries: &[0, 4, 6].map(|i| entries[i].clone()),
         });
+        let ends_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("brush surface ends"),
+            layout: &pipeline.brush_ends.get_bind_group_layout(0),
+            entries: &[0, 7].map(|i| entries[i].clone()),
+        });
         Self {
             hits,
             params,
             candidates,
             bind_group,
             choose_bind_group,
+            ends_bind_group,
             targets: None,
             readback: Readback::new(device, "selection readback", size),
             empty: false,
@@ -383,6 +424,12 @@ impl SelectionBuffers {
                 label: Some("splat selection"),
                 timestamp_writes: None,
             });
+            if kind == 1 && depth_mode == 1 {
+                pass.set_pipeline(&pipeline.brush_ends);
+                pass.set_bind_group(0, &self.ends_bind_group, &[]);
+                pass.set_bind_group(1, &targets.ends_bind_group, &[]);
+                pass.dispatch_workgroups(2, 1, 1);
+            }
             pass.set_pipeline(&pipeline.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &targets.bind_group, &[]);

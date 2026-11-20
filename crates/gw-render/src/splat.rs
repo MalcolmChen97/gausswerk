@@ -2256,6 +2256,75 @@ mod tests {
         assert_eq!(run(lasso, surface), left);
     }
 
+    /// A brush click over a hole in the surface, whose pixel sees nothing,
+    /// takes the surface around the hole within the brush.
+    #[test]
+    fn surface_brush_over_a_hole_selects_around_it() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        // `wall_scene`'s wall (depth 5, 0.1 per pixel) with a hole of 4.5 px
+        // around pixel (50, 50), and nothing behind it.
+        let mut cloud = SplatCloud::with_capacity(41 * 41, 0);
+        for i in -20..=20 {
+            for j in -20..=20 {
+                let (x, y) = (0.1 * i as f32 + 0.025, 0.1 * j as f32 + 0.025);
+                if x * x + y * y < 0.45 * 0.45 {
+                    continue;
+                }
+                cloud.positions.push([x, y, -5.0]);
+                cloud.scales.push([0.08f32.ln(); 3]);
+                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+                cloud.opacities.push(5.0);
+                cloud.sh_dc.push([0.0; 3]);
+            }
+        }
+        let n = cloud.len();
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        splats.write_state(
+            &queue,
+            &vec![SplatState::default(); n],
+            &vec![0; n],
+            &[0..n],
+        );
+        let mut brush = |radius: f32| {
+            let request = SelectionRequest {
+                shape: SelectionShape::Capsule {
+                    a: [50.0, 50.0],
+                    b: [50.0, 50.0],
+                    radius,
+                },
+                whole_gaussian: false,
+                depth: DepthLimit::Surface { tolerance: 0.05 },
+                begin: true,
+                finish: true,
+            };
+            select_request(
+                &device,
+                &queue,
+                &renderer,
+                &mut splats,
+                test_perspective(),
+                request,
+                false,
+                false,
+            )
+        };
+        // No surface within a pixel of the click: nothing to select.
+        assert_eq!(brush(1.0), Vec::<usize>::new());
+        // A brush of 8 px (0.8 at depth 5) reaches the wall around the hole.
+        let around: Vec<usize> = (0..n)
+            .filter(|&k| {
+                let p = cloud.positions[k];
+                p[0] * p[0] + p[1] * p[1] <= 0.8 * 0.8
+            })
+            .collect();
+        assert!(around.len() > 20, "{}", around.len());
+        assert_eq!(brush(8.0), around);
+    }
+
     #[test]
     fn orthographic_selection_ignores_depth() {
         let Some((device, queue)) = device() else {

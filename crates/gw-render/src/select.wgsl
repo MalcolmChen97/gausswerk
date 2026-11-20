@@ -51,6 +51,9 @@ struct SelectParams {
 // per candidate (up to MAX_CANDIDATES) its view depth, opacity at the pixel
 // and splat index; from word KEYS, each one's `choose` key.
 @group(0) @binding(6) var<storage, read_write> candidates: array<atomic<u32>>;
+// The brush's surface depth at p0 and p1 (Surface depth limit), worked out
+// once per step by `brush_ends` (NO_SURFACE: none in reach).
+@group(0) @binding(7) var<storage, read_write> ends: array<f32, 2>;
 // View depth of the surface seen at each viewport pixel (NO_SURFACE: none).
 @group(1) @binding(0) var surface: texture_2d<f32>;
 // 1 inside the lasso, per viewport pixel.
@@ -173,11 +176,11 @@ fn segment_dist3(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
 
 // The brush on the surface (Surface depth limit): within the brush radius,
 // in world units at the surface, of the surface points under the stroke
-// segment p0-p1. `cam` is the splat's center in view space, `reach` how far
-// its visible part extends beyond it.
+// segment p0-p1 (at the ends' depths from `brush_ends`). `cam` is the splat's
+// center in view space, `reach` how far its visible part extends beyond it.
 fn in_ball(cam: vec3<f32>, reach: f32) -> bool {
-    var d0 = surface_depth(params.p0);
-    var d1 = surface_depth(params.p1);
+    var d0 = ends[0];
+    var d1 = ends[1];
     if d0 >= NO_SURFACE && d1 >= NO_SURFACE {
         return false;
     }
@@ -192,6 +195,116 @@ fn in_ball(cam: vec3<f32>, reach: f32) -> bool {
     let b = unproject(params.p1, d1);
     let radius = params.radius * units_per_pixel(0.5 * (abs(d0) + abs(d1)));
     return segment_dist3(cam, a, b) <= radius + reach;
+}
+
+// The ring of offsets at Chebyshev distance k around a pixel holds indices
+// (2k - 1)^2 ..< (2k + 1)^2 of `ring_offset`: index `j`'s ring.
+fn ring_of(j: u32) -> u32 {
+    var k = u32((sqrt(f32(j)) + 1.0) * 0.5);
+    // Rounding of the square root.
+    while (2u * k + 1u) * (2u * k + 1u) <= j {
+        k++;
+    }
+    while k > 0u && (2u * k - 1u) * (2u * k - 1u) > j {
+        k--;
+    }
+    return k;
+}
+
+// The `j`th pixel offset in rings around (0, 0), nearest ring first.
+fn ring_offset(j: u32) -> vec2<i32> {
+    let k = ring_of(j);
+    if k == 0u {
+        return vec2<i32>(0);
+    }
+    let o = j - (2u * k - 1u) * (2u * k - 1u);
+    let side = o / (2u * k);
+    let t = i32(o % (2u * k));
+    let r = i32(k);
+    // Along the top, right, bottom and left sides in turn.
+    if side == 0u {
+        return vec2<i32>(t - r, -r);
+    } else if side == 1u {
+        return vec2<i32>(r, t - r);
+    } else if side == 2u {
+        return vec2<i32>(r - t, r);
+    }
+    return vec2<i32>(-r, r - t);
+}
+
+// Furthest a brush end looks for the surface, in pixels.
+const END_SEARCH: u32 = 512u;
+const NOT_FOUND: u32 = 0xffffffffu;
+var<workgroup> best_dist2: atomic<u32>;
+var<workgroup> best_depth: atomic<u32>;
+var<workgroup> found_dist2: u32;
+
+// Before `main` with the brush on the surface (one workgroup per end of the
+// step, p0 and p1): the surface depth there, for `in_ball`. Over a gap
+// between splats or a hole in the scan, where the end's pixel has no
+// surface, the depth at the nearest pixel within the brush radius that has
+// one (the nearest to the eye among equally near ones): without it, a click
+// there selected nothing although the brush covered surface all around.
+@compute @workgroup_size(256)
+fn brush_ends(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
+    let size = textureDimensions(surface);
+    let at = vec2<i32>(texel_of(select(params.p0, params.p1, wg.x == 1u), size));
+    let reach = min(u32(params.radius), END_SEARCH);
+    let reach2 = u32(params.radius * params.radius);
+    let total = (2u * reach + 1u) * (2u * reach + 1u);
+    if lid == 0u {
+        atomicStore(&best_dist2, NOT_FOUND);
+        atomicStore(&best_depth, bitcast<u32>(NO_SURFACE));
+    }
+    workgroupBarrier();
+    // Ring by ring outwards, until no later ring can be nearer than what
+    // was found. Pixels are compared by squared distance (whole numbers).
+    var end = total;
+    for (var start = 0u; start < total; start += 256u) {
+        let j = start + lid;
+        if j < total {
+            let o = ring_offset(j);
+            let d2 = u32(dot(o, o));
+            let t = at + o;
+            if d2 <= reach2 && all(t >= vec2<i32>(0)) && all(t < vec2<i32>(size))
+                && textureLoad(surface, t, 0).r < NO_SURFACE {
+                atomicMin(&best_dist2, d2);
+            }
+        }
+        workgroupBarrier();
+        if lid == 0u {
+            found_dist2 = atomicLoad(&best_dist2);
+        }
+        let found = workgroupUniformLoad(&found_dist2);
+        let next = ring_of(min(start + 256u, total - 1u));
+        if found != NOT_FOUND && next * next > found {
+            end = min(start + 256u, total);
+            break;
+        }
+    }
+    let found = workgroupUniformLoad(&found_dist2);
+    if found == NOT_FOUND {
+        if lid == 0u {
+            ends[wg.x] = NO_SURFACE;
+        }
+        return;
+    }
+    // Of the pixels that near, the nearest surface to the eye (positive
+    // floats order as their bits do).
+    for (var j = lid; j < end; j += 256u) {
+        let o = ring_offset(j);
+        let t = at + o;
+        if u32(dot(o, o)) == found && all(t >= vec2<i32>(0)) && all(t < vec2<i32>(size)) {
+            let depth = textureLoad(surface, t, 0).r;
+            if depth < NO_SURFACE {
+                atomicMin(&best_depth, bitcast<u32>(max(depth, 0.0)));
+            }
+        }
+    }
+    workgroupBarrier();
+    if lid == 0u {
+        ends[wg.x] = bitcast<f32>(atomicLoad(&best_depth));
+    }
 }
 
 // An upper bound of the largest eigenvalue of symmetric `m` (Gershgorin).
