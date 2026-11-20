@@ -70,8 +70,9 @@ impl ViewRenders {
                 }
                 format
             }
-            // Depth blended in 16-bit floats is off by ~0.1 % (a sum of tens
-            // of rounded fragments); 32-bit floats need a feature to blend.
+            // Depth blended in 16-bit floats is off by 0.1–0.4 % (a sum of
+            // tens of rounded fragments, rounded as the GPU's blender does);
+            // 32-bit floats need a feature to blend.
             ViewOutput::Depth
                 if device
                     .features()
@@ -607,6 +608,13 @@ mod tests {
             .iter()
             .flat_map(|&f| [(f, pinhole.clone()), (f, opencv.clone())]);
         for (format, lens) in cases {
+            // Half floats round each blend, and GPUs round them differently:
+            // AMD's RADV comes out up to 0.35 % off across the wall.
+            let tolerance = if format == wgpu::TextureFormat::Rgba16Float {
+                0.005
+            } else {
+                0.003
+            };
             let (capture, view) = capture(lens.clone());
             let render: ViewRender = depth::view_render(&capture, &view, 200);
             let job = ViewRenders::with_format(
@@ -648,7 +656,7 @@ mod tests {
                             panic!("{format:?} {:?}: no surface at {x}, {y}", lens.model)
                         });
                         assert!(
-                            (got - z).abs() < 0.003 * z,
+                            (got - z).abs() < tolerance * z,
                             "{format:?} {:?} at {x}, {y}: {got} vs {z}",
                             lens.model
                         );

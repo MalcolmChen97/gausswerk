@@ -305,9 +305,11 @@ mod tests {
                 .fold(0.0, f32::max)
         };
         // Each layer changes the pixel by under half a step of 8 bits, so
-        // blended straight into them, the layers barely show.
+        // blended straight into them, the layers barely show. By how much
+        // depends on how the GPU rounds 8-bit blends (AMD's RADV: 9 steps
+        // short in red, of the 11 the layers add), so this asks for half.
         let direct = center(&device, &queue, false);
-        assert!(error(direct) > 10.0, "{direct:?} vs {expected:?}");
+        assert!(error(direct) > 5.0, "{direct:?} vs {expected:?}");
         // 16-bit floats aren't exact either: WARP's blends lose a little
         // each, so these come out up to 2 steps low there.
         let via_target = center(&device, &queue, true);
