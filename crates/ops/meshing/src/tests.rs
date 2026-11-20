@@ -1105,3 +1105,41 @@ fn sharpening_keeps_curved_surfaces_round() {
     assert!((mean - 1.0).abs() < 0.005, "mean radius {mean}");
     assert!(spread <= p_spread.max(0.01), "radius spread {spread}");
 }
+
+/// Tiles fill what the flood from empty space doesn't reach, seeded from
+/// the coarse lattice for carving. As coarse as at 4096 cells (11 cells to
+/// a coarse one), deep empty space starts further from a surface than a
+/// small tile reaches past its core: tiles with a lawn near their top (and
+/// under a ball over it) had no seed, filled solid and lost the lawn.
+#[test]
+fn tiles_far_from_deep_empty_space_keep_their_surface() {
+    let mut cloud = lawn_cloud();
+    let ball = shell(1.0, 20_000, Vec3::X);
+    for k in 0..ball.len() {
+        let p = ball.positions[k];
+        cloud.positions.push([p[0], p[1], p[2] + 3.0]);
+        cloud.scales.push(ball.scales[k]);
+        cloud.rotations.push(ball.rotations[k]);
+        cloud.opacities.push(ball.opacities[k]);
+        cloud.sh_dc.push(ball.sh_dc[k]);
+    }
+    let settings = MeshSettings {
+        cells: Cells::Count(112),
+        simplify: 0.0,
+        coarse: 11,
+        ..MeshSettings::default()
+    };
+    let whole = mesh_with(cloud.clone(), EmptySpace::Outside, settings);
+    assert_eq!(whole.tiles, 1);
+    assert!(is_closed(&whole));
+    for tile in [8, 12] {
+        let tiled = mesh_with(
+            cloud.clone(),
+            EmptySpace::Outside,
+            MeshSettings { tile, ..settings },
+        );
+        assert_eq!(lawn_holes(&tiled), 0.0, "tile {tile}");
+        assert!(is_closed(&tiled), "tile {tile}: the seams have holes");
+        assert_eq!(tiled.indices.len(), whole.indices.len(), "tile {tile}");
+    }
+}

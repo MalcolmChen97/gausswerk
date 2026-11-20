@@ -252,13 +252,6 @@ normal priors.
 
 - Depth-derived normals for captures without priors.
 - Priors past a crop cut.
-- Whole tiles missing at 4096 cells. Cause found, not fixed:
-  - `fill_inside` seeds only from coarse *deep* samples. The coarse factor is ~11 there, so
-    deep air starts ~33 cells above a surface, while a tile reaches only ~25 cells past its
-    core. A tile with the lawn near its top gets no seed, fills solid and has no surface.
-  - Fix options: seed from the tile border where the coarse flood found empty space, a finer
-    coarse grid, or a bigger margin.
-  - Open mode skips the fill, so it's unaffected.
 - Harsh color transitions in some meshes (simplifier color weight? surfaces between
   differently colored splat layers?).
 - Textures baked from the splats instead of vertex colors, or from the capture's photos

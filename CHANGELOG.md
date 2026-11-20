@@ -23,6 +23,9 @@ only.
   Brush Select or Paint (and Paint's Ctrl+click pick-up) over a gap between splats or a
   hole in the scan selected nothing, even with splats all around under the brush. It
   now takes the surface nearest the click within the brush.
+- **Splats to Mesh no longer loses whole tiles at fine cell counts.** At around 4096
+  cells and up, parts of a scene near the top of a tile (a lawn, say) could come out
+  missing, filled in solid. Open mode wasn't affected.
 - PLY files whose header says `comment SplatRenderMode: mip` (trained with anti-aliasing,
   without Mip-Splatting's `filter_3D` column) now turn on the anti-aliasing filter when
   opened.

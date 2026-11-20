@@ -346,11 +346,20 @@ pub(super) fn density(
     Ok(field)
 }
 
+/// Where [`empty_space`] found empty space, per sample of its lattice.
+pub(super) struct EmptySamples {
+    /// Reached by the flood fill, grown back into the samples next to
+    /// surfaces that the gap closing kept it from (but not through gaps).
+    pub reached: Vec<bool>,
+    /// Deep in empty space: reached by the flood fill itself, and so are
+    /// all its neighbours.
+    pub deep: Vec<bool>,
+}
+
 /// Where empty space is on a whole lattice: flood-filled from `seed` (or
 /// from the padding with `None`) through samples less opaque than `level`,
 /// not passing gaps narrower than about `2 × close_gaps` samples, and from
-/// the samples `seen` empty (by a capture's views) too. Returns the samples
-/// deep in empty space (whose neighbours are all reached too), and whether
+/// the samples `seen` empty (by a capture's views) too. Also returns whether
 /// `seed` was outside the lattice, so the padding was used.
 pub(super) fn empty_space(
     field: &[f32],
@@ -359,10 +368,9 @@ pub(super) fn empty_space(
     close_gaps: usize,
     seed: Option<Vec3>,
     seen: Option<&[bool]>,
-) -> (Vec<bool>, bool) {
+) -> (EmptySamples, bool) {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
     let mut blocked = dilate(&solid, grid.n, close_gaps);
-    drop(solid);
     // The flood starts in the padding, which mustn't be blocked.
     for_each_pad(grid, |i| blocked[i] = false);
     let mut stack: Vec<u32> = Vec::new();
@@ -383,20 +391,29 @@ pub(super) fn empty_space(
         );
     }
     let reached = flood(&blocked, grid.n, stack);
+    drop(blocked);
     // Deep: not next to anything unreached.
     let shallow = dilate(&reached.iter().map(|r| !r).collect::<Vec<_>>(), grid.n, 1);
-    (shallow.iter().map(|s| !s).collect(), point_outside)
+    let deep = shallow.iter().map(|s| !s).collect();
+    // As `fill_inside` does on the fine lattice: no further than the gap
+    // closing took, so not through the gaps it closed.
+    let mut reached = dilate(&reached, grid.n, close_gaps);
+    for (r, s) in reached.iter_mut().zip(&solid) {
+        *r &= !s;
+    }
+    (EmptySamples { reached, deep }, point_outside)
 }
 
 /// Fills everything inside on a tile: samples not more opaque than `level`
 /// that a flood fill from the `seed` samples doesn't reach, without passing
 /// gaps narrower than about `2 × close_gaps` samples, become fully opaque.
+/// `seed` is also told whether the sample is on the tile's border.
 pub(super) fn fill_inside(
     field: &mut [f32],
     grid: &Grid,
     level: f32,
     close_gaps: usize,
-    seed: impl Fn([usize; 3]) -> bool,
+    seed: impl Fn([usize; 3], bool) -> bool,
 ) {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
     let mut blocked = dilate(&solid, grid.n, close_gaps);
@@ -407,7 +424,9 @@ pub(super) fn fill_inside(
         for y in 0..ny {
             for x in 0..nx {
                 let i = grid.index(x, y, z);
-                if !blocked[i] && seed([x, y, z]) {
+                let border =
+                    x == 0 || y == 0 || z == 0 || x == nx - 1 || y == ny - 1 || z == nz - 1;
+                if !blocked[i] && seed([x, y, z], border) {
                     stack.push(i as u32);
                 }
             }

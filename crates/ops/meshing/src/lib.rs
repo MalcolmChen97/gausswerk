@@ -37,7 +37,8 @@
 //! **Tiles.** Fine lattices don't fit in memory whole, so steps 1–7 run tile
 //! by tile. Carving needs the whole lattice, so it's first done on a coarse
 //! copy; each tile then floods its own fine samples from the places the
-//! coarse pass found deep in empty space. Each tile also works on a margin
+//! coarse pass found deep in empty space, and from its border where that
+//! pass found empty space at all. Each tile also works on a margin
 //! around it, so smoothing sees the same surroundings as on its neighbours,
 //! and keeps only its core. Vertices are named by their lattice cube, which
 //! stitches the tiles: the vertices along a seam are made by both tiles,
@@ -115,6 +116,9 @@ pub struct MeshSettings {
     pub color_detail: f32,
     /// Cells per tile side; 0 picks the largest that fits in memory.
     pub tile: usize,
+    /// Cells per side of the coarse lattice's cells for carving; 0 picks
+    /// the smallest that fits in memory.
+    pub coarse: usize,
     /// Move vertices onto the planes the views' normal priors show, which
     /// brings back edges and corners the smoothing rounded (if the views
     /// have normal priors; `views::sharpen`).
@@ -136,6 +140,7 @@ impl Default for MeshSettings {
             // At 1 the simplifier merged a house's tile and brick texture away.
             color_detail: 3.0,
             tile: 0,
+            coarse: 0,
             sharpen: true,
         }
     }
@@ -314,8 +319,8 @@ impl MeshSource {
         let carving = if empty == EmptySpace::Off && views.is_none() {
             None
         } else {
-            let mut factor = 2;
-            while lattice.coarse(factor).len() > COARSE_SAMPLES {
+            let mut factor = settings.coarse.max(2);
+            while settings.coarse == 0 && lattice.coarse(factor).len() > COARSE_SAMPLES {
                 factor += 1;
             }
             let coarse = lattice.coarse(factor);
@@ -351,7 +356,7 @@ impl MeshSource {
                     }
                 }
             }
-            let deep = match empty {
+            let empty = match empty {
                 EmptySpace::Off => None,
                 EmptySpace::Outside | EmptySpace::Around(_) => {
                     let seed = match empty {
@@ -360,14 +365,14 @@ impl MeshSource {
                     };
                     let gaps = settings.close_gaps.div_ceil(factor);
                     let seen = free.as_ref().map(|f| f.seen.as_slice());
-                    let (deep, outside) =
+                    let (empty, outside) =
                         field::empty_space(&field, &coarse, level, gaps, seed, seen);
                     point_outside = outside;
-                    Some(deep)
+                    Some(empty)
                 }
             };
             Some(Carving {
-                deep,
+                empty,
                 floaters: free.map(|f| f.floaters),
                 mass,
                 coarse,
@@ -506,8 +511,8 @@ fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {
 
 /// The coarse pass's result: where empty space surely is.
 struct Carving {
-    /// Per coarse sample: deep in empty space (`None`: nothing is filled).
-    deep: Option<Vec<bool>>,
+    /// Per coarse sample: where empty space is (`None`: nothing is filled).
+    empty: Option<field::EmptySamples>,
     /// Per coarse sample: a floater the views saw through.
     floaters: Option<Vec<bool>>,
     /// Per coarse sample: near splat mass, where priors may add surface
@@ -694,11 +699,23 @@ impl TileJob<'_> {
             tsdf.blend_into(&mut field, self.level, grid.cell);
         }
         if let Some(carving) = self.carving
-            && let Some(deep) = &carving.deep
+            && let Some(empty) = &carving.empty
         {
-            field::fill_inside(&mut field, &grid, self.level, settings.close_gaps, |p| {
-                deep[carving.coarse_of(grid.global_of(p))]
-            });
+            // Seeds deep in empty space, and on the tile's border wherever
+            // the coarse flood reached. Deep space starts a few coarse cells
+            // from a surface, which can be further than a tile reaches past
+            // its core: with only those seeds, a tile with a lawn near its
+            // top had none, filled solid and lost its surface.
+            field::fill_inside(
+                &mut field,
+                &grid,
+                self.level,
+                settings.close_gaps,
+                |p, border| {
+                    let c = carving.coarse_of(grid.global_of(p));
+                    empty.deep[c] || border && empty.reached[c]
+                },
+            );
         }
         progress.set(0.5)?;
         field::blur(
