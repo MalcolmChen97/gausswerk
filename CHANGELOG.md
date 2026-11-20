@@ -6,7 +6,7 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
-## Unreleased
+## 0.3.1
 
 ### Changed
 
@@ -29,6 +29,9 @@ only.
 - PLY files whose header says `comment SplatRenderMode: mip` (trained with anti-aliasing,
   without Mip-Splatting's `filter_3D` column) now turn on the anti-aliasing filter when
   opened.
+- Sandboxed plugins run on wasmtime 50.0.3, which fixes nine security advisories
+  (RUSTSEC-2026-0566 to -0573, and -0587), among them ways a plugin could crash the app.
+  Plugins get no file access, so the Windows filesystem escape (-0587) didn't apply.
 
 ## 0.3.0
 

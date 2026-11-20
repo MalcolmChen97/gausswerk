@@ -40,7 +40,7 @@ wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
 # Only what running components needs: no WAT parser, GC or profiler. Not
 # wasmtime's own compile cache either (many crates and a config file of its
 # own): `cache.rs` keeps compiled plugins instead.
-wasmtime = { version = "50.0.1", default-features = false, features = [
+wasmtime = { version = "50.0.3", default-features = false, features = [
     "runtime",
     "std",
     "cranelift",
@@ -49,7 +49,7 @@ wasmtime = { version = "50.0.1", default-features = false, features = [
 ] }
 # The WASI interfaces Rust's std imports (clocks, random, stderr), with no
 # files, network or environment granted.
-wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p2"] }
+wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2"] }
 wcmp = { version = "0.1.2", optional = true }
 # wcmp's backend natively: wasmtime underneath, for the tests.
 wcmp-wasm-core-wasmtime = { version = "0.1.2", optional = true }
