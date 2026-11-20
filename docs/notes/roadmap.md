@@ -156,6 +156,10 @@ The sort is now the biggest part.
   ones (`cs_project` and the splat vertex shader) at start-up. wgpu's default
   `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
   (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
+  Low priority: wgpu picks Vulkan first, which every GPU driver installs, so only machines
+  without one (VMs, the basic display driver) land on DX12. The DLL is 22 MB, and DXC's
+  release zip holds a Microsoft licence (`LICENSE-MS.txt`) beside the NCSA one without saying
+  which files it covers: check that before shipping.
 - Fewer full CPU passes per edit on huge scenes: they run in parallel now, but the
   single-threaded web build still does them on one thread.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
