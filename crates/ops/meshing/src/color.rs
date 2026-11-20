@@ -23,8 +23,9 @@ const PIXEL: f32 = 0.3;
 
 /// Each vertex's color in display space (0..1): the splats around it,
 /// composited front to back along the vertex normal as a renderer would
-/// draw them, so splats under the surface hardly count. Vertices no splat
-/// covers take their neighbours' colors.
+/// draw them, so splats under the surface hardly count. Also each vertex's
+/// share (0..1) of that coming from meshed splats rather than blockers.
+/// Vertices no splat covers take their neighbours' colors and shares.
 pub(super) fn vertex_colors(
     positions: &[Vec3],
     normals: &[Vec3],
@@ -33,7 +34,7 @@ pub(super) fn vertex_colors(
     ids: &[u32],
     grid: &Grid,
     progress: Span,
-) -> Result<Vec<Vec3>, Cancelled> {
+) -> Result<(Vec<Vec3>, Vec<f32>), Cancelled> {
     let size = grid.cell * BUCKET as f32;
     let dims = grid.n.map(|n| n.div_ceil(BUCKET).max(1));
     let bucket_of = |p: Vec3| -> [usize; 3] {
@@ -74,11 +75,12 @@ pub(super) fn vertex_colors(
 
     let cell = grid.cell;
     let pixel = (PIXEL * cell).powi(2);
-    // Per vertex: the composited color, or `None` if hardly any splat covers it.
-    let mut colors: Vec<Option<Vec3>> = vec![None; positions.len()];
+    // Per vertex: the composited color and meshed share, or `None` if
+    // hardly any splat covers it.
+    let mut colors: Vec<Option<(Vec3, f32)>> = vec![None; positions.len()];
     for_each_chunk(&mut colors, progress.span(0.2, 0.9), |first, out| {
         let mut near: Vec<u32> = Vec::new();
-        let mut layers: Vec<(f32, f32, Vec3)> = Vec::new();
+        let mut layers: Vec<(f32, f32, Vec3, bool)> = Vec::new();
         for (k, out) in out.iter_mut().enumerate() {
             let (v, n) = (positions[first + k], normals[first + k]);
             if n == Vec3::ZERO {
@@ -126,14 +128,18 @@ pub(super) fn vertex_colors(
                 let q = (c * tu * tu - 2.0 * bb * tu * tw + a * tw * tw) / det;
                 let alpha = (b.alpha * (own / det).sqrt() * (-0.5 * q).exp()).min(0.99);
                 if alpha > 1.0 / 255.0 {
-                    layers.push((h, alpha, b.color));
+                    layers.push((h, alpha, b.color, b.meshed));
                 }
             }
             // Front to back, as seen from outside.
             layers.sort_unstable_by(|x, y| y.0.total_cmp(&x.0));
-            let (mut color, mut through) = (Vec3::ZERO, 1.0f32);
-            for &(_, alpha, c) in &layers {
-                color += c * (alpha * through);
+            let (mut color, mut through, mut meshed) = (Vec3::ZERO, 1.0f32, 0.0f32);
+            for &(_, alpha, c, is_meshed) in &layers {
+                let weight = alpha * through;
+                color += c * weight;
+                if is_meshed {
+                    meshed += weight;
+                }
                 through *= 1.0 - alpha;
                 if through < 0.004 {
                     break;
@@ -141,7 +147,7 @@ pub(super) fn vertex_colors(
             }
             let covered = 1.0 - through;
             if covered > 0.05 {
-                *out = Some(color / covered);
+                *out = Some((color / covered, meshed / covered));
             }
         }
     })?;
@@ -157,12 +163,15 @@ pub(super) fn vertex_colors(
         }
         let mut changed = false;
         for i in missing {
-            let around: Vec<Vec3> = list[start[i]..start[i + 1]]
+            let around: Vec<(Vec3, f32)> = list[start[i]..start[i + 1]]
                 .iter()
                 .filter_map(|&j| colors[j as usize])
                 .collect();
             if !around.is_empty() {
-                colors[i] = Some(around.iter().sum::<Vec3>() / around.len() as f32);
+                let n = around.len() as f32;
+                let color = around.iter().map(|a| a.0).sum::<Vec3>() / n;
+                let meshed = around.iter().map(|a| a.1).sum::<f32>() / n;
+                colors[i] = Some((color, meshed));
                 changed = true;
             }
         }
@@ -172,6 +181,9 @@ pub(super) fn vertex_colors(
     }
     Ok(colors
         .into_iter()
-        .map(|c| c.unwrap_or(Vec3::splat(0.5)).clamp(Vec3::ZERO, Vec3::ONE))
-        .collect())
+        .map(|c| {
+            let (color, meshed) = c.unwrap_or((Vec3::splat(0.5), 0.5));
+            (color.clamp(Vec3::ZERO, Vec3::ONE), meshed)
+        })
+        .unzip())
 }

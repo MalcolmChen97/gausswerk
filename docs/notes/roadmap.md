@@ -250,9 +250,18 @@ selected faces, painting faces.
 
 **Done:** meshing with the capture (COLMAP cameras, LichtFeld MoGe-2 depth and normal
 priors): view depth renders, free-space carving, a TSDF field, depth priors, sharpening with
-normal priors.
+normal priors. Blocking splats (the other shown splats shape the surface without being
+meshed), and samples on multiples of the cell size.
 
 **Open:**
+
+- Thin sheets seen from one side by noisy views (a lawn) lose their surface where they lie
+  half a cell or more above a plane of samples: the sample under the surface is then the
+  only solid one, and the blur takes it under the level (8 % holes in the lawn test with
+  its lawn on a plane, none at 0.1–0.3 cells above one). A deeper TSDF behind the surface
+  (1.5 cells) didn't help and broke the railing and sharpening tests.
+- Tiles on multiples of the tile size too, so parts meshed one by one (without blockers)
+  also simplify alike, not only share their samples.
 
 - Depth-derived normals for captures without priors.
 - Priors past a crop cut.

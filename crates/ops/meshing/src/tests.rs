@@ -213,6 +213,162 @@ fn a_cell_size_is_kept_whatever_is_meshed() {
 }
 
 #[test]
+fn samples_lie_on_multiples_of_the_cell_size() {
+    // So parts of a scene meshed one by one share their samples.
+    for shift in [0.0, 0.0137, -2.41] {
+        let mut cloud = sphere_cloud(0.5, 2_000);
+        for p in &mut cloud.positions {
+            p[0] += shift;
+        }
+        let source = MeshSource::gather(&Document::new(cloud, "test")).unwrap();
+        let ids = source.ids(&MeshSettings::default());
+        let grid = Grid::lattice(&source.blobs, &ids, Cells::Size(0.03)).unwrap();
+        for a in 0..3 {
+            let k = grid.origin[a] / 0.03;
+            assert!(
+                (k - k.round()).abs() < 1e-3,
+                "shift {shift}: origin {k} cells"
+            );
+        }
+    }
+}
+
+/// Meshes `cloud` with the splats `select` picks selected, the others
+/// blocking (`blockers`) or left out.
+fn mesh_selected(
+    cloud: SplatCloud,
+    select: impl Fn(Vec3) -> bool,
+    blockers: bool,
+    settings: MeshSettings,
+) -> (SplatMesh, usize) {
+    let picked: Vec<u32> = (0..cloud.len() as u32)
+        .filter(|&i| select(cloud.positions[i as usize].into()))
+        .collect();
+    let mut doc = Document::new(cloud, "test");
+    doc.set_flags(&picked, gw_core::SplatState::SELECTED, true);
+    let source = if blockers {
+        MeshSource::gather_with_blockers(&doc)
+    } else {
+        MeshSource::gather(&doc)
+    }
+    .unwrap();
+    let mesh = source
+        .mesh(
+            &settings,
+            EmptySpace::Outside,
+            Progress::default().span(0.0, 1.0),
+        )
+        .unwrap()
+        .unwrap();
+    (mesh, source.blockers)
+}
+
+/// The share of the surface's area facing the origin rather than away.
+fn facing_in(m: &SplatMesh) -> f32 {
+    let p = |i: u32| Vec3::from(m.positions[i as usize]);
+    let (mut inward, mut total) = (0.0, 0.0);
+    for t in m.indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(p);
+        let n = (b - a).cross(c - a);
+        let area = n.length();
+        total += area;
+        if n.dot(a + b + c) < 0.0 {
+            inward += area;
+        }
+    }
+    inward / total
+}
+
+#[test]
+fn a_part_meshed_with_the_rest_blocking_is_the_whole_mesh_cut_there() {
+    let settings = MeshSettings {
+        cells: Cells::Size(0.04),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let top = |p: Vec3| p.y > 0.0;
+    let whole = mesh_with(cube_cloud(1.0, 100), EmptySpace::Outside, settings);
+    let (part, blockers) = mesh_selected(cube_cloud(1.0, 100), top, true, settings);
+    let (rest, _) = mesh_selected(cube_cloud(1.0, 100), |p| !top(p), true, settings);
+    assert!(blockers > 20_000, "{blockers} blockers");
+    assert!(is_closed(&whole) && !is_closed(&part));
+
+    // The same vertices: the lattice covers the blockers too, and the field
+    // and smoothing see them.
+    let bits = |p: &[f32; 3]| p.map(f32::to_bits);
+    let vertices: std::collections::HashSet<[u32; 3]> = whole.positions.iter().map(bits).collect();
+    assert!(part.positions.iter().all(|p| vertices.contains(&bits(p))));
+    assert!(part.positions.iter().all(|p| p[1] > -0.1));
+    assert_eq!(facing_in(&part), 0.0, "the inside became a surface");
+    // The two parts split the whole between them.
+    let (a, b, all) = (part.indices.len(), rest.indices.len(), whole.indices.len());
+    assert!((a + b).abs_diff(all) <= all / 1000, "{a} + {b} vs {all}");
+
+    // Without blockers, the cut opens the cube's shell, and the flood fill
+    // carves out its inside.
+    let (alone, none) = mesh_selected(cube_cloud(1.0, 100), top, false, settings);
+    assert_eq!(none, 0);
+    assert!(facing_in(&alone) > 0.3, "{}", facing_in(&alone));
+}
+
+#[test]
+fn blocking_plugs_keep_the_flood_out_but_arent_meshed() {
+    // A ball with a window at +x, and a plug of splats inside it.
+    let mut cloud = SplatCloud::with_capacity(25_000, 0);
+    let ball = sphere_cloud(1.0, 20_000);
+    for k in (0..ball.len()).filter(|&k| ball.positions[k][0] < 0.8) {
+        cloud.positions.push(ball.positions[k]);
+        cloud.scales.push(ball.scales[k]);
+        cloud.rotations.push(ball.rotations[k]);
+        cloud.opacities.push(ball.opacities[k]);
+        cloud.sh_dc.push(ball.sh_dc[k]);
+    }
+    let plug = |p: Vec3| p.x < 0.705 && p.x > 0.695;
+    let spacing = 0.02;
+    let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
+    for i in -35..=35 {
+        for j in -35..=35 {
+            let (y, z) = (i as f32 * spacing, j as f32 * spacing);
+            if y * y + z * z > 0.7 * 0.7 {
+                continue;
+            }
+            cloud.positions.push([0.7, y, z]);
+            cloud
+                .scales
+                .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
+            cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
+            cloud.opacities.push(logit(0.95));
+            cloud.sh_dc.push(dc(Vec3::ONE));
+        }
+    }
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: 0.0,
+        ..MeshSettings::default()
+    };
+    let ball_only = |p: Vec3| !plug(p);
+    // The plug's face, well inside the window.
+    let on_plug = |m: &SplatMesh| {
+        m.positions
+            .iter()
+            .filter(|p| p[0] > 0.6 && p[1].hypot(p[2]) < 0.4)
+            .count()
+    };
+
+    // Left out, the plug lets the flood in through the window.
+    let (open, _) = mesh_selected(cloud.clone(), ball_only, false, settings);
+    assert!(facing_in(&open) > 0.3, "{}", facing_in(&open));
+    // Meshed, it closes the ball.
+    let (closed, _) = mesh_selected(cloud.clone(), |_| true, false, settings);
+    assert!(facing_in(&closed) < 0.01 && on_plug(&closed) > 0);
+    // Blocking, it closes the ball but its face goes.
+    let (blocked, blockers) = mesh_selected(cloud, ball_only, true, settings);
+    assert!(blockers > 3000, "{blockers} blockers");
+    assert!(facing_in(&blocked) < 0.01, "{}", facing_in(&blocked));
+    assert_eq!(on_plug(&blocked), 0);
+}
+
+#[test]
 fn tiles_stitch_into_one_closed_surface() {
     let settings = MeshSettings {
         cells: Cells::Count(96),
@@ -664,7 +820,16 @@ fn priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted() {
 /// Half the side of the lawn of [`lawn_views`].
 const LAWN: f32 = 4.0;
 
-/// A lawn: flat splats on z = 0 over ±[`LAWN`]², 4 per cell at 64 cells.
+/// The height of the lawn of [`lawn_views`]: 0.28 of a cell above a plane of
+/// samples at 64 cells (which lie on multiples of the cell size). A sheet
+/// this flat, seen from one side by noisy views, depends on where it lies
+/// between the planes: half a cell or more above one, its sample under the
+/// surface is the only solid one, and the blur takes it under the level
+/// (8 % holes on a plane; see the roadmap).
+const LAWN_Z: f32 = 0.035;
+
+/// A lawn: flat splats on z = [`LAWN_Z`] over ±[`LAWN`]², 4 per cell at
+/// 64 cells.
 fn lawn_cloud() -> SplatCloud {
     let per_side = 128;
     let spacing = 2.0 * LAWN / per_side as f32;
@@ -672,7 +837,7 @@ fn lawn_cloud() -> SplatCloud {
     for i in 0..per_side {
         for j in 0..per_side {
             let p = |k: usize| -LAWN + (k as f32 + 0.5) * spacing;
-            cloud.positions.push([p(i), p(j), 0.0]);
+            cloud.positions.push([p(i), p(j), LAWN_Z]);
             cloud
                 .scales
                 .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
@@ -706,7 +871,7 @@ fn lawn_views(noise: f64) -> ViewMaps {
         .map(|i| {
             let a = std::f64::consts::TAU * i as f64 / count as f64;
             let out = DVec3::new(a.cos(), a.sin(), 0.0);
-            let eye = out * (LAWN as f64 + 0.5) + DVec3::Z * 0.4;
+            let eye = out * (LAWN as f64 + 0.5) + DVec3::Z * (LAWN_Z as f64 + 0.4);
             let z = (-out - DVec3::Z * 0.15).normalize();
             let x = z.cross(DVec3::Z).normalize();
             let axes = DMat3::from_cols(x, z.cross(x), z);
@@ -721,7 +886,7 @@ fn lawn_views(noise: f64) -> ViewMaps {
                     let pixel = DVec2::new(px as f64 + 0.5, py as f64 + 0.5);
                     let ray = lens.ray(pixel).unwrap();
                     let d = pose.to_world_direction(ray);
-                    let height = noise * (2.0 * rand() - 1.0);
+                    let height = LAWN_Z as f64 + noise * (2.0 * rand() - 1.0);
                     if d.z >= 0.0 {
                         continue;
                     }

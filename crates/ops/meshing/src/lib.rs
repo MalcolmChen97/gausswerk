@@ -43,6 +43,15 @@
 //! and keeps only its core. Vertices are named by their lattice cube, which
 //! stitches the tiles: the vertices along a seam are made by both tiles,
 //! kept in place when simplifying, and merged.
+//!
+//! **Blockers** ([`MeshSource::gather_with_blockers`]): splats that count in
+//! the field, the carving and the views like the others, but whose surface
+//! isn't kept. Each vertex knows how much of what the splats show there comes
+//! from the meshed ones (from the color pass); triangles mostly shown by
+//! blockers are dropped before simplifying, which leaves an open rim that
+//! stays in place. So plugs over a scan's windows keep the flood fill out
+//! without becoming part of the mesh, and a part meshed with the rest of
+//! the scene blocking is the whole scene's mesh, cut at the part's edge.
 
 mod color;
 mod decimate;
@@ -199,6 +208,8 @@ struct Blob {
     alpha: f32,
     /// Display color (as `sh_dc_to_rgb` gives).
     color: Vec3,
+    /// Its surface is meshed; else it's a blocker (see the module docs).
+    meshed: bool,
 }
 
 /// The splats to mesh, gathered from the document by [`MeshSource::gather`].
@@ -207,8 +218,12 @@ pub struct MeshSource {
     blobs: Vec<Blob>,
     /// Whether the splats are the selection (else everything visible).
     pub from_selection: bool,
+    /// Number of blockers: splats that shape the surface but whose own
+    /// surface isn't kept ([`MeshSource::gather_with_blockers`]).
+    pub blockers: usize,
     /// The splats' surface seen from a capture's views (rendered from these
-    /// splats): free space and a TSDF where they saw it (`views.rs`).
+    /// splats, blockers included): free space and a TSDF where they saw it
+    /// (`views.rs`).
     pub views: Option<ViewMaps>,
 }
 
@@ -217,14 +232,27 @@ impl MeshSource {
     /// their layers' transforms and color adjustments applied. `None` if
     /// there are none.
     pub fn gather(doc: &Document) -> Option<Self> {
+        Self::gather_as(doc, false)
+    }
+
+    /// The selected splats as [`MeshSource::gather`] takes them, with the
+    /// other visible splats as blockers: they count in the field, the
+    /// carving and the views, but faces of their surface aren't kept (see
+    /// the module docs). With no selection, the same as `gather`.
+    pub fn gather_with_blockers(doc: &Document) -> Option<Self> {
+        Self::gather_as(doc, true)
+    }
+
+    fn gather_as(doc: &Document, with_blockers: bool) -> Option<Self> {
         let selected = doc.selected_indices();
         let from_selection = !selected.is_empty();
-        let indices = if from_selection {
+        let blocking = with_blockers && from_selection;
+        let indices = if blocking {
+            doc.indices_where(|i| doc.is_selected(i) || doc.is_drawn(i))
+        } else if from_selection {
             selected
         } else {
-            (0..doc.states().len() as u32)
-                .filter(|&i| doc.is_drawn(i as usize))
-                .collect()
+            doc.indices_where(|i| doc.is_drawn(i))
         };
         if indices.is_empty() {
             return None;
@@ -258,12 +286,15 @@ impl MeshSource {
                     ],
                     alpha: sigmoid(splats.opacities[i]) * dim * opacity,
                     color: *color * sh_dc_to_rgb(splats.sh_dc[i]),
+                    meshed: !blocking || doc.is_selected(i),
                 }
             })
-            .collect();
+            .collect::<Vec<Blob>>();
+        let blockers = blobs.iter().filter(|b| !b.meshed).count();
         Some(Self {
             blobs,
             from_selection,
+            blockers,
             views: None,
         })
     }
@@ -398,7 +429,10 @@ impl MeshSource {
         };
         let plan = TilePlan::new(&lattice, tile, extra);
         let lists = plan.assign(&self.blobs, &ids, &lattice);
-        let busy: Vec<usize> = (0..lists.len()).filter(|&t| !lists[t].is_empty()).collect();
+        // Tiles where only blockers are have no surface to keep.
+        let busy: Vec<usize> = (0..lists.len())
+            .filter(|&t| lists[t].iter().any(|&i| self.blobs[i as usize].meshed))
+            .collect();
 
         // Tiles one after another; each tile's colors and simplifying (much
         // of it on one thread) run while the next tile's field is made. One
@@ -789,10 +823,10 @@ impl TileJob<'_> {
             grid,
             mut positions,
             mut indices,
-            cubes,
+            mut cubes,
         } = surface;
         let normals = surface::vertex_normals(&positions, &indices);
-        let mut colors = color::vertex_colors(
+        let (mut colors, meshed) = color::vertex_colors(
             &positions,
             &normals,
             &indices,
@@ -801,6 +835,21 @@ impl TileJob<'_> {
             &grid,
             progress.span(0.65, 0.8),
         )?;
+        if self.ids.iter().any(|&i| !self.blobs[i as usize].meshed) {
+            // Blockers' surface goes: triangles whose corners show mostly
+            // blockers. Meshing the blockers instead keeps exactly the
+            // others (but for ties), so both meet along the same rim.
+            let keep: Vec<bool> = indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.iter().map(|&i| meshed[i as usize]).sum::<f32>() > 1.5)
+                .collect();
+            let new_index = surface::compact(&mut indices, positions.len(), |k| keep[k]);
+            positions = surface::remap(&positions, &new_index);
+            colors = surface::remap(&colors, &new_index);
+            cubes = surface::remap(&cubes, &new_index);
+        }
         let triangles_before = indices.len() / 3;
 
         // Seams (and open edges) stay put when simplifying, so they still

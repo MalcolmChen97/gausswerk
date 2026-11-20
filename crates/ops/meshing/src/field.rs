@@ -66,31 +66,51 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    /// A lattice over the blobs `ids` with cells as `cells` asks for, but
-    /// at least 8 and at most [`MAX_SIDE`] along its longest side. Outliers
+    /// A lattice over the blobs `ids` (blockers too) with cells as `cells`
+    /// asks for, counted along the meshed blobs, but at least 8 along those
+    /// and at most [`MAX_SIDE`] along the lattice's longest side. Outliers
     /// are left out, but not what's attached to the rest (see
-    /// [`bulk_bounds`]).
+    /// [`bulk_bounds`]). `None` if no blob is meshed.
+    ///
+    /// The lattice covers the blockers as well, not only the meshed blobs
+    /// and a margin: where its edge cut through a closed blocker, the flood
+    /// fill would get inside, and the meshed part's inside would become a
+    /// surface.
     pub fn lattice(blobs: &[Blob], ids: &[u32], cells: Cells) -> Option<Self> {
-        if ids.is_empty() {
+        let meshed: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|&i| blobs[i as usize].meshed)
+            .collect();
+        if meshed.is_empty() {
             return None;
         }
+        let longest_of = |(lo, hi): (Vec3, Vec3)| (hi - lo).max(Vec3::splat(1e-6)).max_element();
         let (lo, hi) = bulk_bounds(blobs, ids);
-        let extent = (hi - lo).max(Vec3::splat(1e-6));
-        let longest = extent.max_element();
+        let longest = longest_of((lo, hi));
+        let meshed_longest = if meshed.len() == ids.len() {
+            longest
+        } else {
+            longest_of(bulk_bounds(blobs, &meshed))
+        };
         let cell = match cells {
-            Cells::Count(n) => longest / n as f32,
+            Cells::Count(n) => meshed_longest / n as f32,
             Cells::Size(size) => size,
         }
-        .clamp(longest / MAX_SIDE as f32, longest / 8.0);
+        .min(meshed_longest / 8.0)
+        .max(longest / MAX_SIDE as f32);
         // Room for splats sticking out of the bounds and for the blur.
-        let margin = 0.02 * extent.max_element();
-        let n = ((extent + 2.0 * margin) / cell)
+        let margin = Vec3::splat(0.02 * longest + 3.0 * cell);
+        // Samples on multiples of the cell size from the world's origin, so
+        // parts meshed one by one with the same cell size share them.
+        let origin = ((lo - margin) / cell).floor() * cell;
+        let n = ((hi + margin - origin) / cell)
             .ceil()
             .to_array()
-            .map(|c| c as usize + 1 + 6);
+            .map(|c| c as usize + 1);
         Some(Self {
             n,
-            origin: lo - Vec3::splat(margin + 3.0 * cell),
+            origin,
             cell,
             offset: [0; 3],
             global: n,

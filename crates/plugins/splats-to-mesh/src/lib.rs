@@ -80,6 +80,9 @@ pub struct MeshPanel {
     /// The job sets it from its thread, hence an atomic in an `Arc`.
     last_cell: Arc<AtomicU32>,
     subject: Subject,
+    /// With a selection, the other shown splats shape the surface (they
+    /// fill openings, so the flood fill stays out) without being meshed.
+    others_block: bool,
     hide_splats: bool,
     /// Show the splats' colors as they are, without the scene's lighting.
     unlit: bool,
@@ -103,6 +106,7 @@ impl Default for MeshPanel {
             size: None,
             last_cell: Arc::default(),
             subject: Subject::Object,
+            others_block: false,
             hide_splats: true,
             unlit: true,
             use_views: true,
@@ -125,9 +129,15 @@ impl MeshPanel {
     /// a background job.
     fn convert(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
-        let Some(source) = MeshSource::gather(doc) else {
+        let source = if self.others_block {
+            MeshSource::gather_with_blockers(doc)
+        } else {
+            MeshSource::gather(doc)
+        };
+        let Some(source) = source else {
             return;
         };
+        let blockers = source.blockers;
         // Hiding is built against the document as it is now, as the job's
         // command is.
         let hide: Vec<Box<dyn Command>> = if !self.hide_splats {
@@ -189,8 +199,9 @@ impl MeshPanel {
                 // field widens splats without dimming them, and views drawn
                 // dimmed saw through sub-pixel bars (porch railings), so the
                 // free space and the TSDF carved them away.
+                // Blockers are drawn too: the views see the plugs.
                 let request = ViewRequest {
-                    only_selected: source.from_selection,
+                    only_selected: source.from_selection && source.blockers == 0,
                     ..ViewRequest::new(views.cameras(), ViewOutput::Depth)
                 };
                 Some((Arc::new(views), request, priors.depth || priors.normals))
@@ -214,6 +225,12 @@ impl MeshPanel {
                 message += &format!(", dropped {} small pieces", mesh.pieces_removed);
             }
             message += ".";
+            if blockers > 0 {
+                message += &format!(
+                    " {} other splats blocked without being meshed.",
+                    format_count(blockers)
+                );
+            }
             if mesh.views > 0 {
                 message += &format!(" Used {} capture views", mesh.views);
                 if mesh.floaters > 0 {
@@ -353,7 +370,12 @@ impl Panel for MeshPanel {
                 {
                     self.convert(ctx);
                 }
-                let what = if selected > 0 {
+                let what = if selected > 0 && self.others_block {
+                    format!(
+                        "{} selected splats, the other shown ones blocking",
+                        format_count(selected)
+                    )
+                } else if selected > 0 {
                     format!("{} selected splats", format_count(selected))
                 } else {
                     "all visible splats (select some to mesh only those)".to_owned()
@@ -365,19 +387,30 @@ impl Panel for MeshPanel {
             });
         }
         ui.separator();
-        self.settings_ui(ui);
+        self.settings_ui(ui, ctx.target.selected > 0);
         self.capture_ui(ui, ctx.document);
     }
 }
 
 impl MeshPanel {
-    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
         ui.horizontal(|ui| {
             for subject in Subject::ALL {
                 ui.selectable_value(&mut self.subject, subject, subject.label())
                     .on_hover_text(subject.hint());
             }
         });
+        ui.add_enabled(
+            has_selection,
+            egui::Checkbox::new(&mut self.others_block, "Other shown splats block"),
+        )
+        .on_hover_text(
+            "Mesh the selected splats, with the other shown ones shaping the surface \
+             but not meshed: plugs over windows keep the inside from being carved \
+             out, and a part meshed with the rest of the scene shown is the whole \
+             scene's mesh, cut open at the part's edge.",
+        )
+        .on_disabled_hover_text("Select the splats to mesh first.");
         // Borrowing the fields one by one lets the closure below change
         // several of them (borrowing `self` whole would allow only one).
         let Self {
