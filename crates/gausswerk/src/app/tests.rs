@@ -56,10 +56,16 @@ fn grid_cloud() -> SplatCloud {
 fn hardware_first_setup() -> eframe::egui_wgpu::WgpuSetup {
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup
-        .instance_descriptor
-        .backends
-        .remove(wgpu::Backends::BROWSER_WEBGPU);
+    let backends = &mut setup.instance_descriptor.backends;
+    backends.remove(wgpu::Backends::BROWSER_WEBGPU);
+    // Each harness's render state holds the instance's adapters, GL's among
+    // them even when the app runs on another backend. On Linux, dropping a
+    // GL adapter makes its EGL context current, which fails (`BadAccess`)
+    // while another test's thread has it current: tests then panic at
+    // random as they finish. So no GL, unless WGPU_BACKEND asks for it alone.
+    if *backends != wgpu::Backends::GL {
+        backends.remove(wgpu::Backends::GL);
+    }
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
         let rank = |a: &&wgpu::Adapter| {
             let info = a.get_info();
