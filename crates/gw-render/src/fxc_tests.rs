@@ -74,6 +74,7 @@ fn modules() -> Vec<(&'static str, String)> {
         ("geometry", include_str!("scene/geometry.wgsl").into()),
         ("mipmap", include_str!("scene/mipmap.wgsl").into()),
         ("sky_merge", include_str!("scene/sky_merge.wgsl").into()),
+        ("target", include_str!("target.wgsl").into()),
     ]
 }
 

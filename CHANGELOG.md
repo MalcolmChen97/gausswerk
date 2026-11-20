@@ -8,6 +8,16 @@ only.
 
 ## Unreleased
 
+### Fixed
+
+- **No more banding in skies and other soft areas of splat scenes.** The viewport blended
+  the splats in 8 bits per channel, rounding after every one, so many faint overlapping
+  splats (a sky dome, say) showed swirls and steps; it now blends them in 16-bit floats,
+  as SuperSplat does. Views drawn for plugins are blended the same way.
+- PLY files whose header says `comment SplatRenderMode: mip` (trained with anti-aliasing,
+  without Mip-Splatting's `filter_3D` column) now turn on the anti-aliasing filter when
+  opened.
+
 ## 0.3.0
 
 ### Added

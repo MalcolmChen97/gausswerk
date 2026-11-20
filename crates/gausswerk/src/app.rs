@@ -43,6 +43,7 @@ use gw_plugin_api::{Busy, CameraMove, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, StandardView,
+    ViewportTarget,
 };
 
 use crate::lighting;
@@ -219,9 +220,13 @@ impl GausswerkApp {
             supported
         });
         if let Some(rs) = &render_state {
-            let renderer = SplatRenderer::new(&rs.device, rs.target_format);
-            let scene = SceneRenderer::new(&rs.device, &rs.queue, rs.target_format);
-            let grid = GridRenderer::new(&rs.device, rs.target_format, renderer.occluder_layout());
+            // Drawn into a float target, then onto the surface: see
+            // `ViewportTarget` for why.
+            let format = ViewportTarget::FORMAT;
+            let renderer = SplatRenderer::new(&rs.device, format);
+            let scene = SceneRenderer::new(&rs.device, &rs.queue, format);
+            let grid = GridRenderer::new(&rs.device, format, renderer.occluder_layout());
+            let target = ViewportTarget::new(&rs.device, rs.target_format);
             rs.renderer
                 .write()
                 .callback_resources
@@ -230,6 +235,7 @@ impl GausswerkApp {
                     splats: None,
                     scene,
                     grid,
+                    target,
                     ctx: cc.egui_ctx.clone(),
                 });
         }

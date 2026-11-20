@@ -43,7 +43,8 @@ impl ViewRenders {
     /// Views of `cameras` drawn as `output`, up to `in_flight` read back at
     /// once. Fails if a camera is empty or larger than the device's
     /// textures, or (for color) if the renderer's target format isn't 8-bit
-    /// RGBA or BGRA.
+    /// RGBA or BGRA, or `Rgba16Float` (the viewport's,
+    /// [`crate::ViewportTarget::FORMAT`]).
     pub fn new(
         device: &wgpu::Device,
         renderer: &SplatRenderer,
@@ -57,7 +58,11 @@ impl ViewRenders {
                 let format = renderer.target_format();
                 if !matches!(
                     format,
-                    F::Rgba8Unorm | F::Rgba8UnormSrgb | F::Bgra8Unorm | F::Bgra8UnormSrgb
+                    F::Rgba8Unorm
+                        | F::Rgba8UnormSrgb
+                        | F::Bgra8Unorm
+                        | F::Bgra8UnormSrgb
+                        | F::Rgba16Float
                 ) {
                     return Err(format!(
                         "can't draw views with the {format:?} viewport format"
@@ -326,22 +331,25 @@ fn texel_bytes(format: wgpu::TextureFormat) -> u32 {
     }
 }
 
-/// A texel of an 8-bit RGBA or BGRA target as linear color premultiplied by
-/// coverage, and the coverage.
+/// A texel of an 8-bit RGBA or BGRA target, or an `Rgba16Float` one, as
+/// linear color premultiplied by coverage, and the coverage.
 fn linear_color(format: wgpu::TextureFormat, b: &[u8]) -> [f32; 4] {
     use wgpu::TextureFormat as F;
-    let [r, g, bl] = match format {
-        F::Bgra8Unorm | F::Bgra8UnormSrgb => [b[2], b[1], b[0]],
-        _ => [b[0], b[1], b[2]],
+    let byte = |k: usize| f32::from(b[k]) / 255.0;
+    let half = |k: usize| half::f16::from_le_bytes([b[2 * k], b[2 * k + 1]]).to_f32();
+    let [r, g, bl, alpha] = match format {
+        F::Rgba16Float => [half(0), half(1), half(2), half(3).clamp(0.0, 1.0)],
+        F::Bgra8Unorm | F::Bgra8UnormSrgb => [byte(2), byte(1), byte(0), byte(3)],
+        _ => [byte(0), byte(1), byte(2), byte(3)],
     };
-    let alpha = f32::from(b[3]) / 255.0;
-    let encoded = [r, g, bl].map(|c| f32::from(c) / 255.0);
+    let encoded = [r, g, bl];
     let [r, g, b] = if format.is_srgb() {
         // The shader blended linear colors; the target stored them encoded.
         encoded.map(srgb_to_linear)
     } else if alpha > 0.0 {
-        // The shader blended the splats' sRGB-encoded colors as they are.
-        encoded.map(|c| (c / alpha).powf(2.2) * alpha)
+        // The shader blended the splats' sRGB-encoded colors as they are
+        // (clamped as an 8-bit target does: exposure can pass 1).
+        encoded.map(|c| (c / alpha).clamp(0.0, 1.0).powf(2.2) * alpha)
     } else {
         [0.0; 3]
     };
@@ -422,6 +430,7 @@ mod tests {
         for format in [
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureFormat::Bgra8UnormSrgb,
+            crate::ViewportTarget::FORMAT,
         ] {
             let renderer = SplatRenderer::new(&device, format);
             let mut splats = renderer.upload(&device, &queue, &wall).unwrap();
@@ -468,7 +477,7 @@ mod tests {
             let job = ViewRenders::new(&device, &renderer, vec![camera], ViewOutput::Depth, 1);
             assert!(job.is_err(), "{size:?}");
         }
-        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba16Float);
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgb10a2Unorm);
         let camera = ViewCamera::look_to(Vec3::ZERO, Vec3::X, Vec3::Y, 1.0, 8, 8);
         assert!(ViewRenders::new(&device, &renderer, vec![camera], ViewOutput::Color, 1).is_err());
     }

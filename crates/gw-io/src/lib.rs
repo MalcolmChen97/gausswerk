@@ -145,10 +145,10 @@ pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
 pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
     Ok(match format {
         Format::Ply => {
-            let cloud = read_splat_ply(data)?;
+            let ply = ply::SplatPly::parse(data)?;
             Imported {
-                antialiased: cloud.filter_3d.is_some(),
-                cloud,
+                antialiased: ply.antialiased(),
+                cloud: ply.read(&[])?.0,
             }
         }
         Format::Spz => {

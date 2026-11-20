@@ -267,6 +267,14 @@ fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
     })
 }
 
+/// Whether a header comment (without its keyword) is `SplatRenderMode: mip`.
+fn is_mip_comment(comment: &str) -> bool {
+    comment.split_once(':').is_some_and(|(key, value)| {
+        key.trim().eq_ignore_ascii_case("SplatRenderMode")
+            && value.trim().eq_ignore_ascii_case("mip")
+    })
+}
+
 /// Column indices of the 3DGS properties within the vertex element.
 struct Columns {
     position: [usize; 3],
@@ -322,13 +330,7 @@ pub fn read_splat_ply_extras(
     data: &[u8],
     extras: &[&str],
 ) -> Result<(SplatCloud, ExtraValues), PlyError> {
-    let ply = SplatPly::parse(data)?;
-    let mut cloud = SplatCloud::with_capacity(ply.len(), ply.sh_rest_count());
-    if ply.has_filter_3d() {
-        cloud.filter_3d = Some(Vec::with_capacity(ply.len()));
-    }
-    let extras = ply.read_into(&mut cloud, extras)?;
-    Ok((cloud, extras))
+    SplatPly::parse(data)?.read(extras)
 }
 
 /// A 3DGS PLY file whose header has been read, so its size and layout are
@@ -342,6 +344,8 @@ pub struct SplatPly<'a> {
     names: Vec<String>,
     types: Vec<ScalarType>,
     columns: Columns,
+    /// The header says the splats were trained with anti-aliasing.
+    mip_comment: bool,
 }
 
 impl<'a> SplatPly<'a> {
@@ -394,7 +398,20 @@ impl<'a> SplatPly<'a> {
             names,
             types,
             columns,
+            mip_comment: header.comments.iter().any(|c| is_mip_comment(c)),
         })
+    }
+
+    /// Reads the splats into a cloud of their own, with the per-splat values
+    /// of the vertex properties named in `extras` (see
+    /// [`SplatPly::read_into`]).
+    pub fn read(&self, extras: &[&str]) -> Result<(SplatCloud, ExtraValues), PlyError> {
+        let mut cloud = SplatCloud::with_capacity(self.len(), self.sh_rest_count());
+        if self.has_filter_3d() {
+            cloud.filter_3d = Some(Vec::with_capacity(self.len()));
+        }
+        let extras = self.read_into(&mut cloud, extras)?;
+        Ok((cloud, extras))
     }
 
     /// The number of splats.
@@ -414,6 +431,14 @@ impl<'a> SplatPly<'a> {
     /// Whether the file has Mip-Splatting's `filter_3D`.
     pub fn has_filter_3d(&self) -> bool {
         self.columns.filter_3d.is_some()
+    }
+
+    /// Whether the splats were trained with anti-aliasing, so they should be
+    /// drawn with its filter: they have Mip-Splatting's `filter_3D`, or the
+    /// header says so in a `comment SplatRenderMode: mip` line (as files
+    /// from trainers with an anti-aliased mode do, without the column).
+    pub fn antialiased(&self) -> bool {
+        self.has_filter_3d() || self.mip_comment
     }
 
     /// Appends the splats to `cloud`, converting their SH coefficients to
@@ -1051,6 +1076,33 @@ element vertex 1
         // Files without the column report `None`.
         let plain = header("ascii", 0);
         assert_eq!(read_splat_ply(plain.as_bytes()).unwrap().filter_3d, None);
+    }
+
+    #[test]
+    fn a_mip_render_mode_comment_marks_the_splats_antialiased() {
+        let plain = header("ascii", 0);
+        assert!(!SplatPly::parse(plain.as_bytes()).unwrap().antialiased());
+        for comment in ["SplatRenderMode: mip", "splatrendermode:MIP"] {
+            let text = plain.replacen(
+                "element",
+                &format!(
+                    "comment {comment}
+element"
+                ),
+                1,
+            );
+            assert!(
+                SplatPly::parse(text.as_bytes()).unwrap().antialiased(),
+                "{comment}"
+            );
+        }
+        let classic = plain.replacen(
+            "element",
+            "comment SplatRenderMode: classic
+element",
+            1,
+        );
+        assert!(!SplatPly::parse(classic.as_bytes()).unwrap().antialiased());
     }
 
     #[test]
