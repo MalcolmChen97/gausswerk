@@ -169,10 +169,11 @@ The sort is now the biggest part.
 - Lower memory peaks when big edits add splats. Duplicating most of a big scene peaks at
   about three times the memory it started with. What's left is mostly GPU buffers, which
   Windows charges commit for: they're sized for 1.25× the splats, and
-  `SplatRenderer::resize` keeps the old ones alive next to the new until its copy is done. Ideas:
-  - The scratch buffers (projected records 28 B, sort keys/values 16 B per splat) aren't
-    copied: drop the old ones before making the new.
+  `SplatRenderer::resize` keeps the old data buffers alive next to the new until its copy is
+  done (it frees the working buffers first). Ideas:
   - Less headroom when the growth itself is big (the 25 % is for repeated pastes).
+  - Writing the added splats (`GpuSplats::write_splats`) stages them all before one
+    submission: submitting every so many chunks would cap the staging memory.
 - Buffers beyond the per-binding limit. SH reaches it first (96 B per splat at SH 3: ~22M
   splats on a 2 GiB binding, as on DX12 and much of WebGPU; past that the SH degree drops, and
   past ~76M the upload fails). `cs_project` already binds 8 storage buffers, WebGPU's

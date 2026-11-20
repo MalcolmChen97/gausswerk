@@ -899,6 +899,15 @@ impl SplatRenderer {
             *splats = self.upload(device, queue, cloud)?;
             return Ok(true);
         }
+        // Lower memory peaks on big scenes: old and new buffers both exist
+        // while the data is copied, but the working buffers aren't copied,
+        // so they go before the new ones are made. wgpu frees a buffer only
+        // once the GPU is done with it, so the waits here and after the
+        // copy let it free them right away rather than at a later frame,
+        // after the added splats' staging memory has been made too. (On the
+        // web the waits are no-ops and the browser frees them itself.)
+        splats.free_working_buffers();
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let mut grown = self.allocate(device, capacity as u32, cloud.sh_rest_count, sh_degree);
         let old = u64::from(splats.count);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -931,6 +940,7 @@ impl SplatRenderer {
         queue.submit([encoder.finish()]);
         grown.set_count(n as u32);
         *splats = grown;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         Ok(false)
     }
 
@@ -1581,6 +1591,26 @@ impl SplatRenderer {
 }
 
 impl GpuSplats {
+    /// Frees the per-splat buffers that are worked out again each frame or
+    /// on first use, ahead of [`SplatRenderer::resize`] replacing these
+    /// buffers. They can't be drawn with afterwards.
+    ///
+    /// The big ones are `destroy`ed rather than dropped: bind groups hold
+    /// handles to them too (a `wgpu::Buffer` is reference counted), so
+    /// dropping ours alone wouldn't free them.
+    fn free_working_buffers(&mut self) {
+        self.projected.destroy();
+        self.sort.destroy();
+        // Made again on first use, as the replacement starts without them.
+        self.relight_group = None;
+        self.sky = None;
+        self.sun = None;
+        self.sky_light = None;
+        self.soft = None;
+        self.relight_list = None;
+        self.values = None;
+    }
+
     pub fn len(&self) -> usize {
         self.count as usize
     }

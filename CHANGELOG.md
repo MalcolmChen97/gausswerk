@@ -8,6 +8,11 @@ only.
 
 ## Unreleased
 
+### Changed
+
+- **Lower memory peaks** when big edits add splats: duplicating 17.8M of a 19.8M-splat
+  scene peaks at 8.0 GB instead of 8.7.
+
 ### Fixed
 
 - **No more banding in skies and other soft areas of splat scenes.** The viewport blended

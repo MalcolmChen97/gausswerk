@@ -38,6 +38,9 @@ pub struct RadixSorter {
 pub struct SortBuffers {
     pub keys: wgpu::Buffer,
     pub values: wgpu::Buffer,
+    /// The ping-pong halves of `keys` and `values`, otherwise held only by
+    /// the passes' bind groups: kept here for [`SortBuffers::destroy`].
+    tmp: [wgpu::Buffer; 2],
     /// How many pairs to sort, in the first `u32`; at most the capacity.
     pub len: wgpu::Buffer,
     args: wgpu::BindGroup,
@@ -48,6 +51,14 @@ pub struct SortBuffers {
 }
 
 impl SortBuffers {
+    /// Frees the per-pair buffers now (once the GPU is done with them),
+    /// although bind groups still refer to them: they can't be used again.
+    pub fn destroy(&self) {
+        for buffer in [&self.keys, &self.values, &self.tmp[0], &self.tmp[1]] {
+            buffer.destroy();
+        }
+    }
+
     /// Sets how many pairs are sorted, up to the capacity allocated.
     #[cfg(test)]
     pub fn set_len(&self, queue: &wgpu::Queue, len: u32) {
@@ -223,6 +234,7 @@ impl RadixSorter {
         SortBuffers {
             keys,
             values,
+            tmp: [keys_tmp, values_tmp],
             len,
             args,
             dispatch,
