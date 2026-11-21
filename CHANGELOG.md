@@ -6,6 +6,22 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
+## Unreleased
+
+### Fixed
+
+- **Splats to Mesh fills a closed-off inside in every tile.** At fine cell counts (around
+  900 and up), an object whose inside is closed off apart from small gaps, such as a
+  house with gaps around its windows, could keep an inner shell in some parts and not in
+  others, split along straight lines. The tiles a mesh is made in each carved out the
+  inside through gaps the rest treated as closed. Openings into a closed-off space now
+  stay closed up to about 1 % of the scene's size, however fine the cells.
+- **Capture views no longer open up a closed-off inside.** With "Use the capture's
+  views", what the photos saw through such gaps (the rooms behind a house's windows)
+  was carved out, giving the inside a surface. The inside now comes out the same with
+  the views or without; they still place the surface, remove floaters and fill thin
+  spots.
+
 ## 0.3.1
 
 ### Changed

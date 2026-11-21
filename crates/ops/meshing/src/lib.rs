@@ -18,10 +18,10 @@
 //!    instead of a front and a back sheet, and small holes close.
 //!
 //!    With the views of the capture the splats were trained from
-//!    ([`MeshSource::views`], see [`views`]), the space the photos looked
-//!    through seeds the flood fill too, floaters they saw through go, and
-//!    where they saw a surface a TSDF from their depth replaces the
-//!    opacity field, so the surface lies where they saw it.
+//!    ([`MeshSource::views`], see [`views`]), floaters they saw through go,
+//!    and where they saw a surface a TSDF from their depth replaces the
+//!    opacity field, so the surface lies where they saw it. What's inside
+//!    is the same with them or without: they don't seed the flood fill.
 //! 3. **Smoothing.** The field is blurred, which rounds off noise and lumps.
 //! 4. **Surface.** Surface Nets: one vertex per lattice cube the level
 //!    crosses, at the mean of the crossings on its edges, and a quad per
@@ -38,7 +38,8 @@
 //! by tile. Carving needs the whole lattice, so it's first done on a coarse
 //! copy; each tile then floods its own fine samples from the places the
 //! coarse pass found deep in empty space, and from its border where that
-//! pass found empty space at all. Each tile also works on a margin
+//! pass found empty space at all, but not into space that pass found
+//! enclosed, so every tile agrees on what's inside. Each tile also works on a margin
 //! around it, so smoothing sees the same surroundings as on its neighbours,
 //! and keeps only its core. Vertices are named by their lattice cube, which
 //! stitches the tiles: the vertices along a seam are made by both tiles,
@@ -102,7 +103,9 @@ pub struct MeshSettings {
     /// following fainter splats.
     pub level: f32,
     /// Gaps up to about twice this many cells wide count as closed when
-    /// carving out empty space.
+    /// carving out empty space. Into space they enclose (a room), gaps
+    /// count as closed up to the coarse lattice's (see [`MeshSettings::coarse`]):
+    /// at least two coarse cells wide.
     pub close_gaps: usize,
     /// Standard deviation of the blur, in cells: higher is smoother.
     pub smoothing: f32,
@@ -395,9 +398,11 @@ impl MeshSource {
                         _ => None,
                     };
                     let gaps = settings.close_gaps.div_ceil(factor);
-                    let seen = free.as_ref().map(|f| f.seen.as_slice());
-                    let (empty, outside) =
-                        field::empty_space(&field, &coarse, level, gaps, seed, seen);
+                    // The views don't seed it: through a house's windows,
+                    // gaps the gap closing shut, they saw the rooms, and
+                    // the flood got in. What's inside is the same with
+                    // views or without.
+                    let (empty, outside) = field::empty_space(&field, &coarse, level, gaps, seed);
                     point_outside = outside;
                     Some(empty)
                 }
@@ -564,6 +569,26 @@ impl Carving {
             ((g[a] + self.factor / 2) / self.factor).min(self.coarse.n[a] - 1)
         });
         self.coarse.index(c[0], c[1], c[2])
+    }
+
+    /// Whether lattice sample `g` lies on the enclosed side of the coarse
+    /// pass's walls: `enclosed` (`field::EmptySamples::enclosed`)
+    /// interpolated trilinearly from the corners of its coarse cell.
+    fn is_enclosed(&self, enclosed: &[i8], g: [usize; 3]) -> bool {
+        let f = self.factor;
+        let n = self.coarse.n;
+        let lo: [usize; 3] = std::array::from_fn(|a| (g[a] / f).min(n[a] - 1));
+        let hi: [usize; 3] = std::array::from_fn(|a| (lo[a] + 1).min(n[a] - 1));
+        let t: [f32; 3] = std::array::from_fn(|a| (g[a] % f) as f32 / f as f32);
+        let mut s = 0.0;
+        for (z, wz) in [(lo[2], 1.0 - t[2]), (hi[2], t[2])] {
+            for (y, wy) in [(lo[1], 1.0 - t[1]), (hi[1], t[1])] {
+                for (x, wx) in [(lo[0], 1.0 - t[0]), (hi[0], t[0])] {
+                    s += wx * wy * wz * enclosed[self.coarse.index(x, y, z)] as f32;
+                }
+            }
+        }
+        s > 0.0
     }
 }
 
@@ -739,7 +764,9 @@ impl TileJob<'_> {
             // the coarse flood reached. Deep space starts a few coarse cells
             // from a surface, which can be further than a tile reaches past
             // its core: with only those seeds, a tile with a lawn near its
-            // top had none, filled solid and lost its surface.
+            // top had none, filled solid and lost its surface. What the
+            // coarse flood found enclosed stays closed, though the tile's
+            // finer gap closing would let its flood in (`field::enclosure`).
             field::fill_inside(
                 &mut field,
                 &grid,
@@ -748,6 +775,12 @@ impl TileJob<'_> {
                 |p, border| {
                     let c = carving.coarse_of(grid.global_of(p));
                     empty.deep[c] || border && empty.reached[c]
+                },
+                |p| {
+                    empty
+                        .enclosed
+                        .as_deref()
+                        .is_some_and(|e| carving.is_enclosed(e, grid.global_of(p)))
                 },
             );
         }

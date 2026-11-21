@@ -3,10 +3,13 @@
 //! the space between the camera and it is empty:
 //!
 //! - **Free space** (the whole lattice, coarse): rays from a view's camera to
-//!   just before the surface it saw cross empty space. Samples crossed by a
-//!   few rays seed the flood fill that carves empty space; opaque samples
-//!   several views saw through, with hardly a surface seen around them, are
-//!   floaters and are carved too.
+//!   just before the surface it saw cross empty space. Opaque samples several
+//!   views saw through, with hardly a surface seen around them, are floaters
+//!   and are carved. The rays don't seed the flood fill that carves empty
+//!   space: through gaps the gap closing shuts, such as around a house's
+//!   windows, they saw the rooms, and the flood got in (an inner shell where
+//!   the user had closed the house off). Stopping them at opaque samples
+//!   didn't help: they came in through the gaps, not through the splats.
 //! - **TSDF** (per tile): the samples in a thin tube around each ray, from
 //!   the truncation distance in front of its surface to a cell behind it,
 //!   get their signed distance to the surface's plane (positive in front;
@@ -26,9 +29,8 @@
 //! let rays carve through walls.
 //!
 //! There, a view's depth prior can speak instead (stage 4; `ViewMap::prior`,
-//! refit to the splats' depth): its rays seed empty space in front of it, its
-//! surface makes coarse samples solid so empty space doesn't leak through,
-//! and it adds to the TSDF at a lower weight where the splats' views saw
+//! refit to the splats' depth): its surface makes coarse samples solid so
+//! empty space doesn't leak through, and it adds to the TSDF at a lower weight where the splats' views saw
 //! little. Only near splat mass ([`MassGate`]): priors still show what the
 //! user deleted, and they should fill holes, not make new geometry.
 //!
@@ -48,8 +50,6 @@ use rayon::prelude::*;
 
 /// Rays per view for free space, evenly picked from its surface pixels.
 const CARVE_RAYS: usize = 4096;
-/// Coarse samples at least this many rays crossed are seen to be empty.
-const SEEN_EMPTY: u32 = 2;
 /// Opaque coarse samples at least this many rays crossed, more than
 /// [`FLOATER_RATIO`] × the surfaces seen in and around them, are floaters.
 const FLOATER_THROUGH: u32 = 3;
@@ -72,10 +72,6 @@ const FULL_WEIGHT: f32 = 4.0;
 /// A prior's weight in the TSDF's distance where the splats' views saw a
 /// little too, against theirs of 1.
 const PRIOR_WEIGHT: f32 = 0.3;
-/// Prior rays carve empty space up to this many times their view's prior
-/// error (× distance) before their surface, if that's more than the
-/// truncation.
-const PRIOR_MARGIN: f32 = 3.0;
 /// Coarse samples with prior surface from this many views are solid.
 const PRIOR_SOLID_VIEWS: u32 = 2;
 /// Coarse opacity that counts as splat mass ([`near_mass`]). At 0.01 the
@@ -282,8 +278,6 @@ pub(super) fn near_mass(grid: &Grid, field: &[f32]) -> Vec<bool> {
 
 /// What the views' rays say about a coarse lattice.
 pub(super) struct FreeSpace {
-    /// Per sample: crossed by rays and not opaque.
-    pub seen: Vec<bool>,
     /// Per sample: an opaque floater the views saw through.
     pub floaters: Vec<bool>,
     /// Per sample: not opaque, but priors of several views show a surface
@@ -295,10 +289,10 @@ pub(super) struct FreeSpace {
 /// lattice whose opacity field is `field`, of the lattice with cells `cell`
 /// wide), each from the camera to the truncation (square to the surface,
 /// and at least short of the coarse cell the surface is in) before the
-/// surface it saw, and as many through the views' priors that `gate`
-/// allows. Floaters are judged by the splats' views alone: prior rays don't
-/// count as seeing through them (a prior may miss what the splats have),
-/// nor prior surfaces as surfaces around them.
+/// surface it saw, and takes as many points of the views' priors' surfaces
+/// that `gate` allows. Floaters are judged by the splats' views alone:
+/// prior surfaces don't count as surfaces around them (a prior may miss
+/// what the splats have).
 pub(super) fn free_space(
     grid: &Grid,
     field: &[f32],
@@ -314,8 +308,7 @@ pub(super) fn free_space(
     // Only made if there are priors.
     let has_prior = gate.is_some() && maps.views.iter().any(|v| !v.prior.is_empty());
     let prior_counters = || if has_prior { counters() } else { Vec::new() };
-    let (prior_through, prior_hits, prior_views) =
-        (prior_counters(), prior_counters(), prior_counters());
+    let (prior_hits, prior_views) = (prior_counters(), prior_counters());
     let mut views = placed(maps);
     let total = views.len().max(1);
     let done = AtomicUsize::new(0);
@@ -374,16 +367,6 @@ pub(super) fn free_space(
                     prior_hits[i].fetch_add(1, Ordering::Relaxed);
                     touched.push(i as u32);
                 }
-                let to = p - view.center;
-                let dist = to.length();
-                let margin = truncation.max(PRIOR_MARGIN * view.map.prior_error * dist);
-                if dist <= margin {
-                    continue;
-                }
-                let end = view.center + to * ((dist - margin) / dist);
-                walk(grid, view.center, end, |i| {
-                    prior_through[i].fetch_add(1, Ordering::Relaxed);
-                });
             }
             touched.sort_unstable();
             touched.dedup();
@@ -398,10 +381,8 @@ pub(super) fn free_space(
     let take =
         |c: Vec<AtomicU32>| -> Vec<u32> { c.into_iter().map(AtomicU32::into_inner).collect() };
     let (through, hits) = (take(through), take(hits));
-    let (prior_through, prior_hits, prior_views) =
-        (take(prior_through), take(prior_hits), take(prior_views));
+    let (prior_hits, prior_views) = (take(prior_hits), take(prior_views));
     let [nx, ny, nz] = grid.n;
-    let mut seen = vec![false; grid.len()];
     let mut floaters = vec![false; grid.len()];
     let mut prior_solid = vec![false; grid.len()];
     for z in 0..nz {
@@ -413,15 +394,9 @@ pub(super) fn free_space(
                     // Priors of several views seeing a surface here, and
                     // more of their rays than the splats' views' rays
                     // through it.
-                    let surface = has_prior
+                    prior_solid[i] = has_prior
                         && prior_views[i] >= PRIOR_SOLID_VIEWS
                         && prior_hits[i] >= crossed;
-                    let all = crossed + if has_prior { prior_through[i] } else { 0 };
-                    if surface {
-                        prior_solid[i] = true;
-                    } else {
-                        seen[i] = all >= SEEN_EMPTY;
-                    }
                     continue;
                 }
                 if crossed < FLOATER_THROUGH {
@@ -440,7 +415,6 @@ pub(super) fn free_space(
         }
     }
     Ok(FreeSpace {
-        seen,
         floaters,
         prior_solid,
     })

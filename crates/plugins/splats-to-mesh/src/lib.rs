@@ -536,7 +536,9 @@ impl MeshPanel {
                     ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
                         .on_hover_text(
                             "Holes about twice this wide are closed when filling the inside \
-                             (Object and Room).",
+                             (Object and Room). Openings into a closed-off space, such as \
+                             the gaps around a house's windows, stay closed up to about 1 % \
+                             of the scene's size, however fine the cells.",
                         );
                     ui.end_row();
                     ui.label("Drop pieces under");
@@ -573,8 +575,8 @@ impl MeshPanel {
             .on_hover_text(format!(
                 "Render the splats' depth from the cameras of “{name}”'s capture: the \
                  surface goes where the photos see it (not around the outermost \
-                 splats), empty space they look through is carved, and floaters they \
-                 saw through go."
+                 splats), and floaters they saw through go. What's filled as inside \
+                 stays the same."
             ));
         let (depth, normals) = (has_priors(doc, layer), has_normals(doc, layer));
         if depth || normals {

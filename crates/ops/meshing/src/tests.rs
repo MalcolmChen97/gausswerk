@@ -409,6 +409,73 @@ fn tiles_stitch_into_one_closed_surface() {
     assert!(is_closed(&simplified), "the simplified seams have holes");
 }
 
+/// Whether `p` is in [`slit_ball`]'s slit.
+fn in_slit(p: Vec3) -> bool {
+    p.x >= 0.5 && p.z.abs() <= 0.05
+}
+
+/// A ball of radius 1 with a slit around +X, wide enough for the flood
+/// fill at [`slit_settings`]' cells, but not at its coarse lattice's.
+fn slit_ball() -> SplatCloud {
+    let mut cloud = SplatCloud::with_capacity(40_000, 0);
+    let ball = sphere_cloud(1.0, 40_000);
+    for k in (0..ball.len()).filter(|&k| !in_slit(ball.positions[k].into())) {
+        cloud.positions.push(ball.positions[k]);
+        cloud.scales.push(ball.scales[k]);
+        cloud.rotations.push(ball.rotations[k]);
+        cloud.opacities.push(ball.opacities[k]);
+        cloud.sh_dc.push(ball.sh_dc[k]);
+    }
+    cloud
+}
+
+fn slit_settings() -> MeshSettings {
+    MeshSettings {
+        cells: Cells::Count(96),
+        simplify: 0.0,
+        coarse: 4,
+        ..MeshSettings::default()
+    }
+}
+
+/// Each tile used to flood its own fine samples, so those with
+/// [`slit_ball`]'s slit in reach carved their part of the inside and the
+/// others filled theirs: a house meshed at 900 cells kept an inner shell
+/// in some tiles and not in others.
+#[test]
+fn what_the_coarse_pass_finds_enclosed_stays_filled_in_every_tile() {
+    let (cloud, settings) = (slit_ball(), slit_settings());
+    let whole = mesh_with(cloud.clone(), EmptySpace::Outside, settings);
+    let tiled = mesh_with(
+        cloud,
+        EmptySpace::Outside,
+        MeshSettings {
+            tile: 20,
+            ..settings
+        },
+    );
+    assert_eq!(whole.tiles, 1);
+    assert!(tiled.tiles > 50, "{} tiles", tiled.tiles);
+    for m in [&whole, &tiled] {
+        assert!(
+            facing_in(m) < 0.01,
+            "the inside became a surface: {}",
+            facing_in(m)
+        );
+    }
+    assert_eq!(tiled.indices.len(), whole.indices.len());
+    // The outside stays where it is: what the tiles mustn't flood is split
+    // from what they may along the middle of the coarse pass's walls.
+    let (volume, mean, _) = measure(&whole);
+    let ball = mesh_with(sphere_cloud(1.0, 40_000), EmptySpace::Outside, settings);
+    let (ball_volume, ball_mean, _) = measure(&ball);
+    assert!(
+        (volume / ball_volume - 1.0).abs() < 0.01,
+        "{volume} vs {ball_volume}"
+    );
+    assert!((mean - ball_mean).abs() < 0.005, "{mean} vs {ball_mean}");
+}
+
 #[test]
 fn simplifying_merges_flat_areas_and_keeps_the_shape() {
     let settings = MeshSettings {
@@ -627,6 +694,16 @@ const THIN_CAP: f64 = 0.85;
 /// `p.x > THIN_CAP · |p|` (if `thin`) they show no surface, and with
 /// `priors` their depth priors (exact, refit) do.
 fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
+    sphere_views_through(radius, thin, |_| false)
+}
+
+/// [`sphere_views_with`], but the views see through the sphere where
+/// `through` says, to its inside's far side.
+fn sphere_views_through(
+    radius: f64,
+    thin: Option<bool>,
+    through: impl Fn(glam::DVec3) -> bool,
+) -> ViewMaps {
     use glam::{DMat3, DQuat, DVec2, DVec3};
     use gw_core::capture::depth::{PriorPixel, ViewMap};
     use gw_core::capture::{Lens, Pose};
@@ -662,7 +739,10 @@ fn sphere_views_with(radius: f64, thin: Option<bool>) -> ViewMaps {
                     if disc <= 0.0 {
                         continue;
                     }
-                    let t = -b - disc.sqrt();
+                    let mut t = -b - disc.sqrt();
+                    if through(eye + d * t) {
+                        t = -b + disc.sqrt();
+                    }
                     let z = (t * ray.z) as f32;
                     let hit = eye + d * t;
                     let index = py * 160 + px;
@@ -732,6 +812,21 @@ fn views_put_the_surface_where_they_see_it() {
     assert!((volume / SPHERE - 1.0).abs() < 0.1, "volume {volume}");
     assert!((mean - 1.0).abs() < 0.01, "with views: mean radius {mean}");
     assert!(spread < 0.02, "radius spread {spread}");
+}
+
+/// Views that see through [`slit_ball`]'s slit, to the inside's far side,
+/// as photos saw a house's rooms through the gaps around its windows. Their
+/// rays used to seed the flood fill there, and the inside became a surface.
+#[test]
+fn views_seeing_through_a_closed_gap_dont_open_the_inside() {
+    let views = sphere_views_through(1.0, None, |p| in_slit(p.as_vec3()));
+    let m = mesh_seen(slit_ball(), Some(views), slit_settings());
+    assert_eq!(m.views, 24);
+    assert!(
+        facing_in(&m) < 0.01,
+        "the inside became a surface: {}",
+        facing_in(&m)
+    );
 }
 
 #[test]
