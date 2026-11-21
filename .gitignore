@@ -5,3 +5,7 @@ dist/
 *.ksplat
 *.spz
 !/assets/samples/**
+
+# Claude Code: settings of one person, and agents' worktrees (.claude/settings.json is shared).
+.claude/settings.local.json
+.claude/worktrees/

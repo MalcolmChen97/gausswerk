@@ -15,7 +15,8 @@
       "PowerShell(cargo clippy:*)",
       "PowerShell(cargo fmt:*)",
       "PowerShell(cargo tree:*)",
-      "PowerShell(trunk build:*)"
+      "PowerShell(trunk build:*)",
+      "Bash(scripts/check.sh:*)"
     ]
   }
 }
