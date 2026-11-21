@@ -81,7 +81,7 @@ fn mesh_with(cloud: SplatCloud, empty: EmptySpace, settings: MeshSettings) -> Sp
 fn mesh(cloud: SplatCloud, empty: EmptySpace) -> SplatMesh {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     mesh_with(cloud, empty, settings)
@@ -193,7 +193,7 @@ fn a_cell_size_is_kept_whatever_is_meshed() {
     // cell size, get the same cells (and so the same detail).
     let settings = MeshSettings {
         cells: Cells::Size(0.03),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let big = mesh_with(sphere_cloud(1.0, 20_000), EmptySpace::Outside, settings);
@@ -283,7 +283,7 @@ fn facing_in(m: &SplatMesh) -> f32 {
 fn a_part_meshed_with_the_rest_blocking_is_the_whole_mesh_cut_there() {
     let settings = MeshSettings {
         cells: Cells::Size(0.04),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let top = |p: Vec3| p.y > 0.0;
@@ -343,7 +343,7 @@ fn blocking_plugs_keep_the_flood_out_but_arent_meshed() {
     }
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let ball_only = |p: Vec3| !plug(p);
@@ -372,7 +372,7 @@ fn blocking_plugs_keep_the_flood_out_but_arent_meshed() {
 fn tiles_stitch_into_one_closed_surface() {
     let settings = MeshSettings {
         cells: Cells::Count(96),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let whole = mesh_with(sphere_cloud(1.0, 40_000), EmptySpace::Outside, settings);
@@ -402,7 +402,7 @@ fn tiles_stitch_into_one_closed_surface() {
         EmptySpace::Outside,
         MeshSettings {
             tile: 20,
-            simplify: 0.3,
+            simplify: Width::Cells(0.3),
             ..settings
         },
     );
@@ -435,7 +435,7 @@ fn slit_ball(half: f32) -> SplatCloud {
 fn slit_settings() -> MeshSettings {
     MeshSettings {
         cells: Cells::Count(96),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         coarse: 4,
         ..MeshSettings::default()
     }
@@ -495,7 +495,7 @@ fn closing_openings_keeps_the_inside_filled_behind_a_wide_slit() {
     assert!(facing_in(&open) > 0.3, "{}", facing_in(&open));
     let ball = mesh_with(sphere_cloud(1.0, 40_000), EmptySpace::Outside, settings);
     let (ball_volume, ball_mean, _) = measure(&ball);
-    for close_openings in [Width::Cells(10), Width::Size(0.2)] {
+    for close_openings in [Width::Cells(10.0), Width::Size(0.2)] {
         let m = mesh_with(
             slit_ball(half),
             EmptySpace::Outside,
@@ -522,7 +522,7 @@ fn closing_openings_keeps_the_inside_filled_behind_a_wide_slit() {
 fn simplifying_merges_flat_areas_and_keeps_the_shape() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let full = mesh_with(cube_cloud(1.0, 120), EmptySpace::Outside, settings);
@@ -530,7 +530,7 @@ fn simplifying_merges_flat_areas_and_keeps_the_shape() {
         cube_cloud(1.0, 120),
         EmptySpace::Outside,
         MeshSettings {
-            simplify: 0.3,
+            simplify: Width::Cells(0.3),
             ..settings
         },
     );
@@ -544,6 +544,158 @@ fn simplifying_merges_flat_areas_and_keeps_the_shape() {
         (v_simple / v_full - 1.0).abs() < 0.01,
         "{v_simple} vs {v_full}"
     );
+}
+
+/// [`cube_cloud`] as scans are: splats off the faces by up to `noise / 2`
+/// either way, whatever the cells.
+fn noisy_cube(noise: f32) -> SplatCloud {
+    let mut cloud = cube_cloud(1.0, 160);
+    let mut state = 12345u64;
+    for p in &mut cloud.positions {
+        // An LCG is plenty for jitter (and needs no dependency).
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let r = (state >> 33) as f32 / (1u64 << 31) as f32 - 0.5;
+        // The face the splat is on: its largest coordinate.
+        let k = (0..3)
+            .max_by(|&a, &b| p[a].abs().total_cmp(&p[b].abs()))
+            .unwrap();
+        p[k] += p[k].signum() * r * noise;
+    }
+    cloud
+}
+
+#[test]
+fn simplifying_by_size_doesnt_keep_more_of_flat_areas_at_finer_cells() {
+    let triangles = |cells: usize, simplify: Width| {
+        let m = mesh_with(
+            noisy_cube(0.01),
+            EmptySpace::Outside,
+            MeshSettings {
+                cells: Cells::Count(cells),
+                simplify,
+                ..MeshSettings::default()
+            },
+        );
+        assert!(is_closed(&m), "{cells} cells, {simplify:?}: not closed");
+        m.indices.len() / 3
+    };
+    // In cells, twice the cells keep about 4 × the triangles of the
+    // cube's slightly bumpy faces (as many more as the lattice makes).
+    let (coarse, fine) = (
+        triangles(64, Width::Cells(0.3)),
+        triangles(128, Width::Cells(0.3)),
+    );
+    assert!(fine > 3 * coarse, "in cells: {coarse} → {fine} triangles");
+    // In scene units (0.3 of the coarse cells), hardly more.
+    let size = Width::Size(0.01);
+    let (coarse, fine) = (triangles(64, size), triangles(128, size));
+    assert!(
+        fine * 2 < coarse * 3,
+        "in scene units: {coarse} → {fine} triangles"
+    );
+}
+
+/// The directed edges along `m`'s rims (whose reverse no triangle has),
+/// and whether each edge is in one triangle at most each way (no pinches).
+fn rims(m: &SplatMesh) -> (Vec<(u32, u32)>, bool) {
+    let mut edges = HashMap::new();
+    for t in m.indices.as_chunks::<3>().0 {
+        for k in 0..3 {
+            *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+        }
+    }
+    let rim = edges
+        .keys()
+        .filter(|&&(a, b)| !edges.contains_key(&(b, a)))
+        .copied()
+        .collect();
+    (rim, edges.values().all(|&n| n == 1))
+}
+
+#[test]
+fn rims_simplify_along_themselves_or_stay_as_they_are() {
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: Width::Cells(0.0),
+        ..MeshSettings::default()
+    };
+    let top = |p: Vec3| p.y > 0.0;
+    let part = |settings| mesh_selected(cube_cloud(1.0, 100), top, true, settings).0;
+    let full = part(settings);
+    let simplified = part(MeshSettings {
+        simplify: Width::Cells(0.3),
+        ..settings
+    });
+    let kept = part(MeshSettings {
+        simplify: Width::Cells(0.3),
+        keep_rims: true,
+        ..settings
+    });
+    // In tiles, rims are simplified once the tiles are joined.
+    let tiled = part(MeshSettings {
+        simplify: Width::Cells(0.3),
+        tile: 20,
+        ..settings
+    });
+    assert!(tiled.tiles > 4, "{} tiles", tiled.tiles);
+    let p = |m: &SplatMesh, i: u32| Vec3::from(m.positions[i as usize]);
+    let rim_vertices = |m: &SplatMesh| -> Vec<Vec3> {
+        let mut v: Vec<u32> = rims(m).0.iter().flat_map(|&(a, b)| [a, b]).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.into_iter().map(|i| p(m, i)).collect()
+    };
+    let (full_rim, simplified_rim, kept_rim, tiled_rim) = (
+        rim_vertices(&full),
+        rim_vertices(&simplified),
+        rim_vertices(&kept),
+        rim_vertices(&tiled),
+    );
+    for (name, m) in [
+        ("simplified", &simplified),
+        ("kept", &kept),
+        ("tiled", &tiled),
+    ] {
+        assert!(rims(m).1, "{name}: an edge in more than one triangle");
+        assert!(m.indices.len() * 10 < full.indices.len(), "{name}");
+    }
+
+    // Kept, the rim is the full mesh's (so it meets the rest's mesh).
+    let bits = |v: &Vec3| v.to_array().map(f32::to_bits);
+    let mut a: Vec<_> = full_rim.iter().map(bits).collect();
+    let mut b: Vec<_> = kept_rim.iter().map(bits).collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    assert_eq!(a, b, "the kept rim changed");
+
+    // Simplified, it has far fewer vertices along the cube's straight
+    // sides, each near the full rim (within the tolerance, 0.3 cells).
+    for rim in [&simplified_rim, &tiled_rim] {
+        assert!(
+            rim.len() * 3 < full_rim.len(),
+            "{} → {} rim vertices",
+            full_rim.len(),
+            rim.len()
+        );
+    }
+    let tolerance = 0.3 * full.cell;
+    let full_edges: Vec<(Vec3, Vec3)> = rims(&full)
+        .0
+        .iter()
+        .map(|&(a, b)| (p(&full, a), p(&full, b)))
+        .collect();
+    for v in simplified_rim.iter().chain(&tiled_rim) {
+        let off = full_edges
+            .iter()
+            .map(|&(a, b)| {
+                let t = ((*v - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                v.distance(a + (b - a) * t)
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(off < tolerance, "a rim vertex moved {off} off the rim");
+    }
 }
 
 #[test]
@@ -702,7 +854,7 @@ mod layers {
             let settings = MeshSettings {
                 cells: Cells::Count(128),
                 fit: true,
-                simplify: 0.0,
+                simplify: Width::Cells(0.0),
                 ..MeshSettings::default()
             };
             let m = mesh_with(
@@ -842,7 +994,7 @@ fn views_put_the_surface_where_they_see_it() {
     }
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let (_, puffed, _) = measure(&mesh_seen(cloud.clone(), None, settings));
@@ -882,7 +1034,7 @@ fn views_carve_floaters_they_saw_through() {
     // Small pieces are kept, so only the views can take the floater away.
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         min_piece: 0.0,
         ..MeshSettings::default()
     };
@@ -929,7 +1081,7 @@ fn capped_sphere(deleted: bool) -> SplatCloud {
 fn priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     // The faint cap leaves a hole: empty space floods in, leaving a shell.
@@ -1066,7 +1218,7 @@ fn lawn_holes(m: &SplatMesh) -> f32 {
 fn views_seeing_a_lawn_edge_on_dont_carve_holes_in_it() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let blind = mesh_seen(lawn_cloud(), None, settings);
@@ -1229,7 +1381,7 @@ fn bars_of(m: &SplatMesh) -> Vec<Option<(f32, f32)>> {
 fn views_keep_thin_bars_in_place() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let blind = mesh_seen(railing_cloud(), None, settings);
@@ -1343,7 +1495,7 @@ fn cube_errors(m: &SplatMesh) -> (f32, f32, f32) {
 fn normal_priors_sharpen_edges_the_smoothing_rounded() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let cloud = cube_cloud(CUBE, 96);
@@ -1393,7 +1545,7 @@ fn normal_priors_sharpen_edges_the_smoothing_rounded() {
 fn sharpening_keeps_curved_surfaces_round() {
     let settings = MeshSettings {
         cells: Cells::Count(64),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
     let cloud = sphere_cloud(1.0, 20_000);
@@ -1427,7 +1579,7 @@ fn tiles_far_from_deep_empty_space_keep_their_surface() {
     }
     let settings = MeshSettings {
         cells: Cells::Count(112),
-        simplify: 0.0,
+        simplify: Width::Cells(0.0),
         coarse: 11,
         ..MeshSettings::default()
     };

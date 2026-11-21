@@ -7,10 +7,18 @@
 //! weight. Each triangle spans a plane in that space, and a vertex's
 //! *quadric* sums the squared distances to the planes of the triangles
 //! around it, as a quadratic function of a point. Collapsing an edge merges
-//! its two vertices into one at whichever of the two ends and their midpoint
-//! the sum of their quadrics is smallest (not the solved optimum); edges are
-//! collapsed cheapest first while the error stays below a tolerance. Flat areas of even color merge into large triangles, while
-//! curves and color edges keep their vertices.
+//! its two vertices into one where the sum of their quadrics is smallest:
+//! the solved optimum, or one of the two ends or their midpoint if that's
+//! lower (or the optimum lies too far off). Edges are collapsed cheapest
+//! first while the error stays below a tolerance. Flat areas of even color
+//! merge into large triangles, while curves, creases and color edges keep
+//! their vertices.
+//!
+//! **Rims** (open edges, where blockers cut the mesh) that aren't locked
+//! simplify too: each rim edge adds the plane through it, square to its
+//! triangle, to its ends' quadrics, weighted heavily, so rim vertices merge
+//! along straight runs of the rim but hardly move off it (Garland and
+//! Heckbert's boundary constraint planes).
 
 use std::collections::BinaryHeap;
 
@@ -70,6 +78,21 @@ impl Quadric {
         Some(q)
     }
 
+    /// The squared distance to the plane `n · x + d = 0` in position
+    /// (`n` of length 1), whatever the color.
+    fn plane(n: glam::DVec3, d: f64) -> Self {
+        let n = n.to_array();
+        let mut q = Self::ZERO;
+        for i in 0..3 {
+            for j in i..3 {
+                q.a[packed(i, j)] = n[i] * n[j];
+            }
+            q.b[i] = d * n[i];
+        }
+        q.c = d * d;
+        q
+    }
+
     fn add(&mut self, other: &Self, weight: f64) {
         for (a, o) in self.a.iter_mut().zip(&other.a) {
             *a += o * weight;
@@ -89,6 +112,48 @@ impl Quadric {
             }
         }
         sum
+    }
+
+    /// The point where this is smallest. Along directions it doesn't
+    /// constrain (along a flat area, whose quadric has no curvature there),
+    /// it stays at `near`: this solves `(A + εI) v = ε near − b`, which
+    /// minimizes `q(v) + ε |v − near|²`. `None` if that fails.
+    fn minimum(&self, near: &Point) -> Option<Point> {
+        let mut m: [[f64; DIM]; DIM] =
+            std::array::from_fn(|i| std::array::from_fn(|j| self.a[packed(i.min(j), i.max(j))]));
+        let trace: f64 = (0..DIM).map(|i| m[i][i]).sum();
+        // Small next to the quadric's curvature, large next to rounding.
+        let eps = 1e-6 * trace / DIM as f64;
+        if !(eps > 0.0 && eps.is_finite()) {
+            return None;
+        }
+        let mut x: Point = std::array::from_fn(|i| eps * near[i] - self.b[i]);
+        for (i, row) in m.iter_mut().enumerate() {
+            row[i] += eps;
+        }
+        // Cholesky (A + εI is positive definite): m = L Lᵀ, then L y = x
+        // and Lᵀ v = y.
+        let mut l = [[0.0; DIM]; DIM];
+        for i in 0..DIM {
+            for j in 0..=i {
+                let s = m[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+                if i == j {
+                    if s.is_nan() || s <= 0.0 {
+                        return None;
+                    }
+                    l[i][i] = s.sqrt();
+                } else {
+                    l[i][j] = s / l[j][j];
+                }
+            }
+        }
+        for i in 0..DIM {
+            x[i] = (x[i] - (0..i).map(|k| l[i][k] * x[k]).sum::<f64>()) / l[i][i];
+        }
+        for i in (0..DIM).rev() {
+            x[i] = (x[i] - (i + 1..DIM).map(|k| l[k][i] * x[k]).sum::<f64>()) / l[i][i];
+        }
+        x.iter().all(|v| v.is_finite()).then_some(x)
     }
 }
 
@@ -129,22 +194,31 @@ impl Ord for Candidate {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Tolerance {
     /// Largest RMS distance from the original surface, in world units,
-    /// over a patch of at most [`ERROR_PATCH`] cells across.
+    /// over a patch of at most [`ERROR_PATCH`] times this across.
     pub distance: f32,
     /// World units a color change of 1 (black to white) counts as.
     pub color: f32,
-    /// The lattice's cell size.
-    pub cell: f32,
 }
 
 /// The error of a collapse is the RMS distance from the planes merged into
-/// it, over their area, but over no more than this many cells squared:
+/// it, over their area, but over no more than this many tolerances squared:
 /// else a large flat face would hide a bevelled edge next to it.
-const ERROR_PATCH: f64 = 4.0;
+///
+/// It used to be 4 cells (this at the default tolerance of 0.3 cells).
+/// Tied to the cell, finer cells kept about as many more triangles on
+/// noisy, nearly flat surfaces as they made, even with the tolerance in
+/// scene units: past the patch, the error of a merge grows with its area.
+const ERROR_PATCH: f64 = 40.0 / 3.0;
+
+/// A rim edge's plane counts as a strip of surface this many patches wide
+/// along it: a rim moving by `d` over a patch then costs about twice `d`,
+/// so rims stray about half as far as the rest.
+const RIM_WEIGHT: f64 = 4.0;
 
 /// Simplifies the mesh in place. `locked` vertices stay where they are
-/// (tile seams, open edges). Returns each old vertex's new index
-/// (`u32::MAX` if it's gone), as `surface::compact` does.
+/// (tile seams, rims kept as they are); rims not locked simplify along
+/// themselves. Returns each old vertex's new index (`u32::MAX` if it's
+/// gone), as `surface::compact` does.
 pub(super) fn decimate(
     positions: &mut Vec<Vec3>,
     colors: &mut Vec<Vec3>,
@@ -154,7 +228,7 @@ pub(super) fn decimate(
     progress: Span,
 ) -> Result<Vec<u32>, Cancelled> {
     let n = positions.len();
-    if n == 0 || tolerance.distance <= 0.0 {
+    if n == 0 || tolerance.distance.is_nan() || tolerance.distance <= 0.0 {
         return Ok((0..n as u32).collect());
     }
     // Work in units of the tolerance around the mesh's middle, where f64
@@ -162,7 +236,8 @@ pub(super) fn decimate(
     let origin = positions.iter().copied().sum::<Vec3>() / n as f32;
     let unit = tolerance.distance as f64;
     let color_scale = tolerance.color as f64 / unit;
-    let max_area = (ERROR_PATCH * tolerance.cell as f64 / unit).powi(2);
+    // Points are in units of the tolerance.
+    let max_area = ERROR_PATCH * ERROR_PATCH;
     let point = |p: Vec3, c: Vec3| -> Point {
         let p = (p - origin).as_dvec3() / unit;
         let c = c.as_dvec3() * color_scale;
@@ -189,8 +264,40 @@ pub(super) fn decimate(
         }
     }
 
+    // Rims: directed edges whose reverse no triangle has.
+    let xyz = |p: &Point| glam::DVec3::new(p[0], p[1], p[2]);
+    let mut edges: Vec<(u32, u32, u32)> = tris
+        .iter()
+        .enumerate()
+        .flat_map(|(k, t)| (0..3).map(move |e| (t[e], t[(e + 1) % 3], k as u32)))
+        .collect();
+    edges.sort_unstable();
+    let mut rim = vec![false; n];
+    for &(a, b, k) in &edges {
+        let i = edges.partition_point(|e| (e.0, e.1) < (b, a));
+        if edges.get(i).is_some_and(|e| (e.0, e.1) == (b, a)) {
+            continue;
+        }
+        rim[a as usize] = true;
+        rim[b as usize] = true;
+        let [p0, p1, p2] = tris[k as usize].map(|i| xyz(&points[i as usize]));
+        let (pa, pb) = (xyz(&points[a as usize]), xyz(&points[b as usize]));
+        let along = pb - pa;
+        let Some(n) = along.cross((p1 - p0).cross(p2 - p0)).try_normalize() else {
+            continue;
+        };
+        let q = Quadric::plane(n, -n.dot(pa));
+        let weight = along.length() * RIM_WEIGHT * ERROR_PATCH;
+        quadrics[a as usize].add(&q, weight);
+        quadrics[b as usize].add(&q, weight);
+    }
+
     let mut version = vec![0u32; n];
     let mut removed = vec![false; n];
+    // Vertices a collapse moved: the others keep their positions to the
+    // bit (going to tolerance units and back rounds), so kept rims meet
+    // the mesh of what's on their other side exactly.
+    let mut moved = vec![false; n];
     let neighbours = |around: &[Vec<u32>], tris: &[[u32; 3]], v: u32| -> Vec<u32> {
         let mut out: Vec<u32> = around[v as usize]
             .iter()
@@ -215,6 +322,16 @@ pub(super) fn decimate(
         q.add(&quadrics[ub], 1.0);
         let total_area = (area[ua] + area[ub]).clamp(1e-12, max_area);
         let error = |p: &Point| (q.eval(p).max(0.0) / total_area).sqrt();
+        let mid_color = (colors[ua] + colors[ub]) * 0.5;
+        // A point's color, from its color coordinates if they count.
+        let color_at = |p: &Point| {
+            if color_scale > 0.0 {
+                (Vec3::new(p[3] as f32, p[4] as f32, p[5] as f32) / color_scale as f32)
+                    .clamp(Vec3::ZERO, Vec3::ONE)
+            } else {
+                mid_color
+            }
+        };
         let candidate = |from: u32, to: u32, point: Point, color: Vec3| Candidate {
             error: error(&point),
             from,
@@ -229,13 +346,23 @@ pub(super) fn decimate(
             (false, true) => Some(candidate(a, b, points[ub], colors[ub])),
             (false, false) => {
                 let mid: Point = std::array::from_fn(|k| 0.5 * (points[ua][k] + points[ub][k]));
+                let dist2 =
+                    |x: &Point, y: &Point| -> f64 { (0..DIM).map(|k| (x[k] - y[k]).powi(2)).sum() };
+                // The optimum, unless it's further from the midpoint than
+                // the edge is long: there the quadrics, made of the surface
+                // near the edge, no longer say much.
+                let solved = q
+                    .minimum(&mid)
+                    .filter(|p| dist2(p, &mid) <= dist2(&points[ua], &points[ub]));
                 let options = [
-                    candidate(b, a, points[ua], colors[ua]),
-                    candidate(a, b, points[ub], colors[ub]),
-                    candidate(a, b, mid, (colors[ua] + colors[ub]) * 0.5),
+                    Some(candidate(b, a, points[ua], colors[ua])),
+                    Some(candidate(a, b, points[ub], colors[ub])),
+                    Some(candidate(a, b, mid, mid_color)),
+                    solved.map(|p| candidate(a, b, p, color_at(&p))),
                 ];
                 options
                     .into_iter()
+                    .flatten()
                     .min_by(|x, y| x.error.total_cmp(&y.error))
             }
         }
@@ -275,6 +402,11 @@ pub(super) fn decimate(
             .filter(|t| tris[*t as usize].contains(&c.to))
             .collect();
         if shared.is_empty() || shared.len() > 2 {
+            continue;
+        }
+        // Two rim vertices across the surface (not along the rim): joining
+        // them would pinch the mesh into a single vertex there.
+        if shared.len() == 2 && rim[from] && rim[to] {
             continue;
         }
         // The link condition: the two ends may only share the neighbours
@@ -334,6 +466,9 @@ pub(super) fn decimate(
         }
         around[to].extend(moving);
         removed[from] = true;
+        rim[to] |= rim[from];
+        // Collapses into a locked vertex leave it where it is.
+        moved[to] |= points[to] != c.point;
         points[to] = c.point;
         colors[to] = c.color;
         let q = quadrics[from];
@@ -354,7 +489,7 @@ pub(super) fn decimate(
     }
 
     for (i, p) in points.iter().enumerate() {
-        if !removed[i] {
+        if moved[i] && !removed[i] {
             positions[i] = origin + Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * unit as f32;
         }
     }
@@ -368,4 +503,56 @@ pub(super) fn decimate(
     *positions = super::surface::remap(positions, &new_index);
     *colors = super::surface::remap(colors, &new_index);
     Ok(new_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(x: f64, y: f64, z: f64) -> Point {
+        [x, y, z, 0.0, 0.0, 0.0]
+    }
+
+    fn close(a: &Point, b: &Point) -> bool {
+        (0..DIM).all(|k| (a[k] - b[k]).abs() < 1e-4)
+    }
+
+    #[test]
+    fn the_optimum_of_three_faces_is_their_corner() {
+        // A triangle on each of x = 1, y = 1 and z = 1, by the corner.
+        let mut q = Quadric::ZERO;
+        for t in [
+            [p(1.0, 0.0, 0.0), p(1.0, 1.0, 0.0), p(1.0, 0.0, 1.0)],
+            [p(0.0, 1.0, 0.0), p(0.0, 1.0, 1.0), p(1.0, 1.0, 0.0)],
+            [p(0.0, 0.0, 1.0), p(1.0, 0.0, 1.0), p(0.0, 1.0, 1.0)],
+        ] {
+            q.add(&Quadric::triangle(t).unwrap(), 1.0);
+        }
+        let corner = q.minimum(&p(0.2, 0.3, 0.4)).unwrap();
+        assert!(close(&corner, &p(1.0, 1.0, 1.0)), "{corner:?}");
+    }
+
+    #[test]
+    fn on_a_flat_area_the_optimum_stays_near_the_point_given() {
+        // Two triangles of the plane z = 2, all black: along the plane,
+        // nothing to choose, so the point given only moves onto the plane
+        // (and to their color).
+        let mut q = Quadric::ZERO;
+        for t in [
+            [p(0.0, 0.0, 2.0), p(1.0, 0.0, 2.0), p(0.0, 1.0, 2.0)],
+            [p(1.0, 0.0, 2.0), p(1.0, 1.0, 2.0), p(0.0, 1.0, 2.0)],
+        ] {
+            q.add(&Quadric::triangle(t).unwrap(), 1.0);
+        }
+        let near = [0.3, 0.6, 1.5, 0.1, 0.2, 0.3];
+        let v = q.minimum(&near).unwrap();
+        assert!(close(&v, &p(0.3, 0.6, 2.0)), "{v:?}");
+    }
+
+    #[test]
+    fn a_rim_plane_holds_a_point_on_it_whatever_the_color() {
+        let q = Quadric::plane(glam::DVec3::X, -2.0);
+        assert!(q.eval(&[2.0, 5.0, -3.0, 0.7, 0.1, 0.4]).abs() < 1e-12);
+        assert!((q.eval(&p(5.0, 0.0, 0.0)) - 9.0).abs() < 1e-12);
+    }
 }

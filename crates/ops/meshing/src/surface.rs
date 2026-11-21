@@ -204,6 +204,53 @@ pub(super) fn boundary_vertices(vertices: usize, indices: &[u32]) -> Vec<bool> {
     boundary
 }
 
+/// Taubin smoothing (as [`relax`]) of the rims alone, along themselves:
+/// each rim vertex between two others moves towards their mean. Rims left
+/// where blockers' triangles were dropped zigzag across the triangles'
+/// diagonals by about a cell, more than simplifying may move them, so
+/// unsmoothed they keep every vertex. Ends and joins of rims stay put.
+pub(super) fn relax_rims(positions: &mut [Vec3], indices: &[u32], steps: usize) {
+    let mut edges: Vec<(u32, u32)> = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+        .collect();
+    edges.sort_unstable();
+    // Each rim vertex's rim neighbours, the first two (`u32::MAX`: none)
+    // and how many.
+    let mut along = vec![([u32::MAX; 2], 0u8); positions.len()];
+    for &(a, b) in &edges {
+        if edges.binary_search(&(b, a)).is_ok() {
+            continue;
+        }
+        for (v, w) in [(a, b), (b, a)] {
+            let (pair, count) = &mut along[v as usize];
+            if let Some(slot) = pair.get_mut(*count as usize) {
+                *slot = w;
+            }
+            *count = count.saturating_add(1);
+        }
+    }
+    let moving: Vec<(usize, [u32; 2])> = along
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, count))| *count == 2)
+        .map(|(i, &(pair, _))| (i, pair))
+        .collect();
+    let mut next: Vec<Vec3> = moving.iter().map(|&(i, _)| positions[i]).collect();
+    for step in 0..steps * 2 {
+        let factor = if step % 2 == 0 { 0.5 } else { -0.53 };
+        for (out, &(i, [a, b])) in next.iter_mut().zip(&moving) {
+            let mean = (positions[a as usize] + positions[b as usize]) * 0.5;
+            *out = positions[i] + (mean - positions[i]) * factor;
+        }
+        for (&p, &(i, _)) in next.iter().zip(&moving) {
+            positions[i] = p;
+        }
+    }
+}
+
 /// Drops connected pieces with less than `min_fraction` of the area of
 /// the largest. Returns the new index of each vertex (see [`compact`]) and
 /// the number of pieces dropped.

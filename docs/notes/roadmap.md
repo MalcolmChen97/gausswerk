@@ -259,7 +259,8 @@ selected faces, painting faces.
 **Done:** meshing with the capture (COLMAP cameras, LichtFeld MoGe-2 depth and normal
 priors): view depth renders, free-space carving, a TSDF field, depth priors, sharpening with
 normal priors. Blocking splats (the other shown splats shape the surface without being
-meshed), and samples on multiples of the cell size.
+meshed), and samples on multiples of the cell size. Simplifying by a tolerance in scene units,
+with solved vertex placement, and along rims.
 
 **Open:**
 
@@ -284,5 +285,6 @@ meshed), and samples on multiples of the cell size.
 - The weight of priors against splat depth: one number now; from each view's anchor fit?
 - A sparse field (only bricks near splats), so empty tiles cost nothing.
 - Multithread the flood fill and Surface Nets.
-- Optimal (solved) vertex placement when simplifying.
+- Color detail in scene units or per tolerance: it counts a color change as so many
+  cells of distance, so with Simplify by size, finer cells let colors hold back less.
 - A preview of the grid bounds.

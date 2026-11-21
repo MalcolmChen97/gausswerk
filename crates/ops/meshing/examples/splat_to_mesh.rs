@@ -7,7 +7,7 @@ use gw_core::layer::flatten_meshes;
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::progress::Progress;
 use gw_io::mesh::MeshFormat;
-use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
+use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, Width};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,7 +29,10 @@ fn main() {
                 Err(_) => Cells::Size(r.parse().expect("cells: a count or a size")),
             },
         },
-        simplify: std::env::var("SIMPLIFY").map_or(0.3, |s| s.parse().expect("SIMPLIFY")),
+        // In cells.
+        simplify: Width::Cells(
+            std::env::var("SIMPLIFY").map_or(0.3, |s| s.parse().expect("SIMPLIFY")),
+        ),
         ..MeshSettings::default()
     };
     let empty = match args.get(3).map(String::as_str) {

@@ -80,6 +80,10 @@ pub struct MeshPanel {
     openings_by_size: bool,
     openings_count: usize,
     openings_size: Option<f32>,
+    /// `settings.simplify` likewise.
+    simplify_by_size: bool,
+    simplify_cells: f32,
+    simplify_size: Option<f32>,
     /// The cell size of the last mesh made, as `f32` bits (0 = none yet).
     /// The job sets it from its thread, hence an atomic in an `Arc`.
     last_cell: Arc<AtomicU32>,
@@ -111,6 +115,9 @@ impl Default for MeshPanel {
             openings_by_size: false,
             openings_count: 1,
             openings_size: None,
+            simplify_by_size: false,
+            simplify_cells: 0.3,
+            simplify_size: None,
             last_cell: Arc::default(),
             subject: Subject::Object,
             others_block: false,
@@ -135,7 +142,14 @@ impl MeshPanel {
     fn close_openings(&self) -> Width {
         match (self.openings_by_size, self.openings_size) {
             (true, Some(size)) => Width::Size(size),
-            _ => Width::Cells(self.openings_count),
+            _ => Width::Cells(self.openings_count as f32),
+        }
+    }
+
+    fn simplify(&self) -> Width {
+        match (self.simplify_by_size, self.simplify_size) {
+            (true, Some(size)) => Width::Size(size),
+            _ => Width::Cells(self.simplify_cells),
         }
     }
 
@@ -187,6 +201,7 @@ impl MeshPanel {
         let settings = MeshSettings {
             cells: self.cells(),
             close_openings: self.close_openings(),
+            simplify: self.simplify(),
             ..self.settings
         };
         let (unlit, double_sided) = (self.unlit, self.subject == Subject::Open);
@@ -426,6 +441,23 @@ impl MeshPanel {
              scene's mesh, cut open at the part's edge.",
         )
         .on_disabled_hover_text("Select the splats to mesh first.");
+        let simplifying = match self.simplify() {
+            Width::Cells(n) => n > 0.0,
+            Width::Size(size) => size > 0.0,
+        };
+        ui.indent("rims", |ui| {
+            ui.add_enabled(
+                has_selection && self.others_block && simplifying,
+                egui::Checkbox::new(&mut self.settings.keep_rims, "Keep the cut exact"),
+            )
+            .on_hover_text(
+                "Don't simplify the rim where the mesh is cut open, so it meets a mesh \
+                 of the rest made the same way (the rest selected, these blocking, the \
+                 same cells) exactly. Unticked, the rim is smoothed and simplified too, \
+                 moving about half as far as Simplify lets the rest.",
+            )
+            .on_disabled_hover_text("Only with other shown splats blocking, when simplifying.");
+        });
         // Borrowing the fields one by one lets the closure below change
         // several of them (borrowing `self` whole would allow only one).
         let Self {
@@ -436,6 +468,9 @@ impl MeshPanel {
             openings_by_size,
             openings_count,
             openings_size,
+            simplify_by_size,
+            simplify_cells,
+            simplify_size,
             last_cell,
             ..
         } = self;
@@ -499,15 +534,47 @@ impl MeshPanel {
                 });
                 ui.end_row();
                 ui.label("Simplify");
-                ui.add(
-                    egui::Slider::new(&mut s.simplify, 0.0..=2.0)
-                        .suffix(" cells")
-                        .max_decimals(2),
-                )
-                .on_hover_text(
-                    "Merges triangles where that moves the surface less than this, so \
-                     flat areas get large triangles. 0 keeps them all.",
-                );
+                ui.horizontal(|ui| {
+                    ui.selectable_value(simplify_by_size, false, "In cells")
+                        .on_hover_text(
+                            "In cells: finer cells keep more triangles everywhere, flat \
+                             areas too.",
+                        );
+                    ui.selectable_value(simplify_by_size, true, "By size")
+                        .on_hover_text(
+                            "In scene units: finer cells keep more triangles only where \
+                             they show more shape, such as thin bars, not on flat areas.",
+                        );
+                });
+                ui.end_row();
+                ui.label("");
+                let hint = "Merges triangles where that moves the surface less than this, \
+                            so flat areas get large triangles. Edges and corners keep \
+                            theirs. 0 keeps them all.";
+                if *simplify_by_size {
+                    // What the cells gave with the last mesh's cells.
+                    let value = simplify_size.get_or_insert(if last > 0.0 {
+                        last * *simplify_cells
+                    } else {
+                        0.003
+                    });
+                    // Read before `DragValue` borrows `value` mutably.
+                    let speed = (*value * 0.01).max(1e-6);
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .speed(speed)
+                            .range(0.0..=f32::MAX)
+                            .max_decimals(5),
+                    )
+                    .on_hover_text(hint);
+                } else {
+                    ui.add(
+                        egui::Slider::new(simplify_cells, 0.0..=2.0)
+                            .suffix(" cells")
+                            .max_decimals(2),
+                    )
+                    .on_hover_text(hint);
+                }
                 ui.end_row();
                 ui.label("Smoothing");
                 ui.add(egui::Slider::new(&mut s.smoothing, 0.0..=4.0).suffix(" cells"))
@@ -530,7 +597,7 @@ impl MeshPanel {
                 .show(ui, |ui| {
                     ui.label("Color detail");
                     ui.add_enabled(
-                        s.simplify > 0.0,
+                        simplifying,
                         egui::Slider::new(&mut s.color_detail, 0.0..=4.0),
                     )
                     .on_hover_text(

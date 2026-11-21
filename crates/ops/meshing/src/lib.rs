@@ -34,7 +34,9 @@
 //! 6. **Color.** Each vertex gets the color the splats show there, seen from
 //!    outside ([`color`]).
 //! 7. **Simplifying.** Edges are collapsed where that changes the shape and
-//!    colors least ([`decimate`]), so flat areas get large triangles.
+//!    colors least ([`decimate`]), so flat areas get large triangles. The
+//!    tolerance can be in scene units ([`MeshSettings::simplify`]), so fine
+//!    cells, needed for thin parts, don't keep flat areas finely cut too.
 //! 8. Pieces much smaller than the largest are floaters and go.
 //!
 //! **Tiles.** Fine lattices don't fit in memory whole, so steps 1–7 run tile
@@ -46,16 +48,19 @@
 //! around it, so smoothing sees the same surroundings as on its neighbours,
 //! and keeps only its core. Vertices are named by their lattice cube, which
 //! stitches the tiles: the vertices along a seam are made by both tiles,
-//! kept in place when simplifying, and merged.
+//! kept in place when simplifying, and merged. The seams are simplified
+//! once the tiles are joined.
 //!
 //! **Blockers** ([`MeshSource::gather_with_blockers`]): splats that count in
 //! the field, the carving and the views like the others, but whose surface
 //! isn't kept. Each vertex knows how much of what the splats show there comes
 //! from the meshed ones (from the color pass); triangles mostly shown by
-//! blockers are dropped before simplifying, which leaves an open rim that
-//! stays in place. So plugs over a scan's windows keep the flood fill out
-//! without becoming part of the mesh, and a part meshed with the rest of
-//! the scene blocking is the whole scene's mesh, cut at the part's edge.
+//! blockers are dropped before simplifying, which leaves an open rim. It's
+//! smoothed and simplified along itself, or kept as it is
+//! ([`MeshSettings::keep_rims`]). So plugs over a scan's windows keep the
+//! flood fill out without becoming part of the mesh, and a part meshed with
+//! the rest of the scene blocking is the whole scene's mesh, cut at the
+//! part's edge.
 
 mod color;
 mod decimate;
@@ -91,7 +96,7 @@ const TILE_SIDE: usize = 320;
 
 /// A color change from black to white counts as this many cells of
 /// distance when simplifying, times [`MeshSettings::color_detail`].
-const COLOR_CELLS: f32 = 4.0;
+pub const COLOR_CELLS: f32 = 4.0;
 
 /// How large the lattice's cells are. The mesh can't hold details smaller
 /// than a cell or two.
@@ -108,7 +113,7 @@ pub enum Cells {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Width {
     /// This many cells: finer cells make it narrower.
-    Cells(usize),
+    Cells(f32),
     /// This wide, in scene units, whatever the cells.
     Size(f32),
 }
@@ -117,7 +122,7 @@ impl Width {
     /// In scene units, with cells `cell` wide.
     pub fn size(self, cell: f32) -> f32 {
         match self {
-            Self::Cells(n) => n as f32 * cell,
+            Self::Cells(n) => n * cell,
             Self::Size(size) => size,
         }
     }
@@ -154,12 +159,19 @@ pub struct MeshSettings {
     /// `surface::fit_to_splats`) rather than leaving it around their
     /// outermost ones.
     pub fit: bool,
-    /// How far (RMS, in cells) simplifying may move the surface; 0 keeps
-    /// every triangle.
-    pub simplify: f32,
+    /// How far (RMS) simplifying may move the surface; 0 keeps every
+    /// triangle. In cells, finer cells keep more triangles everywhere; in
+    /// scene units, only where the finer cells show more shape.
+    pub simplify: Width,
     /// How much colors hold back simplifying: 0 ignores them, higher keeps
-    /// more vertices where colors change.
+    /// more vertices where colors change. A change from black to white
+    /// counts as this times [`COLOR_CELLS`] cells of distance.
     pub color_detail: f32,
+    /// Keep rims (where blockers cut the mesh open) as they are when
+    /// simplifying, so a part meshed with the rest blocking meets the
+    /// rest's mesh exactly. Else they're simplified along themselves,
+    /// moving about half as far as Simplify lets the rest.
+    pub keep_rims: bool,
     /// Cells per tile side; 0 picks the largest that fits in memory.
     pub tile: usize,
     /// Cells per side of the coarse lattice's cells for carving; 0 picks
@@ -177,15 +189,16 @@ impl Default for MeshSettings {
             cells: Cells::Count(256),
             level: 0.5,
             close_gaps: 1,
-            close_openings: Width::Cells(1),
+            close_openings: Width::Cells(1.0),
             smoothing: 1.0,
             relax: 8,
             min_piece: 0.05,
             min_opacity: 0.05,
             fit: false,
-            simplify: 0.3,
+            simplify: Width::Cells(0.3),
             // At 1 the simplifier merged a house's tile and brick texture away.
             color_detail: 3.0,
+            keep_rims: false,
             tile: 0,
             coarse: 0,
             sharpen: true,
@@ -499,6 +512,7 @@ impl MeshSource {
                     truncation,
                     settings,
                     level,
+                    alone: busy.len() == 1,
                 };
                 (job, tiles_span.span(k as f32 / n, (k + 1) as f32 / n))
             })
@@ -536,9 +550,14 @@ impl MeshSource {
         if indices.is_empty() {
             return Ok(None);
         }
-        // Simplify along the seams, which the tiles left alone.
-        if busy.len() > 1 && settings.simplify > 0.0 {
-            let locked = surface::boundary_vertices(positions.len(), &indices);
+        // Simplify along the seams (and rims), which the tiles left alone.
+        if busy.len() > 1 && settings.simplify.size(lattice.cell) > 0.0 {
+            let locked = if settings.keep_rims {
+                surface::boundary_vertices(positions.len(), &indices)
+            } else {
+                surface::relax_rims(&mut positions, &indices, settings.relax.max(1));
+                vec![false; positions.len()]
+            };
             decimate::decimate(
                 &mut positions,
                 &mut colors,
@@ -581,9 +600,8 @@ impl MeshSource {
 
 fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {
     Tolerance {
-        distance: settings.simplify * cell,
+        distance: settings.simplify.size(cell),
         color: settings.color_detail * COLOR_CELLS * cell,
-        cell,
     }
 }
 
@@ -718,6 +736,8 @@ struct TileJob<'a> {
     truncation: f32,
     settings: &'a MeshSettings,
     level: f32,
+    /// The only tile with a surface: it has no seams.
+    alone: bool,
 }
 
 /// A tile's finished part of the mesh.
@@ -924,14 +944,22 @@ impl TileJob<'_> {
         }
         let triangles_before = indices.len() / 3;
 
-        // Seams (and open edges) stay put when simplifying, so they still
-        // match the neighbouring tiles' and can be merged.
+        // Seams (and rims, which can't be told from them here) stay put
+        // when simplifying, so they still match the neighbouring tiles' and
+        // can be merged. A tile alone has rims only.
         let seam = surface::boundary_vertices(positions.len(), &indices);
+        let simplify = self.settings.simplify.size(grid.cell) > 0.0;
+        let locked = if self.alone && !self.settings.keep_rims && simplify {
+            surface::relax_rims(&mut positions, &indices, self.settings.relax.max(1));
+            vec![false; positions.len()]
+        } else {
+            seam.clone()
+        };
         let new_index = decimate::decimate(
             &mut positions,
             &mut colors,
             &mut indices,
-            &seam,
+            &locked,
             tolerance(self.settings, grid.cell),
             progress.span(0.8, 1.0),
         )?;

@@ -636,7 +636,7 @@ fn real_splats_to_mesh() {
     let settings = gw_op_meshing::MeshSettings {
         cells: gw_op_meshing::Cells::Count(env("GAUSSWERK_TEST_RES", 256.0) as usize),
         fit: env("GAUSSWERK_TEST_FIT", 0.0) != 0.0,
-        simplify: env("GAUSSWERK_TEST_SIMPLIFY", 0.3),
+        simplify: gw_op_meshing::Width::Cells(env("GAUSSWERK_TEST_SIMPLIFY", 0.3)),
         ..Default::default()
     };
     let empty = match std::env::var("GAUSSWERK_TEST_MODE").as_deref() {

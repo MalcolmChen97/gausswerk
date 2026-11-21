@@ -16,6 +16,15 @@ only.
   surfaces elsewhere the way a wider Close gaps does (a railing's bars). Until now, how
   wide such openings could be depended on the cell count and on the size of what was
   meshed, so fine cells or a small part (a porch at 7 mm) left the inside hollow.
+- **Splats to Mesh: Simplify by size**, in scene units, besides in cells. In cells, the
+  fine cells thin parts such as railings need kept flat areas just as finely cut (twice
+  the cells, about 4 × the triangles); by size, finer cells keep more triangles only
+  where they show more shape. The simplifier also places merged vertices where they
+  change the surface least, rather than at an end or the middle of the edge.
+- **Splats to Mesh simplifies the rim** where other shown splats blocking cut the mesh
+  open: smoothed and simplified along itself, rather than kept with every vertex of its
+  zigzag. "Keep the cut exact" keeps it as before, so a part meets a mesh of the rest
+  made the same way.
 - **Mesh to Splats: Oversample** (4× by default) bakes that many times as many splats,
   then merges neighbouring ones down to the count asked for, as Decimate does, in the
   same job and undo step: flat, even areas end up with fewer, larger splats, and edges
