@@ -52,7 +52,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 
 - Tools operate on `gw-core` data; the renderer only mirrors that data to the GPU.
 - A feature's algorithms live with its plugin, in a module of the plugin crate that
-  doesn't use egui (`plugins/fill/src/fill.rs`). When more than the plugin runs one
+  doesn't use egui (`crates/plugins/fill/src/fill.rs`). When more than the plugin runs one
   (gwcli, the app, another crate's tests), it becomes a crate in `crates/ops/`, on
   `gw-core` alone, which they all depend on. `gw-core` keeps the data model and what
   several crates share: a module there that one plugin uses belongs in that plugin.
@@ -126,7 +126,7 @@ cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # 
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
-git tag v0.3.0 && git push origin main v0.3.0    # release, after bumping Cargo.toml's version and writing CHANGELOG.md's section: release.yml checks the tag, builds Windows/Linux/web zips
+git tag vX.Y.Z && git push origin main vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section: release.yml checks the tag, builds Windows/Linux/web zips
 ```
 
 ## Environment
@@ -138,12 +138,12 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Testing
 
-- GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
+- GPU tests run on a test-only device (dev-dependency `wgpu` with default backends) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend. Each test binary shares one device (gw-render's test `device()`,
-  `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
-  threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
-  mutex. New GPU tests must use those helpers, never create their own device.
+  etc. picks a backend. Each test binary creates that device once and shares it (gw-render's
+  test `device()`, `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device
+  while other test threads create or use theirs intermittently deadlocks on NVIDIA, even with
+  creation behind a mutex. New GPU tests must use those helpers and never create a device.
 - CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), the web
   build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
   The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.
