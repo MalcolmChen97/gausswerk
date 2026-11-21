@@ -36,7 +36,10 @@ docs, and comments where the reason for a choice isn't obvious. Open work is in
 
 A built-in plugin depends on `gw-plugin-api` and `gw-plugin-kit` only (plus `gw-io` or
 `ops/*` crates if it needs them), never on another plugin or on the app. The test
-`builtin_plugins_keep_to_the_plugin_api` fails if it does.
+`builtin_plugins_keep_to_the_plugin_api` fails if it does, and its neighbours in
+`crates/gausswerk/src/app/conventions.rs` check the other rules a test can (which
+libraries plugins link, no globals in plugin code, the plugin guide covering the API, ...).
+Each list of exceptions there gives a reason per entry.
 
 Some rules are easy to break without noticing:
 
@@ -52,18 +55,15 @@ Some rules are easy to break without noticing:
 
 ## Before you commit
 
-CI (`.github/workflows/ci.yml`) runs these on pushes to main and on pull requests, on Linux
-and without a GPU, so the GPU tests skip there. Run them yourself before you push, the
-tests with a GPU:
+CI (`.github/workflows/ci.yml`) runs its checks on pushes to main and on pull requests, on
+Linux and without a GPU, so the GPU tests skip there. Run them yourself before you push,
+the tests with a GPU: `scripts/check.sh` runs the same steps (in Git Bash on Windows;
+`scripts/check.sh quick` for formatting and clippy only). Run `cargo fmt --all` first to
+fix what the formatting check finds.
 
-```sh
-cargo fmt --all
-cargo clippy --workspace --all-targets
-cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin
-cargo test --workspace            # plain `cargo test` leaves out gw-cli
-cargo build -p gausswerk --target wasm32-unknown-unknown
-cargo deny check                  # licenses, advisories, sources
-```
+Clippy also stops some calls `clippy.toml` lists, such as `std::thread::spawn` (the web
+has none), each with its reason. Code that has to make one says why with
+`#[expect(clippy::disallowed_methods, reason = "...")]`.
 
 If you changed dependencies, also regenerate the notices the app shows:
 `cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt`.

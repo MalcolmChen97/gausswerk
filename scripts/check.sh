@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Runs what CI (.github/workflows/ci.yml) runs, so a change that passes here
+# passes there; the quick ones first, which CI can't do as it checks
+# dependencies before building. Keep the two in step: a step added to CI goes
+# here too.
+#
+#   scripts/check.sh            # all of CI's steps
+#   scripts/check.sh quick      # formatting and clippy on the workspace only
+#   scripts/check.sh --no-gpu   # GPU tests skip, as on CI (while training, say)
+#
+# Windows can run out of virtual memory on a full build (os error 1455):
+# CARGO_BUILD_JOBS=4 scripts/check.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode=ci
+for arg in "$@"; do
+  case "$arg" in
+    quick) mode=quick ;;
+    --no-gpu) export WGPU_BACKEND=metal ;; # a backend no test finds, as on CI
+    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+
+step() {
+  echo
+  echo "== $1"
+  shift
+  "$@"
+}
+
+step "Formatting" cargo fmt --all --check
+step "Clippy" cargo clippy --workspace --all-targets -- -D warnings
+[ "$mode" = quick ] && { echo; echo "quick checks passed"; exit 0; }
+
+step "Clippy, the app with its optional features" \
+  cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin -- -D warnings
+step "Clippy, the web build" \
+  cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+step "The app without its default features" cargo check -p gausswerk --no-default-features
+if command -v cargo-deny >/dev/null; then
+  step "Dependency licenses, bans and sources" cargo deny check licenses bans sources
+  # A warning on CI too, so a new advisory doesn't block every change.
+  step "Dependency advisories" cargo deny check advisories || echo "(advisories: warning only)"
+else
+  echo; echo "== cargo-deny not installed: skipping the dependency checks"
+fi
+step "Tests" cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
+echo
+echo "all of CI's checks passed"

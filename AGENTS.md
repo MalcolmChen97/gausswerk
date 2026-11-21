@@ -64,7 +64,13 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Built-in features are plugins with a third party's seams: a crate in `crates/plugins/`
   depending on `gw-plugin-api` and `gw-plugin-kit` only (plus a library like `gw-io` if it
   needs one), never on another plugin or the app; the app names them only in
-  `app/plugins.rs::registry()`. A test (`builtin_plugins_keep_to_the_plugin_api`) checks this.
+  `app/plugins.rs::registry()`. Tests in `app/conventions.rs` check this and its kin:
+  the crates' dependencies, the libraries plugins link, the ops the app runs itself
+  (`APP_OPS`), no globals or downcasts in plugin code, no plugin item named by the app,
+  shared modules having two users, the plugin guide covering the API.
+- When a convention turns out broken and a check could have caught it, add the check
+  (a test in `app/conventions.rs`, a `clippy.toml` entry) along with the fix. Exceptions
+  in either say why, each.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
@@ -115,10 +121,12 @@ its copyright notice in a comment.
 ## Commands
 
 ```sh
+scripts/check.sh                  # all of CI's checks (Git Bash); run before calling a change done
+scripts/check.sh quick            # formatting and clippy only; --no-gpu skips the GPU tests
 cargo run                         # native app
 cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
-cargo clippy --workspace
+cargo clippy --workspace          # clippy.toml forbids some calls, each with its reason
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 cargo fmt --all
 cargo deny check                  # dependency licenses, advisories, sources
@@ -146,6 +154,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   creation behind a mutex. New GPU tests must use those helpers and never create a device.
 - CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), the web
   build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
+  `scripts/check.sh` runs the same steps: a step added to one goes in the other.
   The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.
 - End-to-end UI tests live in `gausswerk/src/app/tests/` (`egui_kittest`, real app + wgpu), a
   module per area; helpers more than one area uses are in `app/tests.rs`.
