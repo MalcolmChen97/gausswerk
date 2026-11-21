@@ -6,7 +6,9 @@
 
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
-use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer};
+use gw_core::progress::Progress;
+use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer, SplatCloud};
+use gw_op_decimate::{Budget, DecimateSettings};
 use gw_plugin_api::{
     BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, ViewJob,
     ViewOutput, ViewRequest, ViewSink,
@@ -233,7 +235,7 @@ impl Jobs {
                 Task::Work(work) => work
                     .poll()
                     .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
-                Task::Bake(bake) => bake.poll(render_state, &running.handle),
+                Task::Bake(bake) => bake.poll(ctx, render_state, &running.handle),
                 Task::Views(views) => views.poll(ctx, render_state, &running.handle),
             };
             let Some(result) = result else {
@@ -284,6 +286,25 @@ enum BakePhase {
     Placing(Background<Placement>),
     /// Shading them on the GPU.
     Baking(Box<BakeJob>),
+    /// Merging the splats down to [`BakeRequest::merge_to`], on the CPU.
+    Merging(Merging),
+}
+
+/// A bake's splats being merged in the background.
+struct Merging {
+    work: Background<Result<SplatCloud, gw_core::progress::Cancelled>>,
+    /// The merge's own progress, 0 to 1: the job's shows it as the last
+    /// part of the bake.
+    progress: Progress,
+    /// The number of splats baked.
+    baked: usize,
+}
+
+impl Drop for Merging {
+    fn drop(&mut self) {
+        // A cancelled bake is dropped: the merge stops at its next check.
+        self.progress.cancel();
+    }
 }
 
 /// A mesh layer being baked into splats, with what's needed to start the GPU
@@ -297,10 +318,13 @@ struct BakeTask {
     casters: Vec<MeshDraw>,
     lighting: Lighting,
     settings: BakeSettings,
+    merge_to: Option<usize>,
 }
 
 /// The share of a bake's progress that placing samples counts for.
 const PLACING: f32 = 0.1;
+/// The share that placing and shading count for, when merging follows.
+const SHADED: f32 = 0.6;
 
 impl BakeTask {
     fn new(
@@ -345,24 +369,40 @@ impl BakeTask {
                 sun_size: request.sun_size,
                 style: request.style,
             },
+            merge_to: request.merge_to,
         })
     }
 
     fn poll(
         &mut self,
+        ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,
         handle: &JobHandle,
     ) -> Option<Result<JobOutput, JobError>> {
-        let result = self.advance(render_state, handle);
+        let result = self.advance(ctx, render_state, handle);
         // `transpose` turns Result<Option<_>> into Option<Result<_>>.
         result.transpose().map(|r| r.map_err(JobError::Failed))
     }
 
     fn advance(
         &mut self,
+        ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,
         handle: &JobHandle,
     ) -> Result<Option<JobOutput>, String> {
+        if let BakePhase::Merging(merging) = &mut self.phase {
+            let _ = handle
+                .progress()
+                .span(SHADED, 1.0)
+                .set(merging.progress.fraction());
+            let Some(merged) = merging.work.poll() else {
+                return Ok(None);
+            };
+            // Only a cancelled bake cancels the merge, and that isn't polled.
+            let merged = merged?.map_err(|_| "Merging was cancelled.")?;
+            let baked = merging.baked;
+            return Ok(Some(self.output(merged, Some(baked))));
+        }
         let rs = render_state.ok_or("Baking needs the GPU renderer.")?;
         let mut renderer = rs.renderer.write();
         let res = renderer
@@ -393,23 +433,49 @@ impl BakeTask {
                 Ok(None)
             }
             BakePhase::Baking(job) => {
+                let shaded = if self.merge_to.is_some() { SHADED } else { 1.0 };
                 let Some(cloud) = job.step(&rs.device, &rs.queue, scene)? else {
-                    let _ = handle.progress().span(PLACING, 1.0).set(job.fraction());
+                    let _ = handle.progress().span(PLACING, shaded).set(job.fraction());
                     return Ok(None);
                 };
                 if cloud.is_empty() {
                     return Err("The bake made no splats (are the materials cut out?).".into());
                 }
-                Ok(Some(self.output(cloud)))
+                match self.merge_to {
+                    Some(n) if cloud.len() > n => {
+                        let settings = DecimateSettings {
+                            budget: Budget::Count(n),
+                            ..DecimateSettings::default()
+                        };
+                        let progress = Progress::default();
+                        let report = progress.clone();
+                        let baked = cloud.len();
+                        let work = Background::spawn(ctx, move || {
+                            gw_op_decimate::decimate_cloud(cloud, &settings, &report)
+                        });
+                        self.phase = BakePhase::Merging(Merging {
+                            work,
+                            progress,
+                            baked,
+                        });
+                        Ok(None)
+                    }
+                    _ => Ok(Some(self.output(cloud, None))),
+                }
             }
+            BakePhase::Merging(_) => unreachable!("handled above"),
         }
     }
 
-    /// The edit: a new splat layer, the mesh layer hidden.
-    fn output(&self, cloud: gw_core::SplatCloud) -> JobOutput {
+    /// The edit: a new splat layer, the mesh layer hidden. `baked` is the
+    /// number of splats baked, if they were merged into `cloud`'s.
+    fn output(&self, cloud: SplatCloud, baked: Option<usize>) -> JobOutput {
         let layer = &self.layer;
+        let merged = baked.map_or(String::new(), |n| {
+            format!(", merged from {}", format_count(n))
+        });
         let message = format!(
-            "Baked “{}” into {} splats.",
+            "Baked “{}” into {} splats{merged}.",
             layer.name,
             format_count(cloud.len())
         );

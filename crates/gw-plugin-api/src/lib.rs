@@ -991,12 +991,17 @@ pub struct BakeRequest {
     /// The sun's angular diameter in degrees, for soft shadow edges.
     pub sun_size: f32,
     pub style: SplatStyle,
+    /// Then merge neighbouring splats, as Decimate does (`gw_op_decimate`),
+    /// until at most this many are left. Baked denser than that, the
+    /// splats end up where the detail is: few large ones on flat, even
+    /// surfaces, many small ones along edges and in texture.
+    pub merge_to: Option<usize>,
 }
 
 impl BakeRequest {
     /// Mesh layer `layer` baked with splats `spacing` apart: materials at
-    /// least half rough, sky occlusion on, the real sun's size (0.53°)
-    /// and the default splat style.
+    /// least half rough, sky occlusion on, the real sun's size (0.53°),
+    /// the default splat style and no merging.
     pub fn new(layer: usize, spacing: f32) -> Self {
         Self {
             layer,
@@ -1005,6 +1010,7 @@ impl BakeRequest {
             sky_occlusion: true,
             sun_size: 0.53,
             style: SplatStyle::default(),
+            merge_to: None,
         }
     }
 }

@@ -169,15 +169,8 @@ fn mesh_layers_bake_into_splats() {
     let center = screen_pos(&harness, (lo + hi) * 0.5);
     assert!(is_red(pixel_at(&mut harness, center)));
 
-    // The panel's request, as its button sends it.
-    let request = gw_plugin_api::BakeRequest {
-        layer: 0,
-        spacing: 0.02,
-        min_roughness: 0.5,
-        sky_occlusion: true,
-        sun_size: 0.53,
-        style: gw_core::primitive::SplatStyle::default(),
-    };
+    // A request with the defaults, without merging.
+    let request = gw_plugin_api::BakeRequest::new(0, 0.02);
     harness
         .state_mut()
         .frame_actions
@@ -212,6 +205,29 @@ fn mesh_layers_bake_into_splats() {
     let d = doc(&harness);
     assert_eq!((d.layers().len(), d.splats().len()), (1, 0));
     assert!(d.layers()[0].visible);
+
+    // Baked as densely, then merged down to a fifth: still one undo step,
+    // and the quad still covered.
+    let request = gw_plugin_api::BakeRequest {
+        merge_to: Some(3_000),
+        ..gw_plugin_api::BakeRequest::new(0, 0.02)
+    };
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::BakeMesh(request, JobHandle::default()));
+    finish_job(&mut harness);
+    finish_job(&mut harness);
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 2);
+    assert_eq!(d.splats().len(), 3_000);
+    assert_eq!(d.splats().sh_rest_count, 45);
+    let status = harness.state().status.clone();
+    assert!(status.contains("merged from"), "{status}");
+    assert!(is_red(pixel_at(&mut harness, center)));
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(doc(&harness).layers().len(), 1);
 }
 
 #[test]

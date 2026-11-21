@@ -252,7 +252,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
-| `ctx.bake_mesh(request)` | Bakes a mesh layer into splats on the GPU |
+| `ctx.bake_mesh(request)` | Bakes a mesh layer into splats on the GPU, merged down to a count if asked (`merge_to`) |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
 

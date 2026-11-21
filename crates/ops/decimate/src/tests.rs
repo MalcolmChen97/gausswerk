@@ -201,6 +201,30 @@ fn budget_is_met_and_undo_restores_everything() {
 }
 
 #[test]
+fn a_cloud_decimates_as_a_document_of_it_does() {
+    let mut splats = grid(30, 0.15);
+    // Colors and SH that vary, so averaging them shows.
+    for (k, s) in splats.iter_mut().enumerate() {
+        s.rgb = Vec3::new((k % 7) as f32 / 7.0, 0.5, (k % 5) as f32 / 5.0);
+        s.rest = (k % 3) as f32 * 0.1;
+    }
+    let mut doc = doc_of(&splats);
+    let cloud = doc.splats().clone();
+    decimate(&mut doc, &mut History::default(), count(200));
+    let expected = doc
+        .splats()
+        .subset(&live(&doc).iter().map(|&i| i as u32).collect::<Vec<_>>());
+    let decimated =
+        decimate_cloud(cloud, &count(200), &Progress::default()).expect("not cancelled");
+    assert_eq!(decimated.len(), 200);
+    assert_eq!(decimated.positions, expected.positions);
+    assert_eq!(decimated.scales, expected.scales);
+    assert_eq!(decimated.opacities, expected.opacities);
+    assert_eq!(decimated.sh_dc, expected.sh_dc);
+    assert_eq!(decimated.sh_rest, expected.sh_rest);
+}
+
+#[test]
 fn overlapping_splats_merge_before_distinct_ones() {
     // A dense patch of overlapping gray splats and two lone colored ones:
     // the patch gives up splats, the lone ones are kept as they are.

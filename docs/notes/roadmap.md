@@ -241,8 +241,16 @@ selected faces, painting faces.
 - Scene splats in the sun's (and sky) maps.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
-- A short training pass against renders of the mesh, starting from the bake: it would fix
-  the blending between overlapping splats, which the per-splat fit ignores.
+- A short training pass against renders of the mesh, starting from the bake (merged or
+  not): it would fix the blending between overlapping splats, which the per-splat fit
+  ignores, and could put splats where edges and silhouettes need them, densifying where
+  an edge map of the renders is strong (edge-aware densification, arXiv 2508.12313).
+  Brush (Apache-2.0, Rust + wgpu, on Burn) is the trainer to learn from.
+- Seams between large planes' lattices (each plane has its own offset) can leave a row
+  of thinner cover along non-coplanar edges; sample elimination across the seam, with the
+  lattice points away from it kept, would close it.
+- Weighting sample elimination by curvature or texture contrast, so more splats go where
+  detail is without baking denser and merging.
 - Shadows from the object onto the scene: darken nearby scene splats by a visibility
   ratio, as an undoable command.
 

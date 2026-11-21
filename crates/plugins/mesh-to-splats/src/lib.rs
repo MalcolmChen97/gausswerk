@@ -22,9 +22,14 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
     }
 }
 
+/// The most splats a bake makes before merging (the budget slider's end).
+const MAX_SPLATS: usize = 20_000_000;
+
 pub struct BakePanel {
     /// About this many splats.
     budget: usize,
+    /// Bake this many times as many, then merge them down to the budget.
+    oversample: usize,
     min_roughness: f32,
     sky_occlusion: bool,
     /// Degrees across.
@@ -39,6 +44,7 @@ impl Default for BakePanel {
     fn default() -> Self {
         Self {
             budget: 1_000_000,
+            oversample: 4,
             // A splat's SH holds a sun highlight poorly: against the mesh
             // render, ~29 dB at roughness 0.5 rising to ~40 at 0.8, where a
             // diffuse surface gets ~42 (`scene::tests::baked_*`).
@@ -109,7 +115,10 @@ impl Panel for BakePanel {
                 area
             }
         };
-        let spacing = spacing_for_budget(area, self.budget);
+        // What's baked: the budget, or more to merge down to it.
+        let baked = (self.budget * self.oversample).min(MAX_SPLATS.max(self.budget));
+        let merge_to = (baked > self.budget).then_some(self.budget);
+        let spacing = spacing_for_budget(area, baked);
 
         let running = self.job.ui(ui);
         ui.horizontal_wrapped(|ui| {
@@ -136,15 +145,21 @@ impl Panel for BakePanel {
                     sky_occlusion: self.sky_occlusion,
                     sun_size: self.sun_size,
                     style: self.style,
+                    merge_to,
                     ..BakeRequest::new(index, spacing)
                 });
                 self.job.start(handle);
             }
-            ui.label(
-                egui::RichText::new(format!("“{}”, splats {spacing:.4} apart", layer.name))
-                    .small()
-                    .weak(),
-            );
+            let what = match merge_to {
+                Some(n) => format!(
+                    "“{}”: {} splats {spacing:.4} apart, merged to {}",
+                    layer.name,
+                    format_count(baked),
+                    format_count(n)
+                ),
+                None => format!("“{}”, splats {spacing:.4} apart", layer.name),
+            };
+            ui.label(egui::RichText::new(what).small().weak());
             if !self.job.status.is_empty() {
                 ui.label(egui::RichText::new(&self.job.status).small().weak());
             }
@@ -161,9 +176,19 @@ impl Panel for BakePanel {
                         .custom_formatter(|n, _| format_count(n as usize)),
                 )
                 .on_hover_text(
-                    "About how many splats to make, spread evenly over the surface. \
-                     Aim for splats about as big as the scene's around the object.",
+                    "About how many splats to make. Aim for splats about as big as \
+                     the scene's around the object.",
                 );
+                ui.end_row();
+                ui.label("Oversample");
+                ui.add(egui::Slider::new(&mut self.oversample, 1..=16).suffix("×"))
+                    .on_hover_text(
+                        "Bakes this many times as many splats, then merges neighbouring \
+                         ones down to the count above, as Decimate does: flat, even areas \
+                         end up with fewer, larger splats, and edges and texture detail \
+                         keep more, smaller ones. 1 bakes the count directly, spread \
+                         evenly. Higher takes longer and needs more memory while baking.",
+                    );
                 ui.end_row();
                 ui.label("Min. roughness");
                 ui.add(egui::Slider::new(&mut self.min_roughness, 0.0..=1.0))

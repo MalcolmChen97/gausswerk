@@ -167,9 +167,9 @@ struct Own {
 }
 
 impl Blob {
-    /// Splat `i` of `doc`.
-    fn of_splat(doc: &Document, i: usize, layer_scale2: &[f32]) -> (Self, Own) {
-        let splats = doc.splats();
+    /// Splat `i` of `splats`, in `layer`, whose transform scales areas by
+    /// `scale2`.
+    fn of_splat(splats: &SplatCloud, i: usize, layer: u16, scale2: f32) -> (Self, Own) {
         let [w, x, y, z] = splats.rotations[i];
         let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
         // As rendered: the Mip-Splatting 3D filter widens and dims splats.
@@ -180,11 +180,10 @@ impl Blob {
         let alpha = (sigmoid(splats.opacities[i]) * dim).clamp(1e-6, 0.999);
         let area = surface(s);
         let mass = (alpha * area).max(1e-30);
-        let layer = doc.layer_of()[i];
         let blob = Self {
             mean: splats.positions[i].into(),
             cov: Sym::from_mat3(rs * rs.transpose()),
-            mass: mass * layer_scale2[layer as usize],
+            mass: mass * scale2,
             dc: splats.sh_dc[i].into(),
             color_var: 0.0,
             layer,
@@ -281,7 +280,9 @@ impl DecimateSource {
             Progress::default().span(0.0, 1.0),
             |first, out| {
                 for (k, o) in out.iter_mut().enumerate() {
-                    *o = Blob::of_splat(doc, indices[first + k] as usize, &layer_scale2);
+                    let i = indices[first + k] as usize;
+                    let layer = doc.layer_of()[i];
+                    *o = Blob::of_splat(doc.splats(), i, layer, layer_scale2[layer as usize]);
                 }
             },
         );
@@ -292,6 +293,28 @@ impl DecimateSource {
             own,
             from_selection,
         })
+    }
+
+    /// All splats of `cloud`, as one layer (not yet in a document).
+    pub fn of_cloud(cloud: &SplatCloud) -> Self {
+        let mut gathered = vec![(Blob::default(), Own::default()); cloud.len()];
+        // Can't fail: nothing cancels this progress.
+        let _ = for_each_chunk(
+            &mut gathered,
+            Progress::default().span(0.0, 1.0),
+            |first, out| {
+                for (k, o) in out.iter_mut().enumerate() {
+                    *o = Blob::of_splat(cloud, first + k, 0, 1.0);
+                }
+            },
+        );
+        let (blobs, own) = gathered.into_iter().unzip();
+        Self {
+            indices: (0..cloud.len() as u32).collect(),
+            blobs,
+            own,
+            from_selection: false,
+        }
     }
 
     /// Number of splats gathered.
@@ -528,6 +551,30 @@ pub struct DecimateSplats {
     before: Option<SplatCloud>,
     decimated: usize,
     kept: usize,
+}
+
+/// `cloud` decimated to `settings.budget`: what [`DecimateSplats`] does to a
+/// document, for splats not in one yet (such as a bake's).
+pub fn decimate_cloud(
+    mut cloud: SplatCloud,
+    settings: &DecimateSettings,
+    progress: &Progress,
+) -> Result<SplatCloud, Cancelled> {
+    let mut command = DecimateSource::of_cloud(&cloud).decimate(settings, progress)?;
+    command.average_sh_rest(&cloud);
+    cloud
+        .slices_mut()
+        .set_subset(&command.reps, &command.merged);
+    let mut merged_away = vec![false; cloud.len()];
+    for group in command.groups() {
+        for &i in &group[1..] {
+            merged_away[i as usize] = true;
+        }
+    }
+    let kept: Vec<u32> = (0..cloud.len() as u32)
+        .filter(|&i| !merged_away[i as usize])
+        .collect();
+    Ok(cloud.subset(&kept))
 }
 
 impl DecimateSplats {
