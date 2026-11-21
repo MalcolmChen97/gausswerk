@@ -46,7 +46,9 @@ Some rules are easy to break without noticing:
 - **Every edit goes through a command** (`gw_core::Command`), so it can be undone.
 - **Keep the plugin API growable.** A struct plugins build gets a constructor or `Default`,
   and built-in plugins fill it with `..` from that. An enum the app hands plugins that may
-  grow is `#[non_exhaustive]`. See "Across releases" in `docs/plugins.md`.
+  grow is `#[non_exhaustive]`. See "Across releases" in `docs/plugins.md`. CI compares the
+  API with the last release (`scripts/semver.sh`, on `cargo-semver-checks`): a change that
+  breaks plugins anyway needs a `**Breaking: ...**` line in `CHANGELOG.md`.
 - **The sandboxed-plugin contract (`gw-plugin-wasm/wit/gausswerk.wit`) only grows** within
   its minor version, and every change bumps its patch version. `tests/compat.rs` checks it.
 - **The web is a target.** Write parallel loops with rayon, never `std::thread`. Never

@@ -36,6 +36,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The history and tags, for the plugin API's check against the last release.
+          fetch-depth: 0
       - name: Formatting
         run: cargo fmt --all --check
       - name: Linux system libraries
@@ -47,7 +50,7 @@ jobs:
           # Pull requests read main's cache but don't write their own over it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
-        with: { tool: cargo-deny }
+        with: { tool: "cargo-deny,cargo-semver-checks" }
       - name: Dependency licenses, bans and sources
         run: cargo deny check licenses bans sources
       # A new advisory against a dependency shows as a warning here rather than failing
@@ -55,6 +58,8 @@ jobs:
       - name: Dependency advisories
         run: cargo deny check advisories
         continue-on-error: true
+      - name: The plugin API since the last release
+        run: scripts/semver.sh
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy, the app with its optional features

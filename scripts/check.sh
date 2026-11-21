@@ -45,6 +45,11 @@ if command -v cargo-deny >/dev/null; then
 else
   echo; echo "== cargo-deny not installed: skipping the dependency checks"
 fi
+if command -v cargo-semver-checks >/dev/null; then
+  step "The plugin API since the last release" scripts/semver.sh
+else
+  echo; echo "== cargo-semver-checks not installed: skipping the plugin API's check"
+fi
 step "Tests" cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
 echo
 echo "all of CI's checks passed"

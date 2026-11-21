@@ -43,8 +43,10 @@ only.
 
 - **`EditorContext::bake_mesh_then(request, then)`** bakes a mesh layer as `bake_mesh`
   does, then hands the splats to `then` in the background (a `BakeFinish`), which
-  returns the ones the new layer gets. `ToolAction::BakeMesh` carries it (breaking only
-  if you build that action yourself rather than calling the context's methods).
+  returns the ones the new layer gets.
+- **Breaking: `ToolAction::BakeMesh` carries the `BakeFinish`**, as its second field
+  (`None` for none). Only a plugin that builds the action itself, rather than calling
+  `bake_mesh` or `bake_mesh_then`, needs to change.
 - **`MenuItem::selection_bar`** gives a menu item a button in the selection bar (a
   `BarButton`: an icon, a label, an order), and the viewport's right-click menu lists
   it. The bar's buttons come from the Edit Menu and View Menu plugins this way now,
