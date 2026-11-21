@@ -1,5 +1,7 @@
 mod about;
 mod axes_editor;
+#[cfg(test)]
+mod conventions;
 mod dialogs;
 mod dock;
 mod edit;

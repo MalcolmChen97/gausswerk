@@ -1,0 +1,626 @@
+//! The conventions in AGENTS.md that a test can check, so they don't rest
+//! on anyone's memory: which crates may depend on which, what plugins' code
+//! may keep, where shared code lives, and that the plugin guide covers the
+//! API. They read the sources as text, which is enough for rules about
+//! names and quick enough to run with every `cargo test`.
+//!
+//! Each list of exceptions gives a reason for every entry: add one only
+//! with a reason, and take it off when the reason goes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The workspace's root folder.
+fn root() -> PathBuf {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    app.parent().and_then(Path::parent).unwrap().to_path_buf()
+}
+
+/// The Rust files under `dir`, recursively, in order.
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Whether `file` holds tests only: a `tests.rs` or a file in a `tests`
+/// folder (`#[cfg(test)] mod tests;` and the modules under it).
+fn is_test_file(file: &Path) -> bool {
+    file.file_name().is_some_and(|n| n == "tests.rs")
+        || file.components().any(|c| c.as_os_str() == "tests")
+}
+
+/// `file`'s code, without its test module (which comes last, by
+/// convention) and with its comment lines blanked, so a line's number in it
+/// is its number in the file.
+fn code(file: &Path) -> String {
+    let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+    let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+    code.lines()
+        .map(|l| {
+            if l.trim_start().starts_with("//") {
+                ""
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The code of the files under `dir` that aren't tests, each with its path.
+fn code_under(dir: &Path) -> Vec<(PathBuf, String)> {
+    let files = rust_files(dir).into_iter().filter(|f| !is_test_file(f));
+    files.map(|f| (f.clone(), code(&f))).collect()
+}
+
+/// The workspace's crates: package name and folder.
+fn crates() -> Vec<(String, PathBuf)> {
+    let root = root();
+    let mut crates = Vec::new();
+    for parent in ["crates", "crates/plugins", "crates/ops"] {
+        for entry in std::fs::read_dir(root.join(parent)).unwrap() {
+            let dir = entry.unwrap().path();
+            let Ok(manifest) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+                continue;
+            };
+            let name = manifest
+                .lines()
+                .find_map(|l| l.strip_prefix("name = \""))
+                .and_then(|l| l.strip_suffix('"'))
+                .unwrap()
+                .to_owned();
+            crates.push((name, dir));
+        }
+    }
+    crates
+}
+
+/// A dependency a manifest names.
+struct Dependency {
+    name: String,
+    /// Built into the crate: not a dev- or build-dependency.
+    linked: bool,
+}
+
+/// The dependencies `manifest` names, in all its dependency tables.
+fn dependencies(manifest: &Path) -> Vec<Dependency> {
+    let text = std::fs::read_to_string(manifest).unwrap();
+    let mut found = Vec::new();
+    // `Some(linked)` inside a dependency table.
+    let mut table = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            let header = header.trim_end_matches(']');
+            let linked =
+                |t: &str| !t.ends_with("dev-dependencies") && !t.ends_with("build-dependencies");
+            table = header.ends_with("dependencies").then(|| linked(header));
+            // A table of its own: `[dependencies.name]`.
+            if let Some((outer, name)) = header.rsplit_once('.')
+                && outer.ends_with("dependencies")
+            {
+                let linked = linked(outer);
+                found.push(Dependency {
+                    name: name.to_owned(),
+                    linked,
+                });
+            }
+        } else if let Some(linked) = table
+            && !line.starts_with('#')
+            && let Some((name, _)) = line.split_once(['=', '.'])
+            && !name.trim().is_empty()
+        {
+            let name = name.trim().to_owned();
+            found.push(Dependency { name, linked });
+        }
+    }
+    found
+}
+
+/// Whether `text` has `word` with no identifier character either side.
+fn has_word(text: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(ident)
+            && !text[at + word.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// The names `code` reaches through the path `prefix` (`gw_core::`): from
+/// `gw_core::a::f` and `gw_core::{b::G, c::{..}}`, `a`, `b` and `c`.
+fn names_under(code: &str, prefix: &str) -> BTreeSet<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut names = BTreeSet::new();
+    for (at, _) in code.match_indices(prefix) {
+        let rest = &code[at + prefix.len()..];
+        let Some(group) = rest.strip_prefix('{') else {
+            names.insert(rest.chars().take_while(|&c| ident(c)).collect());
+            continue;
+        };
+        // The group's items, each named by its first identifier.
+        let (mut depth, mut item, mut first) = (0, String::new(), true);
+        for c in group.chars() {
+            match c {
+                '}' if depth == 0 => break,
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                ',' if depth == 0 => first = true,
+                c if depth == 0 && first && ident(c) => item.push(c),
+                _ if !item.is_empty() => {
+                    names.insert(std::mem::take(&mut item));
+                    first = false;
+                }
+                _ => {}
+            }
+        }
+        if !item.is_empty() {
+            names.insert(item);
+        }
+    }
+    names
+}
+
+/// The string literals in `code`, each with its line number. Escapes are
+/// kept as written (`\"` stays two characters); a `'"'` isn't one.
+fn string_literals(code: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let (mut line, mut chars) = (1, code.chars().peekable());
+    // The literal being read, and the line it starts on.
+    let mut literal: Option<(usize, String)> = None;
+    let mut previous = '\0';
+    while let Some(c) = chars.next() {
+        match (&mut literal, c) {
+            (Some((_, text)), '\\') => {
+                text.push(c);
+                if let Some(escaped) = chars.next() {
+                    // A `\` at a line's end continues the literal.
+                    line += usize::from(escaped == '\n');
+                    text.push(escaped);
+                }
+            }
+            (Some(_), '"') => found.push(literal.take().unwrap()),
+            (Some((_, text)), c) => text.push(c),
+            (None, '"') if previous == '\'' && chars.peek() == Some(&'\'') => {}
+            (None, '"') => literal = Some((line, String::new())),
+            (None, _) => {}
+        }
+        if c == '\n' {
+            line += 1;
+        }
+        previous = c;
+    }
+    found
+}
+
+/// The app doesn't find plugins' tools, panels or menu items by name: a
+/// third party's couldn't be offered that way, and a renamed one would
+/// go missing without a word. So no string in its code (outside tests)
+/// is one's name, or starts with one (a hover text "Frame Selection (F)"
+/// would copy the item's name and its shortcut too); plugins say what they
+/// want shown where, as [`gw_plugin_api::MenuItem::selection_bar`] does.
+#[test]
+fn the_app_names_no_plugin_items() {
+    let registry = super::plugins::registry();
+    let mut names = BTreeSet::new();
+    for plugin in registry.plugins() {
+        names.extend(plugin.tools.into_iter().chain(plugin.panels));
+        names.extend(plugin.menu_items);
+    }
+    // The app's own words that are items' names too.
+    let own = [
+        // The camera's projection, in the Scene panel's own buttons.
+        "Orthographic",
+        // The old Lighting tab's title (`dock::Tab::Lighting`), which
+        // layouts saved with it still have.
+        "Lighting",
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The app's own texts that start with one, each with why.
+    let own_texts = [
+        ("Copy version", "the About window's own button"),
+        ("Right drag", "the mouse button, in the controls' help"),
+        ("Right click", "the mouse button, in the controls' help"),
+    ];
+    let here = src.join("app").join("conventions.rs");
+    let mut found = Vec::new();
+    for (file, code) in code_under(&src).into_iter().filter(|(f, _)| *f != here) {
+        for (line, text) in string_literals(&code) {
+            let names_one = names.iter().filter(|n| !own.contains(n)).any(|name| {
+                let rest = text.strip_prefix(*name);
+                rest.is_some_and(|r| r.is_empty() || r.starts_with([' ', '(']))
+            });
+            if names_one && !own_texts.iter().any(|(t, _)| *t == text) {
+                found.push(format!("{}:{line}: \"{text}\"", file.display()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the app names plugin items:\n{}",
+        found.join("\n")
+    );
+}
+
+/// The built-in plugins keep to the seams a third party's plugin has:
+/// each depends on the plugin API (and, for files, gw-io, and for
+/// algorithms others run too, crates in `crates/ops/`) but on no other
+/// crate of the app and no other plugin, and the app reaches them only
+/// through the registry, naming them nowhere but in
+/// [`super::plugins::registry`]. Shared code goes in `gw-plugin-kit`
+/// (its `widgets`, say) instead, which itself builds on the plugin API
+/// alone, so it can't grow into a second API reaching into the app. The
+/// ops crates are headless: on gw-core (and other ops crates) alone, gw-io
+/// only for their examples.
+#[test]
+fn builtin_plugins_keep_to_the_plugin_api() {
+    let root = root();
+    let plugin = ["gw-plugin-api", "gw-plugin-kit", "gw-io", "gw-op-*"];
+    let op = ["gw-core", "gw-io", "gw-op-*"];
+    let kit = ["gw-plugin-api", "gw-core"];
+    let mut checked = BTreeMap::<&str, usize>::new();
+    for (name, dir) in crates() {
+        let (kind, allowed): (_, &[&str]) = if dir.parent() == Some(&root.join("crates/plugins")) {
+            ("plugins", &plugin)
+        } else if dir.parent() == Some(&root.join("crates/ops")) {
+            ("ops", &op)
+        } else if name == "gw-plugin-kit" {
+            ("kit", &kit)
+        } else {
+            continue;
+        };
+        *checked.entry(kind).or_default() += 1;
+        // A trailing `*` takes any name it starts.
+        let allows = |dep: &str| {
+            allowed.iter().any(|a| match a.strip_suffix('*') {
+                Some(prefix) => dep.starts_with(prefix),
+                None => dep == *a,
+            })
+        };
+        for dep in dependencies(&dir.join("Cargo.toml")) {
+            let ours = dep.name.starts_with("gw-") || dep.name == "gausswerk";
+            assert!(
+                !ours || allows(&dep.name),
+                "{name} depends on {}: it may use only {allowed:?}",
+                dep.name
+            );
+        }
+    }
+    assert_eq!(
+        checked.len(),
+        3,
+        "not all kinds of crate found: {checked:?}"
+    );
+
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The registry, and these tests, which say the crates' prefix.
+    let named = [src.join("app/plugins.rs"), src.join("app/conventions.rs")];
+    // `gw_plugin_wasm` is the sandbox host, not a plugin.
+    let not_plugins = ["gw_plugin_api", "gw_plugin_kit", "gw_plugin_wasm"];
+    for file in rust_files(&src).into_iter().filter(|f| !named.contains(f)) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (at, _) in text.match_indices("gw_plugin_") {
+            let name: String = text[at..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            assert!(
+                not_plugins.contains(&name.as_str()),
+                "{} names the plugin crate {name}: reach plugins through the registry",
+                file.display()
+            );
+        }
+    }
+}
+
+/// The ops crates the app runs itself, each with what for. An algorithm a
+/// plugin's feature needs runs in that plugin (as a job, say), even when
+/// the app could call it more easily: an op here is for the app's own
+/// features. Its tests may use any (dev-dependencies).
+const APP_OPS: &[(&str, &str)] = &[(
+    "gw-op-collision",
+    "walk mode, whose camera stops at the scene's surfaces",
+)];
+
+#[test]
+fn the_app_runs_only_its_own_ops() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let ops: BTreeSet<_> = dependencies(&manifest)
+        .into_iter()
+        .filter(|d| d.linked && d.name.starts_with("gw-op-"))
+        .map(|d| d.name)
+        .collect();
+    for op in &ops {
+        assert!(
+            APP_OPS.iter().any(|(listed, _)| listed == op),
+            "the app depends on {op}: a plugin's algorithm runs in its plugin, \
+             through the API. If it's for the app's own feature, add it to APP_OPS \
+             with what for"
+        );
+    }
+    for (op, _) in APP_OPS {
+        assert!(
+            ops.contains(*op),
+            "APP_OPS lists {op}, which the app no longer uses"
+        );
+    }
+}
+
+/// The libraries the built-in plugins may link besides our crates, each
+/// with what for. The API re-exports egui, glam, serde and the gizmo
+/// crate, so most plugins need none; the app's own (wgpu, eframe,
+/// egui-wgpu) never: what a plugin needs of those goes through a seam in
+/// the API. Their tests may use any (dev-dependencies).
+const PLUGIN_LIBRARIES: &[(&str, &str)] = &[("rayon", "parallel loops")];
+
+/// [`PLUGIN_LIBRARIES`] for gw-plugin-kit.
+const KIT_LIBRARIES: &[(&str, &str)] = &[
+    ("egui", "the widgets, at the version the API re-exports"),
+    ("glam", "the maths, at the version the API re-exports"),
+    ("mint", "the maths types transform-gizmo-egui takes"),
+    ("transform-gizmo-egui", "the gizmo helper (`gizmo`)"),
+    ("rayon", "parallel loops (the surface pickers')"),
+];
+
+#[test]
+fn plugins_link_only_listed_libraries() {
+    let root = root();
+    for (name, dir) in crates() {
+        let listed = if dir.parent() == Some(&root.join("crates/plugins")) {
+            PLUGIN_LIBRARIES
+        } else if name == "gw-plugin-kit" {
+            KIT_LIBRARIES
+        } else {
+            continue;
+        };
+        for dep in dependencies(&dir.join("Cargo.toml")) {
+            let ours = dep.name.starts_with("gw-");
+            assert!(
+                !dep.linked || ours || listed.iter().any(|(l, _)| *l == dep.name),
+                "{name} links {}, which isn't on its list in {}: add it there with \
+                 what for, unless it's one of the app's own (reach those through the API)",
+                dep.name,
+                file!()
+            );
+        }
+    }
+}
+
+/// The plugin API, the kit and the built-in plugins as folders.
+fn plugin_side() -> Vec<PathBuf> {
+    let root = root();
+    let mut dirs = vec![
+        root.join("crates/gw-plugin-api"),
+        root.join("crates/gw-plugin-kit"),
+    ];
+    dirs.extend(
+        crates()
+            .into_iter()
+            .map(|(_, d)| d)
+            .filter(|d| d.parent() == Some(&root.join("crates/plugins"))),
+    );
+    dirs
+}
+
+/// Plugins share state only through the document and the API: a global is
+/// one for every instance of a plugin (and for every test at once), and a
+/// downcast reaches past the API to the type behind a trait object.
+#[test]
+fn plugin_code_keeps_no_global_state() {
+    let banned = [
+        "static",
+        "thread_local!",
+        "OnceLock",
+        "OnceCell",
+        "LazyLock",
+        "lazy_static",
+        "TypeId",
+        "dyn Any",
+        "downcast",
+    ];
+    // Lines that may, by their start, each with why.
+    let allowed = [(
+        "static NEXT: std::sync::atomic::AtomicU64",
+        "`SelectionKey::new`'s counter, so keys are unique across plugins",
+    )];
+    for dir in plugin_side() {
+        for (file, code) in code_under(&dir.join("src")) {
+            for (n, line) in code.lines().enumerate() {
+                if allowed
+                    .iter()
+                    .any(|(start, _)| line.trim_start().starts_with(start))
+                {
+                    continue;
+                }
+                // `'static`, a lifetime, is fine.
+                let line = line.replace("'static", "");
+                if let Some(found) = banned.iter().find(|b| has_word(&line, b)) {
+                    panic!(
+                        "{}:{}: `{found}`: plugins keep their state in themselves, and \
+                         share it through the document and the API",
+                        file.display(),
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Settings reach plugins through the API (`save_settings`), files through
+/// formats and dialogs: environment variables are for tests on real scenes
+/// (`GAUSSWERK_TEST_*`) only.
+#[test]
+fn plugins_read_environment_variables_in_tests_only() {
+    for dir in plugin_side() {
+        for (file, code) in code_under(&dir.join("src")) {
+            if let Some(n) = code.lines().position(|l| l.contains("env::var")) {
+                panic!(
+                    "{}:{}: reads an environment variable outside its tests",
+                    file.display(),
+                    n + 1
+                );
+            }
+        }
+    }
+}
+
+/// A public module of gw-core (or gw-plugin-kit) that only one crate uses
+/// belongs in that crate (AGENTS.md, "Architecture rules"): gw-core is the
+/// data model and what several crates share, the kit what several plugins
+/// do. One that no other crate uses needn't be public. Tests don't count
+/// as users: a module the app's tests reach is still one plugin's.
+#[test]
+fn shared_modules_have_two_users() {
+    // Modules one crate may use alone, each with why.
+    let alone: [(&str, &str); 0] = [];
+    let crates = crates();
+    let mut found = Vec::new();
+    for (owner, prefix) in [
+        ("gw-core", "gw_core::"),
+        ("gw-plugin-kit", "gw_plugin_kit::"),
+    ] {
+        let (_, dir) = crates.iter().find(|(name, _)| name == owner).unwrap();
+        let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        let modules: BTreeSet<&str> = lib
+            .lines()
+            .filter_map(|l| l.strip_prefix("pub mod ")?.strip_suffix(';'))
+            .collect();
+        // Module → the crates whose code names it.
+        let mut users = BTreeMap::<String, BTreeSet<&str>>::new();
+        for (name, dir) in crates.iter().filter(|(name, _)| name != owner) {
+            for (_, code) in code_under(&dir.join("src")) {
+                for module in names_under(&code, prefix) {
+                    users.entry(module).or_default().insert(name);
+                }
+            }
+        }
+        for module in modules
+            .iter()
+            .filter(|m| !alone.iter().any(|(a, _)| a == *m))
+        {
+            let by = users.get(*module).cloned().unwrap_or_default();
+            if by.len() < 2 {
+                found.push(format!("{owner}'s `{module}`, used by {by:?}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "modules only one crate uses, outside tests (move each into that crate, \
+         make it private if none uses it, or list it with why):\n{}",
+        found.join("\n")
+    );
+}
+
+/// `docs/plugins.md` mentions (in code) every method of the traits plugins
+/// implement and of the contexts they're handed, so a new one gets said
+/// what it's for where plugin authors look. Rustdoc says the rest.
+#[test]
+fn the_plugin_guide_covers_the_api() {
+    let root = root();
+    let guide = std::fs::read_to_string(root.join("docs/plugins.md")).unwrap();
+    // The guide's code: its code blocks and spans.
+    let mut code_text = String::new();
+    let mut fenced = false;
+    for line in guide.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            code_text += line;
+        } else {
+            for span in line.split('`').skip(1).step_by(2) {
+                code_text += span;
+                code_text.push(' ');
+            }
+        }
+        code_text.push('\n');
+    }
+    let contexts = ["EditorContext", "ToolContext", "OverlayContext", "Registry"];
+    // The app's side of the types plugins see, each with why it's left out.
+    let apps = [
+        ("Registry", "formats", "the app lists the formats"),
+        ("Registry", "mesh_formats", "the app lists the formats"),
+        ("Registry", "project_formats", "the app lists the formats"),
+        ("Registry", "plugins", "for the Plugins window"),
+        ("Registry", "tools_mut", "the app runs the tools"),
+        ("Registry", "panels_mut", "the app shows the panels"),
+        ("Registry", "menu_items_mut", "the app runs the menu items"),
+        (
+            "Registry",
+            "frame_hooks_mut",
+            "the app runs the frame hooks",
+        ),
+        (
+            "Registry",
+            "save_settings",
+            "the app saves plugins' settings",
+        ),
+        (
+            "Registry",
+            "load_settings",
+            "the app loads plugins' settings",
+        ),
+        (
+            "Registry",
+            "load_last_plugin_settings",
+            "the app loads a plugin's settings",
+        ),
+    ];
+    let ident = |s: &str| -> String {
+        s.chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let mut missing = Vec::new();
+    for (_, code) in code_under(&root.join("crates/gw-plugin-api/src")) {
+        // Inside a trait (`true`) or a context's `impl` (`false`).
+        let mut inside: Option<(String, bool)> = None;
+        for line in code.lines() {
+            if line == "}" {
+                inside = None;
+            } else if let Some((ty, is_trait)) = &inside {
+                let method = if *is_trait {
+                    line.strip_prefix("    fn ")
+                } else {
+                    line.strip_prefix("    pub fn ")
+                };
+                let Some(method) = method.map(ident) else {
+                    continue;
+                };
+                if !apps.iter().any(|(t, m, _)| t == ty && *m == method)
+                    && !has_word(&code_text, &method)
+                {
+                    missing.push(format!("{ty}::{method}"));
+                }
+            } else if let Some(rest) = line.strip_prefix("pub trait ") {
+                if !line.ends_with("{}") {
+                    inside = Some((ident(rest), true));
+                }
+            } else if let Some(rest) = line.strip_prefix("impl")
+                && !line.contains(" for ")
+            {
+                // `impl<'a> EditorContext<'a> {`
+                let rest = rest
+                    .split_once("> ")
+                    .filter(|_| rest.starts_with('<'))
+                    .map_or(rest, |(_, r)| r);
+                let ty = ident(rest.trim_start());
+                if contexts.contains(&ty.as_str()) {
+                    inside = Some((ty, false));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "docs/plugins.md doesn't mention {missing:?}: say there what each is for (in code)"
+    );
+}
