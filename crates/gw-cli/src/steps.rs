@@ -219,6 +219,7 @@ fn decimate(doc: &mut Document, budget: Budget, options: &Options) -> String {
 
 /// Runs `work`, showing its progress on the terminal (unless `quiet`, or
 /// stderr goes to a file) from a second thread.
+#[expect(clippy::disallowed_methods, reason = "gwcli runs only on the desktop")]
 fn with_progress<T>(label: &str, quiet: bool, work: impl FnOnce(&Progress) -> T) -> T {
     let progress = Progress::default();
     if quiet || !std::io::stderr().is_terminal() {

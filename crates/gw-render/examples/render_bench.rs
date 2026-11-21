@@ -339,6 +339,10 @@ impl Timer {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a benchmark of its own, with no tests beside it"
+)]
 fn device() -> (wgpu::Device, wgpu::Queue) {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());

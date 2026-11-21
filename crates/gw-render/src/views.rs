@@ -1469,6 +1469,7 @@ mod tests {
         }
 
         /// Each query's distance to the nearest point, at most the reach.
+        #[expect(clippy::disallowed_methods, reason = "a native test")]
         fn distances(&self, queries: &[Vec3]) -> Vec<f32> {
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
             let chunk = queries.len().div_ceil(threads).max(1);

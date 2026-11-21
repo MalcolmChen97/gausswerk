@@ -123,6 +123,10 @@ fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
         let select = setup.native_adapter_selector.as_ref()?;
         let adapter = select(&adapters, None).ok()?;
         let descriptor = (setup.device_descriptor)(&adapter);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "this is the test device the others share"
+        )]
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).ok()?;
         Some(WgpuSetupExisting {
             instance,

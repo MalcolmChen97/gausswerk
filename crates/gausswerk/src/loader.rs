@@ -430,6 +430,7 @@ impl Loader {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[expect(clippy::disallowed_methods, reason = "desktop only")]
     pub fn load_path(&mut self, ctx: &egui::Context, path: std::path::PathBuf, mode: LoadMode) {
         self.pending += 1;
         let tx = self.tx.clone();
@@ -646,6 +647,7 @@ impl Loader {
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        #[expect(clippy::disallowed_methods, reason = "desktop only")]
         std::thread::spawn(move || {
             // A format that panics still ends the save (quitting waits for
             // it); the temporary file is removed either way.

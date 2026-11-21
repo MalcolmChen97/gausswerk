@@ -1398,6 +1398,10 @@ fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
     }
     #[cfg(not(wcmp))]
     {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "wasmtime runs on the desktop only"
+        )]
         let worker = std::thread::spawn(move || (job.work)(&progress));
         if let Some(after) = cancel {
             std::thread::sleep(after);
@@ -1410,6 +1414,13 @@ fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
 /// `f`'s result, run on a thread of its own as the app's loader does. On
 /// wcmp, on this one, as the single-threaded web build does: the plugin's
 /// formats run where it started there (`side.rs`).
+#[cfg_attr(
+    not(wcmp),
+    expect(
+        clippy::disallowed_methods,
+        reason = "wasmtime runs on the desktop only"
+    )
+)]
 fn elsewhere<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     #[cfg(wcmp)]
     return f();

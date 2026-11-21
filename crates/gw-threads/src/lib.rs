@@ -71,6 +71,10 @@ pub fn spawn(
             .map_err(|_| Crashed)
     };
     #[cfg(not(target_arch = "wasm32"))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is gw_threads::spawn, on the desktop"
+    )]
     std::thread::spawn(move || done(work()));
     #[cfg(target_arch = "wasm32")]
     web::spawn(Box::new(work), Box::new(done), true);

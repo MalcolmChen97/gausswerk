@@ -1,0 +1,13 @@
+# Calls the code must not make, each with the reason clippy shows where one is made.
+# A place that has to (native-only code, the one shared test device) says why in an
+# `#[expect(clippy::disallowed_methods, reason = "..")]`, which fails once it no longer
+# makes the call.
+#
+# Tried and left out: `std::time::Instant::now`, which panics on the web. Tests and
+# timing logs call it in dozens of places, so each would need an `expect`.
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "the web has no threads: use gw_threads::spawn for background work, rayon for parallel loops" },
+    { path = "std::thread::scope", reason = "the web has no threads: write parallel loops with rayon" },
+    { path = "transform_gizmo_egui::GizmoExt::interact", reason = "it puts a widget under the cursor every frame, which steals the viewport's drags: use gw_plugin_kit::gizmo::interact" },
+    { path = "wgpu::Adapter::request_device", reason = "tests share one device per test binary (NVIDIA deadlocks on devices created side by side): use gw-render's test device() or the app tests' shared_gpu()" },
+]
