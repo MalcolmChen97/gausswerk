@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# A change to what users or plugin authors get (the built-in plugins, the plugin API,
+# the kit, the sandboxed plugins' contract) comes with its CHANGELOG.md line, under
+# "Unreleased" (CONTRIBUTING.md, "Docs"). A commit that needs none (tests, a refactor
+# nobody sees) says so with a line of its own in the message:
+#
+#   Changelog: none (tests only)
+#
+# Enabled per clone with `git config core.hooksPath .githooks`. When amending, only
+# what the amend adds is looked at, so a commit that had its line may need the
+# trailer then.
+set -euo pipefail
+
+message_file="$1"
+staged=$(git diff --cached --name-only)
+watched='^crates/(plugins/[^/]+/src|gw-plugin-api/src|gw-plugin-kit/src|gw-plugin-wasm/wit)/'
+
+if echo "$staged" | grep -qE "$watched" \
+  && ! echo "$staged" | grep -qx 'CHANGELOG.md' \
+  && ! grep -qiE '^Changelog: none' "$message_file"; then
+  echo "commit-msg: this changes plugins or the plugin API, but not CHANGELOG.md:" >&2
+  echo "$staged" | grep -E "$watched" | sed 's/^/  /' >&2
+  echo "Add its line under \"Unreleased\" (a \"**Breaking: ...**\" one under Plugin API" >&2
+  echo "if it breaks plugins), or say \"Changelog: none (why)\" in the message." >&2
+  exit 1
+fi

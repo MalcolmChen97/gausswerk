@@ -61,6 +61,11 @@ the tests with a GPU: `scripts/check.sh` runs the same steps (in Git Bash on Win
 `scripts/check.sh quick` for formatting and clippy only). Run `cargo fmt --all` first to
 fix what the formatting check finds.
 
+Two git hooks check each commit once enabled, with `git config core.hooksPath .githooks`:
+`pre-commit` that the code is formatted, `commit-msg` that a change to the plugins, the
+plugin API, the kit or the sandboxed plugins' contract comes with its `CHANGELOG.md` line
+(see "Docs" below).
+
 Clippy also stops some calls `clippy.toml` lists, such as `std::thread::spawn` (the web
 has none), each with its reason. Code that has to make one says why with
 `#[expect(clippy::disallowed_methods, reason = "...")]`.
@@ -90,7 +95,8 @@ If you changed dependencies, also regenerate the notices the app shows:
   `docs/notes/roadmap.md` with what your change finishes or leaves open.
 - Add a line to `CHANGELOG.md` under "Unreleased", in the section it belongs to (Added,
   Changed, Plugin API, Sandboxed plugins, Fixed). Write it for users: what they can do now,
-  not how it's done.
+  not how it's done. A commit that needs none (tests, a change nobody sees) says so in
+  its message with a line `Changelog: none (why)`.
 
 ## Commits
 

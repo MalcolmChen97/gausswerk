@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stops a commit whose code isn't formatted, as CI would. Enabled per clone with
+#   git config core.hooksPath .githooks
+# Clippy and the tests are left to scripts/check.sh: too slow for every commit.
+set -euo pipefail
+
+if ! cargo fmt --all --check >/dev/null 2>&1; then
+  echo "pre-commit: the code isn't formatted. Run \`cargo fmt --all\`, add it, commit again." >&2
+  exit 1
+fi

@@ -123,6 +123,7 @@ its copyright notice in a comment.
 ```sh
 scripts/check.sh                  # all of CI's checks (Git Bash); run before calling a change done
 scripts/check.sh quick            # formatting and clippy only; --no-gpu skips the GPU tests
+git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
 cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
