@@ -8,14 +8,22 @@ only.
 
 ## Unreleased
 
+### Added
+
+- **Splats to Mesh: Close openings** (in Advanced), by count of cells or by size in scene
+  units. Openings into a closed-off space, such as the gaps around a house's windows,
+  stay closed up to about twice this wide, so the inside is filled, without joining
+  surfaces elsewhere the way a wider Close gaps does (a railing's bars). Until now, how
+  wide such openings could be depended on the cell count and on the size of what was
+  meshed, so fine cells or a small part (a porch at 7 mm) left the inside hollow.
+
 ### Fixed
 
 - **Splats to Mesh fills a closed-off inside in every tile.** At fine cell counts (around
   900 and up), an object whose inside is closed off apart from small gaps, such as a
   house with gaps around its windows, could keep an inner shell in some parts and not in
   others, split along straight lines. The tiles a mesh is made in each carved out the
-  inside through gaps the rest treated as closed. Openings into a closed-off space now
-  stay closed up to about 1 % of the scene's size, however fine the cells.
+  inside through gaps the rest treated as closed.
 - **Capture views no longer open up a closed-off inside.** With "Use the capture's
   views", what the photos saw through such gaps (the rooms behind a house's windows)
   was carved out, giving the inside a surface. The inside now comes out the same with

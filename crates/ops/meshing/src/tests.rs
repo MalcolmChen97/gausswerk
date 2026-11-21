@@ -409,17 +409,20 @@ fn tiles_stitch_into_one_closed_surface() {
     assert!(is_closed(&simplified), "the simplified seams have holes");
 }
 
-/// Whether `p` is in [`slit_ball`]'s slit.
-fn in_slit(p: Vec3) -> bool {
-    p.x >= 0.5 && p.z.abs() <= 0.05
+/// Half the width of [`slit_ball`]'s slit: wide enough for the flood fill
+/// at [`slit_settings`]' cells, but not at its coarse lattice's.
+const SLIT: f32 = 0.05;
+
+/// Whether `p` is in a slit `2 × half` wide around +X.
+fn in_slit(p: Vec3, half: f32) -> bool {
+    p.x >= 0.5 && p.z.abs() <= half
 }
 
-/// A ball of radius 1 with a slit around +X, wide enough for the flood
-/// fill at [`slit_settings`]' cells, but not at its coarse lattice's.
-fn slit_ball() -> SplatCloud {
+/// A ball of radius 1 with a slit `2 × half` wide around +X.
+fn slit_ball(half: f32) -> SplatCloud {
     let mut cloud = SplatCloud::with_capacity(40_000, 0);
     let ball = sphere_cloud(1.0, 40_000);
-    for k in (0..ball.len()).filter(|&k| !in_slit(ball.positions[k].into())) {
+    for k in (0..ball.len()).filter(|&k| !in_slit(ball.positions[k].into(), half)) {
         cloud.positions.push(ball.positions[k]);
         cloud.scales.push(ball.scales[k]);
         cloud.rotations.push(ball.rotations[k]);
@@ -444,7 +447,7 @@ fn slit_settings() -> MeshSettings {
 /// in some tiles and not in others.
 #[test]
 fn what_the_coarse_pass_finds_enclosed_stays_filled_in_every_tile() {
-    let (cloud, settings) = (slit_ball(), slit_settings());
+    let (cloud, settings) = (slit_ball(SLIT), slit_settings());
     let whole = mesh_with(cloud.clone(), EmptySpace::Outside, settings);
     let tiled = mesh_with(
         cloud,
@@ -474,6 +477,45 @@ fn what_the_coarse_pass_finds_enclosed_stays_filled_in_every_tile() {
         "{volume} vs {ball_volume}"
     );
     assert!((mean - ball_mean).abs() < 0.005, "{mean} vs {ball_mean}");
+}
+
+/// A slit too wide for the coarse lattice's gap closing lets the flood in,
+/// as the gaps around a house's windows did with fine cells; closing
+/// openings that wide keeps the inside filled, by count of cells or by
+/// size, without moving the outside.
+#[test]
+fn closing_openings_keeps_the_inside_filled_behind_a_wide_slit() {
+    // Too wide for the gap closing on a coarse lattice of 2 × 2 × 2 cells.
+    let half = 0.15;
+    let settings = MeshSettings {
+        coarse: 2,
+        ..slit_settings()
+    };
+    let open = mesh_with(slit_ball(half), EmptySpace::Outside, settings);
+    assert!(facing_in(&open) > 0.3, "{}", facing_in(&open));
+    let ball = mesh_with(sphere_cloud(1.0, 40_000), EmptySpace::Outside, settings);
+    let (ball_volume, ball_mean, _) = measure(&ball);
+    for close_openings in [Width::Cells(10), Width::Size(0.2)] {
+        let m = mesh_with(
+            slit_ball(half),
+            EmptySpace::Outside,
+            MeshSettings {
+                close_openings,
+                ..settings
+            },
+        );
+        assert!(
+            facing_in(&m) < 0.01,
+            "{close_openings:?}: the inside became a surface: {}",
+            facing_in(&m)
+        );
+        let (volume, mean, _) = measure(&m);
+        assert!(
+            (volume / ball_volume - 1.0).abs() < 0.01,
+            "{close_openings:?}: {volume} vs {ball_volume}"
+        );
+        assert!((mean - ball_mean).abs() < 0.005, "{mean} vs {ball_mean}");
+    }
 }
 
 #[test]
@@ -819,8 +861,8 @@ fn views_put_the_surface_where_they_see_it() {
 /// rays used to seed the flood fill there, and the inside became a surface.
 #[test]
 fn views_seeing_through_a_closed_gap_dont_open_the_inside() {
-    let views = sphere_views_through(1.0, None, |p| in_slit(p.as_vec3()));
-    let m = mesh_seen(slit_ball(), Some(views), slit_settings());
+    let views = sphere_views_through(1.0, None, |p| in_slit(p.as_vec3(), SLIT));
+    let m = mesh_seen(slit_ball(SLIT), Some(views), slit_settings());
     assert_eq!(m.views, 24);
     assert!(
         facing_in(&m) < 0.01,

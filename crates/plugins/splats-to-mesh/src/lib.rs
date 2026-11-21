@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
-use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource};
+use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, Width};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
     EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput, ViewRequest,
@@ -76,6 +76,10 @@ pub struct MeshPanel {
     by_size: bool,
     count: usize,
     size: Option<f32>,
+    /// `settings.close_openings` likewise: by size rather than in cells.
+    openings_by_size: bool,
+    openings_count: usize,
+    openings_size: Option<f32>,
     /// The cell size of the last mesh made, as `f32` bits (0 = none yet).
     /// The job sets it from its thread, hence an atomic in an `Arc`.
     last_cell: Arc<AtomicU32>,
@@ -104,6 +108,9 @@ impl Default for MeshPanel {
             by_size: false,
             count: 256,
             size: None,
+            openings_by_size: false,
+            openings_count: 1,
+            openings_size: None,
             last_cell: Arc::default(),
             subject: Subject::Object,
             others_block: false,
@@ -122,6 +129,13 @@ impl MeshPanel {
         match (self.by_size, self.size) {
             (true, Some(size)) => Cells::Size(size),
             _ => Cells::Count(self.count),
+        }
+    }
+
+    fn close_openings(&self) -> Width {
+        match (self.openings_by_size, self.openings_size) {
+            (true, Some(size)) => Width::Size(size),
+            _ => Width::Cells(self.openings_count),
         }
     }
 
@@ -172,6 +186,7 @@ impl MeshPanel {
         };
         let settings = MeshSettings {
             cells: self.cells(),
+            close_openings: self.close_openings(),
             ..self.settings
         };
         let (unlit, double_sided) = (self.unlit, self.subject == Subject::Open);
@@ -418,6 +433,9 @@ impl MeshPanel {
             by_size,
             count,
             size,
+            openings_by_size,
+            openings_count,
+            openings_size,
             last_cell,
             ..
         } = self;
@@ -536,10 +554,51 @@ impl MeshPanel {
                     ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
                         .on_hover_text(
                             "Holes about twice this wide are closed when filling the inside \
-                             (Object and Room). Openings into a closed-off space, such as \
-                             the gaps around a house's windows, stay closed up to about 1 % \
-                             of the scene's size, however fine the cells.",
+                             (Object and Room). Wider, it also joins surfaces near each \
+                             other, such as a railing's bars: for the gaps around a house's \
+                             windows, use Close openings.",
                         );
+                    ui.end_row();
+                    ui.label("Close openings");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(openings_by_size, false, "By count")
+                            .on_hover_text("In cells: finer cells close narrower openings.");
+                        ui.selectable_value(openings_by_size, true, "By size")
+                            .on_hover_text(
+                                "In scene units: the same openings close whatever the cells.",
+                            );
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    let hint = "Openings into a closed-off space, such as the gaps around a \
+                                house's windows, stay closed up to about twice this wide, so \
+                                its inside is filled. Unlike Close gaps, it doesn't join \
+                                surfaces elsewhere, such as a railing's bars. Never less than \
+                                Close gaps; a space no wider than this isn't found.";
+                    if *openings_by_size {
+                        // What the count gave with the last mesh's cells.
+                        let value = openings_size.get_or_insert(if last > 0.0 {
+                            last * *openings_count as f32
+                        } else {
+                            0.1
+                        });
+                        // Read before `DragValue` borrows `value` mutably.
+                        let speed = (*value * 0.01).max(1e-6);
+                        ui.add(
+                            egui::DragValue::new(value)
+                                .speed(speed)
+                                .range(0.0..=f32::MAX)
+                                .max_decimals(5),
+                        )
+                        .on_hover_text(hint);
+                    } else {
+                        ui.add(
+                            egui::Slider::new(openings_count, 1..=64)
+                                .logarithmic(true)
+                                .suffix(" cells"),
+                        )
+                        .on_hover_text(hint);
+                    }
                     ui.end_row();
                     ui.label("Drop pieces under");
                     ui.add(

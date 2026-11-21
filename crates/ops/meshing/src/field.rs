@@ -436,48 +436,137 @@ fn enclosure(reached: &[bool], solid: &[bool], blocked: &[bool], n: [usize; 3]) 
 
 /// Where empty space is on a whole lattice: flood-filled from `seed` (or
 /// from the padding with `None`) through samples less opaque than `level`,
-/// not passing gaps narrower than about `2 × close_gaps` samples. Also
-/// returns whether `seed` was outside the lattice, so the padding was used.
+/// not passing gaps narrower than about `2 × close_gaps` samples. What's
+/// enclosed is found the same way with `close_openings` (at least
+/// `close_gaps`), so openings into a room can count as closed without the
+/// flood keeping out of narrow gaps elsewhere (between a railing's bars).
+/// Also returns whether `seed` was outside the lattice, so the padding was
+/// used.
 pub(super) fn empty_space(
     field: &[f32],
     grid: &Grid,
     level: f32,
     close_gaps: usize,
+    close_openings: usize,
     seed: Option<Vec3>,
 ) -> (EmptySamples, bool) {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
-    let mut blocked = dilate(&solid, grid.n, close_gaps);
-    // The flood starts in the padding, which mustn't be blocked.
-    for_each_pad(grid, |i| blocked[i] = false);
-    let mut stack: Vec<u32> = Vec::new();
-    let mut point_outside = false;
-    match seed.map(|p| nearest_open(grid, &blocked, p, close_gaps + 2)) {
-        Some(Some(i)) => stack.push(i as u32),
-        Some(None) => {
-            point_outside = true;
-            for_each_pad(grid, |i| stack.push(i as u32));
-        }
-        None => for_each_pad(grid, |i| stack.push(i as u32)),
-    }
-    let reached = flood(&blocked, grid.n, stack);
+    let carved = Carved::new(&solid, grid, close_gaps, seed);
     // Deep: not next to anything unreached.
-    let shallow = dilate(&reached.iter().map(|r| !r).collect::<Vec<_>>(), grid.n, 1);
+    let shallow = dilate(
+        &carved.flooded.iter().map(|r| !r).collect::<Vec<_>>(),
+        grid.n,
+        1,
+    );
     let deep = shallow.iter().map(|s| !s).collect();
-    // As `fill_inside` does on the fine lattice: no further than the gap
-    // closing took, so not through the gaps it closed.
-    let mut reached = dilate(&reached, grid.n, close_gaps);
-    for (r, s) in reached.iter_mut().zip(&solid) {
-        *r &= !s;
-    }
-    let enclosed = enclosure(&reached, &solid, &blocked, grid.n);
+    let reached = carved.grown_back(&solid, grid.n, close_gaps);
+    let enclosed = (close_openings > close_gaps)
+        .then(|| enclosed_by(&solid, grid, close_openings, seed, carved.point_outside))
+        .flatten()
+        .unwrap_or_else(|| enclosure(&reached, &solid, &carved.blocked, grid.n));
     (
         EmptySamples {
             reached,
             deep,
             enclosed,
         },
-        point_outside,
+        carved.point_outside,
     )
+}
+
+/// [`enclosure`] with gaps up to about `2 × r` samples closed, on `grid`
+/// grown by `r` empty samples each way: the flood must start further than
+/// `r` from the splats, or growing back from it crosses walls (the lattice's
+/// own padding is a sample from its edge, and closing 0.2 of a ball's
+/// width carved its inside from there). `None` if a seed `grid` has
+/// (`point_outside` false) isn't in open space at that gap closing: a
+/// camera nearer a wall than that would flood from the padding, and its own
+/// room would count as enclosed.
+fn enclosed_by(
+    solid: &[bool],
+    grid: &Grid,
+    r: usize,
+    seed: Option<Vec3>,
+    point_outside: bool,
+) -> Option<Option<Vec<i8>>> {
+    let n = grid.n.map(|n| n + 2 * r);
+    let big = Grid {
+        n,
+        origin: grid.origin - Vec3::splat(r as f32 * grid.cell),
+        cell: grid.cell,
+        offset: [0; 3],
+        global: n,
+    };
+    let inner = |x: usize, y: usize, z: usize| big.index(x + r, y + r, z + r);
+    let mut wide = vec![false; n.iter().product()];
+    for z in 0..grid.n[2] {
+        for y in 0..grid.n[1] {
+            for x in 0..grid.n[0] {
+                wide[inner(x, y, z)] = solid[grid.index(x, y, z)];
+            }
+        }
+    }
+    let carved = Carved::new(&wide, &big, r, seed);
+    if carved.point_outside != point_outside {
+        return None;
+    }
+    let reached = carved.grown_back(&wide, n, r);
+    let Some(enclosed) = enclosure(&reached, &wide, &carved.blocked, n) else {
+        return Some(None);
+    };
+    let mut out = vec![0; solid.len()];
+    for z in 0..grid.n[2] {
+        for y in 0..grid.n[1] {
+            for x in 0..grid.n[0] {
+                out[grid.index(x, y, z)] = enclosed[inner(x, y, z)];
+            }
+        }
+    }
+    Some(Some(out))
+}
+
+/// One flood fill of [`empty_space`], with its gap closing.
+struct Carved {
+    /// Dilated solid samples, without the padding.
+    blocked: Vec<bool>,
+    /// What the flood reached.
+    flooded: Vec<bool>,
+    point_outside: bool,
+}
+
+impl Carved {
+    fn new(solid: &[bool], grid: &Grid, close_gaps: usize, seed: Option<Vec3>) -> Self {
+        let mut blocked = dilate(solid, grid.n, close_gaps);
+        // The flood starts in the padding, which mustn't be blocked.
+        for_each_pad(grid, |i| blocked[i] = false);
+        let mut stack: Vec<u32> = Vec::new();
+        let mut point_outside = false;
+        match seed.map(|p| nearest_open(grid, &blocked, p, close_gaps + 2)) {
+            Some(Some(i)) => stack.push(i as u32),
+            Some(None) => {
+                point_outside = true;
+                for_each_pad(grid, |i| stack.push(i as u32));
+            }
+            None => for_each_pad(grid, |i| stack.push(i as u32)),
+        }
+        let flooded = flood(&blocked, grid.n, stack);
+        Self {
+            blocked,
+            flooded,
+            point_outside,
+        }
+    }
+
+    /// As `fill_inside` does on the fine lattice: what the flood reached,
+    /// grown back no further than the gap closing took, so not through the
+    /// gaps it closed.
+    fn grown_back(&self, solid: &[bool], n: [usize; 3], close_gaps: usize) -> Vec<bool> {
+        let mut reached = dilate(&self.flooded, n, close_gaps);
+        for (r, s) in reached.iter_mut().zip(solid) {
+            *r &= !s;
+        }
+        reached
+    }
 }
 
 /// Fills everything inside on a tile: samples not more opaque than `level`

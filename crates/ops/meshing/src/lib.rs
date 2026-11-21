@@ -15,7 +15,10 @@
 //!    or from a point such as the camera (rooms), through gaps wider than a
 //!    few cells. Everything the flood doesn't reach is inside, so it's
 //!    filled: a scan's thin shell of splats becomes one closed surface
-//!    instead of a front and a back sheet, and small holes close.
+//!    instead of a front and a back sheet, and small holes close. Openings
+//!    into space they enclose (a house's windows) can count as closed up to
+//!    a wider width ([`MeshSettings::close_openings`]) than gaps elsewhere,
+//!    which, closed, would join nearby surfaces such as a railing's bars.
 //!
 //!    With the views of the capture the splats were trained from
 //!    ([`MeshSource::views`], see [`views`]), floaters they saw through go,
@@ -77,6 +80,11 @@ use gw_core::{Document, apply_filter_3d};
 /// The coarse lattice for carving has at most this many samples.
 const COARSE_SAMPLES: usize = 16 << 20;
 
+/// [`MeshSettings::close_openings`] closes at most this many coarse
+/// samples (each way): the gap closing's dilation reads that many on each
+/// side of every sample.
+const MAX_OPENING_SAMPLES: usize = 32;
+
 /// Tiles (with their margins) are at most this many samples per side,
 /// about 32 M samples, some 300 MB while a tile is worked on.
 const TILE_SIDE: usize = 320;
@@ -96,6 +104,25 @@ pub enum Cells {
     Size(f32),
 }
 
+/// A width: in cells of the lattice, or in scene units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Width {
+    /// This many cells: finer cells make it narrower.
+    Cells(usize),
+    /// This wide, in scene units, whatever the cells.
+    Size(f32),
+}
+
+impl Width {
+    /// In scene units, with cells `cell` wide.
+    pub fn size(self, cell: f32) -> f32 {
+        match self {
+            Self::Cells(n) => n as f32 * cell,
+            Self::Size(size) => size,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshSettings {
     pub cells: Cells,
@@ -103,10 +130,17 @@ pub struct MeshSettings {
     /// following fainter splats.
     pub level: f32,
     /// Gaps up to about twice this many cells wide count as closed when
-    /// carving out empty space. Into space they enclose (a room), gaps
-    /// count as closed up to the coarse lattice's (see [`MeshSettings::coarse`]):
-    /// at least two coarse cells wide.
+    /// carving out empty space. Wider, they join surfaces near each other
+    /// too (a railing's bars): for a room's openings, see
+    /// [`MeshSettings::close_openings`].
     pub close_gaps: usize,
+    /// Openings into space they enclose (the gaps around a house's windows)
+    /// up to about twice this wide count as closed, so the inside is filled
+    /// without closing gaps elsewhere. It's measured on the coarse lattice
+    /// (see [`MeshSettings::coarse`]), so it's never less than a coarse
+    /// cell or `close_gaps`, nor more than 32 coarse cells. Space no wider
+    /// than the openings it closes isn't found enclosed.
+    pub close_openings: Width,
     /// Standard deviation of the blur, in cells: higher is smoother.
     pub smoothing: f32,
     /// Taubin smoothing steps on the mesh.
@@ -143,6 +177,7 @@ impl Default for MeshSettings {
             cells: Cells::Count(256),
             level: 0.5,
             close_gaps: 1,
+            close_openings: Width::Cells(1),
             smoothing: 1.0,
             relax: 8,
             min_piece: 0.05,
@@ -398,11 +433,15 @@ impl MeshSource {
                         _ => None,
                     };
                     let gaps = settings.close_gaps.div_ceil(factor);
+                    let opening = settings.close_openings.size(lattice.cell) / coarse.cell;
+                    // `as` saturates: NaN and negative widths become 0.
+                    let openings = (opening.ceil() as usize).min(MAX_OPENING_SAMPLES).max(gaps);
                     // The views don't seed it: through a house's windows,
                     // gaps the gap closing shut, they saw the rooms, and
                     // the flood got in. What's inside is the same with
                     // views or without.
-                    let (empty, outside) = field::empty_space(&field, &coarse, level, gaps, seed);
+                    let (empty, outside) =
+                        field::empty_space(&field, &coarse, level, gaps, openings, seed);
                     point_outside = outside;
                     Some(empty)
                 }
