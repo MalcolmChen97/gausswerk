@@ -4,20 +4,9 @@
 use eframe::egui;
 use gw_plugin_kit::widgets::{self, format_count};
 
-use gw_plugin_api::{Menu, icons};
+use gw_plugin_api::Menu;
 
 use super::{GausswerkApp, edit, palette};
-
-/// The Edit menu items the selection bar offers: (item name, icon, label).
-/// Items without a label are icon buttons. Items missing from the build
-/// (their plugin left out) are skipped.
-const BAR_ITEMS: [(&str, &str, &str); 5] = [
-    ("Hide Selected", icons::EYE_SLASH, "Hide"),
-    ("Lock Selected", icons::LOCK_SIMPLE, "Lock"),
-    ("Delete Selected", icons::TRASH, "Delete"),
-    ("Invert Selection", icons::SELECTION_INVERSE, ""),
-    ("Select None", icons::X, ""),
-];
 
 /// Gap between the selection bar and the viewport's bottom edge.
 const BAR_MARGIN: f32 = 12.0;
@@ -77,7 +66,6 @@ impl GausswerkApp {
         let mut editor = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        let mut frame = false;
         egui::Area::new(egui::Id::new("selection_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(rect.center_bottom() - egui::vec2(0.0, BAR_MARGIN))
@@ -87,23 +75,18 @@ impl GausswerkApp {
                     ui.horizontal(|ui| {
                         ui.label(selected_text(splats, faces));
                         ui.separator();
-                        frame = ui
-                            .button(icons::FRAME_CORNERS)
-                            .on_hover_text("Frame Selection (F)")
-                            .clicked();
                         let items = self.registry.menu_items_mut();
-                        for (name, icon, label) in BAR_ITEMS {
-                            let Some(item) = items
-                                .iter_mut()
-                                .find(|i| i.menu() == Menu::Edit && i.name() == name)
-                            else {
+                        for k in super::menus::bar_items(items) {
+                            let item = &mut items[k];
+                            let Some(button) = item.selection_bar() else {
                                 continue;
                             };
-                            let text = if label.is_empty() {
-                                icon.to_owned()
+                            let text = if button.label.is_empty() {
+                                button.icon.to_owned()
                             } else {
-                                format!("{icon} {label}")
+                                format!("{} {}", button.icon, button.label)
                             };
+                            let name = item.name().to_owned();
                             let hint = match super::menus::item_shortcut(item.as_ref()) {
                                 Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
                                 None => name.to_owned(),
@@ -120,9 +103,6 @@ impl GausswerkApp {
                     });
                 });
             });
-        if frame {
-            self.frame_selection();
-        }
     }
 
     /// Undo and Redo, named after what they'd undo or redo.
@@ -149,8 +129,9 @@ impl GausswerkApp {
         }
     }
 
-    /// The menu a right click in the viewport opens: the Edit menu, and
-    /// framing the selection. Not after a right drag, which flies.
+    /// The menu a right click in the viewport opens: the Edit menu, and the
+    /// selection bar's other items (such as framing the selection). Not after
+    /// a right drag, which flies.
     pub(super) fn viewport_menu(&mut self, response: &egui::Response) {
         let open = if response.secondary_clicked() && !self.navigation.flew() {
             Some(true)
@@ -165,10 +146,7 @@ impl GausswerkApp {
                 let (splats, faces) = self.selected();
                 if splats + faces > 0 {
                     ui.label(egui::RichText::new(selected_text(splats, faces)).weak());
-                    if ui.button("Frame Selection").clicked() {
-                        ui.close();
-                        self.frame_selection();
-                    }
+                    self.bar_items_ui(ui, Menu::Edit);
                     ui.separator();
                 }
                 self.undo_redo_items(ui);

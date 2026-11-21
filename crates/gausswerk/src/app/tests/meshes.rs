@@ -171,10 +171,11 @@ fn mesh_layers_bake_into_splats() {
 
     // A request with the defaults, without merging.
     let request = gw_plugin_api::BakeRequest::new(0, 0.02);
-    harness
-        .state_mut()
-        .frame_actions
-        .push(ToolAction::BakeMesh(request, JobHandle::default()));
+    harness.state_mut().frame_actions.push(ToolAction::BakeMesh(
+        request,
+        None,
+        JobHandle::default(),
+    ));
     finish_job(&mut harness);
     finish_job(&mut harness);
     let d = doc(&harness);
@@ -206,16 +207,21 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!((d.layers().len(), d.splats().len()), (1, 0));
     assert!(d.layers()[0].visible);
 
-    // Baked as densely, then merged down to a fifth: still one undo step,
-    // and the quad still covered.
-    let request = gw_plugin_api::BakeRequest {
-        merge_to: Some(3_000),
-        ..gw_plugin_api::BakeRequest::new(0, 0.02)
-    };
-    harness
-        .state_mut()
-        .frame_actions
-        .push(ToolAction::BakeMesh(request, JobHandle::default()));
+    // Baked as densely, then merged down to a fifth by the plugin's finish,
+    // as Mesh to Splats does: still one undo step, and the quad still covered.
+    let request = gw_plugin_api::BakeRequest::new(0, 0.02);
+    let merge: gw_plugin_api::BakeFinish = Box::new(|cloud, progress| {
+        let settings = gw_op_decimate::DecimateSettings {
+            budget: gw_op_decimate::Budget::Count(3_000),
+            ..Default::default()
+        };
+        Ok(gw_op_decimate::decimate_cloud(cloud, &settings, progress)?)
+    });
+    harness.state_mut().frame_actions.push(ToolAction::BakeMesh(
+        request,
+        Some(merge),
+        JobHandle::default(),
+    ));
     finish_job(&mut harness);
     finish_job(&mut harness);
     let d = doc(&harness);
@@ -223,7 +229,11 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!(d.splats().len(), 3_000);
     assert_eq!(d.splats().sh_rest_count, 45);
     let status = harness.state().status.clone();
-    assert!(status.contains("merged from"), "{status}");
+    let merged = format!(
+        "{} splats, from",
+        gw_plugin_kit::widgets::format_count(3_000)
+    );
+    assert!(status.contains(&merged), "{status}");
     assert!(is_red(pixel_at(&mut harness, center)));
     harness.state_mut().undo_document();
     harness.step();

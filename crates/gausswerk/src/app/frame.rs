@@ -126,7 +126,9 @@ impl GausswerkApp {
                 ToolAction::PreviewLayer { index, layer } => previews.layers.push((index, layer)),
                 ToolAction::PreviewLattice(lattice) => previews.lattice = Some(lattice),
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
-                ToolAction::BakeMesh(request, handle) => self.bake_mesh(ctx, &request, handle),
+                ToolAction::BakeMesh(request, finish, handle) => {
+                    self.bake_mesh(ctx, &request, finish, handle)
+                }
                 ToolAction::RequestHistograms(request) => self.readbacks.ask_histograms(request),
                 ToolAction::ComputeValues(shader, handle) => {
                     self.readbacks.ask_values(shader, handle);

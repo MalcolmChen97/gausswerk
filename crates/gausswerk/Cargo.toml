@@ -85,8 +85,6 @@ gw-io.workspace = true
 gw-render.workspace = true
 # Walk mode's collision.
 gw-op-collision.workspace = true
-# Merging baked splats (`BakeRequest::merge_to`).
-gw-op-decimate.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 gw-threads.workspace = true
@@ -180,8 +178,10 @@ js-sys = "0.3"
 kittest = { version = "0.4.0", optional = true }
 
 [dev-dependencies]
-# The real-scene tests of meshing and decimating run them directly.
+# The real-scene tests of meshing and decimating run them directly (and a
+# bake test merges with decimating, as Mesh to Splats does).
 gw-op-meshing.workspace = true
+gw-op-decimate.workspace = true
 egui_kittest = { version = "0.36.2", features = ["eframe", "wgpu", "snapshot"] }
 pollster = "0.4.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "ico"] }

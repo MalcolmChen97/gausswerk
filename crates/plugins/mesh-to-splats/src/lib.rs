@@ -4,6 +4,7 @@
 
 use gw_core::bake::{spacing_for_budget, surface_area};
 use gw_core::primitive::SplatStyle;
+use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::egui;
 use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory, gw_core};
 
@@ -140,14 +141,25 @@ impl Panel for BakePanel {
             )
             .clicked()
             {
-                let handle = ctx.bake_mesh(BakeRequest {
+                let request = BakeRequest {
                     min_roughness: self.min_roughness,
                     sky_occlusion: self.sky_occlusion,
                     sun_size: self.sun_size,
                     style: self.style,
-                    merge_to,
                     ..BakeRequest::new(index, spacing)
-                });
+                };
+                let handle = match merge_to {
+                    // Merged as Decimate merges, in the bake's job, so it's
+                    // one undo step and the dense splats never become a layer.
+                    Some(n) => ctx.bake_mesh_then(request, move |cloud, progress| {
+                        let settings = DecimateSettings {
+                            budget: Budget::Count(n),
+                            ..DecimateSettings::default()
+                        };
+                        Ok(decimate_cloud(cloud, &settings, progress)?)
+                    }),
+                    None => ctx.bake_mesh(request),
+                };
                 self.job.start(handle);
             }
             let what = match merge_to {

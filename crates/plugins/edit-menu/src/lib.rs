@@ -5,7 +5,7 @@
 use gw_core::faces::{self, FaceChange};
 use gw_core::{Batch, ClearFlag, Command, Document, FlagSelected, SelectionChange, boxed};
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{EditorContext, Menu, MenuItem, Registry, gw_core};
+use gw_plugin_api::{BarButton, EditorContext, Menu, MenuItem, Registry, gw_core, icons};
 
 /// The Edit Menu plugin.
 pub struct EditMenuPlugin;
@@ -29,6 +29,8 @@ struct EditCommand {
     alt_shortcuts: &'static [KeyboardShortcut],
     hint: Option<&'static str>,
     disabled_hint: Option<&'static str>,
+    /// Its button in the selection bar, if it has one.
+    bar: Option<BarButton<'static>>,
     /// Whether there's anything to act on (besides the document being
     /// editable).
     applies: fn(&EditorContext<'_>) -> bool,
@@ -58,6 +60,10 @@ impl MenuItem for EditCommand {
 
     fn hint(&self) -> Option<&str> {
         self.hint
+    }
+
+    fn selection_bar(&self) -> Option<BarButton<'_>> {
+        self.bar
     }
 
     fn disabled_hint(&self) -> Option<&str> {
@@ -95,8 +101,18 @@ pub(crate) fn register(registry: &mut Registry) {
         alt_shortcuts: &[],
         hint: None,
         disabled_hint: None,
+        bar: None,
         applies,
         edit,
+    };
+    // The selection bar's buttons, in this order, before other plugins'
+    // (order 0): hide, lock and delete, then invert and select none.
+    let bar = |icon, label, order| {
+        Some(BarButton {
+            label,
+            order,
+            ..BarButton::new(icon)
+        })
     };
     let (select, delete, hide, lock) = ("select", "delete", "hide", "lock");
     registry.register_menu_item(edit(
@@ -120,6 +136,7 @@ pub(crate) fn register(registry: &mut Registry) {
             modifiers: Modifiers::ALT,
             logical_key: Key::A,
         }],
+        bar: bar(icons::X, "", -1),
         ..edit(
             "Select None",
             select,
@@ -136,27 +153,31 @@ pub(crate) fn register(registry: &mut Registry) {
             },
         )
     });
-    registry.register_menu_item(edit(
-        "Invert Selection",
-        select,
-        shortcut(Modifiers::COMMAND, Key::I),
-        always,
-        |doc| {
-            Batch::of(
-                "Invert Selection",
-                [
-                    boxed(SelectionChange::invert(doc)),
-                    boxed(FaceChange::invert(doc)),
-                ],
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        bar: bar(icons::SELECTION_INVERSE, "", -2),
+        ..edit(
+            "Invert Selection",
+            select,
+            shortcut(Modifiers::COMMAND, Key::I),
+            always,
+            |doc| {
+                Batch::of(
+                    "Invert Selection",
+                    [
+                        boxed(SelectionChange::invert(doc)),
+                        boxed(FaceChange::invert(doc)),
+                    ],
+                )
+            },
+        )
+    });
     registry.register_menu_item(EditCommand {
         // What a Mac's delete key sends.
         alt_shortcuts: &[KeyboardShortcut {
             modifiers: Modifiers::NONE,
             logical_key: Key::Backspace,
         }],
+        bar: bar(icons::TRASH, "Delete", -3),
         ..edit(
             "Delete Selected",
             delete,
@@ -184,21 +205,24 @@ pub(crate) fn register(registry: &mut Registry) {
             |doc| boxed(faces::split_off_selected_faces(doc)),
         )
     });
-    registry.register_menu_item(edit(
-        "Hide Selected",
-        hide,
-        shortcut(Modifiers::NONE, Key::H),
-        has_selection,
-        |doc| {
-            Batch::of(
-                "Hide",
-                [
-                    boxed(FlagSelected::hide(doc)),
-                    boxed(faces::hide_selected_faces(doc)),
-                ],
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        bar: bar(icons::EYE_SLASH, "Hide", -5),
+        ..edit(
+            "Hide Selected",
+            hide,
+            shortcut(Modifiers::NONE, Key::H),
+            has_selection,
+            |doc| {
+                Batch::of(
+                    "Hide",
+                    [
+                        boxed(FlagSelected::hide(doc)),
+                        boxed(faces::hide_selected_faces(doc)),
+                    ],
+                )
+            },
+        )
+    });
     registry.register_menu_item(edit(
         "Hide Unselected",
         hide,
@@ -229,21 +253,24 @@ pub(crate) fn register(registry: &mut Registry) {
             )
         },
     ));
-    registry.register_menu_item(edit(
-        "Lock Selected",
-        lock,
-        shortcut(Modifiers::NONE, Key::L),
-        has_selection,
-        |doc| {
-            Batch::of(
-                "Lock",
-                [
-                    boxed(FlagSelected::lock(doc)),
-                    boxed(faces::lock_selected_faces(doc)),
-                ],
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        bar: bar(icons::LOCK_SIMPLE, "Lock", -4),
+        ..edit(
+            "Lock Selected",
+            lock,
+            shortcut(Modifiers::NONE, Key::L),
+            has_selection,
+            |doc| {
+                Batch::of(
+                    "Lock",
+                    [
+                        boxed(FlagSelected::lock(doc)),
+                        boxed(faces::lock_selected_faces(doc)),
+                    ],
+                )
+            },
+        )
+    });
     registry.register_menu_item(edit(
         "Unlock All",
         lock,

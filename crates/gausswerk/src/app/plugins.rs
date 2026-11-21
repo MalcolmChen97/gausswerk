@@ -173,6 +173,46 @@ mod tests {
         files
     }
 
+    /// The app doesn't find plugins' tools, panels or menu items by name: a
+    /// third party's couldn't be offered that way, and a renamed one would
+    /// go missing without a word. So no string in its code (outside tests)
+    /// is one's name; plugins say what they want shown where, as
+    /// [`gw_plugin_api::MenuItem::selection_bar`] does.
+    #[test]
+    fn the_app_names_no_plugin_items() {
+        let registry = super::registry();
+        let mut names = std::collections::BTreeSet::new();
+        for plugin in registry.plugins() {
+            names.extend(plugin.tools.into_iter().chain(plugin.panels));
+            names.extend(plugin.menu_items);
+        }
+        // The app's own words that are items' names too.
+        let own = [
+            // The camera's projection, in the Scene panel's own buttons.
+            "Orthographic",
+            // The old Lighting tab's title (`dock::Tab::Lighting`), which
+            // layouts saved with it still have.
+            "Lighting",
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let tests = src.join("app").join("tests");
+        for file in rust_files(&src) {
+            if file.starts_with(&tests) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            // A file's test module comes last.
+            let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+            for name in names.iter().filter(|n| !own.contains(n)) {
+                assert!(
+                    !code.contains(&format!("\"{name}\"")),
+                    "{} names the plugin item \"{name}\"",
+                    file.display()
+                );
+            }
+        }
+    }
+
     /// The built-in plugins keep to the seams a third party's plugin has:
     /// each depends on the plugin API (and, for files, gw-io, and for
     /// algorithms others run too, crates in `crates/ops/`) but on no other

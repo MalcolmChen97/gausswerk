@@ -6,7 +6,8 @@
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{
-    CameraMove, EditorContext, Menu, MenuItem, Registry, StandardView, ViewSettings,
+    BarButton, CameraMove, EditorContext, Menu, MenuItem, Registry, StandardView, ViewSettings,
+    icons,
 };
 
 /// The View Menu plugin.
@@ -32,6 +33,11 @@ pub fn register(registry: &mut Registry) {
         hint: Some("Fit the selection in view; the whole scene when nothing is selected"),
         keywords: &["zoom", "focus", "fit", "view selected"],
         camera_move: CameraMove::FrameSelection,
+        // First in the selection bar, before the Edit Menu's buttons.
+        bar: Some(BarButton {
+            order: -10,
+            ..BarButton::new(icons::FRAME_CORNERS)
+        }),
     });
     registry.register_menu_item(CameraItem {
         name: "Frame Scene",
@@ -45,6 +51,7 @@ pub fn register(registry: &mut Registry) {
         hint: Some("Fit the whole scene in view"),
         keywords: &["zoom", "fit", "view all", "home"],
         camera_move: CameraMove::FrameScene,
+        bar: None,
     });
     registry.register_menu_item(Orthographic);
     registry.register_menu_item(Toggle {
@@ -69,6 +76,7 @@ pub fn register(registry: &mut Registry) {
             hint: None,
             keywords: &[],
             camera_move: CameraMove::Look(side),
+            bar: None,
         });
     }
 }
@@ -85,6 +93,8 @@ struct CameraItem {
     /// More words the command palette finds it by.
     keywords: &'static [&'static str],
     camera_move: CameraMove,
+    /// Its button in the selection bar, if it has one.
+    bar: Option<BarButton<'static>>,
 }
 
 impl MenuItem for CameraItem {
@@ -114,6 +124,10 @@ impl MenuItem for CameraItem {
 
     fn hint(&self) -> Option<&str> {
         self.hint
+    }
+
+    fn selection_bar(&self) -> Option<BarButton<'_>> {
+        self.bar
     }
 
     fn keywords(&self) -> &[&str] {

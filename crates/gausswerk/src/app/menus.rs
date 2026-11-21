@@ -118,7 +118,42 @@ fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<Edito
     }
 }
 
+/// The items with a button in the selection bar
+/// ([`MenuItem::selection_bar`]), as indices into `items`, by the buttons'
+/// order. The sort is stable, so ties keep registration order.
+pub(super) fn bar_items(items: &[Box<dyn MenuItem>]) -> Vec<usize> {
+    let mut bar: Vec<(i32, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(k, i)| Some((i.selection_bar()?.order, k)))
+        .collect();
+    bar.sort_by_key(|&(order, _)| order);
+    bar.into_iter().map(|(_, k)| k).collect()
+}
+
 impl GausswerkApp {
+    /// Draws the selection bar's items that aren't in `menu` as menu
+    /// entries: what a menu showing all of `menu` lacks of them.
+    pub(super) fn bar_items_ui(&mut self, ui: &mut egui::Ui, menu: Menu) {
+        let camera = self.camera_focus();
+        let busy = self.busy();
+        let mut editor = match (&self.document, self.target.frame) {
+            (Some(doc), Some(target)) => {
+                Some(
+                    self.shared
+                        .context(doc, busy, target, camera, &mut self.frame_actions),
+                )
+            }
+            _ => None,
+        };
+        let items = self.registry.menu_items_mut();
+        for k in bar_items(items) {
+            if items[k].menu() != menu {
+                item_ui(ui, items[k].as_mut(), &mut editor);
+            }
+        }
+    }
+
     /// Draws the plugins' items of `menu`, after a separator if there are any.
     pub(super) fn menu_items_ui(&mut self, ui: &mut egui::Ui, menu: Menu) {
         let order = layout(self.registry.menu_items_mut(), menu);

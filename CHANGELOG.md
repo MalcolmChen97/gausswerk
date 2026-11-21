@@ -16,6 +16,10 @@ only.
   surfaces elsewhere the way a wider Close gaps does (a railing's bars). Until now, how
   wide such openings could be depended on the cell count and on the size of what was
   meshed, so fine cells or a small part (a porch at 7 mm) left the inside hollow.
+- **Mesh to Splats: Oversample** (4× by default) bakes that many times as many splats,
+  then merges neighbouring ones down to the count asked for, as Decimate does, in the
+  same job and undo step: flat, even areas end up with fewer, larger splats, and edges
+  and texture detail keep more, smaller ones.
 
 ### Fixed
 
@@ -29,6 +33,22 @@ only.
   was carved out, giving the inside a surface. The inside now comes out the same with
   the views or without; they still place the surface, remove floaters and fill thin
   spots.
+- **Mesh to Splats no longer bakes curved or finely tessellated meshes see-through.**
+  Where triangles were small next to the splats' spacing (low splat counts, dense
+  meshes), the splats were scattered at random, and about an eighth of the surface let
+  10 % or more through. They're now spread evenly (by sample elimination), both sides
+  of thin walls kept.
+
+### Plugin API
+
+- **`EditorContext::bake_mesh_then(request, then)`** bakes a mesh layer as `bake_mesh`
+  does, then hands the splats to `then` in the background (a `BakeFinish`), which
+  returns the ones the new layer gets. `ToolAction::BakeMesh` carries it (breaking only
+  if you build that action yourself rather than calling the context's methods).
+- **`MenuItem::selection_bar`** gives a menu item a button in the selection bar (a
+  `BarButton`: an icon, a label, an order), and the viewport's right-click menu lists
+  it. The bar's buttons come from the Edit Menu and View Menu plugins this way now,
+  rather than from names the app knew.
 
 ## 0.3.1
 

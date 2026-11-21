@@ -26,7 +26,7 @@ use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
     Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderColors,
-    ShaderFilter, ShaderValues, StateCounts,
+    ShaderFilter, ShaderValues, SplatCloud, StateCounts,
 };
 
 mod format;
@@ -415,6 +415,13 @@ pub trait MenuItem {
     /// Items of a submenu are listed in it in registration order, and the
     /// submenu goes where its first item would be.
     fn submenu(&self) -> Option<&str> {
+        None
+    }
+
+    /// Also a button in the selection bar, which floats at the bottom of the
+    /// viewport while anything is selected: for what's most often done with
+    /// a selection next. `None` (the default): only in its menu.
+    fn selection_bar(&self) -> Option<BarButton<'_>> {
         None
     }
 
@@ -917,10 +924,11 @@ pub enum ToolAction {
         index: usize,
         layer: Layer,
     },
-    /// Bake mesh layer `layer` into splats (a GPU job the app runs) and add
-    /// them as a new layer, hiding the mesh layer; one undoable edit. The
-    /// handle reports its progress like a [`Job`]'s.
-    BakeMesh(BakeRequest, JobHandle),
+    /// Bake mesh layer `layer` into splats (a GPU job the app runs), hand
+    /// them to the [`BakeFinish`] if there is one, and add them as a new
+    /// layer, hiding the mesh layer; one undoable edit. The handle reports
+    /// its progress like a [`Job`]'s.
+    BakeMesh(BakeRequest, Option<BakeFinish>, JobHandle),
     /// Run a long edit in the background (see [`Job`]).
     RunJob(Job),
     /// Draw views of the splats, then run a job with them (see
@@ -991,17 +999,20 @@ pub struct BakeRequest {
     /// The sun's angular diameter in degrees, for soft shadow edges.
     pub sun_size: f32,
     pub style: SplatStyle,
-    /// Then merge neighbouring splats, as Decimate does (`gw_op_decimate`),
-    /// until at most this many are left. Baked denser than that, the
-    /// splats end up where the detail is: few large ones on flat, even
-    /// surfaces, many small ones along edges and in texture.
-    pub merge_to: Option<usize>,
 }
+
+/// What a plugin does with a bake's splats before they become a layer
+/// ([`EditorContext::bake_mesh_then`]): run in the background like a
+/// [`Job`]'s work, reporting to its own [`Progress`] (0 to 1, the last part
+/// of the bake's), and returning the splats to add. The Mesh to Splats
+/// plugin merges them down to its budget.
+pub type BakeFinish =
+    Box<dyn FnOnce(SplatCloud, &Progress) -> Result<SplatCloud, JobError> + Send + 'static>;
 
 impl BakeRequest {
     /// Mesh layer `layer` baked with splats `spacing` apart: materials at
-    /// least half rough, sky occlusion on, the real sun's size (0.53°),
-    /// the default splat style and no merging.
+    /// least half rough, sky occlusion on, the real sun's size (0.53°) and
+    /// the default splat style.
     pub fn new(layer: usize, spacing: f32) -> Self {
         Self {
             layer,
@@ -1010,7 +1021,6 @@ impl BakeRequest {
             sky_occlusion: true,
             sun_size: 0.53,
             style: SplatStyle::default(),
-            merge_to: None,
         }
     }
 }
@@ -1051,6 +1061,33 @@ impl Busy {
         self.job
             .as_ref()
             .map(|job| format!("{job} is running. Wait for it to finish."))
+    }
+}
+
+/// How a [`MenuItem`] shows in the selection bar
+/// ([`MenuItem::selection_bar`]). Build it from [`BarButton::new`] with the
+/// struct update syntax, `BarButton { label: "Hide", ..BarButton::new(icon) }`,
+/// so that fields added later get their defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarButton<'a> {
+    /// One of the [`icons`].
+    pub icon: &'a str,
+    /// Text after the icon. Empty: the icon alone, with the item's name as
+    /// its tooltip (as always).
+    pub label: &'a str,
+    /// Buttons go lowest first, those with the same order as their items
+    /// were registered.
+    pub order: i32,
+}
+
+impl<'a> BarButton<'a> {
+    /// `icon` alone, at order 0.
+    pub fn new(icon: &'a str) -> Self {
+        Self {
+            icon,
+            label: "",
+            order: 0,
+        }
     }
 }
 
@@ -1330,7 +1367,24 @@ impl<'a> EditorContext<'a> {
     pub fn bake_mesh(&mut self, request: BakeRequest) -> JobHandle {
         let handle = JobHandle::default();
         self.actions
-            .push(ToolAction::BakeMesh(request, handle.clone()));
+            .push(ToolAction::BakeMesh(request, None, handle.clone()));
+        handle
+    }
+
+    /// Bakes a mesh layer into splats as [`Self::bake_mesh`] does, then
+    /// hands them to `then` in the background ([`BakeFinish`]), which
+    /// returns the splats the new layer gets: e.g. fewer, merged ones.
+    pub fn bake_mesh_then(
+        &mut self,
+        request: BakeRequest,
+        then: impl FnOnce(SplatCloud, &Progress) -> Result<SplatCloud, JobError> + Send + 'static,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions.push(ToolAction::BakeMesh(
+            request,
+            Some(Box::new(then)),
+            handle.clone(),
+        ));
         handle
     }
 

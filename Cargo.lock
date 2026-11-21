@@ -2446,6 +2446,7 @@ dependencies = [
 name = "gw-plugin-mesh-to-splats"
 version = "0.3.1"
 dependencies = [
+ "gw-op-decimate",
  "gw-plugin-api",
  "gw-plugin-kit",
 ]

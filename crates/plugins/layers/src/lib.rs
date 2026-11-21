@@ -363,7 +363,7 @@ impl LayersPanel {
                 }
                 if let Some(crop) = &layer.crop
                     && widgets::icon_toggle(ui, crop.enabled, icons::CROP, "Crop")
-                        .on_hover_text("Turn the layer's crop on or off (Crop tool, C)")
+                        .on_hover_text("Turn the layer's crop on or off")
                         .clicked()
                 {
                     actions.push(Action::SetCropEnabled(index, !crop.enabled));

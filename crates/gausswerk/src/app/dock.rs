@@ -24,9 +24,9 @@ pub enum Tab {
     /// What belongs to what's being worked on: the active tool, and the
     /// plugin panels that are its sections (Transform, Layer).
     Properties,
-    /// No longer shown: lighting is a plugin panel now ("Lighting"), which
-    /// [`with_panels`] puts in its place. Kept so layouts saved with it
-    /// still load.
+    /// No longer shown: lighting is a plugin's panel now, of the same title,
+    /// which [`with_panels`] puts in its place. Kept so layouts saved with
+    /// it still load.
     Lighting,
     /// A plugin panel, by title.
     Panel(String),
@@ -203,20 +203,23 @@ pub fn with_panels(
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
     }
-    if let Some(path) = dock.find_tab(&Tab::Tools) {
-        dock.remove_tab(path);
-    }
-    // The Lighting tab became the Lighting panel: where it was.
-    let lighting = Tab::Panel("Lighting".into());
-    if dock.find_tab(&lighting).is_none() {
-        for (_, tab) in dock.iter_all_tabs_mut() {
-            if *tab == Tab::Lighting {
-                *tab = lighting.clone();
+    // Tabs the app no longer has. Where a plugin's panel has an old tab's
+    // title (as Lighting's has), it takes the tab's place; the others go.
+    for old in [Tab::Tools, Tab::Lighting] {
+        let successor = Tab::Panel(old.title().to_owned());
+        let docked = panels
+            .iter()
+            .any(|p| p.title == old.title() && !p.dialog && !p.section);
+        if docked && dock.find_tab(&successor).is_none() {
+            for (_, tab) in dock.iter_all_tabs_mut() {
+                if *tab == old {
+                    *tab = successor.clone();
+                }
             }
         }
-    }
-    if let Some(path) = dock.find_tab(&Tab::Lighting) {
-        dock.remove_tab(path);
+        if let Some(path) = dock.find_tab(&old) {
+            dock.remove_tab(path);
+        }
     }
     // Panels that became sections of Properties: it goes where the first
     // of them was.
