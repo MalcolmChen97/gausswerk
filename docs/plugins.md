@@ -68,6 +68,9 @@ impl Plugin for MyPlugin {
 }
 ```
 
+Each kind has its `register_*`: besides those three, `register_format` (splats),
+`register_mesh_format`, `register_project_format` and `register_frame_hook`.
+
 To load it:
 
 1. Root `Cargo.toml`, under `[workspace.dependencies]`:
@@ -126,9 +129,15 @@ too, the words a user who doesn't know the name would type ("trim" for Crop).
 
 `Tool::update` is called every frame while the tool is active, with a `ToolContext`: the
 egui `ui`, the viewport's `response`, a 2D `painter` and a 3D `scene` painter, the camera
-matrices, and the `EditorContext` (below), which it dereferences to. Its `hint` shows in
-the status bar, and its `options_ui` above the viewport. `shared_options` picks which of
-the options all tools share apply to it (`SharedOptions::SELECTION`, `::TRANSFORM`).
+matrices, and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
+`points_to_px` turn screen positions and lengths into the viewport pixels a
+`SelectionShape` is in. Its `icon` (one of `icons`) and `group` place it in the tool
+strip, its `hint` shows in the status bar, and its `options_ui` above the viewport.
+`shared_options` picks which of the options all tools share apply to it
+(`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
+selection's highlight while it's active, for a tool that shows colors (Paint).
+`deactivate` is called when another tool is chosen: drop any half-finished interaction
+there.
 
 Some conventions every tool keeps:
 
@@ -159,8 +168,9 @@ Read these for more:
 
 ### Panels
 
-A panel draws itself in `Panel::ui(ui, ctx)`. Its `category` groups it in the Window menu
-and places it in the default layout. Choose its kind by what it's for:
+A panel draws itself in `Panel::ui(ui, ctx)`. Its `category` groups it in the Window menu,
+places it in the default layout and gives it an `icon`, unless it names its own. Choose
+its kind by what it's for:
 
 - a **tab** for what's watched or changed all along (layers, lighting);
 - a **section of Properties** (`in_properties()`) for what belongs to the active layer or
@@ -200,11 +210,17 @@ background work with a follow-up is a job (below).
 ### File formats
 
 A `SplatFormat` has a `name`, `extensions` (it saves with the first), `read` and/or
-`write`, and `sniff` if files can be recognized by their content. A `MeshFormat` is the
-same for meshes (`read` gets a `resolve` to fetch the files it refers to). A
-`ProjectFormat` reads and writes whole scenes; one that writes is listed under File →
-Export scene as. Formats run on worker threads, so they must be `Send + Sync` (a plain
-struct is).
+`write` with `can_read`/`can_write` saying which (both `false` by default), and `sniff` if
+files can be recognized by their content. A `MeshFormat` is the same for meshes (`read`
+gets a `resolve` to fetch the files it refers to). The app turns the scene Y-up before a
+mesh format's `write`, as glTF and OBJ expect, unless its `writes_y_up` says no (the PLY
+mesh export, to line up with splat files in other tools). A `ProjectFormat` reads and writes
+whole scenes; one that writes is listed under File → Export scene as. Formats run on
+worker threads, so they must be `Send + Sync` (a plain struct is).
+
+The app calls `read_shared` and `write_shared` (for meshes, `read_from`), whose defaults
+call `read` and `write`: keep them, unless the format reads on a thread that may go on
+after its caller stops waiting, as sandboxed plugins' formats do.
 
 A file is read by a project, mesh or splat format that recognizes its content, in that
 order, then by extension. So a mesh format that shares an extension with splats (PLY)
