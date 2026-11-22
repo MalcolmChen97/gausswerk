@@ -92,36 +92,7 @@ fn main() {
         down.look(0.0, 1.4);
         let mut close = camera.clone();
         close.distance *= 0.1;
-        // RELIGHT=1: relight with the default sky and a sun, with sun shadows
-        // and sky occlusion (made and timed first) over the shown splats.
-        let relight = std::env::var_os("RELIGHT").map(|_| {
-            let lighting = gw_render::Lighting {
-                sun: Some(gw_render::Sun {
-                    direction: Vec3::new(0.3, 0.5, 0.8).normalize(),
-                    color: Vec3::ONE,
-                    intensity: 3.0,
-                    shadows: true,
-                }),
-                ..Default::default()
-            };
-            let sky = gw_render::relight::irradiance_sh(&gw_render::scene::default_sky());
-            let sample: Vec<[f32; 3]> = shown
-                .iter()
-                .step_by(100)
-                .map(|&i| {
-                    let i = i as usize;
-                    let m = doc.layers()[doc.layer_of()[i] as usize].transform.matrix();
-                    m.transform_point3(doc.splats().positions[i].into()).into()
-                })
-                .collect();
-            let relight = gw_render::Relight {
-                region: gw_core::bounds::robust_bounds(&sample),
-                sun_shadows: true,
-                sky_occlusion: true,
-                ..gw_render::Relight::new(&lighting, &sky, 1.0)
-            };
-            (lighting, relight)
-        });
+        let relight = relight_from_env(&doc, &shown);
         if let Some((lighting, relight)) = &relight {
             time_relight_maps(
                 &device, &queue, &renderer, &mut gpu, &layers, lighting, relight,
@@ -191,6 +162,41 @@ fn main() {
             );
         }
     }
+}
+
+/// With `RELIGHT=1`, relighting with the default sky and a sun, with sun
+/// shadows and sky occlusion (made and timed first) over the `shown` splats.
+fn relight_from_env(
+    doc: &Document,
+    shown: &[u32],
+) -> Option<(gw_render::Lighting, gw_render::Relight)> {
+    std::env::var_os("RELIGHT")?;
+    let lighting = gw_render::Lighting {
+        sun: Some(gw_render::Sun {
+            direction: Vec3::new(0.3, 0.5, 0.8).normalize(),
+            color: Vec3::ONE,
+            intensity: 3.0,
+            shadows: true,
+        }),
+        ..Default::default()
+    };
+    let sky = gw_render::relight::irradiance_sh(&gw_render::scene::default_sky());
+    let sample: Vec<[f32; 3]> = shown
+        .iter()
+        .step_by(100)
+        .map(|&i| {
+            let i = i as usize;
+            let m = doc.layers()[doc.layer_of()[i] as usize].transform.matrix();
+            m.transform_point3(doc.splats().positions[i].into()).into()
+        })
+        .collect();
+    let relight = gw_render::Relight {
+        region: gw_core::bounds::robust_bounds(&sample),
+        sun_shadows: true,
+        sky_occlusion: true,
+        ..gw_render::Relight::new(&lighting, &sky, 1.0)
+    };
+    Some((lighting, relight))
 }
 
 fn camera_from(settings: &serde_json::Value) -> OrbitCamera {
