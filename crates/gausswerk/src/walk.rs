@@ -237,9 +237,11 @@ fn tile_gap(key: TileKey, p: Vec3, cell: f32) -> f32 {
     (lo - p).max(p - hi).max(glam::Vec2::ZERO).max_element()
 }
 
-/// Walk-mode state: whether right-drag walks or flies, and the walker.
+/// Walk-mode state: its options, whether right-drag walks or flies, and the
+/// walker.
 #[derive(Default)]
 pub struct Walk {
+    pub settings: WalkSettings,
     /// Right-drag walks (instead of flying). Sticks across drags.
     pub enabled: bool,
     /// Right-dragging in the viewport (last frame): Tab then toggles walking
@@ -337,7 +339,6 @@ impl Walk {
         ctx: &egui::Context,
         camera: &mut OrbitCamera,
         doc: Option<&Document>,
-        settings: &mut WalkSettings,
         input: &WalkInput,
     ) {
         let Some(doc) = doc else {
@@ -345,7 +346,7 @@ impl Walk {
         };
         let scale = (doc.id(), doc.units_per_meter());
         if self.scaled != Some(scale) {
-            settings.units_per_meter = doc
+            self.settings.units_per_meter = doc
                 .units_per_meter()
                 .unwrap_or_else(|| guess_units_per_meter(doc))
                 .clamp(
@@ -359,7 +360,7 @@ impl Walk {
             revision: doc.revision(),
             up: camera.up,
         };
-        let cell = settings.cell();
+        let cell = self.settings.cell();
         let fresh = |c: &Collision| {
             let ratio = cell / c.grid.cell();
             c.key == key && ratio < CELL_TOLERANCE && ratio > 1.0 / CELL_TOLERANCE
@@ -417,16 +418,16 @@ impl Walk {
         }
         let grid = &collision.grid;
 
-        let u = settings.units_per_meter;
+        let u = self.settings.units_per_meter;
         let eye = camera.eye();
         // Mouse look keeps the eye in place, up to rounding (relative to
         // the orbit distance, as the eye is computed from the target).
-        let tolerance = 1e-3 * settings.eye(false).max(camera.distance);
+        let tolerance = 1e-3 * self.settings.eye(false).max(camera.distance);
         let moved = self.eye.is_none_or(|e| e.distance(eye) > tolerance);
         if moved || self.walker.is_none() {
             let eye = grid.to_grid(eye);
-            let eye_height = settings.eye(self.crouching);
-            let body = settings.body(self.crouching);
+            let eye_height = self.settings.eye(self.crouching);
+            let body = self.settings.body(self.crouching);
             self.feet_y = eye.y - eye_height;
             self.eye_lift = eye_height;
             self.walker = Some(Walker::new(grid, eye - Vec3::Y * eye_height, &body));
@@ -447,11 +448,11 @@ impl Walk {
         // Crouch while Ctrl is held, and stand up once there's room.
         if input.crouch {
             self.crouching = true;
-        } else if self.crouching && walker.fits(grid, &settings.body(false)) {
+        } else if self.crouching && walker.fits(grid, &self.settings.body(false)) {
             self.crouching = false;
         }
         self.no_headroom = self.crouching && !input.crouch;
-        let body = settings.body(self.crouching);
+        let body = self.settings.body(self.crouching);
         let mut speed = WALK_SPEED * u;
         if self.crouching {
             speed *= CROUCH_FACTOR;
@@ -471,11 +472,11 @@ impl Walk {
         // the eye into crouches.
         let ease = |shown: &mut f32, target: f32, rate: f32| {
             *shown += (target - *shown) * (1.0 - (-rate * input.dt).exp());
-            (target - *shown).abs() > 1e-3 * settings.eye(false)
+            (target - *shown).abs() > 1e-3 * self.settings.eye(false)
         };
         let mut easing = ease(
             &mut self.eye_lift,
-            settings.eye(self.crouching),
+            self.settings.eye(self.crouching),
             CROUCH_SMOOTHING,
         );
         if walker.on_ground {

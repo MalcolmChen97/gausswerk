@@ -1,7 +1,7 @@
 //! The 3D viewport: camera input and the egui paint callback that draws the
 //! meshes, background, plugin geometry and splats.
 
-use crate::walk::{Walk, WalkInput, WalkSettings};
+use crate::walk::{Walk, WalkInput};
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
@@ -363,10 +363,6 @@ pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
 /// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player).
 /// The wheel zooms, and middle drag orbits, pans or zooms (see [`camera_drag`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the camera, navigation and walk state are separate fields of the app, each borrowed mutably"
-)]
 pub fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -374,7 +370,6 @@ pub fn navigate(
     tool_active: bool,
     nav: &mut Navigation,
     walk: &mut Walk,
-    walk_settings: &mut WalkSettings,
     doc: Option<&gw_core::Document>,
 ) {
     let height = response.rect.height().max(1.0);
@@ -445,9 +440,9 @@ pub fn navigate(
                 jump: pressed(Key::Space),
                 dt,
             };
-            walk.update(ui.ctx(), camera, doc, walk_settings, &input);
+            walk.update(ui.ctx(), camera, doc, &input);
             if scroll != 0.0 {
-                walk_settings.scale((scroll * 0.002).exp());
+                walk.settings.scale((scroll * 0.002).exp());
                 walk.rescaled = true;
             }
             ui.ctx().request_repaint();

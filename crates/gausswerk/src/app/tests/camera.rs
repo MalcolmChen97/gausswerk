@@ -92,7 +92,7 @@ fn tab_while_right_dragging_walks_on_the_floor() {
         harness.step();
     }
     // The scale is guessed from the scene's size when walking starts.
-    let settings = &harness.state().walk_settings;
+    let settings = &harness.state().walk.settings;
     let u = settings.units_per_meter;
     assert!(u > 0.2 && u < 1.0, "{u} units per meter");
     let eye_height = settings.eye_height * u;
@@ -189,7 +189,7 @@ fn real_scene_walk() {
         eprintln!(
             "{what}: eye {:.3}, {:.3} units per meter, {:?}",
             app.camera.eye(),
-            app.walk_settings.units_per_meter,
+            app.walk.settings.units_per_meter,
             app.walk.note()
         );
     };
@@ -208,7 +208,7 @@ fn real_scene_walk() {
     report(&harness, "landed");
     // `GAUSSWERK_TEST_UNITS` overrides the guessed scale (units per meter).
     if let Ok(units) = std::env::var("GAUSSWERK_TEST_UNITS") {
-        harness.state_mut().walk_settings.units_per_meter = units.parse().unwrap();
+        harness.state_mut().walk.settings.units_per_meter = units.parse().unwrap();
         for _ in 0..20 {
             harness.step();
         }

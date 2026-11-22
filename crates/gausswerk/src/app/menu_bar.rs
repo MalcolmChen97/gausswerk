@@ -363,7 +363,7 @@ impl GausswerkApp {
         let units = ui
             .add(
                 egui::Slider::new(
-                    &mut self.walk_settings.units_per_meter,
+                    &mut self.walk.settings.units_per_meter,
                     WalkSettings::MIN_UNITS_PER_METER..=WalkSettings::MAX_UNITS_PER_METER,
                 )
                 .logarithmic(true)
@@ -380,7 +380,7 @@ impl GausswerkApp {
         if units.drag_stopped() || (units.changed() && !units.dragged()) {
             self.commit_units_per_meter();
         }
-        let walk = &mut self.walk_settings;
+        let walk = &mut self.walk.settings;
         ui.add(
             egui::Slider::new(&mut walk.eye_height, 0.3..=3.0)
                 .suffix(" m")

@@ -52,7 +52,7 @@ use crate::lighting;
 use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{Navigation, ViewportResources};
-use crate::walk::{Walk, WalkSettings};
+use crate::walk::Walk;
 use dock::Tab;
 use toasts::Notice;
 
@@ -76,9 +76,8 @@ pub struct GausswerkApp {
     document: Option<Arc<Document>>,
     history: History,
     camera: OrbitCamera,
-    /// Right-drag walking (Tab) and its collision grid.
+    /// Right-drag walking (Tab): its options and its collision grid.
     walk: Walk,
-    walk_settings: WalkSettings,
     /// Mouse look smoothing, cursor locking and speed preferences.
     navigation: Navigation,
     /// What tools and panels see of the app ([`shared::Shared::context`]).
@@ -269,7 +268,6 @@ impl GausswerkApp {
             history: History::default(),
             camera: OrbitCamera::default(),
             walk: Walk::default(),
-            walk_settings: WalkSettings::default(),
             navigation: Navigation::default(),
             shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
@@ -465,7 +463,7 @@ impl GausswerkApp {
         if !self.can_edit() {
             return false;
         }
-        let new = Some(self.walk_settings.units_per_meter);
+        let new = Some(self.walk.settings.units_per_meter);
         let old = self.document.as_ref().and_then(|doc| doc.units_per_meter());
         if old != new {
             self.execute(Box::new(gw_core::scene_setup::SetUnits { old, new }));

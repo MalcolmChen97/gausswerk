@@ -894,7 +894,7 @@ fn walk_scale_is_recorded_in_the_document() {
         return;
     };
     // As if the wheel had scaled the player during a walk that has ended.
-    harness.state_mut().walk_settings.units_per_meter = 0.5;
+    harness.state_mut().walk.settings.units_per_meter = 0.5;
     harness.state_mut().walk.rescaled = true;
     harness.step();
     assert_eq!(doc(&harness).units_per_meter(), Some(0.5));

@@ -177,7 +177,6 @@ impl GausswerkApp {
             tool_active,
             &mut self.navigation,
             &mut self.walk,
-            &mut self.walk_settings,
             self.document.as_deref(),
         );
         self.viewport_menu(&response);
@@ -302,7 +301,7 @@ impl GausswerkApp {
             format!(
                 "Walk · Tab: fly · E: take off · Space: jump · Ctrl: crouch · Wheel: player size \
                  ({:.3} units per meter)",
-                self.walk_settings.units_per_meter
+                self.walk.settings.units_per_meter
             )
         } else {
             "Fly · Tab: walk".to_owned()

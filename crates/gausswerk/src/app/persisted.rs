@@ -184,7 +184,7 @@ impl GausswerkApp {
             self.shared.lighting = lighting;
         }
         if let Some(walk) = walk.0 {
-            self.walk_settings = walk;
+            self.walk.settings = walk;
         }
         if let Some(navigation) = navigation.0 {
             self.navigation.settings = navigation;
@@ -215,7 +215,7 @@ impl GausswerkApp {
             orthographic: (self.camera.projection == Projection::Orthographic).into(),
             fov_degrees: self.camera.fov_y.to_degrees().into(),
             lighting: self.shared.lighting.clone().into(),
-            walk: self.walk_settings.clone().into(),
+            walk: self.walk.settings.clone().into(),
             navigation: self.navigation.settings.clone().into(),
             layout_version: LAYOUT_VERSION.into(),
             plugin_settings: plugin_settings.into(),
