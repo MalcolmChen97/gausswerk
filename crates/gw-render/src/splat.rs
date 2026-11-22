@@ -407,6 +407,172 @@ fn sh_degree_for(device: &wgpu::Device, sh_rest_count: usize, capacity: usize) -
     degree
 }
 
+/// A storage buffer the splat vertex shader reads.
+fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+/// `splat.wgsl`'s group 0, as `cs_project` and the pipelines drawing the
+/// splats themselves (`vs_main`) bind it.
+fn splat_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("splat bind group layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            storage_entry(1),
+            storage_entry(2),
+            storage_entry(3),
+            storage_entry(4),
+            storage_entry(5),
+            storage_entry(6),
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            storage_entry(8),
+        ],
+    })
+}
+
+/// The main draw's group 0 (`vs_projected`).
+fn draw_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("splat draw layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            storage_entry(3),
+            storage_entry(11),
+        ],
+    })
+}
+
+/// Group 1, the meshes' view depth, and what's bound when there are no
+/// meshes.
+fn no_occluder(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let depth_texture = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("splat occluder layout"),
+        entries: &[depth_texture(0), depth_texture(1)],
+    });
+    let no_occluder_view = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("no occluder"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("no occluder"),
+        layout: &layout,
+        entries: &[0, 1].map(|binding| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(&no_occluder_view),
+        }),
+    });
+    (layout, group)
+}
+
+/// A pipeline drawing the splats with `entry` (named `label`) into depth
+/// of `depth_format`, and color of `color` if any, unblended: the depth test
+/// keeps the nearest opaque-enough fragment.
+fn nearest_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (label, entry): (&str, &str),
+    depth_format: wgpu::TextureFormat,
+    color: Option<wgpu::TextureFormat>,
+) -> wgpu::RenderPipeline {
+    // No color target at all without color (not one left empty), as the
+    // passes drawing depth alone have no color attachment.
+    let target = color.map(wgpu::ColorTargetState::from);
+    let targets = match &target {
+        Some(_) => std::slice::from_ref(&target),
+        None => &[],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Splits a 1D workgroup count into 2D to respect the 65535-per-dimension limit.
 fn dispatch_size(groups: u32) -> (u32, u32) {
     let x = groups.clamp(1, 65535);
@@ -549,10 +715,6 @@ impl SplatRenderer {
         device.limits().max_storage_buffers_per_shader_stage >= 8
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "creates each of the renderer's pipelines and buffers in turn"
-    )]
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let source = concat!(
             include_str!("project.wgsl"),
@@ -564,105 +726,9 @@ impl SplatRenderer {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
 
-        let storage = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("splat bind group layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                storage(1),
-                storage(2),
-                storage(3),
-                storage(4),
-                storage(5),
-                storage(6),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                storage(8),
-            ],
-        });
-        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("splat draw layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                storage(3),
-                storage(11),
-            ],
-        });
-
-        let depth_texture = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let occluder_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("splat occluder layout"),
-            entries: &[depth_texture(0), depth_texture(1)],
-        });
-        let no_occluder_view = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("no occluder"),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
-        let no_occluder = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("no occluder"),
-            layout: &occluder_layout,
-            entries: &[0, 1].map(|binding| wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(&no_occluder_view),
-            }),
-        });
-
+        let bind_group_layout = splat_layout(device);
+        let draw_layout = draw_layout(device);
+        let (occluder_layout, no_occluder) = no_occluder(device);
         let sun_layout = sun::layout(device);
         let soft_layout = soft::layout(device);
 
@@ -711,71 +777,24 @@ impl SplatRenderer {
             cache: None,
         });
 
-        // The surface image for depth-limited selection: no color blending,
-        // the depth test keeps the nearest opaque-enough fragment.
-        let surface_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("splat surface pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: SURFACE_DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_surface"),
-                compilation_options: Default::default(),
-                targets: &[Some(SURFACE_FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        // A sky direction's depth map of the splats: depth only, the depth
-        // test keeps the nearest opaque-enough fragment.
-        let occluder_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("splat sky occluder pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: sky::OCCLUDER_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_occluder"),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        // The surface image for depth-limited selection, and a sky
+        // direction's depth map of the splats (depth only).
+        let surface_pipeline = nearest_pipeline(
+            device,
+            &layout,
+            &shader,
+            ("splat surface pipeline", "fs_surface"),
+            SURFACE_DEPTH_FORMAT,
+            Some(SURFACE_FORMAT),
+        );
+        let occluder_pipeline = nearest_pipeline(
+            device,
+            &layout,
+            &shader,
+            ("splat sky occluder pipeline", "fs_occluder"),
+            sky::OCCLUDER_FORMAT,
+            None,
+        );
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat uniforms"),
