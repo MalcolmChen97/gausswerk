@@ -197,6 +197,149 @@ fn unproject(view: &ViewInfo, rect: Rect, pos: Pos2, ndc_z: f32) -> Vec3 {
         .project_point3(Vec3::new(x, y, ndc_z))
 }
 
+/// The drag a press at `ptr` starts, picking as it does: on the `hovered`
+/// point, moving the picked points once it is one of them (Shift toggles
+/// it, Ctrl unpicks it, a plain press picks it alone); elsewhere, a band to
+/// pick the points in.
+fn press(
+    session: &mut Session,
+    projected: &[Option<(Pos2, f32)>],
+    hovered: Option<usize>,
+    ptr: Pos2,
+    modifiers: egui::Modifiers,
+) -> Option<Drag> {
+    let Some(h) = hovered else {
+        let mode = if modifiers.shift {
+            PickMode::Add
+        } else if modifiers.command {
+            PickMode::Subtract
+        } else {
+            PickMode::Set
+        };
+        return Some(Drag::Band { start: ptr, mode });
+    };
+    if modifiers.shift {
+        session.picked[h] ^= true;
+    } else if modifiers.command {
+        session.picked[h] = false;
+    } else if !session.picked[h] {
+        session.picked.fill(false);
+        session.picked[h] = true;
+    }
+    let (_, ndc_z) = projected[h].filter(|_| session.picked[h])?;
+    Some(Drag::Points {
+        start: session.lattice.points.clone(),
+        ndc_z,
+        from: ptr,
+        moved: false,
+    })
+}
+
+/// Carries `drag` on to `pointer` (`down` while the button is): moves the
+/// dragged points, or picks the points in the band when it's let go.
+/// Returns the band to draw, and whether the drag is over.
+fn drag_to(
+    drag: &mut Drag,
+    session: &mut Session,
+    view: &ViewInfo,
+    rect: Rect,
+    projected: &[Option<(Pos2, f32)>],
+    pointer: Option<Pos2>,
+    down: bool,
+) -> (Option<Rect>, bool) {
+    match drag {
+        Drag::Points {
+            start,
+            ndc_z,
+            from,
+            moved,
+        } => {
+            let ptr = pointer.unwrap_or(*from);
+            // A click shouldn't nudge the points.
+            *moved |= ptr.distance(*from) > 2.0;
+            if *moved {
+                let offset =
+                    unproject(view, rect, ptr, *ndc_z) - unproject(view, rect, *from, *ndc_z);
+                session.move_picked(start, |p| p + offset);
+            }
+            if !down {
+                session.push_step(std::mem::take(start));
+            }
+            (None, !down)
+        }
+        Drag::Band { start, mode } => {
+            let r = Rect::from_two_pos(*start, pointer.unwrap_or(*start));
+            if !down {
+                if *mode == PickMode::Set {
+                    session.picked.fill(false);
+                }
+                for (picked, p) in session.picked.iter_mut().zip(projected) {
+                    if p.is_some_and(|(pos, _)| r.contains(pos)) {
+                        *picked = *mode != PickMode::Subtract;
+                    }
+                }
+            }
+            (Some(r.intersect(rect)), !down)
+        }
+        Drag::Gizmo { .. } => (None, false),
+    }
+}
+
+/// The lattice's grid with its points on top (`hovered` one larger), then
+/// the band being dragged.
+fn lattice_shapes(
+    session: &Session,
+    projected: &[Option<(Pos2, f32)>],
+    hovered: Option<usize>,
+    band: Option<Rect>,
+) -> Vec<Shape> {
+    let mut shapes = Vec::new();
+    let edge = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 130));
+    for (a, b) in session.lattice.edges() {
+        if let (Some((pa, _)), Some((pb, _))) = (projected[a], projected[b]) {
+            shapes.push(Shape::line_segment([pa, pb], edge));
+        }
+    }
+    for (i, p) in projected.iter().enumerate() {
+        let Some((pos, _)) = p else {
+            continue;
+        };
+        let hot = hovered == Some(i);
+        let fill = if session.picked[i] {
+            PICKED
+        } else if hot {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(200)
+        };
+        let radius = if hot {
+            POINT_RADIUS + 1.5
+        } else {
+            POINT_RADIUS
+        };
+        shapes.push(Shape::circle_filled(*pos, radius, fill));
+        shapes.push(Shape::circle_stroke(
+            *pos,
+            radius,
+            Stroke::new(1.0, Color32::BLACK),
+        ));
+    }
+    if let Some(r) = band {
+        shapes.push(Shape::rect_filled(
+            r,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 200, 30, 20),
+        ));
+        shapes.push(Shape::rect_stroke(
+            r,
+            0.0,
+            Stroke::new(1.0, BAND),
+            egui::StrokeKind::Inside,
+        ));
+    }
+    shapes
+}
+
 impl LatticeTool {
     /// The lattice edit as a command, if a lattice is bent. Ends the session.
     fn pending_command(&mut self) -> Option<DeformSplats> {
@@ -467,10 +610,6 @@ impl Tool for LatticeTool {
         });
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "the tool's frame in order: keys, gizmo, point drags, drawing"
-    )]
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.sync(ctx);
         let rect = ctx.response.rect;
@@ -539,76 +678,12 @@ impl Tool for LatticeTool {
             && !gizmo_busy
             && let Some(ptr) = pointer
         {
-            if let Some(h) = hovered {
-                if modifiers.shift {
-                    session.picked[h] ^= true;
-                } else if modifiers.command {
-                    session.picked[h] = false;
-                } else if !session.picked[h] {
-                    session.picked.fill(false);
-                    session.picked[h] = true;
-                }
-                if session.picked[h]
-                    && let Some((_, ndc_z)) = projected[h]
-                {
-                    self.drag = Some(Drag::Points {
-                        start: session.lattice.points.clone(),
-                        ndc_z,
-                        from: ptr,
-                        moved: false,
-                    });
-                }
-            } else {
-                let mode = if modifiers.shift {
-                    PickMode::Add
-                } else if modifiers.command {
-                    PickMode::Subtract
-                } else {
-                    PickMode::Set
-                };
-                self.drag = Some(Drag::Band { start: ptr, mode });
-            }
+            self.drag = press(session, &projected, hovered, ptr, modifiers);
         }
-
-        let mut band = None;
-        let mut finished = false;
-        match &mut self.drag {
-            Some(Drag::Points {
-                start,
-                ndc_z,
-                from,
-                moved,
-            }) => {
-                let ptr = pointer.unwrap_or(*from);
-                // A click shouldn't nudge the points.
-                *moved |= ptr.distance(*from) > 2.0;
-                if *moved {
-                    let offset =
-                        unproject(&view, rect, ptr, *ndc_z) - unproject(&view, rect, *from, *ndc_z);
-                    session.move_picked(start, |p| p + offset);
-                }
-                if !down {
-                    session.push_step(std::mem::take(start));
-                    finished = true;
-                }
-            }
-            Some(Drag::Band { start, mode }) => {
-                let r = Rect::from_two_pos(*start, pointer.unwrap_or(*start));
-                band = Some(r.intersect(rect));
-                if !down {
-                    if *mode == PickMode::Set {
-                        session.picked.fill(false);
-                    }
-                    for (picked, p) in session.picked.iter_mut().zip(&projected) {
-                        if p.is_some_and(|(pos, _)| r.contains(pos)) {
-                            *picked = *mode != PickMode::Subtract;
-                        }
-                    }
-                    finished = true;
-                }
-            }
-            Some(Drag::Gizmo { .. }) | None => {}
-        }
+        let (band, finished) = match &mut self.drag {
+            Some(drag) => drag_to(drag, session, &view, rect, &projected, pointer, down),
+            None => (None, false),
+        };
         if finished {
             self.drag = None;
         }
@@ -624,51 +699,7 @@ impl Tool for LatticeTool {
             _ => {}
         }
 
-        // Draw the grid with the points on top, then the box being dragged.
-        let mut shapes = Vec::new();
-        let edge = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 130));
-        for (a, b) in session.lattice.edges() {
-            if let (Some((pa, _)), Some((pb, _))) = (projected[a], projected[b]) {
-                shapes.push(Shape::line_segment([pa, pb], edge));
-            }
-        }
-        for (i, p) in projected.iter().enumerate() {
-            let Some((pos, _)) = p else {
-                continue;
-            };
-            let hot = hovered == Some(i);
-            let fill = if session.picked[i] {
-                PICKED
-            } else if hot {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(200)
-            };
-            let radius = if hot {
-                POINT_RADIUS + 1.5
-            } else {
-                POINT_RADIUS
-            };
-            shapes.push(Shape::circle_filled(*pos, radius, fill));
-            shapes.push(Shape::circle_stroke(
-                *pos,
-                radius,
-                Stroke::new(1.0, Color32::BLACK),
-            ));
-        }
-        if let Some(r) = band {
-            shapes.push(Shape::rect_filled(
-                r,
-                0.0,
-                Color32::from_rgba_unmultiplied(255, 200, 30, 20),
-            ));
-            shapes.push(Shape::rect_stroke(
-                r,
-                0.0,
-                Stroke::new(1.0, BAND),
-                egui::StrokeKind::Inside,
-            ));
-        }
+        let shapes = lattice_shapes(session, &projected, hovered, band);
         ctx.painter.set(slot, Shape::Vec(shapes));
     }
 
