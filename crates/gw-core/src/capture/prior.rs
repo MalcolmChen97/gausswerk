@@ -264,10 +264,6 @@ struct Correction {
 }
 
 impl Correction {
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "fills the gaps ring by ring, from the 3 × 3 cells around each"
-    )]
     fn fit(w: u32, h: u32, ratios: impl Iterator<Item = (u32, f32)>) -> Self {
         let size = w.max(h).div_ceil(REGIONS).max(1);
         let n = [w.div_ceil(size), h.div_ceil(size)];
@@ -288,34 +284,7 @@ impl Correction {
                 })
             })
             .collect();
-        // Fill in from known neighbours, ring by ring.
-        loop {
-            let before = factors.clone();
-            let mut filled = false;
-            for y in 0..n[1] {
-                for x in 0..n[0] {
-                    if before[(y * n[0] + x) as usize].is_some() {
-                        continue;
-                    }
-                    let (mut sum, mut count) = (0.0, 0);
-                    for ny in y.saturating_sub(1)..(y + 2).min(n[1]) {
-                        for nx in x.saturating_sub(1)..(x + 2).min(n[0]) {
-                            if let Some(f) = before[(ny * n[0] + nx) as usize] {
-                                sum += f;
-                                count += 1;
-                            }
-                        }
-                    }
-                    if count > 0 {
-                        factors[(y * n[0] + x) as usize] = Some(sum / count as f32);
-                        filled = true;
-                    }
-                }
-            }
-            if !filled {
-                break;
-            }
-        }
+        fill_from_neighbours(&mut factors, n);
         Self {
             size,
             n,
@@ -335,6 +304,44 @@ impl Correction {
         (f(x0, y0) * (1.0 - fx) + f(x1, y0) * fx) * (1.0 - fy)
             + (f(x0, y1) * (1.0 - fx) + f(x1, y1) * fx) * fy
     }
+}
+
+/// Fills the regions of `factors` (`n` across, row by row) that have none
+/// with the mean of their known neighbours, ring by ring, until every one
+/// has a factor or none is known.
+fn fill_from_neighbours(factors: &mut [Option<f32>], n: [u32; 2]) {
+    loop {
+        let before = factors.to_vec();
+        let mut filled = false;
+        for y in 0..n[1] {
+            for x in 0..n[0] {
+                let i = (y * n[0] + x) as usize;
+                if before[i].is_none()
+                    && let Some(mean) = neighbour_mean(&before, n, x, y)
+                {
+                    factors[i] = Some(mean);
+                    filled = true;
+                }
+            }
+        }
+        if !filled {
+            break;
+        }
+    }
+}
+
+/// The mean of the known factors in the 3 × 3 regions around `(x, y)`.
+fn neighbour_mean(factors: &[Option<f32>], n: [u32; 2], x: u32, y: u32) -> Option<f32> {
+    let (mut sum, mut count) = (0.0, 0);
+    for ny in y.saturating_sub(1)..(y + 2).min(n[1]) {
+        for nx in x.saturating_sub(1)..(x + 2).min(n[0]) {
+            if let Some(f) = factors[(ny * n[0] + nx) as usize] {
+                sum += f;
+                count += 1;
+            }
+        }
+    }
+    (count > 0).then(|| sum / count as f32)
 }
 
 #[cfg(test)]
@@ -372,6 +379,25 @@ mod tests {
             })
             .collect();
         ViewMap::from_depth(pose, lens, depth)
+    }
+
+    #[test]
+    fn corrections_fill_regions_without_samples_from_their_neighbours() {
+        // 8 × 8 regions of 10 pixels; samples only in the top left one and
+        // the bottom right one.
+        let w = REGIONS * 10;
+        let samples = |x: u32, y: u32, r: f32| (0..10).map(move |k| ((y * w + x + k), r));
+        let ratios = samples(0, 0, 1.1).chain(samples(w - 10, w - 1, 0.9));
+        let c = Correction::fit(w, w, ratios);
+        let f = |x: usize, y: usize| c.factors[y * REGIONS as usize + x];
+        assert_eq!((f(0, 0), f(7, 7)), (1.1, 0.9));
+        // Filled ring by ring from the nearer one; the middle from both.
+        assert_eq!((f(1, 0), f(2, 2)), (1.1, 1.1));
+        assert_eq!((f(6, 7), f(5, 5)), (0.9, 0.9));
+        assert!((f(3, 4) - 1.0).abs() < 0.1, "{}", f(3, 4));
+        // With no samples at all, no correction.
+        let none = Correction::fit(w, w, std::iter::empty());
+        assert!(none.factors.iter().all(|&f| f == 1.0));
     }
 
     #[test]
