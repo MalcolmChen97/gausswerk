@@ -67,9 +67,10 @@ impl Default for BakePanel {
         Self {
             budget: 1_000_000,
             oversample: 4,
-            // A splat's SH holds a sun highlight poorly: against the mesh
-            // render, ~29 dB at roughness 0.5 rising to ~40 at 0.8, where a
-            // diffuse surface gets ~42 (`scene::tests::baked_*`).
+            // A splat's SH holds a sharp sun highlight poorly: below this
+            // roughness, baked splats fall well short of the mesh render,
+            // and by 0.8 they come close to a diffuse surface's match
+            // (`scene::tests::baked_*` measure it).
             min_roughness: 0.5,
             sky_occlusion: true,
             sun_size: 0.53,

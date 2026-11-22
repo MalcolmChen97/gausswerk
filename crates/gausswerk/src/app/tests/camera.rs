@@ -286,8 +286,8 @@ fn f_frames_the_selection_and_home_the_scene() {
 }
 
 /// A picked depth turns back into the point it came from, from any camera.
-/// Unprojecting the far plane instead gave NaN in ~4% of these, which a
-/// double-click then put into the camera angles, blanking the view.
+/// Unprojecting the far plane instead gives NaN for some of these, which a
+/// double-click would put into the camera angles, blanking the view.
 #[test]
 fn pick_point_matches_the_pixel_and_depth() {
     use glam::Vec3;

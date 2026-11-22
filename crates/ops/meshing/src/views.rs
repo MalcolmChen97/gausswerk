@@ -7,9 +7,9 @@
 //!   views saw through, with hardly a surface seen around them, are floaters
 //!   and are carved. The rays don't seed the flood fill that carves empty
 //!   space: through gaps the gap closing shuts, such as around a house's
-//!   windows, they saw the rooms, and the flood got in (an inner shell where
-//!   the user had closed the house off). Stopping them at opaque samples
-//!   didn't help: they came in through the gaps, not through the splats.
+//!   windows, they see the rooms, and the flood would get in (an inner shell
+//!   where the user closed the house off). Stopping them at opaque samples
+//!   doesn't help: they come in through the gaps, not through the splats.
 //! - **TSDF** (per tile): the samples in a thin tube around each ray, from
 //!   the truncation distance in front of its surface to a cell behind it,
 //!   get their signed distance to the surface's plane (positive in front;

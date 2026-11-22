@@ -81,7 +81,7 @@ const OPEN_SKY: f32 = 0.25;
 
 /// A surface seeing at most this share of the sky directions doesn't count
 /// as outside at all. Views of a wall's inside slip through at the edges of
-/// the house's outline now and then; otherwise everything looking at that
+/// a building's outline now and then; otherwise everything looking at that
 /// inside would count a little.
 const CLOSED_SKY: f32 = 0.02;
 

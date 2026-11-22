@@ -400,10 +400,11 @@ const ENCLOSURE_REACH: i8 = 4;
 /// The coarse pass decides it for the tiles, which mustn't flood into the
 /// positive side (`fill_inside`): each tile floods its own fine samples and
 /// would pass gaps the coarse one closed, so only those near such a gap
-/// carved out their part of a room, and a house's inner shell stopped at
-/// tile borders. Blocking just the enclosed samples wasn't enough: coarse
-/// walls are thicker than fine ones, so a tile's flood came in through a
-/// gap and ran along the inside of the walls, under coarse wall samples.
+/// would carve out their part of a room, and an inner shell would stop at
+/// tile borders. Blocking just the enclosed samples isn't enough: coarse
+/// walls are thicker than fine ones, so a tile's flood would come in
+/// through a gap and run along the inside of the walls, under coarse wall
+/// samples.
 fn enclosure(reached: &[bool], solid: &[bool], blocked: &[bool], n: [usize; 3]) -> Option<Vec<i8>> {
     let not_inside: Vec<bool> = (0..solid.len()).map(|i| reached[i] || solid[i]).collect();
     let open: Vec<u32> = (0..solid.len())

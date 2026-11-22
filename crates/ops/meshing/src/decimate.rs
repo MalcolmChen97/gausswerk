@@ -204,10 +204,10 @@ pub(super) struct Tolerance {
 /// it, over their area, but over no more than this many tolerances squared:
 /// else a large flat face would hide a bevelled edge next to it.
 ///
-/// It used to be 4 cells (this at the default tolerance of 0.3 cells).
-/// Tied to the cell, finer cells kept about as many more triangles on
-/// noisy, nearly flat surfaces as they made, even with the tolerance in
-/// scene units: past the patch, the error of a merge grows with its area.
+/// In tolerances rather than cells: past the patch, the error of a merge
+/// grows with its area, so a patch tied to the cell would have finer cells
+/// keep about as many more triangles on noisy, nearly flat surfaces as they
+/// make, even with the tolerance in scene units.
 const ERROR_PATCH: f64 = 40.0 / 3.0;
 
 /// A rim edge's plane counts as a strip of surface this many patches wide

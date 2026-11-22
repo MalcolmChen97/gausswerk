@@ -249,8 +249,8 @@ impl ViewMap {
 }
 
 /// A view's normal prior is dropped if the median cosine of its normals to
-/// those of the splats' depth is lower than this. (On the house, MoGe's
-/// normals have a mean cosine of 0.89 to those of its own depth.)
+/// those of the splats' depth is lower than this. (MoGe's normals agree
+/// with those of its own depth at a mean cosine of about 0.9.)
 pub const MIN_NORMAL_AGREEMENT: f32 = 0.7;
 
 /// A smooth factor over an image: per region the median ratio of the

@@ -21,13 +21,13 @@ use crate::splat::{FrameParams, GpuSplats, SkyView, SplatRenderer, sky::OCCLUDER
 
 /// Sky directions sampled.
 const DIRECTIONS: usize = 64;
-/// Directions worked out per frame: a run takes 32 frames, but each costs
-/// half as much (the house project: 23.5M splats on the GPU, 9.9M shown).
+/// Directions worked out per frame: a run takes 32 frames rather than
+/// [`MAX_BATCH`]'s 16, but each costs half as much.
 const BATCH: usize = 2;
 const _: () = assert!(BATCH <= MAX_BATCH);
-/// Width and height of each direction's map. Over the house scan (57 units
-/// across) a texel is 5.6 cm: enough for eaves, trees and walls, which is
-/// what sky occlusion is about.
+/// Width and height of each direction's map. Over a house-sized scan (about
+/// 60 m across) a texel is about 6 cm: enough for eaves, trees and walls,
+/// which is what sky occlusion is about.
 const MAP_SIZE: u32 = 1024;
 
 /// Everything a run's result depends on: when it changes, start over.

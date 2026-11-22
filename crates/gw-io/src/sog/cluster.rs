@@ -210,13 +210,12 @@ fn update(points: &[f32], dim: usize, labels: &[u32], centroids: &mut [f32]) {
 /// centroid: far too slow for millions of splats on a CPU. This splits
 /// instead: √k coarse clusters, then each coarse cluster's points into its
 /// share of `k` (split again while that's over [`LEAF`]), so each point
-/// meets a few hundred centroids (9 s for 3M splats with SH degree 1 with
-/// two levels only: one big coarse cluster took most of it on one thread).
-/// A point near the border of two coarse clusters could only pick
-/// centroids on its own side, so [`refine`] then lets each point search the
-/// centroids of its [`NEAR`] nearest coarse clusters: SH RMS error 0.0172 →
-/// 0.0165, against 0.0161 for splat-transform's full k-means (35 minutes on
-/// its CPU path; this takes 4 s).
+/// meets a few hundred centroids (with two levels only, one big coarse
+/// cluster would take most of the time, on one thread). A point near the
+/// border of two coarse clusters could only pick centroids on its own
+/// side, so [`refine`] then lets each point search the centroids of its
+/// [`NEAR`] nearest coarse clusters, which brings the error close to that
+/// of a full k-means in a small part of its time.
 pub fn cluster(points: &[f32], dim: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
     // All the same, e.g. scenes whose SH is all zero.
     let n = points.len() / dim;

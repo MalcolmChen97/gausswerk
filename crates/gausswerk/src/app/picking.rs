@@ -46,8 +46,8 @@ impl Pick {
     ///
     /// Solved in view space from the projection's entries rather than by
     /// unprojecting the far plane: with far ~10⁶ × near, the inverse loses
-    /// `w` there to rounding, and in ~4% of picks the ray came out NaN,
-    /// which the focus then put into the camera angles.
+    /// `w` there to rounding, and some rays come out NaN, which the focus
+    /// would put into the camera angles.
     pub(super) fn point_at(&self, depth: f32) -> Vec3 {
         let p = self.proj;
         let z = -depth;

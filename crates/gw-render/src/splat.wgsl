@@ -747,10 +747,9 @@ const TRIANGLE = array<vec2<f32>, 3>(
 
 // The main draw: a triangle per listed splat, back to front. One triangle
 // instead of a quad's two, and no instancing: the draw is limited by how
-// fast the GPU takes in splats, not by their pixels: on a 14.5M-splat house
-// scan, instanced quads took a fifth longer at any resolution, though
-// triangles cover 30 % more pixels (`examples/render_bench.rs` times the
-// draw).
+// fast the GPU takes in splats, not by their pixels, so instanced quads are
+// slower at any resolution, though triangles cover more pixels
+// (`examples/render_bench.rs` times the draw).
 @vertex
 fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
     let idx = order[v / 3u];

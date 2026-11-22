@@ -193,9 +193,14 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 The code is the reference for how a feature works: module docs say what a module is for,
 and comments say why where it isn't obvious. Put the reason for a choice next to the code
-it explains, above all what was tried and didn't work (so nobody tries it again), rather
-than in a separate document. Keep measured timings out of comments unless the code depends
-on them; a test or example that measures them is better.
+it explains, above all an alternative that doesn't work (so nobody tries it again), rather
+than in a separate document. Comments describe the code as it is, for a reader who never
+saw it otherwise: put a reason as a fact about the design or the alternative
+("unprojecting the far plane loses `w` to rounding"), never as history (a value's previous
+setting, "used to", "an earlier version", a regression test retelling its bug). History
+goes in commit messages. Leave out measurements from particular runs and scenes ("on the
+house scan", dated sizes, timings, dB) unless the code depends on them; a test or example
+that measures them is better.
 
 | Doc | Covers |
 |---|---|

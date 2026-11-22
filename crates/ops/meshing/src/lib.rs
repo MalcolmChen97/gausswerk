@@ -207,7 +207,7 @@ impl Default for MeshSettings {
             min_opacity: 0.05,
             fit: false,
             simplify: Width::Cells(0.3),
-            // At 1 the simplifier merged a house's tile and brick texture away.
+            // Much lower, the simplifier merges fine texture (tiles, brick) away.
             color_detail: 3.0,
             keep_rims: false,
             tile: 0,

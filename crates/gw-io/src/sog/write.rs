@@ -113,8 +113,8 @@ impl Image {
     fn encode(&mut self) -> Result<(), IoError> {
         let mut encoder = WebPEncoder::new(&mut self.encoded);
         // WebP's predictor transform (coding each pixel as the difference
-        // from a guess made from its neighbours) made every image bigger,
-        // positions included: 293 MB rather than 283 for a 20M-splat scene.
+        // from a guess made from its neighbours) makes every image bigger,
+        // positions included.
         let mut params = EncoderParams::default();
         params.use_predictor_transform = false;
         encoder.set_params(params);

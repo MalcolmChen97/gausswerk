@@ -86,9 +86,8 @@ impl JobState {
     }
 
     /// Whether `document.sh-rest` reads the coefficients: always but in a
-    /// job that didn't ask for them. (Jobs used to get a copy of the
-    /// document without them, as the contract says; a snapshot has them,
-    /// so they're hidden instead.)
+    /// job that didn't ask for them. (The contract gives such a job a
+    /// document without them; its snapshot has them, so they're hidden.)
     pub fn reads_sh_rest(&self) -> bool {
         self.sh_rest != Some(false)
     }

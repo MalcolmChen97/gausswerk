@@ -161,26 +161,24 @@ lto = "thin"
 # The released builds (release.yml): smaller and a little faster than `release`,
 # which stays quick to build for local runs and `cargo test --release` timings.
 # `cargo build --profile dist` writes to target/dist/; trunk takes
-# `--cargo-profile dist`. Measured 2026-11-13 against `release`: the Windows exe
-# 51.4 -> 40.4 MB, the web's wasm 24.5 -> 21.2 MB (8.6 -> 7.4 MB gzipped),
-# decimating ~5% faster; a full build takes ~2.5x as long.
+# `--cargo-profile dist`. A full build takes over twice as long as `release`'s.
 [profile.dist]
 inherits = "release"
-# One LLVM module for the whole program, optimized as one: ~10% smaller.
+# One LLVM module for the whole program, optimized as one: smaller.
 lto = "fat"
 codegen-units = 1
 # Not `strip` here: in wasm it also removes the section that tells wasm-opt
 # which features the module uses, and wasm-opt then rejects it. release.yml
 # strips the native builds (CARGO_PROFILE_DIST_STRIP).
 #
-# Tried and not taken: `opt-level = "s"` for everything (exe ~33 MB) slowed
-# decimating ~20% and SOG writing ~50%; `panic = "abort"` (~34 MB) would end
-# the app when a save, format or job panics, which is caught now
-# (`catch_unwind` in the loader and gw-threads); leaving out wgpu's GL backend
-# saved 0.6 MB; `wasm-opt --converge` 0.08% for 12 minutes instead of one.
+# Not taken: `opt-level = "s"` for everything, which makes a smaller exe but
+# slows decimating and SOG writing markedly; `panic = "abort"`, which would end
+# the app when a save, format or job panics, where `catch_unwind` (in the loader
+# and gw-threads) catches it; leaving out wgpu's GL backend, which saves little;
+# `wasm-opt --converge`, which saves next to nothing for many times the build time.
 
 # The sandboxed plugins' engines optimized for size: over a third of the Windows
-# exe is wasmtime and Cranelift (17 MB; 4.6 MB less this way). The code Cranelift makes
+# exe is wasmtime and Cranelift, about a quarter smaller this way. The code Cranelift makes
 # for a plugin is the same at any opt-level, and it's cached (gw-plugin-wasm's
 # `cache.rs`); only compiling a new plugin and crossing into one get slower.
 # A package missing from a build (wcmp natively, wasmtime on the web) is fine.

@@ -1307,7 +1307,7 @@ mod tests {
         let Some(dir) = folder_with_example("refused") else {
             return;
         };
-        // An earlier version only read the scene.
+        // Allowed at 0.0.9, which only read the scene.
         let mut approvals = Approvals::from([(
             ID.to_owned(),
             Approval {

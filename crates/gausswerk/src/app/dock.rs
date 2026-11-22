@@ -12,17 +12,17 @@ use super::{GausswerkApp, panel_infos};
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Viewport,
-    /// No longer shown (tools are in the viewport's tool strip); kept so
-    /// layouts saved with it still load. [`with_panels`] drops it.
+    /// Not shown (tools are in the viewport's tool strip); kept so layouts
+    /// saved with it load. [`with_panels`] drops it.
     Tools,
     Scene,
     History,
     /// What belongs to what's being worked on: the active tool, and the
     /// plugin panels that are its sections (Transform, Layer).
     Properties,
-    /// No longer shown: lighting is a plugin's panel now, of the same title,
-    /// which [`with_panels`] puts in its place. Kept so layouts saved with
-    /// it still load.
+    /// Not shown: lighting is a plugin's panel, of the same title, which
+    /// [`with_panels`] puts in its place. Kept so layouts saved with it
+    /// load.
     Lighting,
     /// A plugin panel, by title.
     Panel(String),
@@ -185,8 +185,8 @@ pub fn known_tabs(panels: &[PanelInfo]) -> Vec<String> {
         .collect()
 }
 
-/// A saved layout, without the old Tools tab or panels that are dialogs or
-/// sections of Properties now, and with any panels it doesn't know about
+/// A saved layout, without the Tools tab or panels that are dialogs or
+/// sections of Properties, and with any panels it doesn't know about
 /// yet (added since it was saved). `known`: the tabs there were when it was
 /// saved ([`known_tabs`]); a tab among them that the layout lacks was closed
 /// and stays closed. `None` for layouts saved before that was kept: they
@@ -199,7 +199,7 @@ pub fn with_panels(
     if dock.find_tab(&Tab::Viewport).is_none() {
         return default_layout(panels);
     }
-    // Tabs the app no longer has. Where a plugin's panel has an old tab's
+    // Tabs kept only for saved layouts. Where a plugin's panel has one's
     // title (as Lighting's has), it takes the tab's place; the others go.
     for old in [Tab::Tools, Tab::Lighting] {
         let successor = Tab::Panel(old.title().to_owned());

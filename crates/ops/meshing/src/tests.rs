@@ -441,10 +441,10 @@ fn slit_settings() -> MeshSettings {
     }
 }
 
-/// Each tile used to flood its own fine samples, so those with
-/// [`slit_ball`]'s slit in reach carved their part of the inside and the
-/// others filled theirs: a house meshed at 900 cells kept an inner shell
-/// in some tiles and not in others.
+/// Tiles that each flooded their own fine samples would disagree: those
+/// with [`slit_ball`]'s slit in reach would carve their part of the inside
+/// and the others fill theirs, leaving an inner shell in some tiles and not
+/// in others.
 #[test]
 fn what_the_coarse_pass_finds_enclosed_stays_filled_in_every_tile() {
     let (cloud, settings) = (slit_ball(SLIT), slit_settings());
@@ -480,7 +480,7 @@ fn what_the_coarse_pass_finds_enclosed_stays_filled_in_every_tile() {
 }
 
 /// A slit too wide for the coarse lattice's gap closing lets the flood in,
-/// as the gaps around a house's windows did with fine cells; closing
+/// as the gaps around a house's windows can with fine cells; closing
 /// openings that wide keeps the inside filled, by count of cells or by
 /// size, without moving the outside.
 #[test]
@@ -1009,8 +1009,9 @@ fn views_put_the_surface_where_they_see_it() {
 }
 
 /// Views that see through [`slit_ball`]'s slit, to the inside's far side,
-/// as photos saw a house's rooms through the gaps around its windows. Their
-/// rays used to seed the flood fill there, and the inside became a surface.
+/// as photos see a house's rooms through the gaps around its windows. Were
+/// their rays to seed the flood fill there, the inside would become a
+/// surface.
 #[test]
 fn views_seeing_through_a_closed_gap_dont_open_the_inside() {
     let views = sphere_views_through(1.0, None, |p| in_slit(p.as_vec3(), SLIT));

@@ -9,7 +9,7 @@
 //! splat can stretch or turn to fill a gap its neighbours leave. Only
 //! neighbours of a similar color near its plane count: on 3D detail, a
 //! splat stretching over others' gaps gets the coverage right but the
-//! color wrong (a statue's reeds turned to bright smears).
+//! color wrong (thin parts, such as reeds, turn to bright smears).
 
 use glam::{Mat3, Vec2, Vec3};
 
