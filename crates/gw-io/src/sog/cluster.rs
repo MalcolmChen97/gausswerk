@@ -358,30 +358,48 @@ fn refine(
             for (j, label) in labels.iter_mut().enumerate() {
                 let i = *start + j;
                 let p = &points[i * dim..(i + 1) * dim];
-                // The NEAR nearest coarse clusters, nearest first.
-                let mut near = [(f32::INFINITY, usize::MAX); NEAR];
-                for (c, centroid) in coarse.chunks_exact(dim).enumerate() {
-                    let d = distance(p, centroid);
-                    if d < near[NEAR - 1].0 {
-                        let at = near.iter().position(|n| d < n.0).unwrap();
-                        near.copy_within(at..NEAR - 1, at + 1);
-                        near[at] = (d, c);
-                    }
-                }
+                let near = nearest_coarse(p, coarse, dim);
                 let mut best = (f32::INFINITY, *label as usize);
                 for &(_, c) in near.iter().filter(|n| n.1 != usize::MAX) {
-                    for k in ranges[c].clone() {
-                        let d = distance(p, &centroids_now[k * dim..(k + 1) * dim]);
-                        if d < best.0 {
-                            best = (d, k);
-                        }
-                    }
+                    best = nearest_in(p, centroids_now, dim, ranges[c].clone(), best);
                 }
                 *label = best.1 as u32;
             }
         });
         update(points, dim, labels, centroids);
     }
+}
+
+/// The [`NEAR`] `coarse` centroids nearest `point`: their distances and
+/// indices, nearest first (`usize::MAX` where there are fewer).
+fn nearest_coarse(point: &[f32], coarse: &[f32], dim: usize) -> [(f32, usize); NEAR] {
+    let mut near = [(f32::INFINITY, usize::MAX); NEAR];
+    for (c, centroid) in coarse.chunks_exact(dim).enumerate() {
+        let d = distance(point, centroid);
+        if d < near[NEAR - 1].0 {
+            let at = near.iter().position(|n| d < n.0).unwrap();
+            near.copy_within(at..NEAR - 1, at + 1);
+            near[at] = (d, c);
+        }
+    }
+    near
+}
+
+/// The nearer to `point` of `best` (distance, index) and `centroids[range]`.
+fn nearest_in(
+    point: &[f32],
+    centroids: &[f32],
+    dim: usize,
+    range: std::ops::Range<usize>,
+    mut best: (f32, usize),
+) -> (f32, usize) {
+    for k in range {
+        let d = distance(point, &centroids[k * dim..(k + 1) * dim]);
+        if d < best.0 {
+            best = (d, k);
+        }
+    }
+    best
 }
 
 #[cfg(test)]
