@@ -14,7 +14,7 @@ disallowed-methods = [
 
 # The complexity lints' thresholds (`[workspace.lints]` says which are on):
 # where the code stood when they were set, to be lowered as it's split.
-too-many-lines-threshold = 200
+too-many-lines-threshold = 150
 # Blocks inside a function's body, for the crates without UI that turn
 # `excessive_nesting` on. Loops over a cell's neighbours walk a list of
 # them (`gw_core::cells::AROUND`, meshing's `Grid::around`) rather than

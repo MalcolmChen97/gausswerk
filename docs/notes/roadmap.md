@@ -292,8 +292,8 @@ with solved vertex placement, and along rims.
 ## Code health
 
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
-  functions over it are split. Next: `too_many_lines` at 150 (run clippy with it lowered
-  to list them; most are wgpu setup and pass recording).
+  functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
+  copy of it, lowered, lists them).
 - Big structs: `GausswerkApp` and `SceneRenderer` hold most of the app's and the
   renderer's state. Fields a feature adds go in a group with what they belong to (as
   `Highlights`, `Shadows` and `Walk::settings` do), not beside it.
