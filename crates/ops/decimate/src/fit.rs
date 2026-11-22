@@ -576,10 +576,6 @@ fn inverse(m: [f32; 3]) -> [f32; 3] {
 /// The squared error between what the footprint `p` lets through with the
 /// neighbours (`rest`) and the `target`, with its gradient `Jᵀr` and the
 /// Gauss–Newton matrix `JᵀJ`.
-#[expect(
-    clippy::needless_range_loop,
-    reason = "indices read better in matrix code"
-)]
 fn evaluate(
     frame: &Frame,
     target: &[f32; SAMPLES],
@@ -717,10 +713,6 @@ fn solve(frame: &Frame, target: &[f32; SAMPLES], rest: &[f32; SAMPLES], start: P
 
 /// Solves `a x = b` by Gaussian elimination with partial pivoting; `None`
 /// if `a` is singular.
-#[expect(
-    clippy::needless_range_loop,
-    reason = "indices read better in matrix code"
-)]
 fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     for col in 0..6 {
         let pivot = (col..6).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;

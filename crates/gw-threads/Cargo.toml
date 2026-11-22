@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 rayon.workspace = true
-log = "0.4.34"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Its locks spin instead of waiting on the browser's UI thread, which traps
@@ -17,6 +16,9 @@ rayon = { workspace = true, features = ["web_spin_lock"] }
 wasm-bindgen = "0.2.129"
 # What ends a worker apart (`spawn_apart`), and its export's arguments.
 js-sys = "0.3"
+# Reports from the threaded web build's workers (`cfg(threads)`, which a
+# target table can't name).
+log = "0.4.34"
 
 [lints]
 workspace = true

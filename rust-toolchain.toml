@@ -1,4 +1,8 @@
+# Pinned, not "stable": CI installs the newest stable on every run, so a new
+# release's clippy could fail CI on a commit `scripts/check.sh` passed locally
+# (1.100 stopped firing two `#[expect]`ed lints). Bump this in a commit of its
+# own, with whatever the new clippy asks for.
 [toolchain]
-channel = "stable"
+channel = "1.100.0"
 components = ["rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown"]
