@@ -127,9 +127,9 @@ pub struct GausswerkApp {
     /// What the GPU's mesh cache and the face highlights were last made
     /// from.
     meshes: frame::MeshCaches,
-    /// Soft selection's field around the selection, and the document (id,
-    /// revision) and radius (bits) it was made for.
-    soft_field: Option<((Id, u64, u32), Arc<SoftField>)>,
+    /// Soft selection's field around the selection, and what it was made
+    /// for.
+    soft_field: Option<(SoftFieldKey, Arc<SoftField>)>,
     /// The scene's file and whether it's saved, and quitting with unsaved
     /// work.
     project: project::ProjectState,
@@ -157,6 +157,16 @@ pub struct GausswerkApp {
     /// of the splats on the GPU.
     summary: String,
     sh_degree: u32,
+}
+
+/// What a soft selection field was made for: it's made again when any of
+/// it changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SoftFieldKey {
+    document: Id,
+    revision: u64,
+    /// The radius's bits, so that equal means the same radius exactly.
+    radius_bits: u32,
 }
 
 /// Range of the field-of-view setting, in degrees (vertical).
@@ -482,7 +492,11 @@ impl GausswerkApp {
             self.soft_field = None;
             return None;
         };
-        let key = (doc.id(), doc.revision(), settings.soft_radius.to_bits());
+        let key = SoftFieldKey {
+            document: doc.id(),
+            revision: doc.revision(),
+            radius_bits: settings.soft_radius.to_bits(),
+        };
         if let Some((k, field)) = &self.soft_field
             && *k == key
         {

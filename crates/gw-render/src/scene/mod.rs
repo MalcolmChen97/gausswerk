@@ -390,14 +390,36 @@ struct PipelineKey {
     mirrored: bool,
 }
 
+/// A variant of the pipeline drawing highlighted faces over their mesh.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct HighlightKey {
+    /// Culled as the faces' own pipeline culls ([`PipelineKey`]).
+    double_sided: bool,
+    mirrored: bool,
+    /// [`FaceHighlight::locked`].
+    locked: bool,
+    /// The faces are a bitset ([`HighlightFaces::Bits`]) rather than a list.
+    masked: bool,
+}
+
+impl HighlightKey {
+    /// For `highlight`'s faces, drawn as `item`.
+    fn of(item: &Item, highlight: &FaceHighlight) -> Self {
+        Self {
+            double_sided: item.key.double_sided,
+            mirrored: item.key.mirrored,
+            locked: highlight.locked,
+            masked: matches!(highlight.faces, HighlightFaces::Bits(_)),
+        }
+    }
+}
+
 pub struct SceneRenderer {
     mesh_module: wgpu::ShaderModule,
     mesh_layout: wgpu::PipelineLayout,
     mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    /// Drawing selected (or locked) faces over, by `PipelineKey::double_sided`
-    /// and `mirrored` (culled like the faces), [`FaceHighlight::locked`] and
-    /// whether the faces are a bitset.
-    highlight_pipelines: HashMap<(bool, bool, bool, bool), wgpu::RenderPipeline>,
+    /// Drawing selected (or locked) faces over.
+    highlight_pipelines: HashMap<HighlightKey, wgpu::RenderPipeline>,
     /// The faces of [`SceneFrame::highlights`] on the GPU, by their keys.
     highlights: HashMap<Id, GpuHighlight>,
     /// Set if the device has `Features::PRIMITIVE_INDEX`, which highlights
@@ -1206,8 +1228,7 @@ impl SceneRenderer {
             let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
                 continue;
             };
-            let masked = matches!(h.faces, HighlightFaces::Bits(_));
-            let key = (item.key.double_sided, item.key.mirrored, h.locked, masked);
+            let key = HighlightKey::of(item, h);
             if !self.highlight_pipelines.contains_key(&key) {
                 let pipeline = self.create_highlight_pipeline(device, key);
                 self.highlight_pipelines.insert(key, pipeline);
@@ -1223,8 +1244,7 @@ impl SceneRenderer {
             let Some(item) = items.iter().find(|i| i.draw == h.draw) else {
                 continue;
             };
-            let masked = matches!(h.faces, HighlightFaces::Bits(_));
-            let key = (item.key.double_sided, item.key.mirrored, h.locked, masked);
+            let key = HighlightKey::of(item, h);
             let (Some(pipeline), Some(gpu), Some(p)) = (
                 self.highlight_pipelines.get(&key),
                 self.highlights.get(&h.key),
@@ -1253,8 +1273,14 @@ impl SceneRenderer {
     fn create_highlight_pipeline(
         &self,
         device: &wgpu::Device,
-        (double_sided, mirrored, locked, masked): (bool, bool, bool, bool),
+        key: HighlightKey,
     ) -> wgpu::RenderPipeline {
+        let HighlightKey {
+            double_sided,
+            mirrored,
+            locked,
+            masked,
+        } = key;
         let (module, layout, entry) = match (&self.mask_shading, masked) {
             (Some(mask), true) => (
                 &mask.module,
