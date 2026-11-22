@@ -7,9 +7,10 @@
 mod views;
 
 use gw_core::bake::{spacing_for_budget, surface_area};
+use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
-use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
     BakeFinish, BakeRequest, EditorContext, JobError, Panel, PanelCategory, Progress, RefineRequest,
 };
@@ -32,6 +33,8 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
 
 /// The most splats a bake makes before merging (the budget slider's end).
 const MAX_SPLATS: usize = 20_000_000;
+/// The most views a refine has (`RefineRequest::cameras`).
+const MAX_VIEWS: usize = 128;
 
 pub struct BakePanel {
     /// About this many splats.
@@ -47,9 +50,12 @@ pub struct BakePanel {
     /// merging), for this many steps.
     refine: bool,
     steps: usize,
-    /// How many views to train against, and their largest size in pixels:
-    /// they're made about two pixels a splat up to that (`refine_request`).
+    /// How many views to train against from all around, how many from
+    /// closer in (as many as fit in `MAX_VIEWS` with the others), and their
+    /// largest size in pixels: the far ones are made about two pixels a
+    /// splat up to that (`refine_request`).
     views: usize,
+    close_views: usize,
     view_size: u32,
     /// The active mesh layer's surface area, for (document revision, layer).
     area: Option<((u64, usize), f32)>,
@@ -74,6 +80,9 @@ impl Default for BakePanel {
             refine: false,
             steps: 600,
             views: 32,
+            // As many as from all around: with fewer, the splats still sink
+            // into the surface for the far views (the `views` module's docs).
+            close_views: 32,
             // High, so that large budgets still get about two pixels a
             // splat: views are drawn as they're needed, so their size costs
             // time rather than memory, and splats smaller than a pixel train
@@ -169,9 +178,8 @@ impl Panel for BakePanel {
                     // step and the dense splats never become a layer.
                     let finish =
                         BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
-                    let bounds = scene.bounds(layer.transform.matrix());
                     let up = ctx.camera.up_frame * Vec3::Y;
-                    match self.refine_request(area, bounds, up) {
+                    match self.refine_request(scene, layer.transform.matrix(), area, up) {
                         Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
                         None => ctx.bake_mesh_with(request, finish),
                     }
@@ -249,18 +257,30 @@ impl Panel for BakePanel {
 }
 
 impl BakePanel {
-    /// The refine, with views around `bounds` (the layer's), `up` being the
-    /// scene's up, if it's on.
+    /// The refine, with views of `scene` shown with transform `model`
+    /// (`area` in all), `up` being the scene's up, if it's on.
     fn refine_request(
         &self,
+        scene: &MeshScene,
+        model: Mat4,
         area: f32,
-        bounds: Option<(Vec3, Vec3)>,
         up: Vec3,
     ) -> Option<RefineRequest> {
-        let (lo, hi) = bounds.filter(|_| self.refine)?;
+        let (lo, hi) = scene.bounds(model).filter(|_| self.refine)?;
         // About two pixels per splat across, at the center.
         let pixel = 0.5 * spacing_for_budget(area, self.budget);
-        let cameras = views::cameras_around(lo, hi, up, self.views, pixel, self.view_size);
+        let views = self.views.min(MAX_VIEWS);
+        let mut cameras = views::cameras_around(lo, hi, up, views, pixel, self.view_size);
+        let close = self.close_views.min(MAX_VIEWS - views);
+        cameras.extend(views::cameras_closer(
+            scene,
+            model,
+            area,
+            (lo, hi),
+            &cameras,
+            close,
+            pixel,
+        ));
         Some(RefineRequest {
             steps: self.steps,
             ..RefineRequest::new(cameras)
@@ -300,11 +320,22 @@ impl BakePanel {
                     .on_hover_text("Steps of training, one view each.");
                 ui.end_row();
                 ui.label("Refine views");
-                ui.add(egui::Slider::new(&mut self.views, 8..=128))
+                ui.add(egui::Slider::new(&mut self.views, 8..=MAX_VIEWS))
                     .on_hover_text(
                         "Views of the mesh to train against, from all around it and \
-                         above; one in eight is held out to measure the result.",
+                         above; one in eight of these and the close-up views is held \
+                         out to measure the result.",
                     );
+                ui.end_row();
+                ui.label("Close-up views");
+                ui.add(egui::Slider::new(&mut self.close_views, 0..=MAX_VIEWS - 8))
+                    .on_hover_text(format!(
+                        "Views from closer in, spread over the surface, each looking \
+                         along a line of sight of one from all around. Trained only from \
+                         all around, the splats sink into the surface to look sharp from \
+                         there, and look shrunk from closer. Up to {MAX_VIEWS} views in \
+                         all, with those from all around."
+                    ));
                 ui.end_row();
                 ui.label("View size");
                 ui.add(egui::Slider::new(&mut self.view_size, 128..=4096).suffix(" px"))

@@ -20,7 +20,7 @@ use gw_render::train::{HOLD_OUT_EVERY, MeshView, TrainJob, TrainReport, TrainSet
 use gw_render::views::ViewRenders;
 use gw_render::{FrameParams, LayerParams, SplatRenderer};
 
-use super::views::cameras_around;
+use super::views::{cameras_around, cameras_closer};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -126,6 +126,8 @@ struct Size {
     oversample: usize,
     steps: usize,
     views: usize,
+    /// Close-up views besides `views`.
+    close: usize,
     view_size: u32,
 }
 
@@ -143,6 +145,7 @@ impl Size {
             oversample: var("OVERSAMPLE", fallback.oversample),
             steps: var("STEPS", fallback.steps),
             views: var("VIEWS", fallback.views),
+            close: var("CLOSE", fallback.close),
             view_size: var("SIZE", fallback.view_size as usize) as u32,
         }
     }
@@ -233,7 +236,24 @@ fn run(size: &Size) -> Option<Measured> {
             ViewCamera::look_to(eye, (center - eye).normalize(), Vec3::Y, 0.698, side, side)
         })
         .collect();
-    let all: Vec<ViewCamera> = cameras.iter().chain(&close).copied().collect();
+    // Trained on: the panel's views, from all around and closer in.
+    let far = cameras.len();
+    let mut trained_on = cameras.clone();
+    trained_on.extend(cameras_closer(
+        &scene,
+        Mat4::IDENTITY,
+        area,
+        (lo, hi),
+        &cameras,
+        size.close,
+        pixel,
+    ));
+    eprintln!(
+        "{} views, {} of them close",
+        trained_on.len(),
+        trained_on.len() - far
+    );
+    let all: Vec<ViewCamera> = trained_on.iter().chain(&close).copied().collect();
 
     let start = std::time::Instant::now();
     let mut baked = renderer
@@ -258,6 +278,7 @@ fn run(size: &Size) -> Option<Measured> {
     );
     let mut views = baked.views.take().expect("views");
     let progress = Progress::default();
+    let unmerged = baked.cloud.clone();
     let cloud = if size.oversample > 1 {
         let settings = gw_op_decimate::DecimateSettings {
             budget: gw_op_decimate::Budget::Count(size.splats),
@@ -269,8 +290,9 @@ fn run(size: &Size) -> Option<Measured> {
     };
     let start = std::time::Instant::now();
     let settings = TrainSettings { steps: size.steps };
-    // The first views are the training ones: the close ones come after.
-    let mut job = TrainJob::new(&device, &cloud, &cameras, &settings).expect("job");
+    // The first views are the training ones: the close-ups measured on
+    // come after.
+    let mut job = TrainJob::new(&device, &cloud, &trained_on, &settings).expect("job");
     let (trained, report) = loop {
         let mut drawn = views.with(&renderer);
         if let Some(done) = job.step(&device, &queue, &mut drawn).expect("training") {
@@ -290,14 +312,24 @@ fn run(size: &Size) -> Option<Measured> {
     );
 
     let mut read = |i| views.read(&device, &queue, &renderer, i).expect("a view");
-    let held_views: Vec<MeshView> = (0..cameras.len())
+    let held_views: Vec<MeshView> = (0..trained_on.len())
         .filter(|i| i % HOLD_OUT_EVERY == HOLD_OUT_EVERY / 2)
         .map(&mut read)
         .collect();
-    let close_views: Vec<MeshView> = (cameras.len()..all.len()).map(&mut read).collect();
+    let close_views: Vec<MeshView> = (trained_on.len()..all.len()).map(&mut read).collect();
     let held: Vec<&MeshView> = held_views.iter().collect();
     let viewer_before = viewer_psnr(&device, &queue, &cloud, &held, "before");
     let viewer_after = viewer_psnr(&device, &queue, &trained, &held, "after");
+    // The held-out views from all around alone.
+    let held: Vec<&MeshView> = (0..trained_on.len())
+        .filter(|i| i % HOLD_OUT_EVERY == HOLD_OUT_EVERY / 2)
+        .zip(&held_views)
+        .filter(|&(i, _)| i < far)
+        .map(|(_, v)| v)
+        .collect();
+    let far_before = viewer_psnr(&device, &queue, &cloud, &held, "far_before");
+    let far_after = viewer_psnr(&device, &queue, &trained, &held, "far_after");
+    eprintln!("views from all around: viewer {far_before:.2} → {far_after:.2} dB");
     let close: Vec<&MeshView> = close_views.iter().collect();
     let close_before = viewer_psnr(&device, &queue, &cloud, &close, "close_before");
     let close_after = viewer_psnr(&device, &queue, &trained, &close, "close_after");
@@ -306,6 +338,18 @@ fn run(size: &Size) -> Option<Measured> {
         let before = front_coverage(&device, &queue, &cloud, view, &format!("{k}_front_before"));
         let after = front_coverage(&device, &queue, &trained, view, &format!("{k}_front_after"));
         eprintln!("held-out view {k}: the front alone covers {before:.4} → {after:.4} of the mesh");
+    }
+    let budget_spacing = spacing_for_budget(area, size.splats);
+    for (name, c) in [
+        ("baked", &unmerged),
+        ("merged", &cloud),
+        ("trained", &trained),
+    ] {
+        let (median, mean) = surface_offset(c, &held, budget_spacing);
+        eprintln!(
+            "{name}: splats behind the surface by {median:.3} (median), {mean:.3} (mean) \
+             spacings of the budget"
+        );
     }
     eprintln!("opacity by tenths, % before: {}", opacities(&cloud));
     eprintln!("opacity by tenths, % after:  {}", opacities(&trained));
@@ -363,6 +407,17 @@ fn viewer_psnr(
         shot(&format!("refine_{k}_{name}_mesh"), view.camera, |i| {
             view.pixels[i].map(|c| f32::from(c) / 255.0)
         });
+        let half = |a: f32| u32::from(a >= 0.5);
+        let ours: u32 = color.pixels.iter().map(|p| half(p[3])).sum();
+        let theirs: u32 = view
+            .pixels
+            .iter()
+            .map(|p| half(f32::from(p[3]) / 255.0))
+            .sum();
+        eprintln!(
+            "{name} {k}: the splats' silhouette is {:.4} of the mesh's",
+            f64::from(ours) / f64::from(theirs.max(1))
+        );
         for (drawn, mesh) in color.pixels.iter().zip(&view.pixels) {
             let alpha = drawn[3];
             if mesh[3] == 0 && alpha < 1.0 / 255.0 {
@@ -459,6 +514,39 @@ fn front_coverage(
     covered / wanted.max(1e-9)
 }
 
+/// How far behind the surface `views` see the splats near it are, along
+/// each view's direction, in `spacing`s: the median and the mean over the
+/// splats within four spacings of it (negative: in front of it).
+fn surface_offset(cloud: &SplatCloud, views: &[&MeshView], spacing: f32) -> (f32, f32) {
+    let mut offsets = Vec::new();
+    for view in views {
+        let camera = view.camera;
+        let (w, h) = (i64::from(camera.width), i64::from(camera.height));
+        for p in &cloud.positions {
+            let p = camera.view.transform_point3(Vec3::from(*p));
+            let clip = camera.proj * p.extend(1.0);
+            if clip.w <= 0.0 {
+                continue;
+            }
+            let x = ((clip.x / clip.w + 1.0) * 0.5 * camera.width as f32) as i64;
+            let y = ((1.0 - clip.y / clip.w) * 0.5 * camera.height as f32) as i64;
+            if !(0..w).contains(&x) || !(0..h).contains(&y) {
+                continue;
+            }
+            let d = (-p.z - view.depth[(y * w + x) as usize]) / spacing;
+            if d.abs() < 4.0 {
+                offsets.push(d);
+            }
+        }
+    }
+    if offsets.is_empty() {
+        return (f32::NAN, f32::NAN);
+    }
+    let mean = offsets.iter().sum::<f32>() / offsets.len() as f32;
+    offsets.sort_by(f32::total_cmp);
+    (offsets[offsets.len() / 2], mean)
+}
+
 /// Saves a picture of premultiplied display colors over gray, if
 /// `GAUSSWERK_TEST_SHOTS` names a folder.
 fn shot(name: &str, camera: ViewCamera, pixel: impl Fn(usize) -> [f32; 4]) {
@@ -524,6 +612,7 @@ fn refining_a_bake_brings_it_closer_to_the_mesh() {
         oversample: 4,
         steps: 200,
         views: 16,
+        close: 8,
         view_size: 256,
     };
     let Some(measured) = run(&size) else {
@@ -542,7 +631,7 @@ fn refining_a_bake_brings_it_closer_to_the_mesh() {
 }
 
 /// The same at the size `GAUSSWERK_TEST_REFINE_*` set (`SPLATS`,
-/// `OVERSAMPLE`, `STEPS`, `VIEWS`, `SIZE`; the panel's defaults otherwise),
+/// `OVERSAMPLE`, `STEPS`, `VIEWS`, `CLOSE`, `SIZE`; the panel's defaults otherwise),
 /// for measuring what training gains and costs.
 #[test]
 #[ignore = "a real-size bake and refine; set GAUSSWERK_TEST_REFINE_*"]
@@ -552,6 +641,7 @@ fn refining_at_a_chosen_size() {
         oversample: 4,
         steps: TrainSettings::default().steps,
         views: 32,
+        close: 32,
         view_size: 4096,
     });
     let measured = run(&size).expect("a GPU adapter");

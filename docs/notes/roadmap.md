@@ -249,10 +249,10 @@ selected faces, painting faces.
   moments, or SH rest in f16.
 - Refine: densify where an edge map of the views is strong (edge-aware densification,
   arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss; views from where the
-  scene's camera has been, and closer ones for detail (the views are all at one
-  distance, from the bounds): views aren't kept, so a fresh camera a step costs nothing
-  more, and views from closer would hold the detail close-ups show, which refining
-  loses a little of.
+  scene's camera has been, and fresh close-up views each step rather than a fixed set
+  (views aren't kept, so a fresh camera a step costs nothing more, but `TrainJob` takes
+  its cameras up front, at most 128). The close-ups are all one distance in
+  (`views::CLOSER`): from closer still, the splats can still look a little shrunk.
 - Refine: say in the panel when View size caps the views below two pixels a splat, as
   splats smaller than a pixel train poorly.
 - Seams between large planes' lattices (each plane has its own offset) can leave a row

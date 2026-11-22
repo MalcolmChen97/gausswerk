@@ -35,8 +35,11 @@ only.
   and opacities settle, and edges and silhouettes sharpen. When it's done, the job's
   message says how close it came. Steps, views and their size are under Advanced. The
   views are sized to the splat count, up to View size: lowering it makes refining
-  faster, but at high splat counts the result gets worse and can turn see-through. It
-  needs about 1 GB of GPU memory per million splats.
+  faster, but at high splat counts the result gets worse and can turn see-through. Besides
+  views from all around, it trains on close-up views spread over the surface (Close-up
+  views), which keep the splats from looking shrunk from close by: trained only from a
+  distance, they sink into the surface to look sharp from there. It needs about 1 GB of
+  GPU memory per million splats.
 
 ### Fixed
 
