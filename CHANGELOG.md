@@ -6,7 +6,7 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
-## Unreleased
+## 0.4.0
 
 ### Added
 
@@ -21,6 +21,10 @@ only.
   the cells, about 4 × the triangles); by size, finer cells keep more triangles only
   where they show more shape. The simplifier also places merged vertices where they
   change the surface least, rather than at an end or the middle of the edge.
+- **Splats to Mesh: Other shown splats block.** With a selection, it meshes the selected
+  splats while the other shown ones shape the surface without being meshed themselves:
+  splats plugging a window keep the inside from being carved out, and a part meshed with
+  the rest of the scene shown matches the whole scene's mesh, cut open at the part's edge.
 - **Splats to Mesh simplifies the rim** where other shown splats blocking cut the mesh
   open: smoothed and simplified along itself, rather than kept with every vertex of its
   zigzag. "Keep the cut exact" keeps it as before, so a part meets a mesh of the rest
