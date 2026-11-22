@@ -173,7 +173,7 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_pipeline(&self.shadow.pipeline);
             pass.set_bind_group(0, light_group, &[]);
             for &(primitive, offset) in &casters.items {
                 let p = &self.cache.primitives[&primitive];
@@ -192,7 +192,7 @@ impl SceneRenderer {
             run: DIRECTIONS as u32,
             up,
             maps: &gpu.array,
-            sampler: &self.shadow_sampler,
+            sampler: &self.shadow.sampler,
         };
         if !renderer.accumulate_sky_light(device, queue, encoder, splats, splat_frame, &batch) {
             // Too many splats for this device: no sky occlusion.
@@ -242,7 +242,7 @@ impl SceneRenderer {
                 });
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("sky light light"),
-                    layout: &self.shadow_frame_layout,
+                    layout: &self.shadow.frame_layout,
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: buffer.as_entire_binding(),

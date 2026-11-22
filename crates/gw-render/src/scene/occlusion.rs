@@ -396,7 +396,7 @@ impl SceneRenderer {
             environment: &self.environment,
             env_sampler: &self.env_sampler,
             shadow_view: self.shown_shadow_view(),
-            shadow_sampler: &self.shadow_sampler,
+            shadow_sampler: &self.shadow.sampler,
             sky_uniform: &self.sky.uniform,
             sky_maps: self.sky.shown_maps(),
         }
@@ -450,7 +450,7 @@ impl SceneRenderer {
                 bytemuck::bytes_of(&view.matrix().to_cols_array_2d()),
             );
             let mut pass = depth_pass(encoder, "contact shadow meshes", &gpu.mesh_temp.layers[j]);
-            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_pipeline(&self.shadow.pipeline);
             pass.set_bind_group(0, light_group, &[]);
             for &(primitive, offset) in &casters.items {
                 let p = &self.cache.primitives[&primitive];
@@ -507,7 +507,7 @@ impl SceneRenderer {
                 last,
                 mesh_maps: &gpu.mesh_temp.array,
                 splat_maps: &gpu.splat_temp.array,
-                sampler: &self.shadow_sampler,
+                sampler: &self.shadow.sampler,
             };
             renderer.accumulate_sky(device, queue, encoder, splats, splat_frame, &batch);
         }
@@ -575,7 +575,7 @@ impl SceneRenderer {
                 });
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("contact shadow light"),
-                    layout: &self.shadow_frame_layout,
+                    layout: &self.shadow.frame_layout,
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: buffer.as_entire_binding(),

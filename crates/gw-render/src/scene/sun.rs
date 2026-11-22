@@ -221,7 +221,7 @@ impl SceneRenderer {
             });
             let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("sun shadow light"),
-                layout: &self.shadow_frame_layout,
+                layout: &self.shadow.frame_layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: light.as_entire_binding(),
@@ -313,7 +313,7 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_pipeline(&self.shadow.pipeline);
             pass.set_bind_group(0, &gpu.light_group, &[]);
             for &(primitive, offset) in &casters.items {
                 let p = &self.cache.primitives[&primitive];
@@ -347,6 +347,6 @@ impl SceneRenderer {
 
     /// The sun's shadow map the mesh shader samples.
     pub(super) fn shown_shadow_view(&self) -> &wgpu::TextureView {
-        self.sun.shown().map_or(&self.shadow_view, |(view, _)| view)
+        self.sun.shown().map_or(&self.shadow.view, |(view, _)| view)
     }
 }

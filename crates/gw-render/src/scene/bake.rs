@@ -241,7 +241,7 @@ impl Baker {
         let map_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("bake maps"),
             bind_group_layouts: &[
-                Some(&renderer.shadow_frame_layout),
+                Some(&renderer.shadow.frame_layout),
                 Some(&renderer.draw_layout),
             ],
             immediate_size: 0,
@@ -346,7 +346,7 @@ impl SceneRenderer {
             );
             let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
-                layout: &self.shadow_frame_layout,
+                layout: &self.shadow.frame_layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: light.as_entire_binding(),
@@ -651,7 +651,7 @@ impl SceneRenderer {
             environment: &self.environment,
             env_sampler: &self.env_sampler,
             shadow_view: &baker.no_shadow,
-            shadow_sampler: &self.shadow_sampler,
+            shadow_sampler: &self.shadow.sampler,
             sky_uniform: &sky_buffer,
             sky_maps: &sky_maps,
         }

@@ -347,9 +347,6 @@ pub struct SceneRenderer {
     /// Drawing selected (or locked) faces over.
     highlights: Highlights,
     background_pipeline: wgpu::RenderPipeline,
-    shadow_pipeline: wgpu::RenderPipeline,
-    /// `shadow.wgsl`'s group 0: the light matrix.
-    shadow_frame_layout: wgpu::BindGroupLayout,
     resolve_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     /// [`SceneRenderer::paint_glass`].
@@ -365,11 +362,8 @@ pub struct SceneRenderer {
     draw_bind_group: wgpu::BindGroup,
     /// Bytes between per-draw uniforms (the device's offset alignment).
     draw_stride: u64,
-    shadow_buffer: wgpu::Buffer,
-    shadow_bind_group: wgpu::BindGroup,
-    shadow_view: wgpu::TextureView,
     env_sampler: wgpu::Sampler,
-    shadow_sampler: wgpu::Sampler,
+    shadow: Shadows,
     environment: GpuEnvironment,
     /// The loaded environment map's id; `None` for the default sky.
     environment_id: Option<Id>,
@@ -658,8 +652,6 @@ impl SceneRenderer {
             mesh_pipelines: HashMap::new(),
             highlights,
             background_pipeline,
-            shadow_pipeline,
-            shadow_frame_layout,
             resolve_pipeline,
             composite_pipeline,
             glass_composite_pipeline,
@@ -672,11 +664,15 @@ impl SceneRenderer {
             draw_buffer,
             draw_bind_group,
             draw_stride,
-            shadow_buffer,
-            shadow_bind_group,
-            shadow_view,
             env_sampler,
-            shadow_sampler,
+            shadow: Shadows {
+                pipeline: shadow_pipeline,
+                frame_layout: shadow_frame_layout,
+                buffer: shadow_buffer,
+                bind_group: shadow_bind_group,
+                view: shadow_view,
+                sampler: shadow_sampler,
+            },
             environment,
             environment_id: None,
             targets: None,
@@ -784,7 +780,7 @@ impl SceneRenderer {
         // While splats are relit, the sun's map of splats and meshes.
         let shadow = match self.sun.shown() {
             Some((_, shown)) => shown.clone(),
-            None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow_view),
+            None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow.view),
         };
 
         let proj = reverse_depth(frame.proj);
@@ -1377,7 +1373,7 @@ impl SceneRenderer {
         );
         let matrix = proj * view;
         queue.write_buffer(
-            &self.shadow_buffer,
+            &self.shadow.buffer,
             0,
             bytemuck::bytes_of(&matrix.to_cols_array_2d()),
         );
@@ -1396,8 +1392,8 @@ impl SceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.shadow_pipeline);
-        pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+        pass.set_pipeline(&self.shadow.pipeline);
+        pass.set_bind_group(0, &self.shadow.bind_group, &[]);
         for item in draws.items.iter().filter(|i| !i.key.blend) {
             let p = &self.cache.primitives[&item.primitive];
             pass.set_bind_group(1, &self.draw_bind_group, &[item.offset]);
@@ -1469,6 +1465,24 @@ struct Draws {
     items: Vec<Item>,
     lo: Vec3,
     hi: Vec3,
+}
+
+/// Drawing meshes' depth as a light sees them (`shadow.wgsl`), and the sun's
+/// shadow map of meshes made so. The maps of splats and meshes the sun and
+/// the sky light relit splats by (`sun.rs`, `sky_light.rs`), and the sky
+/// occlusion (`occlusion.rs`), draw with the same pipeline and are read with
+/// the same sampler.
+struct Shadows {
+    pipeline: wgpu::RenderPipeline,
+    /// `shadow.wgsl`'s group 0: the light matrix.
+    frame_layout: wgpu::BindGroupLayout,
+    /// The sun's light matrix, for its map of meshes.
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// The sun's map of meshes.
+    view: wgpu::TextureView,
+    /// Compares depths, filtered.
+    sampler: wgpu::Sampler,
 }
 
 /// Where the sun's shadow map is, for the frame uniform.
