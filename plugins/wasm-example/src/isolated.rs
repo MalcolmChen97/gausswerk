@@ -122,12 +122,12 @@ pub(crate) fn run_job(
 /// and looks there.
 fn isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<u32> {
     let n = doc.splat_count();
-    // Reading takes about a third of the time.
     let mut points: Vec<[f32; 3]> = Vec::with_capacity(n as usize);
     let mut selectable = Vec::with_capacity(n as usize);
     for (start, count) in chunks(n) {
         points.extend_from_slice(doc.world_positions(start, count).as_chunks().0);
         selectable.extend(doc.selectable(start, count));
+        // Reading is about a third of the work.
         progress.report(0.3 * (start + count) as f32 / n as f32);
     }
     let cell = |p: &[f32; 3]| p.map(|c| (c / distance).floor() as i32);

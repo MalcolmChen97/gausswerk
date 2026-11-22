@@ -643,8 +643,9 @@ var<workgroup> front_total: atomic<u32>;
 
 // One workgroup: turns `group_counts` into each workgroup's first entry
 // (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
-// to sort and draw (in all, and on each side of `u.split`). Each thread sums a run of counts, the runs' sums are
-// scanned, and each thread then writes its run's offsets.
+// to sort and draw (in all, and on each side of `u.split`). Each thread sums
+// a run of counts, the runs' sums are scanned, and each thread then writes
+// its run's offsets.
 @compute @workgroup_size(256)
 fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     if lid == 0u {
@@ -746,9 +747,10 @@ const TRIANGLE = array<vec2<f32>, 3>(
 
 // The main draw: a triangle per listed splat, back to front. One triangle
 // instead of a quad's two, and no instancing: the draw is limited by how
-// fast the GPU takes in splats, not by their pixels (with instanced quads
-// it took 7.7 ms for the 14.5M splats of a house scan, at any resolution;
-// triangles cover 30 % more pixels but took 6.4 ms, and less close up too).
+// fast the GPU takes in splats, not by their pixels: on a 14.5M-splat house
+// scan, instanced quads took a fifth longer at any resolution, though
+// triangles cover 30 % more pixels (`examples/render_bench.rs` times the
+// draw).
 @vertex
 fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
     let idx = order[v / 3u];

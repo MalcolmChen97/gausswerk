@@ -6,7 +6,6 @@
 //! nearby, then refines the best few by ICP (nearest splat center per point,
 //! [`gw_core::align::fit_pairs`] on the close pairs, repeated).
 
-// gw-core and glam come through the plugin API, as for any plugin.
 use gw_plugin_api::{glam, gw_core};
 
 use glam::{DMat3, DQuat, DVec3, Vec3};

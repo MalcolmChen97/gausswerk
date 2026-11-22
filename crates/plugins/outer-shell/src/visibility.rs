@@ -25,7 +25,6 @@
 //! centroid, so fine detail isn't taken for hidden. Other meshes can take
 //! part as blockers: drawn in every view, but not measured.
 
-// gw-core and glam come through the plugin API, as for any plugin.
 use gw_plugin_api::{glam, gw_core};
 
 use std::sync::Arc;

@@ -426,8 +426,9 @@ impl Walk {
             self.walker = Some(Walker::new(grid, eye - Vec3::Y * eye_height, &body));
             self.velocity = Vec3::ZERO;
         }
-        // `grid` borrows `self.grid` and `walker` borrows `self.walker`: the
-        // borrow checker allows both because they are different fields.
+        // `grid` borrows from `self.collision` and `walker` borrows
+        // `self.walker`: the borrow checker allows both because they are
+        // different fields.
         let Some(walker) = &mut self.walker else {
             return;
         };

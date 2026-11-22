@@ -104,7 +104,7 @@ fn properties_follow_the_layer_selection_and_tool() {
     assert_eq!(active_tab(&mut harness), Some(dock::Tab::Properties));
     harness.get_by_label("Hue");
     harness.get_by_label("Layer: test");
-    // Not in the Layers panel any more.
+    // The Layers panel says where they went.
     assert!(
         harness
             .query_by_label("Its color and shading are under Properties.")

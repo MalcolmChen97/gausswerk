@@ -18,7 +18,6 @@
 //! 4. One flat splat per hole cell, turned to the interpolated surface, tops
 //!    the coverage up.
 
-// gw-core and glam come through the plugin API, as for any plugin.
 use gw_plugin_api::{glam, gw_core};
 
 use std::collections::VecDeque;

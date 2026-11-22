@@ -3,7 +3,6 @@
 //! surface; splats whose color changes with the viewing angle (reflections,
 //! shiny materials) keep their captured highlights in place.
 
-// gw-core comes through the plugin API, as for any plugin.
 use gw_plugin_api::gw_core;
 
 use gw_core::attributes::view_dependence;

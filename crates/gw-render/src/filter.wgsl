@@ -5,7 +5,8 @@
 // `project.wgsl`, then this file, then the entry point that runs it over the
 // splats (`filter_keep.wgsl`, `filter_value.wgsl` or `filter_color.wgsl`;
 // WGSL lets module-scope declarations come in any order, and with the
-// plugin's source first its error messages point at its own lines). Names starting with `gw_` are internal.
+// plugin's source first its error messages point at its own lines). Names
+// starting with `gw_` are internal.
 //
 // The helpers, for splat `i`:
 //   splat_count() -> u32              how many splats there are
