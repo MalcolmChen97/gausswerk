@@ -643,14 +643,8 @@ impl DecimateSplats {
                 for (k, dst) in out.chunks_mut(n).enumerate() {
                     let s = *chunk * SLOTS + k;
                     let range = offsets[s] as usize..offsets[s + 1] as usize;
-                    let total: f32 = weights[range.clone()].iter().sum();
-                    for (&i, &w) in members[range.clone()].iter().zip(&weights[range]) {
-                        let i = i as usize;
-                        let src = &splats.sh_rest[i * n..(i + 1) * n];
-                        for (d, s) in dst.iter_mut().zip(src) {
-                            *d += s * (w / total);
-                        }
-                    }
+                    let (members, weights) = (&members[range.clone()], &weights[range]);
+                    add_weighted_mean(dst, &splats.sh_rest, members, weights);
                 }
             });
         }
@@ -661,6 +655,20 @@ impl DecimateSplats {
             .filter_3d
             .as_ref()
             .map(|_| vec![0.0; self.reps.len()]);
+    }
+}
+
+/// Adds to `dst` the mean of the `members`' rows of `rows` (each as long as
+/// `dst`), weighted by `weights`.
+fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[f32]) {
+    let n = dst.len();
+    let total: f32 = weights.iter().sum();
+    for (&i, &w) in members.iter().zip(weights) {
+        let i = i as usize;
+        let src = &rows[i * n..(i + 1) * n];
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d += s * (w / total);
+        }
     }
 }
 
