@@ -3,7 +3,9 @@
 
 use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 
+use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
+use gw_core::{Document, Layer};
 
 use gw_plugin_api::{JobHandle, Orientation, TransformSettings, icons};
 
@@ -63,6 +65,30 @@ pub fn add_unless(ui: &mut Ui, why_not: Option<&str>, widget: impl egui::Widget)
         Some(why) => response.on_disabled_hover_text(why),
         None => response,
     }
+}
+
+/// The active layer, its index and its scene, if it's a mesh layer. If it
+/// isn't, shows `hint` (what making one active is for) and returns `None`,
+/// so a panel working on mesh layers can return early:
+/// `let Some((index, layer, scene)) = active_mesh_layer(ui, ctx.document, "..") else { return };`
+///
+/// The `'d` says the layer and scene are borrowed from `doc`, not from
+/// `ui`: they stay usable while `ui` is borrowed again to add widgets.
+pub fn active_mesh_layer<'d>(
+    ui: &mut Ui,
+    doc: &'d Document,
+    hint: &str,
+) -> Option<(usize, &'d Layer, &'d MeshScene)> {
+    let index = doc.active_layer();
+    let found = doc
+        .layers()
+        .get(index)
+        .filter(|layer| !layer.removed)
+        .and_then(|layer| Some((index, layer, layer.mesh_scene()?)));
+    if found.is_none() {
+        ui.label(RichText::new(hint).small().weak());
+    }
+    found
 }
 
 /// A toggle button showing `icon`. `label` is its tooltip and its accessible

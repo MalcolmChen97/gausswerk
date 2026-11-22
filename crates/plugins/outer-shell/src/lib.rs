@@ -127,21 +127,12 @@ impl Panel for ShellPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document;
-        let index = doc.active_layer();
-        let Some((layer, scene)) = doc
-            .layers()
-            .get(index)
-            .filter(|l| !l.removed)
-            .and_then(|l| Some((l, l.mesh_scene()?)))
-        else {
-            ui.label(
-                egui::RichText::new(
-                    "Make a mesh layer active to split off the faces that can't be seen \
-                     from outside, such as the inside of a scanned building.",
-                )
-                .small()
-                .weak(),
-            );
+        let Some((index, layer, scene)) = widgets::active_mesh_layer(
+            ui,
+            doc,
+            "Make a mesh layer active to split off the faces that can't be seen from \
+             outside, such as the inside of a scanned building.",
+        ) else {
             return;
         };
         let key = Key {

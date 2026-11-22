@@ -438,7 +438,8 @@ In `gw-plugin-kit`:
 - `widgets`: compact fields for the options bar, `PanelJob`, `format_count` ("1 234 567"),
   `add_unless` (greys a control out with the reason as its tooltip: a disabled control
   should always say what it waits for), `advanced` (a closed section for the settings
-  most people leave alone), `axis_stripe` (an X/Y/Z field's axis color).
+  most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
+  `active_mesh_layer` (the active layer if it's a mesh layer, or a hint to make one active).
 
 ## Testing
 

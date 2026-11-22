@@ -60,6 +60,8 @@ only.
   `BarButton`: an icon, a label, an order), and the viewport's right-click menu lists
   it. The bar's buttons come from the Edit Menu and View Menu plugins this way now,
   rather than from names the app knew.
+- **`gw_plugin_kit::widgets::active_mesh_layer`** gives a panel that works on mesh
+  layers the active one, or shows a hint saying what to make active and why.
 
 ## 0.3.1
 
