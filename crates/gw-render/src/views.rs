@@ -282,18 +282,7 @@ impl ViewRenders {
                 };
                 for y in 0..h {
                     for x in 0..w {
-                        let texel = at(x, y);
-                        let (weighted, alpha) = if self.format == wgpu::TextureFormat::Rg32Float {
-                            let f =
-                                |k: usize| f32::from_le_bytes(texel[k..k + 4].try_into().unwrap());
-                            (f(0), f(4))
-                        } else {
-                            let f = |k: usize| {
-                                half::f16::from_le_bytes(texel[k..k + 2].try_into().unwrap())
-                                    .to_f32()
-                            };
-                            (f(0), f(2))
-                        };
+                        let (weighted, alpha) = depth_texel(self.format, at(x, y));
                         map.weighted.push(weighted);
                         map.alpha.push(alpha);
                     }
@@ -332,6 +321,18 @@ fn texel_bytes(format: wgpu::TextureFormat) -> u32 {
     match format {
         wgpu::TextureFormat::Rg32Float | wgpu::TextureFormat::Rgba16Float => 8,
         _ => 4,
+    }
+}
+
+/// A texel of an `Rg32Float` or `Rgba16Float` depth target: the
+/// coverage-weighted depth and the coverage (its first two channels).
+fn depth_texel(format: wgpu::TextureFormat, texel: &[u8]) -> (f32, f32) {
+    if format == wgpu::TextureFormat::Rg32Float {
+        let f = |k: usize| f32::from_le_bytes(texel[k..k + 4].try_into().unwrap());
+        (f(0), f(4))
+    } else {
+        let f = |k: usize| half::f16::from_le_bytes(texel[k..k + 2].try_into().unwrap()).to_f32();
+        (f(0), f(2))
     }
 }
 
@@ -632,38 +633,40 @@ mod tests {
             let rendered = run(&device, &queue, &renderer, &mut splats, &frame, job);
             let map = render.finish(depth_of(rendered.into_iter().next().unwrap()));
             let (mut checked, mut holes) = (0, 0);
-            for y in (2..map.height - 2).step_by(3) {
-                for x in (2..map.width - 2).step_by(3) {
-                    let pixel = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-                    // Where the pixel's ray meets the wall's plane.
-                    let ray = render.lens.ray(pixel).unwrap();
-                    let o = view.pose.center();
-                    let dir = view.pose.to_world_direction(ray);
-                    let t = (5.0 - o.z) / dir.z;
-                    let hit = o + dir * t;
-                    let z = view.pose.to_camera(hit).z as f32;
-                    // Well inside the wall or well inside the hole: the
-                    // edge splats reach 2√2 σ ≈ 0.14 past their centers.
-                    let inside = |lo: f64, hi: f64, m: f64| {
-                        (lo + m..hi - m).contains(&hit.x) && (lo + m..hi - m).contains(&hit.y)
-                    };
-                    if inside(1.0, 2.0, 0.2) {
-                        holes += 1;
-                        assert!(
-                            map.alpha[(y * map.width + x) as usize] < 0.1,
-                            "hole at {x}, {y}"
-                        );
-                    } else if inside(-4.0, 4.0, 0.3) && !inside(1.0, 2.0, -0.3) {
-                        checked += 1;
-                        let got = map.solid(x, y).unwrap_or_else(|| {
-                            panic!("{format:?} {:?}: no surface at {x}, {y}", lens.model)
-                        });
-                        assert!(
-                            (got - z).abs() < tolerance * z,
-                            "{format:?} {:?} at {x}, {y}: {got} vs {z}",
-                            lens.model
-                        );
-                    }
+            // Every third pixel, away from the edges.
+            let every_third = |n: u32| (2..n - 2).step_by(3);
+            let pixels =
+                every_third(map.height).flat_map(|y| every_third(map.width).map(move |x| (x, y)));
+            for (x, y) in pixels {
+                let pixel = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                // Where the pixel's ray meets the wall's plane.
+                let ray = render.lens.ray(pixel).unwrap();
+                let o = view.pose.center();
+                let dir = view.pose.to_world_direction(ray);
+                let t = (5.0 - o.z) / dir.z;
+                let hit = o + dir * t;
+                let z = view.pose.to_camera(hit).z as f32;
+                // Well inside the wall or well inside the hole: the
+                // edge splats reach 2√2 σ ≈ 0.14 past their centers.
+                let inside = |lo: f64, hi: f64, m: f64| {
+                    (lo + m..hi - m).contains(&hit.x) && (lo + m..hi - m).contains(&hit.y)
+                };
+                if inside(1.0, 2.0, 0.2) {
+                    holes += 1;
+                    assert!(
+                        map.alpha[(y * map.width + x) as usize] < 0.1,
+                        "hole at {x}, {y}"
+                    );
+                } else if inside(-4.0, 4.0, 0.3) && !inside(1.0, 2.0, -0.3) {
+                    checked += 1;
+                    let got = map.solid(x, y).unwrap_or_else(|| {
+                        panic!("{format:?} {:?}: no surface at {x}, {y}", lens.model)
+                    });
+                    assert!(
+                        (got - z).abs() < tolerance * z,
+                        "{format:?} {:?} at {x}, {y}: {got} vs {z}",
+                        lens.model
+                    );
                 }
             }
             assert!(checked > 500 && holes > 10, "{checked} {holes}");
