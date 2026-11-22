@@ -734,6 +734,19 @@ fn grid_and_origin_axes_toggle() {
 }
 
 #[test]
+fn each_standard_view_looks_from_its_own_side() {
+    use gw_plugin_api::StandardView;
+    let sides = StandardView::ALL.map(orientation::direction);
+    for (i, side) in sides.iter().enumerate() {
+        assert_eq!(side.abs().max_element(), 1.0, "an axis");
+        assert_eq!(sides.iter().filter(|other| *other == side).count(), 1);
+        // ALL lists each side, then its opposite.
+        let opposite = sides[i ^ 1];
+        assert_eq!(*side, -opposite, "{:?}", StandardView::ALL[i]);
+    }
+}
+
+#[test]
 fn view_cube_click_picks_a_side_and_drag_orbits() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

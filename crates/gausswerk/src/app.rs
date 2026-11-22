@@ -45,8 +45,7 @@ use gw_core::{Command, DepthLimit, Document, History, SplatCloud, StateCounts};
 use gw_plugin_api::{Busy, CameraMove, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
-    FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, StandardView,
-    ViewportTarget,
+    FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
 
 use crate::lighting;
@@ -780,20 +779,12 @@ impl GausswerkApp {
     }
 
     fn move_camera(&mut self, camera_move: CameraMove) {
-        use gw_plugin_api::StandardView as Side;
         match camera_move {
             CameraMove::FrameScene => self.frame_scene(),
             CameraMove::FrameSelection if self.target.stats.is_some() => self.frame_selection(),
             CameraMove::FrameSelection => self.frame_scene(),
             CameraMove::ToggleProjection => self.camera.toggle_projection(),
-            CameraMove::Look(side) => self.camera.set_standard_view(match side {
-                Side::Front => StandardView::Front,
-                Side::Back => StandardView::Back,
-                Side::Left => StandardView::Left,
-                Side::Right => StandardView::Right,
-                Side::Top => StandardView::Top,
-                Side::Bottom => StandardView::Bottom,
-            }),
+            CameraMove::Look(side) => self.camera.look_from(orientation::direction(side)),
         }
     }
 

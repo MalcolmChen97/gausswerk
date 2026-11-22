@@ -36,63 +36,6 @@ pub enum Projection {
     Orthographic,
 }
 
-/// A view along one of the scene's axes, relative to [`OrbitCamera::up`].
-/// Front looks along −Z of the Y-up frame (along +Y in a +Z-up scene, as in
-/// Blender).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StandardView {
-    Front,
-    Back,
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl StandardView {
-    pub const ALL: [StandardView; 6] = [
-        Self::Front,
-        Self::Back,
-        Self::Left,
-        Self::Right,
-        Self::Top,
-        Self::Bottom,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Front => "Front",
-            Self::Back => "Back",
-            Self::Left => "Left",
-            Self::Right => "Right",
-            Self::Top => "Top",
-            Self::Bottom => "Bottom",
-        }
-    }
-
-    /// The side this view looks from: the direction from the target to the
-    /// eye, in the canonical Y-up frame (Front is +Z, Right +X, Top +Y).
-    pub fn direction(self) -> Vec3 {
-        let (yaw, pitch) = self.angles();
-        let (sy, cy) = yaw.sin_cos();
-        let (sp, cp) = pitch.sin_cos();
-        Vec3::new(sy * cp, sp, cy * cp)
-    }
-
-    /// Yaw and pitch of a camera looking from this side.
-    fn angles(self) -> (f32, f32) {
-        use std::f32::consts::{FRAC_PI_2, PI};
-        match self {
-            Self::Front => (0.0, 0.0),
-            Self::Back => (PI, 0.0),
-            Self::Left => (-FRAC_PI_2, 0.0),
-            Self::Right => (FRAC_PI_2, 0.0),
-            Self::Top => (0.0, FRAC_PI_2),
-            Self::Bottom => (0.0, -FRAC_PI_2),
-        }
-    }
-}
-
 impl Default for OrbitCamera {
     fn default() -> Self {
         Self {
@@ -181,9 +124,13 @@ impl OrbitCamera {
         };
     }
 
-    /// Looks at the target from one side, keeping the target and distance.
-    pub fn set_standard_view(&mut self, view: StandardView) {
-        (self.yaw, self.pitch) = view.angles();
+    /// Looks at the target from `direction` (from the target towards the eye,
+    /// in the canonical Y-up frame), keeping the target and distance. Straight
+    /// up or down, the yaw is 0, so the view's top is the frame's −Z.
+    pub fn look_from(&mut self, direction: Vec3) {
+        let d = direction.normalize();
+        self.yaw = d.x.atan2(d.z);
+        self.pitch = d.y.clamp(-1.0, 1.0).asin();
     }
 
     /// Rotates by a drag of `dx`, `dy` radians.
@@ -349,20 +296,26 @@ mod tests {
     }
 
     #[test]
-    fn standard_view_direction_points_at_the_eye() {
+    fn looking_from_a_direction_puts_the_eye_there() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let directions = axes
+            .into_iter()
+            .flat_map(|axis| [axis, -axis])
+            .chain([Vec3::new(1.0, 2.0, -3.0), Vec3::new(-0.5, -0.2, 0.1)]);
         for up in UpAxis::ALL {
-            for view in StandardView::ALL {
+            for direction in directions.clone() {
                 let mut cam = OrbitCamera {
                     up,
                     ..Default::default()
                 };
-                cam.set_standard_view(view);
+                cam.look_from(direction);
                 let to_eye = up.to_y_up() * (cam.eye() - cam.target).normalize();
-                assert!(to_eye.abs_diff_eq(view.direction(), 1e-5), "{view:?}");
+                assert!(
+                    to_eye.abs_diff_eq(direction.normalize(), 1e-5),
+                    "{direction}"
+                );
             }
         }
-        assert_eq!(StandardView::Front.direction().round(), Vec3::Z);
-        assert_eq!(StandardView::Right.direction().round(), Vec3::X);
     }
 
     #[test]
@@ -387,9 +340,10 @@ mod tests {
     }
 
     #[test]
-    fn standard_views_look_along_the_axes() {
-        // In a +Z-up scene: Front looks along +Y, Right along -X, Top down -Z
-        // with +Y up on screen, as in Blender.
+    fn views_from_the_axes_look_as_in_blender() {
+        // In a +Z-up scene, from the front (canonical +Z) looks along +Y, from
+        // the right (+X) along -X, from the top (+Y) down -Z with +Y up on
+        // screen, as in Blender.
         let mut cam = OrbitCamera {
             up: UpAxis::PosZ,
             ..Default::default()
@@ -397,12 +351,12 @@ mod tests {
         let forward = |cam: &OrbitCamera| -cam.view_matrix().row(2).truncate();
         let screen_up = |cam: &OrbitCamera| cam.view_matrix().row(1).truncate();
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
-        cam.set_standard_view(StandardView::Front);
+        cam.look_from(Vec3::Z);
         assert!(close(forward(&cam), Vec3::Y), "{}", forward(&cam));
         assert!(close(screen_up(&cam), Vec3::Z));
-        cam.set_standard_view(StandardView::Right);
+        cam.look_from(Vec3::X);
         assert!(close(forward(&cam), -Vec3::X), "{}", forward(&cam));
-        cam.set_standard_view(StandardView::Top);
+        cam.look_from(Vec3::Y);
         assert!(close(forward(&cam), -Vec3::Z), "{}", forward(&cam));
         assert!(close(screen_up(&cam), Vec3::Y), "{}", screen_up(&cam));
         // Straight down, the target is still straight ahead.

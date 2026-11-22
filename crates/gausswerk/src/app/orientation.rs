@@ -4,8 +4,9 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use glam::{Mat4, Vec3};
+use gw_plugin_api::StandardView;
+use gw_render::OrbitCamera;
 use gw_render::grid::AXIS_COLORS;
-use gw_render::{OrbitCamera, StandardView};
 
 use super::GausswerkApp;
 
@@ -72,6 +73,20 @@ impl Projector {
                 self.rect.top() + (1.0 - ndc.y) * 0.5 * self.rect.height(),
             )
         })
+    }
+}
+
+/// The side `view` looks from: the direction from the target towards the
+/// eye, in the camera's canonical Y-up frame. Front is +Z, so the view looks
+/// along −Z of that frame (along +Y in a +Z-up scene, as in Blender).
+pub(super) fn direction(view: StandardView) -> Vec3 {
+    match view {
+        StandardView::Front => Vec3::Z,
+        StandardView::Back => Vec3::NEG_Z,
+        StandardView::Left => Vec3::NEG_X,
+        StandardView::Right => Vec3::X,
+        StandardView::Top => Vec3::Y,
+        StandardView::Bottom => Vec3::NEG_Y,
     }
 }
 
@@ -160,7 +175,7 @@ impl GausswerkApp {
         // The faces turned towards the viewer, with their corners on screen.
         let mut faces = Vec::new();
         for view in StandardView::ALL {
-            let normal = view.direction();
+            let normal = direction(view);
             let facing = canonical_to_view(&self.camera, normal).z;
             if facing <= MIN_FACING {
                 continue;
@@ -197,7 +212,7 @@ impl GausswerkApp {
         } else if response.clicked()
             && let Some(view) = hovered
         {
-            self.camera.set_standard_view(view);
+            self.camera.look_from(direction(view));
         }
 
         // Quiet until the pointer comes near, then it eases in.

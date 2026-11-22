@@ -26,7 +26,7 @@ mod target;
 mod values;
 pub mod views;
 
-pub use camera::{OrbitCamera, Projection, StandardView, UpAxis};
+pub use camera::{OrbitCamera, Projection, UpAxis};
 pub use grid::{GridFrame, GridRenderer};
 pub use placement::LayerParams;
 pub use relight::Relight;
