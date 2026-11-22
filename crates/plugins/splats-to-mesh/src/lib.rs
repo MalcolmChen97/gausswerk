@@ -423,6 +423,10 @@ impl Panel for MeshPanel {
 }
 
 impl MeshPanel {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the panel's settings, section by section"
+    )]
     fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
         ui.horizontal(|ui| {
             for subject in Subject::ALL {

@@ -576,7 +576,10 @@ fn inverse(m: [f32; 3]) -> [f32; 3] {
 /// The squared error between what the footprint `p` lets through with the
 /// neighbours (`rest`) and the `target`, with its gradient `Jᵀr` and the
 /// Gauss–Newton matrix `JᵀJ`.
-#[allow(clippy::needless_range_loop)] // Indices read better in matrix code.
+#[expect(
+    clippy::needless_range_loop,
+    reason = "indices read better in matrix code"
+)]
 fn evaluate(
     frame: &Frame,
     target: &[f32; SAMPLES],
@@ -659,7 +662,10 @@ fn evaluate(
 /// what's seen, and the fit alone would let it drift anywhere (shrink to
 /// nothing, then leave a hole the next round). A weak pull back to `start`
 /// ([`PRIOR`] per parameter) keeps it where the data doesn't decide.
-#[allow(clippy::needless_range_loop)] // Indices read better in matrix code.
+#[expect(
+    clippy::needless_range_loop,
+    reason = "indices read better in matrix code"
+)]
 fn solve(frame: &Frame, target: &[f32; SAMPLES], rest: &[f32; SAMPLES], start: Params) -> Params {
     let start = start.clamped(frame);
     // Offsets count in units of the grid's half size.
@@ -711,7 +717,10 @@ fn solve(frame: &Frame, target: &[f32; SAMPLES], rest: &[f32; SAMPLES], start: P
 
 /// Solves `a x = b` by Gaussian elimination with partial pivoting; `None`
 /// if `a` is singular.
-#[allow(clippy::needless_range_loop)] // Indices read better in matrix code.
+#[expect(
+    clippy::needless_range_loop,
+    reason = "indices read better in matrix code"
+)]
 fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     for col in 0..6 {
         let pivot = (col..6).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;

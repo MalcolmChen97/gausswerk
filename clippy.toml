@@ -11,3 +11,10 @@ disallowed-methods = [
     { path = "transform_gizmo_egui::GizmoExt::interact", reason = "it puts a widget under the cursor every frame, which steals the viewport's drags: use gw_plugin_kit::gizmo::interact" },
     { path = "wgpu::Adapter::request_device", reason = "tests share one device per test binary (NVIDIA deadlocks on devices created side by side): use gw-render's test device() or the app tests' shared_gpu()" },
 ]
+
+# The complexity lints' thresholds (`[workspace.lints]` says which are on):
+# where the code stood when they were set, to be lowered as it's split.
+too-many-lines-threshold = 200
+# Blocks inside a function's body, for the crates without UI that turn
+# `excessive_nesting` on. Loops over a grid's neighbours reach 6 honestly.
+excessive-nesting-threshold = 7

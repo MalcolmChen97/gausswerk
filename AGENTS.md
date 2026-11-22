@@ -72,6 +72,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   (a test in `app/conventions.rs`, a `clippy.toml` entry) along with the fix. Exceptions
   in either say why, each. Lint levels for every crate go in the root `Cargo.toml`'s
   `[workspace.lints]`, with why; each crate takes them with `[lints] workspace = true`.
+  The crates without UI also turn on `excessive_nesting` at their roots. A function over
+  `clippy.toml`'s complexity thresholds says why in an `#[expect(.., reason = "..")]`:
+  lower a threshold once the functions over it are split.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its

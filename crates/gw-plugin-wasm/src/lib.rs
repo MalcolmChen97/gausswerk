@@ -47,8 +47,10 @@ mod job;
 #[cfg(web_threads)]
 mod lane;
 mod manifest;
-// Used on wcmp only; its tests run everywhere.
-#[cfg_attr(not(wcmp), allow(dead_code))]
+#[cfg_attr(
+    not(wcmp),
+    allow(dead_code, reason = "used on wcmp only; its tests run everywhere")
+)]
 mod memory;
 mod mesh;
 mod panel;
@@ -214,7 +216,13 @@ pub struct PluginHost {
     limits: Limits,
     /// Where compiled plugins are kept between runs, if anywhere. Not on
     /// wcmp, where the browser compiles them.
-    #[cfg_attr(wcmp, allow(dead_code))]
+    #[cfg_attr(
+        wcmp,
+        allow(
+            dead_code,
+            reason = "the browser compiles plugins on wcmp, so none are cached"
+        )
+    )]
     cache: Option<PathBuf>,
     /// Where calls are marked while they run, on wcmp, if anywhere.
     #[cfg(wcmp)]
@@ -594,7 +602,14 @@ impl Prepared {
     /// Its calls (asking what it adds, and all later ones) don't wait.
     #[cfg(wcmp)]
     pub async fn start_async(
-        #[cfg_attr(not(web_threads), allow(unused_mut))] mut self,
+        #[cfg_attr(
+            not(web_threads),
+            allow(
+                unused_mut,
+                reason = "only the threaded web build gives the plugin a lane"
+            )
+        )]
+        mut self,
     ) -> engine::Result<WasmPlugin> {
         let mut store = Store::new(&self.linked.engine, self.template.state())?;
         let linked = &self.linked;

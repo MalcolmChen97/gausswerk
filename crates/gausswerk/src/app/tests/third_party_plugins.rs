@@ -58,6 +58,10 @@ fn an_inactive_tool_draws_its_overlay() {
 /// example-plugin`.)
 #[cfg(feature = "example-plugin")]
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "an end-to-end test, its steps and checks in order"
+)]
 fn the_example_plugins_panels_and_menu_item_work() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");

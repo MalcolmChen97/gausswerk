@@ -836,6 +836,10 @@ struct NormalSample {
     clippy::too_many_arguments,
     reason = "the mesh, the views and the lattice it is fitted to are separate inputs of one step"
 )]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "gathers the samples in the box of cells around each vertex"
+)]
 pub(super) fn sharpen(
     grid: &Grid,
     maps: &ViewMaps,

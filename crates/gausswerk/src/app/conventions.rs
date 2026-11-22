@@ -218,6 +218,36 @@ fn crates_take_the_workspace_lints() {
     }
 }
 
+/// The crates without UI turn on `clippy::excessive_nesting` at their
+/// roots: the workspace leaves it off, as in UI code it flags egui's nested
+/// closures (the root `Cargo.toml` says so), and a new crate would
+/// otherwise go without it. A crate is UI if it links egui or the plugin
+/// API, which hands plugins egui's types.
+#[test]
+fn crates_without_ui_lint_nesting() {
+    let is_ui = |dep: &Dependency| {
+        dep.linked && (dep.name.contains("egui") || dep.name == "eframe")
+            || dep.name.starts_with("gw-plugin")
+    };
+    let mut checked = 0;
+    for (name, dir) in crates() {
+        if dependencies(&dir.join("Cargo.toml")).iter().any(is_ui) {
+            continue;
+        }
+        let roots = ["src/lib.rs", "src/main.rs"].map(|r| dir.join(r));
+        for root in roots.iter().filter(|r| r.exists()) {
+            let text = std::fs::read_to_string(root).unwrap();
+            assert!(
+                text.contains("#![warn(clippy::excessive_nesting)]"),
+                "{name} has no UI, so {} needs `#![warn(clippy::excessive_nesting)]`",
+                root.display()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 8, "only {checked} crate roots without UI found");
+}
+
 /// The app doesn't find plugins' tools, panels or menu items by name: a
 /// third party's couldn't be offered that way, and a renamed one would
 /// go missing without a word. So no string in its code (outside tests)

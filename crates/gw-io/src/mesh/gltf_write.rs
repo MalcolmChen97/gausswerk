@@ -501,6 +501,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "a test checking each part of the scene it reads back"
+    )]
     fn scene_reads_back_as_written() {
         let scene = textured_scene();
         let mut bytes = Vec::new();

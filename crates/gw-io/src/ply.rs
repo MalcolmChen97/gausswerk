@@ -666,6 +666,10 @@ impl<'a> Body<'a> {
 /// coordinates (per vertex, or per face corner as MeshLab writes them), and
 /// polygon faces. A texture named in a `comment TextureFile` line is loaded
 /// through `resolve`.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "reads each element's properties by type in one pass"
+)]
 pub fn read_mesh_ply(
     data: &[u8],
     resolve: crate::mesh::Resolver,

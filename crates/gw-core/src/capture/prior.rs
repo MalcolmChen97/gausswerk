@@ -264,6 +264,10 @@ struct Correction {
 }
 
 impl Correction {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "fills the gaps ring by ring, from the 3 × 3 cells around each"
+    )]
     fn fit(w: u32, h: u32, ratios: impl Iterator<Item = (u32, f32)>) -> Self {
         let size = w.max(h).div_ceil(REGIONS).max(1);
         let n = [w.div_ceil(size), h.div_ceil(size)];

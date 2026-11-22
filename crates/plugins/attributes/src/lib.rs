@@ -700,6 +700,11 @@ fn axis_color(attribute: Attribute, t: f32) -> Option<Color32> {
 /// from empty space a new range, near an end that end. Dragging past an
 /// edge leaves that end open. Double-click resets the range. Returns the
 /// drag in progress and whether the range is being dragged.
+#[expect(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "dragging the range and drawing it share the layout's closures, which a struct would have to hold to split them"
+)]
 fn histogram_ui(
     ui: &mut egui::Ui,
     rule: &mut Rule,

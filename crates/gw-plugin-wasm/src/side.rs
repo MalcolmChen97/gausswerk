@@ -79,7 +79,13 @@ thread_local! {
     static SIDES: RefCell<HashMap<u64, Entry>> = RefCell::default();
 }
 
-#[cfg_attr(web_threads, allow(dead_code))]
+#[cfg_attr(
+    web_threads,
+    allow(
+        dead_code,
+        reason = "in the threaded web build the side instance starts on the plugin's worker (`lane.rs`)"
+    )
+)]
 const STARTING: &str = "its formats and jobs are still starting: try again in a moment";
 const STARTING_AGAIN: &str =
     "its formats and jobs are starting again after it stopped: try again in a moment";
@@ -110,7 +116,13 @@ impl Drop for Key {
 /// Makes `key`'s side instance from `source`, waiting for the browser.
 /// Failing doesn't stop the plugin starting: its formats and jobs then fail,
 /// saying why.
-#[cfg_attr(web_threads, allow(dead_code))]
+#[cfg_attr(
+    web_threads,
+    allow(
+        dead_code,
+        reason = "in the threaded web build the side instance starts on the plugin's worker (`lane.rs`)"
+    )
+)]
 pub(crate) async fn start(key: &Key, source: Source) {
     let source = Rc::new(source);
     SIDES.with(|sides| {

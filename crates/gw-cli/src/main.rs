@@ -8,6 +8,10 @@
 //! gwcli run "scans/*.ply" --up=-y:+z -o "out/{stem}.spz"
 //! ```
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 mod info;
 mod run;
 mod scene;

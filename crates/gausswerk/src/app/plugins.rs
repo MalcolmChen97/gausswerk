@@ -21,7 +21,10 @@ use super::GausswerkApp;
 /// clipboard's Cut/Copy/Paste come first in the Edit menu, and
 /// Select by Attributes… joins the edit menu's selection group.
 pub(crate) fn registry() -> Registry {
-    #[allow(unused_mut)] // With no plugin features on.
+    #[allow(
+        unused_mut,
+        reason = "with no plugin features on, nothing is registered"
+    )]
     let mut registry = Registry::default();
     #[cfg(feature = "plugin-select")]
     registry.register(gw_plugin_select::SelectPlugin);

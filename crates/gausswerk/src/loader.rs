@@ -290,13 +290,16 @@ impl Loader {
 
     /// Reads and writes with `formats` from now on: the registry's, after a
     /// plugin registered late (a sandboxed one the user allowed).
-    #[cfg_attr(not(feature = "wasm-plugins"), expect(dead_code))]
+    #[cfg_attr(
+        not(feature = "wasm-plugins"),
+        expect(dead_code, reason = "only sandboxed plugins register formats late")
+    )]
     pub fn set_formats(&mut self, formats: Formats) {
         self.formats = formats;
     }
 
     /// Whether a file is being read or written (tests wait for that).
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests wait for it"))]
     pub fn is_busy(&self) -> bool {
         self.pending > 0
     }

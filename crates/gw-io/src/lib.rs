@@ -1,5 +1,9 @@
 //! Importers and exporters for splat formats (PLY, .splat, .spz, ...) and meshes (glTF, OBJ).
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 pub mod atomic;
 pub mod capture;
 pub mod colmap;

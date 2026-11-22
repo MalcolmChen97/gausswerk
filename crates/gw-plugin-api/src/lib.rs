@@ -698,7 +698,10 @@ pub struct SelectionKey(u64);
 
 impl SelectionKey {
     /// A key no other operation has.
-    #[expect(clippy::new_without_default)]
+    #[expect(
+        clippy::new_without_default,
+        reason = "each call makes a new key, which a `Default` would hide"
+    )]
     pub fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))

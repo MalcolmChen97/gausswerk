@@ -18,6 +18,10 @@ use crate::viewport::NavigationSettings;
 use crate::walk::WalkSettings;
 
 impl GausswerkApp {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the menu bar's menus one after another, flat; a function per menu would split it"
+    )]
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {

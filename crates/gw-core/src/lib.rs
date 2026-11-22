@@ -1,5 +1,9 @@
 //! Core data model for Gausswerk. Deliberately free of any GPU or UI dependency.
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 pub mod align;
 pub mod attributes;
 pub mod bake;

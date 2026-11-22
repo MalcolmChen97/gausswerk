@@ -838,6 +838,10 @@ mod tests {
     /// vertices within the mesh's bounds), cut off at 0.5 scene units.
     #[test]
     #[ignore = "needs GAUSSWERK_TEST_PROJECT or _SPLATS, and GAUSSWERK_TEST_CAPTURE"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a real-scene test, its steps in order"
+    )]
     fn real_mesh_with_views() {
         use gw_core::Document;
         use gw_core::capture::depth::{ViewMap, ViewMaps};
@@ -1492,6 +1496,10 @@ mod tests {
             })
         }
 
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "a test grid's lookup, over the 3 × 3 × 3 cells around a point"
+        )]
         fn nearest(&self, q: Vec3) -> f32 {
             let c = (q / self.cell).floor().as_ivec3();
             let mut best = self.cell;

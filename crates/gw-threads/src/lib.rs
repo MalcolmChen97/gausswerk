@@ -22,6 +22,10 @@
 //! and a parallel loop the UI thread runs must not lock one either: its
 //! pieces run on workers at the same time.
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 /// The work handed to [`spawn`] panicked (on the web: or its worker failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crashed;

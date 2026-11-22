@@ -217,7 +217,7 @@ impl GausswerkApp {
         let mut saved = persisted::load(cc.storage);
         #[cfg_attr(
             not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
-            expect(unused_mut)
+            expect(unused_mut, reason = "only native sandboxed plugins add approvals")
         )]
         let mut plugin_approvals = saved
             .as_mut()
@@ -232,9 +232,14 @@ impl GausswerkApp {
         #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
         let sandboxed = sandboxed::SandboxedPlugins::load_from_storage(&cc.egui_ctx);
 
-        // Only mutated on native, where a file can be passed on the command
-        // line (not in tests, whose arguments are the test runner's).
-        #[cfg_attr(any(target_arch = "wasm32", test), expect(unused_mut))]
+        // Not in tests, whose arguments are the test runner's.
+        #[cfg_attr(
+            any(target_arch = "wasm32", test),
+            expect(
+                unused_mut,
+                reason = "only the native app opens a file named on its command line"
+            )
+        )]
         let mut loader = Loader::new(crate::loader::Formats::of(&registry));
         #[cfg(not(any(target_arch = "wasm32", test)))]
         if let Some(path) = std::env::args_os().nth(1) {

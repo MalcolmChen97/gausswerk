@@ -549,6 +549,10 @@ impl SplatRenderer {
         device.limits().max_storage_buffers_per_shader_stage >= 8
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates each of the renderer's pipelines and buffers in turn"
+    )]
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let source = concat!(
             include_str!("project.wgsl"),
@@ -1121,6 +1125,10 @@ impl SplatRenderer {
     /// Updates uniforms and records shading the splats and sorting the visible
     /// ones into `encoder`, unless nothing they depend on changed since the
     /// last call. Call once per frame before [`SplatRenderer::paint`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "records the frame's passes in order: values, pick, selection, projection, colors, sort"
+    )]
     pub fn prepare(
         &self,
         device: &wgpu::Device,

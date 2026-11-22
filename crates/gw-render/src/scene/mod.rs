@@ -460,6 +460,10 @@ pub struct SceneRenderer {
 impl SceneRenderer {
     /// `target_format` is the format of the viewport [`SceneRenderer::paint`]
     /// draws into.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates each of the renderer's pipelines and resources in turn"
+    )]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

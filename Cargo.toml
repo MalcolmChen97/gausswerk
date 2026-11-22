@@ -50,6 +50,25 @@ repository = "https://github.com/Mistale/gausswerk"
 # Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
 # everything), which this lint mistakes for a typo of `(0..n).collect()`.
 single_range_in_vec_init = "allow"
+# Complexity, held where it is and lowered as code is split (thresholds in
+# clippy.toml). A function over them says why in an `#[expect(.., reason)]`.
+# Long functions, the plainest sign of one doing several things.
+too_many_lines = "warn"
+# Branches and nesting weighed together. Clippy's docs doubt its measure,
+# but here it flags only functions that are tangled.
+cognitive_complexity = "warn"
+# Several `bool` parameters read as `f(true, false, true)` at the call: an
+# enum or a struct of named flags says which is which.
+fn_params_excessive_bools = "warn"
+# Every exception says why (AGENTS.md), in the attribute, where clippy
+# shows it.
+allow_attributes_without_reason = "warn"
+# Deep nesting: in UI code it flags egui's nested closures, so it's off
+# here (clippy.toml's threshold would turn it on everywhere) and the crates
+# without UI turn it on at their roots, which `conventions.rs` checks.
+excessive_nesting = "allow"
+# Tried and left out: `struct_excessive_bools`, whose hits are settings
+# structs of checkboxes, fine as they are.
 
 [workspace.dependencies]
 gw-core = { path = "crates/gw-core" }

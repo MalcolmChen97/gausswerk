@@ -200,6 +200,10 @@ impl CollisionSource {
     }
 
     /// Builds the solid cells of tile `key`.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "merges each mesh brick's bits into the tile's, bit by bit"
+    )]
     pub fn build_tile(&self, key: TileKey) -> Tile {
         let cell = self.params.cell;
         let lo = key * TILE - MARGIN;

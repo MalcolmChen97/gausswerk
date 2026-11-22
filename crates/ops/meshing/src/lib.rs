@@ -62,6 +62,10 @@
 //! the rest of the scene blocking is the whole scene's mesh, cut at the
 //! part's edge.
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 mod color;
 mod decimate;
 mod field;

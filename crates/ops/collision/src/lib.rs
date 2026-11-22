@@ -18,6 +18,10 @@
 //! [`CollisionGrid::retain_tiles`]); [`CollisionGrid::build`] builds them all,
 //! for small scenes and tests.
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 mod source;
 mod walker;
 
@@ -366,6 +370,10 @@ impl Coverage {
 /// Clears solid clusters (26-connected) of fewer than `min` cells, except
 /// those reaching the edge of the region `(lo, hi)` (cell columns, as in
 /// [`Coverage`]): they may go on outside it.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "a flood fill over the 3 × 3 × 3 bricks around each"
+)]
 fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize, (lo, hi): (IVec2, IVec2)) {
     if min <= 1 {
         return;

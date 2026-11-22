@@ -278,6 +278,10 @@ fn ranked<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a E
 
 impl GausswerkApp {
     /// Everything the palette lists, in the order shown when nothing is typed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the palette's entries, listed kind by kind"
+    )]
     fn palette_entries(&mut self, ctx: &egui::Context) -> Vec<Entry> {
         let has_doc = self.document.is_some();
         let no_doc = "Open a scene first";

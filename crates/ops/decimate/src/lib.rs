@@ -27,6 +27,10 @@
 //! of its splats (overwritten with the merged one) and flags the others
 //! deleted, so undo is cheap and saving drops them, like any deletion.
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 mod fit;
 
 use glam::{Mat3, Quat, Vec3};
@@ -329,6 +333,10 @@ impl DecimateSource {
     /// Merges splats until `settings.budget` is met (or nothing is left to
     /// merge: splats only merge within their layer), reporting to
     /// `progress`. The command applies the result.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "each splat's nearest neighbours, in a parallel loop over chunks"
+    )]
     pub fn decimate(
         &self,
         settings: &DecimateSettings,

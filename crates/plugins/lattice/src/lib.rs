@@ -467,6 +467,10 @@ impl Tool for LatticeTool {
         });
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "the tool's frame in order: keys, gizmo, point drags, drawing"
+    )]
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.sync(ctx);
         let rect = ctx.response.rect;

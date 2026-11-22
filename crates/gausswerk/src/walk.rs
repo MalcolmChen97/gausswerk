@@ -120,7 +120,13 @@ struct Collision {
 
 /// The channel background tile builds send their tiles back on.
 struct Built {
-    #[cfg_attr(not(threads), expect(dead_code))]
+    #[cfg_attr(
+        not(threads),
+        expect(
+            dead_code,
+            reason = "without threads, tiles are built in place and nothing sends"
+        )
+    )]
     sender: mpsc::Sender<(u64, Tile)>,
     receiver: mpsc::Receiver<(u64, Tile)>,
 }

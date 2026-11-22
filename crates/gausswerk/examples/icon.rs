@@ -8,7 +8,7 @@
 // The app is a binary crate, so the example includes the module's file
 // directly instead of importing it from a library.
 #[path = "../src/icon.rs"]
-#[allow(dead_code)] // WINDOW_ICON_SIZE is the app's.
+#[allow(dead_code, reason = "the module's `WINDOW_ICON_SIZE` is the app's")]
 mod icon;
 
 use image::ExtendedColorType;
