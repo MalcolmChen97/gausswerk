@@ -16,8 +16,8 @@ use gw_core::primitive::SplatStyle;
 
 use super::occlusion::{SkyUniform, sky_views};
 use super::{
-    FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer, lighting_source,
-    mat3_padded,
+    Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer,
+    lighting_source, mat3_padded,
 };
 use crate::LayerParams;
 
@@ -524,13 +524,6 @@ impl SceneRenderer {
         queue: &wgpu::Queue,
         input: BakeInput<'_>,
     ) -> BakeJob {
-        let BakeInput {
-            placement,
-            layer,
-            shadow_casters,
-            lighting,
-            settings,
-        } = input;
         if self.baker.is_none() {
             self.baker = Some(Baker::new(device, self));
         }
@@ -539,102 +532,18 @@ impl SceneRenderer {
         // every frame), drawn and sent at once, as the draw uniforms are
         // shared with the viewport too.
         let mut encoder = device.create_command_encoder(&Default::default());
-        let draws = self.write_draws(device, queue, shadow_casters, Vec3::ZERO);
+        let draws = self.write_draws(device, queue, input.shadow_casters, Vec3::ZERO);
         let baker = self.baker.as_ref().expect("made above");
-
-        // The sun: a shadow map per point of its disc, of the opaque meshes.
-        let mut sun_uniform = SunUniform::zeroed();
-        let mut sun_matrices = Vec::new();
-        if let Some(sun) = lighting
-            .sun
-            .filter(|s| s.shadows && draws.lo.x <= draws.hi.x)
-        {
-            let center = (draws.lo + draws.hi) * 0.5;
-            let radius = ((draws.hi - draws.lo).length() * 0.5).max(1e-3);
-            for (j, dir) in sun_directions(sun.direction, settings.sun_size)
-                .into_iter()
-                .enumerate()
-            {
-                let v = super::sun::region_view(center, radius, dir, SUN_MAP_SIZE, j as u32);
-                let matrix = v.proj * v.view;
-                sun_uniform.matrices[j] = matrix.to_cols_array_2d();
-                sun_matrices.push(matrix);
-            }
-            sun_uniform.params = [
-                sun_matrices.len() as f32,
-                2.0 * radius / SUN_MAP_SIZE as f32,
-                0.0,
-                0.0,
-            ];
-        }
-        let opaque: Vec<(Id, u32)> = draws
-            .items
-            .iter()
-            .filter(|i| !i.key.blend)
-            .map(|i| (i.primitive, i.offset))
-            .collect();
-        let sun_maps = self.bake_depth_maps(
-            device,
-            &mut encoder,
-            &baker.map_pipeline,
-            &self.draw_bind_group,
-            &opaque,
-            &sun_matrices,
-            SUN_MAP_SIZE,
-            "bake sun maps",
-        );
-        let sun_buffer = wgpu::util::DeviceExt::create_buffer_init(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("bake sun"),
-                contents: bytemuck::bytes_of(&sun_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-        );
-
-        // The sky: maps of the meshes that block it (as contact shadows
-        // pick them) over them and the samples, from directions all over the
-        // upper hemisphere.
-        let casters = self.sky_casters(shadow_casters);
-        let mut sky_uniform = SkyUniform::zeroed();
-        let mut sky_matrices = Vec::new();
-        let caster_draws = draw_buffer(
-            device,
-            &self.draw_layout,
-            self.draw_stride,
-            (casters.uniforms.len() as u64 / self.draw_stride).max(1),
-        );
-        if settings.sky_occlusion && !casters.items.is_empty() {
-            queue.write_buffer(&caster_draws.0, 0, &casters.uniforms);
-            let (lo, hi) = placement
-                .samples
-                .iter()
-                .fold((casters.lo, casters.hi), |(lo, hi), s| {
-                    (lo.min(s.position), hi.max(s.position))
-                });
-            let up = (lighting.environment_rotation.transpose() * Vec3::Y).normalize();
-            let views = sky_views(lo, hi, up, 0.0, 0.0, SKY_DIRECTIONS, SKY_MAP_SIZE);
-            sky_uniform = SkyUniform::new(&views, up);
-            sky_matrices = views.iter().map(|v| v.matrix()).collect();
-        }
-        let sky_maps = self.bake_depth_maps(
-            device,
-            &mut encoder,
-            &baker.map_pipeline,
-            &caster_draws.1,
-            &casters.items,
-            &sky_matrices,
-            SKY_MAP_SIZE,
-            "bake sky maps",
-        );
-        let sky_buffer = wgpu::util::DeviceExt::create_buffer_init(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("bake sky"),
-                contents: bytemuck::bytes_of(&sky_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-        );
+        let (sun_maps, sun_buffer) =
+            self.bake_sun_maps(device, &mut encoder, baker, &draws, &input);
+        let (sky_maps, sky_buffer) = self.bake_sky_maps(device, queue, &mut encoder, baker, &input);
+        let BakeInput {
+            placement,
+            layer,
+            lighting,
+            settings,
+            ..
+        } = input;
 
         let camera = FrameCamera {
             view_proj: glam::Mat4::IDENTITY,
@@ -757,6 +666,123 @@ impl SceneRenderer {
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|e| e.to_string())?;
         }
+    }
+
+    /// The sun's maps for a bake: a shadow map per point of its disc, of
+    /// the opaque meshes in `draws`, and their uniform.
+    fn bake_sun_maps(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        baker: &Baker,
+        draws: &Draws,
+        input: &BakeInput<'_>,
+    ) -> (wgpu::TextureView, wgpu::Buffer) {
+        let mut sun_uniform = SunUniform::zeroed();
+        let mut sun_matrices = Vec::new();
+        if let Some(sun) = input
+            .lighting
+            .sun
+            .filter(|s| s.shadows && draws.lo.x <= draws.hi.x)
+        {
+            let center = (draws.lo + draws.hi) * 0.5;
+            let radius = ((draws.hi - draws.lo).length() * 0.5).max(1e-3);
+            for (j, dir) in sun_directions(sun.direction, input.settings.sun_size)
+                .into_iter()
+                .enumerate()
+            {
+                let v = super::sun::region_view(center, radius, dir, SUN_MAP_SIZE, j as u32);
+                let matrix = v.proj * v.view;
+                sun_uniform.matrices[j] = matrix.to_cols_array_2d();
+                sun_matrices.push(matrix);
+            }
+            sun_uniform.params = [
+                sun_matrices.len() as f32,
+                2.0 * radius / SUN_MAP_SIZE as f32,
+                0.0,
+                0.0,
+            ];
+        }
+        let opaque: Vec<(Id, u32)> = draws
+            .items
+            .iter()
+            .filter(|i| !i.key.blend)
+            .map(|i| (i.primitive, i.offset))
+            .collect();
+        let sun_maps = self.bake_depth_maps(
+            device,
+            encoder,
+            &baker.map_pipeline,
+            &self.draw_bind_group,
+            &opaque,
+            &sun_matrices,
+            SUN_MAP_SIZE,
+            "bake sun maps",
+        );
+        let sun_buffer = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake sun"),
+                contents: bytemuck::bytes_of(&sun_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        (sun_maps, sun_buffer)
+    }
+
+    /// The sky's maps for a bake: of the meshes that block it (as contact
+    /// shadows pick them) over them and the samples, from directions all
+    /// over the upper hemisphere, and their uniform.
+    fn bake_sky_maps(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        baker: &Baker,
+        input: &BakeInput<'_>,
+    ) -> (wgpu::TextureView, wgpu::Buffer) {
+        let casters = self.sky_casters(input.shadow_casters);
+        let mut sky_uniform = SkyUniform::zeroed();
+        let mut sky_matrices = Vec::new();
+        let caster_draws = draw_buffer(
+            device,
+            &self.draw_layout,
+            self.draw_stride,
+            (casters.uniforms.len() as u64 / self.draw_stride).max(1),
+        );
+        if input.settings.sky_occlusion && !casters.items.is_empty() {
+            queue.write_buffer(&caster_draws.0, 0, &casters.uniforms);
+            let (lo, hi) = input
+                .placement
+                .samples
+                .iter()
+                .fold((casters.lo, casters.hi), |(lo, hi), s| {
+                    (lo.min(s.position), hi.max(s.position))
+                });
+            let up = (input.lighting.environment_rotation.transpose() * Vec3::Y).normalize();
+            let views = sky_views(lo, hi, up, 0.0, 0.0, SKY_DIRECTIONS, SKY_MAP_SIZE);
+            sky_uniform = SkyUniform::new(&views, up);
+            sky_matrices = views.iter().map(|v| v.matrix()).collect();
+        }
+        let sky_maps = self.bake_depth_maps(
+            device,
+            encoder,
+            &baker.map_pipeline,
+            &caster_draws.1,
+            &casters.items,
+            &sky_matrices,
+            SKY_MAP_SIZE,
+            "bake sky maps",
+        );
+        let sky_buffer = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake sky"),
+                contents: bytemuck::bytes_of(&sky_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        (sky_maps, sky_buffer)
     }
 }
 
