@@ -79,6 +79,37 @@ struct SunGpu {
     draw_group: wgpu::BindGroup,
 }
 
+impl SunGpu {
+    /// The maps, light and draw buffers, with `scene`'s layouts.
+    fn new(device: &wgpu::Device, scene: &SceneRenderer) -> Self {
+        let (draws, draw_group) = draw_buffer(device, &scene.draw_layout, scene.draw_stride, 16);
+        let light = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun shadow light"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sun shadow light"),
+            layout: &scene.shadow.frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: light.as_entire_binding(),
+            }],
+        });
+        let map = depth_map(device, "sun shadow map");
+        Self {
+            splat_map: depth_map(device, "sun shadow map of splats"),
+            map_view: map.create_view(&Default::default()),
+            map,
+            light,
+            light_group,
+            draws,
+            draw_group,
+        }
+    }
+}
+
 /// State of the sun's shadow map for relighting; part of [`SceneRenderer`].
 #[derive(Default)]
 pub(super) struct SunShadows {
@@ -212,31 +243,7 @@ impl SceneRenderer {
             return;
         };
         if self.sun.gpu.is_none() {
-            let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
-            let light = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("sun shadow light"),
-                size: 64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sun shadow light"),
-                layout: &self.shadow.frame_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: light.as_entire_binding(),
-                }],
-            });
-            let map = depth_map(device, "sun shadow map");
-            self.sun.gpu = Some(SunGpu {
-                splat_map: depth_map(device, "sun shadow map of splats"),
-                map_view: map.create_view(&Default::default()),
-                map,
-                light,
-                light_group,
-                draws,
-                draw_group,
-            });
+            self.sun.gpu = Some(SunGpu::new(device, self));
         }
 
         let radius = radius.max(1e-3);
