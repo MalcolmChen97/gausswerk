@@ -133,33 +133,38 @@ impl DirtyChunks {
             }
         }
         if ranges.len() > Self::MAX_RANGES {
-            // Close the smallest gaps: uploading a few unchanged splats is
-            // cheaper than many separate writes.
-            let excess = ranges.len() - Self::MAX_RANGES;
-            let mut gaps: Vec<usize> = ranges.windows(2).map(|w| w[1].start - w[0].end).collect();
-            gaps.sort_unstable();
-            // Close every gap smaller than `max_gap`, and as many of those
-            // equal to it as needed to get rid of `excess` ranges.
-            let max_gap = gaps[excess - 1];
-            let mut ties = excess - gaps.iter().filter(|&&g| g < max_gap).count();
-            let mut merged: Vec<Range<usize>> = Vec::with_capacity(Self::MAX_RANGES);
-            for range in ranges {
-                if let Some(last) = merged.last_mut() {
-                    let gap = range.start - last.end;
-                    if gap < max_gap || (gap == max_gap && ties > 0) {
-                        if gap == max_gap {
-                            ties -= 1;
-                        }
-                        last.end = range.end;
-                        continue;
-                    }
-                }
-                merged.push(range);
-            }
-            ranges = merged;
+            ranges = close_smallest_gaps(ranges, Self::MAX_RANGES);
         }
         ranges
     }
+}
+
+/// Merges the closest of the sorted, non-overlapping `ranges` until at most
+/// `max` remain: uploading a few unchanged splats is cheaper than many
+/// separate writes.
+fn close_smallest_gaps(ranges: Vec<Range<usize>>, max: usize) -> Vec<Range<usize>> {
+    let excess = ranges.len() - max;
+    let mut gaps: Vec<usize> = ranges.windows(2).map(|w| w[1].start - w[0].end).collect();
+    gaps.sort_unstable();
+    // Close every gap smaller than `max_gap`, and as many of those
+    // equal to it as needed to get rid of `excess` ranges.
+    let max_gap = gaps[excess - 1];
+    let mut ties = excess - gaps.iter().filter(|&&g| g < max_gap).count();
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(max);
+    for range in ranges {
+        if let Some(last) = merged.last_mut() {
+            let gap = range.start - last.end;
+            if gap < max_gap || (gap == max_gap && ties > 0) {
+                if gap == max_gap {
+                    ties -= 1;
+                }
+                last.end = range.end;
+                continue;
+            }
+        }
+        merged.push(range);
+    }
+    merged
 }
 
 #[cfg(test)]

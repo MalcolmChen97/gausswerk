@@ -111,14 +111,11 @@ impl HdrImage {
             let mut pixels = Vec::with_capacity((w * h) as usize);
             for y in 0..h {
                 for x in 0..w {
-                    let mut sum = [0.0; 3];
+                    let mut sum = glam::Vec3::ZERO;
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let p = src(2 * x + dx, 2 * y + dy);
-                        for c in 0..3 {
-                            sum[c] += p[c] * 0.25;
-                        }
+                        sum += glam::Vec3::from(src(2 * x + dx, 2 * y + dy)) * 0.25;
                     }
-                    pixels.push(sum);
+                    pixels.push(sum.into());
                 }
             }
             self.width = w;
@@ -167,6 +164,17 @@ pub fn default_sky() -> HdrImage {
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn downsampling_averages_two_by_two_blocks() {
+        // 4 × 2 pixels: each 2 × 2 half becomes its mean.
+        let pixels = [1.0, 2.0, 5.0, 6.0, 3.0, 4.0, 7.0, 8.0]
+            .map(|v| [v, 2.0 * v, 0.0])
+            .to_vec();
+        let image = HdrImage::new("test", 4, 2, pixels).downsampled_to(2);
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.pixels, [[2.5, 5.0, 0.0], [6.5, 13.0, 0.0]]);
+    }
 
     #[test]
     fn equirect_sampling_matches_the_shader_layout() {

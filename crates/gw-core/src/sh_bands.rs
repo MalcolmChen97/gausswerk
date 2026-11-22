@@ -367,22 +367,18 @@ impl Command for ReduceShBands {
             .enumerate()
             .map(|(c, b)| (c * CHUNK, b, 0))
             .collect();
-        {
-            let doc = &*doc;
-            work.par_iter_mut().for_each(|(start, out, needed)| {
-                for (k, band) in out.iter_mut().enumerate() {
-                    let i = *start + k;
-                    *band = highest_band(&doc.splats().sh_rest[i * n..(i + 1) * n]);
-                    let l = doc.layer_of()[i];
-                    let live =
-                        !doc.states()[i].is_deleted() && !doc.layers()[usize::from(l)].removed;
-                    if live {
-                        let kept = if l == layer { (*band).min(keep) } else { *band };
-                        *needed = (*needed).max(kept);
-                    }
+        work.par_iter_mut().for_each(|(start, out, needed)| {
+            for (k, band) in out.iter_mut().enumerate() {
+                let i = *start + k;
+                *band = highest_band(&doc.splats().sh_rest[i * n..(i + 1) * n]);
+                let l = doc.layer_of()[i];
+                let live = !doc.states()[i].is_deleted() && !doc.layers()[usize::from(l)].removed;
+                if live {
+                    let kept = if l == layer { (*band).min(keep) } else { *band };
+                    *needed = (*needed).max(kept);
                 }
-            });
-        }
+            }
+        });
         let needed = work.iter().map(|w| w.2).max().unwrap_or(0);
         let new_per = coefficients(needed).min(per);
         let keep_per = coefficients(keep).min(new_per);
