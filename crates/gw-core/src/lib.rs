@@ -9,6 +9,7 @@ pub mod attributes;
 pub mod bake;
 pub mod bounds;
 pub mod capture;
+pub mod cells;
 mod cloud;
 mod command;
 pub mod crop;

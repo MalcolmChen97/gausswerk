@@ -14,6 +14,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::{Candidate, mix};
+use crate::cells::AROUND;
 
 /// Yuksel's weight exponent α.
 const ALPHA: i32 = 8;
@@ -98,21 +99,16 @@ impl Grid {
         let p = &points[i];
         let c = cell_of(p.position, self.size);
         let r2 = self.size * self.size;
-        for dz in -1..=1 {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let key = cell_key(c + IVec3::new(dx, dy, dz));
-                    let Some(&(start, end)) = self.cells.get(&key) else {
-                        continue;
-                    };
-                    for &j in &self.order[start as usize..end as usize] {
-                        let j = j as usize;
-                        let q = &points[j];
-                        let d2 = q.position.distance_squared(p.position);
-                        if j != i && d2 < r2 && facing(p.normal, q.normal) {
-                            f(j, d2);
-                        }
-                    }
+        for d in AROUND {
+            let Some(&(start, end)) = self.cells.get(&cell_key(c + d)) else {
+                continue;
+            };
+            for &j in &self.order[start as usize..end as usize] {
+                let j = j as usize;
+                let q = &points[j];
+                let d2 = q.position.distance_squared(p.position);
+                if j != i && d2 < r2 && facing(p.normal, q.normal) {
+                    f(j, d2);
                 }
             }
         }

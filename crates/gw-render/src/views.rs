@@ -1496,25 +1496,17 @@ mod tests {
             })
         }
 
-        #[expect(
-            clippy::excessive_nesting,
-            reason = "a test grid's lookup, over the 3 × 3 × 3 cells around a point"
-        )]
         fn nearest(&self, q: Vec3) -> f32 {
             let c = (q / self.cell).floor().as_ivec3();
             let mut best = self.cell;
-            for dz in -1..=1 {
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let key = Self::key(c + glam::ivec3(dx, dy, dz));
-                        let from = self.keys.partition_point(|&(k, _)| k < key);
-                        for &(k, i) in &self.keys[from..] {
-                            if k != key {
-                                break;
-                            }
-                            best = best.min(self.points[i as usize].distance(q));
-                        }
+            for d in gw_core::cells::AROUND {
+                let key = Self::key(c + d);
+                let from = self.keys.partition_point(|&(k, _)| k < key);
+                for &(k, i) in &self.keys[from..] {
+                    if k != key {
+                        break;
                     }
+                    best = best.min(self.points[i as usize].distance(q));
                 }
             }
             best

@@ -6,6 +6,7 @@ use std::ops::Range;
 use glam::{Mat3, Vec3};
 
 use super::{Blob, Cells};
+use gw_core::cells::AROUND;
 use gw_core::parallel::for_each_slab;
 use gw_core::progress::{Cancelled, Progress, Span};
 
@@ -283,20 +284,16 @@ fn bulk_bounds(blobs: &[Blob], ids: &[u32]) -> (Vec3, Vec3) {
         let corner = start + Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) * size;
         r_lo = r_lo.min(corner);
         r_hi = r_hi.max(corner + Vec3::splat(size));
-        for dz in -1..=1i64 {
-            for dy in -1..=1i64 {
-                for dx in -1..=1i64 {
-                    let q = [c[0] as i64 + dx, c[1] as i64 + dy, c[2] as i64 + dz];
-                    if (0..3).any(|a| q[a] < 0 || q[a] >= dims[a] as i64) {
-                        continue;
-                    }
-                    let q = q.map(|v| v as usize);
-                    let k = index(q);
-                    if !reached[k] && counts[k] >= dense {
-                        reached[k] = true;
-                        stack.push(q);
-                    }
-                }
+        for d in AROUND {
+            let q = [0, 1, 2].map(|a| c[a] as i64 + i64::from(d[a]));
+            if (0..3).any(|a| q[a] < 0 || q[a] >= dims[a] as i64) {
+                continue;
+            }
+            let q = q.map(|v| v as usize);
+            let k = index(q);
+            if !reached[k] && counts[k] >= dense {
+                reached[k] = true;
+                stack.push(q);
             }
         }
     }

@@ -35,6 +35,7 @@ use glam::{IVec2, IVec3, Quat, Vec3};
 use rayon::prelude::*;
 
 use gw_core::Document;
+use gw_core::cells::AROUND;
 
 pub use source::{CollisionSource, TILE, Tile, tiles_around};
 pub use walker::{Body, Walker};
@@ -370,10 +371,6 @@ impl Coverage {
 /// Clears solid clusters (26-connected) of fewer than `min` cells, except
 /// those reaching the edge of the region `(lo, hi)` (cell columns, as in
 /// [`Coverage`]): they may go on outside it.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "a flood fill over the 3 × 3 × 3 bricks around each"
-)]
 fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize, (lo, hi): (IVec2, IVec2)) {
     if min <= 1 {
         return;
@@ -417,15 +414,11 @@ fn remove_small_clusters(bricks: &mut CellMap<Brick>, min: usize, (lo, hi): (IVe
                 if size < min {
                     cluster.push(c);
                 }
-                for dz in -1..=1 {
-                    for dy in -1..=1 {
-                        for dx in -1..=1 {
-                            let n = c + IVec3::new(dx, dy, dz);
-                            if is_set(bricks, n) && !is_visited(&visited, n) {
-                                set_bit(&mut visited, n);
-                                stack.push(n);
-                            }
-                        }
+                for d in AROUND {
+                    let n = c + d;
+                    if is_set(bricks, n) && !is_visited(&visited, n) {
+                        set_bit(&mut visited, n);
+                        stack.push(n);
                     }
                 }
             }
