@@ -333,10 +333,6 @@ impl DecimateSource {
     /// Merges splats until `settings.budget` is met (or nothing is left to
     /// merge: splats only merge within their layer), reporting to
     /// `progress`. The command applies the result.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "each splat's nearest neighbours, in a parallel loop over chunks"
-    )]
     pub fn decimate(
         &self,
         settings: &DecimateSettings,
@@ -350,7 +346,6 @@ impl DecimateSource {
         // `parent[j] = i`, and blobs[i] becomes the merged group.
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let mut active = parent.clone();
-        let mut used = vec![false; n];
         // Progress by the share of the merges done.
         let done = |left: usize| (n - left) as f32 / (n - target) as f32 * 0.6;
         while active.len() > target {
@@ -359,67 +354,9 @@ impl DecimateSource {
             let round = progress.span(done(active.len()), done(active.len() - limit));
             round.check()?;
 
-            // Each group's cheapest neighbour in its layer.
             active.sort_by_key(|&i| blobs[i as usize].layer);
-            let mut best = vec![(f32::INFINITY, u32::MAX); active.len()];
-            let mut start = 0;
-            while start < active.len() {
-                let layer = blobs[active[start] as usize].layer;
-                let len = active[start..]
-                    .iter()
-                    .position(|&i| blobs[i as usize].layer != layer)
-                    .unwrap_or(active.len() - start);
-                let run = &active[start..start + len];
-                let points = run.iter().map(|&i| (blobs[i as usize].mean, i)).collect();
-                let tree = KdTree::new(points);
-                let blobs = &blobs;
-                for_each_chunk(
-                    &mut best[start..start + len],
-                    round.span(0.0, 0.8),
-                    |first, out| {
-                        for (k, o) in out.iter_mut().enumerate() {
-                            let i = run[first + k];
-                            let a = &blobs[i as usize];
-                            let mut nearest = Nearest::<NEIGHBOURS>::default();
-                            tree.nearest(a.mean, i, &mut nearest);
-                            for j in nearest.ids() {
-                                let cost = a.merge_cost(&blobs[j as usize], color_weight);
-                                if cost < o.0 {
-                                    *o = (cost, j);
-                                }
-                            }
-                        }
-                    },
-                )?;
-                start += len;
-            }
-
-            // The cheapest pairs merge, each group at most once.
-            let mut pairs: Vec<(f32, u32, u32)> = active
-                .iter()
-                .zip(&best)
-                .filter(|(_, b)| b.1 != u32::MAX)
-                .map(|(&i, &(cost, j))| (cost, i, j))
-                .collect();
-            pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            let mut merges = 0;
-            for (_, i, j) in pairs {
-                if merges == limit {
-                    break;
-                }
-                let (i, j) = (i as usize, j as usize);
-                if used[i] || used[j] {
-                    continue;
-                }
-                used[i] = true;
-                used[j] = true;
-                blobs[i] = blobs[i].merge(&blobs[j]);
-                parent[j] = i as u32;
-                merges += 1;
-            }
-            for &i in &active {
-                used[i as usize] = false;
-            }
+            let best = cheapest_neighbours(&blobs, &active, color_weight, round.span(0.0, 0.8))?;
+            let merges = merge_cheapest(&mut blobs, &mut parent, &active, &best, limit);
             if merges == 0 {
                 break;
             }
@@ -525,6 +462,85 @@ impl DecimateSource {
             kept,
         })
     }
+}
+
+/// Each group of `active` (sorted by layer)'s cheapest neighbour in its
+/// layer to merge with, and the cost: `(f32::INFINITY, u32::MAX)` for none.
+fn cheapest_neighbours(
+    blobs: &[Blob],
+    active: &[u32],
+    color_weight: f64,
+    progress: Span,
+) -> Result<Vec<(f32, u32)>, Cancelled> {
+    let mut best = vec![(f32::INFINITY, u32::MAX); active.len()];
+    let mut start = 0;
+    while start < active.len() {
+        let layer = blobs[active[start] as usize].layer;
+        let len = active[start..]
+            .iter()
+            .position(|&i| blobs[i as usize].layer != layer)
+            .unwrap_or(active.len() - start);
+        let run = &active[start..start + len];
+        let points = run.iter().map(|&i| (blobs[i as usize].mean, i)).collect();
+        let tree = KdTree::new(points);
+        for_each_chunk(&mut best[start..start + len], progress, |first, out| {
+            for (k, o) in out.iter_mut().enumerate() {
+                *o = cheapest(blobs, &tree, run[first + k], color_weight);
+            }
+        })?;
+        start += len;
+    }
+    Ok(best)
+}
+
+/// Group `i`'s cheapest neighbour among the nearest in `tree`, and the cost.
+fn cheapest(blobs: &[Blob], tree: &KdTree, i: u32, color_weight: f64) -> (f32, u32) {
+    let a = &blobs[i as usize];
+    let mut nearest = Nearest::<NEIGHBOURS>::default();
+    tree.nearest(a.mean, i, &mut nearest);
+    let mut best = (f32::INFINITY, u32::MAX);
+    for j in nearest.ids() {
+        let cost = a.merge_cost(&blobs[j as usize], color_weight);
+        if cost < best.0 {
+            best = (cost, j);
+        }
+    }
+    best
+}
+
+/// Merges the cheapest of `active`'s pairs with their `best` neighbours,
+/// each group at most once and at most `limit` of them, and says how many.
+fn merge_cheapest(
+    blobs: &mut [Blob],
+    parent: &mut [u32],
+    active: &[u32],
+    best: &[(f32, u32)],
+    limit: usize,
+) -> usize {
+    let mut pairs: Vec<(f32, u32, u32)> = active
+        .iter()
+        .zip(best)
+        .filter(|(_, b)| b.1 != u32::MAX)
+        .map(|(&i, &(cost, j))| (cost, i, j))
+        .collect();
+    pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut used = vec![false; blobs.len()];
+    let mut merges = 0;
+    for (_, i, j) in pairs {
+        if merges == limit {
+            break;
+        }
+        let (i, j) = (i as usize, j as usize);
+        if used[i] || used[j] {
+            continue;
+        }
+        used[i] = true;
+        used[j] = true;
+        blobs[i] = blobs[i].merge(&blobs[j]);
+        parent[j] = i as u32;
+        merges += 1;
+    }
+    merges
 }
 
 /// The root of `i`'s tree, pointing every splat on the way straight at it.
