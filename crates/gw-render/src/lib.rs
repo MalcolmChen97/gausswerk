@@ -4,10 +4,6 @@
 //! calls [`SplatRenderer::prepare`] and [`SplatRenderer::paint`] into a
 //! [`ViewportTarget`], which it then draws onto the window.
 
-// Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
-// everything), which this lint mistakes for a typo of `(0..n).collect()`.
-#![allow(clippy::single_range_in_vec_init)]
-
 mod attributes;
 pub mod camera;
 mod filter;

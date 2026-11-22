@@ -13,3 +13,6 @@ repository.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 rayon.workspace = true
+
+[lints]
+workspace = true

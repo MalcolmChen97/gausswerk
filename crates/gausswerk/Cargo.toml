@@ -185,3 +185,6 @@ gw-op-decimate.workspace = true
 egui_kittest = { version = "0.36.2", features = ["eframe", "wgpu", "snapshot"] }
 pollster = "0.4.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "ico"] }
+
+[lints]
+workspace = true

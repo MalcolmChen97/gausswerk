@@ -14,3 +14,6 @@ gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 # The algorithm, headless (crates/ops/), which gwcli runs too.
 gw-op-decimate.workspace = true
+
+[lints]
+workspace = true

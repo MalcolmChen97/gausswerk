@@ -78,3 +78,6 @@ egui_kittest = "0.36.2"
 # (`tests/compat.rs`).
 wit-component = { version = "0.261.0", default-features = false, features = ["semver-check"] }
 wit-parser = "0.261.0"
+
+[lints]
+workspace = true

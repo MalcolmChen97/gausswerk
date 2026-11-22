@@ -17,3 +17,6 @@ rayon = { workspace = true, features = ["web_spin_lock"] }
 wasm-bindgen = "0.2.129"
 # What ends a worker apart (`spawn_apart`), and its export's arguments.
 js-sys = "0.3"
+
+[lints]
+workspace = true

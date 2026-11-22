@@ -13,3 +13,6 @@ repository.workspace = true
 [dependencies]
 gw-plugin-api.workspace = true
 gw-io.workspace = true
+
+[lints]
+workspace = true

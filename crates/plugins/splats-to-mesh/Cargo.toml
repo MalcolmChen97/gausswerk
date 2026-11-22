@@ -15,3 +15,6 @@ gw-plugin-kit.workspace = true
 gw-io.workspace = true
 # The algorithm, headless (crates/ops/).
 gw-op-meshing.workspace = true
+
+[lints]
+workspace = true

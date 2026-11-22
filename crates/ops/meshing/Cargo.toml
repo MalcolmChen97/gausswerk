@@ -16,3 +16,6 @@ rayon.workspace = true
 [dev-dependencies]
 # For the example, which reads and writes files.
 gw-io.workspace = true
+
+[lints]
+workspace = true

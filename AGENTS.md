@@ -70,7 +70,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   shared modules having two users, the plugin guide covering the API.
 - When a convention turns out broken and a check could have caught it, add the check
   (a test in `app/conventions.rs`, a `clippy.toml` entry) along with the fix. Exceptions
-  in either say why, each.
+  in either say why, each. Lint levels for every crate go in the root `Cargo.toml`'s
+  `[workspace.lints]`, with why; each crate takes them with `[lints] workspace = true`.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its

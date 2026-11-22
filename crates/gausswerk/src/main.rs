@@ -1,9 +1,6 @@
 // Release builds are GUI programs on Windows: no console window opens next to
 // the app. Debug builds keep the console for log output.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
-// everything), which this lint mistakes for a typo of `(0..n).collect()`.
-#![allow(clippy::single_range_in_vec_init)]
 
 mod app;
 #[cfg(all(target_arch = "wasm32", feature = "automation"))]

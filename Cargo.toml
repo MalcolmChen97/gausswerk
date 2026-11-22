@@ -43,6 +43,14 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/Mistale/gausswerk"
 
+# Lint levels for every crate, each with why: a crate takes them with
+# `[lints] workspace = true` (checked by `app/conventions.rs`). Calls clippy
+# should refuse are in `clippy.toml`.
+[workspace.lints.clippy]
+# Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
+# everything), which this lint mistakes for a typo of `(0..n).collect()`.
+single_range_in_vec_init = "allow"
+
 [workspace.dependencies]
 gw-core = { path = "crates/gw-core" }
 gw-io = { path = "crates/gw-io" }
