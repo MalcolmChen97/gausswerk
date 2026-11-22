@@ -215,6 +215,9 @@ const ERROR_PATCH: f64 = 40.0 / 3.0;
 /// so rims stray about half as far as the rest.
 const RIM_WEIGHT: f64 = 4.0;
 
+/// A patch's area, in tolerance units squared: see [`ERROR_PATCH`].
+const MAX_AREA: f64 = ERROR_PATCH * ERROR_PATCH;
+
 /// Simplifies the mesh in place. `locked` vertices stay where they are
 /// (tile seams, rims kept as they are); rims not locked simplify along
 /// themselves. Returns each old vertex's new index (`u32::MAX` if it's
@@ -231,121 +234,237 @@ pub(super) fn decimate(
     if n == 0 || tolerance.distance.is_nan() || tolerance.distance <= 0.0 {
         return Ok((0..n as u32).collect());
     }
-    // Work in units of the tolerance around the mesh's middle, where f64
-    // has plenty of precision.
-    let origin = positions.iter().copied().sum::<Vec3>() / n as f32;
-    let unit = tolerance.distance as f64;
-    let color_scale = tolerance.color as f64 / unit;
-    // Points are in units of the tolerance.
-    let max_area = ERROR_PATCH * ERROR_PATCH;
-    let point = |p: Vec3, c: Vec3| -> Point {
-        let p = (p - origin).as_dvec3() / unit;
-        let c = c.as_dvec3() * color_scale;
-        [p.x, p.y, p.z, c.x, c.y, c.z]
-    };
-    let mut points: Vec<Point> = (0..n).map(|i| point(positions[i], colors[i])).collect();
-    let mut tris: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
-    let mut alive = vec![true; tris.len()];
-    let mut quadrics = vec![Quadric::ZERO; n];
-    let mut area = vec![0.0f64; n];
-    let mut around: Vec<Vec<u32>> = vec![Vec::new(); n];
-    for (k, t) in tris.iter().enumerate() {
-        let p = t.map(|i| points[i as usize]);
-        let [a, b, c] = p.map(|p| glam::DVec3::new(p[0], p[1], p[2]));
-        let weight = (b - a).cross(c - a).length() * 0.5;
-        if let Some(q) = Quadric::triangle(p) {
-            for &i in t {
-                quadrics[i as usize].add(&q, weight);
+    let mut mesh = Simplifier::new(positions, colors, indices, locked, tolerance);
+
+    let mut heap = BinaryHeap::new();
+    for t in &mesh.tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if a < b
+                && let Some(c) = mesh.plan(a, b)
+            {
+                heap.push(c);
             }
         }
-        for &i in t {
-            area[i as usize] += weight;
-            around[i as usize].push(k as u32);
-        }
     }
 
-    // Rims: directed edges whose reverse no triangle has.
-    let xyz = |p: &Point| glam::DVec3::new(p[0], p[1], p[2]);
-    let mut edges: Vec<(u32, u32, u32)> = tris
-        .iter()
-        .enumerate()
-        .flat_map(|(k, t)| (0..3).map(move |e| (t[e], t[(e + 1) % 3], k as u32)))
-        .collect();
-    edges.sort_unstable();
-    let mut rim = vec![false; n];
-    for &(a, b, k) in &edges {
-        let i = edges.partition_point(|e| (e.0, e.1) < (b, a));
-        if edges.get(i).is_some_and(|e| (e.0, e.1) == (b, a)) {
-            continue;
-        }
-        rim[a as usize] = true;
-        rim[b as usize] = true;
-        let [p0, p1, p2] = tris[k as usize].map(|i| xyz(&points[i as usize]));
-        let (pa, pb) = (xyz(&points[a as usize]), xyz(&points[b as usize]));
-        let along = pb - pa;
-        let Some(n) = along.cross((p1 - p0).cross(p2 - p0)).try_normalize() else {
+    let mut collapsed = 0usize;
+    while let Some(c) = heap.pop() {
+        let Some(shared) = mesh.may_collapse(&c) else {
             continue;
         };
-        let q = Quadric::plane(n, -n.dot(pa));
-        let weight = along.length() * RIM_WEIGHT * ERROR_PATCH;
-        quadrics[a as usize].add(&q, weight);
-        quadrics[b as usize].add(&q, weight);
+        mesh.collapse(&c, &shared);
+        for w in mesh.neighbours(c.to) {
+            if let Some(next) = mesh.plan(c.to, w) {
+                heap.push(next);
+            }
+        }
+        collapsed += 1;
+        if collapsed.is_multiple_of(65536) {
+            progress.set(collapsed as f32 / n as f32)?;
+        }
+    }
+    Ok(mesh.finish(positions, indices))
+}
+
+/// Where [`decimate`] works: in units of the tolerance around the mesh's
+/// middle, where f64 has plenty of precision, with colors scaled to count
+/// as distances.
+struct Units {
+    origin: Vec3,
+    /// World units per unit: the tolerance.
+    unit: f64,
+    /// Units a color change of 1 counts as (0: colors don't count).
+    color_scale: f64,
+}
+
+impl Units {
+    fn point(&self, p: Vec3, c: Vec3) -> Point {
+        let p = (p - self.origin).as_dvec3() / self.unit;
+        let c = c.as_dvec3() * self.color_scale;
+        [p.x, p.y, p.z, c.x, c.y, c.z]
     }
 
-    let mut version = vec![0u32; n];
-    let mut removed = vec![false; n];
-    // Vertices a collapse moved: the others keep their positions to the
-    // bit (going to tolerance units and back rounds), so kept rims meet
-    // the mesh of what's on their other side exactly.
-    let mut moved = vec![false; n];
-    let neighbours = |around: &[Vec<u32>], tris: &[[u32; 3]], v: u32| -> Vec<u32> {
-        let mut out: Vec<u32> = around[v as usize]
+    fn position(&self, p: &Point) -> Vec3 {
+        self.origin + xyz_f32(p) * self.unit as f32
+    }
+
+    /// A point's color, from its color coordinates; `None` if colors don't
+    /// count, so those say nothing.
+    fn color(&self, p: &Point) -> Option<Vec3> {
+        (self.color_scale > 0.0).then(|| {
+            (Vec3::new(p[3] as f32, p[4] as f32, p[5] as f32) / self.color_scale as f32)
+                .clamp(Vec3::ZERO, Vec3::ONE)
+        })
+    }
+}
+
+fn xyz(p: &Point) -> glam::DVec3 {
+    glam::DVec3::new(p[0], p[1], p[2])
+}
+
+fn xyz_f32(p: &Point) -> Vec3 {
+    Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
+}
+
+/// The mesh while [`decimate`] collapses its edges: per vertex and per
+/// triangle, what deciding on a collapse reads and what making it changes.
+///
+/// It borrows the caller's colors and locks for as long as it lives (the
+/// lifetime `'a`): colors change as vertices merge, and are compacted in
+/// place by [`Simplifier::finish`].
+struct Simplifier<'a> {
+    units: Units,
+    colors: &'a mut Vec<Vec3>,
+    locked: &'a [bool],
+    /// Per vertex, in [`Units`].
+    points: Vec<Point>,
+    quadrics: Vec<Quadric>,
+    /// The area of the triangles merged into each vertex.
+    area: Vec<f64>,
+    /// The triangles around each vertex.
+    around: Vec<Vec<u32>>,
+    /// On a rim (an open edge).
+    rim: Vec<bool>,
+    /// Bumped when a collapse changes the vertex, which makes the
+    /// candidates planned before stale.
+    version: Vec<u32>,
+    /// Merged into another vertex.
+    removed: Vec<bool>,
+    /// Moved by a collapse: the others keep their positions to the bit
+    /// (going to tolerance units and back rounds), so kept rims meet the
+    /// mesh of what's on their other side exactly.
+    moved: Vec<bool>,
+    tris: Vec<[u32; 3]>,
+    /// Not collapsed away.
+    alive: Vec<bool>,
+}
+
+impl<'a> Simplifier<'a> {
+    fn new(
+        positions: &[Vec3],
+        colors: &'a mut Vec<Vec3>,
+        indices: &[u32],
+        locked: &'a [bool],
+        tolerance: Tolerance,
+    ) -> Self {
+        let n = positions.len();
+        let units = Units {
+            origin: positions.iter().copied().sum::<Vec3>() / n as f32,
+            unit: tolerance.distance as f64,
+            color_scale: tolerance.color as f64 / tolerance.distance as f64,
+        };
+        let points = positions
             .iter()
-            .flat_map(|&t| tris[t as usize])
+            .zip(colors.iter())
+            .map(|(&p, &c)| units.point(p, c))
+            .collect();
+        let tris: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
+        let mut mesh = Self {
+            units,
+            colors,
+            locked,
+            points,
+            quadrics: vec![Quadric::ZERO; n],
+            area: vec![0.0; n],
+            around: vec![Vec::new(); n],
+            rim: vec![false; n],
+            version: vec![0; n],
+            removed: vec![false; n],
+            moved: vec![false; n],
+            alive: vec![true; tris.len()],
+            tris,
+        };
+        mesh.add_triangles();
+        mesh.add_rims();
+        mesh
+    }
+
+    /// Each triangle's plane, weighted by its area, into its corners'
+    /// quadrics.
+    fn add_triangles(&mut self) {
+        for (k, t) in self.tris.iter().enumerate() {
+            let p = t.map(|i| self.points[i as usize]);
+            let [a, b, c] = p.map(|p| xyz(&p));
+            let weight = (b - a).cross(c - a).length() * 0.5;
+            if let Some(q) = Quadric::triangle(p) {
+                for &i in t {
+                    self.quadrics[i as usize].add(&q, weight);
+                }
+            }
+            for &i in t {
+                self.area[i as usize] += weight;
+                self.around[i as usize].push(k as u32);
+            }
+        }
+    }
+
+    /// Marks the rims (directed edges whose reverse no triangle has), and
+    /// adds each rim edge's plane, square to its triangle, to its ends'
+    /// quadrics.
+    fn add_rims(&mut self) {
+        let mut edges: Vec<(u32, u32, u32)> = self
+            .tris
+            .iter()
+            .enumerate()
+            .flat_map(|(k, t)| (0..3).map(move |e| (t[e], t[(e + 1) % 3], k as u32)))
+            .collect();
+        edges.sort_unstable();
+        for &(a, b, k) in &edges {
+            let i = edges.partition_point(|e| (e.0, e.1) < (b, a));
+            if edges.get(i).is_some_and(|e| (e.0, e.1) == (b, a)) {
+                continue;
+            }
+            self.rim[a as usize] = true;
+            self.rim[b as usize] = true;
+            let [p0, p1, p2] = self.tris[k as usize].map(|i| xyz(&self.points[i as usize]));
+            let (pa, pb) = (xyz(&self.points[a as usize]), xyz(&self.points[b as usize]));
+            let along = pb - pa;
+            let Some(n) = along.cross((p1 - p0).cross(p2 - p0)).try_normalize() else {
+                continue;
+            };
+            let q = Quadric::plane(n, -n.dot(pa));
+            let weight = along.length() * RIM_WEIGHT * ERROR_PATCH;
+            self.quadrics[a as usize].add(&q, weight);
+            self.quadrics[b as usize].add(&q, weight);
+        }
+    }
+
+    /// The vertices sharing a triangle with `v`, sorted.
+    fn neighbours(&self, v: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = self.around[v as usize]
+            .iter()
+            .flat_map(|&t| self.tris[t as usize])
             .filter(|&w| w != v)
             .collect();
         out.sort_unstable();
         out.dedup();
         out
-    };
-    // The best collapse of edge (a, b), if one may happen.
-    let plan = |a: u32,
-                b: u32,
-                points: &[Point],
-                colors: &[Vec3],
-                quadrics: &[Quadric],
-                area: &[f64],
-                version: &[u32]|
-     -> Option<Candidate> {
+    }
+
+    /// The best collapse of edge (a, b), if one may happen within the
+    /// tolerance.
+    fn plan(&self, a: u32, b: u32) -> Option<Candidate> {
         let (ua, ub) = (a as usize, b as usize);
-        let mut q = quadrics[ua];
-        q.add(&quadrics[ub], 1.0);
-        let total_area = (area[ua] + area[ub]).clamp(1e-12, max_area);
-        let error = |p: &Point| (q.eval(p).max(0.0) / total_area).sqrt();
-        let mid_color = (colors[ua] + colors[ub]) * 0.5;
-        // A point's color, from its color coordinates if they count.
-        let color_at = |p: &Point| {
-            if color_scale > 0.0 {
-                (Vec3::new(p[3] as f32, p[4] as f32, p[5] as f32) / color_scale as f32)
-                    .clamp(Vec3::ZERO, Vec3::ONE)
-            } else {
-                mid_color
-            }
-        };
+        let (points, colors) = (&self.points, &self.colors);
+        let mut q = self.quadrics[ua];
+        q.add(&self.quadrics[ub], 1.0);
+        let total_area = (self.area[ua] + self.area[ub]).clamp(1e-12, MAX_AREA);
         let candidate = |from: u32, to: u32, point: Point, color: Vec3| Candidate {
-            error: error(&point),
+            error: (q.eval(&point).max(0.0) / total_area).sqrt(),
             from,
             to,
-            versions: [version[from as usize], version[to as usize]],
+            versions: [self.version[from as usize], self.version[to as usize]],
             point,
             color,
         };
-        match (locked[ua], locked[ub]) {
+        let best = match (self.locked[ua], self.locked[ub]) {
             (true, true) => None,
             (true, false) => Some(candidate(b, a, points[ua], colors[ua])),
             (false, true) => Some(candidate(a, b, points[ub], colors[ub])),
             (false, false) => {
                 let mid: Point = std::array::from_fn(|k| 0.5 * (points[ua][k] + points[ub][k]));
+                let mid_color = (colors[ua] + colors[ub]) * 0.5;
                 let dist2 =
                     |x: &Point, y: &Point| -> f64 { (0..DIM).map(|k| (x[k] - y[k]).powi(2)).sum() };
                 // The optimum, unless it's further from the midpoint than
@@ -358,79 +477,62 @@ pub(super) fn decimate(
                     Some(candidate(b, a, points[ua], colors[ua])),
                     Some(candidate(a, b, points[ub], colors[ub])),
                     Some(candidate(a, b, mid, mid_color)),
-                    solved.map(|p| candidate(a, b, p, color_at(&p))),
+                    solved.map(|p| candidate(a, b, p, self.units.color(&p).unwrap_or(mid_color))),
                 ];
                 options
                     .into_iter()
                     .flatten()
                     .min_by(|x, y| x.error.total_cmp(&y.error))
             }
-        }
-    };
-
-    let mut heap = BinaryHeap::new();
-    for t in &tris {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            if a < b
-                && let Some(c) = plan(a, b, &points, colors, &quadrics, &area, &version)
-                && c.error <= 1.0
-            {
-                heap.push(c);
-            }
-        }
+        };
+        best.filter(|c| c.error <= 1.0)
     }
 
-    let total = n.max(1);
-    let mut collapsed = 0usize;
-    while let Some(c) = heap.pop() {
-        if c.error > 1.0 {
-            break;
-        }
+    /// The triangles on `c`'s edge, if `c` still holds and collapsing it
+    /// keeps the mesh from pinching or folding over.
+    fn may_collapse(&self, c: &Candidate) -> Option<Vec<u32>> {
         let (from, to) = (c.from as usize, c.to as usize);
-        if removed[from]
-            || removed[to]
-            || version[from] != c.versions[0]
-            || version[to] != c.versions[1]
+        if self.removed[from]
+            || self.removed[to]
+            || self.version[from] != c.versions[0]
+            || self.version[to] != c.versions[1]
         {
-            continue;
+            return None;
         }
-        // The triangles on the edge, and the other ones that would move.
-        let shared: Vec<u32> = around[from]
+        let shared: Vec<u32> = self.around[from]
             .iter()
             .copied()
-            .filter(|t| tris[*t as usize].contains(&c.to))
+            .filter(|t| self.tris[*t as usize].contains(&c.to))
             .collect();
         if shared.is_empty() || shared.len() > 2 {
-            continue;
+            return None;
         }
         // Two rim vertices across the surface (not along the rim): joining
         // them would pinch the mesh into a single vertex there.
-        if shared.len() == 2 && rim[from] && rim[to] {
-            continue;
+        if shared.len() == 2 && self.rim[from] && self.rim[to] {
+            return None;
         }
         // The link condition: the two ends may only share the neighbours
         // across the edge's triangles, or the mesh would pinch.
-        let (nf, nt) = (
-            neighbours(&around, &tris, c.from),
-            neighbours(&around, &tris, c.to),
-        );
+        let (nf, nt) = (self.neighbours(c.from), self.neighbours(c.to));
         let common = nf.iter().filter(|v| nt.binary_search(v).is_ok()).count();
-        if common != shared.len() {
-            continue;
+        if common != shared.len() || self.flips(c, &shared) {
+            return None;
         }
-        // No triangle may flip over or collapse to a sliver.
-        let new = Vec3::new(c.point[0] as f32, c.point[1] as f32, c.point[2] as f32);
-        let pos = |i: u32| {
-            let p = points[i as usize];
-            Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
-        };
-        let flips = [from, to].iter().any(|&v| {
-            around[v].iter().any(|&t| {
+        Some(shared)
+    }
+
+    /// Whether `c` would flip one of the triangles that move over, or
+    /// collapse it to a sliver (the edge's own, `shared`, go).
+    fn flips(&self, c: &Candidate, shared: &[u32]) -> bool {
+        let new = xyz_f32(&c.point);
+        let pos = |i: u32| xyz_f32(&self.points[i as usize]);
+        [c.from, c.to].iter().any(|&v| {
+            self.around[v as usize].iter().any(|&t| {
                 if shared.contains(&t) {
                     return false;
                 }
-                let tri = tris[t as usize];
+                let tri = self.tris[t as usize];
                 let old = tri.map(pos);
                 let moved = tri.map(|i| {
                     if i == c.from || i == c.to {
@@ -444,65 +546,61 @@ pub(super) fn decimate(
                 n_new.length_squared() < 1e-12
                     || n_old.dot(n_new) < 0.2 * n_old.length() * n_new.length()
             })
-        });
-        if flips {
-            continue;
-        }
+        })
+    }
 
-        // Collapse: the edge's triangles go, `from`'s others move to `to`.
-        for &t in &shared {
-            alive[t as usize] = false;
-            for &v in &tris[t as usize] {
-                around[v as usize].retain(|&x| x != t);
+    /// Merges `c.from` into `c.to`: the edge's triangles (`shared`) go,
+    /// `from`'s others move to `to`.
+    fn collapse(&mut self, c: &Candidate, shared: &[u32]) {
+        let (from, to) = (c.from as usize, c.to as usize);
+        for &t in shared {
+            self.alive[t as usize] = false;
+            for &v in &self.tris[t as usize] {
+                self.around[v as usize].retain(|&x| x != t);
             }
         }
-        let moving = std::mem::take(&mut around[from]);
+        let moving = std::mem::take(&mut self.around[from]);
         for &t in &moving {
-            for v in &mut tris[t as usize] {
+            for v in &mut self.tris[t as usize] {
                 if *v == c.from {
                     *v = c.to;
                 }
             }
         }
-        around[to].extend(moving);
-        removed[from] = true;
-        rim[to] |= rim[from];
+        self.around[to].extend(moving);
+        self.removed[from] = true;
+        self.rim[to] |= self.rim[from];
         // Collapses into a locked vertex leave it where it is.
-        moved[to] |= points[to] != c.point;
-        points[to] = c.point;
-        colors[to] = c.color;
-        let q = quadrics[from];
-        quadrics[to].add(&q, 1.0);
-        area[to] += area[from];
-        version[to] += 1;
-        for w in neighbours(&around, &tris, c.to) {
-            if let Some(next) = plan(c.to, w, &points, colors, &quadrics, &area, &version)
-                && next.error <= 1.0
-            {
-                heap.push(next);
-            }
-        }
-        collapsed += 1;
-        if collapsed.is_multiple_of(65536) {
-            progress.set(collapsed as f32 / total as f32)?;
-        }
+        self.moved[to] |= self.points[to] != c.point;
+        self.points[to] = c.point;
+        self.colors[to] = c.color;
+        let q = self.quadrics[from];
+        self.quadrics[to].add(&q, 1.0);
+        self.area[to] += self.area[from];
+        self.version[to] += 1;
     }
 
-    for (i, p) in points.iter().enumerate() {
-        if moved[i] && !removed[i] {
-            positions[i] = origin + Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * unit as f32;
+    /// Writes the moved vertices back to world units, drops the collapsed
+    /// triangles and the merged vertices, and returns each old vertex's new
+    /// index.
+    fn finish(self, positions: &mut Vec<Vec3>, indices: &mut Vec<u32>) -> Vec<u32> {
+        for (i, p) in self.points.iter().enumerate() {
+            if self.moved[i] && !self.removed[i] {
+                positions[i] = self.units.position(p);
+            }
         }
+        *indices = self
+            .tris
+            .iter()
+            .zip(&self.alive)
+            .filter(|(_, a)| **a)
+            .flat_map(|(t, _)| *t)
+            .collect();
+        let new_index = super::surface::compact(indices, positions.len(), |_| true);
+        *positions = super::surface::remap(positions, &new_index);
+        *self.colors = super::surface::remap(self.colors, &new_index);
+        new_index
     }
-    *indices = tris
-        .iter()
-        .zip(&alive)
-        .filter(|(_, a)| **a)
-        .flat_map(|(t, _)| *t)
-        .collect();
-    let new_index = super::surface::compact(indices, n, |_| true);
-    *positions = super::surface::remap(positions, &new_index);
-    *colors = super::surface::remap(colors, &new_index);
-    Ok(new_index)
 }
 
 #[cfg(test)]
