@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
-use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, Width};
+use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
     EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput, ViewRequest,
@@ -168,30 +168,10 @@ impl MeshPanel {
         let blockers = source.blockers;
         // Hiding is built against the document as it is now, as the job's
         // command is.
-        let hide: Vec<Box<dyn Command>> = if !self.hide_splats {
-            Vec::new()
-        } else if source.from_selection {
-            FlagSelected::new("Hide", doc, SplatState::HIDDEN)
-                .into_iter()
-                .map(|c| Box::new(c) as Box<dyn Command>)
-                .collect()
+        let hide = if self.hide_splats {
+            hide_commands(doc, source.from_selection)
         } else {
-            doc.layers()
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.is_shown() && !l.is_mesh())
-                .map(|(index, l)| {
-                    Box::new(SetLayer {
-                        name: "Hide layer".into(),
-                        index,
-                        old: l.clone(),
-                        new: Layer {
-                            visible: false,
-                            ..l.clone()
-                        },
-                    }) as Box<dyn Command>
-                })
-                .collect()
+            Vec::new()
         };
         let empty = match self.subject {
             Subject::Object => EmptySpace::Outside,
@@ -241,59 +221,7 @@ impl MeshPanel {
                 return Err("No surface found. Try a lower surface opacity.".into());
             };
             last_cell.store(mesh.cell.to_bits(), Ordering::Relaxed);
-            let triangles = mesh.indices.len() / 3;
-            let [nx, ny, nz] = mesh.grid;
-            let mut message = format!("Made {} triangles", format_count(triangles));
-            if mesh.triangles_before > triangles {
-                message += &format!(" (simplified from {})", format_count(mesh.triangles_before));
-            }
-            message += &format!(
-                ", {nx} × {ny} × {nz} grid in {} tiles, cells {:.4} wide",
-                mesh.tiles, mesh.cell
-            );
-            if mesh.pieces_removed > 0 {
-                message += &format!(", dropped {} small pieces", mesh.pieces_removed);
-            }
-            message += ".";
-            if blockers > 0 {
-                message += &format!(
-                    " {} other splats blocked without being meshed.",
-                    format_count(blockers)
-                );
-            }
-            if mesh.views > 0 {
-                message += &format!(" Used {} capture views", mesh.views);
-                if mesh.floaters > 0 {
-                    message += &format!(", which saw through {} floater cells", mesh.floaters);
-                }
-                message += ".";
-                if mesh.prior_views > 0 {
-                    message += &format!(
-                        " Depth priors of {} views filled where the splats were thin",
-                        mesh.prior_views
-                    );
-                    if mesh.priors_dropped > 0 {
-                        message +=
-                            &format!(" ({} more disagreed with the splats)", mesh.priors_dropped);
-                    }
-                    message += ".";
-                }
-                if mesh.normal_views > 0 {
-                    message += &format!(
-                        " Normal priors of {} views sharpened the surface",
-                        mesh.normal_views
-                    );
-                    if mesh.normals_dropped > 0 {
-                        message +=
-                            &format!(" ({} more disagreed with the splats)", mesh.normals_dropped);
-                    }
-                    message += ".";
-                }
-            }
-            if mesh.point_outside {
-                message += " The camera was outside the splats, so empty space was \
-                            carved from outside.";
-            }
+            let message = report(&mesh, blockers);
             let material = Material {
                 name: "Splat colors".into(),
                 roughness: 0.9,
@@ -355,6 +283,91 @@ impl MeshPanel {
         }
         (0..doc.layers().len()).find(|&i| usable(i))
     }
+}
+
+/// Commands hiding the splats meshed: the selected ones if
+/// `from_selection`, else the shown splat layers.
+fn hide_commands(doc: &Document, from_selection: bool) -> Vec<Box<dyn Command>> {
+    if from_selection {
+        FlagSelected::new("Hide", doc, SplatState::HIDDEN)
+            .into_iter()
+            .map(|c| Box::new(c) as Box<dyn Command>)
+            .collect()
+    } else {
+        doc.layers()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.is_shown() && !l.is_mesh())
+            .map(|(index, l)| {
+                Box::new(SetLayer {
+                    name: "Hide layer".into(),
+                    index,
+                    old: l.clone(),
+                    new: Layer {
+                        visible: false,
+                        ..l.clone()
+                    },
+                }) as Box<dyn Command>
+            })
+            .collect()
+    }
+}
+
+/// What the job says it made of `mesh`, with `blockers` other splats
+/// blocking.
+fn report(mesh: &SplatMesh, blockers: usize) -> String {
+    let triangles = mesh.indices.len() / 3;
+    let [nx, ny, nz] = mesh.grid;
+    let mut message = format!("Made {} triangles", format_count(triangles));
+    if mesh.triangles_before > triangles {
+        message += &format!(" (simplified from {})", format_count(mesh.triangles_before));
+    }
+    message += &format!(
+        ", {nx} × {ny} × {nz} grid in {} tiles, cells {:.4} wide",
+        mesh.tiles, mesh.cell
+    );
+    if mesh.pieces_removed > 0 {
+        message += &format!(", dropped {} small pieces", mesh.pieces_removed);
+    }
+    message += ".";
+    if blockers > 0 {
+        message += &format!(
+            " {} other splats blocked without being meshed.",
+            format_count(blockers)
+        );
+    }
+    if mesh.views > 0 {
+        message += &format!(" Used {} capture views", mesh.views);
+        if mesh.floaters > 0 {
+            message += &format!(", which saw through {} floater cells", mesh.floaters);
+        }
+        message += ".";
+        if mesh.prior_views > 0 {
+            message += &format!(
+                " Depth priors of {} views filled where the splats were thin",
+                mesh.prior_views
+            );
+            if mesh.priors_dropped > 0 {
+                message += &format!(" ({} more disagreed with the splats)", mesh.priors_dropped);
+            }
+            message += ".";
+        }
+        if mesh.normal_views > 0 {
+            message += &format!(
+                " Normal priors of {} views sharpened the surface",
+                mesh.normal_views
+            );
+            if mesh.normals_dropped > 0 {
+                message += &format!(" ({} more disagreed with the splats)", mesh.normals_dropped);
+            }
+            message += ".";
+        }
+    }
+    if mesh.point_outside {
+        message += " The camera was outside the splats, so empty space was \
+                    carved from outside.";
+    }
+    message
 }
 
 impl Panel for MeshPanel {
