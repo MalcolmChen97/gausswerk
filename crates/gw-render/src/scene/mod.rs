@@ -397,16 +397,11 @@ pub struct SceneRenderer {
 impl SceneRenderer {
     /// `target_format` is the format of the viewport [`SceneRenderer::paint`]
     /// draws into.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "creates each of the renderer's pipelines and resources in turn"
-    )]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
     ) -> Self {
-        let frame_source = include_str!("frame.wgsl");
         let shader = |label, source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -414,82 +409,20 @@ impl SceneRenderer {
             })
         };
         let mesh_module = shader("mesh.wgsl", &mesh_shader_source());
-        let background_module = shader(
-            "background.wgsl",
-            &format!("{frame_source}{}", include_str!("background.wgsl")),
-        );
-        let shadow_module = shader("shadow.wgsl", include_str!("shadow.wgsl"));
         let post_module = shader(
             "post.wgsl",
             &[include_str!("tonemap.wgsl"), include_str!("post.wgsl")].concat(),
         );
 
-        let shading_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: SHADING,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let uniform = |binding, visibility, dynamic| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: dynamic,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("scene frame"),
-            entries: &[
-                uniform(0, wgpu::ShaderStages::VERTEX | SHADING, false),
-                shading_texture(1, float),
-                shading_texture(2, float),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: SHADING,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                shading_texture(4, wgpu::TextureSampleType::Depth),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: SHADING,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                    count: None,
-                },
-                uniform(6, SHADING, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: SHADING,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
+        let frame_layout = frame_layout(device);
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mesh draw"),
-            entries: &[uniform(
+            entries: &[uniform_entry(
                 0,
                 wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 true,
             )],
         });
-        let shadow_frame_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("shadow frame"),
-                entries: &[uniform(0, wgpu::ShaderStages::VERTEX, false)],
-            });
 
         let cache = MeshCache::new(device, queue);
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -507,48 +440,9 @@ impl SceneRenderer {
             &mesh_layout,
             [&frame_layout, &cache.material_layout, &draw_layout],
         );
-        let background_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("background"),
-            bind_group_layouts: &[Some(&frame_layout)],
-            immediate_size: 0,
-        });
-        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shadow"),
-            bind_group_layouts: &[Some(&shadow_frame_layout), Some(&draw_layout)],
-            immediate_size: 0,
-        });
 
-        let background_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("background"),
-            layout: Some(&background_layout),
-            vertex: wgpu::VertexState {
-                module: &background_module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &background_module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(COLOR_FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let shadow_pipeline = shadow_pipeline(device, &shadow_layout, &shadow_module, DEPTH_FORMAT);
+        let background_pipeline = background_pipeline(device, &frame_layout);
+        let shadow = Shadows::new(device, &draw_layout);
         let post_pipeline = |label, entry, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -603,28 +497,6 @@ impl SceneRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let shadow_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("shadow frame"),
-            size: 64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow frame"),
-            layout: &shadow_frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: shadow_buffer.as_entire_binding(),
-            }],
-        });
-        let shadow_view = shadow_map_view(device, "shadow map");
-        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("shadow sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
-        });
         let env_sampler = environment::env_sampler(device);
         let sky = SkyOcclusion::new(device);
 
@@ -639,8 +511,8 @@ impl SceneRenderer {
             buffer: &frame_buffer,
             environment: &environment,
             env_sampler: &env_sampler,
-            shadow_view: &shadow_view,
-            shadow_sampler: &shadow_sampler,
+            shadow_view: &shadow.view,
+            shadow_sampler: &shadow.sampler,
             sky_uniform: &sky.uniform,
             sky_maps: sky.shown_maps(),
         }
@@ -665,14 +537,7 @@ impl SceneRenderer {
             draw_bind_group,
             draw_stride,
             env_sampler,
-            shadow: Shadows {
-                pipeline: shadow_pipeline,
-                frame_layout: shadow_frame_layout,
-                buffer: shadow_buffer,
-                bind_group: shadow_bind_group,
-                view: shadow_view,
-                sampler: shadow_sampler,
-            },
+            shadow,
             environment,
             environment_id: None,
             targets: None,
@@ -1483,6 +1348,171 @@ struct Shadows {
     view: wgpu::TextureView,
     /// Compares depths, filtered.
     sampler: wgpu::Sampler,
+}
+
+/// One uniform buffer's entry in a bind group layout.
+fn uniform_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    dynamic: bool,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+/// The layout of the frame's bind group, which [`FrameBindings`] fills.
+fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let shading_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: SHADING,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let float = wgpu::TextureSampleType::Float { filterable: true };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("scene frame"),
+        entries: &[
+            uniform_entry(0, wgpu::ShaderStages::VERTEX | SHADING, false),
+            shading_texture(1, float),
+            shading_texture(2, float),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: SHADING,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            shading_texture(4, wgpu::TextureSampleType::Depth),
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: SHADING,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+            uniform_entry(6, SHADING, false),
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: SHADING,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+/// Draws the environment behind the meshes, bound with the frame's group.
+fn background_pipeline(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("background.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(
+            [include_str!("frame.wgsl"), include_str!("background.wgsl")]
+                .concat()
+                .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("background"),
+        bind_group_layouts: &[Some(frame_layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("background"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(COLOR_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Shadows {
+    /// `draw_layout` lays out the meshes' per-draw uniforms.
+    fn new(device: &wgpu::Device, draw_layout: &wgpu::BindGroupLayout) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
+        });
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow frame"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX, false)],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow"),
+            bind_group_layouts: &[Some(&frame_layout), Some(draw_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = shadow_pipeline(device, &layout, &module, DEPTH_FORMAT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow frame"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        let view = shadow_map_view(device, "shadow map");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        Self {
+            pipeline,
+            frame_layout,
+            buffer,
+            bind_group,
+            view,
+            sampler,
+        }
+    }
 }
 
 /// Where the sun's shadow map is, for the frame uniform.
