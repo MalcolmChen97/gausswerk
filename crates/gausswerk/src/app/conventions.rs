@@ -43,7 +43,13 @@ fn is_test_file(file: &Path) -> bool {
 /// is its number in the file.
 fn code(file: &Path) -> String {
     let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
-    let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+    // Up to the test module written in the file. One declared there and
+    // written in a file of its own (`mod tests;`) leaves the rest in.
+    let inline = text.match_indices("#[cfg(test)]\nmod ").find(|&(at, _)| {
+        let line = text[at..].lines().nth(1).unwrap_or("");
+        line.trim_end().ends_with('{')
+    });
+    let code = &text[..inline.map_or(text.len(), |(at, _)| at)];
     code.lines()
         .map(|l| {
             if l.trim_start().starts_with("//") {
