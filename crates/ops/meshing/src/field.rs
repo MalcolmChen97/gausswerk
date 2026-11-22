@@ -157,6 +157,16 @@ impl Grid {
         (z * self.n[1] + y) * self.n[0] + x
     }
 
+    /// The indices of sample `(x, y, z)` and those next to it (3 × 3 × 3,
+    /// fewer at the grid's edges), z slowest.
+    pub fn around(&self, x: usize, y: usize, z: usize) -> impl Iterator<Item = usize> + '_ {
+        let span = |c: usize, n: usize| c.saturating_sub(1)..(c + 2).min(n);
+        let [nx, ny, nz] = self.n;
+        span(z, nz).flat_map(move |dz| {
+            span(y, ny).flat_map(move |dy| span(x, nx).map(move |dx| self.index(dx, dy, dz)))
+        })
+    }
+
     pub fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
         self.origin + Vec3::new(x as f32, y as f32, z as f32) * self.cell
     }

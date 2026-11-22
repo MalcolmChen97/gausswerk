@@ -392,34 +392,11 @@ pub(super) fn fit_to_splats(
     grid: &Grid,
     progress: Span,
 ) -> Result<Vec<Vec3>, Cancelled> {
-    // Opacity-weighted sums of centers per bucket of cells: each bucket then
-    // acts as one point, which keeps the search short.
-    let size = grid.cell * FIT_BUCKET as f32;
-    let dims = grid.n.map(|n| n.div_ceil(FIT_BUCKET));
-    let bucket = |p: Vec3| -> [usize; 3] {
-        std::array::from_fn(|a| {
-            (((p[a] - grid.origin[a]) / size).floor().max(0.0) as usize).min(dims[a] - 1)
-        })
-    };
-    let index = |b: [usize; 3]| (b[2] * dims[1] + b[1]) * dims[0] + b[0];
-    let mut weight = vec![0.0f32; dims.iter().product()];
-    let mut center = vec![Vec3::ZERO; weight.len()];
-    for &i in ids {
-        let b = &blobs[i as usize];
-        let k = index(bucket(b.center));
-        weight[k] += b.alpha;
-        center[k] += b.center * b.alpha;
-    }
-    for (c, &w) in center.iter_mut().zip(&weight) {
-        if w > 0.0 {
-            *c /= w;
-        }
-    }
+    let buckets = Buckets::new(blobs, ids, grid);
     progress.set(0.2)?;
 
     let cell = grid.cell;
     let reach = FIT_REACH * cell;
-    let across = 2.0 * (FIT_SPREAD * cell).powi(2);
     let mut moved = positions.to_vec();
     for_each_chunk(&mut moved, progress.span(0.2, 1.0), |first, out| {
         // (offset along the normal, weight) of the buckets near a vertex.
@@ -429,46 +406,115 @@ pub(super) fn fit_to_splats(
             if n == Vec3::ZERO {
                 continue;
             }
-            near.clear();
-            let (lo, hi) = (
-                bucket(v - Vec3::splat(reach)),
-                bucket(v + Vec3::splat(reach)),
-            );
-            for z in lo[2]..=hi[2] {
-                for y in lo[1]..=hi[1] {
-                    for x in lo[0]..=hi[0] {
-                        let i = index([x, y, z]);
-                        if weight[i] == 0.0 {
-                            continue;
-                        }
-                        let d = center[i] - v;
-                        let h = d.dot(n);
-                        let t = d.length_squared() - h * h;
-                        if h.abs() <= reach && t <= reach * reach {
-                            near.push((h, weight[i] * (-t / across).exp()));
-                        }
-                    }
-                }
-            }
+            buckets.near(v, n, reach, &mut near);
             if near.iter().map(|&(_, w)| w).sum::<f32>() < 0.5 {
                 continue;
             }
-            let mut s = 0.0;
-            for sigma in [3.0, 2.0, 1.5, 1.0, 1.0, 1.0] {
-                let along = 2.0 * (sigma * cell).powi(2);
-                let (mut num, mut den) = (0.0, 0.0);
-                for &(h, w) in &near {
-                    let w = w * (-(h - s) * (h - s) / along).exp();
-                    num += w * h;
-                    den += w;
-                }
-                if den < 1e-6 {
-                    break;
-                }
-                s = num / den;
-            }
+            let s = layer_middle(&near, cell);
             *out = v + n * (s.clamp(-reach, reach) + FIT_OFFSET * cell);
         }
     })?;
     Ok(moved)
+}
+
+/// Opacity-weighted means of splat centers per bucket of [`FIT_BUCKET`]
+/// cells: each bucket then acts as one point, which keeps the search short.
+struct Buckets {
+    origin: Vec3,
+    /// A bucket's width.
+    size: f32,
+    dims: [usize; 3],
+    /// Per bucket, the opacity summed over its centers.
+    weight: Vec<f32>,
+    /// Per bucket, the weighted mean of its centers.
+    center: Vec<Vec3>,
+    /// The Gaussian's width across the surface ([`FIT_SPREAD`]): twice its
+    /// variance.
+    across: f32,
+}
+
+impl Buckets {
+    /// The buckets of `blobs[ids]` over `grid`.
+    fn new(blobs: &[Blob], ids: &[u32], grid: &Grid) -> Self {
+        let dims = grid.n.map(|n| n.div_ceil(FIT_BUCKET));
+        let mut buckets = Self {
+            origin: grid.origin,
+            size: grid.cell * FIT_BUCKET as f32,
+            dims,
+            weight: vec![0.0; dims.iter().product()],
+            center: Vec::new(),
+            across: 2.0 * (FIT_SPREAD * grid.cell).powi(2),
+        };
+        buckets.center = vec![Vec3::ZERO; buckets.weight.len()];
+        for &i in ids {
+            let b = &blobs[i as usize];
+            let k = buckets.index(buckets.bucket(b.center));
+            buckets.weight[k] += b.alpha;
+            buckets.center[k] += b.center * b.alpha;
+        }
+        for (c, &w) in buckets.center.iter_mut().zip(&buckets.weight) {
+            if w > 0.0 {
+                *c /= w;
+            }
+        }
+        buckets
+    }
+
+    /// The bucket holding `p`, or the nearest one.
+    fn bucket(&self, p: Vec3) -> [usize; 3] {
+        std::array::from_fn(|a| {
+            (((p[a] - self.origin[a]) / self.size).floor().max(0.0) as usize).min(self.dims[a] - 1)
+        })
+    }
+
+    fn index(&self, b: [usize; 3]) -> usize {
+        (b[2] * self.dims[1] + b[1]) * self.dims[0] + b[0]
+    }
+
+    /// Fills `near` with the buckets within `reach` of vertex `v` (normal
+    /// `n`) along the normal and across it: their offsets along it, and
+    /// their weights falling off across it.
+    fn near(&self, v: Vec3, n: Vec3, reach: f32, near: &mut Vec<(f32, f32)>) {
+        near.clear();
+        let (lo, hi) = (
+            self.bucket(v - Vec3::splat(reach)),
+            self.bucket(v + Vec3::splat(reach)),
+        );
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    let i = self.index([x, y, z]);
+                    if self.weight[i] == 0.0 {
+                        continue;
+                    }
+                    let d = self.center[i] - v;
+                    let h = d.dot(n);
+                    let t = d.length_squared() - h * h;
+                    if h.abs() <= reach && t <= reach * reach {
+                        near.push((h, self.weight[i] * (-t / self.across).exp()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The middle of the layer of `near` buckets (offsets along the normal,
+/// weights), by mean shift with a Gaussian narrowing from 3 cells to 1.
+fn layer_middle(near: &[(f32, f32)], cell: f32) -> f32 {
+    let mut s = 0.0;
+    for sigma in [3.0, 2.0, 1.5, 1.0, 1.0, 1.0] {
+        let along = 2.0 * (sigma * cell).powi(2);
+        let (mut num, mut den) = (0.0, 0.0);
+        for &(h, w) in near {
+            let w = w * (-(h - s) * (h - s) / along).exp();
+            num += w * h;
+            den += w;
+        }
+        if den < 1e-6 {
+            break;
+        }
+        s = num / den;
+    }
+    s
 }

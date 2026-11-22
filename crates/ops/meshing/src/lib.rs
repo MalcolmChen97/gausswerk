@@ -187,6 +187,13 @@ pub struct MeshSettings {
     pub sharpen: bool,
 }
 
+impl MeshSettings {
+    /// [`Self::level`], kept off 0 and 1.
+    fn level(&self) -> f32 {
+        self.level.clamp(0.01, 0.99)
+    }
+}
+
 impl Default for MeshSettings {
     fn default() -> Self {
         Self {
@@ -393,83 +400,17 @@ impl MeshSource {
         let Some(lattice) = Grid::lattice(&self.blobs, &ids, settings.cells) else {
             return Ok(None);
         };
-        let level = settings.level.clamp(0.01, 0.99);
+        let level = settings.level();
         let views = self.views.as_ref().filter(|v| !v.views.is_empty());
         let truncation = views::TRUNCATION * lattice.cell;
         progress.set(0.02)?;
 
         // Empty space (and floaters the views saw through) on a coarse
         // lattice.
-        let mut point_outside = false;
-        let mut floaters = 0;
         let carving = if empty == EmptySpace::Off && views.is_none() {
             None
         } else {
-            let mut factor = settings.coarse.max(2);
-            while settings.coarse == 0 && lattice.coarse(factor).len() > COARSE_SAMPLES {
-                factor += 1;
-            }
-            let coarse = lattice.coarse(factor);
-            let mut field = field::density(&coarse, &self.blobs, &ids, progress.span(0.02, 0.06))?;
-            // Where depth priors may add surface.
-            let mass = views
-                .filter(|v| v.views.iter().any(|m| !m.prior.is_empty()))
-                .map(|_| views::near_mass(&coarse, &field));
-            let free = match views {
-                Some(maps) => Some(views::free_space(
-                    &coarse,
-                    &field,
-                    level,
-                    maps,
-                    lattice.cell,
-                    mass.as_deref().map(|near| MassGate {
-                        grid: &coarse,
-                        near,
-                    }),
-                    progress.span(0.06, 0.08),
-                )?),
-                None => None,
-            };
-            if let Some(free) = &free {
-                for (i, v) in field.iter_mut().enumerate() {
-                    if free.floaters[i] {
-                        *v = 0.0;
-                        floaters += 1;
-                    } else if free.prior_solid[i] {
-                        // So empty space doesn't leak through where the
-                        // splats are thin.
-                        *v = 1.0;
-                    }
-                }
-            }
-            let empty = match empty {
-                EmptySpace::Off => None,
-                EmptySpace::Outside | EmptySpace::Around(_) => {
-                    let seed = match empty {
-                        EmptySpace::Around(p) => Some(p),
-                        _ => None,
-                    };
-                    let gaps = settings.close_gaps.div_ceil(factor);
-                    let opening = settings.close_openings.size(lattice.cell) / coarse.cell;
-                    // `as` saturates: NaN and negative widths become 0.
-                    let openings = (opening.ceil() as usize).min(MAX_OPENING_SAMPLES).max(gaps);
-                    // The views don't seed it: through a house's windows,
-                    // gaps the gap closing shut, they saw the rooms, and
-                    // the flood got in. What's inside is the same with
-                    // views or without.
-                    let (empty, outside) =
-                        field::empty_space(&field, &coarse, level, gaps, openings, seed);
-                    point_outside = outside;
-                    Some(empty)
-                }
-            };
-            Some(Carving {
-                empty,
-                floaters: free.map(|f| f.floaters),
-                mass,
-                coarse,
-                factor,
-            })
+            Some(self.carve(&lattice, &ids, settings, empty, progress.span(0.02, 0.08))?)
         };
         progress.set(0.1)?;
 
@@ -572,6 +513,9 @@ impl MeshSource {
             )?;
         }
 
+        let (point_outside, floaters) = carving
+            .as_ref()
+            .map_or((false, 0), |c| (c.point_outside, c.floaters_removed));
         Ok(Some(SplatMesh {
             positions: positions.into_iter().map(Into::into).collect(),
             colors: colors
@@ -600,6 +544,88 @@ impl MeshSource {
             normals_dropped: self.views.as_ref().map_or(0, |v| v.normals_dropped),
         }))
     }
+
+    /// The coarse pass: empty space around the blobs `ids`, and floaters the
+    /// views saw through, on a coarser lattice than `lattice`.
+    fn carve(
+        &self,
+        lattice: &Grid,
+        ids: &[u32],
+        settings: &MeshSettings,
+        empty: EmptySpace,
+        progress: Span<'_>,
+    ) -> Result<Carving, Cancelled> {
+        let mut factor = settings.coarse.max(2);
+        while settings.coarse == 0 && lattice.coarse(factor).len() > COARSE_SAMPLES {
+            factor += 1;
+        }
+        let coarse = lattice.coarse(factor);
+        let mut field = field::density(&coarse, &self.blobs, ids, progress.span(0.0, 0.5))?;
+        let views = self.views.as_ref().filter(|v| !v.views.is_empty());
+        // Where depth priors may add surface.
+        let mass = views
+            .filter(|v| v.views.iter().any(|m| !m.prior.is_empty()))
+            .map(|_| views::near_mass(&coarse, &field));
+        let free = match views {
+            Some(maps) => Some(views::free_space(
+                &coarse,
+                &field,
+                settings.level(),
+                maps,
+                lattice.cell,
+                mass.as_deref().map(|near| MassGate {
+                    grid: &coarse,
+                    near,
+                }),
+                progress.span(0.5, 1.0),
+            )?),
+            None => None,
+        };
+        let mut floaters = 0;
+        if let Some(free) = &free {
+            for (i, v) in field.iter_mut().enumerate() {
+                if free.floaters[i] {
+                    *v = 0.0;
+                    floaters += 1;
+                } else if free.prior_solid[i] {
+                    // So empty space doesn't leak through where the
+                    // splats are thin.
+                    *v = 1.0;
+                }
+            }
+        }
+        let mut point_outside = false;
+        let empty = match empty {
+            EmptySpace::Off => None,
+            EmptySpace::Outside | EmptySpace::Around(_) => {
+                let seed = match empty {
+                    EmptySpace::Around(p) => Some(p),
+                    _ => None,
+                };
+                let gaps = settings.close_gaps.div_ceil(factor);
+                let opening = settings.close_openings.size(lattice.cell) / coarse.cell;
+                // `as` saturates: NaN and negative widths become 0.
+                let openings = (opening.ceil() as usize).min(MAX_OPENING_SAMPLES).max(gaps);
+                // The views don't seed it: through a house's windows,
+                // gaps the gap closing shut, they saw the rooms, and
+                // the flood got in. What's inside is the same with
+                // views or without.
+                let (empty, outside) =
+                    field::empty_space(&field, &coarse, settings.level(), gaps, openings, seed);
+                point_outside = outside;
+                Some(empty)
+            }
+        };
+        Ok(Carving {
+            empty,
+            floaters: free.map(|f| f.floaters),
+            mass,
+            coarse,
+            factor,
+            floaters_removed: floaters,
+            point_outside,
+        })
+    }
 }
 
 fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {
@@ -621,6 +647,11 @@ struct Carving {
     coarse: Grid,
     /// Coarse cells are this many lattice cells.
     factor: usize,
+    /// How many coarse samples were floaters.
+    floaters_removed: usize,
+    /// Whether the point empty space was flooded from was outside the
+    /// splats (see [`SplatMesh::point_outside`]).
+    point_outside: bool,
 }
 
 impl Carving {
@@ -630,6 +661,27 @@ impl Carving {
             ((g[a] + self.factor / 2) / self.factor).min(self.coarse.n[a] - 1)
         });
         self.coarse.index(c[0], c[1], c[2])
+    }
+
+    /// Clears `field` on `grid` (a tile of the lattice) where the views saw
+    /// through floaters, unless `tsdf`'s views saw a surface right there.
+    fn drop_floaters(&self, field: &mut [f32], grid: &Grid, tsdf: Option<&views::Tsdf>) {
+        let Some(floaters) = &self.floaters else {
+            return;
+        };
+        let [nx, ny, nz] = grid.n;
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let i = grid.index(x, y, z);
+                    if floaters[self.coarse_of(grid.global_of([x, y, z]))]
+                        && !tsdf.is_some_and(|t| t.is_seen(i))
+                    {
+                        field[i] = 0.0;
+                    }
+                }
+            }
+        }
     }
 
     /// Whether lattice sample `g` lies on the enclosed side of the coarse
@@ -799,23 +851,8 @@ impl TileJob<'_> {
             )?),
             None => None,
         };
-        if let Some(carving) = self.carving
-            && let Some(floaters) = &carving.floaters
-        {
-            // Floaters go, unless the views saw a surface right there.
-            let [nx, ny, nz] = grid.n;
-            for z in 0..nz {
-                for y in 0..ny {
-                    for x in 0..nx {
-                        let i = grid.index(x, y, z);
-                        if floaters[carving.coarse_of(grid.global_of([x, y, z]))]
-                            && !tsdf.as_ref().is_some_and(|t| t.is_seen(i))
-                        {
-                            field[i] = 0.0;
-                        }
-                    }
-                }
-            }
+        if let Some(carving) = self.carving {
+            carving.drop_floaters(&mut field, &grid, tsdf.as_ref());
         }
         if let Some(tsdf) = tsdf {
             tsdf.blend_into(&mut field, self.level, grid.cell);

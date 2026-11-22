@@ -263,12 +263,8 @@ pub(super) fn near_mass(grid: &Grid, field: &[f32]) -> Vec<bool> {
                 if field[grid.index(x, y, z)] < MASS {
                     continue;
                 }
-                for dz in z.saturating_sub(1)..(z + 2).min(nz) {
-                    for dy in y.saturating_sub(1)..(y + 2).min(ny) {
-                        for dx in x.saturating_sub(1)..(x + 2).min(nx) {
-                            near[grid.index(dx, dy, dz)] = true;
-                        }
-                    }
+                for i in grid.around(x, y, z) {
+                    near[i] = true;
                 }
             }
         }
@@ -402,14 +398,7 @@ pub(super) fn free_space(
                 if crossed < FLOATER_THROUGH {
                     continue;
                 }
-                let mut around = 0;
-                for dz in z.saturating_sub(1)..(z + 2).min(nz) {
-                    for dy in y.saturating_sub(1)..(y + 2).min(ny) {
-                        for dx in x.saturating_sub(1)..(x + 2).min(nx) {
-                            around += hits[grid.index(dx, dy, dz)];
-                        }
-                    }
-                }
+                let around: u32 = grid.around(x, y, z).map(|i| hits[i]).sum();
                 floaters[i] = crossed > FLOATER_RATIO * around;
             }
         }
