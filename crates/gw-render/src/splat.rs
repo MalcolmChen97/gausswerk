@@ -573,6 +573,32 @@ fn nearest_pipeline(
     })
 }
 
+/// The layer table: storage for most shaders, a uniform for `splat.wgsl`.
+fn layers_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("splat layers"),
+        size: (MAX_LAYERS * size_of::<LayerGpu>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::UNIFORM
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// The arguments of the splats' three indirect draws (`draw_args` in
+/// `splat.wgsl`).
+fn draw_args_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("splat draw args"),
+        size: 48,
+        // COPY_SRC: tests read it back.
+        usage: wgpu::BufferUsages::INDIRECT
+            | wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
 /// Splits a 1D workgroup count into 2D to respect the 65535-per-dimension limit.
 fn dispatch_size(groups: u32) -> (u32, u32) {
     let x = groups.clamp(1, 65535);
@@ -985,15 +1011,7 @@ impl SplatRenderer {
             .create_buffers(device, capacity, wgpu::BufferUsages::empty());
         // One word per splat: state flags and layer index.
         let state = storage_buffer(device, "splat state", n64 * 4);
-        // Storage for most shaders, a uniform for `splat.wgsl`.
-        let layers = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("splat layers"),
-            size: (MAX_LAYERS * size_of::<LayerGpu>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::UNIFORM
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let layers = layers_buffer(device);
         let selection = SelectionBuffers::new(
             device,
             &self.select,
@@ -1024,16 +1042,7 @@ impl SplatRenderer {
             "splat group counts",
             u64::from(groups_x * groups_y) * 4,
         );
-        let draw_args = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("splat draw args"),
-            // Three draws (`draw_args` in `splat.wgsl`).
-            size: 48,
-            // COPY_SRC: tests read it back.
-            usage: wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let draw_args = draw_args_buffer(device);
 
         let bind_group = make_bind_group(
             device,
