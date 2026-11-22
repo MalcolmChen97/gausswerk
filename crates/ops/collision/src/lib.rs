@@ -283,6 +283,19 @@ struct Brick {
     height: [u8; BRICK_CELLS],
 }
 
+impl Brick {
+    /// Makes `mesh`'s solid cells solid here too. Where both are, the mesh's
+    /// height wins: it's exact.
+    fn add_mesh(&mut self, mesh: &Brick) {
+        for (word, (bits, mine)) in mesh.bits.iter().zip(&mut self.bits).enumerate() {
+            *mine |= bits;
+            for bit in (0..64).filter(|bit| bits & (1 << bit) != 0) {
+                self.height[word * 64 + bit] = mesh.height[word * 64 + bit];
+            }
+        }
+    }
+}
+
 /// Per cell, while a tile is built: the opacity spread into it, and its
 /// sum weighted by height (in cells above the cell's bottom).
 struct CoverageBrick {

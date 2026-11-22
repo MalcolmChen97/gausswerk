@@ -200,10 +200,6 @@ impl CollisionSource {
     }
 
     /// Builds the solid cells of tile `key`.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "merges each mesh brick's bits into the tile's, bit by bit"
-    )]
     pub fn build_tile(&self, key: TileKey) -> Tile {
         let cell = self.params.cell;
         let lo = key * TILE - MARGIN;
@@ -243,18 +239,7 @@ impl CollisionSource {
             }
             for (key, mesh) in meshes.solid(0.5) {
                 match bricks.get_mut(&key) {
-                    Some(brick) => {
-                        for (word, (bits, mine)) in
-                            mesh.bits.iter().zip(brick.bits.iter_mut()).enumerate()
-                        {
-                            *mine |= bits;
-                            for bit in 0..64 {
-                                if bits & (1 << bit) != 0 {
-                                    brick.height[word * 64 + bit] = mesh.height[word * 64 + bit];
-                                }
-                            }
-                        }
-                    }
+                    Some(brick) => brick.add_mesh(&mesh),
                     None => {
                         bricks.insert(key, mesh);
                     }

@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use super::*;
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::primitive::{Shape, SplatStyle, surfels_to_cloud};
-use gw_core::{Layer, SplatCloud};
+use gw_core::{Layer, SplatCloud, SplatState};
 
 const CELL: f32 = 0.1;
 /// Surfaces read up to one cell high (the top of the cell they fall in).
@@ -252,6 +252,39 @@ fn meshes_are_solid() {
     let grid = grid(&doc);
     let g = grid.ground(Vec3::ZERO, 0.1, 3.0, -1.0).expect("mesh floor");
     assert!((g - 1.0).abs() <= TOLERANCE, "floor at {g}");
+}
+
+#[test]
+fn a_mesh_in_a_cell_with_splats_sets_its_height() {
+    // A splat floor and a mesh floor a little above it, in the same cells.
+    let positions = vec![
+        [-5.0, 0.07, -5.0],
+        [5.0, 0.07, -5.0],
+        [5.0, 0.07, 5.0],
+        [-5.0, 0.07, 5.0],
+    ];
+    let prim = Primitive::new(
+        positions,
+        None,
+        vec![0, 2, 1, 0, 3, 2],
+        Arc::new(Material::default()),
+    );
+    let mut doc = document(&[splats(
+        Shape::Plane {
+            width: 10.0,
+            depth: 10.0,
+        },
+        Quat::IDENTITY,
+        Vec3::Y * 0.02,
+    )]);
+    let ground = |doc: &Document| grid(doc).ground(Vec3::ZERO, 0.1, 1.0, -1.0).unwrap();
+    let splats_only = ground(&doc);
+    assert!((splats_only - 0.07).abs() > 0.02, "splats at {splats_only}");
+    let scene = MeshScene::single(Mesh::new("floor", vec![prim]));
+    let empty = SplatCloud::with_capacity(0, 0);
+    doc.add_layer(Layer::mesh("floor", scene), empty, SplatState::default(), 1);
+    let g = ground(&doc);
+    assert!((g - 0.07).abs() < 0.005, "floor at {g}");
 }
 
 #[test]
