@@ -423,10 +423,6 @@ impl Panel for MeshPanel {
 }
 
 impl MeshPanel {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the panel's settings, section by section"
-    )]
     fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
         ui.horizontal(|ui| {
             for subject in Subject::ALL {
@@ -462,133 +458,15 @@ impl MeshPanel {
             )
             .on_disabled_hover_text("Only with other shown splats blocking, when simplifying.");
         });
-        // Borrowing the fields one by one lets the closure below change
-        // several of them (borrowing `self` whole would allow only one).
-        let Self {
-            settings: s,
-            by_size,
-            count,
-            size,
-            openings_by_size,
-            openings_count,
-            openings_size,
-            simplify_by_size,
-            simplify_cells,
-            simplify_size,
-            last_cell,
-            ..
-        } = self;
-        let last = f32::from_bits(last_cell.load(Ordering::Relaxed));
+        let last = f32::from_bits(self.last_cell.load(Ordering::Relaxed));
         egui::Grid::new("mesh settings")
             .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Cells");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(by_size, false, "By count")
-                        .on_hover_text(
-                            "A number of cells along the longest side of what's meshed: \
-                         smaller parts get finer cells.",
-                        );
-                    ui.selectable_value(by_size, true, "By size").on_hover_text(
-                        "Cells of a set size in scene units: the same detail whatever is \
-                         meshed, so parts of a scene meshed one by one match.",
-                    );
-                });
-                ui.end_row();
-                ui.label("");
-                ui.horizontal(|ui| {
-                    if *by_size {
-                        let value = size.get_or_insert(if last > 0.0 { last } else { 0.01 });
-                        // Read before `DragValue` borrows `value` mutably.
-                        let speed = *value * 0.01;
-                        ui.add(
-                            egui::DragValue::new(value)
-                                .speed(speed)
-                                .range(1e-6..=f32::MAX)
-                                .max_decimals(5),
-                        )
-                        .on_hover_text(
-                            "Cell width in scene units. Details smaller than a cell or two \
-                             are lost; halving it takes about 4 × as long.",
-                        );
-                    } else {
-                        ui.add(
-                            egui::Slider::new(count, 32..=4096)
-                                .logarithmic(true)
-                                .suffix(" cells"),
-                        )
-                        .on_hover_text(
-                            "Cells along the longest side of what's meshed. Details smaller \
-                             than a cell or two are lost. Large grids are worked through in \
-                             tiles; doubling it takes about 4 × as long.",
-                        );
-                    }
-                    if last > 0.0
-                        && ui
-                            .small_button(format!("Last: {last:.5}"))
-                            .on_hover_text(
-                                "Use the cell size of the last mesh made, to mesh another \
-                                 part with the same detail.",
-                            )
-                            .clicked()
-                    {
-                        *by_size = true;
-                        *size = Some(last);
-                    }
-                });
-                ui.end_row();
-                ui.label("Simplify");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(simplify_by_size, false, "In cells")
-                        .on_hover_text(
-                            "In cells: finer cells keep more triangles everywhere, flat \
-                             areas too.",
-                        );
-                    ui.selectable_value(simplify_by_size, true, "By size")
-                        .on_hover_text(
-                            "In scene units: finer cells keep more triangles only where \
-                             they show more shape, such as thin bars, not on flat areas.",
-                        );
-                });
-                ui.end_row();
-                ui.label("");
-                let hint = "Merges triangles where that moves the surface less than this, \
-                            so flat areas get large triangles. Edges and corners keep \
-                            theirs. 0 keeps them all.";
-                if *simplify_by_size {
-                    // What the cells gave with the last mesh's cells.
-                    let value = simplify_size.get_or_insert(if last > 0.0 {
-                        last * *simplify_cells
-                    } else {
-                        0.003
-                    });
-                    // Read before `DragValue` borrows `value` mutably.
-                    let speed = (*value * 0.01).max(1e-6);
-                    ui.add(
-                        egui::DragValue::new(value)
-                            .speed(speed)
-                            .range(0.0..=f32::MAX)
-                            .max_decimals(5),
-                    )
-                    .on_hover_text(hint);
-                } else {
-                    ui.add(
-                        egui::Slider::new(simplify_cells, 0.0..=2.0)
-                            .suffix(" cells")
-                            .max_decimals(2),
-                    )
-                    .on_hover_text(hint);
-                }
-                ui.end_row();
-                ui.label("Smoothing");
-                ui.add(egui::Slider::new(&mut s.smoothing, 0.0..=4.0).suffix(" cells"))
-                    .on_hover_text("Blurs the splats' opacity before finding the surface.");
-                ui.end_row();
-            });
-        ui.checkbox(&mut s.fit, "Fit to splats").on_hover_text(
-            "Move the surface into the middle of the splats it wraps. Without it, \
+            .show(ui, |ui| self.main_rows(ui, last));
+        ui.checkbox(&mut self.settings.fit, "Fit to splats")
+            .on_hover_text(
+                "Move the surface into the middle of the splats it wraps. Without it, \
                  surfaces lie around their outermost splats and come out puffed up.",
-        );
+            );
         ui.checkbox(&mut self.hide_splats, "Hide the splats")
             .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
         ui.checkbox(&mut self.unlit, "Unlit").on_hover_text(
@@ -598,99 +476,211 @@ impl MeshPanel {
         widgets::advanced(ui, "mesh advanced", |ui| {
             egui::Grid::new("mesh advanced settings")
                 .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label("Color detail");
-                    ui.add_enabled(
-                        simplifying,
-                        egui::Slider::new(&mut s.color_detail, 0.0..=4.0),
-                    )
-                    .on_hover_text(
-                        "How much color changes hold back simplifying: higher keeps more \
-                         triangles where colors change, 0 simplifies by shape alone.",
-                    )
-                    .on_disabled_hover_text("Only when simplifying.");
-                    ui.end_row();
-                    ui.label("Relax");
-                    ui.add(egui::Slider::new(&mut s.relax, 0..=50).suffix(" steps"))
-                        .on_hover_text("Evens out the mesh's faces without shrinking it.");
-                    ui.end_row();
-                    ui.label("Surface opacity");
-                    ui.add(egui::Slider::new(&mut s.level, 0.05..=0.95))
-                        .on_hover_text(
-                            "How opaque the splats must be where the surface lies. Lower \
-                             makes the mesh fuller and follows fainter splats.",
-                        );
-                    ui.end_row();
-                    ui.label("Close gaps");
-                    ui.add(egui::Slider::new(&mut s.close_gaps, 0..=6).suffix(" cells"))
-                        .on_hover_text(
-                            "Holes about twice this wide are closed when filling the inside \
-                             (Object and Room). Wider, it also joins surfaces near each \
-                             other, such as a railing's bars: for the gaps around a house's \
-                             windows, use Close openings.",
-                        );
-                    ui.end_row();
-                    ui.label("Close openings");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(openings_by_size, false, "By count")
-                            .on_hover_text("In cells: finer cells close narrower openings.");
-                        ui.selectable_value(openings_by_size, true, "By size")
-                            .on_hover_text(
-                                "In scene units: the same openings close whatever the cells.",
-                            );
-                    });
-                    ui.end_row();
-                    ui.label("");
-                    let hint = "Openings into a closed-off space, such as the gaps around a \
-                                house's windows, stay closed up to about twice this wide, so \
-                                its inside is filled. Unlike Close gaps, it doesn't join \
-                                surfaces elsewhere, such as a railing's bars. Never less than \
-                                Close gaps; a space no wider than this isn't found.";
-                    if *openings_by_size {
-                        // What the count gave with the last mesh's cells.
-                        let value = openings_size.get_or_insert(if last > 0.0 {
-                            last * *openings_count as f32
-                        } else {
-                            0.1
-                        });
-                        // Read before `DragValue` borrows `value` mutably.
-                        let speed = (*value * 0.01).max(1e-6);
-                        ui.add(
-                            egui::DragValue::new(value)
-                                .speed(speed)
-                                .range(0.0..=f32::MAX)
-                                .max_decimals(5),
-                        )
-                        .on_hover_text(hint);
-                    } else {
-                        ui.add(
-                            egui::Slider::new(openings_count, 1..=64)
-                                .logarithmic(true)
-                                .suffix(" cells"),
-                        )
-                        .on_hover_text(hint);
-                    }
-                    ui.end_row();
-                    ui.label("Drop pieces under");
-                    ui.add(
-                        egui::Slider::new(&mut s.min_piece, 0.0..=0.5)
-                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                            .custom_parser(|t| {
-                                t.trim_end_matches('%')
-                                    .trim()
-                                    .parse::<f64>()
-                                    .ok()
-                                    .map(|v| v / 100.0)
-                            }),
-                    )
-                    .on_hover_text("Pieces smaller than this share of the largest are floaters.");
-                    ui.end_row();
-                    ui.label("Ignore splats under");
-                    ui.add(egui::Slider::new(&mut s.min_opacity, 0.0..=0.5))
-                        .on_hover_text("Fainter splats are left out: haze and floaters.");
-                    ui.end_row();
-                });
+                .show(ui, |ui| self.advanced_rows(ui, simplifying, last));
         });
+    }
+
+    /// The settings grid's rows: the cells, simplifying and smoothing.
+    /// `last` is the last mesh's cell size (0 for none).
+    fn main_rows(&mut self, ui: &mut egui::Ui, last: f32) {
+        ui.label("Cells");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.by_size, false, "By count")
+                .on_hover_text(
+                    "A number of cells along the longest side of what's meshed: \
+                     smaller parts get finer cells.",
+                );
+            ui.selectable_value(&mut self.by_size, true, "By size")
+                .on_hover_text(
+                    "Cells of a set size in scene units: the same detail whatever is \
+                     meshed, so parts of a scene meshed one by one match.",
+                );
+        });
+        ui.end_row();
+        ui.label("");
+        ui.horizontal(|ui| {
+            if self.by_size {
+                let value = self
+                    .size
+                    .get_or_insert(if last > 0.0 { last } else { 0.01 });
+                // Read before `DragValue` borrows `value` mutably.
+                let speed = *value * 0.01;
+                ui.add(
+                    egui::DragValue::new(value)
+                        .speed(speed)
+                        .range(1e-6..=f32::MAX)
+                        .max_decimals(5),
+                )
+                .on_hover_text(
+                    "Cell width in scene units. Details smaller than a cell or two \
+                     are lost; halving it takes about 4 × as long.",
+                );
+            } else {
+                ui.add(
+                    egui::Slider::new(&mut self.count, 32..=4096)
+                        .logarithmic(true)
+                        .suffix(" cells"),
+                )
+                .on_hover_text(
+                    "Cells along the longest side of what's meshed. Details smaller \
+                     than a cell or two are lost. Large grids are worked through in \
+                     tiles; doubling it takes about 4 × as long.",
+                );
+            }
+            if last > 0.0
+                && ui
+                    .small_button(format!("Last: {last:.5}"))
+                    .on_hover_text(
+                        "Use the cell size of the last mesh made, to mesh another \
+                         part with the same detail.",
+                    )
+                    .clicked()
+            {
+                self.by_size = true;
+                self.size = Some(last);
+            }
+        });
+        ui.end_row();
+        ui.label("Simplify");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.simplify_by_size, false, "In cells")
+                .on_hover_text(
+                    "In cells: finer cells keep more triangles everywhere, flat \
+                     areas too.",
+                );
+            ui.selectable_value(&mut self.simplify_by_size, true, "By size")
+                .on_hover_text(
+                    "In scene units: finer cells keep more triangles only where \
+                     they show more shape, such as thin bars, not on flat areas.",
+                );
+        });
+        ui.end_row();
+        ui.label("");
+        let hint = "Merges triangles where that moves the surface less than this, \
+                    so flat areas get large triangles. Edges and corners keep \
+                    theirs. 0 keeps them all.";
+        if self.simplify_by_size {
+            // What the cells gave with the last mesh's cells.
+            let value = self.simplify_size.get_or_insert(if last > 0.0 {
+                last * self.simplify_cells
+            } else {
+                0.003
+            });
+            // Read before `DragValue` borrows `value` mutably.
+            let speed = (*value * 0.01).max(1e-6);
+            ui.add(
+                egui::DragValue::new(value)
+                    .speed(speed)
+                    .range(0.0..=f32::MAX)
+                    .max_decimals(5),
+            )
+            .on_hover_text(hint);
+        } else {
+            ui.add(
+                egui::Slider::new(&mut self.simplify_cells, 0.0..=2.0)
+                    .suffix(" cells")
+                    .max_decimals(2),
+            )
+            .on_hover_text(hint);
+        }
+        ui.end_row();
+        ui.label("Smoothing");
+        ui.add(egui::Slider::new(&mut self.settings.smoothing, 0.0..=4.0).suffix(" cells"))
+            .on_hover_text("Blurs the splats' opacity before finding the surface.");
+        ui.end_row();
+    }
+
+    /// The advanced settings' rows (color detail only counts when
+    /// `simplifying`).
+    fn advanced_rows(&mut self, ui: &mut egui::Ui, simplifying: bool, last: f32) {
+        ui.label("Color detail");
+        ui.add_enabled(
+            simplifying,
+            egui::Slider::new(&mut self.settings.color_detail, 0.0..=4.0),
+        )
+        .on_hover_text(
+            "How much color changes hold back simplifying: higher keeps more \
+             triangles where colors change, 0 simplifies by shape alone.",
+        )
+        .on_disabled_hover_text("Only when simplifying.");
+        ui.end_row();
+        ui.label("Relax");
+        ui.add(egui::Slider::new(&mut self.settings.relax, 0..=50).suffix(" steps"))
+            .on_hover_text("Evens out the mesh's faces without shrinking it.");
+        ui.end_row();
+        ui.label("Surface opacity");
+        ui.add(egui::Slider::new(&mut self.settings.level, 0.05..=0.95))
+            .on_hover_text(
+                "How opaque the splats must be where the surface lies. Lower \
+                 makes the mesh fuller and follows fainter splats.",
+            );
+        ui.end_row();
+        ui.label("Close gaps");
+        ui.add(egui::Slider::new(&mut self.settings.close_gaps, 0..=6).suffix(" cells"))
+            .on_hover_text(
+                "Holes about twice this wide are closed when filling the inside \
+                 (Object and Room). Wider, it also joins surfaces near each \
+                 other, such as a railing's bars: for the gaps around a house's \
+                 windows, use Close openings.",
+            );
+        ui.end_row();
+        ui.label("Close openings");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.openings_by_size, false, "By count")
+                .on_hover_text("In cells: finer cells close narrower openings.");
+            ui.selectable_value(&mut self.openings_by_size, true, "By size")
+                .on_hover_text("In scene units: the same openings close whatever the cells.");
+        });
+        ui.end_row();
+        ui.label("");
+        let hint = "Openings into a closed-off space, such as the gaps around a \
+                    house's windows, stay closed up to about twice this wide, so \
+                    its inside is filled. Unlike Close gaps, it doesn't join \
+                    surfaces elsewhere, such as a railing's bars. Never less than \
+                    Close gaps; a space no wider than this isn't found.";
+        if self.openings_by_size {
+            // What the count gave with the last mesh's cells.
+            let value = self.openings_size.get_or_insert(if last > 0.0 {
+                last * self.openings_count as f32
+            } else {
+                0.1
+            });
+            // Read before `DragValue` borrows `value` mutably.
+            let speed = (*value * 0.01).max(1e-6);
+            ui.add(
+                egui::DragValue::new(value)
+                    .speed(speed)
+                    .range(0.0..=f32::MAX)
+                    .max_decimals(5),
+            )
+            .on_hover_text(hint);
+        } else {
+            ui.add(
+                egui::Slider::new(&mut self.openings_count, 1..=64)
+                    .logarithmic(true)
+                    .suffix(" cells"),
+            )
+            .on_hover_text(hint);
+        }
+        ui.end_row();
+        ui.label("Drop pieces under");
+        ui.add(
+            egui::Slider::new(&mut self.settings.min_piece, 0.0..=0.5)
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                .custom_parser(|t| {
+                    t.trim_end_matches('%')
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .map(|v| v / 100.0)
+                }),
+        )
+        .on_hover_text("Pieces smaller than this share of the largest are floaters.");
+        ui.end_row();
+        ui.label("Ignore splats under");
+        ui.add(egui::Slider::new(&mut self.settings.min_opacity, 0.0..=0.5))
+            .on_hover_text("Fainter splats are left out: haze and floaters.");
+        ui.end_row();
     }
 }
 
