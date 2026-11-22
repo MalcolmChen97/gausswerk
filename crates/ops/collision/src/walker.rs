@@ -199,32 +199,9 @@ impl Walker {
                     if horizontal * horizontal + vertical * vertical >= r * r {
                         continue;
                     }
-                    let push = if vertical > horizontal {
-                        if !above {
-                            continue; // Floor: the ground check's business.
-                        }
-                        let depth = (r * r - horizontal * horizontal).sqrt() - vertical;
-                        (depth, Vec3::NEG_Y)
-                    } else {
-                        let clearance = (r * r - vertical * vertical).sqrt();
-                        if horizontal > 1e-6 {
-                            let dir = to_feet / horizontal;
-                            (clearance - horizontal, Vec3::new(dir.x, 0.0, dir.y))
-                        } else {
-                            // Inside the cell's column: out through the
-                            // nearest side.
-                            let exits = [
-                                (max_xz.x - feet.x, Vec3::X),
-                                (feet.x - min_xz.x, Vec3::NEG_X),
-                                (max_xz.y - feet.y, Vec3::Z),
-                                (feet.y - min_xz.y, Vec3::NEG_Z),
-                            ];
-                            let (exit, dir) = exits
-                                .into_iter()
-                                .min_by(|a, b| a.0.total_cmp(&b.0))
-                                .unwrap();
-                            (exit + clearance, dir)
-                        }
+                    let footprint = (min_xz, max_xz);
+                    let Some(push) = push_out(r, feet, footprint, to_feet, vertical, above) else {
+                        continue; // Floor: the ground check's business.
                     };
                     if deepest.is_none_or(|(d, _)| push.0 > d) {
                         deepest = Some(push);
@@ -233,5 +210,46 @@ impl Walker {
             }
         }
         deepest
+    }
+}
+
+/// How far, and along what, to move a capsule of radius `r` with its axis
+/// at `feet` (`to_feet` from the nearest point of a solid cell's footprint
+/// `min_xz..max_xz`, and `vertical` from its heights) out of the cell.
+/// `None` for a cell under the capsule's axis: a floor.
+fn push_out(
+    r: f32,
+    feet: Vec2,
+    (min_xz, max_xz): (Vec2, Vec2),
+    to_feet: Vec2,
+    vertical: f32,
+    above: bool,
+) -> Option<(f32, Vec3)> {
+    let horizontal = to_feet.length();
+    if vertical > horizontal {
+        if !above {
+            return None;
+        }
+        let depth = (r * r - horizontal * horizontal).sqrt() - vertical;
+        Some((depth, Vec3::NEG_Y))
+    } else {
+        let clearance = (r * r - vertical * vertical).sqrt();
+        if horizontal > 1e-6 {
+            let dir = to_feet / horizontal;
+            Some((clearance - horizontal, Vec3::new(dir.x, 0.0, dir.y)))
+        } else {
+            // Inside the cell's column: out through the nearest side.
+            let exits = [
+                (max_xz.x - feet.x, Vec3::X),
+                (feet.x - min_xz.x, Vec3::NEG_X),
+                (max_xz.y - feet.y, Vec3::Z),
+                (feet.y - min_xz.y, Vec3::NEG_Z),
+            ];
+            let (exit, dir) = exits
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap();
+            Some((exit + clearance, dir))
+        }
     }
 }

@@ -238,21 +238,30 @@ impl CollisionGrid {
         let mut best: Option<f32> = None;
         for x in lo.x..=hi.x {
             for z in lo.z..=hi.z {
-                let mut above = self.is_solid(IVec3::new(x, first + 1, z));
-                for y in (last..=first).rev() {
-                    let surface = self.surface_in(IVec3::new(x, y, z));
-                    if let Some(h) = surface.filter(|_| !above) {
-                        if h > bottom && h <= top {
-                            best = Some(best.map_or(h, |b| b.max(h)));
-                        }
-                        // A surface above `top` in this column is a wall.
-                        break;
-                    }
-                    above = surface.is_some();
+                let Some(h) = self.column_top(x, z, first, last) else {
+                    continue;
+                };
+                // A surface above `top` in this column is a wall.
+                if h > bottom && h <= top {
+                    best = Some(best.map_or(h, |b| b.max(h)));
                 }
             }
         }
         best
+    }
+
+    /// The highest surface (in a solid cell with an empty cell above it) in
+    /// column `x, z`, from cell `first` down to cell `last`.
+    fn column_top(&self, x: i32, z: i32, first: i32, last: i32) -> Option<f32> {
+        let mut above = self.is_solid(IVec3::new(x, first + 1, z));
+        for y in (last..=first).rev() {
+            let surface = self.surface_in(IVec3::new(x, y, z));
+            if !above && surface.is_some() {
+                return surface;
+            }
+            above = surface.is_some();
+        }
+        None
     }
 }
 
