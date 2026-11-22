@@ -836,10 +836,6 @@ struct NormalSample {
     clippy::too_many_arguments,
     reason = "the mesh, the views and the lattice it is fitted to are separate inputs of one step"
 )]
-#[expect(
-    clippy::excessive_nesting,
-    reason = "gathers the samples in the box of cells around each vertex"
-)]
 pub(super) fn sharpen(
     grid: &Grid,
     maps: &ViewMaps,
@@ -850,6 +846,53 @@ pub(super) fn sharpen(
     pinned: &[bool],
     progress: Span,
 ) -> Result<usize, Cancelled> {
+    let Some(samples) = normal_samples(grid, maps, gate, &progress)? else {
+        return Ok(0);
+    };
+    progress.set(0.4)?;
+    let by_cube = SamplesByCube::new(grid, &samples);
+    progress.set(0.6)?;
+
+    // Each vertex's cube on this tile.
+    let [gx, gy, _] = grid.global.map(|g| g as u64 - 1);
+    let local = |id: u64| -> [i64; 3] {
+        let g = [id % gx, id / gx % gy, id / (gx * gy)];
+        std::array::from_fn(|a| g[a] as i64 - grid.offset[a] as i64)
+    };
+    let normals = super::surface::vertex_normals(positions, indices);
+    let before = positions.to_vec();
+    let moved = AtomicUsize::new(0);
+    gw_core::parallel::for_each_chunk(positions, progress.span(0.6, 1.0), |first, out| {
+        for (k, out) in out.iter_mut().enumerate() {
+            let v = first + k;
+            if pinned[v] {
+                continue;
+            }
+            let fit = sharpened(
+                grid,
+                &samples,
+                &by_cube,
+                before[v],
+                normals[v],
+                local(cubes[v]),
+            );
+            if let Some(p) = fit {
+                *out = p;
+                moved.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    })?;
+    Ok(moved.into_inner())
+}
+
+/// The views' surface points with normal priors on `grid`'s lattice, and
+/// the prior's where `gate` lets them in; `None` if no view has normals.
+fn normal_samples(
+    grid: &Grid,
+    maps: &ViewMaps,
+    gate: Option<MassGate>,
+    progress: &Span,
+) -> Result<Option<Vec<NormalSample>>, Cancelled> {
     let cell = grid.cell;
     let lo = grid.origin;
     let far = Vec3::new(grid.n[0] as f32, grid.n[1] as f32, grid.n[2] as f32) - Vec3::ONE;
@@ -862,7 +905,7 @@ pub(super) fn sharpen(
         .map(|p| (p, Vec::new()))
         .collect();
     if per_view.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
     per_view.par_iter_mut().try_for_each(|(view, samples)| {
         progress.check()?;
@@ -909,102 +952,104 @@ pub(super) fn sharpen(
         }
         Ok(())
     })?;
-    let samples: Vec<NormalSample> = per_view.into_iter().flat_map(|(_, s)| s).collect();
-    progress.set(0.4)?;
+    Ok(Some(per_view.into_iter().flat_map(|(_, s)| s).collect()))
+}
 
-    // The samples by lattice cube (counting sort): those of cube `c` are
-    // `order[start[c]..start[c + 1]]`. Cubes are indexed like their first
-    // sample.
-    let cube_of = |p: Vec3| -> Option<usize> {
-        let u = ((p - grid.origin) / cell).floor();
-        let n = grid.n;
-        ((0..3).all(|a| u[a] >= 0.0 && (u[a] as usize) < n[a] - 1))
-            .then(|| grid.index(u.x as usize, u.y as usize, u.z as usize))
-    };
-    let keys: Vec<u32> = samples
-        .iter()
-        .map(|s| cube_of(s.point).map_or(u32::MAX, |c| c as u32))
-        .collect();
-    let mut start = vec![0u32; grid.len() + 1];
-    for &k in &keys {
-        if k != u32::MAX {
-            start[k as usize + 1] += 1;
-        }
-    }
-    for i in 0..grid.len() {
-        start[i + 1] += start[i];
-    }
-    let mut next = start.clone();
-    let mut order = vec![0u32; start[grid.len()] as usize];
-    for (s, &k) in keys.iter().enumerate() {
-        if k != u32::MAX {
-            order[next[k as usize] as usize] = s as u32;
-            next[k as usize] += 1;
-        }
-    }
-    drop((keys, next));
-    progress.set(0.6)?;
+/// Samples by lattice cube (a counting sort): those of cube `c` are
+/// `order[start[c]..start[c + 1]]`. Cubes are indexed like their first
+/// sample.
+struct SamplesByCube {
+    start: Vec<u32>,
+    order: Vec<u32>,
+}
 
-    // Each vertex's cube on this tile.
-    let [gx, gy, _] = grid.global.map(|g| g as u64 - 1);
-    let local = |id: u64| -> [i64; 3] {
-        let g = [id % gx, id / gx % gy, id / (gx * gy)];
-        std::array::from_fn(|a| g[a] as i64 - grid.offset[a] as i64)
-    };
-    let normals = super::surface::vertex_normals(positions, indices);
-    let before = positions.to_vec();
+impl SamplesByCube {
+    fn new(grid: &Grid, samples: &[NormalSample]) -> Self {
+        let cell = grid.cell;
+        let cube_of = |p: Vec3| -> Option<usize> {
+            let u = ((p - grid.origin) / cell).floor();
+            let n = grid.n;
+            ((0..3).all(|a| u[a] >= 0.0 && (u[a] as usize) < n[a] - 1))
+                .then(|| grid.index(u.x as usize, u.y as usize, u.z as usize))
+        };
+        let keys: Vec<u32> = samples
+            .iter()
+            .map(|s| cube_of(s.point).map_or(u32::MAX, |c| c as u32))
+            .collect();
+        let mut start = vec![0u32; grid.len() + 1];
+        for &k in &keys {
+            if k != u32::MAX {
+                start[k as usize + 1] += 1;
+            }
+        }
+        for i in 0..grid.len() {
+            start[i + 1] += start[i];
+        }
+        let mut next = start.clone();
+        let mut order = vec![0u32; start[grid.len()] as usize];
+        for (s, &k) in keys.iter().enumerate() {
+            if k != u32::MAX {
+                order[next[k as usize] as usize] = s as u32;
+                next[k as usize] += 1;
+            }
+        }
+        Self { start, order }
+    }
+
+    /// The indices of cube `c`'s samples.
+    fn of(&self, c: usize) -> &[u32] {
+        &self.order[self.start[c] as usize..self.start[c + 1] as usize]
+    }
+}
+
+/// Where the vertex at `p0` with `normal`, in lattice cube `c` (on this
+/// tile), moves to: the point nearest the planes of the samples around it
+/// that face its way, held towards `p0`, and at most [`SHARPEN_MOVE`] cells
+/// off. `None` if too few samples are around, or they leave it undecided.
+fn sharpened(
+    grid: &Grid,
+    samples: &[NormalSample],
+    by_cube: &SamplesByCube,
+    p0: Vec3,
+    normal: Vec3,
+    c: [i64; 3],
+) -> Option<Vec3> {
+    let cell = grid.cell;
     let radius = SHARPEN_RADIUS * cell;
     let reach = SHARPEN_RADIUS.ceil() as i64;
     let n = grid.n.map(|v| v as i64 - 1);
-    let moved = AtomicUsize::new(0);
-    gw_core::parallel::for_each_chunk(positions, progress.span(0.6, 1.0), |first, out| {
-        for (k, out) in out.iter_mut().enumerate() {
-            let v = first + k;
-            if pinned[v] {
-                continue;
-            }
-            let (p0, normal) = (before[v], normals[v]);
-            let c = local(cubes[v]);
-            // Σ w n nᵀ, Σ w n (n · p) and Σ w.
-            let (mut a, mut b, mut total) = (glam::Mat3::ZERO, Vec3::ZERO, 0.0);
-            for z in (c[2] - reach).max(0)..=(c[2] + reach).min(n[2] - 1) {
-                for y in (c[1] - reach).max(0)..=(c[1] + reach).min(n[1] - 1) {
-                    for x in (c[0] - reach).max(0)..=(c[0] + reach).min(n[0] - 1) {
-                        let i = grid.index(x as usize, y as usize, z as usize);
-                        for &s in &order[start[i] as usize..start[i + 1] as usize] {
-                            let s = &samples[s as usize];
-                            if s.normal.dot(normal) <= 0.0
-                                || (s.point - p0).length_squared() > radius * radius
-                            {
-                                continue;
-                            }
-                            let wn = s.normal * s.weight;
-                            a += glam::Mat3::from_cols(
-                                wn * s.normal.x,
-                                wn * s.normal.y,
-                                wn * s.normal.z,
-                            );
-                            b += wn * s.normal.dot(s.point);
-                            total += s.weight;
-                        }
+    // Σ w n nᵀ, Σ w n (n · p) and Σ w.
+    let (mut a, mut b, mut total) = (glam::Mat3::ZERO, Vec3::ZERO, 0.0);
+    for z in (c[2] - reach).max(0)..=(c[2] + reach).min(n[2] - 1) {
+        for y in (c[1] - reach).max(0)..=(c[1] + reach).min(n[1] - 1) {
+            for x in (c[0] - reach).max(0)..=(c[0] + reach).min(n[0] - 1) {
+                let i = grid.index(x as usize, y as usize, z as usize);
+                for &s in by_cube.of(i) {
+                    let s = &samples[s as usize];
+                    if s.normal.dot(normal) <= 0.0
+                        || (s.point - p0).length_squared() > radius * radius
+                    {
+                        continue;
                     }
+                    let wn = s.normal * s.weight;
+                    a += glam::Mat3::from_cols(wn * s.normal.x, wn * s.normal.y, wn * s.normal.z);
+                    b += wn * s.normal.dot(s.point);
+                    total += s.weight;
                 }
             }
-            if total < SHARPEN_MIN_WEIGHT {
-                continue;
-            }
-            let hold = SHARPEN_HOLD * total;
-            let m = a + glam::Mat3::from_diagonal(Vec3::splat(hold));
-            let p = m.inverse() * (b + p0 * hold);
-            if !p.is_finite() {
-                continue;
-            }
-            let step = p - p0;
-            *out = p0 + step.clamp_length_max(SHARPEN_MOVE * cell);
-            moved.fetch_add(1, Ordering::Relaxed);
         }
-    })?;
-    Ok(moved.into_inner())
+    }
+    if total < SHARPEN_MIN_WEIGHT {
+        return None;
+    }
+    let hold = SHARPEN_HOLD * total;
+    let m = a + glam::Mat3::from_diagonal(Vec3::splat(hold));
+    let p = m.inverse() * (b + p0 * hold);
+    if !p.is_finite() {
+        return None;
+    }
+    let step = p - p0;
+    Some(p0 + step.clamp_length_max(SHARPEN_MOVE * cell))
 }
 
 #[cfg(test)]
