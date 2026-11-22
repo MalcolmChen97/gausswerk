@@ -358,7 +358,7 @@ fn edit_menu_items_and_their_shortcuts() {
     harness.step();
     assert_eq!(hidden(&harness), 0);
     // Not while right-dragging, where letters fly the camera.
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let right_button = |pressed| Event::PointerButton {
         pos: center,
         button: PointerButton::Secondary,
@@ -419,7 +419,7 @@ fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
     );
     assert!(harness.query_by_label_contains("Navigate").is_none());
     // A plain left drag selects rather than orbits.
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let yaw = harness.state().camera.yaw;
     drag(
         &mut harness,
@@ -460,14 +460,14 @@ fn hide_panels_leaves_the_viewport() {
         // Panels take a frame to size themselves in a new theme.
         harness.step();
         harness.step();
-        let docked = harness.state().viewport_rect;
+        let docked = harness.state().viewport.rect;
         assert!(harness.query_by_label("File").is_some());
         key(&mut harness, Key::Space, Modifiers::COMMAND);
         harness.step();
         assert!(harness.state().panels_hidden);
         // No menu bar or panels; the viewport has their room.
         assert!(harness.query_by_label("File").is_none());
-        let alone = harness.state().viewport_rect;
+        let alone = harness.state().viewport.rect;
         assert!(alone.contains_rect(docked), "{alone:?} {docked:?}");
         assert!(alone.area() > docked.area() * 1.2, "{alone:?} {docked:?}");
         // The tool strip stays.
@@ -481,7 +481,7 @@ fn hide_panels_leaves_the_viewport() {
         // the status bar's.
         assert!(harness.query_by_label_contains("Panels hidden").is_none());
         harness.step();
-        assert_eq!(harness.state().viewport_rect, docked, "{theme:?}");
+        assert_eq!(harness.state().viewport.rect, docked, "{theme:?}");
     }
 }
 

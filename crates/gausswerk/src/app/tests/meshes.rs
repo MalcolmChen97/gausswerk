@@ -341,7 +341,7 @@ fn face_images(
 ) -> Option<(Vec<u32>, Vec<u32>, std::time::Duration, std::time::Duration)> {
     let app = harness.state();
     let doc = app.document.as_ref().unwrap();
-    let rect = app.viewport_rect;
+    let rect = app.viewport.rect;
     let size = match width {
         Some(w) => rect.size() * (w / rect.width()),
         None => rect.size() * harness.ctx.pixels_per_point(),

@@ -9,7 +9,7 @@ fn right_drag_flies_with_wasd() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let start_eye = harness.state().camera.eye();
     let forward = (harness.state().camera.target - start_eye).normalize();
 
@@ -66,7 +66,7 @@ fn tab_while_right_dragging_walks_on_the_floor() {
     let camera = &mut harness.state_mut().camera;
     camera.pitch = 0.0;
     camera.target += glam::Vec3::new(0.0, -3.0, 0.0) - camera.eye();
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let right_button = |pressed| Event::PointerButton {
         pos: center,
         button: PointerButton::Secondary,
@@ -177,7 +177,7 @@ fn real_scene_walk() {
     let up = camera.up.to_y_up().inverse() * glam::Vec3::Y;
     camera.pitch = 0.0;
     camera.target += middle + up * radius * 0.3 - camera.eye();
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let right_button = |pressed| Event::PointerButton {
         pos: center,
         button: PointerButton::Secondary,
@@ -271,7 +271,7 @@ fn f_frames_the_selection_and_home_the_scene() {
     assert!(same(framed(&mut harness, Key::F, Modifiers::SHIFT)));
 
     // A small corner of the grid, selected.
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let corner = view.center() + egui::vec2(view.width() * 0.05, view.height() * 0.05);
     drag(&mut harness, view.center(), corner);
     settle(&mut harness);
@@ -359,7 +359,7 @@ fn a_middle_click_focuses_on_the_point_under_the_cursor() {
         "the eye must stay put"
     );
     // The point is now in the middle of the view.
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     assert!(screen_pos(&harness, spot).distance(view.center()) < 2.0);
 
     // With a tool active, a plain click (even a double one) belongs to the
@@ -517,7 +517,7 @@ fn view_menu_items_and_their_keys() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
 
     // Digits don't turn the camera while flying (right drag).
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let right = |pressed| Event::PointerButton {
         pos: center,
         button: PointerButton::Secondary,
@@ -541,7 +541,7 @@ fn look_speed_scales_mouse_look_and_smoothing_finishes_the_turn() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     let (a, b) = (center, center + egui::vec2(40.0, 0.0));
     let turn = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
         harness.state_mut().navigation.settings.look_speed = speed;
@@ -571,7 +571,7 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
         key(&mut harness, tool, Modifiers::NONE);
         harness.step();
         // Rest the pointer in the viewport, away from the gizmo.
-        let view = harness.state().viewport_rect;
+        let view = harness.state().viewport.rect;
         let a = view.center() + egui::vec2(-view.width() * 0.3, view.height() * 0.3);
         let b = a + egui::vec2(60.0, -30.0);
         harness.event(Event::PointerMoved(a));
@@ -655,7 +655,7 @@ fn real_project_pick_latency() {
     eprintln!("frame: {:.1} ms", t.elapsed().as_secs_f64() * 100.0);
 
     key(&mut harness, Key::U, Modifiers::NONE);
-    let rect = harness.state().viewport_rect;
+    let rect = harness.state().viewport.rect;
     let idle = |h: &Harness<'_, GausswerkApp>| {
         let app = h.state();
         app.picking.pending.is_none()
@@ -745,7 +745,7 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
     camera.pitch = 0.3;
     harness.step();
     shot(&mut harness, "view_cube");
-    let area = orientation::view_cube_area(harness.state().viewport_rect);
+    let area = orientation::view_cube_area(harness.state().viewport.rect);
     // Seen mostly from the front, the cube's middle is on its Front face.
     let middle = area.center();
     harness.event(Event::PointerMoved(middle));
@@ -806,8 +806,8 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
             );
             let with = harness.render().expect("render");
             let ppp = harness.ctx.pixels_per_point();
-            let view = harness.state().viewport_rect * ppp;
-            let cube = orientation::view_cube_area(harness.state().viewport_rect).expand(2.0) * ppp;
+            let view = harness.state().viewport.rect * ppp;
+            let cube = orientation::view_cube_area(harness.state().viewport.rect).expand(2.0) * ppp;
             // In the viewport, but not on the cube (the options bar's
             // toggle lights up too).
             let changed = with

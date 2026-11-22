@@ -12,7 +12,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     // Select the left half of the grid: a flat patch in the z = 0 plane.
     harness.get_by_label("Box Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         pos2(view.left() + 5.0, view.top() + 5.0),
@@ -330,7 +330,7 @@ fn real_splats_decimate() {
     let after = shoot(&mut harness, "after");
 
     // PSNR over the viewport, per view.
-    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
     for (k, (a, b)) in before.iter().zip(&after).enumerate() {
         let (mut sum, mut n) = (0.0f64, 0usize);
         for (x, y, p) in a.enumerate_pixels() {
@@ -367,7 +367,7 @@ fn grid_point(x: f32, y: f32) -> glam::Vec3 {
 /// Viewport pixels clearly greener than they are red.
 fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
-    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
     image
         .enumerate_pixels()
         .filter(|&(x, y, p)| {
@@ -419,7 +419,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     // half with x > 0: the camera looks at the grid from behind.)
     harness.get_by_label("Box Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         pos2(view.left() + 5.0, view.top() + 5.0),
@@ -1201,7 +1201,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     assert_eq!(selected(&harness), kept);
     key(&mut harness, Key::Escape, Modifiers::NONE);
     pick_tool(&mut harness, "Box Select");
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         view.left_top() + egui::vec2(5.0, 5.0),

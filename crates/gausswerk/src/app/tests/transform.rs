@@ -39,7 +39,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     // Select the left half, then move only that.
     harness.get_by_label("Box Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         pos2(view.left() + 5.0, view.top() + 5.0),

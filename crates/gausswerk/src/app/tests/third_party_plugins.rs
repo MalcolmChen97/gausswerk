@@ -690,7 +690,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Erase Brush")
     );
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let y = view.center().y;
     drag(
         &mut harness,
@@ -776,7 +776,7 @@ fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     key(&mut harness, Key::X, Modifiers::NONE);
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     harness.event(Event::PointerMoved(center));
     harness.step();
     let brush = |harness: &mut Harness<'_, GausswerkApp>| {
@@ -858,7 +858,7 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     // The paint shown on the hits: red, where the grid is grey.
     let red_pixels = |harness: &mut Harness<'_, GausswerkApp>| {
         let image = harness.render().expect("render");
-        let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+        let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
         image
             .enumerate_pixels()
             .filter(|&(x, y, p)| {

@@ -93,7 +93,7 @@ fn real_scene_relit() {
 
 /// Mean luma of the viewport.
 fn mean_luma(harness: &mut Harness<'_, GausswerkApp>) -> f32 {
-    let rect = harness.state().viewport_rect;
+    let rect = harness.state().viewport.rect;
     let image = harness.render().expect("render");
     let ppp = harness.ctx.pixels_per_point();
     let (mut sum, mut n) = (0.0f32, 0.0f32);
@@ -308,7 +308,7 @@ fn environment_background_fills_the_view() {
         return;
     };
     let ppp = harness.ctx.pixels_per_point();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let area = (view.width() * view.height() * ppp * ppp) as usize;
     let before = lit_pixels(&mut harness);
     harness.state_mut().shared.lighting.show_environment = true;
@@ -465,7 +465,7 @@ fn real_project_contact_shadows() {
     let off = harness.render().expect("render");
     shot(&mut harness, "contact_off");
 
-    let rect = harness.state().viewport_rect;
+    let rect = harness.state().viewport.rect;
     let ppp = harness.ctx.pixels_per_point();
     let (x0, y0) = ((rect.left() * ppp) as u32, (rect.top() * ppp) as u32);
     let (w, h) = ((rect.width() * ppp) as u32, (rect.height() * ppp) as u32);

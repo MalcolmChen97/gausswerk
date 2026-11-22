@@ -31,7 +31,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     assert!(view.width() > 100.0, "viewport not laid out: {view:?}");
     shot(&mut harness, "0_loaded");
 
@@ -73,7 +73,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
     // Ctrl + brush stroke across the middle subtracts a horizontal band.
     harness.get_by_label("Brush Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     set_modifiers(&mut harness, Modifiers::COMMAND);
     let y = view.center().y - 40.0;
     drag(
@@ -93,7 +93,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
     harness.get_by_label("Box Select (Q)").click();
     harness.get_by_label("Intersect").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let c = view.center();
     drag(
         &mut harness,
@@ -126,7 +126,7 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
         return;
     };
     // On Box Select, where the app starts (Q would move on to Brush).
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     let (a, b) = (view.left_top() + egui::vec2(5.0, 5.0), view.center());
     let press = |pos, pressed| Event::PointerButton {
         pos,
@@ -304,7 +304,7 @@ fn selection_bar_and_right_click_menu() {
     );
 
     // A right drag turns the camera, and opens nothing.
-    let center = harness.state().viewport_rect.center();
+    let center = harness.state().viewport.rect.center();
     harness.event(Event::PointerMoved(center));
     harness.step();
     drag_with(
@@ -360,7 +360,7 @@ fn large_scene_selection_timing() {
         return;
     };
     eprintln!("status: {}", harness.state().status);
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
 
     harness.get_by_label("Box Select (Q)").click();
     harness.step();

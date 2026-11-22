@@ -81,7 +81,7 @@ impl GausswerkApp {
     /// Asks the GPU what's seen at `pos` (a point in the viewport), to turn
     /// the camera to it once the answer is back.
     pub(super) fn request_focus(&mut self, pos: egui::Pos2, pixels_per_point: f32) {
-        let rect = self.viewport_rect;
+        let rect = self.viewport.rect;
         if self.picking.pending.is_some() || !rect.contains(pos) {
             return;
         }
@@ -107,7 +107,7 @@ impl GausswerkApp {
     /// Asks for the surface point at `px` (viewport pixels) with the
     /// current camera; [`Self::receive_pick`] hands it to `purpose`.
     pub(super) fn request_pick(&mut self, px: [f32; 2], pixels_per_point: f32, purpose: PickUse) {
-        let size = self.viewport_rect.size() * pixels_per_point;
+        let size = self.viewport.rect.size() * pixels_per_point;
         self.picking.request = Some(px);
         let ndc = glam::Vec2::new(
             px[0] / size.x.max(1.0) * 2.0 - 1.0,

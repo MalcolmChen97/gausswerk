@@ -12,7 +12,7 @@ fn duplicate_paste_and_layer_operations() {
     // Select the left half and duplicate it into a new layer.
     harness.get_by_label("Box Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         pos2(view.left() + 5.0, view.top() + 5.0),
@@ -139,7 +139,7 @@ fn hide_lock_and_incremental_gpu_updates() {
     // Lock the left half: Select All then skips it.
     harness.get_by_label("Box Select (Q)").click();
     harness.step();
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         pos2(view.left() + 5.0, view.top() + 5.0),
@@ -316,7 +316,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
 
     // Box selection finds no splats, but finishes (editing isn't blocked).
     pick_tool(&mut harness, "Box Select");
-    let view = harness.state().viewport_rect;
+    let view = harness.state().viewport.rect;
     drag(
         &mut harness,
         view.left_top() + egui::vec2(20.0, 20.0),

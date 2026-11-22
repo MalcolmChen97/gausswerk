@@ -299,7 +299,7 @@ fn run_from_palette(harness: &mut Harness<'_, GausswerkApp>, query: &str) {
 /// Where a world-space point appears on screen.
 fn screen_pos(harness: &Harness<'_, GausswerkApp>, world: glam::Vec3) -> Pos2 {
     let app = harness.state();
-    let rect = app.viewport_rect;
+    let rect = app.viewport.rect;
     let proj = app.camera.projection_matrix(rect.width() / rect.height());
     let ndc = (proj * app.camera.view_matrix()).project_point3(world);
     pos2(
@@ -352,7 +352,7 @@ fn lit_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
     // A pixel in from the edges: in the Floating theme the viewport's edge
     // touches the cards' antialiased borders.
-    let view = (harness.state().viewport_rect * harness.ctx.pixels_per_point()).shrink(1.0);
+    let view = (harness.state().viewport.rect * harness.ctx.pixels_per_point()).shrink(1.0);
     image
         .enumerate_pixels()
         .filter(|&(x, y, p)| {
@@ -654,7 +654,7 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
 /// Viewport pixels whose color is close to `color` (sRGB).
 fn pixels_near(harness: &mut Harness<'_, GausswerkApp>, color: [f32; 3]) -> usize {
     let image = harness.render().expect("render");
-    let view = harness.state().viewport_rect * harness.ctx.pixels_per_point();
+    let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
     let target = color.map(|c| c * 255.0);
     image
         .enumerate_pixels()

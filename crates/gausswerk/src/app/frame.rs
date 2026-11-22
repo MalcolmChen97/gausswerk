@@ -20,7 +20,8 @@ use gw_render::{
 
 use super::dock::Tab;
 use super::selecting::{PendingSelection, masks_faces, shown_faces};
-use super::{GausswerkApp, ViewportSlot, edit};
+use super::viewport_tab::ViewportSlot;
+use super::{GausswerkApp, edit};
 use crate::lighting;
 use crate::loader::LoadMode;
 use crate::viewport::{self, FrameExtras};
@@ -87,7 +88,7 @@ impl GausswerkApp {
             if let Some(step) = previews.selection {
                 self.selecting.unsent = Some(step);
             }
-            self.viewport_slot = None;
+            self.viewport.slot = None;
             return;
         }
         if let Some(unsent) = self.selecting.unsent.take() {
@@ -159,7 +160,7 @@ impl GausswerkApp {
             slot,
             rect,
             render_rect,
-        }) = self.viewport_slot.take()
+        }) = self.viewport.slot.take()
         else {
             return;
         };

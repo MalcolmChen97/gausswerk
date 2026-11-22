@@ -27,6 +27,7 @@ mod shared;
 mod target;
 mod toasts;
 mod toolbar;
+mod viewport_tab;
 mod welcome;
 mod workspaces;
 
@@ -118,19 +119,9 @@ pub struct GausswerkApp {
     frame_actions: Vec<ToolAction>,
     /// What transform tools act on this frame, and the selection's axes.
     target: target::Target,
-    /// The left button was held down in the viewport last frame: Escape
-    /// then cancels that drag rather than the tool.
-    viewport_press: bool,
-    /// Escape cancelled the press still held (or released this frame): the
-    /// tool gets [`gw_plugin_api::Tool::cancel_drag`] instead of `update`.
-    press_cancelled: bool,
-    /// Where the splats get drawn this frame.
-    viewport_slot: Option<ViewportSlot>,
-    /// In the Floating theme, where the viewport is drawn under the whole
-    /// window this frame (see [`Theme::floating`]).
-    backdrop: Option<Backdrop>,
-    /// Last viewport rectangle, in points.
-    viewport_rect: egui::Rect,
+    /// The viewport's rectangle, the press held in it, and where the view
+    /// is drawn this frame.
+    viewport: viewport_tab::ViewportTab,
     /// The document revision the counts above were taken at.
     counted_revision: Option<u64>,
     /// What the GPU's mesh cache and the face highlights were last made
@@ -166,27 +157,6 @@ pub struct GausswerkApp {
     /// of the splats on the GPU.
     summary: String,
     sh_degree: u32,
-}
-
-/// Where the splats get drawn this frame: `slot`, a shape reserved in
-/// `painter` under the tool overlays, filled in once every tab has had its
-/// say. The view is the viewport `rect`'s, drawn into `render_rect` (all
-/// of the window in the Floating theme, else `rect` itself).
-struct ViewportSlot {
-    painter: egui::Painter,
-    slot: egui::layers::ShapeIdx,
-    rect: egui::Rect,
-    render_rect: egui::Rect,
-}
-
-/// The Floating theme's viewport under the whole window: shape slots
-/// reserved before any panel is drawn, so the panels draw over them, for
-/// the background (`gradient`) and the scene. `rect` is the window's.
-struct Backdrop {
-    painter: egui::Painter,
-    gradient: egui::layers::ShapeIdx,
-    scene: egui::layers::ShapeIdx,
-    rect: egui::Rect,
 }
 
 /// Range of the field-of-view setting, in degrees (vertical).
@@ -303,11 +273,7 @@ impl GausswerkApp {
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
             target: target::Target::default(),
-            viewport_press: false,
-            press_cancelled: false,
-            viewport_slot: None,
-            backdrop: None,
-            viewport_rect: egui::Rect::NOTHING,
+            viewport: viewport_tab::ViewportTab::default(),
             counted_revision: None,
             meshes: frame::MeshCaches::default(),
             soft_field: None,
@@ -1000,9 +966,9 @@ impl GausswerkApp {
             // pending edit (or the axes editor). The tool stays active, as in
             // Blender or Photoshop.
             let has_tool = self.target.editing_axes || self.active_tool.is_some();
-            if self.viewport_press && has_tool {
+            if self.viewport.press && has_tool {
                 // The tool hears of it in `viewport_tab`, which has its context.
-                self.press_cancelled = true;
+                self.viewport.press_cancelled = true;
                 // A stroke the tool won't finish would keep the selection busy.
                 self.selecting.drop_unfinished();
             } else if self.shared.transform_settings.edit_axes {
@@ -1135,15 +1101,7 @@ impl eframe::App for GausswerkApp {
         }
 
         // Before any panel, so they draw over it.
-        self.backdrop = self.theme.floating().then(|| {
-            let painter = ui.painter().clone();
-            Backdrop {
-                gradient: painter.add(egui::Shape::Noop),
-                scene: painter.add(egui::Shape::Noop),
-                rect: ui.max_rect(),
-                painter,
-            }
-        });
+        self.viewport.reserve_backdrop(ui, self.theme.floating());
         let gap = Theme::floating_gap();
         let side = |top, bottom| egui::Margin {
             left: gap,
@@ -1166,7 +1124,7 @@ impl eframe::App for GausswerkApp {
         self.dialogs_ui(&ctx);
         self.jobs_tray(&ctx);
         let revision = self.document.as_ref().map(|doc| doc.revision());
-        if self.toasts.ui(&ctx, self.viewport_rect, revision) {
+        if self.toasts.ui(&ctx, self.viewport.rect, revision) {
             self.undo_document();
         }
         self.controls_window(&ctx);

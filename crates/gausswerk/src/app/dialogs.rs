@@ -74,7 +74,7 @@ impl GausswerkApp {
             // rather than moving what was just clicked.
             let step = 28.0 * i as f32;
             let below_cube = CUBE_AREA + 2.0 * CUBE_MARGIN;
-            let pos = self.viewport_rect.right_top() + egui::vec2(-16.0 - step, below_cube + step);
+            let pos = self.viewport.rect.right_top() + egui::vec2(-16.0 - step, below_cube + step);
             egui::Window::new(title.as_str())
                 .id(id)
                 .open(&mut open)

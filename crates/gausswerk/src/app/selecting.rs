@@ -110,7 +110,7 @@ impl GausswerkApp {
                 (Some(doc), Some(whole))
                     if !by_attributes && !doc.placed_primitives().is_empty() =>
                 {
-                    let rect = self.viewport_rect;
+                    let rect = self.viewport.rect;
                     let size = rect.size() * ctx.pixels_per_point();
                     let aspect = rect.width() / rect.height().max(1.0);
                     let view = self.camera.view_matrix();
