@@ -1125,10 +1125,6 @@ impl SplatRenderer {
     /// Updates uniforms and records shading the splats and sorting the visible
     /// ones into `encoder`, unless nothing they depend on changed since the
     /// last call. Call once per frame before [`SplatRenderer::paint`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "records the frame's passes in order: values, pick, selection, projection, colors, sort"
-    )]
     pub fn prepare(
         &self,
         device: &wgpu::Device,
@@ -1137,7 +1133,6 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
     ) {
-        let eye = frame.view.inverse().w_axis;
         let (place, lattice) = Placement::new(
             frame.selection_transform,
             frame.selection_lattice.as_ref(),
@@ -1148,60 +1143,7 @@ impl SplatRenderer {
         splats.update_soft(device, queue, &self.project_pipeline, soft);
         let layers = write_layers(queue, splats, frame);
         let groups = dispatch_size(splats.count.div_ceil(256));
-        let uniforms = Uniforms {
-            view: frame.view.to_cols_array_2d(),
-            proj: frame.proj.to_cols_array_2d(),
-            eye: eye.to_array(),
-            viewport: frame.viewport_px,
-            occlusion: [frame.mesh_occlusion as u32 as f32, frame.exposure],
-            flags: [
-                self.srgb_target as u32,
-                frame.max_sh_degree.min(splats.sh_degree),
-                splats.sh_words,
-                frame.mip_filter as u32,
-            ],
-            // 0 = no preview, else 1 + the mode (`as u32` gives the variant index).
-            selection: [
-                frame.selection_preview.map_or(0, |m| m as u32 + 1),
-                frame.tint_locked as u32,
-                // 0 = no paint preview, else 1 + the mode.
-                frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
-                (!frame.tint_selected) as u32
-                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1
-                    | (frame.only_selected as u32) << 2
-                    | (frame.rings as u32) << 3,
-            ],
-            range: frame
-                .depth_range
-                .map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
-            paint: frame.paint_preview.map_or([0.0; 4], |p| {
-                let c = p.paint.color;
-                [c.x, c.y, c.z, p.paint.strength]
-            }),
-            paint_opacity: frame.paint_preview.map_or([0.0; 4], |p| {
-                let on = |b: bool| b as u32 as f32;
-                [
-                    p.paint.opacity,
-                    on(p.paint.set_opacity),
-                    on(p.paint.recolor),
-                    0.0,
-                ]
-            }),
-            sky: [splats.sky_strength, 0.0, 0.0, 0.0],
-            prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
-            split: frame.split_plane.map_or([0.0; 4], |plane| {
-                // Flipped to be positive on the camera's side.
-                let side = if plane.dot(eye) < 0.0 { -1.0 } else { 1.0 };
-                (plane * side).to_array()
-            }),
-            relight: RelightGpu::new(
-                frame.relight.as_ref(),
-                splats.sun.as_ref().map(|s| &s.params),
-                splats.sky_light.as_ref().and_then(|s| s.version),
-            ),
-            place,
-            lattice,
-        };
+        let uniforms = self.frame_uniforms(splats, frame, place, lattice, groups);
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
         splats.selection.start_readback();
@@ -1306,6 +1248,87 @@ impl SplatRenderer {
         }
         splats.projected_for = Some(key);
 
+        self.encode_projection(device, queue, encoder, splats, frame, groups);
+    }
+
+    /// The frame's uniforms, for `frame` of `splats`: `groups` are the
+    /// workgroups (x, y) a pass over every splat dispatches.
+    fn frame_uniforms(
+        &self,
+        splats: &GpuSplats,
+        frame: &FrameParams,
+        place: Placement,
+        lattice: LatticePoints,
+        groups: (u32, u32),
+    ) -> Uniforms {
+        let eye = frame.view.inverse().w_axis;
+        Uniforms {
+            view: frame.view.to_cols_array_2d(),
+            proj: frame.proj.to_cols_array_2d(),
+            eye: eye.to_array(),
+            viewport: frame.viewport_px,
+            occlusion: [frame.mesh_occlusion as u32 as f32, frame.exposure],
+            flags: [
+                self.srgb_target as u32,
+                frame.max_sh_degree.min(splats.sh_degree),
+                splats.sh_words,
+                frame.mip_filter as u32,
+            ],
+            // 0 = no preview, else 1 + the mode (`as u32` gives the variant index).
+            selection: [
+                frame.selection_preview.map_or(0, |m| m as u32 + 1),
+                frame.tint_locked as u32,
+                // 0 = no paint preview, else 1 + the mode.
+                frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
+                (!frame.tint_selected) as u32
+                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1
+                    | (frame.only_selected as u32) << 2
+                    | (frame.rings as u32) << 3,
+            ],
+            range: frame
+                .depth_range
+                .map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
+            paint: frame.paint_preview.map_or([0.0; 4], |p| {
+                let c = p.paint.color;
+                [c.x, c.y, c.z, p.paint.strength]
+            }),
+            paint_opacity: frame.paint_preview.map_or([0.0; 4], |p| {
+                let on = |b: bool| b as u32 as f32;
+                [
+                    p.paint.opacity,
+                    on(p.paint.set_opacity),
+                    on(p.paint.recolor),
+                    0.0,
+                ]
+            }),
+            sky: [splats.sky_strength, 0.0, 0.0, 0.0],
+            prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
+            split: frame.split_plane.map_or([0.0; 4], |plane| {
+                // Flipped to be positive on the camera's side.
+                let side = if plane.dot(eye) < 0.0 { -1.0 } else { 1.0 };
+                (plane * side).to_array()
+            }),
+            relight: RelightGpu::new(
+                frame.relight.as_ref(),
+                splats.sun.as_ref().map(|s| &s.params),
+                splats.sky_light.as_ref().and_then(|s| s.version),
+            ),
+            place,
+            lattice,
+        }
+    }
+
+    /// Records shading the splats and listing the drawn ones (`cs_project`,
+    /// the plugins' colors, `cs_offsets`, `cs_compact`), then sorting them.
+    fn encode_projection(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &GpuSplats,
+        frame: &FrameParams,
+        groups: (u32, u32),
+    ) {
         {
             // The pass borrows `encoder` mutably; the block ends that borrow
             // before the sorter needs the encoder again. wgpu orders the
