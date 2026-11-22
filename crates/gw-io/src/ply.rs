@@ -666,10 +666,6 @@ impl<'a> Body<'a> {
 /// coordinates (per vertex, or per face corner as MeshLab writes them), and
 /// polygon faces. A texture named in a `comment TextureFile` line is loaded
 /// through `resolve`.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "reads each element's properties by type in one pass"
-)]
 pub fn read_mesh_ply(
     data: &[u8],
     resolve: crate::mesh::Resolver,
@@ -680,124 +676,16 @@ pub fn read_mesh_ply(
     let header = parse_header(data)?;
     let mut body = Body::new(data, &header)?;
 
-    // Vertex properties of interest, by the names different tools use.
-    const WANTED: [&[&str]; 12] = [
-        &["x"],
-        &["y"],
-        &["z"],
-        &["nx", "normal_x"],
-        &["ny", "normal_y"],
-        &["nz", "normal_z"],
-        &["red", "r", "diffuse_red"],
-        &["green", "g", "diffuse_green"],
-        &["blue", "b", "diffuse_blue"],
-        &["alpha", "a", "diffuse_alpha"],
-        &["s", "u", "texture_u", "texture_s"],
-        &["t", "v", "texture_v", "texture_t"],
-    ];
     let mut columns: [Vec<f32>; 12] = Default::default();
     // Scale that maps each color column to 0–1, by its type.
     let mut color_scale = [1.0f32; 12];
     let mut indices: Vec<u32> = Vec::new();
     // Per face corner, in the order of `indices`.
     let mut corner_uvs: Vec<[f32; 2]> = Vec::new();
-    let mut polygon: Vec<u32> = Vec::new();
-    let mut polygon_uvs: Vec<f32> = Vec::new();
-
     for element in &header.elements {
         match element.name.as_str() {
-            "vertex" => {
-                // For each property: which wanted column it fills, if any.
-                let slots: Vec<Option<usize>> = element
-                    .properties
-                    .iter()
-                    .map(|p| match p {
-                        Property::Scalar { name, ty } => {
-                            let slot = WANTED
-                                .iter()
-                                .position(|names| names.contains(&name.as_str()))?;
-                            color_scale[slot] = match ty {
-                                ScalarType::U8 => 1.0 / 255.0,
-                                ScalarType::U16 => 1.0 / 65535.0,
-                                _ => 1.0,
-                            };
-                            Some(slot)
-                        }
-                        Property::List { .. } => None,
-                    })
-                    .collect();
-                for (slot, column) in columns.iter_mut().enumerate() {
-                    if slots.contains(&Some(slot)) {
-                        column.reserve(element.count);
-                    }
-                }
-                for _ in 0..element.count {
-                    for (p, slot) in element.properties.iter().zip(&slots) {
-                        match p {
-                            Property::Scalar { ty, .. } => {
-                                let v = body.next(*ty)?;
-                                if let Some(slot) = slot {
-                                    columns[*slot].push(v as f32);
-                                }
-                            }
-                            Property::List {
-                                count_ty, item_ty, ..
-                            } => {
-                                for _ in 0..body.next(*count_ty)? as usize {
-                                    body.next(*item_ty)?;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "face" => {
-                for _ in 0..element.count {
-                    polygon.clear();
-                    polygon_uvs.clear();
-                    for p in &element.properties {
-                        match p {
-                            Property::Scalar { ty, .. } => {
-                                body.next(*ty)?;
-                            }
-                            Property::List {
-                                name,
-                                count_ty,
-                                item_ty,
-                            } => {
-                                let n = body.next(*count_ty)? as usize;
-                                let target = match name.as_str() {
-                                    "vertex_indices" | "vertex_index" => Some(true),
-                                    "texcoord" => Some(false),
-                                    _ => None,
-                                };
-                                for _ in 0..n {
-                                    let v = body.next(*item_ty)?;
-                                    match target {
-                                        Some(true) => polygon.push(v as u32),
-                                        Some(false) => polygon_uvs.push(v as f32),
-                                        None => {}
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Fan triangulation (exact for the convex polygons PLY
-                    // files hold in practice).
-                    let has_uvs = polygon_uvs.len() == polygon.len() * 2;
-                    for k in 1..polygon.len().saturating_sub(1) {
-                        for corner in [0, k, k + 1] {
-                            indices.push(polygon[corner]);
-                            if has_uvs {
-                                corner_uvs.push([
-                                    polygon_uvs[2 * corner],
-                                    1.0 - polygon_uvs[2 * corner + 1],
-                                ]);
-                            }
-                        }
-                    }
-                }
-            }
+            "vertex" => read_vertices(&mut body, element, &mut columns, &mut color_scale)?,
+            "face" => read_faces(&mut body, element, &mut indices, &mut corner_uvs)?,
             _ => skip_element_values(&mut body, element)?,
         }
     }
@@ -874,6 +762,148 @@ pub fn read_mesh_ply(
     primitive.uvs[0] = uvs;
     primitive.colors = colors;
     Ok(MeshScene::single(Mesh::new("PLY mesh", vec![primitive])))
+}
+
+/// The vertex properties [`read_mesh_ply`] reads, by the names different
+/// tools give them: position, normal, color with alpha, texture coordinates.
+const MESH_VERTEX_COLUMNS: [&[&str]; 12] = [
+    &["x"],
+    &["y"],
+    &["z"],
+    &["nx", "normal_x"],
+    &["ny", "normal_y"],
+    &["nz", "normal_z"],
+    &["red", "r", "diffuse_red"],
+    &["green", "g", "diffuse_green"],
+    &["blue", "b", "diffuse_blue"],
+    &["alpha", "a", "diffuse_alpha"],
+    &["s", "u", "texture_u", "texture_s"],
+    &["t", "v", "texture_v", "texture_t"],
+];
+
+/// Reads the vertex `element` into `columns`, one per
+/// [`MESH_VERTEX_COLUMNS`] entry (left empty if the file has none), and sets
+/// the scale that maps each to 0–1 by its type, for colors.
+fn read_vertices(
+    body: &mut Body,
+    element: &Element,
+    columns: &mut [Vec<f32>; 12],
+    color_scale: &mut [f32; 12],
+) -> Result<(), PlyError> {
+    // For each property: which column it fills, if any.
+    let slots: Vec<Option<usize>> = element
+        .properties
+        .iter()
+        .map(|p| match p {
+            Property::Scalar { name, ty } => {
+                let slot = MESH_VERTEX_COLUMNS
+                    .iter()
+                    .position(|names| names.contains(&name.as_str()))?;
+                color_scale[slot] = match ty {
+                    ScalarType::U8 => 1.0 / 255.0,
+                    ScalarType::U16 => 1.0 / 65535.0,
+                    _ => 1.0,
+                };
+                Some(slot)
+            }
+            Property::List { .. } => None,
+        })
+        .collect();
+    for (slot, column) in columns.iter_mut().enumerate() {
+        if slots.contains(&Some(slot)) {
+            column.reserve(element.count);
+        }
+    }
+    for _ in 0..element.count {
+        for (p, slot) in element.properties.iter().zip(&slots) {
+            match p {
+                Property::Scalar { ty, .. } => {
+                    let v = body.next(*ty)?;
+                    if let Some(slot) = slot {
+                        columns[*slot].push(v as f32);
+                    }
+                }
+                Property::List {
+                    count_ty, item_ty, ..
+                } => {
+                    for _ in 0..body.next(*count_ty)? as usize {
+                        body.next(*item_ty)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads the face `element`, fan-triangulated (exact for the convex
+/// polygons PLY files hold in practice), into `indices`, and texture
+/// coordinates per corner (as MeshLab writes them), if each face has them,
+/// into `corner_uvs`.
+fn read_faces(
+    body: &mut Body,
+    element: &Element,
+    indices: &mut Vec<u32>,
+    corner_uvs: &mut Vec<[f32; 2]>,
+) -> Result<(), PlyError> {
+    let mut polygon: Vec<u32> = Vec::new();
+    let mut polygon_uvs: Vec<f32> = Vec::new();
+    for _ in 0..element.count {
+        read_polygon(body, element, &mut polygon, &mut polygon_uvs)?;
+        let has_uvs = polygon_uvs.len() == polygon.len() * 2;
+        for k in 1..polygon.len().saturating_sub(1) {
+            for corner in [0, k, k + 1] {
+                indices.push(polygon[corner]);
+                if has_uvs {
+                    let uv = &polygon_uvs[2 * corner..][..2];
+                    corner_uvs.push([uv[0], 1.0 - uv[1]]);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads one face record: its vertex indices into `polygon` and its texture
+/// coordinates (u, v per corner) into `uvs`, both cleared first.
+fn read_polygon(
+    body: &mut Body,
+    element: &Element,
+    polygon: &mut Vec<u32>,
+    uvs: &mut Vec<f32>,
+) -> Result<(), PlyError> {
+    polygon.clear();
+    uvs.clear();
+    for p in &element.properties {
+        match p {
+            Property::Scalar { ty, .. } => {
+                body.next(*ty)?;
+            }
+            Property::List {
+                name,
+                count_ty,
+                item_ty,
+            } => {
+                let n = body.next(*count_ty)? as usize;
+                // Some(true) for the vertex indices, Some(false) for the
+                // texture coordinates.
+                let target = match name.as_str() {
+                    "vertex_indices" | "vertex_index" => Some(true),
+                    "texcoord" => Some(false),
+                    _ => None,
+                };
+                for _ in 0..n {
+                    let v = body.next(*item_ty)?;
+                    match target {
+                        Some(true) => polygon.push(v as u32),
+                        Some(false) => uvs.push(v as f32),
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reads past every record of `element`.
