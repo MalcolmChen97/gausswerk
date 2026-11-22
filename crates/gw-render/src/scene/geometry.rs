@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use glam::Mat4;
 use gw_core::mesh::Id;
-use gw_core::scene_geometry::{SceneGeometry, Srgba};
+use gw_core::scene_geometry::{GeometryDraw, SceneGeometry, Srgba};
 use wgpu::util::DeviceExt as _;
 
 use super::{DEPTH_FORMAT, SAMPLES};
@@ -244,35 +244,7 @@ impl GeometryRenderer {
                 Some(instances(size_of::<MeshInstance>(), &mesh_attributes)),
             ],
         );
-        let srgb = [("SRGB_TARGET", f64::from(u8::from(target_format.is_srgb())))];
-        let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("geometry composite"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_composite"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_composite"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &srgb,
-                    ..Default::default()
-                },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let composite = composite_pipeline(device, &module, target_format);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("geometry"),
             size: size_of::<GeometryUniform>() as u64,
@@ -407,29 +379,7 @@ impl GeometryRenderer {
             bytemuck::cast_slice(&instances),
         );
 
-        // Upload new meshes; drop those no longer drawn.
-        self.gpu_meshes
-            .retain(|id, _| draws.iter().any(|d| d.mesh.id() == *id));
-        for d in &draws {
-            let mesh = &d.mesh;
-            self.gpu_meshes.entry(mesh.id()).or_insert_with(|| {
-                let vertices: Vec<[f32; 3]> =
-                    mesh.positions().iter().map(|p| p.to_array()).collect();
-                GpuMesh {
-                    vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("geometry mesh vertices"),
-                        contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("geometry mesh indices"),
-                        contents: bytemuck::cast_slice(mesh.indices()),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                    index_count: mesh.indices().len() as u32,
-                }
-            });
-        }
+        self.upload_meshes(device, &draws);
         let ids: Vec<Id> = draws.iter().map(|d| d.mesh.id()).collect();
 
         // Opaque things first, so see-through ones show them behind.
@@ -449,52 +399,94 @@ impl GeometryRenderer {
             if self.targets[layer].as_ref().is_none_or(|t| t.size != size) {
                 self.targets[layer] = Some(self.create_target(device, size));
             }
-            let target = self.targets[layer].as_ref().unwrap();
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("plugin geometry"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.color_ms,
-                    depth_slice: None,
-                    resolve_target: Some(&target.resolved),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_ms,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            if !meshes.is_empty() {
-                pass.set_pipeline(self.meshes.get(opaque));
-                pass.set_vertex_buffer(1, self.mesh_buffer.0.as_ref().unwrap().slice(..));
-                for i in meshes {
-                    let mesh = &self.gpu_meshes[&ids[i as usize]];
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, i..i + 1);
-                }
-            }
-            if !lines.is_empty() {
-                pass.set_pipeline(self.lines.get(opaque));
-                pass.set_vertex_buffer(0, self.line_buffer.0.as_ref().unwrap().slice(..));
-                pass.draw(0..6, lines);
-            }
-            if !markers.is_empty() {
-                pass.set_pipeline(self.markers.get(opaque));
-                pass.set_vertex_buffer(0, self.marker_buffer.0.as_ref().unwrap().slice(..));
-                pass.draw(0..MARKER_VERTICES, markers);
-            }
+            self.record(encoder, layer, depth_ms, [meshes, lines, markers], &ids);
             self.drawn[layer] = true;
+        }
+    }
+
+    /// Uploads the meshes of `draws` not uploaded yet, and drops those no
+    /// longer drawn.
+    fn upload_meshes(&mut self, device: &wgpu::Device, draws: &[&GeometryDraw]) {
+        self.gpu_meshes
+            .retain(|id, _| draws.iter().any(|d| d.mesh.id() == *id));
+        for d in draws {
+            let mesh = &d.mesh;
+            self.gpu_meshes.entry(mesh.id()).or_insert_with(|| {
+                let vertices: Vec<[f32; 3]> =
+                    mesh.positions().iter().map(|p| p.to_array()).collect();
+                GpuMesh {
+                    vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("geometry mesh vertices"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("geometry mesh indices"),
+                        contents: bytemuck::cast_slice(mesh.indices()),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                    index_count: mesh.indices().len() as u32,
+                }
+            });
+        }
+    }
+
+    /// Records the pass drawing `meshes`, `lines` and `markers` (instance
+    /// ranges; `ids` the meshes' by instance) into target `layer` (0:
+    /// opaque, 1: see-through), testing `depth_ms`.
+    fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        layer: usize,
+        depth_ms: &wgpu::TextureView,
+        [meshes, lines, markers]: [std::ops::Range<u32>; 3],
+        ids: &[Id],
+    ) {
+        let opaque = layer == 0;
+        let target = self.targets[layer].as_ref().expect("made by prepare");
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("plugin geometry"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.color_ms,
+                depth_slice: None,
+                resolve_target: Some(&target.resolved),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_ms,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        if !meshes.is_empty() {
+            pass.set_pipeline(self.meshes.get(opaque));
+            pass.set_vertex_buffer(1, self.mesh_buffer.0.as_ref().unwrap().slice(..));
+            for i in meshes {
+                let mesh = &self.gpu_meshes[&ids[i as usize]];
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, i..i + 1);
+            }
+        }
+        if !lines.is_empty() {
+            pass.set_pipeline(self.lines.get(opaque));
+            pass.set_vertex_buffer(0, self.line_buffer.0.as_ref().unwrap().slice(..));
+            pass.draw(0..6, lines);
+        }
+        if !markers.is_empty() {
+            pass.set_pipeline(self.markers.get(opaque));
+            pass.set_vertex_buffer(0, self.marker_buffer.0.as_ref().unwrap().slice(..));
+            pass.draw(0..MARKER_VERTICES, markers);
         }
     }
 
@@ -559,4 +551,42 @@ impl GeometryRenderer {
             resolved,
         }
     }
+}
+
+/// The pipeline compositing a geometry target into the viewport's
+/// `target_format` target.
+fn composite_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let srgb = [("SRGB_TARGET", f64::from(u8::from(target_format.is_srgb())))];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("geometry composite"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_composite"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_composite"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &srgb,
+                ..Default::default()
+            },
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
