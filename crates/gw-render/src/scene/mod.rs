@@ -599,6 +599,47 @@ impl SceneRenderer {
             .sync(device, queue, &mut self.mips, scenes, subsets);
     }
 
+    /// Makes the pipelines `items` need that aren't made yet.
+    fn make_pipelines(&mut self, device: &wgpu::Device, items: &[Item]) {
+        for item in items {
+            if !self.mesh_pipelines.contains_key(&item.key) {
+                let pipeline = self.create_mesh_pipeline(device, item.key, false);
+                self.mesh_pipelines.insert(item.key, pipeline);
+            }
+            if item.key.blend && !self.depth_pipelines.contains_key(&item.key) {
+                let pipeline = self.create_mesh_pipeline(device, item.key, true);
+                self.depth_pipelines.insert(item.key, pipeline);
+            }
+        }
+    }
+
+    /// Writes the post-processing pass's uniform: `proj`'s inverse, the
+    /// background, exposure and tone mapping of `lighting`.
+    fn write_post(&self, queue: &wgpu::Queue, lighting: &Lighting, proj: Mat4) {
+        let post = PostUniform {
+            inv_proj: proj.inverse().to_cols_array_2d(),
+            background: [
+                lighting.background_color[0],
+                lighting.background_color[1],
+                lighting.background_color[2],
+                1.0,
+            ],
+            background_top: [
+                lighting.background_top[0],
+                lighting.background_top[1],
+                lighting.background_top[2],
+                1.0,
+            ],
+            params: [
+                lighting.exposure.exp2(),
+                crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
+                self.srgb_target as u32 as f32,
+                0.0,
+            ],
+        };
+        queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
+    }
+
     /// Records the scene's passes into `encoder`. `occluder_layout` is the
     /// splat renderer's [`crate::SplatRenderer::occluder_layout`].
     pub fn prepare(
@@ -624,16 +665,7 @@ impl SceneRenderer {
 
         let eye = frame.view.inverse().w_axis.truncate();
         let draws = self.write_draws(device, queue, &frame.draws, eye);
-        for item in &draws.items {
-            if !self.mesh_pipelines.contains_key(&item.key) {
-                let pipeline = self.create_mesh_pipeline(device, item.key, false);
-                self.mesh_pipelines.insert(item.key, pipeline);
-            }
-            if item.key.blend && !self.depth_pipelines.contains_key(&item.key) {
-                let pipeline = self.create_mesh_pipeline(device, item.key, true);
-                self.depth_pipelines.insert(item.key, pipeline);
-            }
-        }
+        self.make_pipelines(device, &draws.items);
         self.highlights.prepare(device, frame, &draws.items);
         // See-through draws (last) go in a pass of their own, so the
         // splats behind them can be drawn before them.
@@ -658,28 +690,7 @@ impl SceneRenderer {
         };
         let uniform = self.frame_uniform(lighting, &shadow, &camera, frame.depth_range);
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
-        let post = PostUniform {
-            inv_proj: proj.inverse().to_cols_array_2d(),
-            background: [
-                lighting.background_color[0],
-                lighting.background_color[1],
-                lighting.background_color[2],
-                1.0,
-            ],
-            background_top: [
-                lighting.background_top[0],
-                lighting.background_top[1],
-                lighting.background_top[2],
-                1.0,
-            ],
-            params: [
-                lighting.exposure.exp2(),
-                crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
-                self.srgb_target as u32 as f32,
-                0.0,
-            ],
-        };
-        queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
+        self.write_post(queue, lighting, proj);
 
         let Some(targets) = &self.targets else {
             return;
@@ -1773,6 +1784,61 @@ mod tests {
         geometry: SceneGeometry,
     }
 
+    /// The splat renderer's occluder layout, for scenes without splats.
+    fn occluder_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }),
+        })
+    }
+
+    /// What [`render_layers`] draws the splats with.
+    fn splat_frame(
+        proj: Mat4,
+        layers: &TestLayers,
+        sh_degree: u32,
+        mesh_occlusion: bool,
+    ) -> FrameParams {
+        let splat_layers = match layers.splats.len() {
+            0 => vec![LayerParams::default()],
+            _ => layers.splats.clone(),
+        };
+        FrameParams {
+            view: Mat4::IDENTITY,
+            proj,
+            viewport_px: [SIZE as f32; 2],
+            max_sh_degree: sh_degree,
+            mip_filter: false,
+            selection: None,
+            selection_preview: None,
+            tint_locked: false,
+            layers: splat_layers,
+            selection_transform: None,
+            selection_lattice: None,
+            selection_soft: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            only_selected: false,
+            rings: false,
+            mesh_occlusion,
+            exposure: layers.splat_exposure.unwrap_or(1.0),
+            relight: layers.relight,
+            split_plane: None,
+            colors: None,
+        }
+    }
+
     /// [`render_sh`] with the meshes and splats in layers set up by `layers`.
     fn render_layers(
         scenes: &[&MeshScene],
@@ -1803,27 +1869,11 @@ mod tests {
             gpu.write_state(&queue, &state, &layer_of, &[0..n]);
             gpu
         });
-        let splat_layers = match layers.splats.len() {
-            0 => vec![LayerParams::default()],
-            _ => layers.splats.clone(),
-        };
         let own_layout;
         let occluder_layout = match &splat_renderer {
             Some(r) => r.occluder_layout(),
             None => {
-                own_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: None,
-                    entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
-                        binding,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    }),
-                });
+                own_layout = occluder_layout(&device);
                 &own_layout
             }
         };
@@ -1844,31 +1894,7 @@ mod tests {
             depth_range: layers.depth_range,
             geometry: layers.geometry.clone(),
         };
-        let splat_frame = FrameParams {
-            view: Mat4::IDENTITY,
-            proj,
-            viewport_px: [SIZE as f32; 2],
-            max_sh_degree: sh_degree,
-            mip_filter: false,
-            selection: None,
-            selection_preview: None,
-            tint_locked: false,
-            layers: splat_layers,
-            selection_transform: None,
-            selection_lattice: None,
-            selection_soft: None,
-            pick: None,
-            depth_range: None,
-            paint_preview: None,
-            tint_selected: true,
-            only_selected: false,
-            rings: false,
-            mesh_occlusion: frame.is_active(),
-            exposure: layers.splat_exposure.unwrap_or(1.0),
-            relight: layers.relight,
-            split_plane: None,
-            colors: None,
-        };
+        let splat_frame = splat_frame(proj, layers, sh_degree, frame.is_active());
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
