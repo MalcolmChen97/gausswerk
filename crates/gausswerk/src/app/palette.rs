@@ -276,18 +276,25 @@ fn ranked<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a E
     scored.into_iter().map(|(_, e)| e).collect()
 }
 
+/// Why an entry that needs a scene is greyed out.
+const NO_DOC: &str = "Open a scene first";
+
 impl GausswerkApp {
     /// Everything the palette lists, in the order shown when nothing is typed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the palette's entries, listed kind by kind"
-    )]
     fn palette_entries(&mut self, ctx: &egui::Context) -> Vec<Entry> {
-        let has_doc = self.document.is_some();
-        let no_doc = "Open a scene first";
         let mut out = Vec::new();
+        // Tools first: what a novice most likely looks for.
+        self.tool_entries(&mut out);
+        self.panel_entries(&mut out);
+        self.menu_item_entries(ctx, &mut out);
+        // Then the app's own menus' entries.
+        self.file_entries(ctx, &mut out);
+        self.app_entries(ctx, &mut out);
+        out
+    }
 
-        // Tools: what a novice most likely looks for.
+    fn tool_entries(&mut self, out: &mut Vec<Entry>) {
+        let has_doc = self.document.is_some();
         for (i, tool) in self.registry.tools_mut().iter().enumerate() {
             let name = tool.name();
             out.push(
@@ -306,11 +313,14 @@ impl GausswerkApp {
                     )
                 }
                 .keywords(tool.keywords())
-                .enabled(has_doc, no_doc),
+                .enabled(has_doc, NO_DOC),
             );
         }
+    }
 
-        // Panels and the app's own tabs.
+    /// The panels and the app's own tabs, and the Properties sections and
+    /// dialogs among the panels.
+    fn panel_entries(&mut self, out: &mut Vec<Entry>) {
         let panels = panel_infos(&mut self.registry);
         let hints: Vec<(Option<String>, Vec<String>)> = self
             .registry
@@ -383,62 +393,62 @@ impl GausswerkApp {
                 )
             });
         }
+    }
 
-        // The menu items, enabled and checked as their menus would show them.
-        // In a block: the editor context borrows fields of `self` until it ends.
-        {
-            let camera = self.camera_focus();
-            let busy = self.busy();
-            let editor = match (&self.document, self.target.frame) {
-                (Some(doc), Some(target)) => {
-                    Some(
-                        self.shared
-                            .context(doc, busy, target, camera, &mut self.frame_actions),
-                    )
-                }
-                _ => None,
-            };
-            for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
-                let place = match item.submenu() {
-                    Some(submenu) => format!(
-                        "{} {} {submenu}",
-                        super::menus::label(item.menu()),
-                        icons::CARET_RIGHT
-                    ),
-                    None => format!("{} menu", super::menus::label(item.menu())),
-                };
-                let name = item.name().trim_end_matches('…');
-                let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
-                let mut entry = Entry {
-                    keys: super::menus::item_shortcut(item.as_ref())
-                        .map(|s| ctx.format_shortcut(&s)),
-                    hint: item.hint().map(str::to_owned),
-                    checked: editor.as_ref().and_then(|e| item.checked(e)),
-                    ..Entry::new(
-                        format!("menu/{name}"),
-                        name,
-                        place,
-                        icons::LIGHTNING,
-                        Action::MenuItem(i),
-                    )
-                }
-                .keywords(item.keywords());
-                if !enabled {
-                    let why = item.disabled_hint().unwrap_or(if has_doc {
-                        "Not available now"
-                    } else {
-                        no_doc
-                    });
-                    entry = entry.enabled(false, why);
-                }
-                out.push(entry);
+    /// The plugins' menu items, enabled and checked as their menus would
+    /// show them.
+    fn menu_item_entries(&mut self, ctx: &egui::Context, out: &mut Vec<Entry>) {
+        let has_doc = self.document.is_some();
+        let camera = self.camera_focus();
+        let busy = self.busy();
+        let editor = match (&self.document, self.target.frame) {
+            (Some(doc), Some(target)) => {
+                Some(
+                    self.shared
+                        .context(doc, busy, target, camera, &mut self.frame_actions),
+                )
             }
+            _ => None,
+        };
+        for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
+            let place = match item.submenu() {
+                Some(submenu) => format!(
+                    "{} {} {submenu}",
+                    super::menus::label(item.menu()),
+                    icons::CARET_RIGHT
+                ),
+                None => format!("{} menu", super::menus::label(item.menu())),
+            };
+            let name = item.name().trim_end_matches('…');
+            let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
+            let mut entry = Entry {
+                keys: super::menus::item_shortcut(item.as_ref()).map(|s| ctx.format_shortcut(&s)),
+                hint: item.hint().map(str::to_owned),
+                checked: editor.as_ref().and_then(|e| item.checked(e)),
+                ..Entry::new(
+                    format!("menu/{name}"),
+                    name,
+                    place,
+                    icons::LIGHTNING,
+                    Action::MenuItem(i),
+                )
+            }
+            .keywords(item.keywords());
+            if !enabled {
+                let why = item.disabled_hint().unwrap_or(if has_doc {
+                    "Not available now"
+                } else {
+                    NO_DOC
+                });
+                entry = entry.enabled(false, why);
+            }
+            out.push(entry);
         }
+    }
 
-        // The app's own menu entries.
-        let can_edit = self.can_edit();
-        let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
-        let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
+    /// The File menu's entries: opening, saving and exporting.
+    fn file_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
+        let has_doc = self.document.is_some();
         out.extend([
             Entry::app("Open", "File menu", icons::FOLDER_OPEN, AppCommand::Open)
                 .hint("Replace the scene with a splat, mesh or project file")
@@ -447,7 +457,7 @@ impl GausswerkApp {
             Entry::app("Import", "File menu", icons::FILE_PLUS, AppCommand::Import)
                 .hint("Add a file to the scene as a new layer")
                 .keywords(&["add", "layer", "load", "merge"])
-                .enabled(has_doc, no_doc),
+                .enabled(has_doc, NO_DOC),
             Entry::app(
                 "Environment Map",
                 "File menu",
@@ -465,7 +475,7 @@ impl GausswerkApp {
             .hint("Save all layers, splat states, camera and lighting as a .gwproj file")
             .keys(ctx.format_shortcut(&super::SAVE_PROJECT))
             .keywords(&["gwproj", "write", "store"])
-            .enabled(has_doc, no_doc),
+            .enabled(has_doc, NO_DOC),
             Entry::app(
                 "Save Project As",
                 "File menu",
@@ -474,7 +484,7 @@ impl GausswerkApp {
             )
             .keys(ctx.format_shortcut(&super::SAVE_PROJECT_AS))
             .keywords(&["gwproj", "write", "copy"])
-            .enabled(has_doc, no_doc),
+            .enabled(has_doc, NO_DOC),
         ]);
         let save_keywords = ["export", "save", "write", "convert"];
         for (i, format) in self.registry.formats().iter().enumerate() {
@@ -488,7 +498,7 @@ impl GausswerkApp {
                     )
                     .hint("Save the visible splat layers in this format")
                     .keywords(&save_keywords)
-                    .enabled(has_doc, no_doc),
+                    .enabled(has_doc, NO_DOC),
                 );
             }
         }
@@ -503,7 +513,7 @@ impl GausswerkApp {
                     )
                     .hint("Save the visible mesh layers in this format")
                     .keywords(&save_keywords)
-                    .enabled(has_doc, no_doc),
+                    .enabled(has_doc, NO_DOC),
                 );
             }
         }
@@ -518,10 +528,17 @@ impl GausswerkApp {
                     )
                     .hint("The whole scene, in another program's format")
                     .keywords(&save_keywords)
-                    .enabled(has_doc, no_doc),
+                    .enabled(has_doc, NO_DOC),
                 );
             }
         }
+    }
+
+    /// The Edit, View, Window and Help menus' entries.
+    fn app_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
+        let can_edit = self.can_edit();
+        let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
+        let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
         let view = &self.shared.view_settings;
         out.extend([
             Entry::app(
@@ -649,7 +666,6 @@ impl GausswerkApp {
             .hint("The version, and where to find more")
             .keywords(&["version", "release", "build"]),
         ]);
-        out
     }
 
     /// Opens the palette on its shortcut, and draws it while it's open.
