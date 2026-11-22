@@ -338,6 +338,15 @@ impl DecimateSource {
         settings: &DecimateSettings,
         progress: &Progress,
     ) -> Result<DecimateSplats, Cancelled> {
+        self.decimate_in(settings, progress.span(0.0, 1.0))
+    }
+
+    /// [`Self::decimate`], reporting to part of a larger job's progress.
+    pub fn decimate_in(
+        &self,
+        settings: &DecimateSettings,
+        progress: Span<'_>,
+    ) -> Result<DecimateSplats, Cancelled> {
         let n = self.blobs.len();
         let target = settings.budget.target(n);
         let color_weight = f64::from(settings.color_detail.max(0.0));
@@ -578,13 +587,14 @@ pub struct DecimateSplats {
 }
 
 /// `cloud` decimated to `settings.budget`: what [`DecimateSplats`] does to a
-/// document, for splats not in one yet (such as a bake's).
+/// document, for splats not in one yet (such as a bake's), reporting to
+/// `progress` (a part of a larger job's, as a bake's finish may be).
 pub fn decimate_cloud(
     mut cloud: SplatCloud,
     settings: &DecimateSettings,
-    progress: &Progress,
+    progress: Span<'_>,
 ) -> Result<SplatCloud, Cancelled> {
-    let mut command = DecimateSource::of_cloud(&cloud).decimate(settings, progress)?;
+    let mut command = DecimateSource::of_cloud(&cloud).decimate_in(settings, progress)?;
     command.average_sh_rest(&cloud);
     cloud
         .slices_mut()

@@ -272,7 +272,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
-| `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down) |
+| `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
 

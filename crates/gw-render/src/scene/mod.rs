@@ -13,6 +13,7 @@
 //! With no meshes and a solid background, nothing of this runs.
 
 mod bake;
+mod bake_views;
 mod cache;
 pub(crate) mod environment;
 mod face_ids;
@@ -32,7 +33,12 @@ use gw_core::scene_geometry::SceneGeometry;
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
-pub use bake::{BakeInput, BakeJob, BakeSettings};
+#[cfg(test)]
+pub(crate) use bake::bake_shader_source;
+pub use bake::{BakeInput, BakeJob, BakeSettings, Baked};
+pub use bake_views::MeshViews;
+#[cfg(test)]
+pub(crate) use bake_views::view_shader_source;
 pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
@@ -3177,15 +3183,16 @@ mod tests {
                 shadow_casters: &draws,
                 lighting,
                 settings,
+                views: &[],
+                drawn: &[],
             },
         );
-        Some(cloud.expect("bake"))
+        Some(cloud.expect("bake").cloud)
     }
 
-    /// PSNR of baked splats against the mesh they were baked from, rendered
-    /// from the same camera, with SH up to degree 3 and DC only. The mesh is
-    /// a wall filling the view with a smooth colored texture.
-    fn bake_psnr(metallic: f32, roughness: f32, lighting: Lighting) -> Option<(f64, f64)> {
+    /// A wall filling the test camera's view (z = -5), with a smooth colored
+    /// texture.
+    fn noise_wall(metallic: f32, roughness: f32) -> MeshScene {
         use gw_core::mesh::{Texture, TextureRef};
         let mut rng = 0x1234_5678u32;
         let mut pixels = Vec::new();
@@ -3209,6 +3216,14 @@ mod tests {
             let mesh = Arc::get_mut(wall.nodes[0].mesh.as_mut().unwrap()).unwrap();
             mesh.primitives[0].uvs[0] = Some(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
         }
+        wall
+    }
+
+    /// PSNR of baked splats against the mesh they were baked from, rendered
+    /// from the same camera, with SH up to degree 3 and DC only. The mesh is
+    /// a wall filling the view with a smooth colored texture.
+    fn bake_psnr(metallic: f32, roughness: f32, lighting: Lighting) -> Option<(f64, f64)> {
+        let wall = noise_wall(metallic, roughness);
         let mesh = render(&[&wall], None, lighting.clone(), 1.0)?;
         // About 3 splats per pixel across.
         let cloud = bake(&wall, &[], &lighting, 0.03)?;
@@ -3228,6 +3243,109 @@ mod tests {
         };
         eprintln!("PSNR: SH 3 {full:.1} dB, DC only {dc:.1} dB");
         assert!(full > 38.0, "{full}");
+    }
+
+    /// Bakes `scene` lit by `lighting`, and reads back its views from
+    /// `cameras`.
+    fn bake_views(
+        scene: &MeshScene,
+        lighting: &Lighting,
+        spacing: f32,
+        cameras: &[gw_core::views::ViewCamera],
+    ) -> Option<Vec<crate::train::MeshView>> {
+        let (device, queue) = device()?;
+        let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
+        renderer.sync_meshes(&device, &queue, std::iter::once(scene), &[]);
+        let layer = LayerParams::default();
+        let mut draws = Vec::new();
+        collect_draws(scene, &layer, &mut draws);
+        let placement = gw_core::bake::place(scene, layer.model, spacing);
+        let baked = renderer.bake(
+            &device,
+            &queue,
+            BakeInput {
+                placement,
+                layer: &layer,
+                shadow_casters: &draws,
+                lighting,
+                settings: &BakeSettings::default(),
+                views: cameras,
+                drawn: &draws,
+            },
+        );
+        let mut views = baked.expect("bake").views.expect("views");
+        let read = (0..cameras.len())
+            .map(|i| views.read(&device, &queue, &renderer, i).expect("read"))
+            .collect();
+        Some(read)
+    }
+
+    /// The camera of [`render`], `fov` radians high.
+    fn test_camera(fov: f32) -> gw_core::views::ViewCamera {
+        gw_core::views::ViewCamera {
+            view: Mat4::IDENTITY,
+            proj: glam::camera::rh::proj::directx::perspective(fov, 1.0, 0.1, 100.0),
+            width: SIZE,
+            height: SIZE,
+        }
+    }
+
+    #[test]
+    fn bake_views_show_the_mesh_as_the_viewport_does() {
+        let wall = noise_wall(0.0, 1.0);
+        let lighting = Lighting::default();
+        let Some(mesh) = render(&[&wall], None, lighting.clone(), 1.0) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let views = bake_views(&wall, &lighting, 0.1, &[test_camera(1.0)]).unwrap();
+        assert_eq!(views.len(), 1);
+        let view = &views[0];
+        assert_eq!(view.pixels.len(), (SIZE * SIZE) as usize);
+        assert!(view.pixels.iter().all(|p| p[3] == 255));
+        let db = psnr(&mesh, &view.pixels, 2);
+        eprintln!("bake view against the mesh pass: {db:.1} dB");
+        assert!(db > 35.0, "{db}");
+    }
+
+    #[test]
+    fn bake_views_cover_only_the_mesh() {
+        // A square in the middle third of the view, seen from behind too.
+        let white = Material::default();
+        let square = quad(-1.0, 1.0, -1.0, 1.0, -5.0, white);
+        let lighting = Lighting::default();
+        let behind = gw_core::views::ViewCamera {
+            view: glam::camera::rh::view::look_to_mat4(
+                Vec3::new(0.0, 0.0, -10.0),
+                Vec3::Z,
+                Vec3::Y,
+            ),
+            ..test_camera(0.6)
+        };
+        let Some(views) = bake_views(&square, &lighting, 0.1, &[test_camera(0.6), behind]) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        for view in &views {
+            let at = |x: u32, y: u32| view.pixels[(y * SIZE + x) as usize];
+            assert_eq!(at(2, 2), [0; 4]);
+            assert_eq!(at(32, 32)[3], 255);
+            assert!(at(32, 32)[0] > 100, "{:?}", at(32, 32));
+            // The square is 5 ahead, from either side; past it, nothing.
+            let depth = |x: u32, y: u32| view.depth[(y * SIZE + x) as usize];
+            assert!((depth(32, 32) - 5.0).abs() < 1e-3, "{}", depth(32, 32));
+            assert_eq!(depth(2, 2), f32::INFINITY);
+            // Antialiased: some pixels along the edge are partly covered.
+            let partial = view
+                .pixels
+                .iter()
+                .filter(|p| p[3] > 0 && p[3] < 255)
+                .count();
+            assert!(partial > 8, "{partial}");
+        }
+        // From behind, the front's mirror image: as bright.
+        let (front, back) = (views[0].pixels[32 * 65], views[1].pixels[32 * 65]);
+        assert!(front[0].abs_diff(back[0]) < 8, "{front:?} {back:?}");
     }
 
     #[test]

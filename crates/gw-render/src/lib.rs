@@ -23,6 +23,7 @@ pub mod scene;
 mod selection;
 pub mod splat;
 mod target;
+pub mod train;
 mod values;
 pub mod views;
 

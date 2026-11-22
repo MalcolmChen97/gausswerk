@@ -241,11 +241,20 @@ selected faces, painting faces.
 - Scene splats in the sun's (and sky) maps.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
-- A short training pass against renders of the mesh, starting from the bake (merged or
-  not): it would fix the blending between overlapping splats, which the per-splat fit
-  ignores, and could put splats where edges and silhouettes need them, densifying where
-  an edge map of the renders is strong (edge-aware densification, arXiv 2508.12313).
-  Brush (Apache-2.0, Rust + wgpu, on Burn) is the trainer to learn from.
+- Refine (`gw-render/src/train`): on by default once it's been tried on real meshes
+  (it stops gaining past ~600 steps without densification). Faster: the backward pass's
+  per-tile sums (36 threads summing 64 values while the rest wait) with subgroup
+  operations where the device has them, `timing_a_step_at_a_million_splats` to measure.
+  Less GPU memory (about 1 GB at a million splats, most of it Adam's moments): f16
+  moments, or SH rest in f16.
+- Refine: densify where an edge map of the views is strong (edge-aware densification,
+  arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss; views from where the
+  scene's camera has been, and closer ones for detail (the views are all at one
+  distance, from the bounds): views aren't kept, so a fresh camera a step costs nothing
+  more, and views from closer would hold the detail close-ups show, which refining
+  loses a little of.
+- Refine: say in the panel when View size caps the views below two pixels a splat, as
+  splats smaller than a pixel train poorly.
 - Seams between large planes' lattices (each plane has its own offset) can leave a row
   of thinner cover along non-coplanar edges; sample elimination across the seam, with the
   lattice points away from it kept, would close it.

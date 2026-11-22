@@ -210,12 +210,13 @@ fn mesh_layers_bake_into_splats() {
     // Baked as densely, then merged down to a fifth by the plugin's finish,
     // as Mesh to Splats does: still one undo step, and the quad still covered.
     let request = gw_plugin_api::BakeRequest::new(0, 0.02);
-    let merge: gw_plugin_api::BakeFinish = Box::new(|cloud, progress| {
+    let merge = gw_plugin_api::BakeFinish::new(|cloud, progress| {
         let settings = gw_op_decimate::DecimateSettings {
             budget: gw_op_decimate::Budget::Count(3_000),
             ..Default::default()
         };
-        Ok(gw_op_decimate::decimate_cloud(cloud, &settings, progress)?)
+        let span = progress.span(0.0, 1.0);
+        Ok(gw_op_decimate::decimate_cloud(cloud, &settings, span)?)
     });
     harness.state_mut().frame_actions.push(ToolAction::BakeMesh(
         request,

@@ -1,12 +1,19 @@
 //! The Mesh to Splats panel: bakes the active mesh layer, lit as the viewport
 //! shows it, into a splat layer that standard splat viewers can show. The bake runs on the GPU, so the panel
-//! asks the app for it with a [`BakeRequest`].
+//! asks the app for it with a [`BakeRequest`]. Merging the splats down runs
+//! in its finish, and the app refines them against views of the mesh from
+//! cameras the panel picks ([`views`]).
+
+mod views;
 
 use gw_core::bake::{spacing_for_budget, surface_area};
 use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
-use gw_plugin_api::egui;
-use gw_plugin_api::{BakeRequest, EditorContext, Panel, PanelCategory, gw_core};
+use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::{
+    BakeFinish, BakeRequest, EditorContext, JobError, Panel, PanelCategory, Progress, RefineRequest,
+};
+use gw_plugin_api::{egui, gw_core};
 
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
@@ -36,6 +43,14 @@ pub struct BakePanel {
     /// Degrees across.
     sun_size: f32,
     style: SplatStyle,
+    /// Train the splats against views of the mesh after baking (and
+    /// merging), for this many steps.
+    refine: bool,
+    steps: usize,
+    /// How many views to train against, and their largest size in pixels:
+    /// they're made about two pixels a splat up to that (`refine_request`).
+    views: usize,
+    view_size: u32,
     /// The active mesh layer's surface area, for (document revision, layer).
     area: Option<((u64, usize), f32)>,
     job: PanelJob,
@@ -56,6 +71,14 @@ impl Default for BakePanel {
                 opacity: 0.99,
                 ..SplatStyle::default()
             },
+            refine: false,
+            steps: 600,
+            views: 32,
+            // High, so that large budgets still get about two pixels a
+            // splat: views are drawn as they're needed, so their size costs
+            // time rather than memory, and splats smaller than a pixel train
+            // poorly.
+            view_size: 4096,
             area: None,
             job: PanelJob::default(),
         }
@@ -139,17 +162,19 @@ impl Panel for BakePanel {
                     style: self.style,
                     ..BakeRequest::new(index, spacing)
                 };
-                let handle = match merge_to {
-                    // Merged as Decimate merges, in the bake's job, so it's
-                    // one undo step and the dense splats never become a layer.
-                    Some(n) => ctx.bake_mesh_then(request, move |cloud, progress| {
-                        let settings = DecimateSettings {
-                            budget: Budget::Count(n),
-                            ..DecimateSettings::default()
-                        };
-                        Ok(decimate_cloud(cloud, &settings, progress)?)
-                    }),
-                    None => ctx.bake_mesh(request),
+                let handle = if merge_to.is_none() && !self.refine {
+                    ctx.bake_mesh(request)
+                } else {
+                    // Merged and refined in the bake's job, so it's one undo
+                    // step and the dense splats never become a layer.
+                    let finish =
+                        BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
+                    let bounds = scene.bounds(layer.transform.matrix());
+                    let up = ctx.camera.up_frame * Vec3::Y;
+                    match self.refine_request(area, bounds, up) {
+                        Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
+                        None => ctx.bake_mesh_with(request, finish),
+                    }
                 };
                 self.job.start(handle);
             }
@@ -201,6 +226,14 @@ impl Panel for BakePanel {
                          come out wrong rather than sharp.",
                     );
                 ui.end_row();
+                ui.label("Refine");
+                ui.checkbox(&mut self.refine, "").on_hover_text(
+                    "Experimental. After baking (and merging), trains the splats against \
+                     views of the mesh lit as baked, on the GPU, so that drawn together \
+                     they match it: colors and opacities settle where splats overlap, \
+                     edges and silhouettes sharpen. The settings are under Advanced.",
+                );
+                ui.end_row();
                 ui.label("Sky occlusion");
                 ui.checkbox(&mut self.sky_occlusion, "").on_hover_text(
                     "The meshes around block the environment's light, as contact \
@@ -216,6 +249,24 @@ impl Panel for BakePanel {
 }
 
 impl BakePanel {
+    /// The refine, with views around `bounds` (the layer's), `up` being the
+    /// scene's up, if it's on.
+    fn refine_request(
+        &self,
+        area: f32,
+        bounds: Option<(Vec3, Vec3)>,
+        up: Vec3,
+    ) -> Option<RefineRequest> {
+        let (lo, hi) = bounds.filter(|_| self.refine)?;
+        // About two pixels per splat across, at the center.
+        let pixel = 0.5 * spacing_for_budget(area, self.budget);
+        let cameras = views::cameras_around(lo, hi, up, self.views, pixel, self.view_size);
+        Some(RefineRequest {
+            steps: self.steps,
+            ..RefineRequest::new(cameras)
+        })
+    }
+
     fn advanced_ui(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("bake advanced settings")
             .num_columns(2)
@@ -244,6 +295,45 @@ impl BakePanel {
                 ui.label("Opacity");
                 ui.add(egui::Slider::new(&mut self.style.opacity, 0.01..=1.0));
                 ui.end_row();
+                ui.label("Refine steps");
+                ui.add(egui::Slider::new(&mut self.steps, 50..=5000).logarithmic(true))
+                    .on_hover_text("Steps of training, one view each.");
+                ui.end_row();
+                ui.label("Refine views");
+                ui.add(egui::Slider::new(&mut self.views, 8..=128))
+                    .on_hover_text(
+                        "Views of the mesh to train against, from all around it and \
+                         above; one in eight is held out to measure the result.",
+                    );
+                ui.end_row();
+                ui.label("View size");
+                ui.add(egui::Slider::new(&mut self.view_size, 128..=4096).suffix(" px"))
+                    .on_hover_text(
+                        "The views' largest size across: they're made about two pixels \
+                         a splat, up to this. Smaller trains faster, but splats smaller \
+                         than a pixel train poorly and can turn see-through.",
+                    );
+                ui.end_row();
             });
     }
 }
+
+/// The bake's splats merged down to `merge_to` as Decimate merges, if
+/// that's set: the bake's finish, in the background.
+fn merge(
+    cloud: gw_core::SplatCloud,
+    merge_to: Option<usize>,
+    progress: &Progress,
+) -> Result<gw_core::SplatCloud, JobError> {
+    let Some(n) = merge_to else {
+        return Ok(cloud);
+    };
+    let settings = DecimateSettings {
+        budget: Budget::Count(n),
+        ..DecimateSettings::default()
+    };
+    Ok(decimate_cloud(cloud, &settings, progress.span(0.0, 1.0))?)
+}
+
+#[cfg(test)]
+mod tests;

@@ -15,5 +15,16 @@ gw-plugin-kit.workspace = true
 # Merging the baked splats down to the budget.
 gw-op-decimate.workspace = true
 
+[dev-dependencies]
+# `tests` bakes a mesh with views on the GPU, refines it there, and draws the
+# trained splats with the splat renderer; its own device needs real backends.
+gw-render.workspace = true
+wgpu = "30.0.1"
+pollster = "0.4.0"
+# `GAUSSWERK_TEST_REFINE_MESH`: a mesh file to bake instead of the box.
+gw-io.workspace = true
+# Its pictures, with GAUSSWERK_TEST_SHOTS set.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
 [lints]
 workspace = true

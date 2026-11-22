@@ -214,8 +214,8 @@ fn a_cloud_decimates_as_a_document_of_it_does() {
     let expected = doc
         .splats()
         .subset(&live(&doc).iter().map(|&i| i as u32).collect::<Vec<_>>());
-    let decimated =
-        decimate_cloud(cloud, &count(200), &Progress::default()).expect("not cancelled");
+    let decimated = decimate_cloud(cloud, &count(200), Progress::default().span(0.0, 1.0))
+        .expect("not cancelled");
     assert_eq!(decimated.len(), 200);
     assert_eq!(decimated.positions, expected.positions);
     assert_eq!(decimated.scales, expected.scales);

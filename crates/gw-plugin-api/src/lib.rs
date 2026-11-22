@@ -1005,12 +1005,76 @@ pub struct BakeRequest {
 }
 
 /// What a plugin does with a bake's splats before they become a layer
-/// ([`EditorContext::bake_mesh_then`]): run in the background like a
-/// [`Job`]'s work, reporting to its own [`Progress`] (0 to 1, the last part
-/// of the bake's), and returning the splats to add. The Mesh to Splats
-/// plugin merges them down to its budget.
-pub type BakeFinish =
+/// ([`EditorContext::bake_mesh_then`], [`EditorContext::bake_mesh_with`]):
+/// `then` runs in the background like a [`Job`]'s work, reporting to its
+/// own [`Progress`] (0 to 1, a part of the bake's), and returns the splats
+/// to add. With a [`RefineRequest`], the app then trains those against
+/// views of the mesh on the GPU. The Mesh to Splats plugin merges the
+/// splats down to its budget, and refines them.
+///
+/// `#[non_exhaustive]`: build it with [`BakeFinish::new`], and
+/// [`BakeFinish::refined`] for a refine.
+#[non_exhaustive]
+pub struct BakeFinish {
+    pub then: BakeThen,
+    /// Training the splats `then` returns against views of the mesh.
+    pub refine: Option<RefineRequest>,
+}
+
+/// The work of a [`BakeFinish`].
+pub type BakeThen =
     Box<dyn FnOnce(SplatCloud, &Progress) -> Result<SplatCloud, JobError> + Send + 'static>;
+
+impl BakeFinish {
+    /// `then`, and no refine.
+    pub fn new(
+        then: impl FnOnce(SplatCloud, &Progress) -> Result<SplatCloud, JobError> + Send + 'static,
+    ) -> Self {
+        Self {
+            then: Box::new(then),
+            refine: None,
+        }
+    }
+
+    /// This, then `refine`.
+    #[must_use]
+    pub fn refined(self, refine: RefineRequest) -> Self {
+        Self {
+            refine: Some(refine),
+            ..self
+        }
+    }
+}
+
+/// Training a bake's splats on the GPU against views of the mesh layer,
+/// lit as the splats are baked, so that drawn together they look like it:
+/// where splats overlap their colors and opacities settle, and edges and
+/// silhouettes sharpen. What a [`BakeFinish`] asks for after its `then`.
+/// The job's message says how close the splats came, on the views held
+/// out of the training.
+///
+/// Build it from [`RefineRequest::new`] with the struct update syntax,
+/// `RefineRequest { steps: 300, ..RefineRequest::new(cameras) }`, so that
+/// fields added later get their defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefineRequest {
+    /// Where the views are drawn from: perspective cameras, at most 128.
+    /// Once there are 8, every eighth is held out of the training, to
+    /// measure the result on.
+    pub cameras: Vec<ViewCamera>,
+    /// Training steps, one view each.
+    pub steps: usize,
+}
+
+impl RefineRequest {
+    /// Views from `cameras`, and 600 steps.
+    pub fn new(cameras: Vec<ViewCamera>) -> Self {
+        Self {
+            cameras,
+            steps: 600,
+        }
+    }
+}
 
 impl BakeRequest {
     /// Mesh layer `layer` baked with splats `spacing` apart: materials at
@@ -1385,12 +1449,16 @@ impl<'a> EditorContext<'a> {
         request: BakeRequest,
         then: impl FnOnce(SplatCloud, &Progress) -> Result<SplatCloud, JobError> + Send + 'static,
     ) -> JobHandle {
+        self.bake_mesh_with(request, BakeFinish::new(then))
+    }
+
+    /// Bakes a mesh layer into splats as [`Self::bake_mesh`] does, then
+    /// finishes them as `finish` says: its `then`, and its refine if it
+    /// has one.
+    pub fn bake_mesh_with(&mut self, request: BakeRequest, finish: BakeFinish) -> JobHandle {
         let handle = JobHandle::default();
-        self.actions.push(ToolAction::BakeMesh(
-            request,
-            Some(Box::new(then)),
-            handle.clone(),
-        ));
+        self.actions
+            .push(ToolAction::BakeMesh(request, Some(finish), handle.clone()));
         handle
     }
 

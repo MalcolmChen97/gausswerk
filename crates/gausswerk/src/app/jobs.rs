@@ -13,6 +13,8 @@ use gw_plugin_api::{
     ViewJob, ViewOutput, ViewRequest, ViewSink,
 };
 use gw_plugin_kit::widgets::format_count;
+use gw_render::scene::MeshViews;
+use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::views::ViewRenders;
 use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
 
@@ -287,7 +289,16 @@ enum BakePhase {
     /// Shading them on the GPU.
     Baking(Box<BakeJob>),
     /// The plugin's [`BakeFinish`] at work on the splats, in the background.
-    Finishing(Finishing),
+    Finishing(Box<Finishing>),
+    /// Training them against the views, on the GPU.
+    Refining(Box<Refining>),
+}
+
+/// A bake's splats being trained, and what draws the views they're trained
+/// against, a step's at a time.
+struct Refining {
+    job: TrainJob,
+    views: MeshViews,
 }
 
 /// A bake's splats in the plugin's [`BakeFinish`].
@@ -296,8 +307,8 @@ struct Finishing {
     /// The finish's own progress, 0 to 1: the job's shows it as the last
     /// part of the bake.
     progress: Progress,
-    /// The number of splats baked.
-    baked: usize,
+    /// What draws the views of the mesh, for the refine after.
+    views: Option<MeshViews>,
 }
 
 impl Drop for Finishing {
@@ -316,16 +327,26 @@ struct BakeTask {
     index: usize,
     params: gw_render::LayerParams,
     casters: Vec<MeshDraw>,
+    /// The baked layer's own draws, for the finish's views.
+    drawn: Vec<MeshDraw>,
     lighting: Lighting,
     settings: BakeSettings,
     /// What the plugin does with the splats, taken when it starts.
     finish: Option<BakeFinish>,
+    /// The refine's settings, taken from `finish`.
+    refine: Option<TrainSettings>,
+    /// The number of splats baked, once they are.
+    baked: usize,
 }
 
 /// The share of a bake's progress that placing samples counts for.
 const PLACING: f32 = 0.1;
-/// The share that placing and shading count for, when a finish follows.
+/// The share that placing and shading count for, when a finish follows,
+/// and when a refine follows that.
 const SHADED: f32 = 0.6;
+const SHADED_BEFORE_REFINE: f32 = 0.15;
+/// The share up to the end of the finish, when a refine follows it.
+const FINISHED: f32 = 0.35;
 
 impl BakeTask {
     fn new(
@@ -354,6 +375,8 @@ impl BakeTask {
             }
         }
         let params = all[request.layer].clone();
+        let mut drawn = Vec::new();
+        gw_render::scene::collect_draws(&scene, &params, &mut drawn);
         let spacing = request.spacing;
         let model = params.model;
         // Cloning a scene only clones `Arc`s to its meshes, so it's cheap.
@@ -364,6 +387,7 @@ impl BakeTask {
             index: request.layer,
             params,
             casters,
+            drawn,
             lighting,
             settings: BakeSettings {
                 min_roughness: request.min_roughness,
@@ -371,8 +395,23 @@ impl BakeTask {
                 sun_size: request.sun_size,
                 style: request.style,
             },
+            refine: finish
+                .as_ref()
+                .and_then(|f| f.refine.as_ref())
+                .map(|r| TrainSettings { steps: r.steps }),
             finish,
+            baked: 0,
         })
+    }
+
+    /// Where the shading ends and the finish ends, in the bake's progress.
+    fn shares(&self) -> (f32, f32) {
+        let finished = self.finish.is_some() || self.baked > 0;
+        match (finished, self.refine.is_some()) {
+            (_, true) => (SHADED_BEFORE_REFINE, FINISHED),
+            (true, false) => (SHADED, 1.0),
+            (false, false) => (1.0, 1.0),
+        }
     }
 
     fn poll(
@@ -392,15 +431,16 @@ impl BakeTask {
         render_state: Option<&egui_wgpu::RenderState>,
         handle: &JobHandle,
     ) -> Result<Option<JobOutput>, String> {
+        let (shaded, finished) = self.shares();
         if let BakePhase::Finishing(finishing) = &mut self.phase {
             let _ = handle
                 .progress()
-                .span(SHADED, 1.0)
+                .span(shaded, finished)
                 .set(finishing.progress.fraction());
-            let Some(finished) = finishing.work.poll() else {
+            let Some(done) = finishing.work.poll() else {
                 return Ok(None);
             };
-            let cloud = finished?.map_err(|e| match e {
+            let cloud = done?.map_err(|e| match e {
                 JobError::Failed(message) => message,
                 // Only a cancelled bake cancels the finish, and that isn't
                 // polled any more.
@@ -409,8 +449,15 @@ impl BakeTask {
             if cloud.is_empty() {
                 return Err("No splats were left to add.".into());
             }
-            let baked = finishing.baked;
-            return Ok(Some(self.output(cloud, Some(baked))));
+            let views = finishing.views.take();
+            let Some(settings) = self.refine else {
+                return Ok(Some(self.output(cloud, None)));
+            };
+            let rs = render_state.ok_or("Refining needs the GPU renderer.")?;
+            let views = views.ok_or("The bake drew no views to refine against.")?;
+            let job = TrainJob::new(&rs.device, &cloud, views.cameras(), &settings)?;
+            self.phase = BakePhase::Refining(Box::new(Refining { job, views }));
+            return Ok(None);
         }
         let rs = render_state.ok_or("Baking needs the GPU renderer.")?;
         let mut renderer = rs.renderer.write();
@@ -419,6 +466,20 @@ impl BakeTask {
             .get_mut::<ViewportResources>()
             .ok_or("The viewport isn't set up yet.")?;
         let scene = &mut res.scene;
+        if let BakePhase::Refining(refining) = &mut self.phase {
+            let Refining { job, views } = &mut **refining;
+            // The views are drawn by the renderer that baked them, as the
+            // steps need them.
+            let done = job.step(&rs.device, &rs.queue, &mut views.with(scene))?;
+            let Some((cloud, report)) = done else {
+                let _ = handle.progress().span(finished, 1.0).set(job.fraction());
+                return Ok(None);
+            };
+            if cloud.is_empty() {
+                return Err("No splats were left to add.".into());
+            }
+            return Ok(Some(self.output(cloud, Some(report))));
+        }
         match &mut self.phase {
             BakePhase::Placing(placing) => {
                 let Some(placement) = placing.poll() else {
@@ -429,6 +490,11 @@ impl BakeTask {
                     return Err("Nothing to bake: the layer shows no surfaces.".into());
                 }
                 let _ = handle.progress().set(PLACING);
+                let views = self
+                    .finish
+                    .as_ref()
+                    .and_then(|f| f.refine.as_ref())
+                    .map_or(&[][..], |r| &r.cameras);
                 let job = scene.start_bake(
                     &rs.device,
                     &rs.queue,
@@ -438,49 +504,59 @@ impl BakeTask {
                         shadow_casters: &self.casters,
                         lighting: &self.lighting,
                         settings: &self.settings,
+                        views,
+                        drawn: &self.drawn,
                     },
                 );
                 self.phase = BakePhase::Baking(Box::new(job));
                 Ok(None)
             }
             BakePhase::Baking(job) => {
-                let shaded = if self.finish.is_some() { SHADED } else { 1.0 };
-                let Some(cloud) = job.step(&rs.device, &rs.queue, scene)? else {
+                let Some(baked) = job.step(&rs.device, &rs.queue, scene)? else {
                     let _ = handle.progress().span(PLACING, shaded).set(job.fraction());
                     return Ok(None);
                 };
-                if cloud.is_empty() {
+                if baked.cloud.is_empty() {
                     return Err("The bake made no splats (are the materials cut out?).".into());
                 }
+                self.baked = baked.cloud.len();
                 match self.finish.take() {
-                    Some(finish) => {
+                    Some(BakeFinish { then, .. }) => {
                         let progress = Progress::default();
                         let report = progress.clone();
-                        let baked = cloud.len();
-                        let work = Background::spawn(ctx, move || finish(cloud, &report));
-                        self.phase = BakePhase::Finishing(Finishing {
+                        let cloud = baked.cloud;
+                        let work = Background::spawn(ctx, move || then(cloud, &report));
+                        self.phase = BakePhase::Finishing(Box::new(Finishing {
                             work,
                             progress,
-                            baked,
-                        });
+                            views: baked.views,
+                        }));
                         Ok(None)
                     }
-                    None => Ok(Some(self.output(cloud, None))),
+                    None => Ok(Some(self.output(baked.cloud, None))),
                 }
             }
-            BakePhase::Finishing(_) => unreachable!("handled above"),
+            BakePhase::Finishing(_) | BakePhase::Refining(_) => unreachable!("handled above"),
         }
     }
 
-    /// The edit: a new splat layer, the mesh layer hidden. `baked` is the
-    /// number of splats baked, if a finish made `cloud` of them.
-    fn output(&self, cloud: SplatCloud, baked: Option<usize>) -> JobOutput {
+    /// The edit: a new splat layer, the mesh layer hidden, with what the
+    /// refine made of it if there was one.
+    fn output(&self, cloud: SplatCloud, refined: Option<TrainReport>) -> JobOutput {
         let layer = &self.layer;
-        let merged = baked
-            .filter(|&n| n != cloud.len())
+        let merged = Some(self.baked)
+            .filter(|&n| n != 0 && n != cloud.len())
             .map_or(String::new(), |n| format!(", from {}", format_count(n)));
+        let refined = refined
+            .filter(|r| r.held_out > 0 && r.before.is_finite() && r.after.is_finite())
+            .map_or(String::new(), |r| {
+                format!(
+                    " Refined: {:.1} → {:.1} dB on views it wasn't trained on.",
+                    r.before, r.after
+                )
+            });
         let message = format!(
-            "Baked “{}” into {} splats{merged}.",
+            "Baked “{}” into {} splats{merged}.{refined}",
             layer.name,
             format_count(cloud.len())
         );

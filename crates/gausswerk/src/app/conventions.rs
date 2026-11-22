@@ -313,6 +313,12 @@ fn the_app_names_no_plugin_items() {
 /// alone, so it can't grow into a second API reaching into the app. The
 /// ops crates are headless: on gw-core (and other ops crates) alone, gw-io
 /// only for their examples.
+/// Crates of the app that plugins' tests (dev-dependencies, which the
+/// plugin doesn't link) may use: gw-render, for tests of what the app does
+/// on the GPU for a plugin (Mesh to Splats bakes with views, and draws what
+/// it trained), which the API only asks for.
+const TEST_ONLY: &[&str] = &["gw-render"];
+
 #[test]
 fn builtin_plugins_keep_to_the_plugin_api() {
     let root = root();
@@ -341,7 +347,7 @@ fn builtin_plugins_keep_to_the_plugin_api() {
         for dep in dependencies(&dir.join("Cargo.toml")) {
             let ours = dep.name.starts_with("gw-") || dep.name == "gausswerk";
             assert!(
-                !ours || allows(&dep.name),
+                !ours || allows(&dep.name) || (!dep.linked && TEST_ONLY.contains(&&*dep.name)),
                 "{name} depends on {}: it may use only {allowed:?}",
                 dep.name
             );

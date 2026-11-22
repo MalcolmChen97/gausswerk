@@ -13,7 +13,9 @@ use gw_core::SplatCloud;
 use gw_core::bake::{BAKED_FLOATS, Placement, Sample, to_cloud};
 use gw_core::mesh::Id;
 use gw_core::primitive::SplatStyle;
+use gw_core::views::ViewCamera;
 
+use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
 use super::occlusion::{SkyUniform, sky_views};
 use super::{
     Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer,
@@ -57,6 +59,11 @@ pub struct BakeInput<'a> {
     /// The light, as the mesh pass lights the meshes.
     pub lighting: &'a Lighting,
     pub settings: &'a BakeSettings,
+    /// Cameras to draw `drawn` from, lit as the splats are baked
+    /// ([`Baked::views`]): for training the splats against.
+    pub views: &'a [ViewCamera],
+    /// The baked layer's meshes, for `views`.
+    pub drawn: &'a [MeshDraw],
 }
 
 /// How a bake turns light into splats.
@@ -127,10 +134,10 @@ struct BakeUniform {
     range: [u32; 4],
 }
 
-/// Mirrors `BakeSun` in `bake.wgsl`.
+/// Mirrors `BakeSun` in `bake_sun.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct SunUniform {
+pub(super) struct SunUniform {
     matrices: [[[f32; 4]; 4]; SUN_SAMPLES],
     params: [f32; 4],
 }
@@ -146,17 +153,29 @@ pub(super) struct Baker {
     map_pipeline: wgpu::RenderPipeline,
     /// Bound as the frame's shadow map, which the bake doesn't use (its sun
     /// has maps of its own).
-    no_shadow: wgpu::TextureView,
+    pub(super) no_shadow: wgpu::TextureView,
+    /// Draws the bake's views, made on the first bake that asks for them.
+    pub(super) views: Option<ViewPipeline>,
+}
+
+/// `bake_sun.wgsl` with its bindings in group `group`.
+pub(super) fn bake_sun_source(group: u32) -> String {
+    include_str!("bake_sun.wgsl").replace("BAKE_GROUP", &group.to_string())
+}
+
+/// The full source of `bake.wgsl`.
+pub(crate) fn bake_shader_source() -> String {
+    lighting_source()
+        + include_str!("tonemap.wgsl")
+        + &bake_sun_source(2)
+        + include_str!("bake.wgsl")
 }
 
 impl Baker {
     pub(super) fn new(device: &wgpu::Device, renderer: &SceneRenderer) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bake.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                (lighting_source() + include_str!("tonemap.wgsl") + include_str!("bake.wgsl"))
-                    .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(bake_shader_source().into()),
         });
         let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
             binding,
@@ -274,6 +293,7 @@ impl Baker {
             direction_count: table.len() as u32,
             map_pipeline: super::shadow_pipeline(device, &map_layout, &map_module, MAP_FORMAT),
             no_shadow,
+            views: None,
         }
     }
 }
@@ -480,9 +500,9 @@ fn batches(placement: &Placement, materials: impl Fn(Id) -> bool) -> Vec<Batch> 
     batches
 }
 
-const MAP_PENDING: u8 = 0;
-const MAP_OK: u8 = 1;
-const MAP_FAILED: u8 = 2;
+pub(super) const MAP_PENDING: u8 = 0;
+pub(super) const MAP_OK: u8 = 1;
+pub(super) const MAP_FAILED: u8 = 2;
 
 /// A bake in progress, from [`SceneRenderer::start_bake`]. Each
 /// [`BakeJob::step`] reads back a finished batch and sends the next one, so
@@ -512,6 +532,15 @@ pub struct BakeJob {
     samples: wgpu::Buffer,
     output: wgpu::Buffer,
     staging: wgpu::Buffer,
+    /// What draws the views asked for.
+    views: Option<MeshViews>,
+}
+
+/// What a bake makes: its splats, and what draws the views of the mesh
+/// asked for with it ([`BakeInput::views`]), if any were.
+pub struct Baked {
+    pub cloud: SplatCloud,
+    pub views: Option<MeshViews>,
 }
 
 impl SceneRenderer {
@@ -526,6 +555,10 @@ impl SceneRenderer {
     ) -> BakeJob {
         if self.baker.is_none() {
             self.baker = Some(Baker::new(device, self));
+        }
+        if !input.views.is_empty() && self.baker.as_ref().is_some_and(|b| b.views.is_none()) {
+            let pipeline = ViewPipeline::new(device, self);
+            self.baker.as_mut().expect("made above").views = Some(pipeline);
         }
 
         // Lighting: the bake's own maps (the viewport redraws its shared ones
@@ -542,8 +575,24 @@ impl SceneRenderer {
             layer,
             lighting,
             settings,
+            views,
+            drawn,
             ..
         } = input;
+        let exposure = lighting.exposure.exp2();
+        let tone = crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32;
+        let views = (!views.is_empty()).then(|| {
+            let light = ViewLight {
+                lighting,
+                sun_buffer: &sun_buffer,
+                sun_maps: &sun_maps,
+                sky_buffer: &sky_buffer,
+                sky_maps: &sky_maps,
+                params: [exposure, tone, settings.min_roughness],
+            };
+            MeshViews::new(device, queue, self, views, drawn, &light)
+        });
+        let baker = self.baker.as_ref().expect("made above");
 
         let camera = FrameCamera {
             view_proj: glam::Mat4::IDENTITY,
@@ -632,8 +681,8 @@ impl SceneRenderer {
             placement,
             layer: layer.clone(),
             settings: *settings,
-            exposure: lighting.exposure.exp2(),
-            tone: crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
+            exposure,
+            tone,
             batches,
             next: 0,
             in_flight: None,
@@ -646,6 +695,7 @@ impl SceneRenderer {
             samples,
             output,
             staging,
+            views,
         }
     }
 
@@ -656,11 +706,11 @@ impl SceneRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         input: BakeInput<'_>,
-    ) -> Result<SplatCloud, String> {
+    ) -> Result<Baked, String> {
         let mut job = self.start_bake(device, queue, input);
         loop {
-            if let Some(cloud) = job.step(device, queue, self)? {
-                return Ok(cloud);
+            if let Some(baked) = job.step(device, queue, self)? {
+                return Ok(baked);
             }
             device
                 .poll(wgpu::PollType::wait_indefinitely())
@@ -787,20 +837,22 @@ impl SceneRenderer {
 }
 
 impl BakeJob {
-    /// The fraction of samples baked.
+    /// The fraction of the bake done: its samples, then its views (a
+    /// tenth of the work, if any).
     pub fn fraction(&self) -> f32 {
         self.done as f32 / self.total.max(1) as f32
     }
 
     /// Advances the bake without waiting: reads back the batch on the GPU if
     /// it's done and sends the next one. Returns the splats once all batches
-    /// are back. `renderer` must be the one that started the bake.
+    /// are back, and what draws the views asked for. `renderer` must be the
+    /// one that started the bake.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         renderer: &SceneRenderer,
-    ) -> Result<Option<SplatCloud>, String> {
+    ) -> Result<Option<Baked>, String> {
         if let Some((index, status)) = &self.in_flight {
             // Natively, mapping callbacks only run when the device is
             // polled; on the web the browser runs them between frames.
@@ -828,11 +880,11 @@ impl BakeJob {
             self.send(device, queue, renderer)?;
             return Ok(None);
         }
-        Ok(Some(to_cloud(
-            &self.placement,
-            &self.baked,
-            &self.settings.style,
-        )))
+        let cloud = to_cloud(&self.placement, &self.baked, &self.settings.style);
+        Ok(Some(Baked {
+            cloud,
+            views: self.views.take(),
+        }))
     }
 
     /// Sends batch `next` to the GPU and starts mapping its output.

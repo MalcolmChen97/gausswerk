@@ -58,7 +58,9 @@ fn modules() -> Vec<(&'static str, String)> {
                 include_str!("scene/highlight_mask.wgsl")
             ),
         ),
-        ("bake", lighting + tonemap + include_str!("scene/bake.wgsl")),
+        ("bake", crate::scene::bake_shader_source()),
+        ("bake view", crate::scene::view_shader_source()),
+        ("train", include_str!("train/train.wgsl").into()),
         (
             "background",
             [

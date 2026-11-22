@@ -55,7 +55,16 @@ struct Shaded {
     alpha: f32,
 };
 
-fn shade(in: VsOut, front: bool) -> Shaded {
+// A fragment's surface as the mesh pass sees it, before the light: the
+// views of a bake (`bake_view.wgsl`) light it their own way.
+struct Surfaced {
+    s: Surface,
+    alpha: f32,
+    // The interpolated normal, on the side seen for double-sided back faces.
+    geometric: vec3<f32>,
+};
+
+fn surface(in: VsOut, front: bool) -> Surfaced {
     // Sample everything up front, in uniform control flow (missing textures
     // are bound as 1×1 defaults).
     let base_tex = textureSample(base_color_tex, base_color_sampler, texture_uv(0u, in.uv0, in.uv1));
@@ -122,14 +131,18 @@ fn shade(in: VsOut, front: bool) -> Shaded {
     }
     s.emissive = draw.color * material.emissive.rgb * emissive_value;
     s.unlit = material.emissive.w != 0.0;
+    return Surfaced(s, alpha, geometric_n);
+}
 
+fn shade(in: VsOut, front: bool) -> Shaded {
+    let f = surface(in, front);
     var v: vec3<f32>;
     if frame.eye.w != 0.0 {
         v = -frame.forward.xyz;
     } else {
         v = normalize(frame.eye.xyz - in.world);
     }
-    return Shaded(light(s, v), alpha);
+    return Shaded(light(f.s, v), f.alpha);
 }
 
 // Outside a Range selection's depths (`frame.range`): flat gray, cool in

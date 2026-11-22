@@ -29,6 +29,14 @@ only.
   then merges neighbouring ones down to the count asked for, as Decimate does, in the
   same job and undo step: flat, even areas end up with fewer, larger splats, and edges
   and texture detail keep more, smaller ones.
+- **Mesh to Splats: Refine** (experimental) trains the baked (and merged) splats against
+  views of the mesh lit as baked, on the GPU, in the same job and undo step, so that
+  drawn together they match the mesh more closely: where splats overlap, their colors
+  and opacities settle, and edges and silhouettes sharpen. When it's done, the job's
+  message says how close it came. Steps, views and their size are under Advanced. The
+  views are sized to the splat count, up to View size: lowering it makes refining
+  faster, but at high splat counts the result gets worse and can turn see-through. It
+  needs about 1 GB of GPU memory per million splats.
 
 ### Fixed
 
@@ -51,11 +59,15 @@ only.
 ### Plugin API
 
 - **`EditorContext::bake_mesh_then(request, then)`** bakes a mesh layer as `bake_mesh`
-  does, then hands the splats to `then` in the background (a `BakeFinish`), which
-  returns the ones the new layer gets.
-- **Breaking: `ToolAction::BakeMesh` carries the `BakeFinish`**, as its second field
-  (`None` for none). Only a plugin that builds the action itself, rather than calling
-  `bake_mesh` or `bake_mesh_then`, needs to change.
+  does, then passes the splats to `then`, which runs in the background and returns the
+  splats the new layer gets.
+- **`EditorContext::bake_mesh_with(request, finish)`** bakes with a `BakeFinish`, which
+  can also refine the splats `then` returns:
+  `BakeFinish::new(then).refined(RefineRequest::new(cameras))` trains them on the GPU
+  against views of the layer from `cameras`, lit as baked.
+- **Breaking: `ToolAction::BakeMesh` takes a `BakeFinish` as its second field**:
+  `BakeFinish::new(then)`, or `None` for none. Plugins that call `bake_mesh` or
+  `bake_mesh_then` don't need to change.
 - **`MenuItem::selection_bar`** gives a menu item a button in the selection bar (a
   `BarButton`: an icon, a label, an order), and the viewport's right-click menu lists
   it. The bar's buttons come from the Edit Menu and View Menu plugins this way now,

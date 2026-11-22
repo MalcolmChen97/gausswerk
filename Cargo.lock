@@ -2446,9 +2446,14 @@ dependencies = [
 name = "gw-plugin-mesh-to-splats"
 version = "0.3.1"
 dependencies = [
+ "gw-io",
  "gw-op-decimate",
  "gw-plugin-api",
  "gw-plugin-kit",
+ "gw-render",
+ "image",
+ "pollster 0.4.0",
+ "wgpu",
 ]
 
 [[package]]
@@ -2571,6 +2576,7 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "serde_json",
+ "web-time",
  "wgpu",
  "windows",
 ]
