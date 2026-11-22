@@ -288,3 +288,14 @@ with solved vertex placement, and along rims.
 - Color detail in scene units or per tolerance: it counts a color change as so many
   cells of distance, so with Simplify by size, finer cells let colors hold back less.
 - A preview of the grid bounds.
+
+## Code health
+
+- `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
+  functions over it are split. Next: `too_many_lines` at 150 (run clippy with it lowered
+  to list them; most are wgpu setup and pass recording).
+- Big structs: `GausswerkApp` and `SceneRenderer` hold most of the app's and the
+  renderer's state. Fields a feature adds go in a group with what they belong to (as
+  `Highlights`, `Shadows` and `Walk::settings` do), not beside it.
+- `EditorContext` gains a public field with most features: changing that breaks plugins,
+  so it waits for a release that breaks the API anyway.
