@@ -93,8 +93,24 @@ fn shortcut(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(modifiers, key))
 }
 
+/// Registers the commands, a menu group at a time, in the menu's order.
 pub(crate) fn register(registry: &mut Registry) {
-    let edit = |name, group, shortcut, applies, edit| EditCommand {
+    register_select(registry);
+    register_delete(registry);
+    register_hide(registry);
+    register_lock(registry);
+}
+
+/// A menu item running `edit` in menu group `group`, enabled where
+/// `applies`.
+fn edit(
+    name: &'static str,
+    group: &'static str,
+    shortcut: Option<KeyboardShortcut>,
+    applies: fn(&EditorContext<'_>) -> bool,
+    edit: fn(&Document) -> Option<Box<dyn Command>>,
+) -> EditCommand {
+    EditCommand {
         name,
         group,
         shortcut,
@@ -104,17 +120,21 @@ pub(crate) fn register(registry: &mut Registry) {
         bar: None,
         applies,
         edit,
-    };
-    // The selection bar's buttons, in this order, before other plugins'
-    // (order 0): hide, lock and delete, then invert and select none.
-    let bar = |icon, label, order| {
-        Some(BarButton {
-            label,
-            order,
-            ..BarButton::new(icon)
-        })
-    };
-    let (select, delete, hide, lock) = ("select", "delete", "hide", "lock");
+    }
+}
+
+/// A selection bar button. They come in this order, before other plugins'
+/// (order 0): hide, lock and delete, then invert and select none.
+fn bar(icon: &'static str, label: &'static str, order: i32) -> Option<BarButton<'static>> {
+    Some(BarButton {
+        label,
+        order,
+        ..BarButton::new(icon)
+    })
+}
+
+fn register_select(registry: &mut Registry) {
+    let select = "select";
     registry.register_menu_item(edit(
         "Select All",
         select,
@@ -171,6 +191,10 @@ pub(crate) fn register(registry: &mut Registry) {
             },
         )
     });
+}
+
+fn register_delete(registry: &mut Registry) {
+    let delete = "delete";
     registry.register_menu_item(EditCommand {
         // What a Mac's delete key sends.
         alt_shortcuts: &[KeyboardShortcut {
@@ -205,6 +229,10 @@ pub(crate) fn register(registry: &mut Registry) {
             |doc| boxed(faces::split_off_selected_faces(doc)),
         )
     });
+}
+
+fn register_hide(registry: &mut Registry) {
+    let hide = "hide";
     registry.register_menu_item(EditCommand {
         bar: bar(icons::EYE_SLASH, "Hide", -5),
         ..edit(
@@ -253,6 +281,10 @@ pub(crate) fn register(registry: &mut Registry) {
             )
         },
     ));
+}
+
+fn register_lock(registry: &mut Registry) {
+    let lock = "lock";
     registry.register_menu_item(EditCommand {
         bar: bar(icons::LOCK_SIMPLE, "Lock", -4),
         ..edit(
