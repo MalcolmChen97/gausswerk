@@ -120,7 +120,8 @@ pub struct GausswerkApp {
     /// The viewport's rectangle, the press held in it, and where the view
     /// is drawn this frame.
     viewport: viewport_tab::ViewportTab,
-    /// The document revision the counts above were taken at.
+    /// The document revision `shared.counts` and `meshes.drawn_faces` were
+    /// taken at.
     counted_revision: Option<u64>,
     /// What the GPU's mesh cache and the face highlights were last made
     /// from.

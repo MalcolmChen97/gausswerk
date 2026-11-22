@@ -16,5 +16,6 @@ disallowed-methods = [
 # where the code stood when they were set, to be lowered as it's split.
 too-many-lines-threshold = 200
 # Blocks inside a function's body, for the crates without UI that turn
-# `excessive_nesting` on. Loops over a grid's neighbours reach 6 honestly.
+# `excessive_nesting` on. Loops over a grid's cells and what each holds
+# reach 6 honestly.
 excessive-nesting-threshold = 7
