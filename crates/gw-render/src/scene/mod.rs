@@ -33,11 +33,13 @@ use gw_core::scene_geometry::SceneGeometry;
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
-#[cfg(test)]
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
 pub(crate) use bake::bake_shader_source;
 pub use bake::{BakeInput, BakeJob, BakeSettings, Baked};
 pub use bake_views::MeshViews;
-#[cfg(test)]
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
 pub(crate) use bake_views::view_shader_source;
 pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
