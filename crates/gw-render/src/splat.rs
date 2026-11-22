@@ -1210,18 +1210,14 @@ impl SplatRenderer {
             rings: frame.rings,
             place,
             lattice: &lattice,
+            count: splats.count,
+            groups,
         };
         if let Some(cursor) = frame.pick {
             if splats.count > 0 {
-                splats.pick.encode(
-                    queue,
-                    encoder,
-                    &self.pick,
-                    &select_frame,
-                    cursor,
-                    splats.count,
-                    groups,
-                );
+                splats
+                    .pick
+                    .encode(queue, encoder, &self.pick, &select_frame, cursor);
             } else {
                 splats.pick.answer_nothing();
             }
@@ -1279,8 +1275,6 @@ impl SplatRenderer {
                     &self.select,
                     &select_frame,
                     request,
-                    splats.count,
-                    groups,
                 );
             } else if request.finish {
                 // Nothing to select (e.g. only meshes), but the app waits
@@ -1936,7 +1930,10 @@ mod tests {
     }
 
     /// Runs one finished selection on the GPU and returns the hit indices.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a test helper, taking what a selection pass does"
+    )]
     fn select(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1961,7 +1958,10 @@ mod tests {
 
     /// Runs `request` (which must finish) on the GPU and returns the hit
     /// indices, in the rings view if `rings`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a test helper, taking what a selection pass does"
+    )]
     fn select_request(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

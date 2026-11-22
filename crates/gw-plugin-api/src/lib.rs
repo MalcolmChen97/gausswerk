@@ -1135,7 +1135,10 @@ pub struct EditorContext<'a> {
 impl<'a> EditorContext<'a> {
     /// Called by the app, which then fills in the optional fields it has
     /// (`environment`, `histograms`, `counts` and so on).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the context borrows from the app, field by field; only the app (and tests in its place) calls it"
+    )]
     pub fn new(
         document: &'a Document,
         selection: &'a mut SelectionSettings,

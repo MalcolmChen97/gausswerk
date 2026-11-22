@@ -24,7 +24,7 @@ use glam::{Mat4, Vec3};
 use gw_core::mesh::Id;
 
 use super::sun::SplatKey;
-use super::{DrawUniform, MeshDraw, SceneFrame, SceneRenderer, draw_buffer, frame_bind_group};
+use super::{DrawUniform, FrameBindings, MeshDraw, SceneFrame, SceneRenderer, draw_buffer};
 use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
@@ -391,17 +391,16 @@ impl SceneRenderer {
     }
 
     pub(super) fn rebind_frame(&mut self, device: &wgpu::Device) {
-        self.frame_bind_group = frame_bind_group(
-            device,
-            &self.frame_layout,
-            &self.frame_buffer,
-            &self.environment,
-            &self.env_sampler,
-            self.shown_shadow_view(),
-            &self.shadow_sampler,
-            &self.sky.uniform,
-            self.sky.shown_maps(),
-        );
+        self.frame_bind_group = FrameBindings {
+            buffer: &self.frame_buffer,
+            environment: &self.environment,
+            env_sampler: &self.env_sampler,
+            shadow_view: self.shown_shadow_view(),
+            shadow_sampler: &self.shadow_sampler,
+            sky_uniform: &self.sky.uniform,
+            sky_maps: self.sky.shown_maps(),
+        }
+        .bind_group(device, &self.frame_layout);
     }
 
     /// Sets up a run's views: a region around the casters, seen from each

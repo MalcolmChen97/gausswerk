@@ -229,6 +229,9 @@ pub(crate) struct SelectFrame<'a> {
     pub rings: bool,
     pub place: Placement,
     pub lattice: &'a LatticePoints,
+    /// The splats in the buffers, and the workgroups covering them.
+    pub count: u32,
+    pub groups: (u32, u32),
 }
 
 impl SelectFrame<'_> {
@@ -356,7 +359,6 @@ impl SelectionBuffers {
     /// Records one selection dispatch (and the readback copy if `finish`).
     /// With the Surface depth limit, the surface image must have been drawn
     /// into [`SelectionBuffers::targets`] already.
-    #[expect(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -365,9 +367,8 @@ impl SelectionBuffers {
         pipeline: &SelectPipeline,
         frame: &SelectFrame<'_>,
         request: &SelectionRequest,
-        count: u32,
-        groups: (u32, u32),
     ) {
+        let (count, groups) = (frame.count, frame.groups);
         let targets = self.targets(device, pipeline, frame.size());
         let (p0, p1, radius, kind) = match &request.shape {
             SelectionShape::Rect { min, max } => (*min, *max, 0.0, 0),

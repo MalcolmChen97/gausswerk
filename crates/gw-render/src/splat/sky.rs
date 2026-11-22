@@ -243,7 +243,6 @@ impl SplatRenderer {
     /// Records listing the splats that any of `views` (a run's maps, at
     /// most 64) sees: only those are drawn into the maps and shaded. Run it
     /// at the start of a run, before its first batch.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn cull_sky(
         &self,
         device: &wgpu::Device,
@@ -327,7 +326,10 @@ impl SplatRenderer {
     /// [`MAX_BATCH`]; targets `size` × `size`, [`OCCLUDER_FORMAT`]), placed
     /// as `frame` places them: casting captured layers into `splat_targets`
     /// (cleared first), casting added ones on top of what's in `mesh_targets`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, the splats and their frame, then the maps' views and targets"
+    )]
     pub(crate) fn draw_sky_occluders(
         &self,
         device: &wgpu::Device,

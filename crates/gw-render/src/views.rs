@@ -202,7 +202,10 @@ impl ViewRenders {
 
     /// Draws view `view` and starts reading it back into slot `slot`;
     /// returns the copied rows' length in texels.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, the splats and their frame, then the view and its slot"
+    )]
     fn draw(
         &mut self,
         device: &wgpu::Device,

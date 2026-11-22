@@ -253,7 +253,10 @@ impl FilterPipelines {
     /// Records mixing `colors` into the drawn splats' colors in
     /// `inputs.output` (`projected_out`, its records from `draw.records`).
     /// If it doesn't compile, records nothing, and says why the first time.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, then the inputs already in structs of their own"
+    )]
     pub fn encode_colors(
         &self,
         device: &wgpu::Device,

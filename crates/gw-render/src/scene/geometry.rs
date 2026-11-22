@@ -305,7 +305,10 @@ impl GeometryRenderer {
 
     /// Draws `geometry` into its target, testing and writing `depth_ms`
     /// (the mesh pass's, at `size`). `proj` has reversed depth.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, then the camera and target of its one caller"
+    )]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,

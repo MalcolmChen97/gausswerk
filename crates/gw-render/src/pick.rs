@@ -123,7 +123,6 @@ impl PickBuffers {
 
     /// Records the pass for the pixel `cursor` (viewport pixels, y down) and
     /// the copy for reading it back.
-    #[expect(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
@@ -131,9 +130,8 @@ impl PickBuffers {
         pipeline: &PickPipeline,
         frame: &SelectFrame<'_>,
         cursor: [f32; 2],
-        count: u32,
-        groups: (u32, u32),
     ) {
+        let (count, groups) = (frame.count, frame.groups);
         if self.busy() {
             log::warn!("pick ignored: previous readback still pending");
             return;

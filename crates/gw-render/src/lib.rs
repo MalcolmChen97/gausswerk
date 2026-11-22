@@ -27,8 +27,8 @@ pub use grid::{GridFrame, GridRenderer};
 pub use placement::LayerParams;
 pub use relight::Relight;
 pub use scene::{
-    Background, BakeJob, BakeSettings, ContactShadows, FaceHighlight, FaceIdDraw, FaceSubset,
-    HighlightFaces, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun, ToneMapping,
+    Background, BakeInput, BakeJob, BakeSettings, ContactShadows, FaceHighlight, FaceIdDraw,
+    FaceSubset, HighlightFaces, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun, ToneMapping,
 };
 pub use selection::SelectionRequest;
 pub use splat::{FrameParams, GpuSplats, SplatRenderer, SplitPart, UploadError};

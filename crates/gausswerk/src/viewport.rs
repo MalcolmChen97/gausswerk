@@ -363,7 +363,10 @@ pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
 /// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player).
 /// The wheel zooms, and middle drag orbits, pans or zooms (see [`camera_drag`]).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the camera, navigation and walk state are separate fields of the app, each borrowed mutably"
+)]
 pub fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,

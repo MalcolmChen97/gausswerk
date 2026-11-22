@@ -432,11 +432,13 @@ impl BakeTask {
                 let job = scene.start_bake(
                     &rs.device,
                     &rs.queue,
-                    placement,
-                    &self.params,
-                    &self.casters,
-                    &self.lighting,
-                    &self.settings,
+                    gw_render::BakeInput {
+                        placement,
+                        layer: &self.params,
+                        shadow_casters: &self.casters,
+                        lighting: &self.lighting,
+                        settings: &self.settings,
+                    },
                 );
                 self.phase = BakePhase::Baking(Box::new(job));
                 Ok(None)

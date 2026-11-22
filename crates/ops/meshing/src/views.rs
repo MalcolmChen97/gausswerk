@@ -832,7 +832,10 @@ struct NormalSample {
 /// thin wall's back) and don't count. `cubes` are the vertices' lattice
 /// cubes ([`super::surface::cube_id`]), `pinned` vertices stay put. Returns
 /// how many vertices moved.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the mesh, the views and the lattice it is fitted to are separate inputs of one step"
+)]
 pub(super) fn sharpen(
     grid: &Grid,
     maps: &ViewMaps,

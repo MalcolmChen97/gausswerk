@@ -32,7 +32,7 @@ use gw_core::scene_geometry::SceneGeometry;
 
 use crate::placement::LayerParams;
 use crate::readback::Readback;
-pub use bake::{BakeJob, BakeSettings};
+pub use bake::{BakeInput, BakeJob, BakeSettings};
 pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
@@ -727,17 +727,16 @@ impl SceneRenderer {
         let mut mips = MipGenerator::new(device);
         let prefilter = Prefilter::new(device);
         let environment = environment::upload(device, queue, &default_sky(), &mut mips, &prefilter);
-        let frame_bind_group = frame_bind_group(
-            device,
-            &frame_layout,
-            &frame_buffer,
-            &environment,
-            &env_sampler,
-            &shadow_view,
-            &shadow_sampler,
-            &sky.uniform,
-            sky.shown_maps(),
-        );
+        let frame_bind_group = FrameBindings {
+            buffer: &frame_buffer,
+            environment: &environment,
+            env_sampler: &env_sampler,
+            shadow_view: &shadow_view,
+            shadow_sampler: &shadow_sampler,
+            sky_uniform: &sky.uniform,
+            sky_maps: sky.shown_maps(),
+        }
+        .bind_group(device, &frame_layout);
 
         Self {
             mesh_module,
@@ -810,17 +809,7 @@ impl SceneRenderer {
         self.environment =
             environment::upload(device, queue, image, &mut self.mips, &self.prefilter);
         self.environment_id = id;
-        self.frame_bind_group = frame_bind_group(
-            device,
-            &self.frame_layout,
-            &self.frame_buffer,
-            &self.environment,
-            &self.env_sampler,
-            self.shown_shadow_view(),
-            &self.shadow_sampler,
-            &self.sky.uniform,
-            self.sky.shown_maps(),
-        );
+        self.rebind_frame(device);
     }
 
     /// Uploads the meshes `scenes` use (and frees those no longer used).
@@ -1843,56 +1832,68 @@ fn shadow_map_view(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
         .create_view(&Default::default())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn frame_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    buffer: &wgpu::Buffer,
-    environment: &GpuEnvironment,
-    env_sampler: &wgpu::Sampler,
-    shadow_view: &wgpu::TextureView,
-    shadow_sampler: &wgpu::Sampler,
-    sky_uniform: &wgpu::Buffer,
-    sky_maps: &wgpu::TextureView,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("scene frame"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&environment.source),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&environment.specular),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::Sampler(env_sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(shadow_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::Sampler(shadow_sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: sky_uniform.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(sky_maps),
-            },
-        ],
-    })
+/// What the frame bind group (`frame.wgsl`'s group 0) binds, by name:
+/// several are of one type, so a slip in their order would still build.
+struct FrameBindings<'a> {
+    buffer: &'a wgpu::Buffer,
+    environment: &'a GpuEnvironment,
+    env_sampler: &'a wgpu::Sampler,
+    shadow_view: &'a wgpu::TextureView,
+    shadow_sampler: &'a wgpu::Sampler,
+    sky_uniform: &'a wgpu::Buffer,
+    sky_maps: &'a wgpu::TextureView,
+}
+
+impl FrameBindings<'_> {
+    fn bind_group(&self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
+        let Self {
+            buffer,
+            environment,
+            env_sampler,
+            shadow_view,
+            shadow_sampler,
+            sky_uniform,
+            sky_maps,
+        } = *self;
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene frame"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&environment.source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&environment.specular),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(env_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: sky_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(sky_maps),
+                },
+            ],
+        })
+    }
 }
 
 #[cfg(test)]
@@ -3339,7 +3340,15 @@ mod tests {
         }
         let placement = gw_core::bake::place(scene, layer.model, spacing);
         let cloud = renderer.bake(
-            &device, &queue, placement, &layer, &draws, lighting, settings,
+            &device,
+            &queue,
+            BakeInput {
+                placement,
+                layer: &layer,
+                shadow_casters: &draws,
+                lighting,
+                settings,
+            },
         );
         Some(cloud.expect("bake"))
     }

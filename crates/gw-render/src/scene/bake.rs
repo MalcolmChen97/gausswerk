@@ -16,7 +16,7 @@ use gw_core::primitive::SplatStyle;
 
 use super::occlusion::{SkyUniform, sky_views};
 use super::{
-    FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer, frame_bind_group, lighting_source,
+    FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer, lighting_source,
     mat3_padded,
 };
 use crate::LayerParams;
@@ -45,6 +45,19 @@ const SUN_MAP_SIZE: u32 = super::SHADOW_SIZE;
 /// The bake's maps: their range is the scene's size, which 16 bits resolve
 /// finely enough (1/16000 of it), at half the memory of 32.
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+
+/// What [`SceneRenderer::start_bake`] bakes, and the light it bakes in.
+pub struct BakeInput<'a> {
+    /// The surface samples to bake, from `gw_core::bake::place` on a layer
+    /// drawn with `layer`.
+    pub placement: Placement,
+    pub layer: &'a LayerParams,
+    /// The meshes casting the sun's shadows.
+    pub shadow_casters: &'a [MeshDraw],
+    /// The light, as the mesh pass lights the meshes.
+    pub lighting: &'a Lighting,
+    pub settings: &'a BakeSettings,
+}
 
 /// How a bake turns light into splats.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,7 +302,10 @@ impl SceneRenderer {
     /// uniforms in `draws`) seen through each of `matrices` into a layer of a
     /// new array of `size`² maps, and returns a view of the whole array
     /// (one unused 1 × 1 layer if there are no matrices).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, then what differs between the sun's maps and the sky's"
+    )]
     fn bake_depth_maps(
         &self,
         device: &wgpu::Device,
@@ -499,22 +515,22 @@ pub struct BakeJob {
 }
 
 impl SceneRenderer {
-    /// Starts baking the meshes under `placement` (from `gw_core::bake::place`
-    /// on a layer drawn with `layer`) into splats, lit by `lighting` as the
-    /// mesh pass lights them, with `shadow_casters` casting the sun's shadows.
-    /// The meshes must have been uploaded ([`SceneRenderer::sync_meshes`]);
-    /// parts whose material isn't are left out. Run it with [`BakeJob::step`].
-    #[allow(clippy::too_many_arguments)]
+    /// Starts baking the meshes under `input`'s placement into splats. The
+    /// meshes must have been uploaded ([`SceneRenderer::sync_meshes`]); parts
+    /// whose material isn't are left out. Run it with [`BakeJob::step`].
     pub fn start_bake(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        placement: Placement,
-        layer: &LayerParams,
-        shadow_casters: &[MeshDraw],
-        lighting: &Lighting,
-        settings: &BakeSettings,
+        input: BakeInput<'_>,
     ) -> BakeJob {
+        let BakeInput {
+            placement,
+            layer,
+            shadow_casters,
+            lighting,
+            settings,
+        } = input;
         if self.baker.is_none() {
             self.baker = Some(Baker::new(device, self));
         }
@@ -630,17 +646,16 @@ impl SceneRenderer {
         let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera, None);
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         queue.submit([encoder.finish()]);
-        let frame_group = frame_bind_group(
-            device,
-            &self.frame_layout,
-            &baker.frame_buffer,
-            &self.environment,
-            &self.env_sampler,
-            &baker.no_shadow,
-            &self.shadow_sampler,
-            &sky_buffer,
-            &sky_maps,
-        );
+        let frame_group = FrameBindings {
+            buffer: &baker.frame_buffer,
+            environment: &self.environment,
+            env_sampler: &self.env_sampler,
+            shadow_view: &baker.no_shadow,
+            shadow_sampler: &self.shadow_sampler,
+            sky_uniform: &sky_buffer,
+            sky_maps: &sky_maps,
+        }
+        .bind_group(device, &self.frame_layout);
 
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
             .max(size_of::<BakeUniform>() as u64);
@@ -727,26 +742,13 @@ impl SceneRenderer {
 
     /// Bakes as [`SceneRenderer::start_bake`] does, waiting for the GPU.
     /// Not for the web, where waiting isn't possible.
-    #[allow(clippy::too_many_arguments)]
     pub fn bake(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        placement: Placement,
-        layer: &LayerParams,
-        shadow_casters: &[MeshDraw],
-        lighting: &Lighting,
-        settings: &BakeSettings,
+        input: BakeInput<'_>,
     ) -> Result<SplatCloud, String> {
-        let mut job = self.start_bake(
-            device,
-            queue,
-            placement,
-            layer,
-            shadow_casters,
-            lighting,
-            settings,
-        );
+        let mut job = self.start_bake(device, queue, input);
         loop {
             if let Some(cloud) = job.step(device, queue, self)? {
                 return Ok(cloud);

@@ -199,7 +199,10 @@ impl SplatRenderer {
     /// `view.size`², `OCCLUDER_FORMAT`), as `view` sees them. Each `slot`
     /// has its own uniforms: use a different one for each map drawn in the
     /// same submission.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, the splats and their frame, then the map's view and target"
+    )]
     pub(crate) fn draw_casting_occluders(
         &self,
         device: &wgpu::Device,
