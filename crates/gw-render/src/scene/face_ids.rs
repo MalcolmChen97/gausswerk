@@ -150,73 +150,12 @@ impl FaceIdRenderer {
         if width == 0 || height == 0 || width > max_side || height > max_side {
             return None;
         }
-        let max_binding = limits.max_storage_buffer_binding_size;
         self.positions
             .retain(|id, _| cache.primitives.contains_key(id));
-        let mut bind_groups = Vec::new();
-        for d in draws {
-            let p = d.primitive;
-            let gpu = cache.primitives.get(&p.id)?;
-            let positions_size = (p.positions.len() * 12) as u64;
-            if gpu.indices.size() > max_binding || positions_size > max_binding {
-                return None;
-            }
-            let positions = self.positions.entry(p.id).or_insert_with(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("face id positions"),
-                    contents: bytemuck::cast_slice(&p.positions),
-                    usage: wgpu::BufferUsages::STORAGE,
-                })
-            });
-            let triangles = p.indices.len() / 3;
-            // Every word the shader may read, even if the bits stop short.
-            let hidden = d.hidden.map(|words| {
-                let mut words = words.to_vec();
-                words.resize(triangles.div_ceil(32).max(1), 0);
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("hidden faces"),
-                    contents: bytemuck::cast_slice(&words),
-                    usage: wgpu::BufferUsages::STORAGE,
-                })
-            });
-            let uniform = DrawUniform {
-                to_clip: (view_proj * d.matrix).to_cols_array_2d(),
-                first: d.first,
-                has_hidden: u32::from(hidden.is_some()),
-                size: [width as f32, height as f32],
-            };
-            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("face id draw"),
-                contents: bytemuck::bytes_of(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("face ids"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: gpu.indices.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: positions.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: hidden
-                            .as_ref()
-                            .unwrap_or(&self.no_hidden)
-                            .as_entire_binding(),
-                    },
-                ],
-            });
-            bind_groups.push((bind_group, triangles as u32));
-        }
+        let bind_groups = draws
+            .iter()
+            .map(|d| self.bind_draw(device, cache, view_proj, [width, height], d))
+            .collect::<Option<Vec<_>>>()?;
 
         let texture = |label, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -322,5 +261,80 @@ impl FaceIdRenderer {
         };
         staging.unmap();
         Some(out)
+    }
+
+    /// `d`'s bind group and triangle count, its positions uploaded if they
+    /// aren't yet. `None` if its primitive isn't in `cache` or is too big
+    /// to bind.
+    fn bind_draw(
+        &mut self,
+        device: &wgpu::Device,
+        cache: &MeshCache,
+        view_proj: Mat4,
+        [width, height]: [u32; 2],
+        d: &FaceIdDraw,
+    ) -> Option<(wgpu::BindGroup, u32)> {
+        let max_binding = device.limits().max_storage_buffer_binding_size;
+        let p = d.primitive;
+        let gpu = cache.primitives.get(&p.id)?;
+        let positions_size = (p.positions.len() * 12) as u64;
+        if gpu.indices.size() > max_binding || positions_size > max_binding {
+            return None;
+        }
+        let positions = self.positions.entry(p.id).or_insert_with(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("face id positions"),
+                contents: bytemuck::cast_slice(&p.positions),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
+        let triangles = p.indices.len() / 3;
+        // Every word the shader may read, even if the bits stop short.
+        let hidden = d.hidden.map(|words| {
+            let mut words = words.to_vec();
+            words.resize(triangles.div_ceil(32).max(1), 0);
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("hidden faces"),
+                contents: bytemuck::cast_slice(&words),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
+        let uniform = DrawUniform {
+            to_clip: (view_proj * d.matrix).to_cols_array_2d(),
+            first: d.first,
+            has_hidden: u32::from(hidden.is_some()),
+            size: [width as f32, height as f32],
+        };
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("face id draw"),
+            contents: bytemuck::bytes_of(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("face ids"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: gpu.indices.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: positions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: hidden
+                        .as_ref()
+                        .unwrap_or(&self.no_hidden)
+                        .as_entire_binding(),
+                },
+            ],
+        });
+        Some((bind_group, triangles as u32))
     }
 }
