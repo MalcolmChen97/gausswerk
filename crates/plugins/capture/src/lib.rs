@@ -351,35 +351,7 @@ impl Panel for CapturePanel {
             return;
         };
         let capture = ctx.document.layers()[index].capture.clone();
-        match &capture {
-            Some(capture) => {
-                ui.label(egui::RichText::new(&capture.root).small().weak());
-                ui.label(summary(capture));
-                if capture.frame != Similarity::IDENTITY {
-                    ui.label(frame_text(&capture.frame) + " to fit the splats.");
-                }
-                if let Some(a) = capture.alignment
-                    && !a.is_good()
-                {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "Few sparse points lie on the layer's splats: the capture may \
-                         not be in the splats' frame (a trainer that turned, recentred \
-                         or rescaled the scene?). Try Find frame.",
-                    );
-                }
-            }
-            None => {
-                ui.label(
-                    egui::RichText::new(
-                        "The COLMAP dataset the layer was trained from (cameras, sparse \
-                         points, depth and normal priors) helps Splats to Mesh where the \
-                         splats are thin.",
-                    )
-                    .weak(),
-                );
-            }
-        }
+        about_ui(ui, capture.as_ref());
         let busy = self.job.ui(ui);
         let can_edit = ctx.can_edit() && !busy;
         let why_not = if busy {
@@ -627,6 +599,39 @@ fn frustum_size(capture: &Capture) -> f32 {
         .map(|v| v.pose.center().as_vec3().to_array())
         .collect();
     gw_core::bounds::robust_bounds(&centers).map_or(0.1, |(_, r)| (r / 30.0).max(1e-3))
+}
+
+/// What the active layer's `capture` is (or what one would be for).
+fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>) {
+    match capture {
+        Some(capture) => {
+            ui.label(egui::RichText::new(&capture.root).small().weak());
+            ui.label(summary(capture));
+            if capture.frame != Similarity::IDENTITY {
+                ui.label(frame_text(&capture.frame) + " to fit the splats.");
+            }
+            if let Some(a) = capture.alignment
+                && !a.is_good()
+            {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Few sparse points lie on the layer's splats: the capture may \
+                     not be in the splats' frame (a trainer that turned, recentred \
+                     or rescaled the scene?). Try Find frame.",
+                );
+            }
+        }
+        None => {
+            ui.label(
+                egui::RichText::new(
+                    "The COLMAP dataset the layer was trained from (cameras, sparse \
+                     points, depth and normal priors) helps Splats to Mesh where the \
+                     splats are thin.",
+                )
+                .weak(),
+            );
+        }
+    }
 }
 
 /// What a capture holds, in a sentence or two.
