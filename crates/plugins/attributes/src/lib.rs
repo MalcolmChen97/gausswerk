@@ -700,16 +700,15 @@ fn axis_color(attribute: Attribute, t: f32) -> Option<Color32> {
 /// from empty space a new range, near an end that end. Dragging past an
 /// edge leaves that end open. Double-click resets the range. Returns the
 /// drag in progress and whether the range is being dragged.
-#[expect(
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    reason = "dragging the range and drawing it share the layout's closures, which a struct would have to hold to split them"
-)]
+/// Draws a rule's histogram with its range, and lets the range be dragged:
+/// from empty space a new range, near an end that end. Dragging past an
+/// edge leaves that end open. Double-click resets the range. Returns the
+/// drag in progress and whether the range is being dragged.
 fn histogram_ui(
     ui: &mut egui::Ui,
     rule: &mut Rule,
     histogram: Option<&Histogram>,
-    mut grab: Option<Grab>,
+    grab: Option<Grab>,
 ) -> (Option<Grab>, bool) {
     let attribute = rule.attribute;
     let strip = if axis_color(attribute, 0.0).is_some() {
@@ -729,38 +728,96 @@ fn histogram_ui(
         .map(|h| h.domain)
         .or(attribute.fixed_domain())
         .unwrap_or([0.0, 1.0]);
-    let to_t = |value: f32| -> f32 {
+    let axis = HistogramAxis {
+        attribute,
+        domain,
+        bars,
+    };
+
+    // Interaction first, so this frame's drawing shows its result.
+    let press = ui.input(|i| i.pointer.press_origin());
+    let (grab, dragging) = drag_range(&response, press, rule, axis, grab);
+    if response.double_clicked() {
+        *rule = Rule {
+            invert: rule.invert,
+            ..Rule::open(attribute)
+        };
+    }
+
+    let painter = ui.painter_at(rect);
+    paint_histogram(&painter, ui.visuals(), rule, histogram, axis);
+    if strip > 0.0 {
+        let strip = Rect::from_x_y_ranges(bars.x_range(), bars.bottom()..=rect.bottom());
+        paint_axis_colors(&painter, attribute, domain, strip);
+    }
+    let _ = response.on_hover_ui_at_pointer(|ui| hover_ui(ui, axis, histogram));
+    (grab, dragging)
+}
+
+/// Where values lie across a histogram: its `domain` (in the attribute's
+/// axis units) spread over `bars`.
+#[derive(Clone, Copy)]
+struct HistogramAxis {
+    attribute: Attribute,
+    domain: [f32; 2],
+    bars: Rect,
+}
+
+impl HistogramAxis {
+    /// Where `value` lies, from 0 at the left to 1 at the right (open ends
+    /// at the edges).
+    fn t_of(self, value: f32) -> f32 {
+        let domain = self.domain;
         if value >= OPEN {
             return 1.0;
         }
         if value <= -OPEN {
             return 0.0;
         }
-        ((attribute.to_axis(value) - domain[0]) / (domain[1] - domain[0])).clamp(0.0, 1.0)
-    };
-    let x_of = |t: f32| bars.left() + t * bars.width();
-    // The value under the pointer; past an edge, that end's limit.
-    let value_at = |x: f32| -> f32 {
-        let t = (x - bars.left()) / bars.width();
-        let [lo, hi] = attribute.limits();
+        ((self.attribute.to_axis(value) - domain[0]) / (domain[1] - domain[0])).clamp(0.0, 1.0)
+    }
+
+    fn x_of(self, t: f32) -> f32 {
+        self.bars.left() + t * self.bars.width()
+    }
+
+    /// The value under `x`; past an edge, that end's limit.
+    fn value_at(self, x: f32) -> f32 {
+        let domain = self.domain;
+        let t = (x - self.bars.left()) / self.bars.width();
+        let [lo, hi] = self.attribute.limits();
         if t <= 0.0 {
             lo
         } else if t >= 1.0 {
             hi
         } else {
-            attribute.from_axis(domain[0] + t * (domain[1] - domain[0]))
+            self.attribute
+                .from_axis(domain[0] + t * (domain[1] - domain[0]))
         }
-    };
+    }
+}
 
-    // Interaction first, so this frame's drawing shows its result.
+/// Moves `rule`'s range as `response` is dragged (`press` where the button
+/// went down): from empty space a new range, near an end that end. Returns
+/// the drag in progress and whether the range is being dragged.
+fn drag_range(
+    response: &egui::Response,
+    press: Option<Pos2>,
+    rule: &mut Rule,
+    axis: HistogramAxis,
+    mut grab: Option<Grab>,
+) -> (Option<Grab>, bool) {
+    let attribute = rule.attribute;
     let mut dragging = false;
-    // Where the button went down: a drag only starts once the pointer has
-    // moved a little.
-    let press = ui.input(|i| i.pointer.press_origin());
+    // From where the button went down: a drag only starts once the pointer
+    // has moved a little.
     if response.drag_started()
         && let Some(pos) = press.or(response.interact_pointer_pos())
     {
-        let (x_min, x_max) = (x_of(to_t(rule.min)), x_of(to_t(rule.max)));
+        let (x_min, x_max) = (
+            axis.x_of(axis.t_of(rule.min)),
+            axis.x_of(axis.t_of(rule.max)),
+        );
         let (d_min, d_max) = ((pos.x - x_min).abs(), (pos.x - x_max).abs());
         grab = Some(if !rule.passes_all() && d_min.min(d_max) <= GRAB_DISTANCE {
             if d_min <= d_max { Grab::Min } else { Grab::Max }
@@ -772,12 +829,12 @@ fn histogram_ui(
         && let Some(pos) = response.interact_pointer_pos()
         && (response.dragged() || response.drag_stopped())
     {
-        let v = value_at(pos.x);
+        let v = axis.value_at(pos.x);
         match g {
             Grab::New(anchor) => {
                 let (a, b) = (anchor.min(pos.x), anchor.max(pos.x));
-                rule.min = value_at(a);
-                rule.max = value_at(b);
+                rule.min = axis.value_at(a);
+                rule.max = axis.value_at(b);
             }
             Grab::Min => {
                 rule.min = v;
@@ -800,19 +857,23 @@ fn histogram_ui(
     if !response.dragged() {
         grab = None;
     }
-    if response.double_clicked() {
-        *rule = Rule {
-            invert: rule.invert,
-            ..Rule::open(attribute)
-        };
-    }
+    (grab, dragging)
+}
 
-    let painter = ui.painter_at(rect);
-    let visuals = ui.visuals();
+/// The histogram's bars under `rule`'s range, shaded where splats pass, and
+/// the range's ends; "Counting…" until there is a `histogram`.
+fn paint_histogram(
+    painter: &egui::Painter,
+    visuals: &egui::Visuals,
+    rule: &Rule,
+    histogram: Option<&Histogram>,
+    axis: HistogramAxis,
+) {
+    let bars = axis.bars;
     painter.rect_filled(bars, 2.0, visuals.extreme_bg_color);
 
     // The range: shaded where splats pass.
-    let (t0, t1) = (to_t(rule.min), to_t(rule.max));
+    let (t0, t1) = (axis.t_of(rule.min), axis.t_of(rule.max));
     let mut spans = if rule.wrapped() {
         vec![(t0, 1.0), (0.0, t1)]
     } else {
@@ -823,74 +884,21 @@ fn histogram_ui(
     }
     let shade = SELECTION_COLOR.gamma_multiply(0.12);
     for &(a, b) in &spans {
-        let span = Rect::from_x_y_ranges(x_of(a)..=x_of(b), bars.y_range());
+        let span = Rect::from_x_y_ranges(axis.x_of(a)..=axis.x_of(b), bars.y_range());
         painter.rect_filled(span, 0.0, shade);
     }
 
-    if let Some(h) = histogram {
-        let peak = h.all.iter().copied().max().unwrap_or(0).max(1) as f32;
-        // Log heights: one tall bin would flatten the rest.
-        let height = |c: u32| (1.0 + c as f32).ln() / (1.0 + peak).ln() * (bars.height() - 2.0);
-        let bin_width = bars.width() / BINS as f32;
-        let passing = visuals.text_color().gamma_multiply(0.75);
-        let failing = visuals.weak_text_color().gamma_multiply(0.5);
-        for (b, (&all, &selected)) in h.all.iter().zip(&h.selected).enumerate() {
-            if all == 0 {
-                continue;
-            }
-            let x0 = bars.left() + b as f32 * bin_width;
-            let center = attribute.from_axis(
-                h.domain[0] + (b as f32 + 0.5) / BINS as f32 * (h.domain[1] - h.domain[0]),
-            );
-            let color = if rule.matches(center) {
-                passing
-            } else {
-                failing
-            };
-            let bar = Rect::from_min_max(
-                Pos2::new(x0, bars.bottom() - height(all)),
-                Pos2::new(x0 + bin_width.max(1.0), bars.bottom()),
-            );
-            painter.rect_filled(bar, 0.0, color);
-            if selected > 0 {
-                // The selected splats' share of the bar, on its bottom.
-                let share = height(all) * selected as f32 / all as f32;
-                let part = Rect::from_min_max(
-                    Pos2::new(x0, bars.bottom() - share),
-                    Pos2::new(x0 + bin_width.max(1.0), bars.bottom()),
-                );
-                painter.rect_filled(part, 0.0, SELECTION_COLOR.gamma_multiply(0.8));
-            }
-        }
-        // Splats beyond the domain, at its ends.
-        let font = egui::FontId::proportional(10.0);
-        let weak = visuals.weak_text_color();
-        if h.outside[0] > 0 {
+    match histogram {
+        Some(h) => paint_bars(painter, visuals, rule, h, bars),
+        None => {
             painter.text(
-                bars.left_top() + egui::vec2(2.0, 1.0),
-                egui::Align2::LEFT_TOP,
-                format!("‹ {}", format_count(h.outside[0] as usize)),
-                font.clone(),
-                weak,
+                bars.center(),
+                egui::Align2::CENTER_CENTER,
+                "Counting…",
+                egui::FontId::proportional(11.0),
+                visuals.weak_text_color(),
             );
         }
-        if h.outside[1] > 0 {
-            painter.text(
-                bars.right_top() + egui::vec2(-2.0, 1.0),
-                egui::Align2::RIGHT_TOP,
-                format!("{} ›", format_count(h.outside[1] as usize)),
-                font,
-                weak,
-            );
-        }
-    } else {
-        painter.text(
-            bars.center(),
-            egui::Align2::CENTER_CENTER,
-            "Counting…",
-            egui::FontId::proportional(11.0),
-            visuals.weak_text_color(),
-        );
     }
 
     // The range's ends.
@@ -898,7 +906,7 @@ fn histogram_ui(
         let stroke = Stroke::new(1.5, SELECTION_COLOR);
         for (value, t) in [(rule.min, t0), (rule.max, t1)] {
             if value.abs() < OPEN {
-                let x = x_of(t);
+                let x = axis.x_of(t);
                 painter.line_segment(
                     [Pos2::new(x, bars.top()), Pos2::new(x, bars.bottom())],
                     stroke,
@@ -906,51 +914,126 @@ fn histogram_ui(
             }
         }
     }
+}
 
-    if strip > 0.0 {
-        let strip_rect = Rect::from_x_y_ranges(bars.x_range(), bars.bottom()..=rect.bottom());
-        let steps = 48;
-        for k in 0..steps {
-            let (a, b) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
-            // The axis is linear for color attributes, so t is the value.
-            let value = domain[0] + (a + b) * 0.5 * (domain[1] - domain[0]);
-            let full = attribute.fixed_domain().map_or(1.0, |[_, hi]| hi);
-            if let Some(color) = axis_color(attribute, value / full) {
-                let cell = Rect::from_x_y_ranges(
-                    strip_rect.left() + a * strip_rect.width()
-                        ..=strip_rect.left() + b * strip_rect.width(),
-                    strip_rect.y_range(),
-                );
-                painter.rect_filled(cell, 0.0, color);
-            }
+/// `h`'s bins as bars over `bars`, dimmed where `rule` fails, the selected
+/// splats' share of each on its bottom, and the counts beyond the domain.
+fn paint_bars(
+    painter: &egui::Painter,
+    visuals: &egui::Visuals,
+    rule: &Rule,
+    h: &Histogram,
+    bars: Rect,
+) {
+    let attribute = rule.attribute;
+    let peak = h.all.iter().copied().max().unwrap_or(0).max(1) as f32;
+    // Log heights: one tall bin would flatten the rest.
+    let height = |c: u32| (1.0 + c as f32).ln() / (1.0 + peak).ln() * (bars.height() - 2.0);
+    let bin_width = bars.width() / BINS as f32;
+    let passing = visuals.text_color().gamma_multiply(0.75);
+    let failing = visuals.weak_text_color().gamma_multiply(0.5);
+    for (b, (&all, &selected)) in h.all.iter().zip(&h.selected).enumerate() {
+        if all == 0 {
+            continue;
+        }
+        let x0 = bars.left() + b as f32 * bin_width;
+        let center = attribute
+            .from_axis(h.domain[0] + (b as f32 + 0.5) / BINS as f32 * (h.domain[1] - h.domain[0]));
+        let color = if rule.matches(center) {
+            passing
+        } else {
+            failing
+        };
+        let bar = Rect::from_min_max(
+            Pos2::new(x0, bars.bottom() - height(all)),
+            Pos2::new(x0 + bin_width.max(1.0), bars.bottom()),
+        );
+        painter.rect_filled(bar, 0.0, color);
+        if selected > 0 {
+            // The selected splats' share of the bar, on its bottom.
+            let share = height(all) * selected as f32 / all as f32;
+            let part = Rect::from_min_max(
+                Pos2::new(x0, bars.bottom() - share),
+                Pos2::new(x0 + bin_width.max(1.0), bars.bottom()),
+            );
+            painter.rect_filled(part, 0.0, SELECTION_COLOR.gamma_multiply(0.8));
         }
     }
+    // Splats beyond the domain, at its ends.
+    let font = egui::FontId::proportional(10.0);
+    let weak = visuals.weak_text_color();
+    if h.outside[0] > 0 {
+        painter.text(
+            bars.left_top() + egui::vec2(2.0, 1.0),
+            egui::Align2::LEFT_TOP,
+            format!("‹ {}", format_count(h.outside[0] as usize)),
+            font.clone(),
+            weak,
+        );
+    }
+    if h.outside[1] > 0 {
+        painter.text(
+            bars.right_top() + egui::vec2(-2.0, 1.0),
+            egui::Align2::RIGHT_TOP,
+            format!("{} ›", format_count(h.outside[1] as usize)),
+            font,
+            weak,
+        );
+    }
+}
 
-    let response = response.on_hover_ui_at_pointer(|ui| {
-        if let Some(pos) = ui.ctx().pointer_latest_pos() {
-            let t = ((pos.x - bars.left()) / bars.width()).clamp(0.0, 1.0);
-            let axis = domain[0] + t * (domain[1] - domain[0]);
-            let mut text = attribute.format(attribute.from_axis(axis));
-            if let Some(h) = histogram
-                && let Some(b) = h.bin_of(axis)
-            {
-                text += &format!(
-                    "\n{} splats ({} selected)",
-                    format_count(h.all[b] as usize),
-                    format_count(h.selected[b] as usize)
-                );
-            }
-            ui.label(text);
-            ui.label(
-                egui::RichText::new(
-                    "Drag to pick a range · past an edge: no limit · double-click: reset",
-                )
-                .weak(),
+/// The colors along a color attribute's axis, in `strip`.
+fn paint_axis_colors(
+    painter: &egui::Painter,
+    attribute: Attribute,
+    domain: [f32; 2],
+    strip_rect: Rect,
+) {
+    let steps = 48;
+    for k in 0..steps {
+        let (a, b) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
+        // The axis is linear for color attributes, so t is the value.
+        let value = domain[0] + (a + b) * 0.5 * (domain[1] - domain[0]);
+        let full = attribute.fixed_domain().map_or(1.0, |[_, hi]| hi);
+        if let Some(color) = axis_color(attribute, value / full) {
+            let cell = Rect::from_x_y_ranges(
+                strip_rect.left() + a * strip_rect.width()
+                    ..=strip_rect.left() + b * strip_rect.width(),
+                strip_rect.y_range(),
+            );
+            painter.rect_filled(cell, 0.0, color);
+        }
+    }
+}
+
+/// The value under the pointer, and how many splats its bin holds.
+fn hover_ui(ui: &mut egui::Ui, axis: HistogramAxis, histogram: Option<&Histogram>) {
+    let HistogramAxis {
+        attribute,
+        domain,
+        bars,
+    } = axis;
+    if let Some(pos) = ui.ctx().pointer_latest_pos() {
+        let t = ((pos.x - bars.left()) / bars.width()).clamp(0.0, 1.0);
+        let at = domain[0] + t * (domain[1] - domain[0]);
+        let mut text = attribute.format(attribute.from_axis(at));
+        if let Some(h) = histogram
+            && let Some(b) = h.bin_of(at)
+        {
+            text += &format!(
+                "\n{} splats ({} selected)",
+                format_count(h.all[b] as usize),
+                format_count(h.selected[b] as usize)
             );
         }
-    });
-    let _ = response;
-    (grab, dragging)
+        ui.label(text);
+        ui.label(
+            egui::RichText::new(
+                "Drag to pick a range · past an edge: no limit · double-click: reset",
+            )
+            .weak(),
+        );
+    }
 }
 
 /// The parts of 0..1 not covered by `spans` (which don't overlap).
