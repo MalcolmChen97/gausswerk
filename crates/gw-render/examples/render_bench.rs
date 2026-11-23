@@ -1,18 +1,32 @@
 //! Times the splat renderer's GPU work per frame on a real scene, with GPU
-//! timestamps: shading, listing and sorting the splats (`prepare`) and the draw (`paint`).
+//! timestamps: shading, listing and sorting the splats (`prepare`, each
+//! stage apart) and the draw (`paint`).
 //!
 //! `cargo run --release -p gw-render --example render_bench -- scene.gwproj [width height]`
 //!
 //! Uses the project's saved camera and layer visibility. Runs each case twice:
 //! with every splat on the GPU (as the app does: hidden layers included) and
 //! with only the shown splats uploaded. `RELIGHT=1` relights the splats.
+//! The splats are drawn into the app's viewport format
+//! ([`gw_render::ViewportTarget::FORMAT`]), or with `RGBA8=1` into an 8-bit
+//! one, to compare what blending in floats costs.
 
 use glam::Vec3;
 use gw_core::{Document, SplatState};
-use gw_render::{FrameParams, GpuSplats, LayerParams, OrbitCamera, SplatRenderer, UpAxis, wgpu};
+use gw_render::{
+    FrameParams, GpuSplats, LayerParams, OrbitCamera, SplatRenderer, UpAxis, ViewportTarget, wgpu,
+};
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const FRAMES: u32 = 40;
+
+/// The format drawn into: see the module docs.
+fn format() -> wgpu::TextureFormat {
+    if std::env::var_os("RGBA8").is_some() {
+        wgpu::TextureFormat::Rgba8Unorm
+    } else {
+        ViewportTarget::FORMAT
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,7 +50,7 @@ fn main() {
     let layers: Vec<LayerParams> = doc.layers().iter().map(LayerParams::from_layer).collect();
 
     let (device, queue) = device();
-    let renderer = SplatRenderer::new(&device, FORMAT);
+    let renderer = SplatRenderer::new(&device, format());
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench target"),
         size: wgpu::Extent3d {
@@ -47,7 +61,7 @@ fn main() {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
+        format: format(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
@@ -62,10 +76,11 @@ fn main() {
         })
         .collect();
     println!(
-        "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}",
+        "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}, {:?}",
         doc.splats().len(),
         shown.len(),
-        doc.splats().sh_rest_count
+        doc.splats().sh_rest_count,
+        format()
     );
 
     for compact in [false, true] {
@@ -148,18 +163,8 @@ fn main() {
                 still.add(timer.frame(&device, &queue, &renderer, &mut gpu, &frame(&cam), &view));
             }
             println!("  {label}:");
-            println!(
-                "    orbiting: prep+sort {:6.2} ms  draw {:6.2} ms  total {:6.2} ms",
-                orbit.mean(0),
-                orbit.mean(1),
-                orbit.mean(0) + orbit.mean(1)
-            );
-            println!(
-                "    still:    prep+sort {:6.2} ms  draw {:6.2} ms  total {:6.2} ms",
-                still.mean(0),
-                still.mean(1),
-                still.mean(0) + still.mean(1)
-            );
+            orbit.print("orbiting:");
+            still.print("still:   ");
         }
     }
 }
@@ -248,23 +253,46 @@ fn upload(
     gpu
 }
 
-/// Per-frame GPU times in ms: [prepare, paint].
+/// The stages [`Timer::frame`] times: shading, listing and sorting the
+/// splats (`prepare`), then the draw.
+const STAGES: usize = 4;
+
+/// Per-frame GPU times in ms, summed per stage ([`STAGES`]).
 #[derive(Default)]
 struct Stats {
-    sums: [f64; 2],
+    sums: [f64; STAGES],
     n: u32,
 }
 
 impl Stats {
-    fn add(&mut self, t: [f64; 2]) {
-        self.sums[0] += t[0];
-        self.sums[1] += t[1];
+    fn add(&mut self, t: [f64; STAGES]) {
+        for (sum, t) in self.sums.iter_mut().zip(t) {
+            *sum += t;
+        }
         self.n += 1;
+    }
+    /// What `prepare` took in all.
+    fn prepare(&self) -> f64 {
+        (0..STAGES - 1).map(|i| self.mean(i)).sum()
+    }
+    fn print(&self, label: &str) {
+        println!(
+            "    {label} shade {:6.2} ms  list {:6.2} ms  sort {:6.2} ms  draw {:6.2} ms  total {:6.2} ms",
+            self.mean(0),
+            self.mean(1),
+            self.mean(2),
+            self.mean(3),
+            self.prepare() + self.mean(3)
+        );
     }
     fn mean(&self, i: usize) -> f64 {
         self.sums[i] / self.n.max(1) as f64
     }
 }
+
+/// The bytes of [`Timer::frame`]'s timestamps, one before the first stage
+/// and one after each.
+const TIMESTAMPS_BYTES: u64 = (STAGES as u64 + 1) * 8;
 
 struct Timer {
     queries: wgpu::QuerySet,
@@ -278,12 +306,12 @@ impl Timer {
         let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: None,
             ty: wgpu::QueryType::Timestamp,
-            count: 3,
+            count: STAGES as u32 + 1,
         });
         let buffer = |usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: 24,
+                size: TIMESTAMPS_BYTES,
                 usage,
                 mapped_at_creation: false,
             })
@@ -296,7 +324,8 @@ impl Timer {
         }
     }
 
-    /// Renders one frame and returns its GPU times in ms.
+    /// Renders one frame and returns its GPU times in ms, per stage
+    /// ([`STAGES`]).
     fn frame(
         &self,
         device: &wgpu::Device,
@@ -305,11 +334,19 @@ impl Timer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
         target: &wgpu::TextureView,
-    ) -> [f64; 2] {
+    ) -> [f64; STAGES] {
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.write_timestamp(&self.queries, 0);
-        renderer.prepare(device, queue, &mut encoder, splats, frame);
-        encoder.write_timestamp(&self.queries, 1);
+        let mut next = 1;
+        renderer.prepare_staged(device, queue, &mut encoder, splats, frame, |encoder| {
+            encoder.write_timestamp(&self.queries, next);
+            next += 1;
+        });
+        // Still frames skip the stages, which then take no time.
+        while next <= 3 {
+            encoder.write_timestamp(&self.queries, next);
+            next += 1;
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("bench splats"),
@@ -329,19 +366,18 @@ impl Timer {
             });
             renderer.paint(&mut pass, splats, None);
         }
-        encoder.write_timestamp(&self.queries, 2);
-        encoder.resolve_query_set(&self.queries, 0..3, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, 24);
+        encoder.write_timestamp(&self.queries, next);
+        encoder.resolve_query_set(&self.queries, 0..next + 1, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, TIMESTAMPS_BYTES);
         queue.submit([encoder.finish()]);
         self.read.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let t: [u64; 3] = {
+        let t: [u64; STAGES + 1] = {
             let view = self.read.get_mapped_range(..).unwrap();
-            *bytemuck::from_bytes(&view[..24])
+            *bytemuck::from_bytes(&view[..TIMESTAMPS_BYTES as usize])
         };
         self.read.unmap();
-        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns / 1e6;
-        [ms(t[0], t[1]), ms(t[1], t[2])]
+        std::array::from_fn(|i| t[i + 1].saturating_sub(t[i]) as f64 * self.period_ns / 1e6)
     }
 }
 
@@ -384,7 +420,7 @@ fn time_relight_maps(
     lighting: &gw_render::Lighting,
     relight: &gw_render::Relight,
 ) {
-    let mut scene = gw_render::SceneRenderer::new(device, queue, FORMAT);
+    let mut scene = gw_render::SceneRenderer::new(device, queue, format());
     let scene_frame = gw_render::SceneFrame {
         view: glam::Mat4::IDENTITY,
         proj: glam::Mat4::IDENTITY,

@@ -1161,6 +1161,23 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
     ) {
+        self.prepare_staged(device, queue, encoder, splats, frame, |_| {});
+    }
+
+    /// [`SplatRenderer::prepare`], calling `between` with the encoder after
+    /// shading the splats and again after listing the drawn ones, before
+    /// sorting them: to time each stage (`examples/render_bench.rs` writes
+    /// timestamps there). Not called on frames that skip that work, nothing
+    /// having changed.
+    pub fn prepare_staged(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        mut between: impl FnMut(&mut wgpu::CommandEncoder),
+    ) {
         let (place, lattice) = Placement::new(
             frame.selection_transform,
             frame.selection_lattice.as_ref(),
@@ -1277,6 +1294,10 @@ impl SplatRenderer {
         splats.projected_for = Some(key);
 
         self.encode_projection(device, queue, encoder, splats, frame, groups);
+        between(encoder);
+        self.encode_list(encoder, splats, groups);
+        between(encoder);
+        self.sorter.encode(encoder, &splats.sort);
     }
 
     /// The frame's uniforms, for `frame` of `splats`: `groups` are the
@@ -1346,8 +1367,7 @@ impl SplatRenderer {
         }
     }
 
-    /// Records shading the splats and listing the drawn ones (`cs_project`,
-    /// the plugins' colors, `cs_offsets`, `cs_compact`), then sorting them.
+    /// Records shading the splats (`cs_project`, then the plugins' colors).
     fn encode_projection(
         &self,
         device: &wgpu::Device,
@@ -1359,7 +1379,7 @@ impl SplatRenderer {
     ) {
         {
             // The pass borrows `encoder` mutably; the block ends that borrow
-            // before the sorter needs the encoder again. wgpu orders the
+            // before the colors need the encoder again. wgpu orders the
             // dispatches (each sees the previous one's writes).
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("splat projection"),
@@ -1391,19 +1411,26 @@ impl SplatRenderer {
             self.filters
                 .encode_colors(device, queue, encoder, colors, inputs, layout, draw);
         }
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("splat list"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.offsets_pipeline);
-            pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(&self.compact_pipeline);
-            pass.set_bind_group(0, &splats.compact_bind_group, &[]);
-            pass.dispatch_workgroups(groups.0, groups.1, 1);
-        }
-        self.sorter.encode(encoder, &splats.sort);
+    }
+
+    /// Records listing the drawn splats with their depth keys for the sort
+    /// (`cs_offsets`, `cs_compact`).
+    fn encode_list(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &GpuSplats,
+        groups: (u32, u32),
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("splat list"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.offsets_pipeline);
+        pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        pass.set_pipeline(&self.compact_pipeline);
+        pass.set_bind_group(0, &splats.compact_bind_group, &[]);
+        pass.dispatch_workgroups(groups.0, groups.1, 1);
     }
 
     /// Records counting histograms of every attribute over the selectable
