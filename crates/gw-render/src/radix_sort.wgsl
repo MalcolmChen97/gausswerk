@@ -72,58 +72,141 @@ fn count(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: v
     hist[lid * num_blocks() + wg.x] = atomicLoad(&local_hist[lid]);
 }
 
-// One bit per thread for each digit: digit_masks[digit * 8 + thread / 32].
+// One bit per thread for each digit while ranking a tile:
+// digit_masks[digit * 8 + thread / 32]; then the block's keys and values in
+// digit order.
 var<workgroup> digit_masks: array<atomic<u32>, 2048>;
-// Next output slot for each digit.
-var<workgroup> next_slot: array<u32, 256>;
+// While ranking, the block's keys of each digit so far; then where the
+// digit's keys start in the block.
+var<workgroup> digit_count: array<u32, 256>;
+// Where the block's keys of each digit go, less where they start in the
+// block (so that adding a key's place in the block gives its slot).
+var<workgroup> digit_base: array<u32, 256>;
 
+// Writes the block's keys and values to their sorted slots. First each key
+// is ranked among the block's keys of the same digit, a tile of WG at a
+// time (lower threads, earlier keys, first: that keeps the sort stable).
+// Then the block is put in digit order in workgroup memory and written out
+// from there, so that neighbouring threads write neighbouring slots of a
+// digit's run: written straight from the ranking, a tile held about one
+// key per digit, and nearly every key took a memory transaction of its own.
 @compute @workgroup_size(256)
 fn scatter(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
-    // After the scan, hist holds this block's first slot for each digit.
-    next_slot[lid] = hist[lid * num_blocks() + wg.x];
     let n = sort_len[0];
     let start = wg.x * BLOCK;
+    let in_block = min(n - start, BLOCK);
+    // After the scan, hist holds this block's first slot for each digit.
+    digit_base[lid] = hist[lid * num_blocks() + wg.x];
+    digit_count[lid] = 0u;
+    for (var w = 0u; w < 8u; w++) {
+        atomicStore(&digit_masks[lid * 8u + w], 0u);
+    }
+    workgroupBarrier();
+
     let word = lid / 32u;
     let bit = 1u << (lid % 32u);
-
+    // This thread's key of each tile, and its place among the block's keys
+    // of its digit.
+    var keys: array<u32, TILES>;
+    var ranks: array<u32, TILES>;
     for (var t = 0u; t < TILES; t++) {
-        for (var w = 0u; w < 8u; w++) {
-            atomicStore(&digit_masks[lid * 8u + w], 0u);
-        }
-        workgroupBarrier();
-
-        let i = start + t * WG + lid;
-        let valid = i < n;
-        var key = 0u;
+        let i = t * WG + lid;
+        let valid = i < in_block;
         var digit = 0u;
         if valid {
-            key = keys_in[i];
-            digit = (key >> params.shift) & 0xffu;
+            keys[t] = keys_in[start + i];
+            digit = (keys[t] >> params.shift) & 0xffu;
             atomicOr(&digit_masks[digit * 8u + word], bit);
         }
         workgroupBarrier();
 
+        // The tile's keys of this digit: those before this one (lower
+        // threads) give its rank, those after say whether it's the last.
+        var before = 0u;
+        var total = 0u;
+        var after = 0u;
         if valid {
-            // Rank among this tile's keys with the same digit = number of
-            // lower-numbered threads that set a bit in this digit's mask.
-            // Lower thread = earlier element, which keeps the sort stable.
-            var rank = countOneBits(atomicLoad(&digit_masks[digit * 8u + word]) & (bit - 1u));
-            for (var w = 0u; w < word; w++) {
-                rank += countOneBits(atomicLoad(&digit_masks[digit * 8u + w]));
+            for (var w = 0u; w < 8u; w++) {
+                let mask = atomicLoad(&digit_masks[digit * 8u + w]);
+                total += countOneBits(mask);
+                if w < word {
+                    before += countOneBits(mask);
+                } else if w == word {
+                    before += countOneBits(mask & (bit - 1u));
+                    after = mask & ~(bit | (bit - 1u));
+                } else {
+                    after |= mask;
+                }
             }
-            let dst = next_slot[digit] + rank;
-            keys_out[dst] = key;
-            vals_out[dst] = vals_in[i];
+            ranks[t] = digit_count[digit] + before;
         }
         workgroupBarrier();
 
-        // Thread `lid` advances the slot of digit `lid` past this tile.
-        var total = 0u;
-        for (var w = 0u; w < 8u; w++) {
-            total += countOneBits(atomicLoad(&digit_masks[lid * 8u + w]));
+        // The digit's last key of the tile counts the tile's and clears the
+        // masks for the next.
+        if valid && after == 0u {
+            digit_count[digit] += total;
+            for (var w = 0u; w < 8u; w++) {
+                atomicStore(&digit_masks[digit * 8u + w], 0u);
+            }
         }
-        next_slot[lid] += total;
         workgroupBarrier();
+    }
+
+    // Where each digit's keys start in the block: an exclusive scan of the
+    // counts (Hillis-Steele, inclusive, less the digit's own).
+    let own = digit_count[lid];
+    scan_tmp[lid] = own;
+    workgroupBarrier();
+    for (var offset = 1u; offset < WG; offset <<= 1u) {
+        var v = scan_tmp[lid];
+        if lid >= offset {
+            v += scan_tmp[lid - offset];
+        }
+        workgroupBarrier();
+        scan_tmp[lid] = v;
+        workgroupBarrier();
+    }
+    let first = scan_tmp[lid] - own;
+    digit_count[lid] = first;
+    // Wraps for digits whose keys start later in the block than their
+    // slots do; adding the place in the block wraps back.
+    digit_base[lid] -= first;
+    workgroupBarrier();
+
+    // The keys in digit order, then out to their slots.
+    var places: array<u32, TILES>;
+    for (var t = 0u; t < TILES; t++) {
+        if t * WG + lid < in_block {
+            let digit = (keys[t] >> params.shift) & 0xffu;
+            places[t] = digit_count[digit] + ranks[t];
+            atomicStore(&digit_masks[places[t]], keys[t]);
+        }
+    }
+    workgroupBarrier();
+    var slots: array<u32, TILES>;
+    for (var t = 0u; t < TILES; t++) {
+        let j = t * WG + lid;
+        if j < in_block {
+            let key = atomicLoad(&digit_masks[j]);
+            slots[t] = digit_base[(key >> params.shift) & 0xffu] + j;
+            keys_out[slots[t]] = key;
+        }
+    }
+    workgroupBarrier();
+
+    // The values the same way: each to where its key went.
+    for (var t = 0u; t < TILES; t++) {
+        let i = t * WG + lid;
+        if i < in_block {
+            atomicStore(&digit_masks[places[t]], vals_in[start + i]);
+        }
+    }
+    workgroupBarrier();
+    for (var t = 0u; t < TILES; t++) {
+        if t * WG + lid < in_block {
+            vals_out[slots[t]] = atomicLoad(&digit_masks[t * WG + lid]);
+        }
     }
 }
 
