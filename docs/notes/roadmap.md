@@ -147,9 +147,8 @@ The draw is the biggest part (`render_bench` prints its triangles and fragments)
 vertex shader's reads of each splat's record, scattered in depth order, then blending,
 which into the viewport's Rgba16Float costs about twice an 8-bit target's.
 
-- Splats added while a document is open (pasted, baked, generated) stay in the order
-  they came in until it's saved and opened again: put an added layer's splats in Morton
-  order among themselves as they're added.
+- Splats added to a layer that exists (none do yet: new splats come as a layer) would
+  stay in the order they came in until the scene is opened again.
 - A 32-bit target (Rg11b10Ufloat, or Rgba8 where HDR isn't needed) for the main draw, if
   150-odd faint layers blended into it don't band.
 - Smaller records (`RECORD_WORDS` in `splat.wgsl`): each drawn splat's is read from memory

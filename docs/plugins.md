@@ -428,6 +428,8 @@ by key, saved in projects and covered by undo. Start keys with your plugin's nam
 splat indices there: the app puts the splats of every file it opens in Morton order
 (`Document::morton_order`, `permute_splats`), so they draw fast, and a project opened
 again may number them differently. Indices hold for as long as the document is open.
+`AddLayer` puts the splats it adds in that order too: select or change them through
+their layer, not by where they were in the cloud you handed it.
 
 ## Helpers
 

@@ -16,8 +16,9 @@ only.
 - **Splats draw much faster in scenes whose files keep them in no spatial order.** Files
   and projects are put in Morton order as they open (neighbours in space are neighbours
   in memory), so the draw, which reads the splats in depth order, reads far less memory:
-  about half the time on a 12-million-splat scene. A splat's drawn record also holds its
-  depth, read in the same place.
+  about half the time on a 12-million-splat scene. Splats added to an open scene (baked,
+  pasted, filled, made by a primitive or a plugin) go in in that order too. A splat's
+  drawn record also holds its depth, read in the same place.
 
 ### Plugin API
 
@@ -25,6 +26,8 @@ only.
   `permute_splats`** put splats in Morton order of their positions. The app does so
   with every file it opens, so splat indices hold only while a document is open: don't
   save them in plugin data.
+- **`AddLayer` puts the splats it adds in Morton order**: the new layer's splats aren't
+  in the order of the cloud handed to it.
 
 ## 0.4.0
 

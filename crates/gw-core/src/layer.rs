@@ -408,7 +408,15 @@ pub struct AddLayer {
 impl AddLayer {
     /// `data` is in world space (the new layer starts with no transform).
     /// With `select`, the new splats come in selected.
-    pub fn new(name: impl Into<String>, data: SplatCloud, layer: Layer, select: bool) -> Self {
+    ///
+    /// The splats go in in Morton order of their positions, whatever order
+    /// `data` has them in, so they draw as fast as a file's
+    /// ([`SplatCloud::morton_order`]): refer to the new splats as a layer,
+    /// not by where they were in `data`.
+    pub fn new(name: impl Into<String>, mut data: SplatCloud, layer: Layer, select: bool) -> Self {
+        // Here rather than in `apply`, so that a redo doesn't do it again.
+        let order = data.morton_order();
+        data.permute(&order);
         Self {
             name: name.into(),
             data,
@@ -677,6 +685,28 @@ mod tests {
             c.sh_rest.extend((0..9).map(|k| k as f32 * 0.1));
         }
         c
+    }
+
+    /// Added splats go in in Morton order, and undoing and redoing the
+    /// addition keeps them so.
+    #[test]
+    fn added_splats_go_in_in_morton_order() {
+        let mut doc = Document::new(cloud(2), "a");
+        // Along x, from the far end back.
+        let mut added = cloud(4);
+        added.positions.reverse();
+        let mut history = History::default();
+        history.execute(
+            &mut doc,
+            Box::new(AddLayer::new("Add", added, Layer::new("b"), false)),
+        );
+        let x =
+            |doc: &Document| -> Vec<f32> { doc.splats().positions.iter().map(|p| p[0]).collect() };
+        assert_eq!(x(&doc), [0.0, 1.0, 0.0, 1.0, 2.0, 3.0]);
+        history.undo(&mut doc);
+        assert_eq!(doc.len(), 2);
+        history.redo(&mut doc);
+        assert_eq!(x(&doc), [0.0, 1.0, 0.0, 1.0, 2.0, 3.0]);
     }
 
     #[test]
