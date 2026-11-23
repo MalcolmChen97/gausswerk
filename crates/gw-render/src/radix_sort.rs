@@ -1,4 +1,5 @@
-//! GPU radix sort of `u32` keys with `u32` values (ascending, stable).
+//! GPU radix sort of `u32` keys with `u32` values (ascending, stable), over
+//! the keys' low 16 or 32 bits.
 //!
 //! Written without subgroup operations so it runs on every WebGPU device. See
 //! `radix_sort.wgsl` for how a pass works.
@@ -9,7 +10,8 @@ use wgpu::util::DeviceExt as _;
 const BLOCK: u32 = 2048;
 const SCAN_BLOCK: u32 = 512;
 const WORKGROUP: u32 = 256;
-const PASSES: u32 = 4;
+/// The bits of the key a pass sorts by (`radix_sort.wgsl`'s digits).
+const DIGIT_BITS: u32 = 8;
 
 /// Mirrors `Params` in `radix_sort.wgsl`.
 #[repr(C)]
@@ -108,14 +110,22 @@ impl RadixSorter {
     }
 
     /// Allocates buffers for sorting up to `capacity` pairs (initially all of
-    /// them; see [`SortBuffers::len`]). `keys` and `values` get
-    /// `extra_usage` on top of what the sort needs (e.g. `COPY_DST`).
+    /// them; see [`SortBuffers::len`]) by the low `key_bits` bits of their
+    /// keys, 16 or 32: the bits above must be zero. Each 8 bits take a pass,
+    /// and an even number of them leaves the result where it started.
+    /// `keys` and `values` get `extra_usage` on top of what the sort needs
+    /// (e.g. `COPY_DST`).
     pub fn create_buffers(
         &self,
         device: &wgpu::Device,
         capacity: u32,
+        key_bits: u32,
         extra_usage: wgpu::BufferUsages,
     ) -> SortBuffers {
+        assert!(
+            matches!(key_bits, 16 | 32),
+            "sorts 16 or 32 key bits, not {key_bits}"
+        );
         let storage = |label, words: u32, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -163,9 +173,9 @@ impl RadixSorter {
             })
         };
 
-        let passes = (0..PASSES)
+        let passes = (0..key_bits / DIGIT_BITS)
             .map(|pass| {
-                let params = params(pass * 8, 0);
+                let params = params(pass * DIGIT_BITS, 0);
                 // Ping-pong: even passes read the primary buffers, odd ones the temps.
                 // An even number of passes leaves the result in the primary buffers.
                 let (src_k, src_v, dst_k, dst_v) = if pass % 2 == 0 {
@@ -391,17 +401,21 @@ pub(crate) mod tests {
         let sorter = RadixSorter::new(&device);
         // Sizes around block boundaries, and enough to need two scan levels.
         // The narrow masks create many duplicate keys, which checks stability.
-        for (len, mask) in [
-            (1, u32::MAX),
-            (1000, u32::MAX),
-            (2048, 0xff),
-            (2049, u32::MAX),
-            (300_000, 0xffff),
-            (1_100_000, u32::MAX),
+        // 16-bit sorts take two passes instead of four.
+        for (len, mask, key_bits) in [
+            (1, u32::MAX, 32),
+            (1000, u32::MAX, 32),
+            (2048, 0xff, 32),
+            (2049, u32::MAX, 32),
+            (300_000, 0xffff, 32),
+            (1_100_000, u32::MAX, 32),
+            (2049, 0xffff, 16),
+            (1_100_000, 0xfff, 16),
         ] {
             let keys = random_keys(len, mask, 0x9e37_79b9 ^ len as u32);
             let values: Vec<u32> = (0..len as u32).collect();
-            let buffers = sorter.create_buffers(&device, len as u32, wgpu::BufferUsages::empty());
+            let buffers =
+                sorter.create_buffers(&device, len as u32, key_bits, wgpu::BufferUsages::empty());
             queue.write_buffer(&buffers.keys, 0, bytemuck::cast_slice(&keys));
             queue.write_buffer(&buffers.values, 0, bytemuck::cast_slice(&values));
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -413,7 +427,10 @@ pub(crate) mod tests {
             let gpu_keys = read_u32s(&device, &queue, &buffers.keys, len);
             let gpu_values = read_u32s(&device, &queue, &buffers.values, len);
             let got: Vec<(u32, u32)> = gpu_keys.into_iter().zip(gpu_values).collect();
-            assert!(got == expected, "GPU sort mismatch for len {len}");
+            assert!(
+                got == expected,
+                "GPU sort mismatch for len {len}, {key_bits} bits"
+            );
         }
     }
 
@@ -425,7 +442,7 @@ pub(crate) mod tests {
         };
         let sorter = RadixSorter::new(&device);
         let capacity = 10_000;
-        let buffers = sorter.create_buffers(&device, capacity, wgpu::BufferUsages::empty());
+        let buffers = sorter.create_buffers(&device, capacity, 32, wgpu::BufferUsages::empty());
         // Shrink, then grow back a little: the params must follow both ways.
         for len in [3000usize, 7000] {
             buffers.set_len(&queue, len as u32);

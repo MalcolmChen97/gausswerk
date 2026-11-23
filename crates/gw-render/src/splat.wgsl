@@ -114,7 +114,11 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(9) var<storage, read_write> projected_out: array<u32>;
 // Per workgroup of `cs_project`: how many splats it draws, plus 65536 times
 // how many of those are on the camera's side of `u.split`; then
-// (`cs_offsets`) where its entries of the list start.
+// (`cs_offsets`) where its entries of the list start. After those, for
+// `u.prepass.w` workgroups, the least of the workgroup's `depth_order`s
+// (from word `u.prepass.w`) and the greatest (from `2 * u.prepass.w`), and
+// then (`cs_offsets`) the frame's least and greatest: what `sort_key` fits
+// the keys into.
 @group(0) @binding(10) var<storage, read_write> group_counts: array<u32>;
 // `projected_out`, read by `cs_compact` and `vs_projected`.
 @group(0) @binding(11) var<storage, read> projected: array<u32>;
@@ -595,8 +599,52 @@ fn depth_key(depth: f32) -> u32 {
     return ~(bits ^ mask);
 }
 
+// A drawn splat's `projected` depth as a `depth_key` (the side bit, an ulp
+// of the depth, shifted out): what `cs_project` takes the range of.
+fn depth_order(depth: u32) -> u32 {
+    return depth_key(bitcast<f32>(depth)) >> 1u;
+}
+
+// The view depth of a `depth_order` (to an ulp).
+fn order_depth(order: u32) -> f32 {
+    let flipped = ~(order << 1u);
+    // `depth_key`'s masks: positives had their sign bit set, negatives all
+    // their bits flipped.
+    return bitcast<f32>(select(~flipped, flipped ^ 0x80000000u, (flipped >> 31u) == 1u));
+}
+
+// The sort key of a drawn splat's `projected` depth, 16 bits (SORT_KEY_BITS
+// in splat.rs): the side of `u.split` as the top bit, so the splats on the
+// camera's side sort after all the others, then the depth, fitted to
+// `lo..=hi`, the frame's range of `depth_order`s, so that two sort passes
+// do rather than four. In perspective views the key's 15 bits keep the
+// float's top bits over that range, so its steps are as fine relative to
+// the depth near as far (about 0.2 mm a metre over 1 to 100 m).
+// Orthographic views draw what's behind the eye too, so depths straddle
+// zero, where the float's bits would spend most steps on the depths nearest
+// it: they're spaced evenly over the range instead.
+fn sort_key(depth: u32, lo: u32, hi: u32) -> u32 {
+    var fitted = 0u;
+    if is_orthographic(u.proj) {
+        // `lo` is the farthest (ascending keys are back to front).
+        let far = order_depth(lo);
+        let span = far - order_depth(hi);
+        if span > 0.0 {
+            let t = clamp((far - bitcast<f32>(depth)) / span, 0.0, 1.0);
+            fitted = u32(t * 32767.0);
+        }
+    } else {
+        let shift = max(32u - countLeadingZeros(hi - lo), 15u) - 15u;
+        fitted = (depth_order(depth) - lo) >> shift;
+    }
+    return fitted | ((depth & FRONT) << 15u);
+}
+
 var<workgroup> group_count: atomic<u32>;
 var<workgroup> group_front: atomic<u32>;
+// The least and greatest `depth_order` of the workgroup's drawn splats.
+var<workgroup> group_lo: atomic<u32>;
+var<workgroup> group_hi: atomic<u32>;
 
 // The workgroup number of a dispatch over all splats (`u.prepass.y` per row).
 fn group_index(wg: vec3<u32>) -> u32 {
@@ -609,6 +657,8 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
     if lid == 0u {
         atomicStore(&group_count, 0u);
         atomicStore(&group_front, 0u);
+        atomicStore(&group_lo, 0xffffffffu);
+        atomicStore(&group_hi, 0u);
     }
     workgroupBarrier();
     let i = group_index(wg) * 256u + lid;
@@ -623,7 +673,11 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             projected_out[base + 4u] = pack2x16float(s.color.rg);
             projected_out[base + 5u] = pack2x16float(s.color.ba);
             // The depth loses its last bit to the side (an ulp).
-            projected_out[i] = (bitcast<u32>(s.depth) & ~FRONT) | select(0u, FRONT, s.front);
+            let depth = (bitcast<u32>(s.depth) & ~FRONT) | select(0u, FRONT, s.front);
+            projected_out[i] = depth;
+            let order = depth_order(depth);
+            atomicMin(&group_lo, order);
+            atomicMax(&group_hi, order);
             atomicAdd(&group_count, 1u);
             if s.front {
                 atomicAdd(&group_front, 1u);
@@ -634,22 +688,29 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
     }
     workgroupBarrier();
     if lid == 0u {
-        group_counts[group_index(wg)] = atomicLoad(&group_count) | (atomicLoad(&group_front) << 16u);
+        let g = group_index(wg);
+        group_counts[g] = atomicLoad(&group_count) | (atomicLoad(&group_front) << 16u);
+        group_counts[u.prepass.w + g] = atomicLoad(&group_lo);
+        group_counts[2u * u.prepass.w + g] = atomicLoad(&group_hi);
     }
 }
 
 var<workgroup> partial: array<u32, 256>;
 var<workgroup> front_total: atomic<u32>;
+var<workgroup> frame_lo: atomic<u32>;
+var<workgroup> frame_hi: atomic<u32>;
 
 // One workgroup: turns `group_counts` into each workgroup's first entry
 // (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
-// to sort and draw (in all, and on each side of `u.split`). Each thread sums
-// a run of counts, the runs' sums are scanned, and each thread then writes
-// its run's offsets.
+// to sort and draw (in all, and on each side of `u.split`) and the frame's
+// range of depths. Each thread sums a run of counts, the runs' sums are
+// scanned, and each thread then writes its run's offsets.
 @compute @workgroup_size(256)
 fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     if lid == 0u {
         atomicStore(&front_total, 0u);
+        atomicStore(&frame_lo, 0xffffffffu);
+        atomicStore(&frame_hi, 0u);
     }
     workgroupBarrier();
     let groups = u.prepass.w;
@@ -658,11 +719,17 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     let end = min(start + run, groups);
     var sum = 0u;
     var front = 0u;
+    var lo = 0xffffffffu;
+    var hi = 0u;
     for (var g = start; g < end; g++) {
         sum += group_counts[g] & 0xffffu;
         front += group_counts[g] >> 16u;
+        lo = min(lo, group_counts[groups + g]);
+        hi = max(hi, group_counts[2u * groups + g]);
     }
     atomicAdd(&front_total, front);
+    atomicMin(&frame_lo, lo);
+    atomicMax(&frame_hi, hi);
     partial[lid] = sum;
     workgroupBarrier();
     // Hillis-Steele inclusive scan of the runs' sums.
@@ -684,6 +751,8 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     if lid == 255u {
         let total = partial[255];
         sort_len[0] = total;
+        group_counts[3u * groups] = atomicLoad(&frame_lo);
+        group_counts[3u * groups + 1u] = atomicLoad(&frame_hi);
         // Vertices, instances, first vertex, first instance.
         draw_args[0] = 3u * total;
         draw_args[1] = 1u;
@@ -731,9 +800,8 @@ fn cs_compact(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             rank += countOneBits(atomicLoad(&listed[w]));
         }
         let slot = group_counts[group_index(wg)] + rank;
-        // The side as the top bit, ahead of the depth's: the splats on the
-        // camera's side of `u.split` sort after all the others.
-        keys_out[slot] = (depth_key(bitcast<f32>(depth)) >> 1u) | ((depth & FRONT) << 31u);
+        let range = 3u * u.prepass.w;
+        keys_out[slot] = sort_key(depth, group_counts[range], group_counts[range + 1u]);
         values_out[slot] = i;
     }
 }
@@ -756,8 +824,22 @@ fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
     let base = u.prepass.z + idx * RECORD_WORDS;
     let ndc = vec2<f32>(bitcast<f32>(projected[base]), bitcast<f32>(projected[base + 1u]));
     let color = vec4<f32>(unpack2x16float(projected[base + 4u]), unpack2x16float(projected[base + 5u]));
+    // Shrunk to where `fs_main` and `fs_depth` stop drawing, for fewer
+    // fragments: exp(-r²) · opacity falls under 1/255 beyond
+    // r² = ln(255 · opacity), within |local| = 2 below an opacity of
+    // e⁴/255, which faint splats are (a sky dome's, the edges of surfaces).
+    // The rings view draws every splat's edge at |local| = 2.
+    var reach = 1.0;
+    if (u.selection.w & RINGS) == 0u {
+        if 255.0 * color.a <= 1.0 {
+            var out: VsOut;
+            out.position = CULLED;
+            return out;
+        }
+        reach = min(sqrt(log(255.0 * color.a)) * 0.5, 1.0);
+    }
     return splat_vertex(
-        TRIANGLE[v % 3u],
+        TRIANGLE[v % 3u] * reach,
         ndc,
         unpack2x16float(projected[base + 2u]),
         unpack2x16float(projected[base + 3u]),

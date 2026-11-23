@@ -299,6 +299,9 @@ const COV_BYTES: u64 = 24;
 /// Bytes per splat of `projected_out` (`splat.wgsl`): a view depth and a record
 /// (`RECORD_WORDS` in `splat.wgsl`).
 const PROJECTED_BYTES: u64 = 4 + RECORD_BYTES;
+/// The bits of the depth keys the drawn splats are sorted by: `cs_compact`
+/// fits the frame's depths into them (see `sort_key` in `splat.wgsl`).
+const SORT_KEY_BITS: u32 = 16;
 const RECORD_BYTES: u64 = 24;
 
 /// `u32` words per splat holding RGB f16 triples for SH degrees `0..=degree`.
@@ -1006,9 +1009,12 @@ impl SplatRenderer {
         let centers = storage_buffer(device, "splat centers", n64 * 16);
         let covs = storage_buffer(device, "splat covariances", n64 * COV_BYTES);
         let sh = storage_buffer(device, "splat SH", n64 * u64::from(words) * 4);
-        let sort = self
-            .sorter
-            .create_buffers(device, capacity, wgpu::BufferUsages::empty());
+        let sort = self.sorter.create_buffers(
+            device,
+            capacity,
+            SORT_KEY_BITS,
+            wgpu::BufferUsages::empty(),
+        );
         // One word per splat: state flags and layer index.
         let state = storage_buffer(device, "splat state", n64 * 4);
         let layers = layers_buffer(device);
@@ -1037,10 +1043,12 @@ impl SplatRenderer {
         let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
         let projected = storage_buffer(device, "splat projected", n64 * PROJECTED_BYTES);
         let (groups_x, groups_y) = dispatch_size(capacity.div_ceil(256));
+        // Per workgroup a count, then the least and greatest depth keys
+        // (`splat.wgsl`), and the frame's two after them.
         let group_counts = storage_buffer(
             device,
             "splat group counts",
-            u64::from(groups_x * groups_y) * 4,
+            (3 * u64::from(groups_x * groups_y) + 2) * 4,
         );
         let draw_args = draw_args_buffer(device);
 
@@ -3322,6 +3330,127 @@ mod tests {
         let mut seen = order.clone();
         seen.sort_unstable();
         assert!(seen.iter().copied().eq(0..n as u32), "not a permutation");
+    }
+
+    /// In a perspective view, splats whose depths are a factor 1.001 apart,
+    /// over 0.5 to 200 units, still sort back to front with the keys fitted
+    /// into 16 bits.
+    #[test]
+    fn perspective_keys_keep_close_depths_apart() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let n = (400.0f32.ln() / 1.001f32.ln()) as usize;
+        let mut cloud = SplatCloud::with_capacity(n, 0);
+        for i in 0..n {
+            // Scrambled, so index order isn't depth order.
+            let step = (i * 7919) % n;
+            let z = 0.5 * 1.001f32.powi(step as i32);
+            cloud.positions.push([0.0, 0.0, z]);
+            cloud.scales.push([-5.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let frame = FrameParams {
+            view: glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y),
+            proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.01, 1000.0),
+            viewport_px: [100.0, 100.0],
+            max_sh_degree: 0,
+            selection: None,
+            selection_preview: None,
+            tint_locked: true,
+            layers: vec![LayerParams::default()],
+            selection_transform: None,
+            selection_lattice: None,
+            selection_soft: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: true,
+            only_selected: false,
+            rings: false,
+            mesh_occlusion: false,
+            exposure: 1.0,
+            relight: None,
+            split_plane: None,
+            colors: None,
+            mip_filter: false,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
+        queue.submit([encoder.finish()]);
+
+        let listed = read_u32s(&device, &queue, &splats.sort.len, 1)[0];
+        assert_eq!(listed as usize, n, "not all listed");
+        let order = read_u32s(&device, &queue, &splats.sort.values, n);
+        let depths: Vec<f32> = order
+            .iter()
+            .map(|&i| cloud.positions[i as usize][2])
+            .collect();
+        assert!(depths.windows(2).all(|w| w[0] > w[1]), "not back to front");
+    }
+
+    /// A faint splat's triangle, fitted to its opacity, still covers every
+    /// pixel the splat shows in: the image is the Gaussian, out to where it
+    /// falls under 1/255.
+    #[test]
+    fn faint_splats_cover_all_they_show() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (opacity, scale, depth) = (0.05f32, 2.0f32, 10.0f32);
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([0.0, 0.0, -depth]);
+        cloud.scales.push([scale.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push((opacity / (1.0 - opacity)).ln());
+        // White: 0.5 + SH_C0 * dc = 1.
+        cloud.sh_dc.push([0.5 / 0.282_094_8; 3]);
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let layer = LayerParams::default();
+        let pixels = render_image(
+            &device,
+            &queue,
+            &renderer,
+            &mut splats,
+            layer,
+            Previews::default(),
+        );
+
+        // `render_image`'s camera: a 1 rad field of view over TEST_SIZE px.
+        let half = TEST_SIZE as f32 / 2.0;
+        let px_per_unit = half / 0.5f32.tan() / depth;
+        // The splat's variance in px², with the 0.3 px² low-pass dilation.
+        let variance = (scale * px_per_unit).powi(2) + 0.3;
+        let mut drawn = 0;
+        for y in 0..TEST_SIZE {
+            for x in 0..TEST_SIZE {
+                let dx = x as f32 + 0.5 - half;
+                let dy = y as f32 + 0.5 - half;
+                let alpha = opacity * (-(dx * dx + dy * dy) / (2.0 * variance)).exp();
+                let red = pixels[((y * TEST_SIZE + x) * 4) as usize];
+                // Clear of the cut-off, where rounding could go either way.
+                if alpha > 1.5 / 255.0 {
+                    assert!(red > 0, "({x}, {y}) not drawn, alpha {alpha}");
+                    drawn += 1;
+                } else if alpha < 0.5 / 255.0 {
+                    assert_eq!(red, 0, "({x}, {y}) drawn, alpha {alpha}");
+                }
+                assert!(
+                    (f32::from(red) - alpha * 255.0).abs() < 3.0,
+                    "({x}, {y}): {red}, not {}",
+                    alpha * 255.0
+                );
+            }
+        }
+        // Most of the image: the splat reaches about 26 px from the center.
+        assert!(drawn > 1500, "only {drawn} pixels drawn");
     }
 
     /// With a split plane, the splats beyond it are listed first and those on

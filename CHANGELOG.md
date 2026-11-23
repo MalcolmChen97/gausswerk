@@ -6,6 +6,14 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
+## Unreleased
+
+### Changed
+
+- **Splats draw faster, above all while the view moves.** They're sorted by depths fitted
+  to the range in view, in half the passes, and faint splats are drawn only as far out
+  as they show (a splat fades under a 255th of its color well inside its outline).
+
 ## 0.4.0
 
 ### Added

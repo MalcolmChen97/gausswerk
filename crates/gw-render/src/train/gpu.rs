@@ -480,7 +480,7 @@ impl TrainJob {
         let kernels = Kernels::new(device);
         let sorter = RadixSorter::new(device);
         // Room for nothing yet: the counting ops find how much is needed.
-        let sort = sorter.create_buffers(device, 0, wgpu::BufferUsages::empty());
+        let sort = sorter.create_buffers(device, 0, 32, wgpu::BufferUsages::empty());
         let groups = Groups::new(device, &kernels, &buffers, &sort);
         Ok(Self {
             kernels,
@@ -603,7 +603,7 @@ impl TrainJob {
         }
         self.sort = self
             .sorter
-            .create_buffers(device, capacity, wgpu::BufferUsages::empty());
+            .create_buffers(device, capacity, 32, wgpu::BufferUsages::empty());
         self.groups = Groups::new(device, &self.kernels, &self.buffers, &self.sort);
         self.setup.capacity = capacity;
         // Written before the next submission runs, after those in flight.
