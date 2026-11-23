@@ -494,6 +494,38 @@ impl Document {
         }
     }
 
+    /// The splats' indices in Morton order of their positions in the scene
+    /// (their layers' transforms applied), for [`Document::permute_splats`].
+    pub fn morton_order(&self) -> Vec<u32> {
+        let c = &self.contents;
+        let matrices: Vec<Mat4> = (0..c.layers.len()).map(|l| self.layer_matrix(l)).collect();
+        crate::morton::order(c.splats.len(), |i| {
+            let m = &matrices[usize::from(c.layer_of[i])];
+            m.transform_point3(Vec3::from(c.splats.positions[i]))
+        })
+    }
+
+    /// Puts the splats (with their states and layers) in `order`, every
+    /// index once: splat `t` becomes the old splat `order[t]`.
+    ///
+    /// Not an edit: every splat index held elsewhere (undo history, a
+    /// selection in progress, a job's work) points at another splat after
+    /// it. For a document just read, before anything refers to its splats,
+    /// such as putting them in [`Document::morton_order`] so they draw
+    /// faster; a file opened later may hold them in yet another order.
+    pub fn permute_splats(&mut self, order: &[u32]) {
+        if crate::morton::is_identity(order) {
+            return;
+        }
+        let c = &mut self.contents;
+        Arc::make_mut(&mut c.splats).permute(order);
+        crate::morton::gather(Arc::make_mut(&mut c.states), order);
+        crate::morton::gather(Arc::make_mut(&mut c.layer_of), order);
+        self.dirty.splats.mark_all();
+        self.dirty.state.mark_all();
+        c.revision += 1;
+    }
+
     /// Changes the number of higher-order SH coefficients every splat has
     /// (extra ones dropped, missing ones zero).
     pub fn set_sh_rest_count(&mut self, count: usize) {
@@ -1025,6 +1057,26 @@ mod tests {
             splats.sh_dc.push([0.0; 3]);
         }
         splats
+    }
+
+    /// Splats put in Morton order of where their layers show them take
+    /// their states and layers along.
+    #[test]
+    fn splats_go_in_morton_order_with_their_states_and_layers() {
+        let mut doc = Document::new(cloud(4), "a");
+        let mut layer = Layer::new("b");
+        layer.transform.translation = Vec3::new(-10.0, 0.0, 0.0);
+        // At x = -10 and -9 in the scene, before the first layer's.
+        doc.add_layer(layer, cloud(2), SplatState::default(), 1);
+        doc.set_flags(&[1], SplatState::SELECTED, true);
+        let order = doc.morton_order();
+        assert_eq!(order, [4, 5, 0, 1, 2, 3]);
+        doc.permute_splats(&order);
+        let x: Vec<f32> = doc.splats().positions.iter().map(|p| p[0]).collect();
+        assert_eq!(x, [0.0, 1.0, 0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(doc.layer_of(), [1, 1, 0, 0, 0, 0]);
+        assert_eq!(doc.selected_indices(), [3]);
+        assert!(crate::morton::is_identity(&doc.morton_order()));
     }
 
     /// A snapshot can go to another thread and be read there.

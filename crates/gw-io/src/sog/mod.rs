@@ -595,7 +595,7 @@ mod tests {
         assert!(antialiased);
         assert_eq!((back.len(), back.sh_rest_count), (cloud.len(), 45));
         // The writer puts splats in Morton order.
-        let order = write::morton_order(&cloud.positions);
+        let order = cloud.morton_order();
         let (a, b) = (&cloud, &back);
         for (t, &i) in order.iter().enumerate() {
             let i = i as usize;

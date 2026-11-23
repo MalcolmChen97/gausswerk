@@ -132,6 +132,10 @@ fn is_primary(name: &str, formats: &Formats) -> bool {
 /// Reads splats, a mesh or a whole scene with the format that recognizes
 /// the file (see [`Formats::reader_for`]). `path`: where the file is, if
 /// it was read from disk.
+///
+/// Splats are put in Morton order of where they are in the scene
+/// (`SplatCloud::morton_order`), so that they draw fast whatever order the
+/// file kept them in: nothing refers to them by index yet.
 fn read_with_formats(
     name: &str,
     path: Option<&std::path::Path>,
@@ -141,7 +145,9 @@ fn read_with_formats(
 ) -> Result<Content, String> {
     match formats.reader_for(name, bytes) {
         Some(Reader::Splats(format)) => {
-            let file = format.read_shared(Arc::clone(bytes))?;
+            let mut file = format.read_shared(Arc::clone(bytes))?;
+            let order = file.cloud.morton_order();
+            file.cloud.permute(&order);
             Ok(Content::Splats {
                 cloud: file.cloud,
                 antialiased: file.antialiased,
@@ -150,12 +156,18 @@ fn read_with_formats(
         Some(Reader::Mesh(format)) => format
             .read_from(path, Arc::clone(bytes), resolve)
             .map(Content::Mesh),
-        Some(Reader::Project(format)) => {
-            format.read(bytes, resolve).map(|scene| Content::Project {
+        Some(Reader::Project(format)) => format.read(bytes, resolve).map(|mut scene| {
+            // A format that kept a share of the document leaves it as it
+            // is (`open_project` then refuses it).
+            if let Some(doc) = Arc::get_mut(&mut scene.document) {
+                let order = doc.morton_order();
+                doc.permute_splats(&order);
+            }
+            Content::Project {
                 scene: Box::new(scene),
                 native: is_native(&**format),
-            })
-        }
+            }
+        }),
         None => {
             let supported: Vec<String> = formats
                 .readable_extensions()

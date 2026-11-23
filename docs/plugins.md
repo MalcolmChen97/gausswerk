@@ -424,7 +424,10 @@ missing fields, and check values before using them.
 
 **Data in the document**: `Layer::plugin_data` and `Document::plugin_data` hold strings
 by key, saved in projects and covered by undo. Start keys with your plugin's name
-(`"example/note"`) and change them with `SetPluginData` (`notes_panel.rs`).
+(`"example/note"`) and change them with `SetPluginData` (`notes_panel.rs`). Don't keep
+splat indices there: the app puts the splats of every file it opens in Morton order
+(`Document::morton_order`, `permute_splats`), so they draw fast, and a project opened
+again may number them differently. Indices hold for as long as the document is open.
 
 ## Helpers
 

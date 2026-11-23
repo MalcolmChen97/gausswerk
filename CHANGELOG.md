@@ -13,6 +13,18 @@ only.
 - **Splats draw faster, above all while the view moves.** They're sorted by depths fitted
   to the range in view, in half the passes, and faint splats are drawn only as far out
   as they show (a splat fades under a 255th of its color well inside its outline).
+- **Splats draw much faster in scenes whose files keep them in no spatial order.** Files
+  and projects are put in Morton order as they open (neighbours in space are neighbours
+  in memory), so the draw, which reads the splats in depth order, reads far less memory:
+  about half the time on a 12-million-splat scene. A splat's drawn record also holds its
+  depth, read in the same place.
+
+### Plugin API
+
+- **`SplatCloud::morton_order` and `permute`, `Document::morton_order` and
+  `permute_splats`** put splats in Morton order of their positions. The app does so
+  with every file it opens, so splat indices hold only while a document is open: don't
+  save them in plugin data.
 
 ## 0.4.0
 

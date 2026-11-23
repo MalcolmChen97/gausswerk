@@ -21,6 +21,7 @@ pub mod kdtree;
 pub mod lattice;
 pub mod layer;
 pub mod mesh;
+mod morton;
 pub mod paint;
 pub mod parallel;
 pub mod plugin_data;

@@ -3,8 +3,8 @@
 // what `color` gives it. See `filter.wgsl`.
 
 // `splat.wgsl`'s `projected_out`: view depths (NOT_DRAWN for splats that
-// aren't drawn), then from word `gw_params.draw.x` six words per splat, the
-// color in the last two (rg, ba as f16 pairs).
+// aren't drawn), then from word `gw_params.draw.x` seven words per splat
+// (`RECORD_WORDS`), the color in words 4 and 5 (rg, ba as f16 pairs).
 @group(0) @binding(6) var<storage, read_write> gw_projected: array<u32>;
 
 const GW_NOT_DRAWN: u32 = 0xffffffffu;
@@ -16,7 +16,7 @@ fn gw_cs_color(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id)
     if i >= gw_params.counts.x || gw_projected[i] == GW_NOT_DRAWN {
         return;
     }
-    let base = gw_params.draw.x + i * 6u + 4u;
+    let base = gw_params.draw.x + i * 7u + 4u;
     let rg = unpack2x16float(gw_projected[base]);
     let ba = unpack2x16float(gw_projected[base + 1u]);
     // draw.y bit 0: the target is sRGB, so the color is linear; the

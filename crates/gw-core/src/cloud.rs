@@ -84,6 +84,33 @@ impl SplatCloud {
         }
     }
 
+    /// The splats' indices in Morton order of their positions: put in it
+    /// with [`SplatCloud::permute`], neighbours in space are neighbours in
+    /// memory, which the renderer reads much faster.
+    pub fn morton_order(&self) -> Vec<u32> {
+        crate::morton::order(self.len(), |i| Vec3::from(self.positions[i]))
+    }
+
+    /// Puts the splats in `order` (every index once): splat `t` becomes the
+    /// old splat `order[t]`. An array at a time, so the cloud isn't held
+    /// twice; the higher-order SH, most of a cloud that has them, in place.
+    pub fn permute(&mut self, order: &[u32]) {
+        use crate::morton::gather;
+        assert_eq!(order.len(), self.len(), "an index per splat");
+        if crate::morton::is_identity(order) {
+            return;
+        }
+        gather(&mut self.positions, order);
+        gather(&mut self.scales, order);
+        gather(&mut self.rotations, order);
+        gather(&mut self.opacities, order);
+        gather(&mut self.sh_dc, order);
+        crate::morton::permute_rows(&mut self.sh_rest, self.sh_rest_count, order);
+        if let Some(filter) = &mut self.filter_3d {
+            gather(filter, order);
+        }
+    }
+
     /// Appends `other`, converting its SH coefficients to this cloud's count
     /// (extra ones are dropped, missing ones are zero).
     ///
@@ -283,6 +310,18 @@ mod tests {
             c.sh_rest.extend((0..sh).map(|k| (i * 100 + k) as f32));
         }
         c
+    }
+
+    #[test]
+    fn permute_moves_every_array() {
+        let mut c = cloud(5, 3);
+        c.filter_3d = Some((0..5).map(|i| i as f32).collect());
+        let order = [2u32, 4, 0, 1, 3];
+        let want = c.subset(&order);
+        c.permute(&order);
+        assert_eq!(c.positions, want.positions);
+        assert_eq!(c.sh_rest, want.sh_rest);
+        assert_eq!(c.filter_3d, want.filter_3d);
     }
 
     #[test]

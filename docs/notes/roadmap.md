@@ -143,12 +143,19 @@ Asked for after a big-to-small bake came out as polka dots. The refit is done.
 
 ### Splat frame time
 
-The sort is now the biggest part.
+The draw is the biggest part (`render_bench` prints its triangles and fragments): the
+vertex shader's reads of each splat's record, scattered in depth order, then blending,
+which into the viewport's Rgba16Float costs about twice an 8-bit target's.
 
-- Fewer key bits (24-bit log depth = 3 passes).
-- Fused count/scatter (onesweep).
-- Subgroups where available.
-- The draw (input-limited) might move to a compute rasterizer like Brush's.
+- Splats added while a document is open (pasted, baked, generated) stay in the order
+  they came in until it's saved and opened again: put an added layer's splats in Morton
+  order among themselves as they're added.
+- A 32-bit target (Rg11b10Ufloat, or Rgba8 where HDR isn't needed) for the main draw, if
+  150-odd faint layers blended into it don't band.
+- Smaller records (`RECORD_WORDS` in `splat.wgsl`): each drawn splat's is read from memory
+  on its own.
+- Fused count/scatter (onesweep) and subgroups where available, for the sort.
+- The draw might move to a compute rasterizer like Brush's.
 
 ### Other
 

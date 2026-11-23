@@ -27,44 +27,6 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// Spreads the low 10 bits of `v` out to every third bit.
-fn spread_bits(v: u32) -> u32 {
-    let mut v = v & 0x3ff;
-    v = (v | (v << 16)) & 0x0300_00ff;
-    v = (v | (v << 8)) & 0x0300_f00f;
-    v = (v | (v << 4)) & 0x030c_30c3;
-    (v | (v << 2)) & 0x0924_9249
-}
-
-/// Splat indices in Morton (Z-curve) order of their positions.
-pub(super) fn morton_order(positions: &[[f32; 3]]) -> Vec<u32> {
-    let mut lo = [f32::INFINITY; 3];
-    let mut hi = [f32::NEG_INFINITY; 3];
-    for p in positions {
-        for k in 0..3 {
-            if p[k].is_finite() {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
-            }
-        }
-    }
-    let mut keyed: Vec<(u32, u32)> = positions
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let cell = |k: usize| {
-                let t = (p[k] - lo[k]) / (hi[k] - lo[k]);
-                // NaN (and an empty range) saturate to 0.
-                (t * 1023.0) as u32
-            };
-            let key = spread_bits(cell(0)) | spread_bits(cell(1)) << 1 | spread_bits(cell(2)) << 2;
-            (key, i as u32)
-        })
-        .collect();
-    keyed.sort_unstable();
-    keyed.into_iter().map(|(_, i)| i).collect()
-}
-
 /// "Smallest three": the three smaller components of `[w, x, y, z]` mapped
 /// from ±1/√2 to bytes, `252 +` the largest one's index.
 fn pack_quat(q: [f32; 4]) -> [u8; 4] {
@@ -156,7 +118,7 @@ pub fn write_sog(
             "SOG holds at most about 268 million splats, not {n}"
         )));
     }
-    let order = morton_order(&cloud.positions);
+    let order = cloud.morton_order();
 
     // Positions: 16 bits per axis between the log-transformed extremes.
     let mut mins = [f32::INFINITY; 3];
@@ -298,12 +260,6 @@ pub fn write_sog(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn morton_bits() {
-        assert_eq!(spread_bits(0b111), 0b1001001);
-        assert_eq!(spread_bits(0x3ff).count_ones(), 10);
-    }
 
     #[test]
     fn palette_sizes() {

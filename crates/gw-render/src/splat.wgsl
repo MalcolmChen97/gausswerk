@@ -107,10 +107,12 @@ const MAX_LAYERS: u32 = 256u;
 
 // What `cs_project` writes per splat: words 0..capacity hold the view depth
 // (NOT_DRAWN for splats that aren't drawn), its lowest bit (`FRONT`) set for
-// splats on the camera's side of `u.split`, then from word `u.prepass.z` six
-// words per splat: the center in NDC (2 × f32), the half axes in pixels
-// (`Shaded::major/minor`, f16 pairs) and the color (rg, ba as f16 pairs).
-// Depths come first so that `cs_compact` reads only them.
+// splats on the camera's side of `u.split`, then from word `u.prepass.z`
+// seven words per splat: the center in NDC (2 × f32), the half axes in pixels
+// (`Shaded::major/minor`, f16 pairs), the color (rg, ba as f16 pairs) and the
+// depth again. Depths come first so that `cs_compact` reads only them; the
+// record repeats it so that `vs_projected`, which reads the records in draw
+// order, scattered over the buffer, reads one place per splat, not two.
 @group(0) @binding(9) var<storage, read_write> projected_out: array<u32>;
 // Per workgroup of `cs_project`: how many splats it draws, plus 65536 times
 // how many of those are on the camera's side of `u.split`; then
@@ -133,7 +135,7 @@ const MAX_LAYERS: u32 = 256u;
 const NOT_DRAWN: u32 = 0xffffffffu;
 // In `projected`'s depths: on the camera's side of `u.split`.
 const FRONT: u32 = 1u;
-const RECORD_WORDS: u32 = 6u;
+const RECORD_WORDS: u32 = 7u;
 
 // View depth of the meshes drawn under the splats, per viewport pixel:
 // splats beyond it are hidden. Splats at or in front of `near_depth` are
@@ -675,6 +677,7 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             // The depth loses its last bit to the side (an ulp).
             let depth = (bitcast<u32>(s.depth) & ~FRONT) | select(0u, FRONT, s.front);
             projected_out[i] = depth;
+            projected_out[base + 6u] = depth;
             let order = depth_order(depth);
             atomicMin(&group_lo, order);
             atomicMax(&group_hi, order);
@@ -843,7 +846,7 @@ fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
         ndc,
         unpack2x16float(projected[base + 2u]),
         unpack2x16float(projected[base + 3u]),
-        bitcast<f32>(projected[idx]),
+        bitcast<f32>(projected[base + 6u]),
         color,
         idx,
     );

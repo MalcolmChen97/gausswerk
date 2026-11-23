@@ -302,7 +302,7 @@ const PROJECTED_BYTES: u64 = 4 + RECORD_BYTES;
 /// The bits of the depth keys the drawn splats are sorted by: `cs_compact`
 /// fits the frame's depths into them (see `sort_key` in `splat.wgsl`).
 const SORT_KEY_BITS: u32 = 16;
-const RECORD_BYTES: u64 = 24;
+const RECORD_BYTES: u64 = 28;
 
 /// `u32` words per splat holding RGB f16 triples for SH degrees `0..=degree`.
 fn sh_words(degree: u32) -> u32 {

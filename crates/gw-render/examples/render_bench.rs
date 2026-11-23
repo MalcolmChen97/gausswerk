@@ -9,7 +9,11 @@
 //! with only the shown splats uploaded. `RELIGHT=1` relights the splats.
 //! The splats are drawn into the app's viewport format
 //! ([`gw_render::ViewportTarget::FORMAT`]), or with `RGBA8=1` into an 8-bit
-//! one, to compare what blending in floats costs.
+//! one, to compare what blending in floats costs. The splats are put in
+//! Morton order, as the app opens files, or with `FILE_ORDER=1` kept in the
+//! file's, to compare what their order in memory costs. Where the GPU counts them,
+//! the draw's pipeline statistics are printed after each view: triangles
+//! drawn, those left after clipping and culling, and fragments shaded.
 
 use glam::Vec3;
 use gw_core::{Document, SplatState};
@@ -42,7 +46,18 @@ fn main() {
         _ => panic!("expected a .gwproj"),
     };
     drop(data);
-    let doc = project.document;
+    let mut doc = project.document;
+    // As the app opens it, unless `FILE_ORDER` is set.
+    if std::env::var_os("FILE_ORDER").is_none() {
+        let t = std::time::Instant::now();
+        let order = doc.morton_order();
+        println!("order {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+        doc.permute_splats(&order);
+        println!(
+            "put in Morton order in {:.0} ms",
+            t.elapsed().as_secs_f64() * 1e3
+        );
+    }
     let settings = &project.settings;
     let camera = camera_from(settings);
     let max_sh_degree = settings["view"]["max_sh_degree"].as_u64().unwrap_or(3) as u32;
@@ -165,6 +180,9 @@ fn main() {
             println!("  {label}:");
             orbit.print("orbiting:");
             still.print("still:   ");
+            if let Some(stats) = timer.draw_stats(&device, &queue, &renderer, &gpu, &view) {
+                stats.print(width * height);
+            }
         }
     }
 }
@@ -294,7 +312,33 @@ impl Stats {
 /// and one after each.
 const TIMESTAMPS_BYTES: u64 = (STAGES as u64 + 1) * 8;
 
+/// The draw's pipeline statistics, in the order of [`PIPELINE_STATISTICS`].
+struct DrawStats([u64; 4]);
+
+const PIPELINE_STATISTICS: wgpu::PipelineStatisticsTypes =
+    wgpu::PipelineStatisticsTypes::VERTEX_SHADER_INVOCATIONS
+        .union(wgpu::PipelineStatisticsTypes::CLIPPER_INVOCATIONS)
+        .union(wgpu::PipelineStatisticsTypes::CLIPPER_PRIMITIVES_OUT)
+        .union(wgpu::PipelineStatisticsTypes::FRAGMENT_SHADER_INVOCATIONS);
+
+impl DrawStats {
+    fn print(&self, pixels: u32) {
+        let [vertices, triangles, kept, fragments] = self.0;
+        println!(
+            "    draw:     {:.2} M triangles ({:.2} M vertices), {:.2} M kept after clipping and culling, {:.1} M fragments ({:.1} a pixel, {:.1} a kept triangle)",
+            triangles as f64 / 1e6,
+            vertices as f64 / 1e6,
+            kept as f64 / 1e6,
+            fragments as f64 / 1e6,
+            fragments as f64 / pixels as f64,
+            fragments as f64 / kept.max(1) as f64,
+        );
+    }
+}
+
 struct Timer {
+    /// Counts the draw's [`PIPELINE_STATISTICS`], if the GPU can.
+    statistics: Option<wgpu::QuerySet>,
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
@@ -316,12 +360,71 @@ impl Timer {
                 mapped_at_creation: false,
             })
         };
+        let statistics = device
+            .features()
+            .contains(wgpu::Features::PIPELINE_STATISTICS_QUERY)
+            .then(|| {
+                device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: None,
+                    ty: wgpu::QueryType::PipelineStatistics(PIPELINE_STATISTICS),
+                    count: 1,
+                })
+            });
         Self {
+            statistics,
             queries,
             resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
             read: buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST),
             period_ns: queue.get_timestamp_period() as f64,
         }
+    }
+
+    /// Draws the splats `prepare` last listed once more, and returns the
+    /// draw's pipeline statistics, if the GPU counts them.
+    fn draw_stats(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &SplatRenderer,
+        splats: &GpuSplats,
+        target: &wgpu::TextureView,
+    ) -> Option<DrawStats> {
+        let set = self.statistics.as_ref()?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bench splats (statistics)"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.begin_pipeline_statistics_query(set, 0);
+            renderer.paint(&mut pass, splats, None);
+            pass.end_pipeline_statistics_query();
+        }
+        // Four counters, as many bytes as the timestamps' buffers hold.
+        const BYTES: u64 = 4 * 8;
+        encoder.resolve_query_set(set, 0..1, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, BYTES);
+        queue.submit([encoder.finish()]);
+        self.read.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let counts: [u64; 4] = {
+            let view = self.read.get_mapped_range(..).unwrap();
+            *bytemuck::from_bytes(&view[..BYTES as usize])
+        };
+        self.read.unmap();
+        Some(DrawStats(counts))
     }
 
     /// Renders one frame and returns its GPU times in ms, per stage
@@ -395,6 +498,7 @@ fn device() -> (wgpu::Device, wgpu::Queue) {
     let available = adapter.limits();
     let desc = wgpu::DeviceDescriptor {
         required_features: (adapter.features() & wgpu::Features::FLOAT32_BLENDABLE)
+            | (adapter.features() & wgpu::Features::PIPELINE_STATISTICS_QUERY)
             | wgpu::Features::TIMESTAMP_QUERY
             | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
         // As the app asks for (see its `request_device_capabilities`).
