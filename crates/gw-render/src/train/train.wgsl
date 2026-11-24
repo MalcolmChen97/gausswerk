@@ -35,7 +35,6 @@ const TILE_PIXELS: u32 = 256u;
 const MIN_ALPHA: f32 = 1.0 / 255.0;
 const MAX_ALPHA: f32 = 0.99;
 const MIN_TRANSMITTANCE: f32 = 1e-4;
-const MAX_VIEWS: u32 = 256u;
 
 /// Floats of a splat's screen-space gradient: mean (2), conic (3), color
 /// (3), opacity.
@@ -71,19 +70,21 @@ struct Setup {
     _pad1: f32,
     // Adam's step size per parameter, four to an entry.
     rates: array<vec4<f32>, 15>,
-    views: array<View, MAX_VIEWS>,
 };
 
+// Each op carries its own view: a job has as many views as ops, if each
+// step is to see a fresh one.
 struct Op {
-    view: u32,
+    view: View,
     // A measurement's place in `partials`.
     slot: u32,
     // 1 to leave out the splats the view's mesh hides (`hidden`).
     cull: u32,
-    _pad1: u32,
     position_rate: f32,
     correct1: f32,
     correct2: f32,
+    _pad0: f32,
+    _pad1: f32,
     _pad2: f32,
 };
 
@@ -380,7 +381,7 @@ fn project_emit(
         return;
     }
     let op = current_op();
-    let view = setup.views[op.view];
+    let view = op.view;
     let s = seen(i, view);
     if !s.ok {
         return;
@@ -459,7 +460,7 @@ fn tile_ranges(
     if i >= n {
         return;
     }
-    let shift = setup.views[current_op().view].tile_shift;
+    let shift = current_op().view.tile_shift;
     let tile = keys[i] >> shift;
     if i == 0u || (keys[i - 1u] >> shift) != tile {
         ranges[tile].x = i;
@@ -565,7 +566,7 @@ fn draw(wg: vec2<u32>, lid: u32, view: View) -> Drawn {
 @compute @workgroup_size(256)
 fn forward(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let op = current_op();
-    let view = setup.views[op.view];
+    let view = op.view;
     let drawn = draw(wg.xy, lid, view);
     let index = (wg.y * view.tiles_x + wg.x) * TILE_PIXELS + lid;
     var d = vec4<f32>(0.0);
@@ -585,7 +586,7 @@ var<workgroup> eval_sum: array<vec2<f32>, 256>;
 @compute @workgroup_size(256)
 fn evaluate(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let op = current_op();
-    let view = setup.views[op.view];
+    let view = op.view;
     let drawn = draw(wg.xy, lid, view);
     var e = vec2<f32>(0.0);
     if drawn.inside {
@@ -758,7 +759,7 @@ fn share(slot: u32, lid: u32, g: Grad) {
 @compute @workgroup_size(64)
 fn backward(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let op = current_op();
-    let view = setup.views[op.view];
+    let view = op.view;
     let tile = wg.y * view.tiles_x + wg.x;
     if lid == 0u {
         bwd_range = ranges[tile];
@@ -904,7 +905,7 @@ fn update(
         return;
     }
     let op = current_op();
-    let view = setup.views[op.view];
+    let view = op.view;
     // Splats the view doesn't see keep their moments (sparse Adam).
     let s = seen(i, view);
     if !s.ok {

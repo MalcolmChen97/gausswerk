@@ -248,16 +248,13 @@ selected faces, painting faces.
   summing 64 values while the rest wait) with subgroup operations where the device has
   them, `timing_a_step_at_a_million_splats` to measure. Less GPU memory (about 1 GB at a
   million splats, most of it Adam's moments): f16 moments, or SH rest in f16.
-- Refine: fresh views each step rather than a fixed set. Its gains on views it wasn't
-  trained on are limited by how many views it has: with a few dozen it overfits them
-  (more steps sink the splats and lose on close-ups), and up to the most `TrainJob`
-  takes (256, its uniform's table) every doubling still gains, as do steps past 1000.
-  Views aren't kept, so a fresh camera a step costs nothing more; the job would take
-  its views from a source, each written to its op's slot. Close-ups at more than one
-  distance (`views::CLOSER`), and from where the scene's camera has been.
+- Refine: close-ups at more than one distance (`views::CLOSER`), and from where the
+  scene's camera has been. With a fresh view every step, steps past 1000 still gain,
+  slowly for their time: faster steps (above) would buy more of them.
 - Refine: densify where an edge map of the views is strong (edge-aware densification,
-  arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss. On a statue, doubling
-  the splats gained less than doubling the views, so capacity isn't the first limit.
+  arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss. Neither more views
+  (now a fresh one a step) nor doubling the splats gains much on a statue, so where
+  they go and what the loss asks of them is what's left to try.
 - Large flat parts (a car's underbody) merge into splats wide enough to show past the
   outline from above, as a dark haze the refine thins to streaks but doesn't remove.
 - Refine: say in the panel when View size caps the views below two pixels a splat, as

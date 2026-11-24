@@ -126,9 +126,12 @@ const ROTATION: usize = 6;
 const OPACITY: usize = 10;
 const SH: usize = 11;
 
-/// Every how many views one is held out, to measure the result on views
-/// it wasn't trained on.
-pub const HOLD_OUT_EVERY: usize = 8;
+/// Every how many views one is held out at least, to measure the result on
+/// views it wasn't trained on.
+const HOLD_OUT_EVERY: usize = 8;
+/// The most views held out: each is measured before and after training,
+/// and its measurement kept until the end, a few MB for a large view.
+const MAX_HELD: usize = 32;
 
 /// Adam's step sizes, per parameter (in a splat's [`PARAMS`] floats). The
 /// position's is a multiple of each splat's size instead: a splat moves
@@ -181,13 +184,21 @@ impl Adam {
     }
 }
 
-/// Which of `count` views are trained on and which held out (see
-/// [`HOLD_OUT_EVERY`]); with too few to hold any out, all are both.
+/// Whether view `index` of `count` is held out of the training, to measure
+/// the result on: one in eight, at most 32, spread evenly. With fewer than
+/// eight, none is: all are trained on and measured.
+pub fn held_out(index: usize, count: usize) -> bool {
+    let every = HOLD_OUT_EVERY.max(count.div_ceil(MAX_HELD));
+    count >= HOLD_OUT_EVERY && index % every == every / 2
+}
+
+/// Which of `count` views are trained on and which held out
+/// ([`held_out`]); with too few to hold any out, all are both.
 fn split_views(count: usize) -> (Vec<usize>, Vec<usize>) {
     if count < HOLD_OUT_EVERY {
         return ((0..count).collect(), (0..count).collect());
     }
-    (0..count).partition(|i| i % HOLD_OUT_EVERY != HOLD_OUT_EVERY / 2)
+    (0..count).partition(|&i| !held_out(i, count))
 }
 
 /// The training views in a shuffled order, reshuffled every round.

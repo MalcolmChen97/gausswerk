@@ -28,8 +28,6 @@ use super::{
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::readback::Readback;
 
-/// Must match `train.wgsl`.
-const MAX_VIEWS: usize = 256;
 const TILE: u32 = 16;
 const TILE_PIXELS: u32 = 256;
 /// Bytes per pixel of the `pixels` buffer: two `vec4<f32>`.
@@ -74,22 +72,20 @@ struct GpuSetup {
     epsilon: f32,
     _pad1: f32,
     rates: [[f32; 4]; 15],
-    views: [GpuView; MAX_VIEWS],
 }
 
 /// `Op` in `train.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuOp {
-    view: u32,
+    view: GpuView,
     slot: u32,
     /// 1 to leave out splats the view's mesh hides (`project_emit`).
     cull: u32,
-    _pad0: u32,
     position_rate: f32,
     correct1: f32,
     correct2: f32,
-    _pad1: f32,
+    _pad: [f32; 3],
 }
 
 impl GpuView {
@@ -150,7 +146,7 @@ struct Planned {
 }
 
 /// The job's ops: see the module docs. The GPU's own copies, with their
-/// views and slots, are made from these.
+/// slots, are made from these (their views are filled in after).
 fn plan(views: usize, steps: usize) -> (Vec<Planned>, Vec<GpuOp>, usize, usize) {
     let (train, held) = split_views(views);
     let trained = train.len();
@@ -164,16 +160,15 @@ fn plan(views: usize, steps: usize) -> (Vec<Planned>, Vec<GpuOp>, usize, usize) 
             correct2: 1.0,
         });
         gpu.push(GpuOp {
-            view: view as u32,
+            view: GpuView::zeroed(),
             slot: slot as u32,
             // Training leaves out what the mesh hides; measuring draws all,
             // as the viewer does.
             cull: u32::from(kind == Kind::Train),
-            _pad0: 0,
             position_rate: adam.position_rate,
             correct1: adam.correct1,
             correct2: adam.correct2,
-            _pad1: 0.0,
+            _pad: [0.0; 3],
         });
     };
     for view in 0..views {
@@ -317,7 +312,7 @@ impl Groups {
         let grads = || (9, b.grads.as_entire_binding());
         let targets = || (12, R::TextureView(&b.colors_view));
         let sort_len = || (14, sort.len.as_entire_binding());
-        let drawn = [setup(), ops(), control(), projected(), values(), ranges()];
+        let drawn = [ops(), control(), projected(), values(), ranges()];
         Self {
             advance: bind(&k.advance, &[control()]),
             clear_ranges: bind(&k.clear_ranges, &[ranges()]),
@@ -345,14 +340,14 @@ impl Groups {
             ),
             tile_ranges: bind(
                 &k.tile_ranges,
-                &[setup(), ops(), control(), keys(), ranges(), sort_len()],
+                &[ops(), control(), keys(), ranges(), sort_len()],
             ),
             forward: bind(&k.forward, &[&drawn[..], &[pixels(), targets()]].concat()),
             evaluate: bind(
                 &k.evaluate,
                 &[
                     &drawn[..],
-                    &[targets(), (13, b.partials.as_entire_binding())],
+                    &[setup(), targets(), (13, b.partials.as_entire_binding())],
                 ]
                 .concat(),
             ),
@@ -427,8 +422,9 @@ pub struct TrainJob {
 
 impl TrainJob {
     /// Starts training `cloud` against views from `cameras` (those it can
-    /// use: perspective, no larger than a texture can be, at most 256),
-    /// which each [`TrainJob::step`] draws as it needs them.
+    /// use: perspective, no larger than a texture can be), which each
+    /// [`TrainJob::step`] draws as it needs them. Only the cameras are
+    /// kept, so there can be as many as steps, each seeing a fresh view.
     pub fn new(
         device: &wgpu::Device,
         cloud: &SplatCloud,
@@ -437,7 +433,6 @@ impl TrainJob {
     ) -> Result<Self, String> {
         let sources: Vec<usize> = (0..cameras.len())
             .filter(|&i| usable(device, &cameras[i]))
-            .take(MAX_VIEWS)
             .collect();
         if sources.is_empty() {
             return Err("There are no views to refine the splats against.".into());
@@ -454,7 +449,7 @@ impl TrainJob {
                 largest / per_splat
             ));
         }
-        let (plan, gpu_ops, trained, held) = plan(sources.len(), settings.steps);
+        let (plan, mut gpu_ops, trained, held) = plan(sources.len(), settings.steps);
         let cameras: Vec<Camera> = sources
             .iter()
             .map(|&i| Camera::new(&cameras[i]).expect("usable"))
@@ -489,8 +484,9 @@ impl TrainJob {
         for (k, rate) in rates().into_iter().enumerate() {
             setup.rates[k / 4][k % 4] = rate;
         }
-        for (gpu, camera) in setup.views.iter_mut().zip(&cameras) {
-            *gpu = GpuView::new(camera, bounds);
+        let views: Vec<GpuView> = cameras.iter().map(|c| GpuView::new(c, bounds)).collect();
+        for (gpu, op) in gpu_ops.iter_mut().zip(&plan) {
+            gpu.view = views[op.view];
         }
 
         let buffers = Buffers::new(device, cloud, &setup, &gpu_ops, max_tiles, held, size);

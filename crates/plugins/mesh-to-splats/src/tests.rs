@@ -16,7 +16,7 @@ use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::views::{ViewCamera, ViewOutput};
 use gw_plugin_api::gw_core::{SplatCloud, SplatState};
 use gw_render::scene::{BakeInput, BakeSettings, Lighting, SceneRenderer, Sun, collect_draws};
-use gw_render::train::{HOLD_OUT_EVERY, MeshView, TrainJob, TrainReport, TrainSettings};
+use gw_render::train::{MeshView, TrainJob, TrainReport, TrainSettings, held_out};
 use gw_render::views::ViewRenders;
 use gw_render::{FrameParams, LayerParams, SplatRenderer};
 
@@ -202,19 +202,20 @@ fn opacities(cloud: &SplatCloud) -> String {
         .join(" ")
 }
 
-fn run(size: &Size) -> Option<Measured> {
-    let (device, queue) = gpu()?;
-    let scene = scene();
-    let lighting = lighting();
-    let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
-    renderer.sync_meshes(&device, &queue, std::iter::once(&scene), &[]);
-    let layer = LayerParams::default();
-    let mut draws = Vec::new();
-    collect_draws(&scene, &layer, &mut draws);
-    let area = surface_area(&scene, Mat4::IDENTITY);
-    let spacing = spacing_for_budget(area, size.splats * size.oversample);
-    let (lo, hi) = scene.bounds(Mat4::IDENTITY)?;
-    let pixel = 0.5 * spacing_for_budget(area, size.splats);
+/// Views measured on from all around, and as many closer in.
+const MEASURED: usize = 32;
+
+/// The views trained on (the panel's, from all around and closer in) and
+/// those measured on, from all around and closer, for `scene` (`area` in
+/// all, `lo`..`hi` its bounds) with pixels `pixel` wide at its center.
+fn cameras(
+    scene: &MeshScene,
+    area: f32,
+    (lo, hi): (Vec3, Vec3),
+    size: &Size,
+    pixel: f32,
+) -> (Vec<ViewCamera>, Vec<ViewCamera>, Vec<ViewCamera>) {
+    let start = std::time::Instant::now();
     let cameras = cameras_around(lo, hi, Vec3::Y, size.views, pixel, size.view_size);
     let pixels: u64 = cameras.iter().map(|c| u64::from(c.width * c.height)).sum();
     eprintln!(
@@ -223,11 +224,12 @@ fn run(size: &Size) -> Option<Measured> {
         cameras[0].width,
         cameras[0].height
     );
-    // Closer than any training view, as the viewport often is: drawn with
-    // the rest, never trained on.
-    let close: Vec<ViewCamera> = cameras
+    // Measured on and never trained on, the same however many views are:
+    // from all around, and closer than any training view, as the viewport
+    // often is.
+    let measured = cameras_around(lo, hi, Vec3::Y, MEASURED, pixel, size.view_size);
+    let close: Vec<ViewCamera> = measured
         .iter()
-        .step_by(HOLD_OUT_EVERY)
         .map(|c| {
             let eye = c.view.inverse().w_axis.truncate();
             let center = (lo + hi) * 0.5;
@@ -240,7 +242,7 @@ fn run(size: &Size) -> Option<Measured> {
     let far = cameras.len();
     let mut trained_on = cameras.clone();
     trained_on.extend(cameras_closer(
-        &scene,
+        scene,
         Mat4::IDENTITY,
         area,
         (lo, hi),
@@ -249,11 +251,34 @@ fn run(size: &Size) -> Option<Measured> {
         pixel,
     ));
     eprintln!(
-        "{} views, {} of them close",
+        "{} views, {} of them close, found in {:.2} s",
         trained_on.len(),
-        trained_on.len() - far
+        trained_on.len() - far,
+        start.elapsed().as_secs_f64()
     );
-    let all: Vec<ViewCamera> = trained_on.iter().chain(&close).copied().collect();
+    (trained_on, measured, close)
+}
+
+fn run(size: &Size) -> Option<Measured> {
+    let (device, queue) = gpu()?;
+    let scene = scene();
+    let lighting = lighting();
+    let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
+    renderer.sync_meshes(&device, &queue, std::iter::once(&scene), &[]);
+    let layer = LayerParams::default();
+    let mut draws = Vec::new();
+    collect_draws(&scene, &layer, &mut draws);
+    let area = surface_area(&scene, Mat4::IDENTITY);
+    let spacing = spacing_for_budget(area, size.splats * size.oversample);
+    let bounds = scene.bounds(Mat4::IDENTITY)?;
+    let pixel = 0.5 * spacing_for_budget(area, size.splats);
+    let (trained_on, measured, close) = cameras(&scene, area, bounds, size, pixel);
+    let all: Vec<ViewCamera> = trained_on
+        .iter()
+        .chain(&measured)
+        .chain(&close)
+        .copied()
+        .collect();
 
     let start = std::time::Instant::now();
     let mut baked = renderer
@@ -313,21 +338,18 @@ fn run(size: &Size) -> Option<Measured> {
     );
 
     let mut read = |i| views.read(&device, &queue, &renderer, i).expect("a view");
-    let held_views: Vec<MeshView> = (0..trained_on.len())
-        .filter(|i| i % HOLD_OUT_EVERY == HOLD_OUT_EVERY / 2)
+    let count = trained_on.len();
+    let held_views: Vec<MeshView> = (0..count)
+        .filter(|&i| held_out(i, count))
         .map(&mut read)
         .collect();
-    let close_views: Vec<MeshView> = (trained_on.len()..all.len()).map(&mut read).collect();
+    let first = count + measured.len();
+    let far_views: Vec<MeshView> = (count..first).map(&mut read).collect();
+    let close_views: Vec<MeshView> = (first..all.len()).map(&mut read).collect();
     let held: Vec<&MeshView> = held_views.iter().collect();
     let viewer_before = viewer_psnr(&device, &queue, &cloud, &held, "before");
     let viewer_after = viewer_psnr(&device, &queue, &trained, &held, "after");
-    // The held-out views from all around alone.
-    let held: Vec<&MeshView> = (0..trained_on.len())
-        .filter(|i| i % HOLD_OUT_EVERY == HOLD_OUT_EVERY / 2)
-        .zip(&held_views)
-        .filter(|&(i, _)| i < far)
-        .map(|(_, v)| v)
-        .collect();
+    let held: Vec<&MeshView> = far_views.iter().collect();
     let far_before = viewer_psnr(&device, &queue, &cloud, &held, "far_before");
     let far_after = viewer_psnr(&device, &queue, &trained, &held, "far_after");
     eprintln!("views from all around: viewer {far_before:.2} → {far_after:.2} dB");
@@ -632,18 +654,24 @@ fn refining_a_bake_brings_it_closer_to_the_mesh() {
 }
 
 /// The same at the size `GAUSSWERK_TEST_REFINE_*` set (`SPLATS`,
-/// `OVERSAMPLE`, `STEPS`, `VIEWS`, `CLOSE`, `SIZE`; the panel's defaults otherwise),
-/// for measuring what training gains and costs.
+/// `OVERSAMPLE`, `STEPS`, `VIEWS`, `CLOSE`, `SIZE`; the panel's defaults
+/// otherwise, its views as many as `STEPS` makes them), for measuring
+/// what training gains and costs, on views never trained on.
 #[test]
 #[ignore = "a real-size bake and refine; set GAUSSWERK_TEST_REFINE_*"]
 fn refining_at_a_chosen_size() {
     let panel = crate::BakePanel::default();
+    let steps = std::env::var("GAUSSWERK_TEST_REFINE_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(panel.steps);
+    let [views, close] = crate::view_counts(steps);
     let size = Size::from_env(Size {
         splats: panel.budget,
         oversample: panel.oversample,
-        steps: panel.steps,
-        views: panel.views,
-        close: panel.close_views,
+        steps,
+        views,
+        close,
         view_size: panel.view_size,
     });
     let measured = run(&size).expect("a GPU adapter");

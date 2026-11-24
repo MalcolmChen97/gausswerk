@@ -44,9 +44,14 @@ const COVER: f32 = 2.0;
 /// Close cameras keep at least this part of their distance from every
 /// surface: one right beside the camera would fill the view.
 const CLEARANCE: f32 = 0.25;
-/// Lines of sight a far camera is tried along for close views, across and
-/// down.
+/// The most lines of sight a far camera is tried along for close views,
+/// across and down.
 const RAYS: u32 = 6;
+/// Lines of sight tried for each close view wanted, to pick spread out
+/// ones from: with as many far cameras as close views, the most `RAYS`
+/// gives take several times as long, on the thread the panel runs on, for
+/// picks spread little better.
+const TRIED: usize = 16;
 
 /// `count` square cameras around the box `lo`..`hi`, each seeing all of it,
 /// spread evenly over the directions from 30° below the horizon (`up`
@@ -204,6 +209,10 @@ fn closer(
     let radius = (hi - lo).length() * 0.5;
     let clearance = COVER * surface.spacing + CLEARANCE * distance;
     let tan = (FOV * 0.5).tan();
+    let rays = ((TRIED * count) as f32 / far.len() as f32)
+        .sqrt()
+        .ceil()
+        .clamp(2.0, RAYS as f32) as u32;
     // Each camera found, and the point it looks at.
     let mut found: Vec<(Vec3, ViewCamera)> = Vec::new();
     for (c, camera) in (0u32..).zip(far) {
@@ -215,11 +224,11 @@ fn closer(
         let aspect = camera.width as f32 / camera.height.max(1) as f32;
         // Past the bounds, nothing is met.
         let max = eye.distance(center) + radius;
-        for k in 0..RAYS * RAYS {
+        for k in 0..rays * rays {
             // Stratified: a line in each cell of a grid over the view.
             let [ju, jv] = random(c, k);
-            let u = ((k % RAYS) as f32 + ju) / RAYS as f32 * 2.0 - 1.0;
-            let v = ((k / RAYS) as f32 + jv) / RAYS as f32 * 2.0 - 1.0;
+            let u = ((k % rays) as f32 + ju) / rays as f32 * 2.0 - 1.0;
+            let v = ((k / rays) as f32 + jv) / rays as f32 * 2.0 - 1.0;
             let dir = (ahead + right * (u * tan * aspect) + up * (v * tan)).normalize();
             let Some(t) = surface.hit(eye, dir, max).filter(|&t| t > distance) else {
                 continue;

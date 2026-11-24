@@ -258,3 +258,19 @@ fn params_hold_a_cloud_exactly() {
     assert_eq!(back.sh_dc, cloud.sh_dc);
     assert_eq!(back.sh_rest, cloud.sh_rest);
 }
+
+#[test]
+fn views_are_held_out_one_in_eight_up_to_32() {
+    for (count, held) in [(5, 5), (8, 1), (64, 8), (256, 32), (257, 29), (2000, 32)] {
+        let (train, out) = super::split_views(count);
+        assert_eq!(out.len(), held, "{count} views");
+        if count >= 8 {
+            assert_eq!(train.len() + out.len(), count);
+            // Spread over all of them, not bunched at the start.
+            assert!(
+                out.last()
+                    .is_some_and(|&last| last + count / held > count - 1)
+            );
+        }
+    }
+}

@@ -33,8 +33,9 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
 
 /// The most splats a bake makes before merging (the budget slider's end).
 const MAX_SPLATS: usize = 20_000_000;
-/// The most views a refine has (`RefineRequest::cameras`).
-const MAX_VIEWS: usize = 256;
+/// The most views a refine holds out of the training
+/// (`RefineRequest::cameras`).
+const HELD_OUT: usize = 32;
 
 pub struct BakePanel {
     /// About this many splats.
@@ -47,15 +48,11 @@ pub struct BakePanel {
     sun_size: f32,
     style: SplatStyle,
     /// Train the splats against views of the mesh after baking (and
-    /// merging), for this many steps.
+    /// merging), for this many steps, a fresh view each ([`view_counts`]).
     refine: bool,
     steps: usize,
-    /// How many views to train against from all around, how many from
-    /// closer in (as many as fit in `MAX_VIEWS` with the others), and their
-    /// largest size in pixels: the far ones are made about two pixels a
-    /// splat up to that (`refine_request`).
-    views: usize,
-    close_views: usize,
+    /// The views' largest size in pixels: the far ones are made about two
+    /// pixels a splat up to that (`refine_request`).
     view_size: u32,
     /// The active mesh layer's surface area, for (document revision, layer).
     area: Option<((u64, usize), f32)>,
@@ -79,17 +76,9 @@ impl Default for BakePanel {
                 ..SplatStyle::default()
             },
             refine: true,
-            // With as many views as below, training still gains past this,
-            // but slowly for the time it takes.
+            // Training still gains past this, but slowly for the time it
+            // takes (`tests::refining_at_a_chosen_size` measures it).
             steps: 1000,
-            // As many as fit: the training fits the views it has, and on
-            // views it wasn't trained on it does better the more it had
-            // (`tests::refining_at_a_chosen_size` measures it). Views are
-            // drawn as each step needs one, so more of them cost nothing.
-            views: MAX_VIEWS / 2,
-            // As many as from all around: with fewer, the splats still sink
-            // into the surface for the far views (the `views` module's docs).
-            close_views: MAX_VIEWS / 2,
             // High, so that large budgets still get about two pixels a
             // splat: views are drawn as they're needed, so their size costs
             // time rather than memory, and splats smaller than a pixel train
@@ -276,9 +265,8 @@ impl BakePanel {
         let (lo, hi) = scene.bounds(model).filter(|_| self.refine)?;
         // About two pixels per splat across, at the center.
         let pixel = 0.5 * spacing_for_budget(area, self.budget);
-        let views = self.views.min(MAX_VIEWS);
+        let [views, close] = view_counts(self.steps);
         let mut cameras = views::cameras_around(lo, hi, up, views, pixel, self.view_size);
-        let close = self.close_views.min(MAX_VIEWS - views);
         cameras.extend(views::cameras_closer(
             scene,
             model,
@@ -324,25 +312,13 @@ impl BakePanel {
                 ui.end_row();
                 ui.label("Refine steps");
                 ui.add(egui::Slider::new(&mut self.steps, 50..=5000).logarithmic(true))
-                    .on_hover_text("Steps of training, one view each.");
-                ui.end_row();
-                ui.label("Refine views");
-                ui.add(egui::Slider::new(&mut self.views, 8..=MAX_VIEWS))
                     .on_hover_text(
-                        "Views of the mesh to train against, from all around it and \
-                         above; one in eight of these and the close-up views is held \
-                         out to measure the result.",
+                        "Steps of training, each against a fresh view of the mesh: half \
+                         from all around it and above, half from closer in, spread over \
+                         the surface. Trained only from all around, the splats sink into \
+                         the surface to look sharp from there, and look shrunk from \
+                         closer. A few more views are held out to measure the result.",
                     );
-                ui.end_row();
-                ui.label("Close-up views");
-                ui.add(egui::Slider::new(&mut self.close_views, 0..=MAX_VIEWS - 8))
-                    .on_hover_text(format!(
-                        "Views from closer in, spread over the surface, each looking \
-                         along a line of sight of one from all around. Trained only from \
-                         all around, the splats sink into the surface to look sharp from \
-                         there, and look shrunk from closer. Up to {MAX_VIEWS} views in \
-                         all, with those from all around."
-                    ));
                 ui.end_row();
                 ui.label("View size");
                 ui.add(egui::Slider::new(&mut self.view_size, 128..=4096).suffix(" px"))
@@ -354,6 +330,17 @@ impl BakePanel {
                 ui.end_row();
             });
     }
+}
+
+/// How many views a refine of `steps` steps has from all around and from
+/// closer in: enough for a fresh view each step besides those held out, as
+/// a fixed set, however large, is fitted better than views it doesn't
+/// have. As many from closer in as from all around: with fewer, the
+/// splats still sink into the surface for the far views (the `views`
+/// module's docs).
+fn view_counts(steps: usize) -> [usize; 2] {
+    let half = (steps + HELD_OUT).div_ceil(2).max(4);
+    [half, half]
 }
 
 /// The bake's splats merged down to `merge_to` as Decimate merges, if

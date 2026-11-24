@@ -1058,9 +1058,10 @@ impl BakeFinish {
 /// fields added later get their defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RefineRequest {
-    /// Where the views are drawn from: perspective cameras, at most 256.
-    /// Once there are 8, every eighth is held out of the training, to
-    /// measure the result on.
+    /// Where the views are drawn from: perspective cameras, any number
+    /// (only the cameras are kept, so each step can have a fresh one).
+    /// Once there are 8, one in eight, at most 32, is held out of the
+    /// training, to measure the result on.
     pub cameras: Vec<ViewCamera>,
     /// Training steps, one view each.
     pub steps: usize,

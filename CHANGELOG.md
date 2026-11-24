@@ -22,11 +22,12 @@ only.
   splat hardly shows edge on, so the fit to its view-dependent colors weighs each
   direction by how large the splat shows from it: highlights and the turn from a lit
   front to a shaded back come out closer to the mesh.
-- **Mesh to Splats refines by default, against twice as many views.** Refine (training
-  the splats against views of the mesh) is on, with 256 views (128 from all around, 128
-  closer in) and 1000 steps: trained against more views, the splats look right from more
-  places than those views, above all from close up. Views are drawn as they're needed,
-  so more of them take no longer.
+- **Mesh to Splats refines by default, against a fresh view every step.** Refine
+  (training the splats against views of the mesh) is on, for 1000 steps, and each step
+  sees a view of its own, half of them from all around and half from closer in: trained
+  against more views, the splats look right from more places than those views, above
+  all from close up. Views are drawn as they're needed, so more of them take no longer.
+  The Refine views and Close-up views settings are gone, as the views follow the steps.
 - **A refine's reported result counts every splat.** Its last measurement could run out
   of room for the splats' overlaps after training had grown them, leaving some out and
   reporting less than it gained.
@@ -53,7 +54,8 @@ only.
 
 ### Plugin API
 
-- **`RefineRequest::cameras` takes up to 256 views** (128 before).
+- **`RefineRequest::cameras` takes any number of views** (at most 128 before), so
+  that each step can have a fresh one; one in eight, at most 32, is held out.
 - **`SplatCloud::morton_order` and `permute`, `Document::morton_order` and
   `permute_splats`** put splats in Morton order of their positions. The app does so
   with every file it opens, so splat indices hold only while a document is open: don't
