@@ -8,7 +8,8 @@
 //! depth map over the scene (`Relight::region`), and the splats add up the
 //! directions open past everything (`sky_light.wgsl`). [`BATCH`] directions
 //! per frame; the result replaces the shown one when a run is done, and any
-//! change to what's drawn starts a new run.
+//! change to what's drawn starts a new run (none is worked on while it keeps
+//! changing, as in a drag).
 
 use glam::{Mat4, Vec3};
 use gw_core::mesh::Id;
@@ -59,6 +60,9 @@ pub(super) struct SkyLight {
     /// The run in progress: its views and how many are done.
     views: Vec<SkyView>,
     done: usize,
+    /// The key changed on the last call (as in `occlusion.rs`, a batch is
+    /// done only when it doesn't change on two in a row).
+    moving: bool,
 }
 
 impl SceneRenderer {
@@ -97,7 +101,10 @@ impl SceneRenderer {
             splats: SplatKey::new(splats, splat_frame),
             casters: casters.key.clone(),
         };
-        if self.sky_light.key.as_ref() != Some(&key) {
+        let changed = self.sky_light.key.as_ref() != Some(&key);
+        let dragged = changed && self.sky_light.moving;
+        self.sky_light.moving = changed;
+        if changed {
             self.sky_light.key = Some(key);
             self.sky_light.views = (0..DIRECTIONS)
                 .map(|k| {
@@ -117,6 +124,10 @@ impl SceneRenderer {
         }
         if self.sky_light.done >= DIRECTIONS {
             return false;
+        }
+        if dragged {
+            // Changed again next frame, most likely: wait for it to stop.
+            return true;
         }
         if self.sky_light.gpu.is_none() {
             self.sky_light.gpu = Some(self.sky_light_gpu(device));

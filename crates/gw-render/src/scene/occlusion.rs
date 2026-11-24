@@ -17,7 +17,7 @@
 //! Directions are worked through [`BATCH`] per frame, and the result only
 //! replaces the shown one once all are done (two sets of maps), so edits
 //! don't make the shadows flicker. Anything that moves what's drawn starts
-//! over.
+//! over, and while it keeps moving (a drag) none is worked on.
 
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
@@ -166,7 +166,12 @@ pub(super) struct SkyOcclusion {
     key: Option<SkyKey>,
     /// The run in progress: its views and how many are done.
     views: Vec<SkyView>,
-    done: usize,
+    pub(super) done: usize,
+    /// The key changed on the last call. If it changes again, something is
+    /// being dragged (a gizmo moving splats, a mesh), which changes it every
+    /// frame: a batch done then would be thrown away by the next frame's
+    /// restart, so none is done until it holds still.
+    moving: bool,
     /// The shown result, if any, and the splats it was made for.
     shown: Option<(SkyUniform, Option<u64>)>,
 }
@@ -207,6 +212,7 @@ impl SkyOcclusion {
             key: None,
             views: Vec::new(),
             done: 0,
+            moving: false,
             shown: None,
         }
     }
@@ -347,11 +353,14 @@ impl SceneRenderer {
                 .as_ref()
                 .map(|(_, gpu)| SplatKey::new(gpu, splat_frame)),
         };
-        if self.sky.key.as_ref() != Some(&key) {
+        let changed = self.sky.key.as_ref() != Some(&key);
+        let dragged = changed && self.sky.moving;
+        self.sky.moving = changed;
+        if changed {
             self.sky.key = Some(key);
             self.start_contact_shadows(&casters, up, settings.reach);
         }
-        if self.sky.done < DIRECTIONS {
+        if self.sky.done < DIRECTIONS && !dragged {
             self.contact_shadow_batch(device, queue, encoder, &casters, &mut splats, splat_frame);
         }
 
@@ -376,6 +385,7 @@ impl SceneRenderer {
     fn clear_contact_shadows(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.sky.key = None;
         self.sky.done = 0;
+        self.sky.moving = false;
         let had_maps = self.sky.gpu.is_some();
         self.sky.gpu = None;
         if self.sky.shown.take().is_some() {

@@ -457,6 +457,13 @@ struct Shaded {
 };
 
 fn shade(idx: u32) -> Shaded {
+    return shade_as(idx, true);
+}
+
+// `shade`, leaving the color black (but for its alpha) unless `colored`: the
+// surface and occluder passes use only the alpha, and their vertex shader
+// shades each splat three times.
+fn shade_as(idx: u32, colored: bool) -> Shaded {
     var s: Shaded;
     s.visible = false;
 
@@ -496,6 +503,11 @@ fn shade(idx: u32) -> Shaded {
     s.ndc = f.ndc;
     s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
     s.front = dot(u.split.xyz, placed.center) + u.split.w > 0.0;
+    if !colored {
+        s.color = vec4<f32>(vec3<f32>(0.0), painted_alpha(f.alpha * layer.params.x, paint_weight(idx, flags)));
+        s.visible = true;
+        return s;
+    }
     // SH coefficients are in the splat's local frame, so look up the color
     // with the view direction mapped back into it.
     let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
@@ -571,25 +583,32 @@ fn splat_vertex(corner: vec2<f32>, ndc: vec2<f32>, major: vec2<f32>, minor: vec2
     return out;
 }
 
-// The surface and sky occluder passes: shades in the vertex shader.
+// The surface and sky occluder passes: shades in the vertex shader, a
+// triangle per splat (vertices 3i to 3i + 2), not instanced. Instances of a
+// few vertices each fill the vertex shader's waves poorly (on AMD GPUs a
+// wave can take a single instance), and every vertex shades its splat
+// again: a quad's four, a triangle's three.
 @vertex
-fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
+fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     // The occluder passes draw the splats listed in `order` (contact
     // shadows: those their maps see; relighting: the shown ones); the
     // surface pass draws them all, in any order (it's depth tested).
-    var idx = ii;
+    var idx = vi / 3u;
     if u.sky.y > 0.0 {
-        idx = order[ii];
+        idx = order[idx];
     }
-    let s = shade(idx);
-    if !s.visible {
+    let s = shade_as(idx, false);
+    // Fragments less opaque than this are discarded (`fs_occluder`,
+    // `fs_surface`), so the triangle only has to reach where
+    // exp(-r²) · alpha falls to it: r² = ln(alpha / least).
+    let least = select(SURFACE_ALPHA, OCCLUDER_ALPHA, u.sky.y > 0.0);
+    if !s.visible || s.color.a <= least {
         var out: VsOut;
         out.position = CULLED;
         return out;
     }
-    // A quad around |local| <= 2, as a triangle strip.
-    let corner = vec2<f32>(f32(vi & 1u), f32(vi >> 1u)) * 4.0 - 2.0;
-    return splat_vertex(corner, s.ndc, s.major, s.minor, s.depth, s.color, idx);
+    let reach = min(sqrt(log(s.color.a / least)) * 0.5, 1.0);
+    return splat_vertex(TRIANGLE[vi % 3u] * reach, s.ndc, s.major, s.minor, s.depth, s.color, idx);
 }
 
 // Orders view depths so that ascending keys are back to front: maps the
@@ -935,6 +954,9 @@ fn pcg(v: u32) -> u32 {
     return (word >> 22u) ^ word;
 }
 
+// The least opacity of a fragment `fs_occluder` keeps.
+const OCCLUDER_ALPHA: f32 = 0.05;
+
 // The sky occluder pass (contact shadows): the depth along a sky direction
 // (0–1 over the map's range) of the nearest fragment kept. Each fragment is
 // kept with the probability of its opacity (stochastic transparency), with
@@ -950,7 +972,7 @@ fn fs_occluder(in: VsOut) -> @builtin(frag_depth) f32 {
     let h = pcg(in.id ^ pcg(texel.x ^ pcg(texel.y ^ pcg(u32(u.sky.w)))));
     let chance = f32(h >> 8u) / 16777216.0;
     // Nearly invisible fragments (faint floaters) are left out.
-    if r2 > 4.0 || alpha < 0.05 || alpha <= chance || z < 0.0 || z > 1.0 {
+    if r2 > 4.0 || alpha < OCCLUDER_ALPHA || alpha <= chance || z < 0.0 || z > 1.0 {
         discard;
     }
     return z;

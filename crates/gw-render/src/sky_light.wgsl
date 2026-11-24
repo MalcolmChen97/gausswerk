@@ -57,7 +57,7 @@ struct ListParams {
 };
 
 @group(0) @binding(11) var<uniform> list_params: ListParams;
-// Indirect arguments: a draw (4 vertices, an instance per listed splat),
+// Indirect arguments: a draw (a triangle per listed splat, `vs_main`),
 // then a dispatch over the listed splats.
 @group(0) @binding(12) var<storage, read_write> indirect: array<u32>;
 
@@ -86,8 +86,8 @@ fn list(@builtin(global_invocation_id) gid: vec3<u32>) {
 @compute @workgroup_size(1)
 fn args() {
     let n = atomicLoad(&listed_count);
-    indirect[0] = 4u;
-    indirect[1] = n;
+    indirect[0] = 3u * n;
+    indirect[1] = 1u;
     indirect[2] = 0u;
     indirect[3] = 0u;
     let groups = (n + 255u) / 256u;

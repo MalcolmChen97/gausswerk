@@ -72,7 +72,7 @@ struct CullParams {
 };
 
 @group(0) @binding(12) var<uniform> cull_params: CullParams;
-// Indirect arguments: a draw (4 vertices, an instance per listed splat),
+// Indirect arguments: a draw (a triangle per listed splat, `vs_main`),
 // then a dispatch over the listed splats.
 @group(0) @binding(13) var<storage, read_write> indirect: array<u32>;
 // The neighbourhood cells: a hash table of POOL_SLOTS entries, three words
@@ -175,8 +175,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
 @compute @workgroup_size(1)
 fn args() {
     let n = atomicLoad(&candidate_count);
-    indirect[0] = 4u;
-    indirect[1] = n;
+    indirect[0] = 3u * n;
+    indirect[1] = 1u;
     indirect[2] = 0u;
     indirect[3] = 0u;
     let groups = (n + 255u) / 256u;

@@ -19,6 +19,17 @@ only.
   about half the time on a 12-million-splat scene. Splats added to an open scene (baked,
   pasted, filled, made by a primitive or a plugin) go in in that order too. A splat's
   drawn record also holds its depth, read in the same place.
+- **Relighting and contact shadows work out their maps faster.** Splats are drawn into
+  the sun's shadow map, the sky directions' maps and the surface image of depth-limited
+  selection as one triangle each, only as far out as they count, rather than as an
+  instanced quad (much slower on AMD GPUs): sky occlusion takes about 40 % less time a
+  frame. While something is dragged (a gizmo moving splats, a mesh), contact shadows and
+  sky occlusion wait for it to stop instead of starting over every frame.
+- **Meshes with contact shadows draw faster.** Opaque meshes are drawn near to far, by a
+  shader of their own apart from alpha-masked ones: a shader that can cut pixels away
+  keeps the GPU from skipping hidden ones, so each hidden pixel took all of contact
+  shadows' sky lookups too. With a few meshes over each other, the mesh pass takes less
+  than half the time.
 
 ### Plugin API
 

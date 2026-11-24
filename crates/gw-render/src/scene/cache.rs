@@ -53,6 +53,8 @@ pub(crate) struct GpuPrimitive {
 pub(crate) struct GpuMaterial {
     pub bind_group: wgpu::BindGroup,
     pub blend: bool,
+    /// Alpha-masked (`AlphaMode::Mask`).
+    pub masked: bool,
     pub double_sided: bool,
 }
 
@@ -335,6 +337,7 @@ impl MeshCache {
         GpuMaterial {
             bind_group,
             blend: m.alpha_mode == AlphaMode::Blend,
+            masked: matches!(m.alpha_mode, AlphaMode::Mask(_)),
             double_sided: m.double_sided,
         }
     }

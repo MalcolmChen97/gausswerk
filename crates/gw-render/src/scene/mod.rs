@@ -2,8 +2,8 @@
 //!
 //! Meshes are rendered into an offscreen HDR target (4× MSAA, reversed
 //! depth) in [`SceneRenderer::prepare`]: the background (the environment map,
-//! or transparent where a solid color goes), opaque meshes, then blended
-//! ones sorted back to front. Lighting is image-based (a GGX-prefiltered
+//! or transparent where a solid color goes), opaque meshes near to far, then
+//! blended ones far to near. Lighting is image-based (a GGX-prefiltered
 //! environment map plus spherical-harmonic irradiance) with an optional sun
 //! that can cast shadows. Then the depth is resolved to linear view depth,
 //! which the splat shader tests against so meshes hide the splats behind
@@ -342,6 +342,9 @@ struct Targets {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
     blend: bool,
+    /// Alpha-masked: opaque ones are drawn by a shader that can't discard
+    /// (`fs_opaque` in `mesh.wgsl`).
+    masked: bool,
     double_sided: bool,
     /// The model matrix mirrors (negative determinant), which flips the
     /// winding of front faces.
@@ -994,10 +997,11 @@ impl SceneRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.mesh_module,
-                entry_point: Some(match (depth_only, key.blend) {
-                    (true, _) => "fs_depth_only",
-                    (false, true) => "fs_blend",
-                    (false, false) => "fs_opaque",
+                entry_point: Some(match (depth_only, key.blend, key.masked) {
+                    (true, _, _) => "fs_depth_only",
+                    (false, true, _) => "fs_blend",
+                    (false, false, true) => "fs_masked",
+                    (false, false, false) => "fs_opaque",
                 }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -1199,6 +1203,7 @@ impl SceneRenderer {
             items.push(Item {
                 key: PipelineKey {
                     blend: material.blend || draw.opacity < 0.999,
+                    masked: material.masked,
                     double_sided: material.double_sided,
                     mirrored: model3.determinant() < 0.0,
                 },
@@ -1221,7 +1226,14 @@ impl SceneRenderer {
                 if a.key.blend {
                     b.distance.total_cmp(&a.distance)
                 } else {
-                    (a.key.double_sided, a.key.mirrored).cmp(&(b.key.double_sided, b.key.mirrored))
+                    // Masked ones last, and near to far within a pipeline:
+                    // the depth test then drops what's hidden before it's
+                    // shaded (the sky lookups of contact shadows make
+                    // shading costly).
+                    let order = |k: &PipelineKey| (k.masked, k.double_sided, k.mirrored);
+                    order(&a.key)
+                        .cmp(&order(&b.key))
+                        .then(a.distance.total_cmp(&b.distance))
                 }
             })
         });
@@ -2193,6 +2205,56 @@ mod tests {
             before[1] > 60 && before[2] > before[0],
             "cool gray: {before:?}"
         );
+    }
+
+    #[test]
+    fn masked_meshes_are_cut_where_their_alpha_is_below_the_cutoff() {
+        let unlit = |base_color, alpha_mode| Material {
+            base_color,
+            alpha_mode,
+            unlit: true,
+            ..Default::default()
+        };
+        // Red in front of blue: the left half mostly see-through, the right
+        // half mostly not, both masked at 0.5.
+        let back = quad(
+            -20.0,
+            20.0,
+            -20.0,
+            20.0,
+            -6.0,
+            unlit([0.0, 0.0, 1.0, 1.0], AlphaMode::Opaque),
+        );
+        let cut = quad(
+            -10.0,
+            0.0,
+            -10.0,
+            10.0,
+            -3.0,
+            unlit([1.0, 0.0, 0.0, 0.2], AlphaMode::Mask(0.5)),
+        );
+        let kept = quad(
+            0.0,
+            10.0,
+            -10.0,
+            10.0,
+            -3.0,
+            unlit([1.0, 0.0, 0.0, 0.8], AlphaMode::Mask(0.5)),
+        );
+        let Some(shot) = render_layers(
+            &[&back, &cut, &kept],
+            None,
+            &TestLayers::default(),
+            Lighting::default(),
+            1.0,
+            0,
+        ) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (left, right) = (pixel(&shot, 16, 32), pixel(&shot, 48, 32));
+        assert!(left[2] > 200 && left[0] < 60, "cut: {left:?}");
+        assert!(right[0] > 200 && right[2] < 60, "kept: {right:?}");
     }
 
     #[test]
@@ -3626,5 +3688,61 @@ mod tests {
             open_bright > blocked_bright * 1.15,
             "{open_bright} vs {blocked_bright}"
         );
+    }
+
+    #[test]
+    fn contact_shadows_wait_for_a_drag_to_stop() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let ground = floor(-6.0, 6.0, -14.0, -2.0, -2.0);
+        let porch = floor(-1.0, 1.0, -9.0, -7.0, -1.0);
+        let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        scene.sync_meshes(&device, &queue, [&ground, &porch].into_iter(), &[]);
+        let mut draws = Vec::new();
+        collect_draws(&ground, &LayerParams::default(), &mut draws);
+        collect_draws(&porch, &LayerParams::default(), &mut draws);
+        let proj = glam::camera::rh::proj::directx::perspective(1.2, 1.0, 0.1, 100.0);
+        let mut frame = SceneFrame {
+            view: Mat4::IDENTITY,
+            proj,
+            viewport_px: [SIZE as f32; 2],
+            draws,
+            lighting: contact_lighting(true),
+            pick: None,
+            highlights: Vec::new(),
+            depth_range: None,
+            geometry: Default::default(),
+        };
+        let splat_frame = splat_frame(proj, &TestLayers::default(), 0, true);
+        let (directions, batch) = (occlusion::DIRECTIONS, crate::splat::sky::MAX_BATCH);
+        let step = |scene: &mut SceneRenderer, frame: &SceneFrame| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let busy = scene.update_contact_shadows(
+                &device,
+                &queue,
+                &mut encoder,
+                frame,
+                None,
+                &splat_frame,
+            );
+            queue.submit([encoder.finish()]);
+            busy
+        };
+        // The porch is dragged: it moves every frame. The first frame starts
+        // a run; the others only start it over, without working on it.
+        for k in 0..5 {
+            frame.draws[1].model = Mat4::from_translation(Vec3::X * 0.1 * k as f32);
+            assert!(step(&mut scene, &frame));
+            assert_eq!(scene.sky.done, if k == 0 { batch } else { 0 }, "frame {k}");
+        }
+        // Let go: the run goes through.
+        let mut frames = 1;
+        while step(&mut scene, &frame) {
+            frames += 1;
+        }
+        assert_eq!(frames, directions.div_ceil(batch));
+        assert_eq!(scene.sky.done, directions);
     }
 }

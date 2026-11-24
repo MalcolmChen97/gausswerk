@@ -65,6 +65,15 @@ struct Surfaced {
 };
 
 fn surface(in: VsOut, front: bool) -> Surfaced {
+    return surface_cut(in, front, true);
+}
+
+// `surface`, cutting out what an alpha-masked material masks if `cut`.
+// Opaque materials are drawn with `cut` false (`fs_opaque`): GPUs test the
+// depth of a shader that may discard only after it runs, so hidden fragments
+// of every mesh it draws would be shaded (with contact shadows, that's 64
+// sky lookups each).
+fn surface_cut(in: VsOut, front: bool, cut: bool) -> Surfaced {
     // Sample everything up front, in uniform control flow (missing textures
     // are bound as 1×1 defaults).
     let base_tex = textureSample(base_color_tex, base_color_sampler, texture_uv(0u, in.uv0, in.uv1));
@@ -88,7 +97,7 @@ fn surface(in: VsOut, front: bool) -> Surfaced {
     let mode = u32(material.alpha.x);
     var alpha = base.a;
     if mode == 1u {
-        if alpha < material.alpha.y {
+        if cut && alpha < material.alpha.y {
             discard;
         }
         alpha = draw.params.x;
@@ -135,7 +144,11 @@ fn surface(in: VsOut, front: bool) -> Surfaced {
 }
 
 fn shade(in: VsOut, front: bool) -> Shaded {
-    let f = surface(in, front);
+    return shade_cut(in, front, true);
+}
+
+fn shade_cut(in: VsOut, front: bool, cut: bool) -> Shaded {
+    let f = surface_cut(in, front, cut);
     var v: vec3<f32>;
     if frame.eye.w != 0.0 {
         v = -frame.forward.xyz;
@@ -160,8 +173,16 @@ fn ranged(rgb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return gray * select(FAR_GRAY, NEAR_GRAY, depth < frame.range.x);
 }
 
+// Opaque materials (see `surface_cut`).
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = shade_cut(in, front, false);
+    return vec4<f32>(ranged(s.color, in.world), 1.0);
+}
+
+// Alpha-masked ones, drawn after the opaque ones.
+@fragment
+fn fs_masked(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front);
     return vec4<f32>(ranged(s.color, in.world), 1.0);
 }

@@ -553,8 +553,9 @@ fn nearest_pipeline(
             compilation_options: Default::default(),
             buffers: &[],
         },
+        // A triangle per splat (`vs_main`).
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            topology: wgpu::PrimitiveTopology::TriangleList,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1550,7 +1551,7 @@ impl SplatRenderer {
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.set_bind_group(2, &self.no_sun, &[]);
         pass.set_bind_group(3, &self.no_soft, &[]);
-        pass.draw(0..4, 0..splats.count);
+        pass.draw(0..3 * splats.count, 0..1);
     }
 
     /// Records the draw into `pass`. The viewport must already be set to the
