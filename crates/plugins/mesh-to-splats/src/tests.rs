@@ -268,6 +268,7 @@ fn run(size: &Size) -> Option<Measured> {
                 settings: &BakeSettings::default(),
                 views: &all,
                 drawn: &draws,
+                splats: None,
             },
         )
         .expect("bake");
@@ -636,13 +637,14 @@ fn refining_a_bake_brings_it_closer_to_the_mesh() {
 #[test]
 #[ignore = "a real-size bake and refine; set GAUSSWERK_TEST_REFINE_*"]
 fn refining_at_a_chosen_size() {
+    let panel = crate::BakePanel::default();
     let size = Size::from_env(Size {
-        splats: 1_000_000,
-        oversample: 4,
-        steps: TrainSettings::default().steps,
-        views: 32,
-        close: 32,
-        view_size: 4096,
+        splats: panel.budget,
+        oversample: panel.oversample,
+        steps: panel.steps,
+        views: panel.views,
+        close: panel.close_views,
+        view_size: panel.view_size,
     });
     let measured = run(&size).expect("a GPU adapter");
     print(&measured);

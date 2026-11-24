@@ -596,37 +596,7 @@ impl SceneRenderer {
             .collect();
         let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
 
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sky_merge.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("sky_merge.wgsl").into()),
-        });
-        let merge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("contact shadow merge"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: MAP_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let merge_pipeline = merge_pipeline(device, MAP_FORMAT);
         let merge_groups = (0..BATCH)
             .map(|j| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -657,6 +627,45 @@ impl SceneRenderer {
             merge_groups,
         }
     }
+}
+
+/// Merges two depth maps into a `format` target (`sky_merge.wgsl`): each
+/// texel the nearer of the two. Its bind group takes the two maps.
+pub(super) fn merge_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sky_merge.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("sky_merge.wgsl").into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("depth merge"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// Begins a pass that clears depth `target` to the far plane.

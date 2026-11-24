@@ -29,7 +29,7 @@ use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::readback::Readback;
 
 /// Must match `train.wgsl`.
-const MAX_VIEWS: usize = 128;
+const MAX_VIEWS: usize = 256;
 const TILE: u32 = 16;
 const TILE_PIXELS: u32 = 256;
 /// Bytes per pixel of the `pixels` buffer: two `vec4<f32>`.
@@ -186,10 +186,24 @@ fn plan(views: usize, steps: usize) -> (Vec<Planned>, Vec<GpuOp>, usize, usize) 
     for step in 0..steps {
         push(Kind::Train, order.next(), 0, Some(Adam::new(step, steps)));
     }
+    // Counted again: training grows the splats, and a measurement whose
+    // pairs overflowed would leave some out.
+    for &view in &held {
+        push(Kind::Count, view, 0, None);
+    }
     for (slot, &view) in held.iter().enumerate() {
         push(Kind::Measure, view, held.len() + slot, None);
     }
     (ops, gpu, trained, held.len())
+}
+
+/// Where each run of counting ops in `plan` ends.
+fn count_ends(plan: &[Planned]) -> Vec<usize> {
+    (1..=plan.len())
+        .filter(|&i| {
+            plan[i - 1].kind == Kind::Count && plan.get(i).is_none_or(|p| p.kind != Kind::Count)
+        })
+        .collect()
 }
 
 struct Kernels {
@@ -395,6 +409,9 @@ pub struct TrainJob {
     /// Each view's tiles, across and down.
     tiles: Vec<[u32; 2]>,
     plan: Vec<Planned>,
+    /// Where each run of counting ops in `plan` ends: nothing after one is
+    /// submitted until it's done and the pairs have room.
+    count_ends: Vec<usize>,
     /// The ops before this have been submitted, and finished.
     next: usize,
     done: usize,
@@ -410,7 +427,7 @@ pub struct TrainJob {
 
 impl TrainJob {
     /// Starts training `cloud` against views from `cameras` (those it can
-    /// use: perspective, no larger than a texture can be, at most 128),
+    /// use: perspective, no larger than a texture can be, at most 256),
     /// which each [`TrainJob::step`] draws as it needs them.
     pub fn new(
         device: &wgpu::Device,
@@ -491,6 +508,7 @@ impl TrainJob {
             setup,
             sources,
             tiles,
+            count_ends: count_ends(&plan),
             plan,
             next: 0,
             done: 0,
@@ -564,21 +582,13 @@ impl TrainJob {
             }
         }
         while self.in_flight.len() < IN_FLIGHT && self.next < self.plan.len() {
-            // Nothing past the counting ops until they're done and the
-            // pairs have room.
-            let counting = self
-                .plan
-                .iter()
-                .take_while(|p| p.kind == Kind::Count)
-                .count();
-            let limit = if self.next < counting {
-                counting
-            } else if self.done < counting {
+            let ends = &self.count_ends;
+            let counted = ends.iter().rev().find(|&&e| e <= self.next);
+            if counted.is_some_and(|&e| self.done < e) {
                 break;
-            } else {
-                self.plan.len()
-            };
-            let end = (self.next + self.chunk).min(limit);
+            }
+            let limit = ends.iter().find(|&&e| e > self.next);
+            let end = (self.next + self.chunk).min(limit.copied().unwrap_or(self.plan.len()));
             self.submit(device, queue, end, views);
         }
         if self.done == self.plan.len() && self.in_flight.is_empty() {

@@ -694,3 +694,81 @@ fn real_splats_to_mesh() {
     harness.step();
     shoot(&mut harness, "mesh");
 }
+
+#[test]
+fn baked_meshes_are_shaded_by_the_scene_splats() {
+    // A gray floor under a roof of splats: baked, the floor is darker under
+    // the roof, which takes much of the sky from it, than off to the side.
+    let mut roof = SplatCloud::with_capacity(0, 0);
+    let Some(mut harness) = harness_with(roof.clone()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // The scene's up, which the layer below is turned to.
+    let up_frame = harness.state().camera.up.to_y_up().inverse();
+    for i in 0..=40 {
+        for j in 0..=40 {
+            let p = glam::Vec3::new(-1.0 + i as f32 * 0.05, 0.5, -1.0 + j as f32 * 0.05);
+            roof.positions.push((up_frame * p).to_array());
+            roof.scales.push([0.05f32.ln(), 0.01f32.ln(), 0.05f32.ln()]);
+            let q = up_frame;
+            roof.rotations.push([q.w, q.x, q.y, q.z]);
+            roof.opacities.push(5.0);
+            roof.sh_dc.push([0.0; 3]);
+        }
+    }
+    let gray = gw_core::mesh::Material {
+        roughness: 1.0,
+        ..Default::default()
+    };
+    let p = gw_core::mesh::Primitive::new(
+        vec![
+            [-3.0, 0.0, 3.0],
+            [3.0, 0.0, 3.0],
+            [3.0, 0.0, -3.0],
+            [-3.0, 0.0, -3.0],
+        ],
+        None,
+        vec![0, 1, 2, 0, 2, 3],
+        Arc::new(gray),
+    );
+    let floor = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("floor", vec![p]));
+    let layer = harness.state().mesh_layer("floor.glb", floor);
+    harness
+        .state_mut()
+        .set_document("roof.ply".into(), Document::new(roof, "roof"));
+    harness
+        .state_mut()
+        .import_mesh_layer("floor.glb".into(), layer);
+    harness.step();
+
+    let request = gw_plugin_api::BakeRequest::new(1, 0.05);
+    harness.state_mut().frame_actions.push(ToolAction::BakeMesh(
+        request,
+        None,
+        JobHandle::default(),
+    ));
+    finish_job(&mut harness);
+    finish_job(&mut harness);
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 3);
+    let baked = d.layer_indices(2);
+    // The green of the baked splat nearest `p` (in the floor's frame).
+    let green = |p: glam::Vec3| {
+        let p = up_frame * p;
+        let splats = d.splats();
+        let i = baked
+            .iter()
+            .min_by(|&&a, &&b| {
+                let d = |i: u32| glam::Vec3::from(splats.positions[i as usize]).distance(p);
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap();
+        splats.sh_dc[*i as usize][1]
+    };
+    let (under, aside) = (
+        green(glam::Vec3::ZERO),
+        green(glam::Vec3::new(2.7, 0.0, 2.7)),
+    );
+    assert!(under < aside - 0.3, "under the roof {under}, aside {aside}");
+}

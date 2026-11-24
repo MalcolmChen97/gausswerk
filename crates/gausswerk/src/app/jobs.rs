@@ -330,6 +330,8 @@ struct BakeTask {
     /// The baked layer's own draws, for the finish's views.
     drawn: Vec<MeshDraw>,
     lighting: Lighting,
+    /// How the scene's splats are shown, for the light they block.
+    splat_frame: FrameParams,
     settings: BakeSettings,
     /// What the plugin does with the splats, taken when it starts.
     finish: Option<BakeFinish>,
@@ -389,6 +391,7 @@ impl BakeTask {
             casters,
             drawn,
             lighting,
+            splat_frame: still_frame(all, 0, false, false),
             settings: BakeSettings {
                 min_roughness: request.min_roughness,
                 sky_occlusion: request.sky_occlusion,
@@ -465,7 +468,12 @@ impl BakeTask {
             .callback_resources
             .get_mut::<ViewportResources>()
             .ok_or("The viewport isn't set up yet.")?;
-        let scene = &mut res.scene;
+        let ViewportResources {
+            renderer: splat_renderer,
+            splats,
+            scene,
+            ..
+        } = res;
         if let BakePhase::Refining(refining) = &mut self.phase {
             let Refining { job, views } = &mut **refining;
             // The views are drawn by the renderer that baked them, as the
@@ -506,6 +514,11 @@ impl BakeTask {
                         settings: &self.settings,
                         views,
                         drawn: &self.drawn,
+                        splats: splats.as_mut().map(|splats| gw_render::BakeSplats {
+                            renderer: splat_renderer,
+                            splats,
+                            frame: &self.splat_frame,
+                        }),
                     },
                 );
                 self.phase = BakePhase::Baking(Box::new(job));
@@ -723,12 +736,28 @@ pub(super) fn view_frame(doc: &Document, request: &ViewRequest) -> FrameParams {
         ViewOutput::Color => request.max_sh_degree.min(3),
         _ => 0,
     };
+    still_frame(
+        layers,
+        max_sh_degree,
+        request.mip_filter,
+        request.only_selected,
+    )
+}
+
+/// The splats in `layers` shown as they are, without the viewport's
+/// previews or highlights, for drawing them away from the viewport.
+fn still_frame(
+    layers: Vec<gw_render::LayerParams>,
+    max_sh_degree: u32,
+    mip_filter: bool,
+    only_selected: bool,
+) -> FrameParams {
     FrameParams {
         view: glam::Mat4::IDENTITY,
         proj: glam::Mat4::IDENTITY,
         viewport_px: [1.0; 2],
         max_sh_degree,
-        mip_filter: request.mip_filter,
+        mip_filter,
         selection: None,
         selection_preview: None,
         tint_locked: false,
@@ -740,7 +769,7 @@ pub(super) fn view_frame(doc: &Document, request: &ViewRequest) -> FrameParams {
         depth_range: None,
         paint_preview: None,
         tint_selected: false,
-        only_selected: request.only_selected,
+        only_selected,
         rings: false,
         mesh_occlusion: false,
         exposure: 1.0,
@@ -795,7 +824,15 @@ impl super::GausswerkApp {
     ) {
         match &self.document {
             Some(doc) => {
-                let lighting = crate::lighting::to_render(&self.shared.lighting, self.camera.up);
+                let lighting = Lighting {
+                    // The sun's maps reach out to the splats, as the
+                    // viewport's do.
+                    splat_shadow_region: self
+                        .environment
+                        .shadow_region
+                        .get(doc, || super::edit::scene_sphere(doc, None)),
+                    ..crate::lighting::to_render(&self.shared.lighting, self.camera.up)
+                };
                 self.jobs
                     .start_bake(ctx, doc, request, finish, lighting, handle);
             }

@@ -456,3 +456,28 @@ fn timing_a_step_at_a_million_splats() {
     );
     time("+ updating", Kind::Train, true);
 }
+
+#[test]
+fn every_measurement_follows_a_count_of_its_view() {
+    // Training grows the splats, so the pairs are counted again before the
+    // measurement after it: one whose pairs overflowed would leave some out.
+    let (plan, ..) = plan(20, 50);
+    let ends = count_ends(&plan);
+    for (i, op) in plan
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == Kind::Measure)
+    {
+        let counted = ends
+            .iter()
+            .rev()
+            .find(|&&e| e <= i)
+            .expect("a count before");
+        let run = plan[..*counted]
+            .iter()
+            .rev()
+            .take_while(|p| p.kind == Kind::Count);
+        assert!(run.clone().any(|p| p.view == op.view), "op {i}");
+        assert!(plan[*counted..i].iter().all(|p| p.kind == Kind::Measure));
+    }
+}

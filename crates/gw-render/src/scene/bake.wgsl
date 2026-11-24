@@ -5,15 +5,22 @@
 // `frame.wgsl`, `material.wgsl`, `pbr.wgsl`, `tonemap.wgsl` and
 // `bake_sun.wgsl` (in group 2) are prepended.
 //
-// The fit is a projection with a quadrature rule that is exact for
+// The light is shaded at the nodes of a quadrature rule that is exact for
 // polynomials up to degree 23 on the sphere (Gauss-Legendre in cos θ times
-// uniform in φ, set up on the CPU in the disc's frame). Such a rule stays
-// exact when rotated, so projecting onto the SH basis at the *world*
-// directions is the exact least-squares fit for band-limited colors, with no
-// per-splat SH rotation. Only the front hemisphere is shaded: the back gets
-// its mirror image (z → -z in the disc's frame), which a closed mesh never
-// shows and which keeps the function smooth across the horizon, so the fit
-// doesn't ring there.
+// uniform in φ, set up on the CPU in the disc's frame). The fit is least
+// squares weighted by how large the splat shows from each direction, so
+// that the views that see most of it get its color closest: a flat splat
+// seen edge on hardly shows, and SH 3 can't be right everywhere. The
+// weights are the same in every disc's frame, so the fit is solved there
+// once, on the CPU, as a table (`fit`); the fitted function, of degree 3,
+// is then projected onto the SH basis at the *world* directions, which the
+// rule does exactly however it's rotated, with no per-splat SH rotation.
+//
+// The back hemisphere gets the front's mirror image (z → -z in the disc's
+// frame), which a closed mesh's inside never shows and which keeps the
+// function smooth across the horizon. Samples on open double-sided
+// surfaces (`Sample::two_sided`) show their back, which is lit apart, as the
+// mesh pass lights double-sided back faces.
 //
 // Lighting is the mesh pass's, with two things only a bake can afford: sky
 // occlusion from more directions than the viewport's contact shadows (the
@@ -21,7 +28,7 @@
 // with a disc rather than a point (`soft_sun_visibility`).
 
 struct BakeSample {
-    // xyz: world position.
+    // xyz: world position, w: 1 to light the back apart (two-sided).
     position: vec4<f32>,
     // The disc's orientation (x, y, z, w quaternion): Z is its normal.
     rotation: vec4<f32>,
@@ -54,6 +61,10 @@ struct Bake {
 @group(2) @binding(2) var<storage, read> directions: array<vec4<f32>>;
 // Per sample: 16 RGB SH coefficients (coefficient-major), then opacity.
 @group(2) @binding(3) var<storage, read_write> baked: array<f32>;
+// Per direction of `directions`, and per side (the direction, then its
+// mirror): the 16 SH coefficients, in the disc's frame, that a unit of
+// color seen from there adds to the fit (`fit_table` in bake.rs).
+@group(2) @binding(6) var<storage, read> fit: array<f32>;
 
 const FLOATS: u32 = 49u;
 
@@ -171,19 +182,51 @@ fn bake_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     s.occlusion = material_occlusion(occlusion_tex_value);
     s.emissive = bake.color * material.emissive.rgb * emissive_value;
     s.unlit = material.emissive.w != 0.0;
+    let two_sided = p.position.w != 0.0;
+    // The back as the mesh pass lights a double-sided back face: its
+    // normals flipped (the bitangent with them).
+    var back = s;
+    if two_sided {
+        back.sun_visibility = soft_sun_visibility(s.world, -disc_normal);
+        back.normal = material_normal(normal_tex_value, t, -b, -n0);
+        back.sky = sky_occlusion(s.world, -disc_normal, back.normal);
+    }
 
-    var sum: array<vec3<f32>, 16>;
+    // The fit in the disc's frame.
+    var local: array<vec3<f32>, 16>;
     for (var k = 0u; k < bake.range.z; k++) {
         let d = directions[k];
         let v = rotate(p.rotation, d.xyz);
-        let mirrored = rotate(p.rotation, vec3<f32>(d.x, d.y, -d.z));
         // Fit around the base color 0.5 that SH colors are offset by.
-        let c = (display_color(light(s, v), bake.params.y, u32(bake.params.z)) - 0.5) * d.w;
-        // SH are looked up with the direction from the eye: -v.
-        let y = sh_basis(-v);
-        let ym = sh_basis(-mirrored);
+        let c = display_color(light(s, v), bake.params.y, u32(bake.params.z)) - 0.5;
+        var c_back = c;
+        if two_sided {
+            let mirrored = rotate(p.rotation, vec3<f32>(d.x, d.y, -d.z));
+            c_back = display_color(light(back, mirrored), bake.params.y, u32(bake.params.z)) - 0.5;
+        }
+        let row = 32u * k;
         for (var i = 0u; i < 16u; i++) {
-            sum[i] += c * (y[i] + ym[i]);
+            local[i] += c * fit[row + i] + c_back * fit[row + 16u + i];
+        }
+    }
+    // Projected at the world directions. SH are looked up with the
+    // direction from the eye: -v, in the disc's frame as in the world's.
+    var sum: array<vec3<f32>, 16>;
+    for (var k = 0u; k < bake.range.z; k++) {
+        let d = directions[k];
+        let d_mirrored = vec3<f32>(d.x, d.y, -d.z);
+        let local_y = sh_basis(-d.xyz);
+        let local_ym = sh_basis(-d_mirrored);
+        var g = vec3<f32>(0.0);
+        var g_mirrored = vec3<f32>(0.0);
+        for (var i = 0u; i < 16u; i++) {
+            g += local[i] * local_y[i];
+            g_mirrored += local[i] * local_ym[i];
+        }
+        let y = sh_basis(-rotate(p.rotation, d.xyz));
+        let ym = sh_basis(-rotate(p.rotation, d_mirrored));
+        for (var i = 0u; i < 16u; i++) {
+            sum[i] += d.w * (g * y[i] + g_mirrored * ym[i]);
         }
     }
 

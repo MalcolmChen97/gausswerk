@@ -16,12 +16,15 @@ use gw_core::primitive::SplatStyle;
 use gw_core::views::ViewCamera;
 
 use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
-use super::occlusion::{SkyUniform, sky_views};
+use super::occlusion::{SkyUniform, depth_pass, merge_pipeline, sky_views};
 use super::{
     Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer,
     lighting_source, mat3_padded,
 };
 use crate::LayerParams;
+use crate::splat::sky::OCCLUDER_FORMAT;
+use crate::splat::sun::OccluderView;
+use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
 
 /// Nodes of the quadrature rule: Gauss-Legendre in cos θ (half of them are
 /// shaded, the other half mirrored) times uniform in φ. Exact for
@@ -45,8 +48,15 @@ const SUN_SAMPLES: usize = 16;
 /// Width and height of each of the sun's maps (8 MB each).
 const SUN_MAP_SIZE: u32 = super::SHADOW_SIZE;
 /// The bake's maps: their range is the scene's size, which 16 bits resolve
-/// finely enough (1/16000 of it), at half the memory of 32.
+/// finely enough (1/16000 of it), at half the memory of 32. The sun's maps
+/// reach out to the splats around when those cast shadows, and a range
+/// that long needs [`OCCLUDER_FORMAT`]'s 32 bits: the sun's lookups are
+/// offset by 1.5 texels, which 16 bits stop resolving at about 50 times
+/// the meshes' size.
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+/// The occluder uniforms the splats are drawn into the bake's maps with:
+/// each map is sent on its own, so one serves them all.
+const SPLAT_SLOT: usize = 0;
 
 /// What [`SceneRenderer::start_bake`] bakes, and the light it bakes in.
 pub struct BakeInput<'a> {
@@ -64,6 +74,54 @@ pub struct BakeInput<'a> {
     pub views: &'a [ViewCamera],
     /// The baked layer's meshes, for `views`.
     pub drawn: &'a [MeshDraw],
+    /// The scene's splats, to block the sun and the sky as they do for
+    /// meshes in the viewport: those of shown layers casting contact
+    /// shadows. The sun's maps reach out to `lighting`'s
+    /// [`Lighting::splat_shadow_region`], the sky's as far as its
+    /// [`Lighting::contact_shadows`] reach (their default's if off).
+    pub splats: Option<BakeSplats<'a>>,
+}
+
+/// The splats around a bake ([`BakeInput::splats`]).
+pub struct BakeSplats<'a> {
+    pub renderer: &'a SplatRenderer,
+    pub splats: &'a mut GpuSplats,
+    /// How they're shown: their layers, and where they are.
+    pub frame: &'a FrameParams,
+}
+
+impl BakeSplats<'_> {
+    /// Whether any of them block light: there are some, in a shown layer
+    /// that casts contact shadows.
+    fn cast(&self) -> bool {
+        !self.splats.is_empty()
+            && self
+                .frame
+                .layers
+                .iter()
+                .any(|l| l.visible && l.contact_shadows.casts)
+    }
+}
+
+/// A bake's sun and sky maps, with their uniforms.
+struct BakeMaps {
+    sun_maps: wgpu::TextureView,
+    sun_buffer: wgpu::Buffer,
+    sky_maps: wgpu::TextureView,
+    sky_buffer: wgpu::Buffer,
+}
+
+/// A set of the bake's depth maps ([`SceneRenderer::bake_depth_maps`]).
+struct MapSet<'a> {
+    /// The meshes: each primitive with the offset of its uniforms in `draws`.
+    items: &'a [(Id, u32)],
+    draws: &'a wgpu::BindGroup,
+    /// Each map's view, `size` texels square.
+    views: Vec<OccluderView>,
+    size: u32,
+    /// Whether the maps need 32 bits when splats are in them.
+    precise: bool,
+    label: &'a str,
 }
 
 /// How a bake turns light into splats.
@@ -72,10 +130,11 @@ pub struct BakeSettings {
     /// Materials are shaded at least this rough: sharper highlights than
     /// degree-3 SH can hold ring, so they're blurred instead.
     pub min_roughness: f32,
-    /// The environment's light is blocked by the meshes around (casting
-    /// layers'), as contact shadows block it in the viewport but from more
-    /// directions: corners, gaps and the ground under things get darker,
-    /// and diffuse light comes from where the sky is open (bent normals).
+    /// The environment's light is blocked by the meshes and splats around
+    /// (casting layers'), as contact shadows block it in the viewport but
+    /// from more directions: corners, gaps and the ground under things get
+    /// darker, and diffuse light comes from where the sky is open (bent
+    /// normals).
     pub sky_occlusion: bool,
     /// The sun's angular diameter in degrees: its shadows' edges get as soft
     /// as a disc that size makes them (0 = a point, hard edges). The real
@@ -113,7 +172,10 @@ impl From<&Sample> for GpuSample {
     fn from(s: &Sample) -> Self {
         let pair = |a: glam::Vec2, b: glam::Vec2| [a.x, a.y, b.x, b.y];
         Self {
-            position: s.position.extend(1.0).to_array(),
+            position: s
+                .position
+                .extend(f32::from(u8::from(s.two_sided)))
+                .to_array(),
             rotation: s.rotation.to_array(),
             normal: s.normal.extend(0.0).to_array(),
             tangent: s.tangent.to_array(),
@@ -151,6 +213,10 @@ pub(super) struct Baker {
     direction_count: u32,
     /// Draws meshes' depth into the bake's sun and sky maps.
     map_pipeline: wgpu::RenderPipeline,
+    /// Merge maps of meshes and of splats into [`MAP_FORMAT`] maps and
+    /// [`OCCLUDER_FORMAT`] ones.
+    merge: wgpu::RenderPipeline,
+    merge_precise: wgpu::RenderPipeline,
     /// Bound as the frame's shadow map, which the bake doesn't use (its sun
     /// has maps of its own).
     pub(super) no_shadow: wgpu::TextureView,
@@ -203,6 +269,7 @@ impl Baker {
                 storage(1, true),
                 storage(2, true),
                 storage(3, false),
+                storage(6, true),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::COMPUTE,
@@ -292,6 +359,8 @@ impl Baker {
             directions,
             direction_count: table.len() as u32,
             map_pipeline: super::shadow_pipeline(device, &map_layout, &map_module, MAP_FORMAT),
+            merge: merge_pipeline(device, MAP_FORMAT),
+            merge_precise: merge_pipeline(device, OCCLUDER_FORMAT),
             no_shadow,
             views: None,
         }
@@ -318,54 +387,68 @@ fn sun_directions(dir: Vec3, size: f32) -> Vec<Vec3> {
 }
 
 impl SceneRenderer {
-    /// Records the depth of the meshes `items` (primitive, offset of its
-    /// uniforms in `draws`) seen through each of `matrices` into a layer of a
-    /// new array of `size`² maps, and returns a view of the whole array
-    /// (one unused 1 × 1 layer if there are no matrices).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the GPU handles, then what differs between the sun's maps and the sky's"
-    )]
+    /// Draws the depth of `maps`' meshes, and of `splats` if given, into a
+    /// layer of a new array of maps each, and returns a view of the whole
+    /// array (one unused 1 × 1 layer if there are no views). Each map is
+    /// sent to the GPU on its own, as the splats' uniforms for it are
+    /// written with the queue.
     fn bake_depth_maps(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::RenderPipeline,
-        draws: &wgpu::BindGroup,
-        items: &[(Id, u32)],
-        matrices: &[glam::Mat4],
-        size: u32,
-        label: &str,
+        queue: &wgpu::Queue,
+        baker: &Baker,
+        maps: &MapSet<'_>,
+        mut splats: Option<&mut BakeSplats<'_>>,
     ) -> wgpu::TextureView {
-        let (size, layers) = match matrices.len() {
+        let (size, layers) = match maps.views.len() {
             0 => (1, 1),
-            n => (size, n as u32),
+            n => (maps.size, n as u32),
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: layers,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: MAP_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+        let precise = maps.precise && splats.is_some();
+        let format = if precise { OCCLUDER_FORMAT } else { MAP_FORMAT };
+        let texture = depth_texture(device, maps.label, size, layers, format);
+        // With splats, each map is merged from one of the meshes and one of
+        // the splats, as contact shadows' are: the splats' pass clears its
+        // target, and draws in a format of its own.
+        let merged = splats.is_some().then(|| {
+            let temp = |label| {
+                depth_texture(device, label, size, 1, OCCLUDER_FORMAT)
+                    .create_view(&Default::default())
+            };
+            let (mesh_map, splat_map) = (temp("bake map meshes"), temp("bake map splats"));
+            let merge = if precise {
+                &baker.merge_precise
+            } else {
+                &baker.merge
+            };
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(maps.label),
+                layout: &merge.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&mesh_map),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&splat_map),
+                    },
+                ],
+            });
+            (mesh_map, splat_map, merge, group)
         });
-        for (j, matrix) in matrices.iter().enumerate() {
+        for (j, view) in maps.views.iter().enumerate() {
+            let matrix = view.proj * view.view;
             let light = wgpu::util::DeviceExt::create_buffer_init(
                 device,
                 &wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
+                    label: Some(maps.label),
                     contents: bytemuck::bytes_of(&matrix.to_cols_array_2d()),
                     usage: wgpu::BufferUsages::UNIFORM,
                 },
             );
-            let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
+            let light = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(maps.label),
                 layout: &self.shadow.frame_layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
@@ -380,22 +463,85 @@ impl SceneRenderer {
             });
             // Command buffers keep what they use alive, so the buffer, bind
             // group and view can go once recorded.
-            let mut pass = super::occlusion::depth_pass(encoder, label, &layer);
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &light_group, &[]);
-            for &(primitive, offset) in items {
-                let p = &self.cache.primitives[&primitive];
-                pass.set_bind_group(1, draws, &[offset]);
-                pass.set_vertex_buffer(0, p.vertices.slice(..));
-                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.index_count, 0, 0..1);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            match (&mut splats, &merged) {
+                (Some(s), Some((mesh_map, splat_map, merge, group))) => {
+                    let meshes = &self.shadow.pipeline;
+                    self.draw_map_meshes(&mut encoder, meshes, &light, maps, mesh_map);
+                    s.renderer.draw_casting_occluders(
+                        device,
+                        queue,
+                        &mut encoder,
+                        s.splats,
+                        s.frame,
+                        SPLAT_SLOT,
+                        view,
+                        splat_map,
+                    );
+                    let mut pass = depth_pass(&mut encoder, maps.label, &layer);
+                    pass.set_pipeline(merge);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                _ => {
+                    let meshes = &baker.map_pipeline;
+                    self.draw_map_meshes(&mut encoder, meshes, &light, maps, &layer);
+                }
             }
+            queue.submit([encoder.finish()]);
         }
         texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         })
     }
+
+    /// Records the depth of `maps`' meshes, seen as `light` (the shadow
+    /// pass's group 0) says, into `target`, cleared first.
+    fn draw_map_meshes(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::RenderPipeline,
+        light: &wgpu::BindGroup,
+        maps: &MapSet<'_>,
+        target: &wgpu::TextureView,
+    ) {
+        let mut pass = depth_pass(encoder, maps.label, target);
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, light, &[]);
+        for &(primitive, offset) in maps.items {
+            let p = &self.cache.primitives[&primitive];
+            pass.set_bind_group(1, maps.draws, &[offset]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.index_count, 0, 0..1);
+        }
+    }
+}
+
+/// An array of `layers` depth maps `size` texels square, to draw into and
+/// sample.
+fn depth_texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: u32,
+    layers: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
 }
 
 /// Nodes and weights of Gauss-Legendre quadrature on -1..1 with `n` nodes.
@@ -427,24 +573,111 @@ fn gauss_legendre(n: usize) -> Vec<(f64, f64)> {
 /// The shaded half of the quadrature rule: directions with z > 0 (in the
 /// disc's frame) and weights for the whole sphere, as `bake.wgsl` reads them.
 fn directions() -> Vec<[f32; 4]> {
-    let mut out = Vec::new();
-    for (z, w) in gauss_legendre(THETA_NODES) {
-        if z <= 0.0 {
-            continue;
-        }
-        let r = (1.0 - z * z).sqrt();
-        for j in 0..PHI_NODES {
-            let phi = std::f64::consts::TAU * (j as f64 + 0.5) / PHI_NODES as f64;
-            let weight = w * std::f64::consts::TAU / PHI_NODES as f64;
-            out.push([
-                (r * phi.cos()) as f32,
-                (r * phi.sin()) as f32,
-                z as f32,
-                weight as f32,
-            ]);
+    nodes().map(|n| n.map(|v| v as f32)).collect()
+}
+
+/// [`directions`] in full precision.
+fn nodes() -> impl Iterator<Item = [f64; 4]> {
+    gauss_legendre(THETA_NODES)
+        .into_iter()
+        .filter(|&(z, _)| z > 0.0)
+        .flat_map(|(z, w)| {
+            let r = (1.0 - z * z).sqrt();
+            (0..PHI_NODES).map(move |j| {
+                let phi = std::f64::consts::TAU * (j as f64 + 0.5) / PHI_NODES as f64;
+                let weight = w * std::f64::consts::TAU / PHI_NODES as f64;
+                [r * phi.cos(), r * phi.sin(), z, weight]
+            })
+        })
+}
+
+/// The table of `bake.wgsl`'s weighted fit (`fit`), for splats `thickness`
+/// as thick as they're wide: per direction of [`directions`], then per side
+/// (the direction, its mirror), the SH coefficients in the disc's frame
+/// that a unit of color seen from there adds. Each direction weighs as
+/// much as a splat shows from it, its ellipsoid's projected area:
+/// √(z² + thickness² (1 - z²)) at height z over the disc. Round splats
+/// (thickness 1) weigh the same from everywhere, and the fit is the plain
+/// projection.
+fn fit_table(thickness: f32) -> Vec<f32> {
+    let t2 = f64::from(thickness.clamp(1e-3, 1.0)).powi(2);
+    // Each node's weight and SH basis, at the direction from the eye.
+    let rows: Vec<(f64, [f64; 16])> = nodes()
+        .flat_map(|[x, y, z, w]| {
+            [z, -z].map(|z| {
+                let shown = (z * z + t2 * (1.0 - z * z)).sqrt();
+                (w * shown, sh_basis([-x, -y, -z]))
+            })
+        })
+        .collect();
+    let mut gram = [[0.0f64; 16]; 16];
+    for (w, b) in &rows {
+        for (row, bi) in gram.iter_mut().zip(b) {
+            for (g, bj) in row.iter_mut().zip(b) {
+                *g += w * bi * bj;
+            }
         }
     }
-    out
+    let inverse = invert(gram);
+    rows.iter()
+        .flat_map(|(w, b)| {
+            inverse.map(|row| (w * row.iter().zip(b).map(|(r, b)| r * b).sum::<f64>()) as f32)
+        })
+        .collect()
+}
+
+/// The SH basis exactly as `sh_basis` in `bake.wgsl` (and `eval_sh` in
+/// `splat.wgsl`) evaluates it, at unit direction `d` from the eye.
+fn sh_basis(d: [f64; 3]) -> [f64; 16] {
+    let [x, y, z] = d;
+    let (xx, yy, zz) = (x * x, y * y, z * z);
+    let c1 = 0.4886025119029199;
+    [
+        0.28209479177387814,
+        -c1 * y,
+        c1 * z,
+        -c1 * x,
+        1.0925484305920792 * x * y,
+        -1.0925484305920792 * y * z,
+        0.31539156525252005 * (2.0 * zz - xx - yy),
+        -1.0925484305920792 * x * z,
+        0.5462742152960396 * (xx - yy),
+        -0.5900435899266435 * y * (3.0 * xx - yy),
+        2.890611442640554 * x * y * z,
+        -0.4570457994644658 * y * (4.0 * zz - xx - yy),
+        0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
+        -0.4570457994644658 * x * (4.0 * zz - xx - yy),
+        1.445305721320277 * z * (xx - yy),
+        -0.5900435899266435 * x * (xx - 3.0 * yy),
+    ]
+}
+
+/// The inverse of `m`, which is positive definite (a Gram matrix), by
+/// Gauss-Jordan elimination.
+fn invert(mut m: [[f64; 16]; 16]) -> [[f64; 16]; 16] {
+    let mut inverse = [[0.0; 16]; 16];
+    for (i, row) in inverse.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+    for col in 0..16 {
+        // Positive definite: every pivot is positive without swapping rows.
+        let pivot = m[col][col];
+        for j in 0..16 {
+            m[col][j] /= pivot;
+            inverse[col][j] /= pivot;
+        }
+        for row in 0..16 {
+            let factor = m[row][col];
+            if row == col || factor == 0.0 {
+                continue;
+            }
+            for j in 0..16 {
+                m[row][j] -= factor * m[col][j];
+                inverse[row][j] -= factor * inverse[col][j];
+            }
+        }
+    }
+    inverse
 }
 
 /// One dispatch: a run of a part's samples.
@@ -551,7 +784,7 @@ impl SceneRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        input: BakeInput<'_>,
+        mut input: BakeInput<'_>,
     ) -> BakeJob {
         if self.baker.is_none() {
             self.baker = Some(Baker::new(device, self));
@@ -560,16 +793,13 @@ impl SceneRenderer {
             let pipeline = ViewPipeline::new(device, self);
             self.baker.as_mut().expect("made above").views = Some(pipeline);
         }
-
-        // Lighting: the bake's own maps (the viewport redraws its shared ones
-        // every frame), drawn and sent at once, as the draw uniforms are
-        // shared with the viewport too.
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let draws = self.write_draws(device, queue, input.shadow_casters, Vec3::ZERO);
-        let baker = self.baker.as_ref().expect("made above");
-        let (sun_maps, sun_buffer) =
-            self.bake_sun_maps(device, &mut encoder, baker, &draws, &input);
-        let (sky_maps, sky_buffer) = self.bake_sky_maps(device, queue, &mut encoder, baker, &input);
+        let maps = self.bake_light_maps(device, queue, &mut input);
+        let BakeMaps {
+            sun_maps,
+            sun_buffer,
+            sky_maps,
+            sky_buffer,
+        } = maps;
         let BakeInput {
             placement,
             layer,
@@ -603,7 +833,6 @@ impl SceneRenderer {
         // The frame's shadow map is off: the sun's maps above stand in.
         let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera, None);
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
-        queue.submit([encoder.finish()]);
         let frame_group = FrameBindings {
             buffer: &baker.frame_buffer,
             environment: &self.environment,
@@ -639,6 +868,14 @@ impl SceneRenderer {
         let out_size = (BATCH * BAKED_FLOATS * 4) as u64;
         let output = buffer("bake output", out_size, U::STORAGE | U::COPY_SRC);
         let staging = buffer("bake staging", out_size, U::MAP_READ | U::COPY_DST);
+        let fit = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake fit"),
+                contents: bytemuck::cast_slice(&fit_table(settings.style.thickness)),
+                usage: U::STORAGE,
+            },
+        );
         let bake_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bake"),
             layout: &baker.layout,
@@ -670,6 +907,10 @@ impl SceneRenderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&sun_maps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: fit.as_entire_binding(),
                 },
             ],
         });
@@ -718,18 +959,48 @@ impl SceneRenderer {
         }
     }
 
+    /// The bake's own sun and sky maps (the viewport redraws its shared
+    /// ones every frame), drawn and sent at once, as the draw uniforms are
+    /// shared with the viewport too. The baker must have been made.
+    fn bake_light_maps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &mut BakeInput<'_>,
+    ) -> BakeMaps {
+        if input.splats.as_ref().is_some_and(|s| !s.cast()) {
+            input.splats = None;
+        }
+        if let Some(s) = &mut input.splats {
+            // The maps draw the splats relighting's maps list.
+            let mut encoder = device.create_command_encoder(&Default::default());
+            self.list_relight_splats(device, queue, &mut encoder, s.renderer, s.splats, s.frame);
+            queue.submit([encoder.finish()]);
+        }
+        let draws = self.write_draws(device, queue, input.shadow_casters, Vec3::ZERO);
+        let baker = self.baker.as_ref().expect("made by the caller");
+        let (sun_maps, sun_buffer) = self.bake_sun_maps(device, queue, baker, &draws, input);
+        let (sky_maps, sky_buffer) = self.bake_sky_maps(device, queue, baker, input);
+        BakeMaps {
+            sun_maps,
+            sun_buffer,
+            sky_maps,
+            sky_buffer,
+        }
+    }
+
     /// The sun's maps for a bake: a shadow map per point of its disc, of
-    /// the opaque meshes in `draws`, and their uniform.
+    /// the opaque meshes in `draws` and `input`'s splats, and their uniform.
     fn bake_sun_maps(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
         baker: &Baker,
         draws: &Draws,
-        input: &BakeInput<'_>,
+        input: &mut BakeInput<'_>,
     ) -> (wgpu::TextureView, wgpu::Buffer) {
         let mut sun_uniform = SunUniform::zeroed();
-        let mut sun_matrices = Vec::new();
+        let mut views = Vec::new();
         if let Some(sun) = input
             .lighting
             .sun
@@ -737,17 +1008,29 @@ impl SceneRenderer {
         {
             let center = (draws.lo + draws.hi) * 0.5;
             let radius = ((draws.hi - draws.lo).length() * 0.5).max(1e-3);
+            // Out to the farthest splat sunwards, past the meshes' sphere.
+            let region = input.lighting.splat_shadow_region;
+            let reach = |dir: Vec3| match (&input.splats, region) {
+                (Some(_), Some((c, r))) => (c - center).dot(dir) + r - 2.0 * radius,
+                _ => 0.0,
+            };
             for (j, dir) in sun_directions(sun.direction, input.settings.sun_size)
                 .into_iter()
                 .enumerate()
             {
-                let v = super::sun::region_view(center, radius, dir, SUN_MAP_SIZE, j as u32);
-                let matrix = v.proj * v.view;
-                sun_uniform.matrices[j] = matrix.to_cols_array_2d();
-                sun_matrices.push(matrix);
+                let v = super::sun::region_view(
+                    center,
+                    radius,
+                    reach(dir),
+                    dir,
+                    SUN_MAP_SIZE,
+                    j as u32,
+                );
+                sun_uniform.matrices[j] = (v.proj * v.view).to_cols_array_2d();
+                views.push(v);
             }
             sun_uniform.params = [
-                sun_matrices.len() as f32,
+                views.len() as f32,
                 2.0 * radius / SUN_MAP_SIZE as f32,
                 0.0,
                 0.0,
@@ -759,16 +1042,15 @@ impl SceneRenderer {
             .filter(|i| !i.key.blend)
             .map(|i| (i.primitive, i.offset))
             .collect();
-        let sun_maps = self.bake_depth_maps(
-            device,
-            encoder,
-            &baker.map_pipeline,
-            &self.draw_bind_group,
-            &opaque,
-            &sun_matrices,
-            SUN_MAP_SIZE,
-            "bake sun maps",
-        );
+        let maps = MapSet {
+            items: &opaque,
+            draws: &self.draw_bind_group,
+            views,
+            size: SUN_MAP_SIZE,
+            precise: true,
+            label: "bake sun maps",
+        };
+        let sun_maps = self.bake_depth_maps(device, queue, baker, &maps, input.splats.as_mut());
         let sun_buffer = wgpu::util::DeviceExt::create_buffer_init(
             device,
             &wgpu::util::BufferInitDescriptor {
@@ -781,26 +1063,27 @@ impl SceneRenderer {
     }
 
     /// The sky's maps for a bake: of the meshes that block it (as contact
-    /// shadows pick them) over them and the samples, from directions all
-    /// over the upper hemisphere, and their uniform.
+    /// shadows pick them) and `input`'s splats, over the meshes and the
+    /// samples, from directions all over the upper hemisphere, and their
+    /// uniform.
     fn bake_sky_maps(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
         baker: &Baker,
-        input: &BakeInput<'_>,
+        input: &mut BakeInput<'_>,
     ) -> (wgpu::TextureView, wgpu::Buffer) {
         let casters = self.sky_casters(input.shadow_casters);
         let mut sky_uniform = SkyUniform::zeroed();
-        let mut sky_matrices = Vec::new();
+        let mut views = Vec::new();
         let caster_draws = draw_buffer(
             device,
             &self.draw_layout,
             self.draw_stride,
             (casters.uniforms.len() as u64 / self.draw_stride).max(1),
         );
-        if input.settings.sky_occlusion && !casters.items.is_empty() {
+        let blocked = !casters.items.is_empty() || input.splats.is_some();
+        if input.settings.sky_occlusion && blocked {
             queue.write_buffer(&caster_draws.0, 0, &casters.uniforms);
             let (lo, hi) = input
                 .placement
@@ -810,20 +1093,34 @@ impl SceneRenderer {
                     (lo.min(s.position), hi.max(s.position))
                 });
             let up = (input.lighting.environment_rotation.transpose() * Vec3::Y).normalize();
-            let views = sky_views(lo, hi, up, 0.0, 0.0, SKY_DIRECTIONS, SKY_MAP_SIZE);
-            sky_uniform = SkyUniform::new(&views, up);
-            sky_matrices = views.iter().map(|v| v.matrix()).collect();
+            // The meshes are all in the box; splats around it block the sky
+            // as far out as they do for meshes in the viewport.
+            let reach = match input.splats {
+                Some(_) => input.lighting.contact_shadows.unwrap_or_default().reach,
+                None => 0.0,
+            };
+            let sky = sky_views(lo, hi, up, 0.0, reach, SKY_DIRECTIONS, SKY_MAP_SIZE);
+            sky_uniform = SkyUniform::new(&sky, up);
+            views = sky
+                .iter()
+                .map(|v| OccluderView {
+                    view: v.view,
+                    proj: v.proj,
+                    far: v.far,
+                    size: SKY_MAP_SIZE,
+                    seed: v.seed,
+                })
+                .collect();
         }
-        let sky_maps = self.bake_depth_maps(
-            device,
-            encoder,
-            &baker.map_pipeline,
-            &caster_draws.1,
-            &casters.items,
-            &sky_matrices,
-            SKY_MAP_SIZE,
-            "bake sky maps",
-        );
+        let maps = MapSet {
+            items: &casters.items,
+            draws: &caster_draws.1,
+            views,
+            size: SKY_MAP_SIZE,
+            precise: false,
+            label: "bake sky maps",
+        };
+        let sky_maps = self.bake_depth_maps(device, queue, baker, &maps, input.splats.as_mut());
         let sky_buffer = wgpu::util::DeviceExt::create_buffer_init(
             device,
             &wgpu::util::BufferInitDescriptor {
@@ -966,31 +1263,6 @@ impl BakeJob {
 mod tests {
     use super::*;
 
-    /// The SH basis of `bake.wgsl` / `splat.wgsl`, on the CPU.
-    fn basis(d: [f64; 3]) -> [f64; 16] {
-        let [x, y, z] = d;
-        let (xx, yy, zz) = (x * x, y * y, z * z);
-        let c1 = 0.4886025119029199;
-        [
-            0.28209479177387814,
-            -c1 * y,
-            c1 * z,
-            -c1 * x,
-            1.0925484305920792 * x * y,
-            -1.0925484305920792 * y * z,
-            0.31539156525252005 * (2.0 * zz - xx - yy),
-            -1.0925484305920792 * x * z,
-            0.5462742152960396 * (xx - yy),
-            -0.5900435899266435 * y * (3.0 * xx - yy),
-            2.890611442640554 * x * y * z,
-            -0.4570457994644658 * y * (4.0 * zz - xx - yy),
-            0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
-            -0.4570457994644658 * x * (4.0 * zz - xx - yy),
-            1.445305721320277 * z * (xx - yy),
-            -0.5900435899266435 * x * (xx - 3.0 * yy),
-        ]
-    }
-
     #[test]
     fn gauss_legendre_integrates_polynomials() {
         let rule = gauss_legendre(THETA_NODES);
@@ -998,6 +1270,37 @@ mod tests {
         // ∫ x^22 over -1..1 = 2 / 23.
         let integral: f64 = rule.iter().map(|(x, w)| w * x.powi(22)).sum();
         assert!((integral - 2.0 / 23.0).abs() < 1e-12);
+    }
+
+    /// The weighted fit gives back any function of degree 3 (in the disc's
+    /// frame), and for round splats it's the plain projection.
+    #[test]
+    fn the_fit_table_fits_degree_3_exactly() {
+        let wanted: [f64; 16] = std::array::from_fn(|i| ((i * 7 + 3) % 11) as f64 / 10.0 - 0.5);
+        for thickness in [0.01, 0.1, 1.0] {
+            let table = fit_table(thickness);
+            let mut fitted = [0.0f64; 16];
+            for (k, [x, y, z, _]) in nodes().enumerate() {
+                for (side, z) in [z, -z].into_iter().enumerate() {
+                    let b = sh_basis([-x, -y, -z]);
+                    let color: f64 = b.iter().zip(&wanted).map(|(b, c)| b * c).sum();
+                    let row = &table[(2 * k + side) * 16..][..16];
+                    for (f, r) in fitted.iter_mut().zip(row) {
+                        *f += color * f64::from(*r);
+                    }
+                }
+            }
+            for (f, w) in fitted.iter().zip(&wanted) {
+                assert!((f - w).abs() < 1e-4, "thickness {thickness}: {f} vs {w}");
+            }
+        }
+        let round = fit_table(1.0);
+        for (k, [x, y, z, w]) in nodes().enumerate() {
+            let b = sh_basis([-x, -y, -z]);
+            for (i, b) in b.iter().enumerate() {
+                assert!((f64::from(round[32 * k + i]) - w * b).abs() < 1e-5);
+            }
+        }
     }
 
     /// The rule, rotated anywhere, keeps the SH basis orthonormal: so
@@ -1010,7 +1313,7 @@ mod tests {
             let w = f64::from(d[3]);
             for z in [d[2], -d[2]] {
                 let local = glam::DVec3::new(f64::from(d[0]), f64::from(d[1]), f64::from(z));
-                let b = basis((rotation * local).to_array());
+                let b = sh_basis((rotation * local).to_array());
                 for (row, bi) in gram.iter_mut().zip(b) {
                     for (g, bj) in row.iter_mut().zip(b) {
                         *g += w * bi * bj;

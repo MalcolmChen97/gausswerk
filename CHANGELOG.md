@@ -10,6 +10,26 @@ only.
 
 ### Changed
 
+- **Mesh to Splats bakes the shade of the scene's splats.** Splat layers that cast
+  contact shadows block the sun and the sky in the bake as they do for meshes in the
+  viewport: an object baked under a captured tree or inside a captured room comes out
+  as dark as the mesh is shown there, rather than lit as if in the open.
+- **Mesh to Splats lights both sides of leaves, sheets and signs.** On open surfaces
+  with a double-sided material, the splats' backs are lit as the viewport lights back
+  faces, rather than mirroring the front: a leaf in the sun is dark underneath. Closed
+  surfaces keep the mirror, as their insides are never seen.
+- **Baked splat colors are fitted closest where the splats are seen face on.** A flat
+  splat hardly shows edge on, so the fit to its view-dependent colors weighs each
+  direction by how large the splat shows from it: highlights and the turn from a lit
+  front to a shaded back come out closer to the mesh.
+- **Mesh to Splats refines by default, against twice as many views.** Refine (training
+  the splats against views of the mesh) is on, with 256 views (128 from all around, 128
+  closer in) and 1000 steps: trained against more views, the splats look right from more
+  places than those views, above all from close up. Views are drawn as they're needed,
+  so more of them take no longer.
+- **A refine's reported result counts every splat.** Its last measurement could run out
+  of room for the splats' overlaps after training had grown them, leaving some out and
+  reporting less than it gained.
 - **Splats draw faster, above all while the view moves.** They're sorted by depths fitted
   to the range in view, in half the passes, and faint splats are drawn only as far out
   as they show (a splat fades under a 255th of its color well inside its outline).
@@ -33,6 +53,7 @@ only.
 
 ### Plugin API
 
+- **`RefineRequest::cameras` takes up to 256 views** (128 before).
 - **`SplatCloud::morton_order` and `permute`, `Document::morton_order` and
   `permute_splats`** put splats in Morton order of their positions. The app does so
   with every file it opens, so splat indices hold only while a document is open: don't

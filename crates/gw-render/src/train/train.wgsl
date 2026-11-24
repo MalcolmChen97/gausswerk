@@ -35,7 +35,7 @@ const TILE_PIXELS: u32 = 256u;
 const MIN_ALPHA: f32 = 1.0 / 255.0;
 const MAX_ALPHA: f32 = 0.99;
 const MIN_TRANSMITTANCE: f32 = 1e-4;
-const MAX_VIEWS: u32 = 128u;
+const MAX_VIEWS: u32 = 256u;
 
 /// Floats of a splat's screen-space gradient: mean (2), conic (3), color
 /// (3), opacity.

@@ -4,8 +4,11 @@
 // `tonemap.wgsl` and `bake_sun.wgsl` in group 3 prepended), lit with what
 // the bake has and the viewport doesn't: the sun's disc, the bake's own sky
 // maps, its roughness floor. Colors are mapped for display, as the baked
-// SH hold them. A surface seen from behind shows its front's mirror image,
-// as the bake gives it (`bake.wgsl`). `fs_depth` draws the same views' depth,
+// SH hold them. A surface seen from behind shows what the bake gives the
+// backs of its splats (`bake.wgsl`): a double-sided one's back is lit as
+// the mesh pass lights it, any other its front's mirror image. (The bake
+// mirrors closed double-sided surfaces too, whose backs no view sees.)
+// `fs_depth` draws the same views' depth,
 // apart (single-sampled, and as f32 bits: an integer target can't be
 // resolved, and the trainer can't filter a float one).
 
@@ -27,16 +30,23 @@ fn fs_reference(in: VsOut) -> @location(0) vec4<f32> {
     if dot(across, across) > 1e-20 {
         face = normalize(across) * sign(dot(across, in.normal) + 1e-30);
     }
-    let f = surface(in, true);
+    // Which side is seen, by the normals rather than the winding, which
+    // mirrored nodes turn around.
+    var v = normalize(frame.eye.xyz - in.world);
+    let facing = dot(v, face);
+    let back = material.alpha.z != 0.0 && facing < 0.0;
+    // A double-sided back face with its normals flipped, as the mesh pass
+    // lights it.
+    let f = surface(in, !back);
+    if back {
+        face = -face;
+    } else if facing < 0.0 {
+        v -= 2.0 * facing * face;
+    }
     var s = f.s;
     s.sun_visibility = soft_sun_visibility(in.world, face);
     s.sky = sky_occlusion(in.world, face, s.normal);
     s.roughness = max(s.roughness, bake_view.params.z);
-    var v = normalize(frame.eye.xyz - in.world);
-    let facing = dot(v, face);
-    if facing < 0.0 {
-        v -= 2.0 * facing * face;
-    }
     let color = display_color(light(s, v), bake_view.params.x, u32(bake_view.params.y));
     return vec4<f32>(color * f.alpha, f.alpha);
 }

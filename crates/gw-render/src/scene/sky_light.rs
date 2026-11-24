@@ -109,7 +109,7 @@ impl SceneRenderer {
             self.sky_light.views = (0..DIRECTIONS)
                 .map(|k| {
                     let dir = hemisphere_direction(k, DIRECTIONS, up);
-                    let v = region_view(center, radius, dir, MAP_SIZE, k as u32);
+                    let v = region_view(center, radius, 0.0, dir, MAP_SIZE, k as u32);
                     SkyView {
                         view: v.view,
                         proj: v.proj,

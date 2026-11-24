@@ -242,22 +242,24 @@ selected faces, painting faces.
 
 - More than one GPU batch in flight, if the frame-paced bake is slow.
 - Spacing from the scene's splat size.
-- Two-sided shading for double-sided thin geometry (now mirrored).
-- Scene splats in the sun's (and sky) maps.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
-- Refine (`gw-render/src/train`): on by default once it's been tried on real meshes
-  (it stops gaining past ~600 steps without densification). Faster: the backward pass's
-  per-tile sums (36 threads summing 64 values while the rest wait) with subgroup
-  operations where the device has them, `timing_a_step_at_a_million_splats` to measure.
-  Less GPU memory (about 1 GB at a million splats, most of it Adam's moments): f16
-  moments, or SH rest in f16.
+- Refine (`gw-render/src/train`) faster: the backward pass's per-tile sums (36 threads
+  summing 64 values while the rest wait) with subgroup operations where the device has
+  them, `timing_a_step_at_a_million_splats` to measure. Less GPU memory (about 1 GB at a
+  million splats, most of it Adam's moments): f16 moments, or SH rest in f16.
+- Refine: fresh views each step rather than a fixed set. Its gains on views it wasn't
+  trained on are limited by how many views it has: with a few dozen it overfits them
+  (more steps sink the splats and lose on close-ups), and up to the most `TrainJob`
+  takes (256, its uniform's table) every doubling still gains, as do steps past 1000.
+  Views aren't kept, so a fresh camera a step costs nothing more; the job would take
+  its views from a source, each written to its op's slot. Close-ups at more than one
+  distance (`views::CLOSER`), and from where the scene's camera has been.
 - Refine: densify where an edge map of the views is strong (edge-aware densification,
-  arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss; views from where the
-  scene's camera has been, and fresh close-up views each step rather than a fixed set
-  (views aren't kept, so a fresh camera a step costs nothing more, but `TrainJob` takes
-  its cameras up front, at most 128). The close-ups are all one distance in
-  (`views::CLOSER`): from closer still, the splats can still look a little shrunk.
+  arXiv 2508.12313), and prune; add a D-SSIM term to the L1 loss. On a statue, doubling
+  the splats gained less than doubling the views, so capacity isn't the first limit.
+- Large flat parts (a car's underbody) merge into splats wide enough to show past the
+  outline from above, as a dark haze the refine thins to streaks but doesn't remove.
 - Refine: say in the panel when View size caps the views below two pixels a splat, as
   splats smaller than a pixel train poorly.
 - Seams between large planes' lattices (each plane has its own offset) can leave a row

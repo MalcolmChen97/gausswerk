@@ -34,7 +34,7 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
 /// The most splats a bake makes before merging (the budget slider's end).
 const MAX_SPLATS: usize = 20_000_000;
 /// The most views a refine has (`RefineRequest::cameras`).
-const MAX_VIEWS: usize = 128;
+const MAX_VIEWS: usize = 256;
 
 pub struct BakePanel {
     /// About this many splats.
@@ -78,12 +78,18 @@ impl Default for BakePanel {
                 opacity: 0.99,
                 ..SplatStyle::default()
             },
-            refine: false,
-            steps: 600,
-            views: 32,
+            refine: true,
+            // With as many views as below, training still gains past this,
+            // but slowly for the time it takes.
+            steps: 1000,
+            // As many as fit: the training fits the views it has, and on
+            // views it wasn't trained on it does better the more it had
+            // (`tests::refining_at_a_chosen_size` measures it). Views are
+            // drawn as each step needs one, so more of them cost nothing.
+            views: MAX_VIEWS / 2,
             // As many as from all around: with fewer, the splats still sink
             // into the surface for the far views (the `views` module's docs).
-            close_views: 32,
+            close_views: MAX_VIEWS / 2,
             // High, so that large budgets still get about two pixels a
             // splat: views are drawn as they're needed, so their size costs
             // time rather than memory, and splats smaller than a pixel train
@@ -237,7 +243,7 @@ impl Panel for BakePanel {
                 ui.end_row();
                 ui.label("Refine");
                 ui.checkbox(&mut self.refine, "").on_hover_text(
-                    "Experimental. After baking (and merging), trains the splats against \
+                    "After baking (and merging), trains the splats against \
                      views of the mesh lit as baked, on the GPU, so that drawn together \
                      they match it: colors and opacities settle where splats overlap, \
                      edges and silhouettes sharpen. The settings are under Advanced.",
@@ -245,11 +251,11 @@ impl Panel for BakePanel {
                 ui.end_row();
                 ui.label("Sky occlusion");
                 ui.checkbox(&mut self.sky_occlusion, "").on_hover_text(
-                    "The meshes around block the environment's light, as contact \
-                         shadows do in the viewport but from more directions: corners, \
-                         gaps and the ground under things get darker, and what light is \
-                         left comes from where the sky is open. Layers that don't cast \
-                         contact shadows don't block it.",
+                    "The meshes and splats around block the environment's light, as \
+                         contact shadows do in the viewport but from more directions: \
+                         corners, gaps and the ground under things get darker, and what \
+                         light is left comes from where the sky is open. Layers that \
+                         don't cast contact shadows don't block it.",
                 );
                 ui.end_row();
             });

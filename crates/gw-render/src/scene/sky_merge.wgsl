@@ -1,5 +1,6 @@
-// Contact shadows: merges a sky direction's depth maps of the meshes and of
-// the splats into the one the mesh shader samples (the nearer of the two).
+// Merges a depth map of the meshes and one of the splats into the one the
+// mesh shader samples (the nearer of the two): contact shadows' for each sky
+// direction, and the mesh bake's sun and sky maps (`bake.rs`).
 
 @group(0) @binding(0) var mesh_depth: texture_depth_2d;
 @group(0) @binding(1) var splat_depth: texture_depth_2d;

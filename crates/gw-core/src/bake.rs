@@ -22,6 +22,7 @@
 //! about as evenly as a lattice.
 
 mod eliminate;
+mod sides;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -51,6 +52,10 @@ pub struct Sample {
     pub uv_footprint: [[Vec2; 2]; 2],
     /// Linear RGBA vertex color (white if the mesh has none).
     pub color: Vec4,
+    /// Whether the back of the disc is lit apart, as the back of a
+    /// double-sided surface (on an open piece of surface: `sides`), rather
+    /// than mirroring the front.
+    pub two_sided: bool,
 }
 
 impl Sample {
@@ -332,6 +337,7 @@ struct Facet {
     face_tangent: Vec3,
     colors: [Vec4; 3],
     tangents: Option<[Vec4; 3]>,
+    two_sided: bool,
 }
 
 impl<'a> Source<'a> {
@@ -382,8 +388,9 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// `triangle` (triangle `t`) with what its samples `spacing` apart get.
-    fn facet(&self, triangle: Triangle, t: &[u32; 3], spacing: f32) -> Facet {
+    /// `triangle` (triangle `t`) with what its samples `spacing` apart get,
+    /// shaded on `two_sided`.
+    fn facet(&self, triangle: Triangle, t: &[u32; 3], spacing: f32, two_sided: bool) -> Facet {
         let p = self.p;
         let vertex = |i: usize| t[i] as usize;
         let [a, b, c] = triangle.corners;
@@ -437,6 +444,7 @@ impl<'a> Source<'a> {
             face_tangent,
             colors,
             tangents,
+            two_sided,
         }
     }
 
@@ -479,6 +487,7 @@ impl Facet {
             uv: self.uvs.map(mix2),
             uv_footprint: self.uv_footprint,
             color: mix4(self.colors),
+            two_sided: self.two_sided,
         }
     }
 }
@@ -507,6 +516,7 @@ pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
         return placement;
     }
     let sources: Vec<Source> = visible_primitives(scene, model).map(Source::new).collect();
+    let two_sided = sides::two_sided(&sources);
 
     // The area of each plane, to tell which ones are large enough for
     // their lattice: sorted by key, so a binary search finds a plane.
@@ -554,7 +564,7 @@ pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
                 continue;
             };
             if on_lattice(&tri) {
-                let facet = s.facet(tri, t, spacing);
+                let facet = s.facet(tri, t, spacing, two_sided[k][i]);
                 facet
                     .triangle
                     .lattice_points(spacing, |w| placement.samples.push(facet.sample(w)));
@@ -585,7 +595,8 @@ pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
     for run in
         kept.chunk_by(|&a, &b| candidates[a as usize].source == candidates[b as usize].source)
     {
-        let s = &sources[candidates[run[0] as usize].source as usize];
+        let source = candidates[run[0] as usize].source as usize;
+        let s = &sources[source];
         let start = placement.samples.len();
         let mut facet: Option<(u32, Facet)> = None;
         for &c in run {
@@ -594,7 +605,8 @@ pub fn place(scene: &MeshScene, model: Mat4, spacing: f32) -> Placement {
             if facet.as_ref().is_none_or(|f| f.0 != c.triangle) {
                 let t = &s.triangles()[c.triangle as usize];
                 let tri = s.triangle(t).expect("it has samples, so it has an area");
-                facet = Some((c.triangle, s.facet(tri, t, spacing)));
+                let sides = two_sided[source][c.triangle as usize];
+                facet = Some((c.triangle, s.facet(tri, t, spacing, sides)));
             }
             let [w0, w1] = c.weight;
             let f = &facet.as_ref().expect("set above").1;
