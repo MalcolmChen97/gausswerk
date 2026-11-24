@@ -1648,9 +1648,14 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     assert_eq!(doc.layers().len(), 2);
     assert_eq!(doc.layers()[1].name, "Axes");
     assert_eq!(doc.active_layer(), 1);
-    // The red row: along x, with red's coefficient up.
-    assert_eq!(doc.splats().positions[SPLATS + 1], [0.1, 0.0, 0.0]);
-    assert!(doc.splats().sh_dc[SPLATS][0] > 0.0 && doc.splats().sh_dc[SPLATS][1] < 0.0);
+    // The red row: along x, with red's coefficient up. Found by position,
+    // since `AddLayer` puts the layer's splats in Morton order.
+    let red = SPLATS
+        + doc.splats().positions[SPLATS..]
+            .iter()
+            .position(|&p| p == [0.1, 0.0, 0.0])
+            .expect("a splat at x = 0.1");
+    assert!(doc.splats().sh_dc[red][0] > 0.0 && doc.splats().sh_dc[red][1] < 0.0);
     undo(done, &mut doc);
     assert_eq!(doc.splats().len(), SPLATS);
 }
