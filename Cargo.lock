@@ -289,7 +289,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -1629,7 +1629,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4350,7 +4350,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4750,7 +4750,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5734,8 +5734,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09c726efbfd6c8cca5086f18fd1d787aca1ea4dc1ae4de2749da7f10ae758a88"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -5753,8 +5754,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp-bindgen"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7d9473de0cd5be4fe99838f5303edd24847bbe0e0af3e34714cbe37276609be"
 dependencies = [
  "anyhow",
  "heck",
@@ -5766,8 +5768,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp-macros"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e09ecc590aa68745d7400aeb99315f9f9d63b796163b03ddb76c1185ad99ec76"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5777,8 +5780,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp-wasm-core"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "383706dcf3e6a54430cb5f25fe4d740eeab5f7affce7cb38a3c4f45be4358a6a"
 dependencies = [
  "anyhow",
  "thiserror 2.0.21",
@@ -5788,8 +5792,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp-wasm-core-wasmtime"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed0ffddce7d1029208234027db0a6d2e6b7bd5bf3feb389f960bd0933a89aa11"
 dependencies = [
  "anyhow",
  "tracing",
@@ -5799,8 +5804,9 @@ dependencies = [
 
 [[package]]
 name = "wcmp-wasm-core-web"
-version = "0.1.2"
-source = "git+https://github.com/Mistale/wasm-component-model-polyfill?rev=ecd90e71428875685b111265ae045adbee09624c#ecd90e71428875685b111265ae045adbee09624c"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b060e45ee1909662c655f722f761655cc13bb0aa3e6c3afb9d7f9a7d9ed1caa"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -6059,7 +6065,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

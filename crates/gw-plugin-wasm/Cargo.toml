@@ -30,9 +30,7 @@ web-time = "1.1.0"
 # the web's host code (`cargo test -p gw-plugin-wasm --features wcmp`).
 # wcmp is the component model over the browser's own WebAssembly, with an API
 # that mirrors wasmtime's. MPL-2.0: its files stay MPL, the rest stays MIT
-# (the exception is in `deny.toml`). Built from a fork until upstream relaxes
-# its exact wasm-bindgen pin: see `[patch.crates-io]` in the workspace
-# manifest.
+# (the exception is in `deny.toml`).
 [features]
 wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
 
@@ -50,16 +48,16 @@ wasmtime = { version = "50.0.3", default-features = false, features = [
 # The WASI interfaces Rust's std imports (clocks, random, stderr), with no
 # files, network or environment granted.
 wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2"] }
-wcmp = { version = "0.1.2", optional = true }
+wcmp = { version = "0.1.3", optional = true }
 # wcmp's backend natively: wasmtime underneath, for the tests.
-wcmp-wasm-core-wasmtime = { version = "0.1.2", optional = true }
+wcmp-wasm-core-wasmtime = { version = "0.1.3", optional = true }
 # The errors host functions make on wcmp (`engine::format_err!`).
 anyhow = { version = "1.0.100", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wcmp = "0.1.2"
+wcmp = "0.1.3"
 # wcmp's backend in the browser.
-wcmp-wasm-core-web = "0.1.2"
+wcmp-wasm-core-web = "0.1.3"
 anyhow = "1.0.100"
 # Hides JavaScript Promise Integration from the backend (see `engine.rs`).
 js-sys = "0.3"

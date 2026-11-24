@@ -143,8 +143,7 @@ and in the threaded build on a worker apart, an instance of the app's module on 
 of its own (`lane.rs`), which can be ended at a format's time limit or a job's cancel
 without leaving anything of the app's locked or leaked.
 
-wcmp comes from a fork through `[patch.crates-io]` until upstream relaxes its
-wasm-bindgen pin, and is MPL-2.0, with an exception for its crates alone in `deny.toml`.
+wcmp is MPL-2.0, with an exception for its crates alone in `deny.toml`.
 
 ## Finding and keeping plugins
 

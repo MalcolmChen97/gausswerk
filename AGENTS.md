@@ -110,8 +110,7 @@ permissive: `cargo deny check licenses` enforces the allowlist in `deny.toml` (k
 `about.toml`'s `accepted` in step). Their notices are embedded in the app (Help → Licenses,
 `app/licenses.rs`, `include_str!` of `crates/gausswerk/THIRD_PARTY_LICENSES.txt`): regenerate
 that file with `cargo about` when dependencies change. The one exception is wcmp (MPL-2.0, a file-level
-copyleft, for the web's sandboxed plugins: per-crate exceptions in `deny.toml`, from a fork through
-`[patch.crates-io]` until upstream relaxes its wasm-bindgen pin). No GPL/LGPL/AGPL crates, and never copy code from the
+copyleft, for the web's sandboxed plugins: per-crate exceptions in `deny.toml`). No GPL/LGPL/AGPL crates, and never copy code from the
 original Inria 3DGS repos (graphdeco-inria/gaussian-splatting, diff-gaussian-rasterization)
 or their forks (e.g. Mip-Splatting): their license is non-commercial research only. Using
 their file layouts and published maths is fine. Code copied from permissive projects keeps

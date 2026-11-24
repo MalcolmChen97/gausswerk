@@ -87,8 +87,7 @@ before a plugin gets rights it wasn't given.
     apart has its own open points: its calls aren't marked, data is copied
     twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
-  - Drop the wcmp fork once upstream relaxes its wasm-bindgen pin, and `engine.rs`'s
-    `without_jspi` for an option in wcmp's backend.
+  - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
 - List the keys the active tool takes (status bar, Controls window). A tool's keys win over
   the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
   shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but

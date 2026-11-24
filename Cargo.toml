@@ -116,16 +116,6 @@ rayon = "1.12.0"
 # Must match the wgpu version eframe uses.
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 
-# wcmp 0.1.2 (the web's engine for sandboxed plugins, in gw-plugin-wasm)
-# requires wasm-bindgen 0.2.126 exactly, and wgpu needs 0.2.127 or newer; Cargo
-# builds one wasm-bindgen only. The fork relaxes that to a caret requirement,
-# and renames a file Windows can't check out; nothing else. Drop this once a
-# release of wcmp does the same.
-[patch.crates-io]
-wcmp = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
-wcmp-wasm-core-web = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
-wcmp-wasm-core-wasmtime = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "ecd90e71428875685b111265ae045adbee09624c" }
-
 [profile.dev]
 # Splat processing is heavy; keep dependencies fast even in debug builds.
 [profile.dev.package."*"]
