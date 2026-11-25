@@ -289,6 +289,68 @@ fn color_detail_keeps_colors_apart() {
 }
 
 #[test]
+fn small_splats_with_detail_outlast_large_flat_ones() {
+    // As a trained scene has them: large splats on a flat, even area, and
+    // small ones where there's texture (noisy colors). Merging the texture's
+    // loses detail, merging the flat area's loses nothing, so the texture's
+    // colors are kept better than they would be if splats were merged by
+    // how much they cover (small ones first).
+    let flat: Vec<S> = grid(20, 0.2)
+        .into_iter()
+        .map(|s| S {
+            s: Vec3::new(0.15, 0.01, 0.15),
+            ..s
+        })
+        .collect();
+    let mut seed = 1u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1 << 24) as f32
+    };
+    let texture: Vec<S> = grid(40, 0.05)
+        .into_iter()
+        .map(|s| S {
+            p: s.p + Vec3::new(5.0, 0.0, 0.0),
+            s: Vec3::new(0.04, 0.003, 0.04),
+            rgb: Vec3::new(noise(), noise(), noise()) * 0.6 + Vec3::splat(0.2),
+            ..s
+        })
+        .collect();
+    let (n_flat, n_texture) = (flat.len(), texture.len());
+    let mut doc = doc_of(&flat.into_iter().chain(texture).collect::<Vec<_>>());
+    // The texture's colors at points between its splats' centers.
+    let points: Vec<(f32, f32)> = (0..30 * 30)
+        .map(|k| (5.1 + (k % 30) as f32 * 0.06, 0.1 + (k / 30) as f32 * 0.06))
+        .collect();
+    let colors = |doc: &Document| -> Vec<Vec3> {
+        points
+            .iter()
+            .map(|&(x, z)| color_from_above(doc, x, z))
+            .collect()
+    };
+    let before = colors(&doc);
+    decimate(
+        &mut doc,
+        &mut History::default(),
+        count((n_flat + n_texture) / 2),
+    );
+    let error = before
+        .iter()
+        .zip(colors(&doc))
+        .map(|(a, b)| (*a - b).length_squared())
+        .sum::<f32>()
+        / points.len() as f32;
+    let kept_flat = live(&doc).iter().filter(|&&i| i < n_flat).count();
+    println!(
+        "texture: color error {:.4}, kept {:.2} of the flat area's splats",
+        error.sqrt(),
+        kept_flat as f32 / n_flat as f32
+    );
+    // Merged by how much they cover, as Runnalls' cost does, ~0.035.
+    assert!(error.sqrt() < 0.031, "{}", error.sqrt());
+}
+
+#[test]
 fn splats_merge_only_within_their_layer_and_selection() {
     // Two layers with splats in the same places, and one more splat that's
     // not selected: it stays, and no group mixes layers.
@@ -401,4 +463,23 @@ fn a_decimated_wall_stays_solid() {
     // Not much spills over the wall's edge (the last splats are at 5.9).
     let outside = seen_from_above(&doc, 3.0, 6.2);
     assert!(outside < 0.05, "{outside}");
+}
+
+/// The color of the live splats of `doc` at `(x, z)`, seen along -Y: each
+/// splat's color weighted by how much it covers there (the splats are all
+/// in one plane, so none is in front).
+fn color_from_above(doc: &Document, x: f32, z: f32) -> Vec3 {
+    let (mut sum, mut total) = (Vec3::ZERO, 0.0);
+    for i in live(doc) {
+        let c = covariance(doc, i);
+        let p = Vec3::from(doc.splats().positions[i]);
+        let d = Vec2::new(x - p.x, z - p.z);
+        let (a, b, cc) = (c.x_axis.x, c.x_axis.z, c.z_axis.z);
+        let det = a * cc - b * b;
+        let q = (cc * d.x * d.x - 2.0 * b * d.x * d.y + a * d.y * d.y) / det;
+        let w = sigmoid(doc.splats().opacities[i]) * (-0.5 * q).exp();
+        sum += (Vec3::splat(0.5) + Vec3::from(doc.splats().sh_dc[i]) * SH_C0) * w;
+        total += w;
+    }
+    sum / total.max(1e-12)
 }

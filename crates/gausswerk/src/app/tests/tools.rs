@@ -283,8 +283,13 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
 /// Decimates a real splat scene and compares views before and after:
 /// `GAUSSWERK_TEST_SPLATS=scene.spz cargo test --release -p gausswerk -- --ignored real_splats_decimate --nocapture`.
 /// Optional: `GAUSSWERK_TEST_SHARE` (0.1), `GAUSSWERK_TEST_COLOR` (color detail, 2),
-/// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1),
+/// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1), `GAUSSWERK_TEST_TARGET`
+/// (`x,y,z`, the point the views orbit), `GAUSSWERK_TEST_PITCH` (radians, 0),
+/// `GAUSSWERK_TEST_YAWS` (`a,b,..` in radians: the views, `0,1.6,3.14` by default),
 /// `GAUSSWERK_TEST_SHOTS=<dir>` saves the views.
+///
+/// PSNR is over the pixels either image shows splats in, so empty background
+/// doesn't count.
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_SPLATS"]
 fn real_splats_decimate() {
@@ -294,12 +299,33 @@ fn real_splats_decimate() {
     };
     let env =
         |name: &str, default: f32| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+    let list = |name: &str| -> Option<Vec<f32>> {
+        let v = std::env::var(name).ok()?;
+        Some(
+            v.split(',')
+                .map(|x| x.trim().parse().expect(name))
+                .collect(),
+        )
+    };
     let imported = gw_io::read_any(&path, &std::fs::read(&path).unwrap()).unwrap();
+    // The background (a gradient), from a view of nothing.
+    let background = {
+        let Some(mut empty) = harness_with(SplatCloud::default()) else {
+            return;
+        };
+        empty.render().expect("render")
+    };
     let Some(mut harness) = harness_with(imported.cloud) else {
         return;
     };
-    harness.state_mut().camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
-    let views = [0.0f32, 1.6, std::f32::consts::PI];
+    let camera = &mut harness.state_mut().camera;
+    camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
+    camera.pitch = env("GAUSSWERK_TEST_PITCH", 0.0);
+    if let Some(t) = list("GAUSSWERK_TEST_TARGET") {
+        camera.target = glam::Vec3::new(t[0], t[1], t[2]);
+    }
+    eprintln!("target {}, distance {}", camera.target, camera.distance);
+    let views = list("GAUSSWERK_TEST_YAWS").unwrap_or(vec![0.0, 1.6, std::f32::consts::PI]);
     let shoot = |harness: &mut Harness<'_, GausswerkApp>, what: &str| {
         let mut images = Vec::new();
         for (k, yaw) in views.iter().enumerate() {
@@ -329,24 +355,34 @@ fn real_splats_decimate() {
     harness.state_mut().execute(Box::new(command));
     let after = shoot(&mut harness, "after");
 
-    // PSNR over the viewport, per view.
+    // PSNR over the viewport's scene pixels, per view and over all.
     let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
+    let empty = |p: [u8; 4], x, y| {
+        let b = background.get_pixel(x, y).0;
+        (0..3).all(|c| p[c].abs_diff(b[c]) <= 2)
+    };
+    let psnr = |sum: f64, n: usize| 10.0 * (255.0f64.powi(2) / (sum / n as f64)).log10();
+    let (mut total, mut count) = (0.0f64, 0usize);
     for (k, (a, b)) in before.iter().zip(&after).enumerate() {
         let (mut sum, mut n) = (0.0f64, 0usize);
         for (x, y, p) in a.enumerate_pixels() {
-            if !view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5)) {
+            let q = b.get_pixel(x, y);
+            if !view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
+                || empty(p.0, x, y) && empty(q.0, x, y)
+            {
                 continue;
             }
-            let q = b.get_pixel(x, y);
             for c in 0..3 {
                 let d = f64::from(p.0[c]) - f64::from(q.0[c]);
                 sum += d * d;
             }
             n += 3;
         }
-        let psnr = 10.0 * (255.0f64.powi(2) / (sum / n as f64)).log10();
-        eprintln!("view {k}: {psnr:.1} dB");
+        eprintln!("view {k}: {:.2} dB over {} pixels", psnr(sum, n), n / 3);
+        total += sum;
+        count += n;
     }
+    eprintln!("all views: {:.2} dB", psnr(total, count));
 }
 
 /// Display color (view-independent) of the grid splat nearest (x, y).

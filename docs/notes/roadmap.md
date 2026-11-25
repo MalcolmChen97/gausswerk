@@ -117,12 +117,15 @@ before a plugin gets rights it wasn't given.
 
 Asked for after a big-to-small bake came out as polka dots. The refit is done.
 
-- A merge cost from the coverage/color error of the fitted merge, instead of Runnalls.
-  Runnalls grows with mass, so all groups end up the same size; flat areas should get big,
-  stretched splats and detail small ones.
-- Refit merged colors too.
-- Bake dense → decimate to a final budget in one job (adaptive bake). The dense bake is
-  big, so maybe per part.
+- The merge cost leaves out view-dependent color (SH rest): highlights merge as readily
+  as flat color.
+- A splat's weight in the merge cost is a compromise between counting splats and
+  counting area (`AREA_POWER`). Weighting by how large each shows in the views it's seen
+  from (a capture's cameras, where there is one) would judge close-ups and far views each
+  by their own.
+- Refine the merged splats against views of the original splats, as the mesh bake's
+  Refine does against the mesh: merged colors (DC and SH rest) are averages, which only
+  training fixes.
 
 ### Fill
 

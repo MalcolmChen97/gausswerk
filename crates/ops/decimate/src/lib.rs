@@ -12,12 +12,25 @@
 //! what the originals did: fitted one by one, overlapping splats leave the
 //! surface thinner between their centers (polka dots).
 //!
-//! Which pairs merge first is decided by Runnalls' cost (2007), an upper
-//! bound on how far the merged Gaussian is from the two it replaces:
-//! `½ (m·ln|Σ| − mₐ·ln|Σₐ| − m_b·ln|Σ_b|)`. Overlapping, similar splats
-//! cost little; ones far apart for their size, or crossing at an angle,
-//! cost a lot, and heavy (large, opaque) splats more than faint ones. A
-//! similar term for the spread of colors keeps color edges.
+//! Which pairs merge first is decided by how much detail a merge loses,
+//! so that flat, even areas end up with few large splats and detail keeps
+//! many small ones. Two terms, each counted per splat merged:
+//!
+//! - Color: how far the splats' colors are from the merged one's, squared
+//!   and summed (Ward's increase in the within-group error,
+//!   `wₐ·w_b / (wₐ + w_b) · |cₐ − c_b|²`). Merging two groups of the same
+//!   color costs nothing for color, however large they are.
+//! - Blur: how much larger the merged splat is than the ones it replaces,
+//!   as `w·ln S − wₐ·ln Sₐ − w_b·ln S_b` for surface areas `S`. Stacked
+//!   splats cost nothing to merge, neighbours a little, and ones far apart
+//!   for their size, or crossing at an angle (a thick merged splat), more.
+//!
+//! A splat's errors count by its weight `w`: its opacity times its area to
+//! the power [`AREA_POWER`]. Counting by area alone (what a far view sees)
+//! would make small splats cheap to merge, and a trained scene is made of
+//! small splats where it has detail; counting splats alone would make
+//! large ones cheap. Both terms grow as fast as the splats' weights, so
+//! large and small splats are judged alike for what they lose.
 //!
 //! Merging runs in rounds: every group of splats finds its cheapest
 //! neighbour (by k-d tree), then the cheapest pairs merge, each group at
@@ -87,13 +100,16 @@ const NEIGHBOURS: usize = 8;
 /// At most this share of the groups merge in one round, so a round's
 /// cheapest merges go first and later ones see the merged result.
 const ROUND_SHARE: f32 = 0.25;
-/// Covariances are widened by this share of the larger one's mean variance
-/// before taking log-determinants: flat splats have (almost) no thickness,
-/// which would make tiny differences in it count without bound.
-const REGULARIZE: f64 = 0.01;
-/// A color difference (display units, 0..1) of about this much costs as
-/// much as merging two touching splats.
-const COLOR_TOLERANCE: f64 = 0.05;
+/// The color term's weight per unit of `color_detail`, the blur term's
+/// being 1: at the default color detail (2), a color difference of about
+/// 0.3 (display RGB distance) costs as much as merging two touching splats.
+/// Lower, decimated scenes lose color detail; higher, shapes: both lose
+/// PSNR (`real_splats_decimate`).
+const COLOR_WEIGHT: f64 = 6.7;
+/// The power of its area that a splat's weight grows with: see the module
+/// docs. 0.4 does better than counting splats or area, by PSNR in views
+/// from close to the scene and from far.
+const AREA_POWER: f32 = 0.4;
 /// The SH degree-0 basis constant: display color = 0.5 + C0 · DC.
 const SH_C0: f32 = 0.282_094_8;
 
@@ -118,10 +134,6 @@ impl Sym {
         )
     }
 
-    fn trace(self) -> f32 {
-        self.0[0] + self.0[3] + self.0[5]
-    }
-
     /// `a · wa + b · wb + d dᵀ · wd`.
     fn blend(a: Self, wa: f32, b: Self, wb: f32, d: Vec3, wd: f32) -> Self {
         let outer = [
@@ -137,12 +149,25 @@ impl Sym {
         }))
     }
 
-    /// `ln det(self + eps2 · I)`, in f64.
-    fn log_det(self, eps2: f64) -> f64 {
+    /// The eigenvalues, largest first (in f64: the smallest of a flat
+    /// splat's is many orders of magnitude below the others).
+    fn eigenvalues(self) -> [f64; 3] {
         let [xx, xy, xz, yy, yz, zz] = self.0.map(f64::from);
-        let (xx, yy, zz) = (xx + eps2, yy + eps2, zz + eps2);
-        let det = xx * (yy * zz - yz * yz) - xy * (xy * zz - xz * yz) + xz * (xy * yz - yy * xz);
-        det.max(1e-300).ln()
+        let off = xy * xy + xz * xz + yz * yz;
+        let q = (xx + yy + zz) / 3.0;
+        let (dx, dy, dz) = (xx - q, yy - q, zz - q);
+        let p2 = dx * dx + dy * dy + dz * dz + 2.0 * off;
+        if p2 <= 1e-30 * q * q {
+            return [q; 3];
+        }
+        // The trigonometric solution of the characteristic cubic.
+        let p = (p2 / 6.0).sqrt();
+        let det = dx * (dy * dz - yz * yz) - xy * (xy * dz - yz * xz) + xz * (xy * yz - dy * xz);
+        let r = (det / (2.0 * p * p * p)).clamp(-1.0, 1.0);
+        let phi = r.acos() / 3.0;
+        let largest = q + 2.0 * p * phi.cos();
+        let smallest = q + 2.0 * p * (phi + 2.0 * std::f64::consts::FRAC_PI_3).cos();
+        [largest, 3.0 * q - largest - smallest, smallest]
     }
 }
 
@@ -157,8 +182,10 @@ struct Blob {
     mass: f32,
     /// SH DC color, mass-weighted mean.
     dc: Vec3,
-    /// Mass-weighted variance of the display color (summed over channels).
-    color_var: f32,
+    /// How much the group's errors count (see the module docs), summed.
+    weight: f32,
+    /// The log of the group's surface area.
+    log_area: f32,
     layer: u16,
 }
 
@@ -184,12 +211,14 @@ impl Blob {
         let alpha = (sigmoid(splats.opacities[i]) * dim).clamp(1e-6, 0.999);
         let area = surface(s);
         let mass = (alpha * area).max(1e-30);
+        let weight = alpha * (area * scale2).powf(AREA_POWER);
         let blob = Self {
             mean: splats.positions[i].into(),
             cov: Sym::from_mat3(rs * rs.transpose()),
             mass: mass * scale2,
             dc: splats.sh_dc[i].into(),
-            color_var: 0.0,
+            weight,
+            log_area: area.ln(),
             layer,
         };
         (blob, Own { alpha, mass })
@@ -200,39 +229,32 @@ impl Blob {
         let mass = self.mass + other.mass;
         let (wa, wb) = (self.mass / mass, other.mass / mass);
         let d = other.mean - self.mean;
-        let dc = other.dc - self.dc;
+        let cov = Sym::blend(self.cov, wa, other.cov, wb, d, wa * wb);
+        let weight = self.weight + other.weight;
+        let s = cov.eigenvalues().map(|l| l.max(0.0).sqrt());
+        let area = s[0] * s[1] + s[0] * s[2] + s[1] * s[2];
         Self {
             mean: self.mean + d * wb,
-            cov: Sym::blend(self.cov, wa, other.cov, wb, d, wa * wb),
+            cov,
             mass,
-            dc: self.dc + dc * wb,
-            color_var: self.color_var * wa
-                + other.color_var * wb
-                + (dc * SH_C0).length_squared() * wa * wb,
+            dc: self.dc + (other.dc - self.dc) * wb,
+            weight,
+            log_area: area.max(1e-300).ln() as f32,
             layer: self.layer,
         }
     }
 
-    /// Runnalls' cost of merging the two (see the module docs), plus the
-    /// same for their colors times `color_weight`.
+    /// The cost of merging the two (see the module docs), with the color
+    /// term weighted by `color_weight`.
     fn merge_cost(&self, other: &Self, color_weight: f64) -> f32 {
         let merged = self.merge(other);
-        let (ma, mb, m) = (
-            f64::from(self.mass),
-            f64::from(other.mass),
-            f64::from(merged.mass),
-        );
-        let spread = f64::from(self.cov.trace().max(other.cov.trace())) / 3.0;
-        let eps2 = (REGULARIZE * spread).max(1e-30);
-        let shape = m * merged.cov.log_det(eps2)
-            - ma * self.cov.log_det(eps2)
-            - mb * other.cov.log_det(eps2);
-        let t2 = COLOR_TOLERANCE * COLOR_TOLERANCE;
-        let color_ln = |v: f32| (t2 + f64::from(v)).ln();
-        let color = m * color_ln(merged.color_var)
-            - ma * color_ln(self.color_var)
-            - mb * color_ln(other.color_var);
-        (0.5 * (shape + color_weight * color)).max(0.0) as f32
+        let (wa, wb) = (f64::from(self.weight), f64::from(other.weight));
+        let dc = ((self.dc - other.dc) * SH_C0).as_dvec3();
+        let color = wa * wb / (wa + wb) * dc.length_squared();
+        // `w·ln S − wₐ·ln Sₐ − w_b·ln S_b`, without its large terms.
+        let grown = |b: &Self| f64::from(merged.log_area - b.log_area);
+        let blur = wa * grown(self) + wb * grown(other);
+        (color_weight * color + blur.max(0.0)) as f32
     }
 }
 
@@ -349,7 +371,7 @@ impl DecimateSource {
     ) -> Result<DecimateSplats, Cancelled> {
         let n = self.blobs.len();
         let target = settings.budget.target(n);
-        let color_weight = f64::from(settings.color_detail.max(0.0));
+        let color_weight = COLOR_WEIGHT * f64::from(settings.color_detail.max(0.0));
         let mut blobs = self.blobs.clone();
         // Each splat's group, as a union-find forest: merging j into i sets
         // `parent[j] = i`, and blobs[i] becomes the merged group.

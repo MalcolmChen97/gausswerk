@@ -10,6 +10,13 @@ only.
 
 ### Changed
 
+- **Decimate keeps small details.** Merges are chosen by how much detail they lose: the
+  colors merged away and how much larger the merged splat is than the ones it replaces,
+  counted per splat rather than by how much each covers. Small splats, which a trained
+  scene has where it has detail, are no longer merged first for being small, and flat,
+  even areas give up more of theirs: on a scanned porch decimated to a quarter, close-ups
+  of small objects come out about 2 dB closer to the original, and whole views about
+  1 dB. Mesh to Splats merges its oversampled bake the same way.
 - **Mesh to Splats bakes the shade of the scene's splats.** Splat layers that cast
   contact shadows block the sun and the sky in the bake as they do for meshes in the
   viewport: an object baked under a captured tree or inside a captured room comes out
