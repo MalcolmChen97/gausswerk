@@ -233,7 +233,7 @@ impl GausswerkApp {
             && doc.id() == id
             && doc.revision() == revision
         {
-            self.history.undo(doc);
+            super::undo_in(&mut self.history, doc, &mut self.events);
         }
     }
 }

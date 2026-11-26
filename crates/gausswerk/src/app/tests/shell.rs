@@ -731,6 +731,79 @@ fn the_options_bar_can_notify_and_pick_another_tool() {
     assert!(app.toasts.texts().contains(&"Handed off"));
 }
 
+/// A panel that's never shown, recording the events it's told of.
+#[derive(Default)]
+struct Listener {
+    heard: std::rc::Rc<std::cell::RefCell<Vec<gw_plugin_api::AppEvent>>>,
+}
+
+impl gw_plugin_api::Panel for Listener {
+    fn title(&self) -> &str {
+        "Listener"
+    }
+
+    fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
+
+    fn on_events(&mut self, events: &[gw_plugin_api::AppEvent]) {
+        self.heard.borrow_mut().extend_from_slice(events);
+    }
+}
+
+/// Every plugin component hears what happened, shown or not: an edit, its
+/// undo and redo by name, a tool picked, the scene closed and another opened.
+#[test]
+fn plugins_hear_what_happens_shown_or_not() {
+    use gw_plugin_api::AppEvent;
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let listener = Listener::default();
+    let heard = std::rc::Rc::clone(&listener.heard);
+    harness.state_mut().registry.register_panel(listener);
+    harness.step();
+    heard.borrow_mut().clear();
+
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let name = harness
+        .state_mut()
+        .history
+        .undo_name()
+        .expect("Select All is an edit")
+        .to_owned();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+    pick_tool(&mut harness, "Lattice");
+    harness.state_mut().clear_scene();
+    harness.step();
+    harness
+        .state_mut()
+        .set_document("grid.ply".into(), Document::new(grid_cloud(), "grid"));
+    harness.step();
+    harness.step();
+
+    let heard = heard.borrow();
+    let edits: Vec<&AppEvent> = heard
+        .iter()
+        .filter(|e| e.changes_document() || e.replaces_document())
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            &AppEvent::Edited { name: name.clone() },
+            &AppEvent::Undone { name: name.clone() },
+            &AppEvent::Redone { name },
+            &AppEvent::Closed,
+            &AppEvent::Opened {
+                name: "grid.ply".into()
+            },
+        ]
+    );
+    assert!(heard.contains(&AppEvent::ToolChanged {
+        tool: Some("Lattice".into())
+    }));
+}
+
 /// A key a tool takes without listing it as claimed in its `keys` stays the
 /// app's: Delete still deletes the selection.
 #[test]

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
+use gw_plugin_api::{AppEvent, ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::toasts::Notice;
@@ -197,6 +197,7 @@ impl GausswerkApp {
         match result {
             Ok(path) => {
                 self.project.saved = saving;
+                self.events.push(AppEvent::Saved { path: path.clone() });
                 // Natively that's the full path: Save Project writes there next.
                 #[cfg(not(target_arch = "wasm32"))]
                 {

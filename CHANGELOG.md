@@ -77,6 +77,10 @@ only.
   another.
 - **Breaking: `ToolAction` gains `Notify` and `SetTool`**: only code that matches on
   `ToolAction` needs new arms.
+- **Plugins hear what happens: `on_events(events)`** on `Tool`, `Panel`, `MenuItem` and
+  `FrameHook` is called at the start of a frame with the `AppEvent`s since the last
+  one (a scene opened or closed; an edit made, undone or redone, by name; a project
+  saved; another tool picked), whether or not the part is shown or active.
 - **The kit's `Slot<T>`** hands a job's result back to the panel that started it (put in
   `JobOutput::then`, read in `ui`), and **`PerEdit<V, K>`** keeps a value worked out from
   the document until the document changes.

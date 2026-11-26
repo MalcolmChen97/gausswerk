@@ -214,6 +214,20 @@ menu item has a context only while `run` runs. `after_frame` comes after the edi
 place to hand `doc.snapshot()` to another thread. Most compiled-in plugins need neither:
 background work with a follow-up is a job (below).
 
+### Events
+
+Tools, panels, menu items and frame hooks each have `on_events(&mut self, events)`,
+called at the start of a frame with what happened since the last call, whether or not
+they're shown or active: a panel that's closed hears of an edit as an open one does.
+An `AppEvent` is `Opened { name }` (a scene became the document, in place of the one
+before), `Closed`, `Edited { name }`, `Undone { name }`, `Redone { name }` (by the
+edit's name, as the History panel shows it), `Saved { path }` (as a project) or
+`ToolChanged { tool }`; more kinds may come, so a `match` needs a `_` arm.
+`replaces_document()` and `changes_document()` group them. There's no context in
+`on_events`: note what you need, and act on it in your next `ui`, `update`, `run` or
+`frame`. Dropping what you keep about a document once it's replaced is the usual use;
+for a value worked out from the document, a kit `PerEdit` (below) is simpler.
+
 ### File formats
 
 A `SplatFormat` has a `name`, `extensions` (it saves with the first), `read` and/or
@@ -644,8 +658,8 @@ in another language, use your linker or `wasm-tools`.
 
 - Render passes of a plugin's own: plugins can't run shaders on meshes or the image, nor
   compute passes with buffers of their own (`docs/design/plugin-gpu.md` has the plan).
-- Sandboxed plugins have no project formats, splat formats can't fetch other files, and
-  tools can't use Escape.
+- Sandboxed plugins have no project formats, splat formats can't fetch other files,
+  tools can't use Escape, and none of their parts hear events (`on_events`).
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

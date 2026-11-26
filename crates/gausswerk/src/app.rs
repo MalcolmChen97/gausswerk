@@ -43,7 +43,7 @@ use gw_core::faces::FaceCounts;
 use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
 use gw_core::{Command, DepthLimit, Document, History, SplatCloud, StateCounts};
-use gw_plugin_api::{Busy, CameraMove, ToolAction};
+use gw_plugin_api::{AppEvent, Busy, CameraMove, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
@@ -124,6 +124,9 @@ pub struct GausswerkApp {
     /// The document revision `shared.counts` and `meshes.drawn_faces` were
     /// taken at.
     counted_revision: Option<u64>,
+    /// What happened since the plugins were last told
+    /// ([`Self::deliver_events`]).
+    events: Vec<AppEvent>,
     /// What the GPU's mesh cache and the face highlights were last made
     /// from.
     meshes: frame::MeshCaches,
@@ -301,6 +304,7 @@ impl GausswerkApp {
             target: target::Target::default(),
             viewport: viewport_tab::ViewportTab::default(),
             counted_revision: None,
+            events: Vec::new(),
             meshes: frame::MeshCaches::default(),
             soft_field: None,
             project: project::ProjectState::default(),
@@ -448,6 +452,7 @@ impl GausswerkApp {
         // Just opened: nothing to save yet.
         self.project.saved = Some((doc.id(), doc.revision()));
         self.document = Some(Arc::new(doc));
+        self.events.push(AppEvent::Opened { name: name.clone() });
         self.project.file_name = name;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
         self.sync_gpu();
@@ -456,6 +461,9 @@ impl GausswerkApp {
     /// Closes the scene, back to the welcome screen, without asking (File →
     /// Close asks about unsaved changes first: [`Self::close_scene`]).
     fn clear_scene(&mut self) {
+        if self.document.is_some() {
+            self.events.push(AppEvent::Closed);
+        }
         self.forget_scene();
         self.document = None;
         self.project.saved = None;
@@ -484,7 +492,9 @@ impl GausswerkApp {
 
     fn execute(&mut self, command: Box<dyn Command>) {
         if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
+            let name = command.name().to_owned();
             self.history.execute(doc, command);
+            self.events.push(AppEvent::Edited { name });
         }
     }
 
@@ -783,7 +793,7 @@ impl GausswerkApp {
         if self.can_edit()
             && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
         {
-            self.history.undo(doc);
+            undo_in(&mut self.history, doc, &mut self.events);
         }
     }
 
@@ -791,8 +801,37 @@ impl GausswerkApp {
         if self.can_edit()
             && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
         {
-            self.history.redo(doc);
+            let name = self.history.redo_name().map(str::to_owned);
+            if self.history.redo(doc)
+                && let Some(name) = name
+            {
+                self.events.push(AppEvent::Redone { name });
+            }
         }
+    }
+
+    /// Tells every tool, panel, menu item and frame hook what happened
+    /// since the last call ([`AppEvent`]), whether or not it's shown.
+    fn deliver_events(&mut self, ctx: &egui::Context) {
+        if self.events.is_empty() {
+            return;
+        }
+        let events = std::mem::take(&mut self.events);
+        for tool in self.registry.tools_mut() {
+            tool.on_events(&events);
+        }
+        for panel in self.registry.panels_mut() {
+            panel.on_events(&events);
+        }
+        for item in self.registry.menu_items_mut() {
+            item.on_events(&events);
+        }
+        for hook in self.registry.frame_hooks_mut() {
+            hook.on_events(&events);
+        }
+        // What they do about them is in the next frame's `ui`s and
+        // `update`s, which wouldn't come without input otherwise.
+        ctx.request_repaint();
     }
 
     fn active_tool_mut(&mut self) -> Option<&mut dyn gw_plugin_api::Tool> {
@@ -837,6 +876,9 @@ impl GausswerkApp {
         }
         self.active_tool = tool;
         self.shared.active_tool = tool.map(|i| self.registry.tools_mut()[i].name().to_owned());
+        self.events.push(AppEvent::ToolChanged {
+            tool: self.shared.active_tool.clone(),
+        });
         if let Some(i) = tool
             && let Some(key) = self.registry.tools_mut()[i].shortcut()
         {
@@ -1083,6 +1125,16 @@ impl GausswerkApp {
 /// Asks for a folder, with a title saying what for.
 type FolderPicker = Box<dyn FnMut(&str) -> Option<std::path::PathBuf>>;
 
+/// Undoes the last edit in `history`, noting it in `events`.
+fn undo_in(history: &mut History, doc: &mut Document, events: &mut Vec<AppEvent>) {
+    let name = history.undo_name().map(str::to_owned);
+    if history.undo(doc)
+        && let Some(name) = name
+    {
+        events.push(AppEvent::Undone { name });
+    }
+}
+
 /// The native folder dialog. The web has no folders to read thousands of
 /// files from.
 fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
@@ -1144,6 +1196,9 @@ impl eframe::App for GausswerkApp {
         {
             ctx.request_repaint();
         }
+        // After what this frame opened or edited so far, before the tools
+        // and panels run.
+        self.deliver_events(&ctx);
         // After the sync, which shows the scene summary when splats change.
         if let Some((notice, message, edited)) = job_message {
             self.notify(notice, message);
@@ -1206,6 +1261,10 @@ impl eframe::App for GausswerkApp {
         let doc = self.document.as_deref();
         for hook in self.registry.frame_hooks_mut() {
             hook.after_frame(&ctx, doc);
+        }
+        if !self.events.is_empty() {
+            // For the next frame to tell the plugins.
+            ctx.request_repaint();
         }
     }
 

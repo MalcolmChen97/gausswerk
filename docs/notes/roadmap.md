@@ -65,6 +65,8 @@ Docs: `docs/plugins.md`.
 - WGSL per-splat filters.
 - Values and colors, settings between sessions, plugin data in documents.
 - Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
+- Events (`on_events`): scenes opened and closed, edits made, undone and redone, project
+  saves and tool changes, told to every part, shown or not.
 
 **In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, in every release
 build: wasmtime on the desktop, wcmp on the web, where calls aren't stopped at their time
@@ -91,6 +93,9 @@ before a plugin gets rights it wasn't given.
 - Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
   they show in the Controls window but not the status bar: descriptions would need a
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
+- Events don't say what an edit changed (splats, states, layers, meshes): the app takes
+  the document's dirty marks for the GPU, so it would keep a copy for plugins.
+- Sandboxed plugins hear no events: an exported interface of their own, within WIT 0.2.x.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection

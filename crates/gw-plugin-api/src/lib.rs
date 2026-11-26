@@ -254,6 +254,12 @@ pub trait Tool {
     fn redo(&mut self) -> bool {
         false
     }
+
+    /// Called at the start of a frame with what happened since the last
+    /// call (see [`AppEvent`]), whether or not the tool is active. There's no
+    /// document to edit here (after [`AppEvent::Closed`] there's none at
+    /// all): note what's needed and act on it in the next call that has one.
+    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// The options shared by all tools that [`Tool::shared_options`] can show,
@@ -552,6 +558,12 @@ pub trait MenuItem {
     /// Settings saved by [`Self::save_settings`] in an earlier session.
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
+
+    /// Called at the start of a frame with what happened since the last
+    /// call (see [`AppEvent`]), whether or not the item is in a menu that is open. There's no
+    /// document to edit here (after [`AppEvent::Closed`] there's none at
+    /// all): note what's needed and act on it in the next call that has one.
+    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// Work a plugin does every frame, outside its tools, panels and menu
@@ -573,6 +585,59 @@ pub trait FrameHook {
     /// of it (`doc.snapshot()`) isn't held while the frame's edits are made,
     /// which would make them copy what they change.
     fn after_frame(&mut self, _ui: &egui::Context, _doc: Option<&Document>) {}
+
+    /// Called at the start of a frame with what happened since the last
+    /// call (see [`AppEvent`]), whether or not a document is loaded. There's no
+    /// document to edit here (after [`AppEvent::Closed`] there's none at
+    /// all): note what's needed and act on it in the next call that has one.
+    fn on_events(&mut self, _events: &[AppEvent]) {}
+}
+
+/// What happened in the app, handed to every tool, panel, menu item and
+/// frame hook through their `on_events` (such as [`Panel::on_events`]) at
+/// the start of the frame after it, whether or not they're shown or
+/// active: for acting on what happened, such as dropping what a plugin
+/// keeps about a document once it's closed. For a value worked out from
+/// the document, the kit's `PerEdit` is simpler: it's worked out again
+/// once the document has changed, however it did.
+///
+/// It may gain kinds: a plugin's `match` needs a `_` arm.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    /// A scene became the document, in place of the one before if any: a
+    /// file or project opened, or a new scene. `name`: its file's.
+    Opened { name: String },
+    /// The scene was closed: there's no document now.
+    Closed,
+    /// An edit was made, named as the History panel names it.
+    Edited { name: String },
+    /// The edit named `name` was undone.
+    Undone { name: String },
+    /// The edit named `name` was made again.
+    Redone { name: String },
+    /// The scene was saved as a project. `path`: natively its full path,
+    /// on the web its file name. (An export leaves it unsaved, so it isn't
+    /// one of these.)
+    Saved { path: String },
+    /// Another tool became the active one, or none: `tool`, its name.
+    ToolChanged { tool: Option<String> },
+}
+
+impl AppEvent {
+    /// Whether the document is another one, or gone: what a plugin keeps
+    /// about the one before is for a document no longer there.
+    pub fn replaces_document(&self) -> bool {
+        matches!(self, Self::Opened { .. } | Self::Closed)
+    }
+
+    /// Whether the document was changed: an edit made, undone or redone.
+    pub fn changes_document(&self) -> bool {
+        matches!(
+            self,
+            Self::Edited { .. } | Self::Undone { .. } | Self::Redone { .. }
+        )
+    }
 }
 
 /// The platform's clipboard commands; see [`MenuItem::clipboard`].
@@ -661,6 +726,12 @@ pub trait Panel {
     /// Settings saved by [`Self::save_settings`] in an earlier session.
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
+
+    /// Called at the start of a frame with what happened since the last
+    /// call (see [`AppEvent`]), whether or not the panel is shown. There's no
+    /// document to edit here (after [`AppEvent::Closed`] there's none at
+    /// all): note what's needed and act on it in the next call that has one.
+    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// What [`Panel::viewport_overlay`] and [`Tool::viewport_overlay`] draw with.
