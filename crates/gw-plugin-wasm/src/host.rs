@@ -207,7 +207,7 @@ pub(crate) struct State {
     pub wasi: WasiCtx,
     /// Its stderr, logged a line at a time.
     #[cfg(wcmp)]
-    pub stderr: crate::wasi::StderrLines,
+    pub stderr: crate::stderr::StderrLines,
     pub table: ResourceTable,
     /// The memory limit. wcmp has none yet.
     #[cfg(not(wcmp))]

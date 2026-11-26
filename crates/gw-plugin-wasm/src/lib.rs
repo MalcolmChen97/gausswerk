@@ -57,6 +57,7 @@ mod panel;
 mod rights;
 #[cfg(wcmp)]
 mod side;
+mod stderr;
 mod tool;
 #[cfg(wcmp)]
 mod wasi;
@@ -845,11 +846,14 @@ pub(crate) struct Template {
 fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
     State {
         name: name.to_owned(),
-        // Nothing granted but stderr, so a guest's panic message shows.
+        // Nothing granted but stderr, which goes to the log, so a guest's
+        // panic message shows tagged with its name.
         #[cfg(not(wcmp))]
-        wasi: WasiCtxBuilder::new().inherit_stderr().build(),
+        wasi: WasiCtxBuilder::new()
+            .stderr(stderr::LoggedStderr::new(name))
+            .build(),
         #[cfg(wcmp)]
-        stderr: wasi::StderrLines::new(name),
+        stderr: stderr::StderrLines::new(name),
         table: ResourceTable::new(),
         #[cfg(not(wcmp))]
         limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),

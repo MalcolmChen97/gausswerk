@@ -66,71 +66,13 @@ pub(crate) fn add_to_linker(linker: &mut Linker<State>) -> engine::Result<()> {
     bindings::StandIns::add_to_linker::<State, engine::HasSelf<State>>(linker, |state| state)
 }
 
-/// How much a write may hand over at once.
-const WRITE_BUDGET: u64 = 1 << 16;
+/// How much a write may hand over at once, as WASI counts.
+const WRITE_BUDGET: u64 = crate::stderr::WRITE_BUDGET as u64;
 
 /// When the clocks started: the monotonic clock counts from here.
 fn start() -> Instant {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     *START.get_or_init(Instant::now)
-}
-
-/// What a plugin wrote to stderr since its last whole line. Rust's std
-/// writes a line in pieces (a panic's location and its message, each of
-/// `eprintln!`'s arguments), a write each, and the log should get whole
-/// lines: they're logged as their ends come, and what's left when the
-/// store goes (a plugin that stopped mid-line) then.
-pub(crate) struct StderrLines {
-    /// The plugin's file name, to tag its lines.
-    name: String,
-    line: Vec<u8>,
-}
-
-impl StderrLines {
-    /// A line longer than this is logged in parts.
-    const MAX: usize = 4096;
-
-    pub(crate) fn new(name: &str) -> Self {
-        Self {
-            name: name.to_owned(),
-            line: Vec::new(),
-        }
-    }
-
-    /// Adds `contents`, returning the lines it ended.
-    fn push(&mut self, contents: &[u8]) -> Vec<String> {
-        self.line.extend_from_slice(contents);
-        let mut lines = Vec::new();
-        while let Some(end) = self.line.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.line.drain(..=end).collect();
-            lines.push(text(&line));
-        }
-        if self.line.len() > Self::MAX {
-            lines.push(text(&std::mem::take(&mut self.line)));
-        }
-        lines.retain(|line| !line.is_empty());
-        lines
-    }
-
-    fn write(&mut self, contents: &[u8]) {
-        for line in self.push(contents) {
-            log::warn!("[{}] {line}", self.name);
-        }
-    }
-}
-
-impl Drop for StderrLines {
-    fn drop(&mut self) {
-        let rest = text(&self.line);
-        if !rest.is_empty() {
-            log::warn!("[{}] {rest}", self.name);
-        }
-    }
-}
-
-/// A line's text, without its end.
-fn text(line: &[u8]) -> String {
-    String::from_utf8_lossy(line).trim_end().to_owned()
 }
 
 impl error::Host for State {}
@@ -463,36 +405,5 @@ impl terminal_stdout::Host for State {
 impl terminal_stderr::Host for State {
     fn get_terminal_stderr(&mut self) -> engine::Result<Option<Resource<TerminalOutput>>> {
         Ok(None)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stderr_is_logged_a_whole_line_at_a_time() {
-        let mut lines = StderrLines::new("p.wasm");
-        assert!(lines.push(b"panicked at src/lib.rs:5:9").is_empty());
-        assert_eq!(
-            lines.push(
-                b":
-boom"
-            ),
-            ["panicked at src/lib.rs:5:9:"]
-        );
-        assert_eq!(
-            lines.push(
-                b"
-
-note: 
-"
-            ),
-            ["boom", "note:"]
-        );
-        assert!(lines.line.is_empty());
-        let long = vec![b'x'; StderrLines::MAX + 1];
-        assert_eq!(lines.push(&long), [String::from_utf8(long).unwrap()]);
-        assert!(lines.line.is_empty());
     }
 }

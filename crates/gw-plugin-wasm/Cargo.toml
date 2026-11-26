@@ -48,6 +48,10 @@ wasmtime = { version = "50.0.3", default-features = false, features = [
 # The WASI interfaces Rust's std imports (clocks, random, stderr), with no
 # files, network or environment granted.
 wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2"] }
+# Named by the traits a plugin's stderr implements for wasmtime-wasi
+# (`stderr.rs`), which already depends on both.
+bytes = { version = "1.12.1", default-features = false }
+tokio = { version = "1.54.1", default-features = false }
 wcmp = { version = "0.1.3", optional = true }
 # wcmp's backend natively: wasmtime underneath, for the tests.
 wcmp-wasm-core-wasmtime = { version = "0.1.3", optional = true }

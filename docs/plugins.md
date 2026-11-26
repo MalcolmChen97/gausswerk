@@ -463,7 +463,9 @@ A plugin can also be a WebAssembly component that the app loads at start-up, onc
 user allows what it can do (see [Rights](#rights)). It runs in a sandbox: it can't touch
 files, the network or the app's memory, and it only reads what the app lends it. Each
 call has a time limit and the plugin a memory limit; a plugin that runs over or crashes
-is switched off, and the app carries on. The released builds, desktop and web, load them
+is switched off, and the app carries on. What it writes to stderr (`eprintln!`, a panic's
+message) goes to the app's log as warnings, a line each, tagged with its file name. The
+released builds, desktop and web, load them
 (feature `wasm-plugins`). On the web a call can't be stopped yet: one that hangs the page
 switches its plugin off at the next start, and `?safe` in the address starts without
 plugins. The design is in `docs/design/sandboxed-plugins.md`.

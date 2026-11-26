@@ -57,7 +57,13 @@ fn wgpu_options() -> WgpuConfiguration {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
-    env_logger::init();
+    // Unless RUST_LOG says otherwise: errors, and the sandboxed plugins'
+    // warnings, which carry what a plugin writes to stderr (a panic's
+    // message) and why one of its parts was left out.
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("error,gw_plugin_wasm=warn"),
+    )
+    .init();
     // Release builds have no console to print a panic to (see the top of
     // this file), so show it instead of vanishing without a word.
     if cfg!(not(debug_assertions)) {
