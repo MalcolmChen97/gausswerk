@@ -347,89 +347,44 @@ impl Targets {
         occluder_layout: &wgpu::BindGroupLayout,
         post: &PostPasses,
     ) -> Self {
-        let texture = |label, format, samples, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: samples,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
         use wgpu::TextureUsages as U;
-        let color_ms = texture(
-            "scene color (MSAA)",
-            COLOR_FORMAT,
-            SAMPLES,
+        let texture =
+            |label, format, samples, usage| texture_2d(device, label, size, format, samples, usage);
+        let view = |label, format, samples, usage| {
+            texture(label, format, samples, usage).create_view(&Default::default())
+        };
+        let (attach, sampled) = (
             U::RENDER_ATTACHMENT,
-        )
-        .create_view(&Default::default());
-        let color = texture(
-            "scene color",
-            COLOR_FORMAT,
-            1,
             U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
-        )
-        .create_view(&Default::default());
-        let depth_ms = texture(
-            "scene depth (MSAA)",
-            DEPTH_FORMAT,
-            SAMPLES,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
-        )
-        .create_view(&Default::default());
+        );
+        let color_ms = view("scene color (MSAA)", COLOR_FORMAT, SAMPLES, attach);
+        let color = view("scene color", COLOR_FORMAT, 1, sampled);
+        let depth_ms = view("scene depth (MSAA)", DEPTH_FORMAT, SAMPLES, sampled);
         let linear_depth = texture(
             "scene linear depth",
             LINEAR_DEPTH_FORMAT,
             1,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::COPY_SRC,
+            sampled | U::COPY_SRC,
         );
         let linear_view = linear_depth.create_view(&Default::default());
-        let glass_ms = texture(
-            "see-through meshes (MSAA)",
-            COLOR_FORMAT,
-            SAMPLES,
-            U::RENDER_ATTACHMENT,
-        )
-        .create_view(&Default::default());
-        let glass = texture(
-            "see-through meshes",
-            COLOR_FORMAT,
-            1,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
-        )
-        .create_view(&Default::default());
-        let glass_depth = texture(
+        let glass_ms = view("see-through meshes (MSAA)", COLOR_FORMAT, SAMPLES, attach);
+        let glass = view("see-through meshes", COLOR_FORMAT, 1, sampled);
+        let glass_depth = view(
             "see-through mesh linear depth",
             LINEAR_DEPTH_FORMAT,
             1,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+            sampled,
+        );
+        // Zero: no splats are hidden for being too near.
+        let no_near = texture_2d(
+            device,
+            "no near depth",
+            [1, 1],
+            LINEAR_DEPTH_FORMAT,
+            1,
+            U::TEXTURE_BINDING,
         )
         .create_view(&Default::default());
-        // Zero: no splats are hidden for being too near.
-        let no_near = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("no near depth"),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: LINEAR_DEPTH_FORMAT,
-                usage: U::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
         let bind = |pipeline: &wgpu::RenderPipeline, label, view: &wgpu::TextureView, binding| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -491,6 +446,31 @@ impl Targets {
             glass_depth,
         }
     }
+}
+
+/// A 2D texture `size` pixels big, without mips.
+fn texture_2d(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    samples: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
 }
 
 /// A mesh pipeline variant.

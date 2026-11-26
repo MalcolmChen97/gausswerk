@@ -58,10 +58,6 @@ fn an_inactive_tool_draws_its_overlay() {
 /// example-plugin`.)
 #[cfg(feature = "example-plugin")]
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "an end-to-end test, its steps and checks in order"
-)]
 fn the_example_plugins_panels_and_menu_item_work() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");
@@ -105,85 +101,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert_eq!(note(&harness), None);
     key(&mut harness, Key::Y, Modifiers::COMMAND);
 
-    // Its Height Filter panel: a WGSL rule run on the GPU, counting
-    // without selecting, then selecting. The grid is the plane z = 0,
-    // y from -1 to 1; the default up axis is -Y.
-    open_panel(&mut harness, "Height Filter");
-    // Off the splats, whose colors are looked at below.
-    move_dialog_aside(&mut harness, "Height Filter");
-    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
-    harness.get_by_label("Count above").click();
-    settle(&mut harness);
-    harness.step();
-    // Height 0 along -Y: the half with y < 0.
-    harness.get_by_label("5\u{a0}000 splats above");
-    assert_eq!(selected(&harness), 0);
-    harness.get_by_label("Select above").click();
-    settle(&mut harness);
-    assert_eq!(selected(&harness), 5000);
-    assert_eq!(
-        harness.state().history.undo_name(),
-        Some("Select Above Height")
-    );
-    for i in 0..10_000 {
-        let y = doc(&harness).splats().positions[i][1];
-        assert_eq!(doc(&harness).states()[i].is_selected(), y < 0.0, "{i}: {y}");
-    }
-    // Per-splat values worked out on the GPU: the heights along -Y. Rows
-    // of the grid are 2/99 apart, so the median is the row just above 0.
-    harness.get_by_label("Measure heights").click();
-    settle(&mut harness);
-    harness.run_steps(2);
-    harness.get_by_label("10\u{a0}000 splats: lowest -1.000, median 0.010, highest 1.000");
-    // Drawn: a ramp over those heights, blue at the lowest (y = 1, up being
-    // -Y) to red at the highest. Without a selection, which stays tinted.
-    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
-    harness.get_by_label("Color by height").click_accesskit();
-    harness.run_steps(3);
-    assert!(harness.state().shared.splat_colors.is_some());
-    let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
-        let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
-        let image = h.render().expect("render");
-        image.get_pixel(at.x as u32, at.y as u32).0
-    };
-    let [r, _, b, _] = color_at(&mut harness, -0.9);
-    assert!(r > 100 && r > 3 * b, "high: {r}, {b}");
-    let [r, _, b, _] = color_at(&mut harness, 0.9);
-    assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
-    harness.get_by_label("Color by height").click_accesskit();
-    harness.run_steps(2);
-    assert!(harness.state().shared.splat_colors.is_none());
-    // The selection back, for the menu item below.
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(selected(&harness), 5000);
-    // The height drawn in the scene: a see-through square on y = 0 across
-    // the splats, with an opaque outline. The edge nearer the camera is in
-    // front of the grid of splats, so it shows.
-    harness.get_by_label("Show the plane").click_accesskit();
-    harness.run_steps(3);
-    let (_, radius) = gw_core::bounds::robust_bounds(&doc(&harness).splats().positions).unwrap();
-    let front = harness.state().camera.eye().z.signum() * radius;
-    let at =
-        screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
-    let image = harness.render().expect("render");
-    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
-    assert!(
-        r > 200 && (130..230).contains(&g) && b < 120,
-        "outline: {r}, {g}, {b}"
-    );
-    // Drawn only while the dialog is open.
-    close_dialog(&mut harness, "Height Filter");
-    harness.run_steps(2);
-    let image = harness.render().expect("render");
-    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
-    assert!(
-        !(r > 200 && (130..230).contains(&g) && b < 120),
-        "outline still drawn: {r}, {g}, {b}"
-    );
-    open_panel(&mut harness, "Height Filter");
-    harness.get_by_label("Show the plane").click_accesskit();
-    harness.run_steps(2);
-    close_dialog(&mut harness, "Height Filter");
+    the_height_filter_counts_selects_measures_colors_and_draws(&mut harness);
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
@@ -238,6 +156,92 @@ fn the_example_plugins_panels_and_menu_item_work() {
         harness.state().history.undo_name(),
         Some("Thin Out Selection")
     );
+}
+
+/// The example's Height Filter panel: a WGSL rule run on the GPU, counting
+/// without selecting, then selecting; values worked out per splat; colors
+/// drawn by them; and a plane drawn in the scene while the dialog is open.
+#[cfg(feature = "example-plugin")]
+fn the_height_filter_counts_selects_measures_colors_and_draws(
+    harness: &mut Harness<'_, GausswerkApp>,
+) {
+    // The grid is the plane z = 0,
+    // y from -1 to 1; the default up axis is -Y.
+    open_panel(harness, "Height Filter");
+    // Off the splats, whose colors are looked at below.
+    move_dialog_aside(harness, "Height Filter");
+    key(harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Count above").click();
+    settle(harness);
+    harness.step();
+    // Height 0 along -Y: the half with y < 0.
+    harness.get_by_label("5\u{a0}000 splats above");
+    assert_eq!(selected(harness), 0);
+    harness.get_by_label("Select above").click();
+    settle(harness);
+    assert_eq!(selected(harness), 5000);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Select Above Height")
+    );
+    for i in 0..10_000 {
+        let y = doc(harness).splats().positions[i][1];
+        assert_eq!(doc(harness).states()[i].is_selected(), y < 0.0, "{i}: {y}");
+    }
+    // Per-splat values worked out on the GPU: the heights along -Y. Rows
+    // of the grid are 2/99 apart, so the median is the row just above 0.
+    harness.get_by_label("Measure heights").click();
+    settle(harness);
+    harness.run_steps(2);
+    harness.get_by_label("10\u{a0}000 splats: lowest -1.000, median 0.010, highest 1.000");
+    // Drawn: a ramp over those heights, blue at the lowest (y = 1, up being
+    // -Y) to red at the highest. Without a selection, which stays tinted.
+    key(harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().shared.splat_colors.is_some());
+    let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
+        let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
+        let image = h.render().expect("render");
+        image.get_pixel(at.x as u32, at.y as u32).0
+    };
+    let [r, _, b, _] = color_at(harness, -0.9);
+    assert!(r > 100 && r > 3 * b, "high: {r}, {b}");
+    let [r, _, b, _] = color_at(harness, 0.9);
+    assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
+    harness.get_by_label("Color by height").click_accesskit();
+    harness.run_steps(2);
+    assert!(harness.state().shared.splat_colors.is_none());
+    // The selection back, for the menu item below.
+    key(harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(selected(harness), 5000);
+    // The height drawn in the scene: a see-through square on y = 0 across
+    // the splats, with an opaque outline. The edge nearer the camera is in
+    // front of the grid of splats, so it shows.
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(3);
+    let (_, radius) = gw_core::bounds::robust_bounds(&doc(harness).splats().positions).unwrap();
+    let front = harness.state().camera.eye().z.signum() * radius;
+    let at = screen_pos(harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        r > 200 && (130..230).contains(&g) && b < 120,
+        "outline: {r}, {g}, {b}"
+    );
+    // Drawn only while the dialog is open.
+    close_dialog(harness, "Height Filter");
+    harness.run_steps(2);
+    let image = harness.render().expect("render");
+    let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+    assert!(
+        !(r > 200 && (130..230).contains(&g) && b < 120),
+        "outline still drawn: {r}, {g}, {b}"
+    );
+    open_panel(harness, "Height Filter");
+    harness.get_by_label("Show the plane").click_accesskit();
+    harness.run_steps(2);
+    close_dialog(harness, "Height Filter");
 }
 
 /// The example plugin's project format: a file of two layers and a camera

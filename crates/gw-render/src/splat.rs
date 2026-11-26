@@ -186,6 +186,23 @@ pub struct SplatRenderer {
     filters: FilterPipelines,
 }
 
+/// The buffers of a [`GpuSplats`] its passes bind
+/// ([`SplatRenderer::pass_bind_groups`]).
+struct PassBuffers<'a> {
+    centers: &'a wgpu::Buffer,
+    covs: &'a wgpu::Buffer,
+    sh: &'a wgpu::Buffer,
+    state: &'a wgpu::Buffer,
+    /// The selection's hits.
+    hits: &'a wgpu::Buffer,
+    layers: &'a wgpu::Buffer,
+    sky_shade: &'a wgpu::Buffer,
+    projected: &'a wgpu::Buffer,
+    group_counts: &'a wgpu::Buffer,
+    draw_args: &'a wgpu::Buffer,
+    sort: &'a SortBuffers,
+}
+
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
 ///
 /// Buffers may hold more splats than are drawn (`capacity` ≥ `count`), so
@@ -1053,71 +1070,28 @@ impl SplatRenderer {
         );
         let draw_args = draw_args_buffer(device);
 
-        let bind_group = make_bind_group(
+        let [
+            bind_group,
+            project_bind_group,
+            offsets_bind_group,
+            compact_bind_group,
+            draw_bind_group,
+        ] = self.pass_bind_groups(
             device,
-            "splat bind group",
-            &self.bind_group_layout,
-            &[
-                &self.uniforms,
-                &centers,
-                &covs,
-                &sort.values,
-                &sh,
-                &state,
-                &selection.hits,
-                &layers,
-                &sky_shade,
-            ],
+            &PassBuffers {
+                centers: &centers,
+                covs: &covs,
+                sh: &sh,
+                state: &state,
+                hits: &selection.hits,
+                layers: &layers,
+                sky_shade: &sky_shade,
+                projected: &projected,
+                group_counts: &group_counts,
+                draw_args: &draw_args,
+                sort: &sort,
+            },
         );
-        let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries(list),
-            })
-        };
-        let project_bind_group = bind(
-            "splat projection",
-            &self.project_pipeline,
-            &[
-                (0, &self.uniforms),
-                (1, &centers),
-                (2, &covs),
-                (4, &sh),
-                (5, &state),
-                (6, &selection.hits),
-                (7, &layers),
-                (8, &sky_shade),
-                (9, &projected),
-                (10, &group_counts),
-            ],
-        );
-        let offsets_bind_group = bind(
-            "splat list offsets",
-            &self.offsets_pipeline,
-            &[
-                (0, &self.uniforms),
-                (10, &group_counts),
-                (14, &sort.len),
-                (15, &draw_args),
-            ],
-        );
-        let compact_bind_group = bind(
-            "splat list",
-            &self.compact_pipeline,
-            &[
-                (0, &self.uniforms),
-                (10, &group_counts),
-                (11, &projected),
-                (12, &sort.keys),
-                (13, &sort.values),
-            ],
-        );
-        let draw_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat draw"),
-            layout: &self.draw_layout,
-            entries: &entries(&[(0, &self.uniforms), (3, &sort.values), (11, &projected)]),
-        });
 
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         GpuSplats {
@@ -1157,6 +1131,84 @@ impl SplatRenderer {
             attributes,
             values: None,
         }
+    }
+
+    /// The bind groups of a [`GpuSplats`]'s passes over `b`: the splat
+    /// shader's, then projection's, the list offsets', the list's and the
+    /// draw's.
+    fn pass_bind_groups(&self, device: &wgpu::Device, b: &PassBuffers<'_>) -> [wgpu::BindGroup; 5] {
+        let bind_group = make_bind_group(
+            device,
+            "splat bind group",
+            &self.bind_group_layout,
+            &[
+                &self.uniforms,
+                b.centers,
+                b.covs,
+                &b.sort.values,
+                b.sh,
+                b.state,
+                b.hits,
+                b.layers,
+                b.sky_shade,
+            ],
+        );
+        let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries(list),
+            })
+        };
+        let project_bind_group = bind(
+            "splat projection",
+            &self.project_pipeline,
+            &[
+                (0, &self.uniforms),
+                (1, b.centers),
+                (2, b.covs),
+                (4, b.sh),
+                (5, b.state),
+                (6, b.hits),
+                (7, b.layers),
+                (8, b.sky_shade),
+                (9, b.projected),
+                (10, b.group_counts),
+            ],
+        );
+        let offsets_bind_group = bind(
+            "splat list offsets",
+            &self.offsets_pipeline,
+            &[
+                (0, &self.uniforms),
+                (10, b.group_counts),
+                (14, &b.sort.len),
+                (15, b.draw_args),
+            ],
+        );
+        let compact_bind_group = bind(
+            "splat list",
+            &self.compact_pipeline,
+            &[
+                (0, &self.uniforms),
+                (10, b.group_counts),
+                (11, b.projected),
+                (12, &b.sort.keys),
+                (13, &b.sort.values),
+            ],
+        );
+        let draw_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat draw"),
+            layout: &self.draw_layout,
+            entries: &entries(&[(0, &self.uniforms), (3, &b.sort.values), (11, b.projected)]),
+        });
+        [
+            bind_group,
+            project_bind_group,
+            offsets_bind_group,
+            compact_bind_group,
+            draw_bind_group,
+        ]
     }
 
     /// Updates uniforms and records shading the splats and sorting the visible

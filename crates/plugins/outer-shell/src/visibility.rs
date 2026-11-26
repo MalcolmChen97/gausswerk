@@ -341,74 +341,7 @@ fn measure(
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
         progress.set(d as f32 / directions.len() as f32)
     };
-    // Each worker takes every `workers`-th direction, with views and counts
-    // of its own: at most 8, as each holds 8 bytes per pixel and layer and
-    // 8 to 16 per triangle.
-    let workers = |dirs: &[Vec3]| {
-        rayon::current_num_threads()
-            .clamp(1, 8)
-            .min(dirs.len().max(1))
-    };
-
-    // From the sky: the faces' sides and ground texels each view shows.
-    let k = workers(&sky);
-    let mut parts: Vec<(usize, Vec<[u32; 2]>, Vec<u32>)> =
-        (0..k).map(|w| (w, Vec::new(), Vec::new())).collect();
-    parts
-        .par_iter_mut()
-        .try_for_each(|(first, sides, texels)| {
-            let mut raster = Raster::new(resolution, 1);
-            *sides = vec![[0; 2]; n];
-            *texels = vec![0; GROUND_TEXELS * GROUND_TEXELS];
-            // Bit `side` is set once a face side is counted in this view.
-            let mut counted = vec![0u8; n];
-            for &dir in sky.iter().skip(*first).step_by(k) {
-                let view = View::new(&frame, dir, resolution);
-                raster.draw(mesh, &view);
-                for &id in &raster.ids {
-                    // Seen (nearly) edge on, neither side counts.
-                    if id != NO_TRIANGLE
-                        && let Some(s) = mesh.facing(id, dir)
-                    {
-                        let bit = 1 << s;
-                        if counted[id as usize] & bit == 0 {
-                            counted[id as usize] |= bit;
-                            sides[id as usize][s] += 1;
-                        }
-                    }
-                }
-                for &id in &raster.ids {
-                    if id != NO_TRIANGLE {
-                        counted[id as usize] = 0;
-                    }
-                }
-                // A ground texel is open if no mesh is in front of it at or
-                // next to its pixel (seen at a grazing angle, a pixel row
-                // spans a wide strip of ground, and one past the foot of a
-                // wall would see through it), with a couple of pixels'
-                // leeway for meshed ground right on it.
-                let leeway = 2.0 / view.scale;
-                for (t, count) in texels.iter_mut().enumerate() {
-                    let p = view.project(ground.point(t));
-                    if raster.nearest_around(p) > p.z - leeway {
-                        *count += 1;
-                    }
-                }
-                step()?;
-            }
-            Ok(())
-        })?;
-    let mut sky_seen = vec![[0u32; 2]; n];
-    let mut ground_seen = vec![0u32; GROUND_TEXELS * GROUND_TEXELS];
-    for (_, sides, texels) in parts {
-        for (a, b) in sky_seen.iter_mut().zip(sides) {
-            a[0] += b[0];
-            a[1] += b[1];
-        }
-        for (a, b) in ground_seen.iter_mut().zip(texels) {
-            *a += b;
-        }
-    }
+    let (sky_seen, ground_seen) = count_from_sky(mesh, &sky, &frame, &ground, resolution, &step)?;
     let per_sky = 1.0 / sky.len().max(1) as f32;
     let open_ground: Vec<f32> = ground_seen
         .iter()
@@ -485,6 +418,87 @@ fn measure(
     }
     let per = 1.0 / directions.len() as f32;
     Ok(shares.into_iter().map(|s| s * per).collect())
+}
+
+/// How many workers take `dirs`, each every `workers`-th direction with
+/// views and counts of its own: at most 8, as each holds 8 bytes per pixel
+/// and layer and 8 to 16 per triangle.
+fn workers(dirs: &[Vec3]) -> usize {
+    rayon::current_num_threads()
+        .clamp(1, 8)
+        .min(dirs.len().max(1))
+}
+
+/// The views from the `sky` directions: per face side the views that show
+/// it, and per ground texel those that see it open.
+fn count_from_sky(
+    mesh: &Triangles,
+    sky: &[Vec3],
+    frame: &Frame,
+    ground: &Ground,
+    resolution: usize,
+    step: &(dyn Fn() -> Result<(), Cancelled> + Sync),
+) -> Result<(Vec<[u32; 2]>, Vec<u32>), Cancelled> {
+    let n = mesh.triangles.len();
+    let k = workers(sky);
+    let mut parts: Vec<(usize, Vec<[u32; 2]>, Vec<u32>)> =
+        (0..k).map(|w| (w, Vec::new(), Vec::new())).collect();
+    parts
+        .par_iter_mut()
+        .try_for_each(|(first, sides, texels)| {
+            let mut raster = Raster::new(resolution, 1);
+            *sides = vec![[0; 2]; n];
+            *texels = vec![0; GROUND_TEXELS * GROUND_TEXELS];
+            // Bit `side` is set once a face side is counted in this view.
+            let mut counted = vec![0u8; n];
+            for &dir in sky.iter().skip(*first).step_by(k) {
+                let view = View::new(frame, dir, resolution);
+                raster.draw(mesh, &view);
+                for &id in &raster.ids {
+                    // Seen (nearly) edge on, neither side counts.
+                    if id != NO_TRIANGLE
+                        && let Some(s) = mesh.facing(id, dir)
+                    {
+                        let bit = 1 << s;
+                        if counted[id as usize] & bit == 0 {
+                            counted[id as usize] |= bit;
+                            sides[id as usize][s] += 1;
+                        }
+                    }
+                }
+                for &id in &raster.ids {
+                    if id != NO_TRIANGLE {
+                        counted[id as usize] = 0;
+                    }
+                }
+                // A ground texel is open if no mesh is in front of it at or
+                // next to its pixel (seen at a grazing angle, a pixel row
+                // spans a wide strip of ground, and one past the foot of a
+                // wall would see through it), with a couple of pixels'
+                // leeway for meshed ground right on it.
+                let leeway = 2.0 / view.scale;
+                for (t, count) in texels.iter_mut().enumerate() {
+                    let p = view.project(ground.point(t));
+                    if raster.nearest_around(p) > p.z - leeway {
+                        *count += 1;
+                    }
+                }
+                step()?;
+            }
+            Ok(())
+        })?;
+    let mut sky_seen = vec![[0u32; 2]; n];
+    let mut ground_seen = vec![0u32; GROUND_TEXELS * GROUND_TEXELS];
+    for (_, sides, texels) in parts {
+        for (a, b) in sky_seen.iter_mut().zip(sides) {
+            a[0] += b[0];
+            a[1] += b[1];
+        }
+        for (a, b) in ground_seen.iter_mut().zip(texels) {
+            *a += b;
+        }
+    }
+    Ok((sky_seen, ground_seen))
 }
 
 /// What every view frames: the scene's bounding sphere.

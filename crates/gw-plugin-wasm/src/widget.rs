@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use gw_plugin_api::egui::{self, Pos2, Rect, Vec2};
 
-use crate::bindings::exports::gausswerk::plugin::panels::{Event, Plot, Value, Widget, WidgetKind};
+use crate::bindings::exports::gausswerk::plugin::panels::{
+    Event, Number, Plot, Value, Widget, WidgetKind,
+};
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
 /// down): the panel shows an error instead.
@@ -309,33 +311,7 @@ fn draw_one(
             }
             response
         }
-        WidgetKind::Number(number) => {
-            ui.horizontal(|ui| {
-                let range =
-                    number.min.unwrap_or(f64::NEG_INFINITY)..=number.max.unwrap_or(f64::INFINITY);
-                let mut drag = egui::DragValue::new(&mut number.value)
-                    .range(range)
-                    .speed(number.speed)
-                    .suffix(number.suffix.as_str());
-                if let Some(decimals) = number.decimals {
-                    drag = drag.fixed_decimals(decimals as usize);
-                }
-                let response = ui.add(drag);
-                if !label.is_empty() {
-                    ui.label(label);
-                }
-                // Dragged, or typed in (each key changes it): done once the
-                // drag ends or the field is left.
-                let busy = response.dragged() || response.has_focus();
-                if response.changed() {
-                    send(Value::Number(number.value), !busy);
-                } else if response.drag_stopped() || response.lost_focus() {
-                    send(Value::Number(number.value), true);
-                }
-                response
-            })
-            .inner
-        }
+        WidgetKind::Number(number) => draw_number(ui, label, number, &mut send),
         WidgetKind::TextInput(text) => {
             ui.horizontal(|ui| {
                 if !label.is_empty() {
@@ -372,33 +348,7 @@ fn draw_one(
                 })
                 .response
         }
-        WidgetKind::Color(color) => {
-            let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-            let mut rgb = [byte(color.0), byte(color.1), byte(color.2)];
-            let response = ui
-                .horizontal(|ui| {
-                    let response = ui.color_edit_button_srgb(&mut rgb);
-                    ui.label(label);
-                    response
-                })
-                .inner;
-            // The picker is dragged in a popup, which this response doesn't
-            // see: done once no button is held. A change made by a drag
-            // ends with the release, which changes nothing, so a flag in
-            // egui's memory remembers to send it then.
-            let unfinished = ui.id().with("unfinished");
-            let held = ui.input(|i| i.pointer.any_down());
-            if response.changed() {
-                let float = |c: u8| f32::from(c) / 255.0;
-                *color = (float(rgb[0]), float(rgb[1]), float(rgb[2]));
-                send(Value::Color(*color), !held);
-                ui.data_mut(|d| d.insert_temp(unfinished, held));
-            } else if !held && ui.data(|d| d.get_temp(unfinished)).unwrap_or(false) {
-                send(Value::Color(*color), true);
-                ui.data_mut(|d| d.insert_temp(unfinished, false));
-            }
-            response
-        }
+        WidgetKind::Color(color) => draw_color(ui, label, color, &mut send),
         WidgetKind::Image(image) => {
             // `Images::update` made it when the view came in.
             let texture = images.texture(&widget.id)?;
@@ -424,6 +374,73 @@ fn draw_one(
         // Consumed by the group it closes; `check` turned away stray ones.
         WidgetKind::End => return None,
     })
+}
+
+/// A number dragged or typed in, with its `label` after it.
+fn draw_number(
+    ui: &mut egui::Ui,
+    label: &str,
+    number: &mut Number,
+    send: &mut impl FnMut(Value, bool),
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let range = number.min.unwrap_or(f64::NEG_INFINITY)..=number.max.unwrap_or(f64::INFINITY);
+        let mut drag = egui::DragValue::new(&mut number.value)
+            .range(range)
+            .speed(number.speed)
+            .suffix(number.suffix.as_str());
+        if let Some(decimals) = number.decimals {
+            drag = drag.fixed_decimals(decimals as usize);
+        }
+        let response = ui.add(drag);
+        if !label.is_empty() {
+            ui.label(label);
+        }
+        // Dragged, or typed in (each key changes it): done once the
+        // drag ends or the field is left.
+        let busy = response.dragged() || response.has_focus();
+        if response.changed() {
+            send(Value::Number(number.value), !busy);
+        } else if response.drag_stopped() || response.lost_focus() {
+            send(Value::Number(number.value), true);
+        }
+        response
+    })
+    .inner
+}
+
+/// A color button, with its `label` after it.
+fn draw_color(
+    ui: &mut egui::Ui,
+    label: &str,
+    color: &mut (f32, f32, f32),
+    send: &mut impl FnMut(Value, bool),
+) -> egui::Response {
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut rgb = [byte(color.0), byte(color.1), byte(color.2)];
+    let response = ui
+        .horizontal(|ui| {
+            let response = ui.color_edit_button_srgb(&mut rgb);
+            ui.label(label);
+            response
+        })
+        .inner;
+    // The picker is dragged in a popup, which this response doesn't
+    // see: done once no button is held. A change made by a drag
+    // ends with the release, which changes nothing, so a flag in
+    // egui's memory remembers to send it then.
+    let unfinished = ui.id().with("unfinished");
+    let held = ui.input(|i| i.pointer.any_down());
+    if response.changed() {
+        let float = |c: u8| f32::from(c) / 255.0;
+        *color = (float(rgb[0]), float(rgb[1]), float(rgb[2]));
+        send(Value::Color(*color), !held);
+        ui.data_mut(|d| d.insert_temp(unfinished, held));
+    } else if !held && ui.data(|d| d.get_temp(unfinished)).unwrap_or(false) {
+        send(Value::Color(*color), true);
+        ui.data_mut(|d| d.insert_temp(unfinished, false));
+    }
+    response
 }
 
 /// Sends a text field's events: one per change while typing, then a last,

@@ -40,23 +40,11 @@ fn main() {
     let width: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2560);
     let height: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1440);
 
-    let data = std::fs::read(path).expect("read file");
-    let project = match gw_io::read_file(path, &data, &|_| None).expect("parse") {
-        gw_io::Content::Project(p) => p,
-        _ => panic!("expected a .gwproj"),
-    };
-    drop(data);
+    let project = open(path);
     let mut doc = project.document;
     // As the app opens it, unless `FILE_ORDER` is set.
     if std::env::var_os("FILE_ORDER").is_none() {
-        let t = std::time::Instant::now();
-        let order = doc.morton_order();
-        println!("order {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
-        doc.permute_splats(&order);
-        println!(
-            "put in Morton order in {:.0} ms",
-            t.elapsed().as_secs_f64() * 1e3
-        );
+        morton_order(&mut doc);
     }
     let settings = &project.settings;
     let camera = camera_from(settings);
@@ -66,21 +54,7 @@ fn main() {
 
     let (device, queue) = device();
     let renderer = SplatRenderer::new(&device, format());
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("bench target"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: format(),
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let view = target.create_view(&Default::default());
+    let view = target(&device, width, height);
     let timer = Timer::new(&device, &queue);
 
     let shown: Vec<u32> = (0..doc.splats().len() as u32)
@@ -185,6 +159,47 @@ fn main() {
             }
         }
     }
+}
+
+/// The project at `path`.
+fn open(path: &str) -> Box<gw_io::project::Project> {
+    let data = std::fs::read(path).expect("read file");
+    match gw_io::read_file(path, &data, &|_| None).expect("parse") {
+        gw_io::Content::Project(p) => p,
+        _ => panic!("expected a .gwproj"),
+    }
+}
+
+/// Puts `doc`'s splats in Morton order, as the app does on opening, timed.
+fn morton_order(doc: &mut Document) {
+    let t = std::time::Instant::now();
+    let order = doc.morton_order();
+    println!("order {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+    doc.permute_splats(&order);
+    println!(
+        "put in Morton order in {:.0} ms",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+}
+
+/// What the frames are drawn into, `width` × `height`.
+fn target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("bench target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
 }
 
 /// With `RELIGHT=1`, relighting with the default sky and a sun, with sun

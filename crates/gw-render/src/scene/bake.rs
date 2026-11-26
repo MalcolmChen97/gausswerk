@@ -758,15 +758,113 @@ pub struct BakeJob {
     total: usize,
     /// `BAKED_FLOATS` per sample, filled in as batches come back.
     baked: Vec<f32>,
-    stride: u64,
     frame_group: wgpu::BindGroup,
-    bake_group: wgpu::BindGroup,
+    gpu: BakeBuffers,
+    /// What draws the views asked for.
+    views: Option<MeshViews>,
+}
+
+/// A bake job's buffers and the bind group of them, with its parameters
+/// one every `stride` bytes of `uniforms`, a batch's samples in, and its
+/// output read back through `staging`.
+struct BakeBuffers {
+    stride: u64,
+    bind_group: wgpu::BindGroup,
     uniforms: wgpu::Buffer,
     samples: wgpu::Buffer,
     output: wgpu::Buffer,
     staging: wgpu::Buffer,
-    /// What draws the views asked for.
-    views: Option<MeshViews>,
+}
+
+impl BakeBuffers {
+    /// Bound with `baker`'s directions and the sun's maps a bake lights
+    /// by, for `settings`' style.
+    fn new(
+        device: &wgpu::Device,
+        baker: &Baker,
+        settings: &BakeSettings,
+        sun_buffer: &wgpu::Buffer,
+        sun_maps: &wgpu::TextureView,
+    ) -> Self {
+        let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
+            .max(size_of::<BakeUniform>() as u64);
+        let buffer = |label, size: u64, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as U;
+        let uniforms = buffer(
+            "bake params",
+            stride * MAX_JOBS as u64,
+            U::UNIFORM | U::COPY_DST,
+        );
+        let samples = buffer(
+            "bake samples",
+            (BATCH * size_of::<GpuSample>()) as u64,
+            U::STORAGE | U::COPY_DST,
+        );
+        let out_size = (BATCH * BAKED_FLOATS * 4) as u64;
+        let output = buffer("bake output", out_size, U::STORAGE | U::COPY_SRC);
+        let staging = buffer("bake staging", out_size, U::MAP_READ | U::COPY_DST);
+        let fit = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("bake fit"),
+                contents: bytemuck::cast_slice(&fit_table(settings.style.thickness)),
+                usage: U::STORAGE,
+            },
+        );
+        let bake_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bake"),
+            layout: &baker.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &uniforms,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(size_of::<BakeUniform>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: samples.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: baker.directions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: output.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: sun_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(sun_maps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: fit.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            stride,
+            bind_group: bake_group,
+            uniforms,
+            samples,
+            output,
+            staging,
+        }
+    }
 }
 
 /// What a bake makes: its splats, and what draws the views of the mesh
@@ -844,76 +942,7 @@ impl SceneRenderer {
         }
         .bind_group(device, &self.frame.layout);
 
-        let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
-            .max(size_of::<BakeUniform>() as u64);
-        let buffer = |label, size: u64, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        use wgpu::BufferUsages as U;
-        let uniforms = buffer(
-            "bake params",
-            stride * MAX_JOBS as u64,
-            U::UNIFORM | U::COPY_DST,
-        );
-        let samples = buffer(
-            "bake samples",
-            (BATCH * size_of::<GpuSample>()) as u64,
-            U::STORAGE | U::COPY_DST,
-        );
-        let out_size = (BATCH * BAKED_FLOATS * 4) as u64;
-        let output = buffer("bake output", out_size, U::STORAGE | U::COPY_SRC);
-        let staging = buffer("bake staging", out_size, U::MAP_READ | U::COPY_DST);
-        let fit = wgpu::util::DeviceExt::create_buffer_init(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("bake fit"),
-                contents: bytemuck::cast_slice(&fit_table(settings.style.thickness)),
-                usage: U::STORAGE,
-            },
-        );
-        let bake_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bake"),
-            layout: &baker.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &uniforms,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(size_of::<BakeUniform>() as u64),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: samples.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: baker.directions.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: output.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: sun_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&sun_maps),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: fit.as_entire_binding(),
-                },
-            ],
-        });
+        let gpu = BakeBuffers::new(device, baker, settings, &sun_buffer, &sun_maps);
 
         let batches = batches(&placement, |id| self.cache.materials.contains_key(&id));
         let total = batches.iter().map(|b| b.samples.len()).sum();
@@ -929,13 +958,8 @@ impl SceneRenderer {
             in_flight: None,
             done: 0,
             total,
-            stride,
             frame_group,
-            bake_group,
-            uniforms,
-            samples,
-            output,
-            staging,
+            gpu,
             views,
         }
     }
@@ -1161,13 +1185,14 @@ impl BakeJob {
             let bytes = (range.len() * BAKED_FLOATS * 4) as u64;
             {
                 let view = self
+                    .gpu
                     .staging
                     .get_mapped_range(..bytes)
                     .map_err(|e| e.to_string())?;
                 self.baked[range.start * BAKED_FLOATS..range.end * BAKED_FLOATS]
                     .copy_from_slice(bytemuck::cast_slice(&view));
             }
-            self.staging.unmap();
+            self.gpu.staging.unmap();
             self.done += range.len();
             self.in_flight = None;
         }
@@ -1198,8 +1223,8 @@ impl BakeJob {
             .iter()
             .map(GpuSample::from)
             .collect();
-        queue.write_buffer(&self.samples, 0, bytemuck::cast_slice(&gpu));
-        let stride = self.stride as usize;
+        queue.write_buffer(&self.gpu.samples, 0, bytemuck::cast_slice(&gpu));
+        let stride = self.gpu.stride as usize;
         let mut params = vec![0u8; stride * batch.dispatches.len()];
         for (k, d) in batch.dispatches.iter().enumerate() {
             let part = &self.placement.parts[d.part];
@@ -1221,7 +1246,7 @@ impl BakeJob {
             params[k * stride..k * stride + size_of::<BakeUniform>()]
                 .copy_from_slice(bytemuck::bytes_of(&uniform));
         }
-        queue.write_buffer(&self.uniforms, 0, &params);
+        queue.write_buffer(&self.gpu.uniforms, 0, &params);
 
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -1236,18 +1261,19 @@ impl BakeJob {
                     .get(&id)
                     .ok_or("A material of the mesh was removed during the bake.")?;
                 pass.set_bind_group(1, &material.bind_group, &[]);
-                pass.set_bind_group(2, &self.bake_group, &[(k * stride) as u32]);
+                pass.set_bind_group(2, &self.gpu.bind_group, &[(k * stride) as u32]);
                 pass.dispatch_workgroups((d.end - d.start).div_ceil(64) as u32, 1, 1);
             }
         }
         let bytes = (batch.samples.len() * BAKED_FLOATS * 4) as u64;
-        encoder.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
+        encoder.copy_buffer_to_buffer(&self.gpu.output, 0, &self.gpu.staging, 0, bytes);
         queue.submit([encoder.finish()]);
         let status = Arc::new(AtomicU8::new(MAP_PENDING));
         // The callback may run on another thread (natively), so it gets its
         // own reference-counted handle to the status.
         let callback_status = Arc::clone(&status);
-        self.staging
+        self.gpu
+            .staging
             .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
                 let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
                 callback_status.store(value, Ordering::Release);
