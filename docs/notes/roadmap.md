@@ -91,7 +91,8 @@ before a plugin gets rights it wasn't given.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
   - Drop the wcmp fork once upstream finds a component's exports under a compatible
-    version (the fork's `fix/export-version-lookup`, for a PR upstream): wcmp 0.1.3
+    version (dialog-db/wasm-component-model-polyfill#10; the fork's
+    `fix/export-version-lookup` does it meanwhile): wcmp 0.1.3
     finds them by their exact versioned name, so on the web a plugin built for WIT 0.2.0
     doesn't load in a 0.2.1 host.
 - Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
