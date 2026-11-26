@@ -102,6 +102,11 @@ only.
   `layers` (name, splats or meshes, shown, removed, transform), its `active-layer`, each
   splat's `layer-of` and `states` (selected, hidden, locked, deleted), and
   `units-per-meter`. Plugins built for 0.2.0 still load.
+- **Sandboxed plugins ask the app and hear events** (WIT 0.2.1): `app-control` (`notify`,
+  `set-tool`, `set-active-layer`, `move-camera`), `editing`'s `set-layer-visible`,
+  `commit-transform` and `set-plugin-data` (with `document.plugin-data`), and an `events`
+  export (`on-events`) that hears what the app's `AppEvent`s say, by kind names. The SDK
+  adds `Plugin::on_events` and `AppEvent::happened`.
 - **A sandboxed plugin's stderr goes to the log on the desktop too**, as on the web: a
   warning a line, tagged with the plugin's file name, rather than straight to the
   console. The desktop app shows the plugin host's warnings by default.

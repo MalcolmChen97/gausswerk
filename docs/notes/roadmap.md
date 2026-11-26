@@ -95,7 +95,11 @@ before a plugin gets rights it wasn't given.
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Sandboxed plugins hear no events: an exported interface of their own, within WIT 0.2.x.
+- Before a release with WIT 0.2.1: on the web, plugins built for 0.2.0 don't load. wcmp
+  0.1.3 finds a component's exports by their exact versioned name (the bindings' `Guest::new`
+  asks for `about@0.2.1`; a 0.2.0 guest exports `about@0.2.0`), where wasmtime takes a
+  compatible version, as wcmp's linker does for imports. `--features wcmp`'s
+  `guests_built_for_every_release_still_load` shows it; `check.sh` doesn't run it.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection

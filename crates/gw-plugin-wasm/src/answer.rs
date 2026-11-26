@@ -33,7 +33,7 @@ use gw_plugin_api::{EditorContext, FrameHook, egui};
 use crate::bindings::gausswerk::plugin::types::Action;
 use crate::host::State;
 use crate::job::JobRequest;
-use crate::{CallError, Instance, apply_gpu, edit, job};
+use crate::{CallError, Instance, app_control, apply_gpu, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
 /// the host while it ran.
@@ -41,6 +41,8 @@ pub(crate) struct Reply {
     pub actions: Vec<Action>,
     pub edits: Vec<edit::Edit>,
     pub job: Option<JobRequest>,
+    /// What it asked of the app.
+    pub requests: Vec<app_control::Request>,
     /// The document the call was made on.
     pub made_on: Id,
 }
@@ -53,6 +55,7 @@ impl Reply {
             actions,
             edits: edit::take(store),
             job: job::take(store),
+            requests: app_control::take(store),
             made_on,
         }
     }
@@ -239,7 +242,12 @@ impl FrameHook for WasmFrameHook {
                     log::info!("{}: dropped an answer for a closed document", answer.from);
                 }
                 Ok(reply) if answer.one_step => {
-                    let Reply { actions, edits, .. } = reply;
+                    let Reply {
+                        actions,
+                        edits,
+                        requests,
+                        ..
+                    } = reply;
                     let done = edit::outcome(&answer.from, actions, edits, doc);
                     if let Some(command) = done.command {
                         ctx.execute(command);
@@ -251,6 +259,9 @@ impl FrameHook for WasmFrameHook {
                     // document it leaves.
                     for action in done.gpu {
                         apply_gpu(action, ctx);
+                    }
+                    for request in requests {
+                        app_control::apply(request, ctx);
                     }
                 }
                 Ok(reply) => {
@@ -267,6 +278,11 @@ impl FrameHook for WasmFrameHook {
     /// hook asked for this frame, with the document as its edits left it.
     fn after_frame(&mut self, _ui: &egui::Context, doc: Option<&Document>) {
         self.instance.send(doc);
+    }
+
+    /// Told to the plugin, if it hears events, with the next calls sent.
+    fn on_events(&mut self, events: &[gw_plugin_api::AppEvent]) {
+        self.instance.tell_events(events);
     }
 }
 

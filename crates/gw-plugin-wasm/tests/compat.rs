@@ -231,3 +231,27 @@ fn guests_built_for_every_release_still_load() {
         "the example and the minimal guest of {major}.{minor}"
     );
 }
+
+/// Every interface the `full-plugin` world imports has its right decided
+/// in `rights.rs` (`INTERFACES`), so one added to the contract fails here
+/// until it has a right, or a reason for none.
+#[test]
+fn every_interface_plugins_import_has_its_right_decided() {
+    let mut resolve = Resolve::default();
+    let package = resolve.push_file(current()).unwrap();
+    let world = world(&resolve, package, "full-plugin").expect("the full-plugin world");
+    let imports: Vec<String> = resolve.worlds[world]
+        .imports
+        .keys()
+        .map(|key| key_name(&resolve, key))
+        .collect();
+    assert!(imports.iter().any(|name| name.ends_with("/editing")));
+    for name in imports {
+        let interface = name.strip_prefix("gausswerk:plugin/").unwrap_or(&name);
+        assert!(
+            gw_plugin_wasm::INTERFACES.contains(&interface),
+            "{interface} isn't in rights.rs's INTERFACES: decide its right in \
+             `Right::of_function`, then list it"
+        );
+    }
+}

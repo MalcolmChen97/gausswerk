@@ -499,8 +499,8 @@ plugins. The design is in `docs/design/sandboxed-plugins.md`.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `tools`, `formats`, `jobs`) and imports what the app
-provides (`host`, `editing`, `job-control`, `tool-control`). In Rust, write one with the
+required, `menus`, `panels`, `tools`, `formats`, `jobs`, `events`) and imports what the
+app provides (`host`, `editing`, `job-control`, `tool-control`, `app-control`). In Rust, write one with the
 `gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate implementing its `Plugin` trait,
 whose methods all have defaults but `name`:
 
@@ -554,8 +554,15 @@ undoable edits.
   progress and Cancel, in a fresh instance on a snapshot of the document. What it
   returns is done when it finishes, as one undo step (Select Brightest 10%, and
   Isolated Splats in `isolated.rs`).
-- **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats` and
-  `add-layer`, called while a call runs, each made an undoable edit once it returns.
+- **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
+  `add-layer`, `set-layer-visible`, `commit-transform` and `set-plugin-data` (read back
+  with the document's `plugin-data`), called while a call runs, each made an undoable
+  edit once it returns.
+- **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`,
+  `set-tool`, `set-active-layer`, `move-camera`), done once the call returns. A plugin
+  that exports `events` hears what happens (`on-events`: a scene opened or closed, an
+  edit made, undone or redone, a save, another tool), each a `kind` and maybe a `name`;
+  in the SDK, `Plugin::on_events`, with `AppEvent::happened` saying what each is.
 - **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events rather
   than frames, and answers with a selection stroke (or one whose hits go to the tool),
   marks to draw, edits and actions. It can ask for surface picks, preview a stroke's hits
@@ -595,8 +602,8 @@ calls:
 
 | Functions imported | Right shown to the user |
 |---|---|
-| any of `host` and `tool-control` | Read the splats of the open scene, select splats and color them in the view (every plugin has this one) |
-| any of `editing` | Change splats: delete, hide, lock, move or recolor them, and add layers |
+| any of `host`, `tool-control` and `app-control` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
+| any of `editing` | Change the scene: delete, hide, lock, move or recolor splats, add, show and hide layers, and keep data in it |
 | `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
@@ -660,7 +667,7 @@ in another language, use your linker or `wasm-tools`.
 - Render passes of a plugin's own: plugins can't run shaders on meshes or the image, nor
   compute passes with buffers of their own (`docs/design/plugin-gpu.md` has the plan).
 - Sandboxed plugins have no project formats, splat formats can't fetch other files,
-  tools can't use Escape, and none of their parts hear events (`on_events`).
+  and tools can't use Escape.
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

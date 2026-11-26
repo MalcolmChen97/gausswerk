@@ -10,7 +10,7 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `tools`, `formats`, `jobs`). Only `about` is required: the host looks
+// `tools`, `formats`, `jobs`, `events`). Only `about` is required: the host looks
 // for each of the others on its own, and a plugin without one has none of
 // what it adds.
 //
@@ -171,6 +171,10 @@ interface host {
         // Scene units in a meter, once the user has said (by measuring a
         // known length). Since 0.2.1.
         units-per-meter: func() -> option<f32>;
+        // A plugin's value under `key`: the scene's with no `layer`, else
+        // that layer's (none for a layer that isn't there). See
+        // `editing.set-plugin-data`. Since 0.2.1.
+        plugin-data: func(key: string, layer: option<u32>) -> option<string>;
     }
 
     // A line in the app's log, tagged with the plugin's name.
@@ -798,6 +802,55 @@ interface editing {
     // shown above the active layer, which it becomes; with `select`, they
     // come in selected. Same checks as `set-splats`.
     add-layer: func(name: string, splats: splats, select: bool, label: string) -> result<_, string>;
+    // Shows or hides layer `layer` (an index into `document.layers`), as
+    // its eye in the Layers panel does. Fails for a layer that isn't there
+    // or was removed. Since 0.2.1.
+    set-layer-visible: func(layer: u32, visible: bool, label: string) -> result<_, string>;
+    // Moves the selected splats (or, with none selected, the active
+    // layer) by `delta`, a 4x4 matrix column by column in the scene's
+    // space, as the Transform tool does. Made after the call's other
+    // edits and actions. Fails in a job, and for a matrix that isn't 16
+    // finite numbers. Since 0.2.1.
+    commit-transform: func(delta: list<f32>, label: string) -> result<_, string>;
+    // Sets the plugin's value under `key` (or with `none`, removes it):
+    // the scene's with no `layer`, else that layer's. Projects save it.
+    // Start keys with the plugin's name (`"my-plugin/note"`), so plugins'
+    // keys don't meet. Since 0.2.1.
+    set-plugin-data: func(key: string, layer: option<u32>, value: option<string>, label: string) -> result<_, string>;
+}
+
+// What a plugin asks of the app that isn't an edit: a notice, another
+// tool, the active layer, a camera move. Asked for during a menu item, a
+// panel's `update` or a tool's call (`input`, `key`, `picked`,
+// `gizmo-moved` and `hits`), done once the call returns, after its
+// edits and actions, in the order asked; asked for at any other time (in
+// a job, say), they fail. Since 0.2.1.
+interface app-control {
+    // How a notice looks: `done` for work finished, `info` for anything
+    // else worth knowing, `error` for what went wrong (shown longest).
+    enum notice {
+        done,
+        info,
+        error,
+    }
+
+    // A notice at the viewport's corner, which also goes in the status
+    // bar: for what the user should see even while looking elsewhere.
+    // Fails for a message over 1000 characters.
+    notify: func(notice: notice, message: string) -> result<_, string>;
+    // Picks the tool named `name` (as the tool strip names it), or with
+    // `none` no tool, as the user would. A name no tool has picks none
+    // and is logged.
+    set-tool: func(name: option<string>) -> result<_, string>;
+    // Makes layer `layer` the active one (not an edit: it isn't undone).
+    // Fails for a layer that isn't there or was removed.
+    set-active-layer: func(layer: u32) -> result<_, string>;
+    // Moves the camera: `frame-scene`, `frame-selection` (the scene with
+    // nothing selected), `toggle-projection` (perspective or
+    // orthographic), or `look-front`, `look-back`, `look-left`,
+    // `look-right`, `look-top` or `look-bottom` (at the camera's target,
+    // from that side). More may come: an unknown one fails.
+    move-camera: func(camera-move: string) -> result<_, string>;
 }
 
 // What a tool asks the host for during one of its calls (`input`, `key`,
@@ -1154,6 +1207,33 @@ interface tools {
     load-tool-settings: func(tool: string, saved: string);
 }
 
+// What happened in the app, told to the plugin whether or not its panels
+// are shown or its tools active: for dropping what it keeps about a
+// document once another is opened, say. Since 0.2.1.
+interface events {
+    // One thing that happened. `kind` says what, and more kinds may come,
+    // so skip those you don't know:
+    // - `opened`: a scene became the document, in place of the one before
+    //   if any; `name`, its file's.
+    // - `closed`: the scene was closed; there's no document now.
+    // - `edited`, `undone`, `redone`: an edit was made, undone or made
+    //   again; `name`, the edit's, as the History panel shows it.
+    // - `saved`: the scene was saved as a project; `name`, natively its
+    //   path, on the web its file name.
+    // - `tool-changed`: another tool became the active one; `name`, its
+    //   name, or none for no tool.
+    record app-event {
+        kind: string,
+        name: option<string>,
+    }
+
+    // What happened since the last call, oldest first, called at the
+    // start of a frame after something did. Nothing can be asked of the
+    // app here (no edits, no jobs): note what's needed, and act on it in
+    // the next call that can.
+    on-events: func(events: list<app-event>);
+}
+
 // The smallest plugin: menu items.
 world plugin {
     import host;
@@ -1170,8 +1250,10 @@ world full-plugin {
     import editing;
     import job-control;
     import tool-control;
+    import app-control;
     export panels;
     export tools;
     export formats;
     export jobs;
+    export events;
 }

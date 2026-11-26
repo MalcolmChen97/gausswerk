@@ -3,6 +3,7 @@
 
 use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
+use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{LayerContent, Snapshot, SplatCloud, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
@@ -57,6 +58,8 @@ pub(crate) trait Doc {
     fn layer_facts(&self) -> Vec<LayerFacts>;
     fn active_layer(&self) -> usize;
     fn units_per_meter(&self) -> Option<f32>;
+    /// The scene's plugin data (`None`), or layer `layer`'s.
+    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
 }
 
 /// What a plugin reads of a layer besides its transform.
@@ -66,6 +69,7 @@ pub(crate) struct LayerFacts {
     pub meshes: bool,
     pub visible: bool,
     pub removed: bool,
+    pub plugin_data: PluginData,
 }
 
 /// `doc`'s layers' facts.
@@ -77,6 +81,7 @@ fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
             meshes: matches!(l.content, LayerContent::Mesh(_)),
             visible: l.visible,
             removed: l.removed,
+            plugin_data: l.plugin_data.clone(),
         })
         .collect()
 }
@@ -125,6 +130,13 @@ impl Doc for Snapshot {
     fn units_per_meter(&self) -> Option<f32> {
         Snapshot::units_per_meter(self)
     }
+
+    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
+        match layer {
+            None => Some(Snapshot::plugin_data(self)),
+            Some(l) => self.layers().get(l).map(|l| &l.plugin_data),
+        }
+    }
 }
 
 /// What a job reads of a document, copied to a worker apart in the
@@ -144,6 +156,22 @@ pub(crate) struct Copied {
     layers: Vec<LayerFacts>,
     active_layer: u32,
     units_per_meter: Option<f32>,
+    plugin_data: PluginData,
+}
+
+#[cfg(wire)]
+fn put_data(out: &mut crate::wire::Out, data: &PluginData) {
+    out.len(data.len());
+    for (key, value) in data {
+        out.str(key);
+        out.str(value);
+    }
+}
+
+#[cfg(wire)]
+fn get_data(input: &mut crate::wire::In<'_>) -> crate::wire::Result<PluginData> {
+    let n = input.len()?;
+    (0..n).map(|_| Ok((input.str()?, input.str()?))).collect()
 }
 
 #[cfg(wire)]
@@ -154,6 +182,7 @@ fn put_layers(out: &mut crate::wire::Out, layers: &[LayerFacts]) {
         out.bool(l.meshes);
         out.bool(l.visible);
         out.bool(l.removed);
+        put_data(out, &l.plugin_data);
     }
 }
 
@@ -167,6 +196,7 @@ fn get_layers(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Vec<LayerF
                 meshes: input.bool()?,
                 visible: input.bool()?,
                 removed: input.bool()?,
+                plugin_data: get_data(input)?,
             })
         })
         .collect()
@@ -204,6 +234,7 @@ impl Copied {
         put_layers(out, &facts_of(doc));
         out.u32(doc.active_layer() as u32);
         out.some(doc.units_per_meter().as_ref(), |out, u| out.f32(*u));
+        put_data(out, doc.plugin_data());
     }
 }
 
@@ -221,6 +252,7 @@ impl crate::wire::Wire for Copied {
         put_layers(out, &self.layers);
         out.u32(self.active_layer);
         out.some(self.units_per_meter.as_ref(), |out, u| out.f32(*u));
+        put_data(out, &self.plugin_data);
     }
 
     fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
@@ -234,6 +266,7 @@ impl crate::wire::Wire for Copied {
         let layers = get_layers(input)?;
         let active_layer = input.u32()?;
         let units_per_meter = input.some(crate::wire::In::f32)?;
+        let plugin_data = get_data(input)?;
         let n = splats.len();
         if layer_of.len() != n || flags.len() != n || states.len() != n {
             return Err("a document whose splats and states don't agree".into());
@@ -255,6 +288,7 @@ impl crate::wire::Wire for Copied {
             layers,
             active_layer,
             units_per_meter,
+            plugin_data,
         })
     }
 }
@@ -304,6 +338,13 @@ impl Doc for Copied {
     fn units_per_meter(&self) -> Option<f32> {
         self.units_per_meter
     }
+
+    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
+        match layer {
+            None => Some(&self.plugin_data),
+            Some(l) => self.layers.get(l).map(|l| &l.plugin_data),
+        }
+    }
 }
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
@@ -335,6 +376,8 @@ pub(crate) struct State {
     pub edit: EditState,
     /// The picks and preview a tool asked for in this call (see `tool.rs`).
     pub tool: ToolState,
+    /// What the call asked of the app (see `app_control.rs`).
+    pub app: crate::app_control::AppState,
 }
 
 #[cfg(not(wcmp))]
@@ -596,6 +639,18 @@ impl HostDocument for State {
 
     fn units_per_meter(&mut self, _: Resource<LentDocument>) -> engine::Result<Option<f32>> {
         with_document(|doc| doc.units_per_meter())
+    }
+
+    fn plugin_data(
+        &mut self,
+        _: Resource<LentDocument>,
+        key: String,
+        layer: Option<u32>,
+    ) -> engine::Result<Option<String>> {
+        with_document(|doc| {
+            doc.plugin_data(layer.map(|l| l as usize))
+                .and_then(|data| data.get(&key).cloned())
+        })
     }
 
     // Only called for owned handles, which plugins never get.

@@ -23,10 +23,11 @@ use gw_plugin_api::gw_core::{
     Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
-    Busy, CameraFocus, EditorContext, FileFormats, Job, JobError, JobOutput, LightingSettings,
-    MeshFormat, OverlayContext, PickHandle, Reader, Registry, ScenePainter, SelectionSettings,
-    SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, ToolGroup,
-    TransformSettings, TransformTarget, ViewInfo, ViewSettings, format_for, icons,
+    Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError, JobOutput,
+    LightingSettings, MeshFormat, Notice, OverlayContext, PickHandle, Reader, Registry,
+    ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
+    ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
+    format_for, icons,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
@@ -150,6 +151,132 @@ fn a_plugin_reads_layers_states_and_the_scale() {
         panic!("the job fails");
     };
     assert_eq!(output.message, DESCRIBED);
+}
+
+/// Makes the edits among `actions` on `doc`, as the app would.
+fn make_edits(actions: &mut Vec<ToolAction>, doc: &mut Document) {
+    for action in std::mem::take(actions) {
+        match action {
+            ToolAction::Execute(mut edit) => edit.apply(doc),
+            other => actions.push(other),
+        }
+    }
+}
+
+/// The notices among `actions`.
+fn notices(actions: &[ToolAction]) -> Vec<(Notice, &str)> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            ToolAction::Notify(notice, message) => Some((*notice, message.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Hide Other Layers hides layers and keeps which in the scene's plugin
+/// data; Show Hidden Layers reads it, shows them, drops it and frames the
+/// scene; each says so in a notice.
+#[test]
+fn a_plugin_shows_and_hides_layers_and_keeps_data_in_the_scene() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = layered_document();
+    doc.layer_mut(1).visible = true;
+
+    let mut actions = run_in_app(&mut registry, "Hide Other Layers", &doc).expect("it runs");
+    make_edits(&mut actions, &mut doc);
+    assert!(!doc.layers()[0].visible && doc.layers()[1].visible);
+    let kept = doc.plugin_data().get("wasm-example/hidden");
+    assert_eq!(kept.map(String::as_str), Some("0"));
+    assert_eq!(notices(&actions), [(Notice::Done, "Hid 1 layers")]);
+
+    let mut actions = run_in_app(&mut registry, "Show Hidden Layers", &doc).expect("it runs");
+    make_edits(&mut actions, &mut doc);
+    assert!(doc.layers()[0].visible);
+    assert!(doc.plugin_data().get("wasm-example/hidden").is_none());
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, ToolAction::MoveCamera(CameraMove::FrameScene)))
+    );
+    assert_eq!(
+        notices(&actions),
+        [(Notice::Done, "Showed the hidden layers")]
+    );
+}
+
+/// What a plugin asks of the app is done once its call returns, in order:
+/// the active layer, a tool, a camera move, a transform, a notice. A camera
+/// move the app doesn't know fails, saying so.
+#[test]
+fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = layered_document();
+    let actions = run_in_app(&mut registry, "Ask the App", &doc).expect("it runs");
+    let asked: Vec<String> = actions
+        .iter()
+        .filter_map(|a| match a {
+            ToolAction::SetActiveLayer(l) => Some(format!("layer {l}")),
+            ToolAction::SetTool(tool) => Some(format!("tool {tool:?}")),
+            ToolAction::MoveCamera(m) => Some(format!("camera {m:?}")),
+            ToolAction::CommitTransform { delta, name } => {
+                Some(format!("{name} by {}", delta.w_axis.truncate()))
+            }
+            ToolAction::Notify(notice, message) => Some(format!("{notice:?}: {message}")),
+            ToolAction::Status(status) => Some(status.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            "no camera move \"spin\"",
+            "layer 0",
+            "tool Some(\"Box Select\")",
+            "camera FrameSelection",
+            "Move Right by [1, 0, 0]",
+            "Info: Asked the app",
+        ]
+    );
+}
+
+/// The plugin hears what happens in the app through its frame hook, and
+/// later calls see what it heard.
+#[test]
+fn a_plugin_hears_what_happens() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let events = [
+        gw_plugin_api::AppEvent::Edited {
+            name: "Box Select".into(),
+        },
+        gw_plugin_api::AppEvent::ToolChanged { tool: None },
+        gw_plugin_api::AppEvent::Closed,
+    ];
+    for hook in registry.frame_hooks_mut() {
+        hook.on_events(&events);
+    }
+    let doc = document();
+    let actions = run_in_app(&mut registry, "Events Heard", &doc).expect("it runs");
+    let heard = actions.iter().find_map(|a| match a {
+        ToolAction::Status(status) => Some(status.as_str()),
+        _ => None,
+    });
+    assert_eq!(
+        heard,
+        Some("Edited(\"Box Select\"); ToolChanged(None); Closed")
+    );
 }
 
 #[test]

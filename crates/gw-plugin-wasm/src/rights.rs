@@ -19,11 +19,14 @@ use std::collections::BTreeSet;
 /// Something a plugin can do, from the functions it imports.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Right {
-    /// Read the open scene's splats, select splats (undoable) and color them
-    /// in the view: what `host`, `tool-control` and the actions a call
-    /// returns allow. Every plugin has it.
+    /// Read the open scene, select splats (undoable), color them in the
+    /// view, show notices, pick tools and the active layer and move the
+    /// camera: what `host`, `tool-control`, `app-control` and the actions
+    /// a call returns allow. Every plugin has it.
     Scene,
-    /// Delete, hide, lock, change and add splats (undoable): `editing`.
+    /// Delete, hide, lock, change and add splats, show and hide layers,
+    /// move what's selected, and keep data in the scene (undoable):
+    /// `editing`.
     Edit,
     /// Run work in the background with no time limit: `job-control`'s
     /// `start-job`.
@@ -54,12 +57,12 @@ impl Right {
     pub fn description(self) -> &'static str {
         match self {
             Right::Scene => {
-                "Read the splats of the open scene, select splats (undoable) and color them \
-                 in the view"
+                "Read the open scene, select splats (undoable), color them in the view, \
+                 show notices, and pick tools, the active layer and camera views"
             }
             Right::Edit => {
-                "Change splats: delete, hide, lock, move or recolor them, and add layers \
-                 (undoable)"
+                "Change the scene: delete, hide, lock, move or recolor splats, add, show \
+                 and hide layers, and keep data in it (undoable)"
             }
             Right::Jobs => {
                 "Run work in the background, without a time limit, on a copy of the splats"
@@ -81,16 +84,36 @@ impl Right {
             ("job-control", _) => Some(Right::Jobs),
             ("files", _) => Some(Right::Files),
             // Reads of the scene (`host`; `tool-control`'s picks of the
-            // surface under the pointer, previews and gizmo): every plugin
-            // has `Scene`.
-            ("host" | "tool-control", _) => Some(Right::Scene),
+            // surface under the pointer, previews and gizmo), and what the
+            // user could do as easily and undo or redo (`app-control`'s
+            // notices, tools, active layer and camera): every plugin has
+            // `Scene`.
+            ("host" | "tool-control" | "app-control", _) => Some(Right::Scene),
             // `splat-io` and `mesh-io`: the handles a file format is lent
             // for a file the user opens or saves with it, nothing the plugin
             // can reach by itself. `types` has no functions.
+            ("splat-io" | "mesh-io" | "types", _) => None,
+            // Not one of the host's: it can't be linked.
             _ => None,
         }
     }
 }
+
+/// The interfaces the host links, each with its right decided in
+/// `Right::of_function`: a test checks the WIT file's `full-plugin` world
+/// imports no other, so a new one gets a right (or a reason for none) with
+/// it.
+pub const INTERFACES: [&str; 9] = [
+    "types",
+    "host",
+    "splat-io",
+    "mesh-io",
+    "files",
+    "job-control",
+    "editing",
+    "tool-control",
+    "app-control",
+];
 
 /// The package every one of the host's own interfaces is in.
 pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
@@ -173,6 +196,17 @@ mod tests {
         );
         let tools = "gausswerk:plugin/tool-control@0.2.0";
         assert_eq!(rights(tools, &["pick-surface"]), BTreeSet::from(SCENE));
+        let app = "gausswerk:plugin/app-control@0.2.1";
+        assert_eq!(rights(app, &["move-camera"]), BTreeSet::from(SCENE));
+        let editing = "gausswerk:plugin/editing@0.2.1";
+        let functions = ["set-layer-visible", "commit-transform", "set-plugin-data"];
+        for function in functions {
+            assert_eq!(
+                rights(editing, &[function]),
+                with(Right::Edit),
+                "{function}"
+            );
+        }
     }
 
     #[test]

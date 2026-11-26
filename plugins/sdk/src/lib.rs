@@ -38,7 +38,8 @@
 //!
 //! The functions a plugin calls into the app (reading the document it's
 //! lent, [`editing`] the splats, starting a job with [`job_control`],
-//! [`tool_control`] for tools) are the generated ones, documented in the
+//! [`tool_control`] for tools, [`app_control`] for notices, tools, layers and
+//! the camera) are the generated ones, documented in the
 //! WIT file. The helpers here ([`chunks`], the constructors on [`Widget`],
 //! [`MenuItem`] and the rest) are plain Rust on top of them.
 
@@ -56,15 +57,16 @@ pub mod bindings {
     });
 }
 
-pub use bindings::exports::gausswerk::plugin::{formats, jobs, menus, panels, tools};
+pub use bindings::exports::gausswerk::plugin::{events, formats, jobs, menus, panels, tools};
 pub use bindings::gausswerk::plugin::{
-    editing, files, host, job_control, mesh_io, splat_io, tool_control, types,
+    app_control, editing, files, host, job_control, mesh_io, splat_io, tool_control, types,
 };
 
 /// What most plugins use: the [`Plugin`] trait, the document, actions and
 /// the types of menus, panels and tools.
 pub mod prelude {
     pub use crate::Plugin;
+    pub use crate::events::AppEvent;
     pub use crate::host::{Document, log};
     pub use crate::menus::{Menu, MenuItem};
     pub use crate::panels::{
@@ -76,9 +78,10 @@ pub mod prelude {
         ScreenShape, Stroke, StrokeUse, SurfacePick, ToolGroup, ToolInfo,
     };
     pub use crate::types::{Action, Line, Marker, SelectionMode, Shader};
-    pub use crate::{CHUNK, chunks};
+    pub use crate::{CHUNK, Happened, chunks};
 }
 
+use events::AppEvent;
 use formats::{FormatInfo, MeshFormatInfo};
 use host::Document;
 use job_control::Progress;
@@ -273,6 +276,58 @@ pub trait Plugin {
     ) -> Result<Vec<Action>, String> {
         let _ = (input, doc, progress);
         Err(format!("no job {job}"))
+    }
+
+    // `events`.
+
+    /// What happened in the app since the last call, whether or not the
+    /// plugin's panels are shown or its tools active ([`AppEvent::happened`]
+    /// says what each is). Nothing can be asked of the app here: note what's
+    /// needed and act on it in the next call that can.
+    fn on_events(events: Vec<AppEvent>) {
+        let _ = events;
+    }
+}
+
+/// What an [`AppEvent`] says happened, by its `kind` (see the WIT file's
+/// `events` interface). The app may tell of kinds this version of the SDK
+/// doesn't know: those are [`Happened::Other`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Happened {
+    /// A scene became the document, in place of the one before if any:
+    /// its file's name.
+    Opened(String),
+    /// The scene was closed: there's no document now.
+    Closed,
+    /// An edit was made, by its name in the History panel.
+    Edited(String),
+    /// The edit named so was undone.
+    Undone(String),
+    /// The edit named so was made again.
+    Redone(String),
+    /// The scene was saved as a project: natively its path, on the web its
+    /// file name.
+    Saved(String),
+    /// Another tool became the active one: its name, or `None` for none.
+    ToolChanged(Option<String>),
+    /// A kind of event this SDK doesn't know, and its name if any.
+    Other(String, Option<String>),
+}
+
+impl AppEvent {
+    /// What it says happened.
+    pub fn happened(&self) -> Happened {
+        let name = || self.name.clone().unwrap_or_default();
+        match self.kind.as_str() {
+            "opened" => Happened::Opened(name()),
+            "closed" => Happened::Closed,
+            "edited" => Happened::Edited(name()),
+            "undone" => Happened::Undone(name()),
+            "redone" => Happened::Redone(name()),
+            "saved" => Happened::Saved(name()),
+            "tool-changed" => Happened::ToolChanged(self.name.clone()),
+            _ => Happened::Other(self.kind.clone(), self.name.clone()),
+        }
     }
 }
 
@@ -477,9 +532,15 @@ macro_rules! export {
                 ) -> Result<Vec<$crate::types::Action>, String> {
                     <$plugin as $crate::Plugin>::run_job(job, input, doc, progress)
                 }
-    }
+            }
 
-            $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
+            impl e::events::Guest for Exports {
+                fn on_events(events: Vec<$crate::events::AppEvent>) {
+                    <$plugin as $crate::Plugin>::on_events(events)
+                }
+            }
+
+    $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
         };
     };
 }

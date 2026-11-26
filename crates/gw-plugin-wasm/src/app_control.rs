@@ -1,0 +1,184 @@
+//! What a plugin asks of the app that isn't an edit of the document (the
+//! `app-control` interface: a notice, another tool, the active layer, a
+//! camera move), and `editing`'s `commit-transform`, which the app's
+//! editor context makes rather than a command of the plugin's. Kept in the
+//! store while a call runs, and done once it returns, after its edits and
+//! actions ([`apply`]).
+
+use gw_plugin_api::glam::Mat4;
+use gw_plugin_api::{CameraMove, EditorContext, Notice, StandardView};
+
+use crate::bindings::gausswerk::plugin::app_control::{Host, Notice as WitNotice};
+use crate::engine;
+use crate::engine::Store;
+use crate::host::{State, with_document};
+
+/// The most one call may ask for.
+const MAX_REQUESTS: usize = 64;
+/// The longest notice, in characters.
+const MAX_NOTICE: usize = 1000;
+
+const NOT_NOW: &str = "notices, tools, layers, camera moves and transforms can only be asked \
+                       for during `run-menu-item`, `update`, `input`, `key`, `picked`, \
+                       `gizmo-moved` and `hits` (not in a job)";
+
+/// Something asked of the app, checked.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Request {
+    Notify(Notice, String),
+    SetTool(Option<String>),
+    SetActiveLayer(usize),
+    MoveCamera(CameraMove),
+    CommitTransform(Mat4, String),
+}
+
+/// A store's part in requests.
+#[derive(Default)]
+pub(crate) struct AppState {
+    /// A call that may ask is running.
+    open: bool,
+    asked: Vec<Request>,
+}
+
+impl AppState {
+    /// Keeps `request`, if a call that may ask is running.
+    pub fn push(&mut self, request: Request) -> Result<(), String> {
+        if !self.open {
+            return Err(NOT_NOW.into());
+        }
+        if self.asked.len() >= MAX_REQUESTS {
+            return Err(format!("more than {MAX_REQUESTS} requests in one call"));
+        }
+        self.asked.push(request);
+        Ok(())
+    }
+}
+
+impl Host for State {
+    fn notify(&mut self, notice: WitNotice, message: String) -> engine::Result<Result<(), String>> {
+        if message.chars().count() > MAX_NOTICE {
+            return Ok(Err(format!("a notice over {MAX_NOTICE} characters")));
+        }
+        let notice = match notice {
+            WitNotice::Done => Notice::Done,
+            WitNotice::Info => Notice::Info,
+            WitNotice::Error => Notice::Error,
+        };
+        Ok(self.app.push(Request::Notify(notice, message)))
+    }
+
+    fn set_tool(&mut self, name: Option<String>) -> engine::Result<Result<(), String>> {
+        Ok(self.app.push(Request::SetTool(name)))
+    }
+
+    fn set_active_layer(&mut self, layer: u32) -> engine::Result<Result<(), String>> {
+        let layer = live_layer(layer)?;
+        Ok(layer.and_then(|layer| self.app.push(Request::SetActiveLayer(layer))))
+    }
+
+    fn move_camera(&mut self, camera_move: String) -> engine::Result<Result<(), String>> {
+        let request = camera_move_named(&camera_move)
+            .ok_or_else(|| format!("no camera move {camera_move:?}"))
+            .map(Request::MoveCamera);
+        Ok(request.and_then(|request| self.app.push(request)))
+    }
+}
+
+/// `editing.commit-transform`: kept with the requests, as the app makes it.
+pub(crate) fn commit_transform(
+    state: &mut State,
+    delta: &[f32],
+    label: String,
+) -> Result<(), String> {
+    let finite = delta.iter().all(|v| v.is_finite());
+    if delta.len() != 16 || !finite {
+        return Err("a transform that isn't 16 finite numbers".into());
+    }
+    let delta = Mat4::from_cols_slice(delta);
+    state.app.push(Request::CommitTransform(delta, label))
+}
+
+/// Layer `layer` of the lent document, or why it can't be used.
+pub(crate) fn live_layer(layer: u32) -> engine::Result<Result<usize, String>> {
+    with_document(|doc| match doc.layer_facts().get(layer as usize) {
+        Some(facts) if !facts.removed => Ok(layer as usize),
+        Some(_) => Err(format!("layer {layer} was removed")),
+        None => Err(format!("no layer {layer}")),
+    })
+}
+
+/// The camera move `name` names (see `move-camera` in the WIT file).
+fn camera_move_named(name: &str) -> Option<CameraMove> {
+    let side = |side| Some(CameraMove::Look(side));
+    match name {
+        "frame-scene" => Some(CameraMove::FrameScene),
+        "frame-selection" => Some(CameraMove::FrameSelection),
+        "toggle-projection" => Some(CameraMove::ToggleProjection),
+        "look-front" => side(StandardView::Front),
+        "look-back" => side(StandardView::Back),
+        "look-left" => side(StandardView::Left),
+        "look-right" => side(StandardView::Right),
+        "look-top" => side(StandardView::Top),
+        "look-bottom" => side(StandardView::Bottom),
+        _ => None,
+    }
+}
+
+/// Calls `f` with requests allowed. They're kept in the store for
+/// [`take`], unless the call fails.
+pub(crate) fn allowing<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
+    let state = &mut store.data_mut().app;
+    state.open = true;
+    state.asked.clear();
+    let result = f(store);
+    let state = &mut store.data_mut().app;
+    state.open = false;
+    if !matches!(result, Ok(Ok(_))) {
+        state.asked.clear();
+    }
+    result
+}
+
+/// What the last call asked for.
+pub(crate) fn take(store: &mut Store<State>) -> Vec<Request> {
+    std::mem::take(&mut store.data_mut().app.asked)
+}
+
+/// Does what `request` asks, as a compiled-in plugin would.
+pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
+    match request {
+        Request::Notify(notice, message) => ctx.notify(notice, message),
+        Request::SetTool(name) => ctx.set_tool(name.as_deref()),
+        Request::SetActiveLayer(layer) => ctx.set_active_layer(layer),
+        Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
+        Request::CommitTransform(delta, label) => ctx.commit_transform(delta, label),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_camera_move_the_wit_file_names_is_one() {
+        let wit = include_str!("../wit/gausswerk.wit");
+        let start = wit.find("move-camera: func").expect("move-camera");
+        let comment = &wit[wit[..start]
+            .rfind("// Moves the camera")
+            .expect("its comment")..start];
+        let named: Vec<&str> = comment
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|name| name.contains('-'))
+            .collect();
+        assert_eq!(named.len(), 9, "{named:?}");
+        for name in named {
+            assert!(camera_move_named(name).is_some(), "{name}");
+        }
+        assert_eq!(camera_move_named("spin"), None);
+    }
+}

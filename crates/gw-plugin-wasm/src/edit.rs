@@ -11,6 +11,7 @@
 
 use crate::engine;
 use crate::engine::Store;
+use gw_plugin_api::gw_core::plugin_data::{DataOwner, SetPluginData};
 use gw_plugin_api::gw_core::{
     AddLayer, Batch, Command, Document, Layer, SelectionChange, SelectionMode, Snapshot,
     SplatCloud, SplatState, convert_sh_rest,
@@ -38,6 +39,17 @@ pub(crate) enum Edit {
         name: String,
         cloud: SplatCloud,
         select: bool,
+        label: String,
+    },
+    LayerVisible {
+        layer: usize,
+        visible: bool,
+        label: String,
+    },
+    PluginData {
+        key: String,
+        layer: Option<usize>,
+        value: Option<String>,
         label: String,
     },
 }
@@ -126,6 +138,28 @@ mod wire_impls {
                     out.bool(*select);
                     out.str(label);
                 }
+                Edit::LayerVisible {
+                    layer,
+                    visible,
+                    label,
+                } => {
+                    out.u8(3);
+                    out.len(*layer);
+                    out.bool(*visible);
+                    out.str(label);
+                }
+                Edit::PluginData {
+                    key,
+                    layer,
+                    value,
+                    label,
+                } => {
+                    out.u8(4);
+                    out.str(key);
+                    out.some(layer.as_ref(), |out, l| out.len(*l));
+                    out.some(value.as_ref(), |out, v| out.str(v));
+                    out.str(label);
+                }
             }
         }
 
@@ -170,6 +204,17 @@ mod wire_impls {
                     name: input.str()?,
                     cloud: get_cloud(input, false)?,
                     select: input.bool()?,
+                    label: input.str()?,
+                },
+                3 => Edit::LayerVisible {
+                    layer: input.len()?,
+                    visible: input.bool()?,
+                    label: input.str()?,
+                },
+                4 => Edit::PluginData {
+                    key: input.str()?,
+                    layer: input.some(In::len)?,
+                    value: input.some(In::str)?,
                     label: input.str()?,
                 },
                 n => return Err(format!("edit {n}")),
@@ -275,6 +320,123 @@ impl Host for State {
                 self.edit.push(edit, bytes)
             });
         Ok(result)
+    }
+
+    fn set_layer_visible(
+        &mut self,
+        layer: u32,
+        visible: bool,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let layer = crate::app_control::live_layer(layer)?;
+        let bytes = label.len();
+        Ok(layer.and_then(|layer| {
+            let edit = Edit::LayerVisible {
+                layer,
+                visible,
+                label,
+            };
+            self.edit.push(edit, bytes)
+        }))
+    }
+
+    fn commit_transform(
+        &mut self,
+        delta: Vec<f32>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        Ok(crate::app_control::commit_transform(self, &delta, label))
+    }
+
+    fn set_plugin_data(
+        &mut self,
+        key: String,
+        layer: Option<u32>,
+        value: Option<String>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        if key.is_empty() {
+            return Ok(Err("an empty key".into()));
+        }
+        let layer = match layer.map(crate::app_control::live_layer).transpose()? {
+            Some(Err(why)) => return Ok(Err(why)),
+            Some(Ok(layer)) => Some(layer),
+            None => None,
+        };
+        let bytes = key.len() + value.as_ref().map_or(0, String::len) + label.len();
+        let edit = Edit::PluginData {
+            key,
+            layer,
+            value,
+            label,
+        };
+        Ok(self.edit.push(edit, bytes))
+    }
+}
+
+/// `set-layer-visible`: a layer shown or hidden, if it's still there when
+/// made.
+struct LayerVisible {
+    label: String,
+    layer: usize,
+    visible: bool,
+    /// Whether it was shown, while applied.
+    before: Option<bool>,
+}
+
+impl Command for LayerVisible {
+    fn name(&self) -> &str {
+        &self.label
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        self.before = doc
+            .layers()
+            .get(self.layer)
+            .filter(|l| !l.removed)
+            .map(|l| l.visible);
+        if self.before.is_some() {
+            doc.layer_mut(self.layer).visible = self.visible;
+        }
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(visible) = self.before.take() {
+            doc.layer_mut(self.layer).visible = visible;
+        }
+    }
+}
+
+/// `set-plugin-data`: a [`SetPluginData`], worked out when first made,
+/// after the edits before it (nothing if the value is already that, or the
+/// layer is gone).
+struct PluginDataEdit {
+    label: String,
+    owner: DataOwner,
+    key: String,
+    value: Option<String>,
+    made: Option<SetPluginData>,
+}
+
+impl Command for PluginDataEdit {
+    fn name(&self) -> &str {
+        &self.label
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        if self.made.is_none() {
+            let (key, value) = (self.key.clone(), self.value.clone());
+            self.made = SetPluginData::new(self.label.clone(), doc, self.owner, key, value);
+        }
+        if let Some(made) = &mut self.made {
+            made.apply(doc);
+        }
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(made) = &mut self.made {
+            made.revert(doc);
+        }
     }
 }
 
@@ -485,6 +647,28 @@ impl<'a> Commands<'a> {
                 select,
                 label,
             } => Box::new(AddLayer::new(label, cloud, Layer::new(name), select)),
+            Edit::LayerVisible {
+                layer,
+                visible,
+                label,
+            } => Box::new(LayerVisible {
+                label,
+                layer,
+                visible,
+                before: None,
+            }),
+            Edit::PluginData {
+                key,
+                layer,
+                value,
+                label,
+            } => Box::new(PluginDataEdit {
+                label,
+                owner: layer.map_or(DataOwner::Document, DataOwner::Layer),
+                key,
+                value,
+                made: None,
+            }),
         }
     }
 

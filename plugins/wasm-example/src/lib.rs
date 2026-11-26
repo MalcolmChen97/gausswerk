@@ -204,6 +204,18 @@ impl Plugin for Example {
                 "Halves how much the selected splats' color changes with the view",
             ),
             item(
+                "hide-others",
+                "Hide Other Layers",
+                Menu::View,
+                "Hides every layer but the active one, for Show Hidden Layers to show again",
+            ),
+            item(
+                "show-hidden",
+                "Show Hidden Layers",
+                Menu::View,
+                "Shows the layers Hide Other Layers hid, and frames the scene",
+            ),
+            item(
                 "describe",
                 "Describe the Scene",
                 Menu::View,
@@ -246,6 +258,18 @@ impl Plugin for Example {
                     "Soften View-Dependent Color, not in a job",
                 ),
                 item(
+                    "ask-app",
+                    "Ask the App",
+                    Menu::View,
+                    "Asks for a layer, a tool, a camera move, a transform and a notice",
+                ),
+                item(
+                    "heard",
+                    "Events Heard",
+                    Menu::View,
+                    "Says what the plugin heard happen",
+                ),
+                item(
                     "describe-job",
                     "Describe the Scene in a Job",
                     Menu::View,
@@ -269,6 +293,10 @@ impl Plugin for Example {
             "grey" => edits::grey_out(doc),
             "axes" => edits::add_axes(),
             "describe" => Ok(scene::describe(doc)),
+            "hide-others" => scene::hide_others(doc),
+            "show-hidden" => scene::show_hidden(doc),
+            "ask-app" if cfg!(feature = "misbehave") => scene::ask_app(),
+            "heard" if cfg!(feature = "misbehave") => Ok(scene::heard()),
             "describe-job" if cfg!(feature = "misbehave") => {
                 start_job("Describe the Scene", "describe", &[], PLAIN)?;
                 Ok(Vec::new())
@@ -467,6 +495,10 @@ impl Plugin for Example {
         progress: &Progress,
     ) -> Result<Vec<Action>, String> {
         isolated::run_job(job, input, doc, progress)
+    }
+
+    fn on_events(events: Vec<AppEvent>) {
+        scene::hear(events);
     }
 }
 

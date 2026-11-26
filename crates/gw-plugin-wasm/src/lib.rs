@@ -33,6 +33,7 @@
 //! [`Manifest`], if it has one (see `manifest.rs`).
 
 mod answer;
+mod app_control;
 mod cache;
 #[cfg(wcmp)]
 mod call;
@@ -93,7 +94,7 @@ use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuIt
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
-use bindings::exports::gausswerk::plugin::{about, formats, panels, tools};
+use bindings::exports::gausswerk::plugin::{about, events, formats, panels, tools};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
@@ -110,7 +111,7 @@ use host::{LentDocument, State};
 pub use manifest::Manifest;
 pub use mesh::MAX_TEXTURE_SIDE;
 pub use panel::{MAX_SHAPES, check_shapes};
-pub use rights::{Right, rights_of};
+pub use rights::{INTERFACES, Right, rights_of};
 pub use tool::{MAX_POINTS, check_response};
 pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
 
@@ -696,6 +697,8 @@ impl Prepared {
         let panels = export!(panels);
         let tools = export!(tools);
         let formats = export!(formats);
+        let events = export!(events);
+        let hears_events = events.is_some();
         // What the plugin adds, through one of its exports; nothing
         // without it.
         macro_rules! ask {
@@ -731,6 +734,7 @@ impl Prepared {
             menus,
             panels,
             tools,
+            events,
             #[cfg(wcmp)]
             marking,
         };
@@ -760,9 +764,29 @@ impl Prepared {
                 owners,
                 settings: RefCell::default(),
                 saved: RefCell::default(),
+                hears_events,
             }),
         })
     }
+}
+
+/// `event` as the WIT file's `app-event`, if it's of a kind the file names.
+fn app_event(event: &gw_plugin_api::AppEvent) -> Option<events::AppEvent> {
+    use gw_plugin_api::AppEvent as E;
+    let (kind, name) = match event {
+        E::Opened { name } => ("opened", Some(name.clone())),
+        E::Closed => ("closed", None),
+        E::Edited { name } => ("edited", Some(name.clone())),
+        E::Undone { name } => ("undone", Some(name.clone())),
+        E::Redone { name } => ("redone", Some(name.clone())),
+        E::Saved { path } => ("saved", Some(path.clone())),
+        E::ToolChanged { tool } => ("tool-changed", tool.clone()),
+        _ => return None,
+    };
+    Some(events::AppEvent {
+        kind: kind.into(),
+        name,
+    })
 }
 
 /// Clock ticks in `time`.
@@ -863,6 +887,7 @@ fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
         job: job::JobState::new(jobs),
         edit: edit::EditState::new(limits.host_memory),
         tool: Default::default(),
+        app: Default::default(),
     }
 }
 
@@ -1002,6 +1027,8 @@ struct Instance {
     owners: Vec<Owner>,
     /// Their settings, asked for again after each change.
     settings: RefCell<Asking<u64, SettingsAnswer>>,
+    /// It exports `events`, so it's told what happens.
+    hears_events: bool,
     /// Their settings as last answered, for the app to save.
     saved: RefCell<BTreeMap<Owner, String>>,
 }
@@ -1013,6 +1040,7 @@ pub(crate) struct Running {
     menus: Option<menus::Guest>,
     panels: Option<panels::Guest>,
     tools: Option<tools::Guest>,
+    events: Option<events::Guest>,
     /// Where its calls are marked while they run, on wcmp.
     #[cfg(wcmp)]
     marking: Marking,
@@ -1227,8 +1255,8 @@ impl Instance {
         })
     }
 
-    /// Does what a call asked for: its edits, then its actions, then the
-    /// job it started, if any; and says whether it started one. Its
+    /// Does what a call asked for: its edits, then its actions, then what
+    /// it asked of the app, then the job it started, if any; and says whether it started one. Its
     /// commands go after `commands`, those made earlier in the frame.
     fn finish(
         &self,
@@ -1240,6 +1268,7 @@ impl Instance {
             actions,
             edits,
             job,
+            requests,
             ..
         } = reply;
         for edit in edits {
@@ -1247,6 +1276,9 @@ impl Instance {
         }
         for action in actions {
             apply(action, ctx, commands);
+        }
+        for request in requests {
+            app_control::apply(request, ctx);
         }
         let started = job.is_some();
         if let Some(request) = job {
@@ -1388,12 +1420,15 @@ impl Instance {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
             let actions = edit::allowing(store, |store| {
-                engine::now(tools.call_hits(store, &tool, &hits, doc))
+                app_control::allowing(store, |store| {
+                    engine::now(tools.call_hits(store, &tool, &hits, doc))
+                })
             })?;
             Ok(actions.map(|actions| Reply {
                 actions,
                 edits: edit::take(store),
                 job: None,
+                requests: app_control::take(store),
                 made_on,
             }))
         };
@@ -1402,6 +1437,33 @@ impl Instance {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
         self.call(self.ticks, true, call, deliver);
+    }
+
+    /// Tells the plugin what happened in the app, if it hears events: those
+    /// of the kinds the WIT file names. A change, as they may change what
+    /// its panels show.
+    fn tell_events(&self, events: &[gw_plugin_api::AppEvent]) {
+        if !self.hears_events {
+            return;
+        }
+        let events: Vec<events::AppEvent> = events.iter().filter_map(app_event).collect();
+        if events.is_empty() {
+            return;
+        }
+        self.changed();
+        self.tell(
+            move |Running {
+                      store,
+                      events: guest,
+                      ..
+                  },
+                  _| {
+                let guest = guest
+                    .as_ref()
+                    .expect("only plugins that hear events are told");
+                engine::now(guest.call_on_events(store, &events))
+            },
+        );
     }
 
     fn deactivate(&self, tool: &str) {
@@ -1567,6 +1629,7 @@ fn discard(store: &mut Store<State>) {
     edit::take(store);
     job::take(store);
     tool::take(store);
+    app_control::take(store);
 }
 
 /// The answer of one of [`WasmPlugin`]'s own calls, waited for.
@@ -1811,7 +1874,9 @@ fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
 ) -> engine::Result<Result<R, String>> {
-    job::allowing(store, |store| edit::allowing(store, f))
+    job::allowing(store, |store| {
+        edit::allowing(store, |store| app_control::allowing(store, f))
+    })
 }
 
 /// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
