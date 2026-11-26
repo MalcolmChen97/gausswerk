@@ -82,7 +82,7 @@ struct SunGpu {
 impl SunGpu {
     /// The maps, light and draw buffers, with `scene`'s layouts.
     fn new(device: &wgpu::Device, scene: &SceneRenderer) -> Self {
-        let (draws, draw_group) = draw_buffer(device, &scene.draw_layout, scene.draw_stride, 16);
+        let (draws, draw_group) = draw_buffer(device, &scene.draws.layout, scene.draws.stride, 16);
         let light = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sun shadow light"),
             size: 64,
@@ -194,9 +194,9 @@ impl SceneRenderer {
         frame: &FrameParams,
     ) {
         let key = SplatKey::new(splats, frame);
-        if self.relight_listed.as_ref() != Some(&key) {
+        if self.relight.listed.as_ref() != Some(&key) {
             renderer.list_relight_splats(device, queue, encoder, splats, frame);
-            self.relight_listed = Some(key);
+            self.relight.listed = Some(key);
         }
     }
 
@@ -239,14 +239,14 @@ impl SceneRenderer {
             if let Some((renderer, gpu)) = splats {
                 renderer.set_sun_shadow(device, gpu, None);
             }
-            if self.sun.gpu.is_some() {
-                self.sun = Default::default();
+            if self.relight.sun.gpu.is_some() {
+                self.relight.sun = Default::default();
                 self.rebind_frame(device);
             }
             return;
         };
-        if self.sun.gpu.is_none() {
-            self.sun.gpu = Some(SunGpu::new(device, self));
+        if self.relight.sun.gpu.is_none() {
+            self.relight.sun.gpu = Some(SunGpu::new(device, self));
         }
 
         let radius = radius.max(1e-3);
@@ -256,7 +256,7 @@ impl SceneRenderer {
         if let Some((renderer, splats)) = &mut splats {
             self.list_relight_splats(device, queue, encoder, renderer, splats, splat_frame);
         }
-        let gpu = self.sun.gpu.as_mut().expect("made above");
+        let gpu = self.relight.sun.gpu.as_mut().expect("made above");
 
         // The splats alone, when they or the sun changed.
         let splat_key = SplatMapKey {
@@ -265,9 +265,9 @@ impl SceneRenderer {
                 .as_ref()
                 .map(|(_, gpu)| SplatKey::new(gpu, splat_frame)),
         };
-        if self.sun.splat_key.as_ref() != Some(&splat_key) {
-            self.sun.splat_key = Some(splat_key);
-            self.sun.splat_version = self.sun.splat_version.wrapping_add(1);
+        if self.relight.sun.splat_key.as_ref() != Some(&splat_key) {
+            self.relight.sun.splat_key = Some(splat_key);
+            self.relight.sun.splat_version = self.relight.sun.splat_version.wrapping_add(1);
             let target = gpu.splat_map.create_view(&Default::default());
             match &mut splats {
                 Some((renderer, splats)) => renderer.draw_casting_occluders(
@@ -286,21 +286,20 @@ impl SceneRenderer {
 
         // Then the meshes on a copy, when they moved or the splats did.
         let key = MapKey {
-            splat_version: self.sun.splat_version,
+            splat_version: self.relight.sun.splat_version,
             casters: casters.key.clone(),
         };
-        if self.sun.key.as_ref() != Some(&key) {
-            self.sun.key = Some(key);
-            self.sun.version = self.sun.version.wrapping_add(1);
+        if self.relight.sun.key.as_ref() != Some(&key) {
+            self.relight.sun.key = Some(key);
+            self.relight.sun.version = self.relight.sun.version.wrapping_add(1);
             encoder.copy_texture_to_texture(
                 gpu.splat_map.as_image_copy(),
                 gpu.map.as_image_copy(),
                 gpu.map.size(),
             );
             if casters.uniforms.len() as u64 > gpu.draws.size() {
-                let count = (casters.uniforms.len() as u64 / self.draw_stride).next_power_of_two();
-                (gpu.draws, gpu.draw_group) =
-                    draw_buffer(device, &self.draw_layout, self.draw_stride, count);
+                let count = (casters.uniforms.len() as u64 / self.draws.stride).next_power_of_two();
+                (gpu.draws, gpu.draw_group) = self.draws.buffer_for(device, count);
             }
             queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
             queue.write_buffer(
@@ -340,12 +339,12 @@ impl SceneRenderer {
                 matrix,
                 texel,
                 depth_scale: 1.0 / view.far,
-                version: self.sun.version,
+                version: self.relight.sun.version,
             };
             renderer.set_sun_shadow(device, splats, Some((&gpu.map_view, params)));
         }
-        let first = self.sun.shown.is_none();
-        self.sun.shown = Some(ShadowMap {
+        let first = self.relight.sun.shown.is_none();
+        self.relight.sun.shown = Some(ShadowMap {
             matrix,
             texel,
             enabled: true,
@@ -357,6 +356,9 @@ impl SceneRenderer {
 
     /// The sun's shadow map the mesh shader samples.
     pub(super) fn shown_shadow_view(&self) -> &wgpu::TextureView {
-        self.sun.shown().map_or(&self.shadow.view, |(view, _)| view)
+        self.relight
+            .sun
+            .shown()
+            .map_or(&self.shadow.view, |(view, _)| view)
     }
 }

@@ -317,4 +317,6 @@ with solved vertex placement, and along rims.
   copy of it, lowered, lists them).
 - Big structs: `GausswerkApp` and `SceneRenderer` hold most of the app's and the
   renderer's state. Fields a feature adds go in a group with what they belong to (as
-  `Highlights`, `Shadows` and `Walk::settings` do), not beside it.
+  `SceneRenderer`'s `PostPasses`, `Shadows` and `Relighting` and `Walk::settings` do),
+  not beside it. `GausswerkApp` still has a dozen loose ones (`status`, `summary`,
+  `sh_degree`, `counted_revision`, `soft_field`, ...).

@@ -18,8 +18,8 @@ use gw_core::views::ViewCamera;
 use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
 use super::occlusion::{SkyUniform, depth_pass, merge_pipeline, sky_views};
 use super::{
-    Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, draw_buffer,
-    lighting_source, mat3_padded,
+    Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, lighting_source,
+    mat3_padded,
 };
 use crate::LayerParams;
 use crate::splat::sky::OCCLUDER_FORMAT;
@@ -295,7 +295,7 @@ impl Baker {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("bake"),
             bind_group_layouts: &[
-                Some(&renderer.frame_layout),
+                Some(&renderer.frame.layout),
                 Some(&renderer.cache.material_layout),
                 Some(&layout),
             ],
@@ -328,7 +328,7 @@ impl Baker {
             label: Some("bake maps"),
             bind_group_layouts: &[
                 Some(&renderer.shadow.frame_layout),
-                Some(&renderer.draw_layout),
+                Some(&renderer.draws.layout),
             ],
             immediate_size: 0,
         });
@@ -835,14 +835,14 @@ impl SceneRenderer {
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         let frame_group = FrameBindings {
             buffer: &baker.frame_buffer,
-            environment: &self.environment,
-            env_sampler: &self.env_sampler,
+            environment: &self.environment.gpu,
+            env_sampler: &self.environment.sampler,
             shadow_view: &baker.no_shadow,
             shadow_sampler: &self.shadow.sampler,
             sky_uniform: &sky_buffer,
             sky_maps: &sky_maps,
         }
-        .bind_group(device, &self.frame_layout);
+        .bind_group(device, &self.frame.layout);
 
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
             .max(size_of::<BakeUniform>() as u64);
@@ -1044,7 +1044,7 @@ impl SceneRenderer {
             .collect();
         let maps = MapSet {
             items: &opaque,
-            draws: &self.draw_bind_group,
+            draws: &self.draws.bind_group,
             views,
             size: SUN_MAP_SIZE,
             precise: true,
@@ -1076,11 +1076,9 @@ impl SceneRenderer {
         let casters = self.sky_casters(input.shadow_casters);
         let mut sky_uniform = SkyUniform::zeroed();
         let mut views = Vec::new();
-        let caster_draws = draw_buffer(
+        let caster_draws = self.draws.buffer_for(
             device,
-            &self.draw_layout,
-            self.draw_stride,
-            (casters.uniforms.len() as u64 / self.draw_stride).max(1),
+            (casters.uniforms.len() as u64 / self.draws.stride).max(1),
         );
         let blocked = !casters.items.is_empty() || input.splats.is_some();
         if input.settings.sky_occlusion && blocked {

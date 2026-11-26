@@ -80,6 +80,55 @@ fn sh_basis(d: Vec3) -> [f32; 9] {
     ]
 }
 
+/// The environment map lighting meshes and drawn behind them, as uploaded.
+pub(super) struct Environment {
+    pub(super) gpu: GpuEnvironment,
+    pub(super) sampler: wgpu::Sampler,
+    /// The loaded map's id; `None` for the default sky.
+    id: Option<gw_core::mesh::Id>,
+    prefilter: Prefilter,
+}
+
+impl Environment {
+    /// The default sky.
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, mips: &mut MipGenerator) -> Self {
+        let prefilter = Prefilter::new(device);
+        Self {
+            gpu: upload(device, queue, &default_sky(), mips, &prefilter),
+            sampler: env_sampler(device),
+            id: None,
+            prefilter,
+        }
+    }
+
+    /// Uploads `image` (`None`: the default sky) unless it's the one
+    /// uploaded already: whether it uploads, so the frame's bind group is
+    /// made again.
+    pub(super) fn set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: Option<&HdrImage>,
+        mips: &mut MipGenerator,
+    ) -> bool {
+        let id = image.map(|i| i.id);
+        if id == self.id {
+            return false;
+        }
+        let sky;
+        let image = match image {
+            Some(image) => image,
+            None => {
+                sky = default_sky();
+                &sky
+            }
+        };
+        self.gpu = upload(device, queue, image, mips, &self.prefilter);
+        self.id = id;
+        true
+    }
+}
+
 /// The GPU side of an environment map.
 pub(crate) struct GpuEnvironment {
     pub source: wgpu::TextureView,

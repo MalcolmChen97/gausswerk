@@ -24,7 +24,7 @@ use glam::{Mat4, Vec3};
 use gw_core::mesh::Id;
 
 use super::sun::SplatKey;
-use super::{DrawUniform, FrameBindings, MeshDraw, SceneFrame, SceneRenderer, draw_buffer};
+use super::{DrawUniform, FrameBindings, MeshDraw, SceneFrame, SceneRenderer};
 use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
@@ -401,16 +401,16 @@ impl SceneRenderer {
     }
 
     pub(super) fn rebind_frame(&mut self, device: &wgpu::Device) {
-        self.frame_bind_group = FrameBindings {
-            buffer: &self.frame_buffer,
-            environment: &self.environment,
-            env_sampler: &self.env_sampler,
+        self.frame.bind_group = FrameBindings {
+            buffer: &self.frame.buffer,
+            environment: &self.environment.gpu,
+            env_sampler: &self.environment.sampler,
             shadow_view: self.shown_shadow_view(),
             shadow_sampler: &self.shadow.sampler,
             sky_uniform: &self.sky.uniform,
             sky_maps: self.sky.shown_maps(),
         }
-        .bind_group(device, &self.frame_layout);
+        .bind_group(device, &self.frame.layout);
     }
 
     /// Sets up a run's views: a region around the casters, seen from each
@@ -443,13 +443,13 @@ impl SceneRenderer {
         let first = self.sky.done;
         let n = BATCH.min(DIRECTIONS - first);
         let views = self.sky.views[first..first + n].to_vec();
-        let stride = self.draw_stride;
+        let stride = self.draws.stride;
         let gpu = self.sky.gpu.as_mut().expect("made above");
 
         // The meshes alone.
         if casters.uniforms.len() as u64 > gpu.draws.size() {
             let count = (casters.uniforms.len() as u64 / stride).next_power_of_two();
-            (gpu.draws, gpu.draw_group) = draw_buffer(device, &self.draw_layout, stride, count);
+            (gpu.draws, gpu.draw_group) = self.draws.buffer_for(device, count);
         }
         queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
         for (j, view) in views.iter().enumerate() {
@@ -563,7 +563,7 @@ impl SceneRenderer {
                 .extend_from_slice(bytemuck::bytes_of(&DrawUniform::new(draw)));
             casters
                 .uniforms
-                .resize(offset as usize + self.draw_stride as usize, 0);
+                .resize(offset as usize + self.draws.stride as usize, 0);
             casters.items.push((draw.primitive, offset));
             casters.key.push((draw.primitive, draw.model));
         }
@@ -594,7 +594,7 @@ impl SceneRenderer {
                 (buffer, group)
             })
             .collect();
-        let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
+        let (draws, draw_group) = self.draws.buffer_for(device, 16);
 
         let merge_pipeline = merge_pipeline(device, MAP_FORMAT);
         let merge_groups = (0..BATCH)

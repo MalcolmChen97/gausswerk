@@ -88,9 +88,9 @@ impl ViewPipeline {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("bake view"),
             bind_group_layouts: &[
-                Some(&renderer.frame_layout),
+                Some(&renderer.frame.layout),
                 Some(&renderer.cache.material_layout),
-                Some(&renderer.draw_layout),
+                Some(&renderer.draws.layout),
                 Some(&layout),
             ],
             immediate_size: 0,
@@ -262,7 +262,7 @@ impl MeshViews {
             };
             let offset = uniforms.len() as u32;
             uniforms.extend_from_slice(bytemuck::bytes_of(&DrawUniform::new(draw)));
-            uniforms.resize(offset as usize + renderer.draw_stride as usize, 0);
+            uniforms.resize(offset as usize + renderer.draws.stride as usize, 0);
             let list = if material.blend || draw.opacity < 0.999 {
                 &mut blended
             } else {
@@ -270,9 +270,9 @@ impl MeshViews {
             };
             list.push((draw.primitive, offset));
         }
-        let count = (uniforms.len() as u64 / renderer.draw_stride).max(1);
+        let count = (uniforms.len() as u64 / renderer.draws.stride).max(1);
         let (buffer, draws) =
-            draw_buffer(device, &renderer.draw_layout, renderer.draw_stride, count);
+            draw_buffer(device, &renderer.draws.layout, renderer.draws.stride, count);
         if !uniforms.is_empty() {
             queue.write_buffer(&buffer, 0, &uniforms);
         }
@@ -298,14 +298,14 @@ impl MeshViews {
                 // The bind group keeps the buffer alive.
                 FrameBindings {
                     buffer: &buffer,
-                    environment: &renderer.environment,
-                    env_sampler: &renderer.env_sampler,
+                    environment: &renderer.environment.gpu,
+                    env_sampler: &renderer.environment.sampler,
                     shadow_view: &baker.no_shadow,
                     shadow_sampler: &renderer.shadow.sampler,
                     sky_uniform: light.sky_buffer,
                     sky_maps: light.sky_maps,
                 }
-                .bind_group(device, &renderer.frame_layout)
+                .bind_group(device, &renderer.frame.layout)
             })
             .collect();
         let [exposure, tone, roughness] = light.params;

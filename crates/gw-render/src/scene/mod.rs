@@ -44,7 +44,7 @@ pub(crate) use bake_views::view_shader_source;
 pub use cache::FaceSubset;
 use cache::{MeshCache, Vertex};
 pub use environment::default_sky;
-use environment::{GpuEnvironment, Prefilter};
+use environment::{Environment, GpuEnvironment};
 pub use face_ids::FaceIdDraw;
 use geometry::GeometryRenderer;
 use highlight::Highlights;
@@ -338,693 +338,15 @@ struct Targets {
     before_glass: wgpu::BindGroup,
 }
 
-/// A mesh pipeline variant.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct PipelineKey {
-    blend: bool,
-    /// Alpha-masked: opaque ones are drawn by a shader that can't discard
-    /// (`fs_opaque` in `mesh.wgsl`).
-    masked: bool,
-    double_sided: bool,
-    /// The model matrix mirrors (negative determinant), which flips the
-    /// winding of front faces.
-    mirrored: bool,
-}
-
-pub struct SceneRenderer {
-    mesh_module: wgpu::ShaderModule,
-    mesh_layout: wgpu::PipelineLayout,
-    mesh_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    /// Drawing selected (or locked) faces over.
-    highlights: Highlights,
-    background_pipeline: wgpu::RenderPipeline,
-    resolve_pipeline: wgpu::RenderPipeline,
-    composite_pipeline: wgpu::RenderPipeline,
-    /// [`SceneRenderer::paint_glass`].
-    glass_composite_pipeline: wgpu::RenderPipeline,
-    /// Writing the depth of see-through meshes, by their pipelines' keys.
-    depth_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    frame_layout: wgpu::BindGroupLayout,
-    frame_buffer: wgpu::Buffer,
-    frame_bind_group: wgpu::BindGroup,
-    post_buffer: wgpu::Buffer,
-    draw_layout: wgpu::BindGroupLayout,
-    draw_buffer: wgpu::Buffer,
-    draw_bind_group: wgpu::BindGroup,
-    /// Bytes between per-draw uniforms (the device's offset alignment).
-    draw_stride: u64,
-    env_sampler: wgpu::Sampler,
-    shadow: Shadows,
-    environment: GpuEnvironment,
-    /// The loaded environment map's id; `None` for the default sky.
-    environment_id: Option<Id>,
-    targets: Option<Targets>,
-    cache: MeshCache,
-    mips: MipGenerator,
-    prefilter: Prefilter,
-    srgb_target: bool,
-    pick: Readback,
-    /// A pick was asked for while nothing was drawn: answer "nothing" once.
-    pick_empty: bool,
-    /// Whether the last [`SceneRenderer::prepare`] drew anything.
-    active: bool,
-    /// Whether it drew see-through meshes.
-    glass: bool,
-    /// The mesh-to-splat bake, made on first use.
-    baker: Option<bake::Baker>,
-    /// Images of the face seen per pixel, made on first use.
-    face_ids: Option<face_ids::FaceIdRenderer>,
-    sky: SkyOcclusion,
-    /// The sun's shadow map of splats and meshes while splats are relit.
-    sun: sun::SunShadows,
-    /// The relit splats' sky occlusion.
-    sky_light: sky_light::SkyLight,
-    /// What the splats relighting's maps draw were listed for.
-    relight_listed: Option<sun::SplatKey>,
-    /// [`SceneFrame::geometry`].
-    geometry: GeometryRenderer,
-}
-
-impl SceneRenderer {
-    /// `target_format` is the format of the viewport [`SceneRenderer::paint`]
-    /// draws into.
-    pub fn new(
+impl Targets {
+    /// Targets `size` pixels big, bound for `post`'s passes and, with
+    /// `occluder_layout`, for the splat shader.
+    fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target_format: wgpu::TextureFormat,
+        size: [u32; 2],
+        occluder_layout: &wgpu::BindGroupLayout,
+        post: &PostPasses,
     ) -> Self {
-        let shader = |label, source: &str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            })
-        };
-        let mesh_module = shader("mesh.wgsl", &mesh_shader_source());
-        let post_module = shader(
-            "post.wgsl",
-            &[include_str!("tonemap.wgsl"), include_str!("post.wgsl")].concat(),
-        );
-
-        let frame_layout = frame_layout(device);
-        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mesh draw"),
-            entries: &[uniform_entry(
-                0,
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                true,
-            )],
-        });
-
-        let cache = MeshCache::new(device, queue);
-        let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mesh"),
-            bind_group_layouts: &[
-                Some(&frame_layout),
-                Some(&cache.material_layout),
-                Some(&draw_layout),
-            ],
-            immediate_size: 0,
-        });
-        let highlights = Highlights::new(
-            device,
-            &mesh_module,
-            &mesh_layout,
-            [&frame_layout, &cache.material_layout, &draw_layout],
-        );
-
-        let background_pipeline = background_pipeline(device, &frame_layout);
-        let shadow = Shadows::new(device, &draw_layout);
-        let post_pipeline = |label, entry, format, blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &post_module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &post_module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let resolve_pipeline = post_pipeline(
-            "depth resolve",
-            "fs_resolve_depth",
-            LINEAR_DEPTH_FORMAT,
-            None,
-        );
-        let composite_pipeline =
-            post_pipeline("scene composite", "fs_composite", target_format, None);
-        let glass_composite_pipeline = post_pipeline(
-            "glass composite",
-            "fs_composite_glass",
-            target_format,
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        );
-
-        let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene frame"),
-            size: size_of::<FrameUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let post_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene post"),
-            size: size_of::<PostUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let env_sampler = environment::env_sampler(device);
-        let sky = SkyOcclusion::new(device);
-
-        let draw_stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
-            .max(size_of::<DrawUniform>() as u64);
-        let (draw_buffer, draw_bind_group) = draw_buffer(device, &draw_layout, draw_stride, 64);
-
-        let mut mips = MipGenerator::new(device);
-        let prefilter = Prefilter::new(device);
-        let environment = environment::upload(device, queue, &default_sky(), &mut mips, &prefilter);
-        let frame_bind_group = FrameBindings {
-            buffer: &frame_buffer,
-            environment: &environment,
-            env_sampler: &env_sampler,
-            shadow_view: &shadow.view,
-            shadow_sampler: &shadow.sampler,
-            sky_uniform: &sky.uniform,
-            sky_maps: sky.shown_maps(),
-        }
-        .bind_group(device, &frame_layout);
-
-        Self {
-            mesh_module,
-            mesh_layout,
-            mesh_pipelines: HashMap::new(),
-            highlights,
-            background_pipeline,
-            resolve_pipeline,
-            composite_pipeline,
-            glass_composite_pipeline,
-            depth_pipelines: HashMap::new(),
-            frame_layout,
-            frame_buffer,
-            frame_bind_group,
-            post_buffer,
-            draw_layout,
-            draw_buffer,
-            draw_bind_group,
-            draw_stride,
-            env_sampler,
-            shadow,
-            environment,
-            environment_id: None,
-            targets: None,
-            cache,
-            mips,
-            prefilter,
-            srgb_target: target_format.is_srgb(),
-            pick: Readback::new(device, "mesh pick readback", 256),
-            pick_empty: false,
-            active: false,
-            glass: false,
-            baker: None,
-            sky,
-            sun: Default::default(),
-            sky_light: Default::default(),
-            relight_listed: None,
-            face_ids: None,
-            geometry: GeometryRenderer::new(device, target_format),
-        }
-    }
-
-    /// Uses `image` for lighting and the background; `None` goes back to
-    /// the default sky.
-    pub fn set_environment(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        image: Option<&HdrImage>,
-    ) {
-        let id = image.map(|i| i.id);
-        if id == self.environment_id {
-            return;
-        }
-        let sky;
-        let image = match image {
-            Some(image) => image,
-            None => {
-                sky = default_sky();
-                &sky
-            }
-        };
-        self.environment =
-            environment::upload(device, queue, image, &mut self.mips, &self.prefilter);
-        self.environment_id = id;
-        self.rebind_frame(device);
-    }
-
-    /// Uploads the meshes `scenes` use (and frees those no longer used).
-    /// Call after edits, before drawing their draws. Draws may name the
-    /// `subsets` in place of their primitives.
-    pub fn sync_meshes<'a>(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        scenes: impl Iterator<Item = &'a MeshScene>,
-        subsets: &[FaceSubset],
-    ) {
-        self.cache
-            .sync(device, queue, &mut self.mips, scenes, subsets);
-    }
-
-    /// Makes the pipelines `items` need that aren't made yet.
-    fn make_pipelines(&mut self, device: &wgpu::Device, items: &[Item]) {
-        for item in items {
-            if !self.mesh_pipelines.contains_key(&item.key) {
-                let pipeline = self.create_mesh_pipeline(device, item.key, false);
-                self.mesh_pipelines.insert(item.key, pipeline);
-            }
-            if item.key.blend && !self.depth_pipelines.contains_key(&item.key) {
-                let pipeline = self.create_mesh_pipeline(device, item.key, true);
-                self.depth_pipelines.insert(item.key, pipeline);
-            }
-        }
-    }
-
-    /// Writes the post-processing pass's uniform: `proj`'s inverse, the
-    /// background, exposure and tone mapping of `lighting`.
-    fn write_post(&self, queue: &wgpu::Queue, lighting: &Lighting, proj: Mat4) {
-        let post = PostUniform {
-            inv_proj: proj.inverse().to_cols_array_2d(),
-            background: [
-                lighting.background_color[0],
-                lighting.background_color[1],
-                lighting.background_color[2],
-                1.0,
-            ],
-            background_top: [
-                lighting.background_top[0],
-                lighting.background_top[1],
-                lighting.background_top[2],
-                1.0,
-            ],
-            params: [
-                lighting.exposure.exp2(),
-                crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
-                self.srgb_target as u32 as f32,
-                0.0,
-            ],
-        };
-        queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
-    }
-
-    /// Records the scene's passes into `encoder`. `occluder_layout` is the
-    /// splat renderer's [`crate::SplatRenderer::occluder_layout`].
-    pub fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &SceneFrame,
-        occluder_layout: &wgpu::BindGroupLayout,
-    ) {
-        self.pick.start();
-        self.active = frame.is_active();
-        if !self.active {
-            if frame.pick.is_some() && !self.pick.busy() {
-                self.pick_empty = true;
-            }
-            return;
-        }
-        let size = frame.viewport_px.map(|v| (v.round() as u32).max(1));
-        if self.targets.as_ref().is_none_or(|t| t.size != size) {
-            self.targets = Some(self.create_targets(device, size, occluder_layout));
-        }
-
-        let eye = frame.view.inverse().w_axis.truncate();
-        let draws = self.write_draws(device, queue, &frame.draws, eye);
-        self.make_pipelines(device, &draws.items);
-        self.highlights.prepare(device, frame, &draws.items);
-        // See-through draws (last) go in a pass of their own, so the
-        // splats behind them can be drawn before them.
-        let (opaque, glass) = draws
-            .items
-            .split_at(draws.items.partition_point(|i| !i.key.blend));
-        self.glass = !glass.is_empty();
-        let lighting = &frame.lighting;
-        // While splats are relit, the sun's map of splats and meshes.
-        let shadow = match self.sun.shown() {
-            Some((_, shown)) => shown.clone(),
-            None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow.view),
-        };
-
-        let proj = reverse_depth(frame.proj);
-        let view_proj = proj * frame.view;
-        let camera = FrameCamera {
-            view_proj,
-            eye,
-            forward: -frame.view.row(2).truncate(),
-            orthographic: frame.proj.w_axis.w == 1.0,
-        };
-        let uniform = self.frame_uniform(lighting, &shadow, &camera, frame.depth_range);
-        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
-        self.write_post(queue, lighting, proj);
-
-        let Some(targets) = &self.targets else {
-            return;
-        };
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("meshes"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.color_ms,
-                    depth_slice: None,
-                    resolve_target: Some(&targets.color),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth_ms,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.frame_bind_group, &[]);
-            pass.set_pipeline(&self.background_pipeline);
-            pass.draw(0..3, 0..1);
-            self.draw_items(&mut pass, opaque, &self.mesh_pipelines);
-            self.highlights
-                .draw(&mut pass, frame, opaque, &self.cache, &self.draw_bind_group);
-        }
-        let pick = frame.pick.filter(|_| !self.pick.busy()).map(|[x, y]| {
-            [
-                (x.max(0.0) as u32).min(size[0] - 1),
-                (y.max(0.0) as u32).min(size[1] - 1),
-            ]
-        });
-        let geometry = &frame.geometry;
-        // Picks see the meshes alone: with geometry, the pixel is resolved
-        // before it's drawn over.
-        if !geometry.is_empty()
-            && let Some(px) = pick
-        {
-            self.resolve_depth(encoder, targets, &targets.linear_view, Some(px));
-            self.pick.copy_texel(encoder, &targets.linear_depth, px);
-        }
-        let depth = &targets.depth_ms;
-        self.geometry.prepare(
-            device, queue, encoder, geometry, frame.view, proj, size, depth,
-        );
-        self.resolve_depth(encoder, targets, &targets.linear_view, None);
-        if geometry.is_empty()
-            && let Some(px) = pick
-        {
-            self.pick.copy_texel(encoder, &targets.linear_depth, px);
-        }
-        if glass.is_empty() {
-            return;
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("see-through meshes"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.glass_ms,
-                    depth_slice: None,
-                    resolve_target: Some(&targets.glass),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth_ms,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.frame_bind_group, &[]);
-            self.draw_items(&mut pass, glass, &self.mesh_pipelines);
-            self.highlights
-                .draw(&mut pass, frame, glass, &self.cache, &self.draw_bind_group);
-            // Then their depth, for the splats in front of them.
-            self.draw_items(&mut pass, glass, &self.depth_pipelines);
-        }
-        self.resolve_depth(encoder, targets, &targets.glass_depth, None);
-    }
-
-    /// Records `items` with their pipelines from `pipelines`.
-    fn draw_items(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        items: &[Item],
-        pipelines: &HashMap<PipelineKey, wgpu::RenderPipeline>,
-    ) {
-        let mut current = None;
-        for item in items {
-            if current != Some(item.key) {
-                pass.set_pipeline(&pipelines[&item.key]);
-                current = Some(item.key);
-            }
-            let p = &self.cache.primitives[&item.primitive];
-            let material = &self.cache.materials[&p.material];
-            pass.set_bind_group(1, &material.bind_group, &[]);
-            pass.set_bind_group(2, &self.draw_bind_group, &[item.offset]);
-            pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..p.index_count, 0, 0..1);
-        }
-    }
-
-    /// Resolves the mesh pass's depth to linear view depth in `into` (only
-    /// at the pixel `only`, if given).
-    fn resolve_depth(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        targets: &Targets,
-        into: &wgpu::TextureView,
-        only: Option<[u32; 2]>,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mesh depth resolve"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: into,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if let Some([x, y]) = only {
-            pass.set_scissor_rect(x, y, 1, 1);
-        }
-        pass.set_pipeline(&self.resolve_pipeline);
-        pass.set_bind_group(0, &targets.resolve_bind_group, &[]);
-        pass.draw(0..3, 0..1);
-    }
-
-    /// Draws the meshes and background into the viewport (whose area the
-    /// pass's viewport must cover), if [`SceneRenderer::prepare`] drew any.
-    pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(targets) = self.targets.as_ref().filter(|_| self.active) else {
-            return;
-        };
-        pass.set_pipeline(&self.composite_pipeline);
-        pass.set_bind_group(0, &targets.composite_bind_group, &[]);
-        pass.draw(0..3, 0..1);
-        self.geometry.paint(pass);
-    }
-
-    /// Draws see-through plugin geometry ([`SceneFrame::geometry`]) over
-    /// the splats: call after them. Splats have no depth to test against,
-    /// so it shows over all of them, hidden only by meshes and opaque
-    /// geometry in front.
-    pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.active {
-            self.geometry.paint_over(pass);
-        }
-    }
-
-    /// The mesh depth for the splat shader to test against, if meshes
-    /// were drawn this frame. With see-through meshes
-    /// ([`SceneRenderer::behind_glass`]), it keeps only the splats in front
-    /// of them.
-    pub fn occluder(&self) -> Option<&wgpu::BindGroup> {
-        let targets = self.targets.as_ref().filter(|_| self.active)?;
-        Some(if self.glass {
-            &targets.before_glass
-        } else {
-            &targets.occluder
-        })
-    }
-
-    /// If see-through meshes were drawn this frame: an occluder keeping the
-    /// splats between them and the surfaces behind them. Paint the splats
-    /// with it, then [`SceneRenderer::paint_glass`], then the splats again
-    /// with [`SceneRenderer::occluder`], so the meshes go between the two.
-    /// Exact with one see-through surface in front of a pixel's splats;
-    /// splats between two of them count as behind both.
-    pub fn behind_glass(&self) -> Option<&wgpu::BindGroup> {
-        self.targets
-            .as_ref()
-            .filter(|_| self.active && self.glass)
-            .map(|t| &t.behind_glass)
-    }
-
-    /// Blends the see-through meshes over the viewport: see
-    /// [`SceneRenderer::behind_glass`].
-    pub fn paint_glass(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(targets) = self.targets.as_ref().filter(|_| self.active && self.glass) else {
-            return;
-        };
-        pass.set_pipeline(&self.glass_composite_pipeline);
-        pass.set_bind_group(0, &targets.glass_composite_bind_group, &[]);
-        pass.draw(0..3, 0..1);
-    }
-
-    /// Once a pick ([`SceneFrame::pick`]) has been read back: the view depth
-    /// of the mesh at that pixel, or `Some(None)` if there is none. Call
-    /// every frame.
-    pub fn poll_pick(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
-        if self.pick_empty {
-            self.pick_empty = false;
-            return Some(None);
-        }
-        let bytes = self.pick.poll(device)?;
-        let depth = f32::from_le_bytes(bytes[..4].try_into().ok()?);
-        Some((depth.is_finite() && depth < 1e30).then_some(depth))
-    }
-
-    /// Whether highlights can mark faces by bitset
-    /// ([`HighlightFaces::Bits`]); else they need index lists.
-    pub fn masks_faces(&self) -> bool {
-        self.highlights.masks_faces()
-    }
-
-    /// The nearest face per pixel of `draws` (synced with
-    /// [`SceneRenderer::sync_meshes`]) seen through `view_proj`: an image
-    /// `size` pixels big, rows top to bottom, of [`FaceIdDraw::first`] plus
-    /// the face's index in its primitive, or `u32::MAX` where none is seen,
-    /// as `gw_core::faces::render_faces` makes it. Waits for the GPU, so
-    /// `None` on the web; also if a primitive isn't synced, or is too big.
-    pub fn render_face_ids(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        view_proj: Mat4,
-        size: [u32; 2],
-        draws: &[FaceIdDraw],
-    ) -> Option<Vec<u32>> {
-        if cfg!(target_arch = "wasm32") {
-            return None;
-        }
-        self.face_ids
-            .get_or_insert_with(|| face_ids::FaceIdRenderer::new(device))
-            .render(device, queue, &self.cache, view_proj, size, draws)
-    }
-
-    /// A pipeline drawing meshes, or with `depth_only` writing (see-through)
-    /// meshes' depth and nothing else.
-    fn create_mesh_pipeline(
-        &self,
-        device: &wgpu::Device,
-        key: PipelineKey,
-        depth_only: bool,
-    ) -> wgpu::RenderPipeline {
-        let blend =
-            (key.blend && !depth_only).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mesh"),
-            layout: Some(&self.mesh_layout),
-            vertex: wgpu::VertexState {
-                module: &self.mesh_module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(Vertex::layout())],
-            },
-            primitive: wgpu::PrimitiveState {
-                front_face: if key.mirrored {
-                    wgpu::FrontFace::Cw
-                } else {
-                    wgpu::FrontFace::Ccw
-                },
-                cull_mode: (!key.double_sided).then_some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                // Blended surfaces don't hide what's behind them.
-                depth_write_enabled: Some(!key.blend || depth_only),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &self.mesh_module,
-                entry_point: Some(match (depth_only, key.blend, key.masked) {
-                    (true, _, _) => "fs_depth_only",
-                    (false, true, _) => "fs_blend",
-                    (false, false, true) => "fs_masked",
-                    (false, false, false) => "fs_opaque",
-                }),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend,
-                    write_mask: if depth_only {
-                        wgpu::ColorWrites::empty()
-                    } else {
-                        wgpu::ColorWrites::ALL
-                    },
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-
-    fn create_targets(
-        &self,
-        device: &wgpu::Device,
-        size: [u32; 2],
-        occluder_layout: &wgpu::BindGroupLayout,
-    ) -> Targets {
         let texture = |label, format, samples, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -1115,7 +437,7 @@ impl SceneRenderer {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: self.post_buffer.as_entire_binding(),
+                        resource: post.buffer.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding,
@@ -1124,10 +446,9 @@ impl SceneRenderer {
                 ],
             })
         };
-        let resolve_bind_group = bind(&self.resolve_pipeline, "depth resolve", &depth_ms, 1);
-        let composite_bind_group = bind(&self.composite_pipeline, "scene composite", &color, 2);
-        let glass_composite_bind_group =
-            bind(&self.glass_composite_pipeline, "glass composite", &glass, 2);
+        let resolve_bind_group = bind(&post.resolve, "depth resolve", &depth_ms, 1);
+        let composite_bind_group = bind(&post.composite, "scene composite", &color, 2);
+        let glass_composite_bind_group = bind(&post.glass_composite, "glass composite", &glass, 2);
         let occluder = |label, far: &wgpu::TextureView, near: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -1144,7 +465,7 @@ impl SceneRenderer {
                 ],
             })
         };
-        Targets {
+        Self {
             size,
             color_ms,
             color,
@@ -1170,6 +491,761 @@ impl SceneRenderer {
             glass_depth,
         }
     }
+}
+
+/// A mesh pipeline variant.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PipelineKey {
+    blend: bool,
+    /// Alpha-masked: opaque ones are drawn by a shader that can't discard
+    /// (`fs_opaque` in `mesh.wgsl`).
+    masked: bool,
+    double_sided: bool,
+    /// The model matrix mirrors (negative determinant), which flips the
+    /// winding of front faces.
+    mirrored: bool,
+}
+
+pub struct SceneRenderer {
+    /// The mesh pipelines, made as draws need them.
+    pipelines: MeshPipelines,
+    /// Drawing selected (or locked) faces over.
+    highlights: Highlights,
+    background_pipeline: wgpu::RenderPipeline,
+    post: PostPasses,
+    frame: FrameGroup,
+    draws: DrawGroup,
+    shadow: Shadows,
+    environment: Environment,
+    targets: Option<Targets>,
+    cache: MeshCache,
+    /// Makes the mipmaps of mesh textures and environment maps.
+    mips: MipGenerator,
+    pick: Pick,
+    /// Whether the last [`SceneRenderer::prepare`] drew anything.
+    active: bool,
+    /// Whether it drew see-through meshes.
+    glass: bool,
+    /// The mesh-to-splat bake, made on first use.
+    baker: Option<bake::Baker>,
+    /// Images of the face seen per pixel, made on first use.
+    face_ids: Option<face_ids::FaceIdRenderer>,
+    sky: SkyOcclusion,
+    relight: Relighting,
+    /// [`SceneFrame::geometry`].
+    geometry: GeometryRenderer,
+}
+
+/// The mesh pipelines (`mesh.wgsl`), one per [`PipelineKey`] draws need.
+struct MeshPipelines {
+    module: wgpu::ShaderModule,
+    /// The frame, material and draw bind groups.
+    layout: wgpu::PipelineLayout,
+    /// Drawing meshes.
+    color: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    /// Writing the depth of see-through meshes, by their pipelines' keys.
+    depth: HashMap<PipelineKey, wgpu::RenderPipeline>,
+}
+
+impl MeshPipelines {
+    fn new(device: &wgpu::Device, layouts: [&wgpu::BindGroupLayout; 3]) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mesh.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(mesh_shader_source().into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mesh"),
+            bind_group_layouts: &layouts.map(Some),
+            immediate_size: 0,
+        });
+        Self {
+            module,
+            layout,
+            color: HashMap::new(),
+            depth: HashMap::new(),
+        }
+    }
+
+    /// Makes the pipelines `items` need that aren't made yet.
+    fn make(&mut self, device: &wgpu::Device, items: &[Item]) {
+        for item in items {
+            if !self.color.contains_key(&item.key) {
+                let pipeline = self.create(device, item.key, false);
+                self.color.insert(item.key, pipeline);
+            }
+            if item.key.blend && !self.depth.contains_key(&item.key) {
+                let pipeline = self.create(device, item.key, true);
+                self.depth.insert(item.key, pipeline);
+            }
+        }
+    }
+
+    /// A pipeline drawing meshes, or with `depth_only` writing (see-through)
+    /// meshes' depth and nothing else.
+    fn create(
+        &self,
+        device: &wgpu::Device,
+        key: PipelineKey,
+        depth_only: bool,
+    ) -> wgpu::RenderPipeline {
+        let blend =
+            (key.blend && !depth_only).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mesh"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(Vertex::layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                front_face: if key.mirrored {
+                    wgpu::FrontFace::Cw
+                } else {
+                    wgpu::FrontFace::Ccw
+                },
+                cull_mode: (!key.double_sided).then_some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                // Blended surfaces don't hide what's behind them.
+                depth_write_enabled: Some(!key.blend || depth_only),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.module,
+                entry_point: Some(match (depth_only, key.blend, key.masked) {
+                    (true, _, _) => "fs_depth_only",
+                    (false, true, _) => "fs_blend",
+                    (false, false, true) => "fs_masked",
+                    (false, false, false) => "fs_opaque",
+                }),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend,
+                    write_mask: if depth_only {
+                        wgpu::ColorWrites::empty()
+                    } else {
+                        wgpu::ColorWrites::ALL
+                    },
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
+/// The full-screen passes of `post.wgsl`: resolving the mesh pass's depth
+/// to linear depth, and compositing the meshes into the viewport.
+struct PostPasses {
+    /// Their uniform ([`PostUniform`]).
+    buffer: wgpu::Buffer,
+    resolve: wgpu::RenderPipeline,
+    composite: wgpu::RenderPipeline,
+    /// [`SceneRenderer::paint_glass`].
+    glass_composite: wgpu::RenderPipeline,
+    /// The viewport's format is sRGB, which the composite has to know.
+    srgb_target: bool,
+}
+
+impl PostPasses {
+    /// `target_format` is the viewport's.
+    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("post.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                [include_str!("tonemap.wgsl"), include_str!("post.wgsl")]
+                    .concat()
+                    .into(),
+            ),
+        });
+        let pipeline = |label, entry, format, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene post"),
+                size: size_of::<PostUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            resolve: pipeline(
+                "depth resolve",
+                "fs_resolve_depth",
+                LINEAR_DEPTH_FORMAT,
+                None,
+            ),
+            composite: pipeline("scene composite", "fs_composite", target_format, None),
+            glass_composite: pipeline(
+                "glass composite",
+                "fs_composite_glass",
+                target_format,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            srgb_target: target_format.is_srgb(),
+        }
+    }
+
+    /// Writes the post-processing pass's uniform: `proj`'s inverse, the
+    /// background, exposure and tone mapping of `lighting`.
+    fn write(&self, queue: &wgpu::Queue, lighting: &Lighting, proj: Mat4) {
+        let post = PostUniform {
+            inv_proj: proj.inverse().to_cols_array_2d(),
+            background: [
+                lighting.background_color[0],
+                lighting.background_color[1],
+                lighting.background_color[2],
+                1.0,
+            ],
+            background_top: [
+                lighting.background_top[0],
+                lighting.background_top[1],
+                lighting.background_top[2],
+                1.0,
+            ],
+            params: [
+                lighting.exposure.exp2(),
+                crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
+                self.srgb_target as u32 as f32,
+                0.0,
+            ],
+        };
+        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&post));
+    }
+
+    /// Resolves the mesh pass's depth to linear view depth in `into` (only
+    /// at the pixel `only`, if given).
+    fn resolve_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        into: &wgpu::TextureView,
+        only: Option<[u32; 2]>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mesh depth resolve"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: into,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some([x, y]) = only {
+            pass.set_scissor_rect(x, y, 1, 1);
+        }
+        pass.set_pipeline(&self.resolve);
+        pass.set_bind_group(0, &targets.resolve_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// The frame uniform ([`FrameUniform`]) and what's bound with it
+/// ([`FrameBindings`]): group 0 of the mesh shaders.
+struct FrameGroup {
+    layout: wgpu::BindGroupLayout,
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+impl FrameGroup {
+    fn new(
+        device: &wgpu::Device,
+        environment: &Environment,
+        shadow: &Shadows,
+        sky: &SkyOcclusion,
+    ) -> Self {
+        let layout = frame_layout(device);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene frame"),
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = FrameBindings {
+            buffer: &buffer,
+            environment: &environment.gpu,
+            env_sampler: &environment.sampler,
+            shadow_view: &shadow.view,
+            shadow_sampler: &shadow.sampler,
+            sky_uniform: &sky.uniform,
+            sky_maps: sky.shown_maps(),
+        }
+        .bind_group(device, &layout);
+        Self {
+            layout,
+            buffer,
+            bind_group,
+        }
+    }
+}
+
+/// The per-draw uniforms ([`DrawUniform`]), one every `stride` bytes of
+/// `buffer`, bound at each draw's offset: group 2 of the mesh shaders.
+struct DrawGroup {
+    layout: wgpu::BindGroupLayout,
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// Bytes between per-draw uniforms (the device's offset alignment).
+    stride: u64,
+}
+
+impl DrawGroup {
+    fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mesh draw"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                true,
+            )],
+        });
+        let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
+            .max(size_of::<DrawUniform>() as u64);
+        let (buffer, bind_group) = draw_buffer(device, &layout, stride, 64);
+        Self {
+            layout,
+            buffer,
+            bind_group,
+            stride,
+        }
+    }
+
+    /// A buffer of `count` draws' uniforms, in this layout and stride, and
+    /// its bind group: for the passes that draw meshes with draws of their
+    /// own (the sun's and the sky's maps, the bake).
+    fn buffer_for(&self, device: &wgpu::Device, count: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
+        draw_buffer(device, &self.layout, self.stride, count)
+    }
+}
+
+/// Reading back the mesh depth at a pixel ([`SceneFrame::pick`]).
+struct Pick {
+    readback: Readback,
+    /// A pick was asked for while nothing was drawn: answer "nothing" once.
+    empty: bool,
+}
+
+impl Pick {
+    /// The pixel to read `frame`'s pick at, in a viewport `size` big: none
+    /// if it asks for none, or while the last one is read back.
+    fn pixel(&self, frame: &SceneFrame, size: [u32; 2]) -> Option<[u32; 2]> {
+        let [x, y] = frame.pick.filter(|_| !self.readback.busy())?;
+        Some([
+            (x.max(0.0) as u32).min(size[0] - 1),
+            (y.max(0.0) as u32).min(size[1] - 1),
+        ])
+    }
+
+    /// Answers `frame`'s pick, if it asks for one, with nothing, when nothing
+    /// is drawn.
+    fn answer_nothing(&mut self, frame: &SceneFrame) {
+        if frame.pick.is_some() && !self.readback.busy() {
+            self.empty = true;
+        }
+    }
+
+    /// Records copying the linear depth at `px` to read back.
+    fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, targets: &Targets, px: [u32; 2]) {
+        self.readback.copy_texel(encoder, &targets.linear_depth, px);
+    }
+
+    /// See [`SceneRenderer::poll_pick`].
+    fn poll(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
+        if self.empty {
+            self.empty = false;
+            return Some(None);
+        }
+        let bytes = self.readback.poll(device)?;
+        let depth = f32::from_le_bytes(bytes[..4].try_into().ok()?);
+        Some((depth.is_finite() && depth < 1e30).then_some(depth))
+    }
+}
+
+/// Relighting splats: the sun's and the sky's maps of splats and meshes.
+#[derive(Default)]
+struct Relighting {
+    /// The sun's shadow map of splats and meshes while splats are relit.
+    sun: sun::SunShadows,
+    /// The relit splats' sky occlusion.
+    sky_light: sky_light::SkyLight,
+    /// What the splats the maps draw were listed for.
+    listed: Option<sun::SplatKey>,
+}
+
+impl SceneRenderer {
+    /// `target_format` is the format of the viewport [`SceneRenderer::paint`]
+    /// draws into.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+    ) -> Self {
+        let draws = DrawGroup::new(device);
+        let cache = MeshCache::new(device, queue);
+        let shadow = Shadows::new(device, &draws.layout);
+        let sky = SkyOcclusion::new(device);
+        let mut mips = MipGenerator::new(device);
+        let environment = Environment::new(device, queue, &mut mips);
+        let frame = FrameGroup::new(device, &environment, &shadow, &sky);
+        let layouts = [&frame.layout, &cache.material_layout, &draws.layout];
+        let pipelines = MeshPipelines::new(device, layouts);
+        let highlights = Highlights::new(device, &pipelines.module, &pipelines.layout, layouts);
+        Self {
+            background_pipeline: background_pipeline(device, &frame.layout),
+            pipelines,
+            highlights,
+            post: PostPasses::new(device, target_format),
+            frame,
+            draws,
+            shadow,
+            environment,
+            targets: None,
+            cache,
+            mips,
+            pick: Pick {
+                readback: Readback::new(device, "mesh pick readback", 256),
+                empty: false,
+            },
+            active: false,
+            glass: false,
+            baker: None,
+            face_ids: None,
+            sky,
+            relight: Relighting::default(),
+            geometry: GeometryRenderer::new(device, target_format),
+        }
+    }
+
+    /// Uses `image` for lighting and the background; `None` goes back to
+    /// the default sky.
+    pub fn set_environment(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: Option<&HdrImage>,
+    ) {
+        if self.environment.set(device, queue, image, &mut self.mips) {
+            self.rebind_frame(device);
+        }
+    }
+
+    /// Uploads the meshes `scenes` use (and frees those no longer used).
+    /// Call after edits, before drawing their draws. Draws may name the
+    /// `subsets` in place of their primitives.
+    pub fn sync_meshes<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scenes: impl Iterator<Item = &'a MeshScene>,
+        subsets: &[FaceSubset],
+    ) {
+        self.cache
+            .sync(device, queue, &mut self.mips, scenes, subsets);
+    }
+
+    /// Records the scene's passes into `encoder`. `occluder_layout` is the
+    /// splat renderer's [`crate::SplatRenderer::occluder_layout`].
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &SceneFrame,
+        occluder_layout: &wgpu::BindGroupLayout,
+    ) {
+        self.pick.readback.start();
+        self.active = frame.is_active();
+        if !self.active {
+            self.pick.answer_nothing(frame);
+            return;
+        }
+        let size = frame.viewport_px.map(|v| (v.round() as u32).max(1));
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = Some(Targets::new(device, size, occluder_layout, &self.post));
+        }
+
+        let eye = frame.view.inverse().w_axis.truncate();
+        let draws = self.write_draws(device, queue, &frame.draws, eye);
+        self.pipelines.make(device, &draws.items);
+        self.highlights.prepare(device, frame, &draws.items);
+        // See-through draws (last) go in a pass of their own, so the
+        // splats behind them can be drawn before them.
+        let (opaque, glass) = draws
+            .items
+            .split_at(draws.items.partition_point(|i| !i.key.blend));
+        self.glass = !glass.is_empty();
+        let lighting = &frame.lighting;
+        // While splats are relit, the sun's map of splats and meshes.
+        let shadow = match self.relight.sun.shown() {
+            Some((_, shown)) => shown.clone(),
+            None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow.view),
+        };
+
+        let proj = reverse_depth(frame.proj);
+        let view_proj = proj * frame.view;
+        let camera = FrameCamera {
+            view_proj,
+            eye,
+            forward: -frame.view.row(2).truncate(),
+            orthographic: frame.proj.w_axis.w == 1.0,
+        };
+        let uniform = self.frame_uniform(lighting, &shadow, &camera, frame.depth_range);
+        queue.write_buffer(&self.frame.buffer, 0, bytemuck::bytes_of(&uniform));
+        self.post.write(queue, lighting, proj);
+
+        let Some(targets) = &self.targets else {
+            return;
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("meshes"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.color_ms,
+                    depth_slice: None,
+                    resolve_target: Some(&targets.color),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth_ms,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame.bind_group, &[]);
+            pass.set_pipeline(&self.background_pipeline);
+            pass.draw(0..3, 0..1);
+            self.draw_items(&mut pass, opaque, &self.pipelines.color);
+            let draws = &self.draws.bind_group;
+            self.highlights
+                .draw(&mut pass, frame, opaque, &self.cache, draws);
+        }
+        let pick = self.pick.pixel(frame, size);
+        let geometry = &frame.geometry;
+        // Picks see the meshes alone: with geometry, the pixel is resolved
+        // before it's drawn over.
+        if !geometry.is_empty()
+            && let Some(px) = pick
+        {
+            let linear = &targets.linear_view;
+            self.post.resolve_depth(encoder, targets, linear, Some(px));
+            self.pick.copy(encoder, targets, px);
+        }
+        let depth = &targets.depth_ms;
+        self.geometry.prepare(
+            device, queue, encoder, geometry, frame.view, proj, size, depth,
+        );
+        self.post
+            .resolve_depth(encoder, targets, &targets.linear_view, None);
+        if geometry.is_empty()
+            && let Some(px) = pick
+        {
+            self.pick.copy(encoder, targets, px);
+        }
+        if glass.is_empty() {
+            return;
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("see-through meshes"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.glass_ms,
+                    depth_slice: None,
+                    resolve_target: Some(&targets.glass),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth_ms,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame.bind_group, &[]);
+            self.draw_items(&mut pass, glass, &self.pipelines.color);
+            self.highlights
+                .draw(&mut pass, frame, glass, &self.cache, &self.draws.bind_group);
+            // Then their depth, for the splats in front of them.
+            self.draw_items(&mut pass, glass, &self.pipelines.depth);
+        }
+        self.post
+            .resolve_depth(encoder, targets, &targets.glass_depth, None);
+    }
+
+    /// Records `items` with their pipelines from `pipelines`.
+    fn draw_items(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        items: &[Item],
+        pipelines: &HashMap<PipelineKey, wgpu::RenderPipeline>,
+    ) {
+        let mut current = None;
+        for item in items {
+            if current != Some(item.key) {
+                pass.set_pipeline(&pipelines[&item.key]);
+                current = Some(item.key);
+            }
+            let p = &self.cache.primitives[&item.primitive];
+            let material = &self.cache.materials[&p.material];
+            pass.set_bind_group(1, &material.bind_group, &[]);
+            pass.set_bind_group(2, &self.draws.bind_group, &[item.offset]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.index_count, 0, 0..1);
+        }
+    }
+
+    /// Draws the meshes and background into the viewport (whose area the
+    /// pass's viewport must cover), if [`SceneRenderer::prepare`] drew any.
+    pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(targets) = self.targets.as_ref().filter(|_| self.active) else {
+            return;
+        };
+        pass.set_pipeline(&self.post.composite);
+        pass.set_bind_group(0, &targets.composite_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+        self.geometry.paint(pass);
+    }
+
+    /// Draws see-through plugin geometry ([`SceneFrame::geometry`]) over
+    /// the splats: call after them. Splats have no depth to test against,
+    /// so it shows over all of them, hidden only by meshes and opaque
+    /// geometry in front.
+    pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.active {
+            self.geometry.paint_over(pass);
+        }
+    }
+
+    /// The mesh depth for the splat shader to test against, if meshes
+    /// were drawn this frame. With see-through meshes
+    /// ([`SceneRenderer::behind_glass`]), it keeps only the splats in front
+    /// of them.
+    pub fn occluder(&self) -> Option<&wgpu::BindGroup> {
+        let targets = self.targets.as_ref().filter(|_| self.active)?;
+        Some(if self.glass {
+            &targets.before_glass
+        } else {
+            &targets.occluder
+        })
+    }
+
+    /// If see-through meshes were drawn this frame: an occluder keeping the
+    /// splats between them and the surfaces behind them. Paint the splats
+    /// with it, then [`SceneRenderer::paint_glass`], then the splats again
+    /// with [`SceneRenderer::occluder`], so the meshes go between the two.
+    /// Exact with one see-through surface in front of a pixel's splats;
+    /// splats between two of them count as behind both.
+    pub fn behind_glass(&self) -> Option<&wgpu::BindGroup> {
+        self.targets
+            .as_ref()
+            .filter(|_| self.active && self.glass)
+            .map(|t| &t.behind_glass)
+    }
+
+    /// Blends the see-through meshes over the viewport: see
+    /// [`SceneRenderer::behind_glass`].
+    pub fn paint_glass(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(targets) = self.targets.as_ref().filter(|_| self.active && self.glass) else {
+            return;
+        };
+        pass.set_pipeline(&self.post.glass_composite);
+        pass.set_bind_group(0, &targets.glass_composite_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Once a pick ([`SceneFrame::pick`]) has been read back: the view depth
+    /// of the mesh at that pixel, or `Some(None)` if there is none. Call
+    /// every frame.
+    pub fn poll_pick(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
+        self.pick.poll(device)
+    }
+
+    /// Whether highlights can mark faces by bitset
+    /// ([`HighlightFaces::Bits`]); else they need index lists.
+    pub fn masks_faces(&self) -> bool {
+        self.highlights.masks_faces()
+    }
+
+    /// The nearest face per pixel of `draws` (synced with
+    /// [`SceneRenderer::sync_meshes`]) seen through `view_proj`: an image
+    /// `size` pixels big, rows top to bottom, of [`FaceIdDraw::first`] plus
+    /// the face's index in its primitive, or `u32::MAX` where none is seen,
+    /// as `gw_core::faces::render_faces` makes it. Waits for the GPU, so
+    /// `None` on the web; also if a primitive isn't synced, or is too big.
+    pub fn render_face_ids(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        size: [u32; 2],
+        draws: &[FaceIdDraw],
+    ) -> Option<Vec<u32>> {
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        self.face_ids
+            .get_or_insert_with(|| face_ids::FaceIdRenderer::new(device))
+            .render(device, queue, &self.cache, view_proj, size, draws)
+    }
 
     /// Writes the per-draw uniforms of `draws` (those whose meshes are
     /// uploaded) and orders them for drawing: opaque ones grouped by
@@ -1182,7 +1258,7 @@ impl SceneRenderer {
         eye: Vec3,
     ) -> Draws {
         let mut items = Vec::with_capacity(draws.len());
-        let mut uniforms: Vec<u8> = Vec::with_capacity(draws.len() * self.draw_stride as usize);
+        let mut uniforms: Vec<u8> = Vec::with_capacity(draws.len() * self.draws.stride as usize);
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         for (index, draw) in draws.iter().enumerate() {
             let Some(p) = self.cache.primitives.get(&draw.primitive) else {
@@ -1199,7 +1275,7 @@ impl SceneRenderer {
             let uniform = DrawUniform::new(draw);
             let offset = uniforms.len() as u32;
             uniforms.extend_from_slice(bytemuck::bytes_of(&uniform));
-            uniforms.resize(offset as usize + self.draw_stride as usize, 0);
+            uniforms.resize(offset as usize + self.draws.stride as usize, 0);
             items.push(Item {
                 key: PipelineKey {
                     blend: material.blend || draw.opacity < 0.999,
@@ -1213,13 +1289,13 @@ impl SceneRenderer {
                 distance: (center - eye).length(),
             });
         }
-        if uniforms.len() as u64 > self.draw_buffer.size() {
-            let count = (uniforms.len() as u64 / self.draw_stride).next_power_of_two();
-            (self.draw_buffer, self.draw_bind_group) =
-                draw_buffer(device, &self.draw_layout, self.draw_stride, count);
+        if uniforms.len() as u64 > self.draws.buffer.size() {
+            let count = (uniforms.len() as u64 / self.draws.stride).next_power_of_two();
+            (self.draws.buffer, self.draws.bind_group) =
+                draw_buffer(device, &self.draws.layout, self.draws.stride, count);
         }
         if !uniforms.is_empty() {
-            queue.write_buffer(&self.draw_buffer, 0, &uniforms);
+            queue.write_buffer(&self.draws.buffer, 0, &uniforms);
         }
         items.sort_by(|a, b| {
             a.key.blend.cmp(&b.key.blend).then_with(|| {
@@ -1292,7 +1368,7 @@ impl SceneRenderer {
         pass.set_bind_group(0, &self.shadow.bind_group, &[]);
         for item in draws.items.iter().filter(|i| !i.key.blend) {
             let p = &self.cache.primitives[&item.primitive];
-            pass.set_bind_group(1, &self.draw_bind_group, &[item.offset]);
+            pass.set_bind_group(1, &self.draws.bind_group, &[item.offset]);
             pass.set_vertex_buffer(0, p.vertices.slice(..));
             pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..p.index_count, 0, 0..1);
@@ -1339,7 +1415,7 @@ impl SceneRenderer {
             ],
             shadow: [shadow.texel, SHADOW_SIZE as f32, 0.0, 0.0],
             range: depth_range.map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
-            sh: self.environment.sh,
+            sh: self.environment.gpu.sh,
         }
     }
 }

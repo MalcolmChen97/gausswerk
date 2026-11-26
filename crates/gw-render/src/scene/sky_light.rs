@@ -16,7 +16,7 @@ use gw_core::mesh::Id;
 
 use super::occlusion::hemisphere_direction;
 use super::sun::{SUN_SLOT, SplatKey, region_view};
-use super::{SceneFrame, SceneRenderer, draw_buffer};
+use super::{SceneFrame, SceneRenderer};
 use crate::splat::sky_light::{MAX_BATCH, SkyLightBatch};
 use crate::splat::{FrameParams, GpuSplats, SkyView, SplatRenderer, sky::OCCLUDER_FORMAT};
 
@@ -84,12 +84,12 @@ impl SceneRenderer {
             .filter(|r| r.sky_occlusion)
             .and_then(|r| r.region);
         let Some((renderer, splats)) = splats else {
-            self.sky_light = Default::default();
+            self.relight.sky_light = Default::default();
             return false;
         };
         let Some((center, radius)) = region else {
             renderer.drop_sky_light(device, splats);
-            self.sky_light = Default::default();
+            self.relight.sky_light = Default::default();
             return false;
         };
         let radius = radius.max(1e-3);
@@ -101,12 +101,12 @@ impl SceneRenderer {
             splats: SplatKey::new(splats, splat_frame),
             casters: casters.key.clone(),
         };
-        let changed = self.sky_light.key.as_ref() != Some(&key);
-        let dragged = changed && self.sky_light.moving;
-        self.sky_light.moving = changed;
+        let changed = self.relight.sky_light.key.as_ref() != Some(&key);
+        let dragged = changed && self.relight.sky_light.moving;
+        self.relight.sky_light.moving = changed;
         if changed {
-            self.sky_light.key = Some(key);
-            self.sky_light.views = (0..DIRECTIONS)
+            self.relight.sky_light.key = Some(key);
+            self.relight.sky_light.views = (0..DIRECTIONS)
                 .map(|k| {
                     let dir = hemisphere_direction(k, DIRECTIONS, up);
                     let v = region_view(center, radius, 0.0, dir, MAP_SIZE, k as u32);
@@ -120,28 +120,28 @@ impl SceneRenderer {
                     }
                 })
                 .collect();
-            self.sky_light.done = 0;
+            self.relight.sky_light.done = 0;
         }
-        if self.sky_light.done >= DIRECTIONS {
+        if self.relight.sky_light.done >= DIRECTIONS {
             return false;
         }
         if dragged {
             // Changed again next frame, most likely: wait for it to stop.
             return true;
         }
-        if self.sky_light.gpu.is_none() {
-            self.sky_light.gpu = Some(self.sky_light_gpu(device));
+        if self.relight.sky_light.gpu.is_none() {
+            self.relight.sky_light.gpu = Some(self.sky_light_gpu(device));
         }
         self.list_relight_splats(device, queue, encoder, renderer, splats, splat_frame);
 
-        let first = self.sky_light.done;
+        let first = self.relight.sky_light.done;
         let n = BATCH.min(DIRECTIONS - first);
-        let views = self.sky_light.views[first..first + n].to_vec();
-        let stride = self.draw_stride;
-        let gpu = self.sky_light.gpu.as_mut().expect("made above");
+        let views = self.relight.sky_light.views[first..first + n].to_vec();
+        let stride = self.draws.stride;
+        let gpu = self.relight.sky_light.gpu.as_mut().expect("made above");
         if casters.uniforms.len() as u64 > gpu.draws.size() {
             let count = (casters.uniforms.len() as u64 / stride).next_power_of_two();
-            (gpu.draws, gpu.draw_group) = draw_buffer(device, &self.draw_layout, stride, count);
+            (gpu.draws, gpu.draw_group) = self.draws.buffer_for(device, count);
         }
         queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
         for (j, view) in views.iter().enumerate() {
@@ -207,10 +207,10 @@ impl SceneRenderer {
         };
         if !renderer.accumulate_sky_light(device, queue, encoder, splats, splat_frame, &batch) {
             // Too many splats for this device: no sky occlusion.
-            self.sky_light.done = DIRECTIONS;
+            self.relight.sky_light.done = DIRECTIONS;
             return false;
         }
-        self.sky_light.done = first + n;
+        self.relight.sky_light.done = first + n;
         !last
     }
 
@@ -262,7 +262,7 @@ impl SceneRenderer {
                 (buffer, group)
             })
             .collect();
-        let (draws, draw_group) = draw_buffer(device, &self.draw_layout, self.draw_stride, 16);
+        let (draws, draw_group) = self.draws.buffer_for(device, 16);
         SkyLightGpu {
             layers,
             array,
