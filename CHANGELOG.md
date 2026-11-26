@@ -8,6 +8,12 @@ only.
 
 ## Unreleased
 
+### Added
+
+- **File → Close** (Ctrl+W on the desktop; the browser keeps it for its tab) closes the
+  scene, back to the welcome screen, asking first if there are unsaved changes. Files
+  dropped on the window then open rather than being added as layers.
+
 ### Changed
 
 - **Decimate keeps small details.** Merges are chosen by how much detail they lose: the

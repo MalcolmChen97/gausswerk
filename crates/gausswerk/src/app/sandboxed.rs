@@ -1054,29 +1054,6 @@ fn take_plugins(dropped: &mut Vec<egui::DroppedFileHandle>) -> Vec<egui::Dropped
     plugins
 }
 
-/// A file dropped on the window, for tests: only its path.
-#[cfg(test)]
-#[derive(Debug)]
-pub(super) struct DroppedPath(PathBuf);
-
-#[cfg(test)]
-impl DroppedPath {
-    pub(super) fn handle(path: &Path) -> egui::DroppedFileHandle {
-        std::sync::Arc::new(Self(path.to_owned()))
-    }
-}
-
-#[cfg(test)]
-impl egui::DroppedFile for DroppedPath {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|e| e.to_string())
-    }
-}
-
 /// The app's folder for files it can make again, on this machine only:
 /// `%LOCALAPPDATA%\Gausswerk` on Windows (the roaming data folder, where
 /// eframe keeps the UI state, would be copied between machines with the
@@ -1108,6 +1085,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
 
+    use super::super::tests::DroppedPath;
     use super::*;
 
     fn set(keys: &[&str]) -> BTreeSet<String> {

@@ -184,6 +184,18 @@ const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Key::S,
 );
 
+/// Closes the scene (File → Close). None on the web: browsers keep Ctrl+W
+/// to close the tab, and the page never sees it.
+fn close_shortcut() -> Option<egui::KeyboardShortcut> {
+    #[cfg(target_arch = "wasm32")]
+    return None;
+    #[cfg(not(target_arch = "wasm32"))]
+    Some(egui::KeyboardShortcut::new(
+        egui::Modifiers::COMMAND,
+        egui::Key::W,
+    ))
+}
+
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // The welcome screen says how to open one.
@@ -430,13 +442,33 @@ impl GausswerkApp {
         if let Some((center, radius)) = edit::scene_sphere(&doc, None) {
             self.camera.frame_sphere(center, radius);
         }
-        // A job's edit wouldn't fit the new scene.
-        self.jobs.cancel();
-        // Free the old scene's GPU buffers before the new one is uploaded.
-        edit::drop_gpu_copy(self.render_state.as_ref());
+        // Before the new scene is uploaded, so the GPU doesn't hold both.
+        self.forget_scene();
         // Just opened: nothing to save yet.
         self.project.saved = Some((doc.id(), doc.revision()));
         self.document = Some(Arc::new(doc));
+        self.project.file_name = name;
+        // There's no GPU copy now, so `sync_gpu` uploads all of it.
+        self.sync_gpu();
+    }
+
+    /// Closes the scene, back to the welcome screen, without asking (File →
+    /// Close asks about unsaved changes first: [`Self::close_scene`]).
+    fn clear_scene(&mut self) {
+        self.forget_scene();
+        self.document = None;
+        self.project.saved = None;
+        self.project.file_name.clear();
+        self.summary.clear();
+        self.status = "No file open.".into();
+    }
+
+    /// Lets go of what the app keeps about the scene: its jobs, undo
+    /// history, GPU copy and what was worked out from it.
+    fn forget_scene(&mut self) {
+        // A job's edit wouldn't fit another scene.
+        self.jobs.cancel();
+        edit::drop_gpu_copy(self.render_state.as_ref());
         self.history.clear();
         self.selecting.clear();
         self.shared.histograms = None;
@@ -445,10 +477,8 @@ impl GausswerkApp {
         self.counted_revision = None;
         self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
-        self.project.file_name = name;
+        self.soft_field = None;
         self.project.path = None;
-        // There's no GPU copy now, so `sync_gpu` uploads all of it.
-        self.sync_gpu();
     }
 
     fn execute(&mut self, command: Box<dyn Command>) {
@@ -964,6 +994,10 @@ impl GausswerkApp {
         }
         if pressed(OPEN) {
             self.loader.open_dialog(ctx, LoadMode::Open);
+        }
+        // Not while flying, where W moves the camera.
+        if !flying && close_shortcut().is_some_and(pressed) {
+            self.close_scene();
         }
         if pressed(S::new(M::COMMAND, Key::PageDown)) {
             self.cycle_workspace(1);

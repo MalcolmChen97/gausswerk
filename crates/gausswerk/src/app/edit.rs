@@ -13,7 +13,8 @@ use super::GausswerkApp;
 use super::toasts::Notice;
 use crate::viewport::ViewportResources;
 
-/// Frees the GPU copy of the document, so the next [`sync`] uploads afresh.
+/// Frees the GPU copy of the document (its splats and meshes), so the next
+/// [`sync`] uploads afresh.
 pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
     if let Some(rs) = render_state
         && let Some(res) = rs
@@ -23,6 +24,9 @@ pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
             .get_mut::<ViewportResources>()
     {
         res.splats = None;
+        // Syncing with no meshes frees them all.
+        res.scene
+            .sync_meshes(&rs.device, &rs.queue, std::iter::empty(), &[]);
     }
 }
 

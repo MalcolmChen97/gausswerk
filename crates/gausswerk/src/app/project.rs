@@ -18,8 +18,10 @@ use crate::loader::{JobResult, Loaded, Saving, is_native};
 pub(super) enum AfterPrompt {
     /// Open a file that replaces the scene.
     Open(Box<Loaded>),
+    /// Close the scene (File → Close).
+    CloseScene,
     /// Quit.
-    Close,
+    Quit,
 }
 
 /// The scene's file and whether it's saved, and quitting with unsaved work.
@@ -236,7 +238,21 @@ impl GausswerkApp {
     fn after_prompt(&mut self, action: AfterPrompt) {
         match action {
             AfterPrompt::Open(loaded) => self.apply_loaded(*loaded),
-            AfterPrompt::Close => self.project.close_confirmed = true,
+            AfterPrompt::CloseScene => self.clear_scene(),
+            AfterPrompt::Quit => self.project.close_confirmed = true,
+        }
+    }
+
+    /// Closes the scene (File → Close), asking first if that would lose
+    /// unsaved changes.
+    pub(super) fn close_scene(&mut self) {
+        if self.document.is_none() {
+            return;
+        }
+        if self.has_unsaved_changes() {
+            self.ask_about_unsaved(AfterPrompt::CloseScene);
+        } else {
+            self.clear_scene();
         }
     }
 
@@ -257,7 +273,7 @@ impl GausswerkApp {
                 self.project.close_after_saves = true;
             } else if self.has_unsaved_changes() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.ask_about_unsaved(AfterPrompt::Close);
+                self.ask_about_unsaved(AfterPrompt::Quit);
             }
         }
         // The saves are done (a failed one stops the wait).
@@ -265,7 +281,7 @@ impl GausswerkApp {
             self.project.close_after_saves = false;
             if self.has_unsaved_changes() {
                 // An export doesn't save the changes.
-                self.ask_about_unsaved(AfterPrompt::Close);
+                self.ask_about_unsaved(AfterPrompt::Quit);
             } else {
                 self.project.close_confirmed = true;
                 ctx.request_repaint();
@@ -342,7 +358,8 @@ impl GausswerkApp {
         };
         let what = match &prompt.action {
             AfterPrompt::Open(loaded) => format!("opening {}", loaded.name),
-            AfterPrompt::Close => "quitting".to_owned(),
+            AfterPrompt::CloseScene => "closing it".to_owned(),
+            AfterPrompt::Quit => "quitting".to_owned(),
         };
         let saving = prompt.saving;
         let mut answer = None;
@@ -384,7 +401,7 @@ impl GausswerkApp {
                 if self.save_project(ctx, false)
                     && let Some(prompt) = &mut self.project.unsaved_prompt
                 {
-                    if matches!(prompt.action, AfterPrompt::Close) {
+                    if matches!(prompt.action, AfterPrompt::Quit) {
                         // Like quitting during any other save.
                         self.project.unsaved_prompt = None;
                         self.project.close_after_saves = true;

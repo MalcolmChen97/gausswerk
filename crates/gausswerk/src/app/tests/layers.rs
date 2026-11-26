@@ -398,6 +398,61 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert!(lit_pixels(&mut harness) > 1000);
 }
 
+#[test]
+fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let closed = |h: &Harness<'_, GausswerkApp>| {
+        let app = h.state();
+        app.document.is_none() && app.project.unsaved_prompt.is_none()
+    };
+    // Unchanged: it closes at once, back to the welcome screen.
+    key(&mut harness, Key::W, Modifiers::COMMAND);
+    harness.step();
+    assert!(closed(&harness));
+    harness.get_by_label_contains("Open a File");
+    assert_eq!(
+        harness.state().project.title,
+        format!("Gausswerk {}", env!("CARGO_PKG_VERSION"))
+    );
+
+    // A file dropped on the empty window opens, rather than being imported.
+    let file = grid_file("dropped.ply");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(DroppedPath::handle(&file));
+    finish_files(&mut harness);
+    assert!(harness.state().project.file_name.ends_with("dropped.ply"));
+    assert_eq!(doc(&harness).layers().len(), 1);
+    std::fs::remove_file(&file).ok();
+
+    // Changed: File → Close asks, and Cancel keeps the scene.
+    harness.state_mut().run_menu_item("Select All");
+    harness.step();
+    assert!(harness.state().has_unsaved_changes());
+    harness.get_by_label("File").click();
+    harness.run_steps(2);
+    // Its label ends with the shortcut.
+    harness.get_by_label_contains("Close").click();
+    harness.step();
+    assert!(harness.state().project.unsaved_prompt.is_some());
+    harness.get_by_label("Cancel").click();
+    harness.step();
+    assert!(harness.state().document.is_some());
+    assert!(harness.state().project.unsaved_prompt.is_none());
+
+    // Don't save closes it, and its undo history goes with it.
+    key(&mut harness, Key::W, Modifiers::COMMAND);
+    harness.step();
+    harness.get_by_label("Don't save").click();
+    harness.step();
+    assert!(closed(&harness));
+    assert_eq!(harness.state().history.undo_name(), None);
+}
+
 /// Writes the grid as a PLY in the temp folder, for opening.
 fn grid_file(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("{}_{name}", std::process::id()));

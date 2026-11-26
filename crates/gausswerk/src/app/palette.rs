@@ -80,6 +80,7 @@ enum Action {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum AppCommand {
     Open,
+    Close,
     Import,
     EnvironmentMap,
     SaveProject,
@@ -449,11 +450,19 @@ impl GausswerkApp {
     /// The File menu's entries: opening, saving and exporting.
     fn file_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
         let has_doc = self.document.is_some();
+        let mut close = Entry::app("Close", "File menu", icons::FILE_X, AppCommand::Close)
+            .hint("Close the scene, back to the welcome screen")
+            .keywords(&["new", "clear", "empty", "unload", "scene"])
+            .enabled(has_doc, NO_DOC);
+        if let Some(shortcut) = super::close_shortcut() {
+            close = close.keys(ctx.format_shortcut(&shortcut));
+        }
         out.extend([
             Entry::app("Open", "File menu", icons::FOLDER_OPEN, AppCommand::Open)
                 .hint("Replace the scene with a splat, mesh or project file")
                 .keys(ctx.format_shortcut(&super::OPEN))
                 .keywords(&["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"]),
+            close,
             Entry::app("Import", "File menu", icons::FILE_PLUS, AppCommand::Import)
                 .hint("Add a file to the scene as a new layer")
                 .keywords(&["add", "layer", "load", "merge"])
@@ -827,6 +836,7 @@ impl GausswerkApp {
     fn run_app_command(&mut self, ctx: &egui::Context, command: AppCommand) {
         match command {
             AppCommand::Open => self.loader.open_dialog(ctx, LoadMode::Open),
+            AppCommand::Close => self.close_scene(),
             AppCommand::Import => self.loader.open_dialog(ctx, LoadMode::Import),
             AppCommand::EnvironmentMap => self.loader.open_dialog(ctx, LoadMode::Environment),
             AppCommand::SaveProject => {

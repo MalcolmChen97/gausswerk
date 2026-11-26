@@ -10,7 +10,7 @@ use gw_render::{Projection, UpAxis};
 use super::dock::Tab;
 use super::{
     GausswerkApp, HIDE_PANELS, MAX_FOV_DEGREES, MIN_FOV_DEGREES, OPEN, SAVE_PROJECT,
-    SAVE_PROJECT_AS, dock, palette, panel_infos,
+    SAVE_PROJECT_AS, close_shortcut, dock, palette, panel_infos,
 };
 use crate::loader::LoadMode;
 use crate::theme::Theme;
@@ -73,6 +73,17 @@ impl GausswerkApp {
         self.open_recent_menu(ui, ctx);
         let has_doc = self.document.is_some();
         let no_doc = (!has_doc).then_some("Open a file first.");
+        let mut close = egui::Button::new("Close");
+        if let Some(shortcut) = close_shortcut() {
+            close = close.shortcut_text(ctx.format_shortcut(&shortcut));
+        }
+        if widgets::add_unless(ui, no_doc, close)
+            .on_hover_text("Close the scene; files dropped on the empty window then open")
+            .clicked()
+        {
+            ui.close();
+            self.close_scene();
+        }
         if widgets::add_unless(ui, no_doc, egui::Button::new("Import…"))
             .on_hover_text("Add a file to the scene as a new layer")
             .clicked()

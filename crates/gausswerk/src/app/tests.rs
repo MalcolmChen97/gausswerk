@@ -50,6 +50,26 @@ fn grid_cloud() -> SplatCloud {
     cloud
 }
 
+/// A file dropped on the window: only its path.
+#[derive(Debug)]
+pub(super) struct DroppedPath(std::path::PathBuf);
+
+impl DroppedPath {
+    pub(super) fn handle(path: &std::path::Path) -> egui::DroppedFileHandle {
+        std::sync::Arc::new(Self(path.to_owned()))
+    }
+}
+
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 /// kittest prefers software rasterizers for reproducible snapshots, but those
 /// take tens of seconds per frame to JIT our shaders. Prefer real GPUs (and
 /// Vulkan, whose shader compilation is fast); fall back to software.

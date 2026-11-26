@@ -384,7 +384,7 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     let registered = |app: &GausswerkApp| app.registry.plugins().any(|p| p.name == name);
     assert!(!registered(harness.state()));
 
-    let dropped = super::sandboxed::DroppedPath::handle(component);
+    let dropped = DroppedPath::handle(component);
     harness.input_mut().dropped_files.push(dropped);
     harness.run_steps(2);
     assert!(dir.join("gw_wasm_example.wasm").is_file(), "copied");
