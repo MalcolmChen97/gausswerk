@@ -22,8 +22,8 @@
 //!
 //! "Show the plane" draws the height in the 3D scene, in
 //! [`Panel::viewport_overlay`] while the dialog is open
-//! ([`OverlayContext::open`]): a see-through square with
-//! `ctx.scene.mesh` and an outline with `ctx.scene.line_strip`. Unlike the
+//! ([`OverlayContext::is_open`]): a see-through square with
+//! `ctx.scene().mesh` and an outline with `ctx.scene().line_strip`. Unlike the
 //! 2D painter's shapes, these are depth tested: the opaque outline hides
 //! the splats behind it, and meshes in front hide both.
 
@@ -138,7 +138,7 @@ impl Default for HeightPanel {
 impl HeightPanel {
     fn filter(&self, ctx: &EditorContext<'_>) -> ShaderFilter {
         // The camera's up frame turns +Y to the scene's up axis.
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         ShaderFilter {
             source: Arc::clone(&self.source),
             params: vec![up.extend(self.height).to_array()],
@@ -146,7 +146,7 @@ impl HeightPanel {
     }
 
     fn heights(&self, ctx: &EditorContext<'_>) -> ShaderValues {
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         ShaderValues {
             source: Arc::clone(&self.heights),
             params: vec![up.extend(0.0).to_array()],
@@ -156,7 +156,7 @@ impl HeightPanel {
     /// The ramp over the heights measured; before any are, a metre either
     /// side of the panel's height.
     fn colors(&self, ctx: &EditorContext<'_>) -> ShaderColors {
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         let (low, high) = self
             .extremes
             .unwrap_or((self.height - 1.0, self.height + 1.0));
@@ -171,7 +171,7 @@ impl HeightPanel {
     /// unticks if another's replaced them.
     fn update_colors(&mut self, ctx: &mut EditorContext<'_>) {
         let ours = ctx
-            .splat_colors
+            .splat_colors()
             .is_some_and(|c| Arc::ptr_eq(&c.source, &self.ramp));
         if !self.colored {
             if ours {
@@ -180,7 +180,7 @@ impl HeightPanel {
             return;
         }
         let wanted = self.colors(ctx);
-        if ctx.splat_colors != Some(&wanted) {
+        if ctx.splat_colors() != Some(&wanted) {
             ctx.set_splat_colors(Some(wanted));
         }
     }
@@ -248,7 +248,7 @@ impl Panel for HeightPanel {
         }
         // Someone else's colors replaced ours.
         let others = ctx
-            .splat_colors
+            .splat_colors()
             .is_some_and(|c| !Arc::ptr_eq(&c.source, &self.ramp));
         if self.colored && others {
             self.colored = false;
@@ -308,39 +308,40 @@ impl Panel for HeightPanel {
         // The overlay can't see the camera's up axis, and finding the
         // bounds takes a while on big scenes, so it's worked out here, once
         // per edit.
-        let revision = ctx.document.revision();
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let revision = ctx.document().revision();
+        let up = ctx.camera().up_frame * Vec3::Y;
         if self.show_plane
             && self
                 .plane
                 .is_none_or(|p| p.revision != revision || p.up != up)
         {
-            self.plane = robust_bounds(&ctx.document.splats().positions).map(|(center, radius)| {
-                PlaneFrame {
-                    up,
-                    center,
-                    radius,
-                    revision,
-                }
-            });
+            self.plane =
+                robust_bounds(&ctx.document().splats().positions).map(|(center, radius)| {
+                    PlaneFrame {
+                        up,
+                        center,
+                        radius,
+                        revision,
+                    }
+                });
         }
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         // Only while the dialog is open: closed, its settings aren't in view.
-        let Some(plane) = self.plane.filter(|_| self.show_plane && ctx.open) else {
+        let Some(plane) = self.plane.filter(|_| self.show_plane && ctx.is_open()) else {
             return;
         };
         let model = plane.model(self.height);
         let see_through = Color32::from_rgba_unmultiplied(255, 190, 40, 60);
-        ctx.scene.mesh(&self.square, model, see_through);
+        ctx.scene().mesh(&self.square, model, see_through);
         let corners = self
             .square
             .positions()
             .iter()
             .map(|&p| model.transform_point3(p));
         let corners: Vec<Vec3> = corners.collect();
-        ctx.scene
+        ctx.scene()
             .line_strip(&corners, true, Stroke::new(2.0, AMBER));
     }
 }

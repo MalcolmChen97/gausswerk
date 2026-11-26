@@ -112,7 +112,7 @@ impl MenuItem for ClipboardItem {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        let selected = ctx.counts.selected > 0;
+        let selected = ctx.counts().selected > 0;
         match self.action {
             // Copying changes nothing, so it works while edits wait.
             Action::Copy => selected,
@@ -129,7 +129,7 @@ impl MenuItem for ClipboardItem {
             Action::Copy => copy(ctx, &mut clipboard),
             Action::Cut => {
                 copy(ctx, &mut clipboard);
-                if let Some(delete) = FlagSelected::delete(ctx.document) {
+                if let Some(delete) = FlagSelected::delete(ctx.document()) {
                     // Named "Cut" in the history.
                     ctx.execute(Batch {
                         name: "Cut".into(),
@@ -140,24 +140,24 @@ impl MenuItem for ClipboardItem {
             Action::Paste => {
                 // Text copied in another program since: not ours to paste.
                 if ctx
-                    .pasted
+                    .pasted()
                     .is_some_and(|text| !text.starts_with(CLIPBOARD_MARKER))
                 {
                     return;
                 }
                 if let Some(splats) = clipboard.splats.clone() {
                     clipboard.pastes += 1;
-                    let paste = paste(ctx.document, "Paste", splats, clipboard.pastes);
+                    let paste = paste(ctx.document(), "Paste", splats, clipboard.pastes);
                     ctx.execute(paste);
                 }
             }
             // Doesn't replace what's on the clipboard.
             Action::Duplicate => {
-                let indices = ctx.document.selected_indices();
+                let indices = ctx.document().selected_indices();
                 if !indices.is_empty() {
-                    let splats = extract_world(ctx.document, &indices);
+                    let splats = extract_world(ctx.document(), &indices);
                     clipboard.pastes += 1;
-                    let paste = paste(ctx.document, "Duplicate", splats, clipboard.pastes);
+                    let paste = paste(ctx.document(), "Duplicate", splats, clipboard.pastes);
                     ctx.execute(paste);
                 }
             }
@@ -166,11 +166,11 @@ impl MenuItem for ClipboardItem {
 }
 
 fn copy(ctx: &mut EditorContext<'_>, clipboard: &mut Clipboard) {
-    let indices = ctx.document.selected_indices();
+    let indices = ctx.document().selected_indices();
     if indices.is_empty() {
         return;
     }
-    let copied = extract_world(ctx.document, &indices);
+    let copied = extract_world(ctx.document(), &indices);
     ctx.set_status(format!("Copied {} splats", format_count(copied.len())));
     ctx.copy_text(format!("{CLIPBOARD_MARKER} ({})", copied.len()));
     clipboard.splats = Some(copied);

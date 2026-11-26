@@ -528,7 +528,7 @@ fn frame_hooks(registry: &mut Registry, ui: &egui::Context, ctx: &mut EditorCont
     for hook in registry.frame_hooks_mut() {
         hook.frame(ui, ctx);
     }
-    send_calls(registry, ui, Some(ctx.document));
+    send_calls(registry, ui, Some(ctx.document()));
 }
 
 /// Has the frame hooks send the calls asked for since the last time, with
@@ -818,17 +818,11 @@ impl App {
         });
         // Every panel's overlay, open or not, as the viewport does.
         let scene = ScenePainter::new(1.0);
-        let ctx = OverlayContext {
-            document: &self.doc,
-            painter: ui.painter(),
-            scene: &scene,
-            rect: ui.max_rect(),
-            view: ViewInfo {
-                view: Mat4::IDENTITY,
-                proj: Mat4::IDENTITY,
-            },
-            open: true,
+        let view = ViewInfo {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
         };
+        let ctx = OverlayContext::new(&self.doc, ui.painter(), &scene, ui.max_rect(), view);
         for panel in self.registry.panels_mut() {
             panel.viewport_overlay(&ctx);
         }
@@ -2066,14 +2060,7 @@ impl ToolApp {
         let scene = ScenePainter::new(1.0);
         let view = self.view;
         with_context(&self.doc, &mut self.actions, |editor| {
-            let mut ctx = ToolContext {
-                ui,
-                response: &response,
-                painter: &painter,
-                scene: &scene,
-                view,
-                editor,
-            };
+            let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
             tool.update(&mut ctx);
         });
         // As the app does at the end of the frame.

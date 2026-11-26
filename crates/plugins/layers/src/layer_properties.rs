@@ -46,8 +46,8 @@ impl Panel for LayerProperties {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let index = ctx.document.active_layer();
-        let layer = ctx.document.layers()[index].clone();
+        let index = ctx.document().active_layer();
+        let layer = ctx.document().layers()[index].clone();
         let kind = if layer.is_mesh() { "mesh" } else { "splats" };
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(&layer.name).strong());

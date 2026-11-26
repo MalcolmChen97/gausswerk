@@ -117,7 +117,7 @@ impl Panel for BakePanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let Some((index, layer, scene)) = widgets::active_mesh_layer(
             ui,
             doc,
@@ -169,7 +169,7 @@ impl Panel for BakePanel {
                     // step and the dense splats never become a layer.
                     let finish =
                         BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
-                    let up = ctx.camera.up_frame * Vec3::Y;
+                    let up = ctx.camera().up_frame * Vec3::Y;
                     match self.refine_request(scene, layer.transform.matrix(), area, up) {
                         Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
                         None => ctx.bake_mesh_with(request, finish),

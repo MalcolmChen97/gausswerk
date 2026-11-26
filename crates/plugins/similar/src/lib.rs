@@ -258,7 +258,7 @@ impl Tool for SimilarSelect {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let (pointer, pressed, modifiers) = ctx.ui.input(|i| {
+        let (pointer, pressed, modifiers) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_pressed(),
@@ -266,21 +266,24 @@ impl Tool for SimilarSelect {
             )
         });
         if std::mem::take(&mut self.fit_radius) {
-            self.similarity.radius = Some(ctx.camera.distance * 0.25);
+            self.similarity.radius = Some(ctx.camera().distance * 0.25);
         }
         let can_select = ctx.can_edit();
 
         // The cursor: the sampled area, and the mode.
-        if let Some(pos) = pointer.filter(|p| ctx.response.rect.contains(*p)) {
-            ctx.painter
-                .circle_stroke(pos, self.sample_radius.max(3.0), Stroke::new(1.5, OUTLINE));
-            let badge = match ctx.selection.mode_with(modifiers) {
+        if let Some(pos) = pointer.filter(|p| ctx.response().rect.contains(*p)) {
+            ctx.painter().circle_stroke(
+                pos,
+                self.sample_radius.max(3.0),
+                Stroke::new(1.5, OUTLINE),
+            );
+            let badge = match ctx.selection().mode_with(modifiers) {
                 SelectionMode::Set => "",
                 SelectionMode::Add => "+",
                 SelectionMode::Subtract => "−",
                 SelectionMode::Intersect => "&",
             };
-            ctx.painter.text(
+            ctx.painter().text(
                 pos + egui::vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
                 badge,
@@ -295,7 +298,7 @@ impl Tool for SimilarSelect {
                 sample,
                 mode,
                 key: SelectionKey::new(),
-                up: ctx.camera.up_frame * Vec3::Y,
+                up: ctx.camera().up_frame * Vec3::Y,
             };
             ctx.select(self.select_step(&last, true));
             self.last = Some(last);
@@ -312,17 +315,17 @@ impl Tool for SimilarSelect {
             && can_select
             && pressed
             && !modifiers.alt
-            && ctx.response.hovered()
+            && ctx.response().hovered()
             && let Some(pos) = pointer
         {
             let p = ctx.to_viewport_px(pos);
             let radius = ctx.points_to_px(self.sample_radius);
             self.sampling = Some(Sampling {
-                mode: ctx.selection.mode_with(modifiers),
-                view: ctx.view.view,
+                mode: ctx.selection().mode_with(modifiers),
+                view: ctx.view().view,
             });
             self.missed = false;
-            let depth = ctx.selection.depth;
+            let depth = ctx.selection().depth;
             ctx.select(SelectionStep {
                 depth,
                 purpose: StrokeUse::Tool {

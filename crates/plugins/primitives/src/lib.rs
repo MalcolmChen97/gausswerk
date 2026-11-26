@@ -294,8 +294,8 @@ impl PrimitivesPanel {
     }
 
     fn create(&mut self, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
-        let use_selection = self.at_selection && ctx.target.is_selection();
+        let doc = ctx.document();
+        let use_selection = self.at_selection && ctx.target().is_selection();
         let match_spacing = self.match_spacing && self.output == Output::Splats;
         let sample = if use_selection || self.color_mode != ColorMode::Solid {
             SelectionSample::new(doc, SAMPLE, self.seed)
@@ -307,7 +307,7 @@ impl PrimitivesPanel {
         // normal of a flat patch), or at the camera's target, upright.
         let (center, rotation) = match (&sample, use_selection) {
             (Some(sample), true) => {
-                let rotation = ctx.target.orientation;
+                let rotation = ctx.target().orientation;
                 let (min, max) = sample.bounds_in(rotation);
                 if self.fit_size {
                     self.fit(max - min);
@@ -327,7 +327,7 @@ impl PrimitivesPanel {
                 }
                 (rotation * local, rotation)
             }
-            _ => (ctx.camera.target, ctx.camera.up_frame),
+            _ => (ctx.camera().target, ctx.camera().up_frame),
         };
 
         let shape = self.shape();
@@ -431,12 +431,12 @@ impl Panel for PrimitivesPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if !self.sized {
             // Start at a size that fits the view.
-            let size = round_nicely(ctx.camera.distance * 0.3).max(1e-3);
+            let size = round_nicely(ctx.camera().distance * 0.3).max(1e-3);
             self.size = Vec3::splat(size);
             self.spacing = round_nicely(size / 50.0);
             self.sized = true;
         }
-        let has_selection = ctx.target.is_selection();
+        let has_selection = ctx.target().is_selection();
         let mesh = self.output == Output::Mesh;
 
         ui.horizontal(|ui| {

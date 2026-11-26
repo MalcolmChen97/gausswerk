@@ -35,7 +35,7 @@ pub fn update(
     ctx: &ToolContext<'_>,
     targets: &[Transform],
 ) -> Option<(GizmoResult, Vec<Transform>)> {
-    let (cursor, drag_started, dragging) = ctx.ui.input(|i| {
+    let (cursor, drag_started, dragging) = ctx.ui().input(|i| {
         (
             i.pointer.hover_pos().unwrap_or_default(),
             i.pointer.primary_pressed() && !i.modifiers.alt,
@@ -43,13 +43,13 @@ pub fn update(
         )
     });
     gizmo.update_config(GizmoConfig {
-        pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+        pixels_per_point: ctx.ui().ctx().pixels_per_point(),
         ..*gizmo.config()
     });
     gizmo.update(
         GizmoInteraction {
             cursor_pos: (cursor.x, cursor.y),
-            hovered: ctx.response.hovered(),
+            hovered: ctx.response().hovered(),
             drag_started,
             dragging,
         },
@@ -60,7 +60,7 @@ pub fn update(
 /// Draws `gizmo` as its last update left it.
 pub fn draw(gizmo: &Gizmo, ctx: &ToolContext<'_>) {
     let draw = gizmo.draw();
-    ctx.painter.add(Mesh {
+    ctx.painter().add(Mesh {
         indices: draw.indices,
         vertices: draw
             .vertices

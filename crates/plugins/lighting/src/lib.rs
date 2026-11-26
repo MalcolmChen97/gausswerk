@@ -93,16 +93,16 @@ impl Panel for LightingPanel {
         ui.separator();
         sun_ui(ui, ctx);
         ui.separator();
-        let warnings = if ctx.lighting.relight {
-            self.warnings.get(ctx.document)
+        let warnings = if ctx.lighting().relight {
+            self.warnings.get(ctx.document())
         } else {
             &[]
         };
-        relight_ui(ui, ctx.lighting, warnings);
+        relight_ui(ui, ctx.lighting_mut(), warnings);
         ui.separator();
-        contact_shadows_ui(ui, ctx.lighting);
+        contact_shadows_ui(ui, ctx.lighting_mut());
         ui.separator();
-        output_ui(ui, ctx.lighting);
+        output_ui(ui, ctx.lighting_mut());
     }
 }
 
@@ -118,7 +118,10 @@ impl LightingPanel {
                 ctx.open_dialog(OpenMode::Environment);
             }
             if ui
-                .add_enabled(ctx.environment.is_some(), egui::Button::new("Default sky"))
+                .add_enabled(
+                    ctx.environment().is_some(),
+                    egui::Button::new("Default sky"),
+                )
                 .on_hover_text("Go back to the built-in sky")
                 .on_disabled_hover_text("The default sky is in use.")
                 .clicked()
@@ -127,7 +130,7 @@ impl LightingPanel {
             }
         });
         if !self.capture.ui(ui) {
-            let has_splats = !ctx.document.splats().is_empty();
+            let has_splats = !ctx.document().splats().is_empty();
             if ui
                 .add_enabled(has_splats, egui::Button::new("Capture from splats"))
                 .on_hover_text(
@@ -145,9 +148,9 @@ impl LightingPanel {
                 ui.label(egui::RichText::new(&self.capture.status).small().weak());
             }
         }
-        let name = ctx.environment.map_or("Default sky", |e| e.name.as_str());
+        let name = ctx.environment().map_or("Default sky", |e| e.name.as_str());
         ui.label(egui::RichText::new(name).weak());
-        let settings = &mut *ctx.lighting;
+        let settings = ctx.lighting_mut();
         egui::Grid::new("environment")
             .num_columns(2)
             .show(ui, |ui| {
@@ -177,22 +180,22 @@ impl LightingPanel {
     /// Captures an environment from the splats, seen from the middle of the
     /// meshes (or the camera's target without any), and lights with it.
     fn capture_environment(&mut self, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let center = doc
             .mesh_bounds(None)
-            .map_or(ctx.camera.target, |(lo, hi)| (lo + hi) * 0.5);
+            .map_or(ctx.camera().target, |(lo, hi)| (lo + hi) * 0.5);
         // What shows where the splats don't: the environment the last
         // capture was made over if it's still in use, else the one in use.
         let base = {
             self.captured
-                .with(|captured| match (ctx.environment, captured) {
+                .with(|captured| match (ctx.environment(), captured) {
                     (Some(env), Some(last)) if Arc::ptr_eq(env, &last.image) => last.base.clone(),
                     (env, _) => env.cloned(),
                 })
         };
-        let to_y_up = Mat3::from_quat(ctx.camera.up_frame.inverse());
+        let to_y_up = Mat3::from_quat(ctx.camera().up_frame.inverse());
         let base_rotation =
-            Mat3::from_rotation_y(-ctx.lighting.environment_rotation.to_radians()) * to_y_up;
+            Mat3::from_rotation_y(-ctx.lighting().environment_rotation.to_radians()) * to_y_up;
         // Only the captured splat layers: not ones added to the scene.
         let layers = (0..doc.layers().len())
             .filter(|&i| {
@@ -202,8 +205,8 @@ impl LightingPanel {
             .collect();
         let request = ViewRequest {
             layers: Some(layers),
-            mip_filter: ctx.view_settings.mip_filter,
-            max_sh_degree: ctx.view_settings.max_sh_degree,
+            mip_filter: ctx.view_settings().mip_filter,
+            max_sh_degree: ctx.view_settings().max_sh_degree,
             progress_share: 0.8,
             ..ViewRequest::new(capture::face_cameras(center, FACE_SIZE), ViewOutput::Color)
         };
@@ -234,7 +237,7 @@ impl LightingPanel {
                         image: Arc::clone(&image),
                         base,
                     });
-                    ctx.lighting.environment_rotation = 0.0;
+                    ctx.lighting_mut().environment_rotation = 0.0;
                     ctx.set_environment(Some(image));
                 }))
             },
@@ -244,10 +247,12 @@ impl LightingPanel {
 }
 
 fn sun_ui(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-    let settings = &mut *ctx.lighting;
+    // Read before `lighting_mut` borrows the whole context.
+    let environment = ctx.environment();
+    let settings = ctx.lighting_mut();
     ui.horizontal(|ui| {
         ui.checkbox(&mut settings.sun, egui::RichText::new("Sun").strong());
-        if let Some(env) = ctx.environment
+        if let Some(env) = environment
             && ui
                 .small_button("Match environment")
                 .on_hover_text("Point the sun at the brightest spot of the environment map")

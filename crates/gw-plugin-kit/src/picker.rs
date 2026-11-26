@@ -30,7 +30,7 @@ impl SurfacePicker {
     /// has been found, with the keys held when it was made. Alt + click
     /// belongs to the camera, so it is left alone.
     pub fn update(&mut self, ctx: &mut ToolContext<'_>) -> Option<(Vec3, Modifiers)> {
-        let (pointer, modifiers) = ctx.ui.input(|i| (i.pointer.latest_pos(), i.modifiers));
+        let (pointer, modifiers) = ctx.ui().input(|i| (i.pointer.latest_pos(), i.modifiers));
         let mut clicked = None;
         if let Some((handle, keys)) = &self.click_pick
             && let Some(point) = handle.result()
@@ -39,10 +39,10 @@ impl SurfacePicker {
             clicked = point.map(|p| (p, *keys));
             self.click_pick = None;
         }
-        if ctx.response.clicked()
+        if ctx.response().clicked()
             && !modifiers.alt
             && self.click_pick.is_none()
-            && let Some(pos) = ctx.response.interact_pointer_pos()
+            && let Some(pos) = ctx.response().interact_pointer_pos()
         {
             let px = ctx.to_viewport_px(pos);
             self.click_pick = Some((ctx.pick(px), modifiers));
@@ -81,15 +81,16 @@ impl SurfacePicker {
     pub fn draw(&self, ctx: &ToolContext<'_>, color: Color32) {
         if let Some(dot) = self
             .hover
-            .and_then(|p| to_screen(&ctx.view, ctx.response.rect, p))
+            .and_then(|p| to_screen(&ctx.view(), ctx.response().rect, p))
         {
-            ctx.painter.circle_stroke(dot, 5.0, Stroke::new(1.5, color));
+            ctx.painter()
+                .circle_stroke(dot, 5.0, Stroke::new(1.5, color));
         }
         if self.missed
-            && let Some(pos) = ctx.ui.input(|i| i.pointer.latest_pos())
+            && let Some(pos) = ctx.ui().input(|i| i.pointer.latest_pos())
         {
             label(
-                ctx.painter,
+                ctx.painter(),
                 pos + egui::vec2(0.0, 20.0),
                 "Nothing solid there",
             );
@@ -108,13 +109,13 @@ impl SurfacePicker {
             self.hover = point;
             self.hover_pick = None;
         }
-        let Some(pos) = pointer.filter(|p| ctx.response.rect.contains(*p)) else {
+        let Some(pos) = pointer.filter(|p| ctx.response().rect.contains(*p)) else {
             self.hover = None;
             self.hover_at = None;
             return;
         };
         // Picked again only when the cursor or the camera moves.
-        let view = ctx.view.view;
+        let view = ctx.view().view;
         let stale = self
             .hover_at
             .is_none_or(|(at, v)| at.distance(pos) > 0.5 || v != view);
@@ -196,9 +197,9 @@ impl PlanePicker {
     /// the plane around it once found, with the keys held at the click.
     pub fn update(&mut self, ctx: &mut ToolContext<'_>) -> Option<(SurfacePoint, Modifiers)> {
         let (point, keys) = self.surface.update(ctx)?;
-        let eye = ctx.view.view.inverse().w_axis.truncate();
+        let eye = ctx.view().view.inverse().w_axis.truncate();
         let fit = match world_radius(ctx, point, self.radius) {
-            Some(radius) => fit_surface(ctx.document, point, radius),
+            Some(radius) => fit_surface(ctx.document(), point, radius),
             None => Err(FitError::TooFew),
         };
         let snapped = fit.map_or(point, |f| f.plane.point);
@@ -232,9 +233,9 @@ impl PlanePicker {
         self.surface.draw(ctx, color);
         if let Some(dot) = self
             .hover()
-            .and_then(|p| to_screen(&ctx.view, ctx.response.rect, p))
+            .and_then(|p| to_screen(&ctx.view(), ctx.response().rect, p))
         {
-            ctx.painter.circle_stroke(
+            ctx.painter().circle_stroke(
                 dot,
                 self.radius,
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
@@ -263,11 +264,11 @@ impl PlanePicker {
 /// can't be seen).
 fn world_radius(ctx: &ToolContext<'_>, at: Vec3, points: f32) -> Option<f32> {
     // A short step along the camera's right, measured on screen.
-    let right = ctx.view.view.inverse().x_axis.truncate().normalize();
-    let step = ctx.camera.distance.max(1e-6) * 0.01;
-    let rect = ctx.response.rect;
-    let a = to_screen(&ctx.view, rect, at)?;
-    let b = to_screen(&ctx.view, rect, at + right * step)?;
+    let right = ctx.view().view.inverse().x_axis.truncate().normalize();
+    let step = ctx.camera().distance.max(1e-6) * 0.01;
+    let rect = ctx.response().rect;
+    let a = to_screen(&ctx.view(), rect, at)?;
+    let b = to_screen(&ctx.view(), rect, at + right * step)?;
     let per_unit = a.distance(b) / step;
     (per_unit > 1e-9).then(|| points / per_unit)
 }

@@ -70,7 +70,7 @@ pub fn add_unless(ui: &mut Ui, why_not: Option<&str>, widget: impl egui::Widget)
 /// The active layer, its index and its scene, if it's a mesh layer. If it
 /// isn't, shows `hint` (what making one active is for) and returns `None`,
 /// so a panel working on mesh layers can return early:
-/// `let Some((index, layer, scene)) = active_mesh_layer(ui, ctx.document, "..") else { return };`
+/// `let Some((index, layer, scene)) = active_mesh_layer(ui, ctx.document(), "..") else { return };`
 ///
 /// The `'d` says the layer and scene are borrowed from `doc`, not from
 /// `ui`: they stay usable while `ui` is borrowed again to add widgets.

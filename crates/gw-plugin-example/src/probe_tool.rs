@@ -55,19 +55,19 @@ impl Tool for ProbeTool {
         if let Some((point, _modifiers)) = self.picker.update(ctx) {
             self.pins.push(point);
         }
-        let rect = ctx.response.rect;
-        self.draw_pins(ctx.painter, &ctx.view, rect);
+        let rect = ctx.response().rect;
+        self.draw_pins(ctx.painter(), &ctx.view(), rect);
         if let Some(hover) = self.picker.hover()
-            && let Some(pos) = to_screen(&ctx.view, rect, hover)
+            && let Some(pos) = to_screen(&ctx.view(), rect, hover)
         {
-            label(ctx.painter, pos + ABOVE, &coordinates(hover));
+            label(ctx.painter(), pos + ABOVE, &coordinates(hover));
         }
         self.picker.draw(ctx, PIN);
     }
 
     /// The pins stay on screen while another tool is active.
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
-        self.draw_pins(ctx.painter, &ctx.view, ctx.rect);
+        self.draw_pins(ctx.painter(), &ctx.view(), ctx.rect());
     }
 
     /// Esc first clears the pins; with none left, the app leaves the tool.

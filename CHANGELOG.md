@@ -70,9 +70,20 @@ only.
 - **Breaking: `Tool::options_ui` takes an `EditorContext`**, as a panel's `ui` does, so
   a button in the options bar can make its edit there rather than leave a flag for
   `update`: add `ctx: &mut EditorContext<'_>` (or `_ctx`) to your `options_ui`.
+- **Breaking: `EditorContext`'s state is read through methods**, so it can change
+  inside without breaking plugins: write `ctx.document()`, `ctx.counts()`,
+  `ctx.camera()` and so on for the fields of the same names, and `ctx.selection_mut()`,
+  `transform_mut()`, `lighting_mut()` or `view_settings_mut()` to change those settings.
+  A `_mut` borrows the whole context, so read what else you need before it. Code that
+  makes a context in the app's place (tests) lends the rest with `with_environment`,
+  `with_counts` and the other `with_*` methods.
+- **Breaking: `ToolContext` and `OverlayContext` are read through methods too**:
+  `ctx.ui()`, `response()`, `painter()`, `scene()`, `view()` and, on an `OverlayContext`,
+  `document()`, `rect()` and `is_open()` (for `open`). Code that makes one in the app's
+  place builds it with `ToolContext::new` or `OverlayContext::new` (then `with_open`).
 - **`EditorContext::notify(notice, message)`** shows a notice (`Notice::Done`, `Info`,
   `Error`) at the viewport's corner and in the status bar, as the app's own are.
-- **`EditorContext::set_tool(name)` and `EditorContext::active_tool`** pick a tool by
+- **`EditorContext::set_tool(name)` and `EditorContext::active_tool()`** pick a tool by
   name and say which one is active, so a panel can start a tool and a tool hand off to
   another.
 - **Breaking: `ToolAction` gains `Notify` and `SetTool`**: only code that matches on

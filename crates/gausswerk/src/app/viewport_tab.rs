@@ -230,14 +230,7 @@ impl GausswerkApp {
             Some(i) => self.registry.tools_mut()[i].as_mut(),
             None => return,
         };
-        let mut ctx = ToolContext {
-            ui,
-            response,
-            painter: &painter,
-            scene: &self.scene_painter,
-            view,
-            editor,
-        };
+        let mut ctx = ToolContext::new(ui, response, &painter, &self.scene_painter, view, editor);
         if self.viewport.press_cancelled {
             tool.cancel_drag(&mut ctx);
         } else {
@@ -258,21 +251,15 @@ impl GausswerkApp {
             return;
         };
         let painter = ui.painter_at(rect);
-        let mut ctx = OverlayContext {
-            document: doc,
-            painter: &painter,
-            scene: &self.scene_painter,
-            rect,
-            view: ViewInfo {
-                view: self.camera.view_matrix(),
-                proj: self
-                    .camera
-                    .projection_matrix(rect.width() / rect.height().max(1.0)),
-            },
-            open: true,
+        let view = ViewInfo {
+            view: self.camera.view_matrix(),
+            proj: self
+                .camera
+                .projection_matrix(rect.width() / rect.height().max(1.0)),
         };
+        let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
         for panel in self.registry.panels_mut() {
-            ctx.open = if panel.is_dialog() {
+            let open = if panel.is_dialog() {
                 self.dialogs.is_open(panel.title())
             } else if panel.in_properties() {
                 self.docked.contains(&Tab::Properties)
@@ -282,9 +269,12 @@ impl GausswerkApp {
                     .iter()
                     .any(|t| matches!(t, Tab::Panel(t) if t == title))
             };
+            // `with_open` takes the context by value; the assignment hands
+            // it back to `ctx`.
+            ctx = ctx.with_open(open);
             panel.viewport_overlay(&ctx);
         }
-        ctx.open = true;
+        ctx = ctx.with_open(true);
         // While the local axes are edited, their gizmo runs instead of the
         // active tool, so that tool draws its overlay too.
         let running = self.active_tool.filter(|_| !self.target.editing_axes);

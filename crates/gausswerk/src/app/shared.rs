@@ -57,7 +57,7 @@ impl Shared {
         camera: CameraFocus,
         actions: &'a mut Vec<ToolAction>,
     ) -> EditorContext<'a> {
-        let mut ctx = EditorContext::new(
+        EditorContext::new(
             document,
             &mut self.selection_settings,
             &mut self.transform_settings,
@@ -67,15 +67,13 @@ impl Shared {
             target,
             camera,
             actions,
-        );
-        ctx.environment = self.environment.as_ref();
-        ctx.tool_preview = self.tool_preview;
-        ctx.histograms = self.histograms.as_ref();
-        ctx.sh_usage = Some(&self.sh_usage);
-        ctx.counts = self.counts;
-        ctx.face_counts = self.face_counts;
-        ctx.splat_colors = self.splat_colors.as_ref();
-        ctx.active_tool = self.active_tool.as_deref();
-        ctx
+        )
+        .with_environment(self.environment.as_ref())
+        .with_tool_preview(self.tool_preview)
+        .with_histograms(self.histograms.as_ref())
+        .with_sh_usage(Some(&self.sh_usage))
+        .with_counts(self.counts, self.face_counts)
+        .with_splat_colors(self.splat_colors.as_ref())
+        .with_active_tool(self.active_tool.as_deref())
     }
 }

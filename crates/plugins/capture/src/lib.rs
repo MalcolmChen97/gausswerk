@@ -82,10 +82,10 @@ fn capture_layer(doc: &Document) -> Option<usize> {
 /// Asks for a dataset folder and attaches it to the active splat layer: a
 /// background job, then one undoable edit.
 fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
-    let index = capture_layer(ctx.document)?;
-    let old = ctx.document.layers()[index].clone();
+    let index = capture_layer(ctx.document())?;
+    let old = ctx.document().layers()[index].clone();
     // Copied now: the job runs on another thread.
-    let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
+    let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
         let mut capture = read_capture(&path, progress.span(0.0, 0.8)).map_err(|e| match e {
             CaptureError::Cancelled => JobError::Cancelled,
@@ -138,10 +138,10 @@ enum Reframe {
 /// Moves the active layer's capture to another frame (a background job,
 /// then one undoable edit).
 fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
-    let index = capture_layer(ctx.document)?;
-    let old = ctx.document.layers()[index].clone();
+    let index = capture_layer(ctx.document())?;
+    let old = ctx.document().layers()[index].clone();
     let capture = old.capture.clone()?;
-    let centers = layer_centers(ctx.document, index, ALIGNMENT_CENTERS);
+    let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
     let name = match how {
         Reframe::Find => "Find Capture Frame",
         Reframe::Turn(_) => "Turn Capture",
@@ -196,8 +196,8 @@ fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
 /// moved like the layer (from the dataset's own frame, through the
 /// capture's frame), so splats trained from it need no transform.
 fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobHandle> {
-    let index = capture_layer(ctx.document)?;
-    let capture = ctx.document.layers()[index].capture.as_ref()?;
+    let index = capture_layer(ctx.document())?;
+    let capture = ctx.document().layers()[index].capture.as_ref()?;
     let (root, sim) = (capture.root.clone(), capture.frame.then(&layer));
     let work = move |out: std::path::PathBuf, progress: &gw_core::progress::Progress| {
         let exported = export_moved(
@@ -230,10 +230,10 @@ fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobH
 
 /// Removes the active layer's capture (undoable).
 fn detach(ctx: &mut EditorContext<'_>) {
-    let Some(index) = capture_layer(ctx.document) else {
+    let Some(index) = capture_layer(ctx.document()) else {
         return;
     };
-    let old = ctx.document.layers()[index].clone();
+    let old = ctx.document().layers()[index].clone();
     if old.capture.is_none() {
         return;
     }
@@ -253,7 +253,7 @@ impl CapturePanel {
     /// Renders the layer's splats from some of its capture's views and
     /// compares their depth with the views' depth priors.
     fn compare_depth(&mut self, ctx: &mut EditorContext<'_>, layer: usize, capture: CaptureRef) {
-        let Some(transform) = ctx.document.layers().get(layer).map(|l| l.transform) else {
+        let Some(transform) = ctx.document().layers().get(layer).map(|l| l.transform) else {
             return;
         };
         let views = Arc::new(CaptureViews::new(
@@ -343,13 +343,13 @@ impl Panel for CapturePanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let Some(index) = capture_layer(ctx.document) else {
+        let Some(index) = capture_layer(ctx.document()) else {
             ui.label(
                 egui::RichText::new("Make a splat layer active to attach its capture.").weak(),
             );
             return;
         };
-        let capture = ctx.document.layers()[index].capture.clone();
+        let capture = ctx.document().layers()[index].capture.clone();
         about_ui(ui, capture.as_ref());
         let busy = self.job.ui(ui);
         let can_edit = ctx.can_edit() && !busy;
@@ -442,7 +442,7 @@ impl Panel for CapturePanel {
                 self.job.start(handle);
             }
         });
-        let transform = ctx.document.layers()[index].transform;
+        let transform = ctx.document().layers()[index].transform;
         let sim = Similarity::from_trs(&transform);
         let moved = transform != gw_core::transform::Trs::IDENTITY;
         let export = ui
@@ -476,7 +476,7 @@ impl Panel for CapturePanel {
         if !self.show_cameras {
             return;
         }
-        let doc = ctx.document;
+        let doc = ctx.document();
         let Some(index) = capture_layer(doc) else {
             return;
         };
@@ -488,8 +488,8 @@ impl Panel for CapturePanel {
             return;
         }
         let model = layer.transform.matrix();
-        let view_proj = ctx.view.proj * ctx.view.view;
-        let rect = ctx.rect;
+        let view_proj = ctx.view().proj * ctx.view().view;
+        let rect = ctx.rect();
         let size = frustum_size(capture);
         let stride = capture.views.len().div_ceil(MAX_FRUSTUMS).max(1);
         let stroke = egui::Stroke::new(
@@ -531,7 +531,7 @@ impl Panel for CapturePanel {
             let up = top + (k[0] - k[3]) * 0.25;
             shapes.push(egui::Shape::line_segment([top, up], stroke));
         }
-        ctx.painter.extend(shapes);
+        ctx.painter().extend(shapes);
     }
 }
 
@@ -559,7 +559,7 @@ impl MenuItem for AttachCapture {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && !cfg!(target_arch = "wasm32") && capture_layer(ctx.document).is_some()
+        ctx.can_edit() && !cfg!(target_arch = "wasm32") && capture_layer(ctx.document()).is_some()
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {

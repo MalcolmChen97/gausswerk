@@ -1864,7 +1864,7 @@ impl MenuItem for WasmMenuItem {
     /// Its edits are made by the plugin's frame hook, later in the frame.
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         self.instance
-            .ask_menu_item(&self.item.label, &self.item.id, ctx.document);
+            .ask_menu_item(&self.item.label, &self.item.id, ctx.document());
     }
 }
 

@@ -71,7 +71,7 @@ impl DecimatePanel {
     /// Gathers the splats here (that needs the document) and merges them in
     /// a background job.
     fn decimate(&mut self, ctx: &mut EditorContext<'_>) {
-        let Some(source) = DecimateSource::gather(ctx.document) else {
+        let Some(source) = DecimateSource::gather(ctx.document()) else {
             return;
         };
         let settings = DecimateSettings {
@@ -132,8 +132,8 @@ impl Panel for DecimatePanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let selected = ctx.target.selected;
-        let available = self.available(ctx.document, selected);
+        let selected = ctx.target().selected;
+        let available = self.available(ctx.document(), selected);
         if !self.job.ui(ui) {
             ui.horizontal_wrapped(|ui| {
                 let why_not = ctx

@@ -75,7 +75,7 @@ impl MenuItem for EditCommand {
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        if let Some(command) = (self.edit)(ctx.document) {
+        if let Some(command) = (self.edit)(ctx.document()) {
             ctx.execute(command);
         }
     }
@@ -86,7 +86,7 @@ fn always(_: &EditorContext<'_>) -> bool {
 }
 
 fn has_selection(ctx: &EditorContext<'_>) -> bool {
-    ctx.counts.selected > 0 || ctx.face_counts.selected > 0
+    ctx.counts().selected > 0 || ctx.face_counts().selected > 0
 }
 
 fn shortcut(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
@@ -225,7 +225,7 @@ fn register_delete(registry: &mut Registry) {
             "Split Off Selected Faces",
             delete,
             None,
-            |ctx| ctx.face_counts.selected > 0,
+            |ctx| ctx.face_counts().selected > 0,
             |doc| boxed(faces::split_off_selected_faces(doc)),
         )
     });
@@ -270,7 +270,7 @@ fn register_hide(registry: &mut Registry) {
         "Unhide All",
         hide,
         shortcut(Modifiers::ALT, Key::H),
-        |ctx| ctx.counts.hidden + ctx.face_counts.hidden > 0,
+        |ctx| ctx.counts().hidden + ctx.face_counts().hidden > 0,
         |doc| {
             Batch::of(
                 "Unhide All",
@@ -307,7 +307,7 @@ fn register_lock(registry: &mut Registry) {
         "Unlock All",
         lock,
         shortcut(Modifiers::ALT, Key::L),
-        |ctx| ctx.counts.locked + ctx.face_counts.locked > 0,
+        |ctx| ctx.counts().locked + ctx.face_counts().locked > 0,
         |doc| {
             Batch::of(
                 "Unlock All",

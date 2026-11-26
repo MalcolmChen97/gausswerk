@@ -128,8 +128,8 @@ too, the words a user who doesn't know the name would type ("trim" for Crop).
 ### Tools
 
 `Tool::update` is called every frame while the tool is active, with a `ToolContext`: the
-egui `ui`, the viewport's `response`, a 2D `painter` and a 3D `scene` painter, the camera
-matrices, and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
+egui `ui()`, the viewport's `response()`, a 2D `painter()` and a 3D `scene()` painter, the
+camera matrices (`view()`), and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
 `points_to_px` turn screen positions and lengths into the viewport pixels a
 `SelectionShape` is in. Its `icon` (one of `icons`) and `group` place it in the tool
 strip, its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
@@ -185,8 +185,9 @@ its kind by what it's for:
 - a **dialog** (`is_dialog()`) for an operation that's set up, run and closed (Decimate,
   Fill Holes, the example's Thin Out), opened from the Splats menu or the palette.
 
-`viewport_overlay` draws over the viewport every frame, open or not; check
-`OverlayContext::open` for what only goes with the open panel (the Height Filter's plane).
+`viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
+`rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the
+Height Filter's plane).
 
 ### Menu items
 
@@ -249,7 +250,7 @@ needs `sniff`, and a project format's `sniff` must be sure.
 
 ## Editing the document
 
-Plugins never change the document directly. They read `ctx.document` (a
+Plugins never change the document directly. They read `ctx.document()` (a
 `gw_core::Document`: `splats()` as a structure of arrays, `states()` (per-splat flags),
 `layers()`, ...) and make changes as `gw_core::Command`s with `ctx.execute(command)`, so
 each goes in the undo history.
@@ -296,11 +297,26 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
-| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool` is the active one's name |
+| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
 
-It also carries the editor's state: the shared tool options, lighting, view settings,
-the camera, counts, the last histograms, and so on. Results that come later (picks,
+It also carries the editor's state, read through methods:
+
+| Call | Gives |
+|---|---|
+| `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
+| `ctx.lighting()`, `ctx.view_settings()` | The scene's lights and how the viewport shows it (`lighting_mut()`, `view_settings_mut()`; changes show next frame) |
+| `ctx.environment()` | The environment map (`None`: the default sky) |
+| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks |
+| `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
+| `ctx.histograms()`, `ctx.sh_usage()` | The last histograms counted (check their `tag`), the SH bands each layer uses |
+| `ctx.tool_preview()` | The transform a tool previewed last frame, to show live |
+| `ctx.pasted()` | The text pasted, while a clipboard menu item runs for a paste |
+
+The read-only ones hand out what they return for the whole frame, so
+`let doc = ctx.document();` leaves `ctx` free for `ctx.execute(..)` while `doc` is in
+use. A `_mut` borrows all of `ctx` while what it returns is in use: read what else you
+need first. Results that come later (picks,
 hits, jobs) arrive as handles you keep in your struct and check each frame;
 `widgets::PanelJob` shows a job's progress, Cancel and outcome. What you work out from
 the document to show every frame (a count, an area) can wait in a kit `PerEdit`, which
@@ -325,7 +341,7 @@ ctx.run_job("Select Bright", move |progress| {
 });
 ```
 
-- Move a `ctx.document.snapshot()` into a job that reads the document: it copies nothing
+- Move a `ctx.document().snapshot()` into a job that reads the document: it copies nothing
   and stays as it was. Functions that only read can take `&Snapshot`.
 - Hand results back to your panel through `then`, into a kit `Slot` your panel keeps a
   clone of (`slot.put(value)` in `then`, `slot.with(..)` or `take()` in `ui`), or a
@@ -379,7 +395,7 @@ The same helpers serve the other two:
 - **A color per splat**: `ShaderColors`, whose source defines
   `fn color(i: u32) -> vec4<f32>` (`rgb` a color, `a` how much it replaces the splat's
   own), set with `ctx.set_splat_colors`. It stays until set again and changes only the
-  drawing. There's one set for all plugins, so compare `ctx.splat_colors` with yours
+  drawing. There's one set for all plugins, so compare `ctx.splat_colors()` with yours
   before setting `None`.
 
 `height_panel.rs` uses all three: it selects above a height, measures the heights, and
@@ -417,7 +433,7 @@ makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh
 
 ## Drawing in the scene
 
-`ctx.painter` draws flat over the viewport. `ctx.scene` (a `ScenePainter`) draws lines,
+`ctx.painter()` draws flat over the viewport. `ctx.scene()` (a `ScenePainter`) draws lines,
 markers and meshes in the 3D scene, depth tested:
 
 ```rust
@@ -425,9 +441,9 @@ markers and meshes in the 3D scene, depth tested:
 let square = GeometryMesh::new(corners, vec![0, 1, 2, 0, 2, 3]);
 
 // Every frame, in `viewport_overlay` or a tool's `update`:
-ctx.scene.mesh(&self.square, model, Color32::from_rgba_unmultiplied(255, 190, 40, 60));
-ctx.scene.line_strip(&outline, true, Stroke::new(2.0, AMBER));
-ctx.scene.marker(point, 4.0, Color32::WHITE);
+ctx.scene().mesh(&self.square, model, Color32::from_rgba_unmultiplied(255, 190, 40, 60));
+ctx.scene().line_strip(&outline, true, Stroke::new(2.0, AMBER));
+ctx.scene().marker(point, 4.0, Color32::WHITE);
 ```
 
 Shapes last one frame, so draw them every frame. Opaque colors are hidden by what's in

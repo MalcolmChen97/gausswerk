@@ -34,11 +34,11 @@ impl Tool for AxesEditor {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let target = ctx.target;
-        let rect = ctx.response.rect;
+        let target = ctx.target();
+        let rect = ctx.response().rect;
         if !target.is_selection() {
             self.drag = None;
-            ctx.painter.text(
+            ctx.painter().text(
                 rect.center_top() + egui::vec2(0.0, 24.0),
                 egui::Align2::CENTER_TOP,
                 "Select splats or faces to edit their axes (a layer's axes are its rotation)",
@@ -48,17 +48,17 @@ impl Tool for AxesEditor {
             return;
         }
         let (snap, down) = ctx
-            .ui
+            .ui()
             .input(|i| (i.modifiers.command, i.pointer.primary_down()));
         self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view.view),
-            projection_matrix: row_matrix(ctx.view.proj),
+            view_matrix: row_matrix(ctx.view().view),
+            projection_matrix: row_matrix(ctx.view().proj),
             viewport: rect,
             modes: GizmoMode::all_from_kind(GizmoModeKind::Rotate),
             orientation: GizmoOrientation::Local,
             snapping: snap,
             snap_angle: SNAP_DEGREES.to_radians(),
-            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             visuals: GizmoVisuals {
                 gizmo_size: 90.0,
                 ..Default::default()
@@ -91,7 +91,7 @@ impl Tool for AxesEditor {
     fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
         self.drag = None;
         self.gizmo = Gizmo::default();
-        let target = ctx.target;
+        let target = ctx.target();
         if !target.is_selection() {
             self.start = None;
             return;
@@ -114,8 +114,8 @@ impl Tool for AxesEditor {
 /// Draws the axes of `axes` from `pivot`, labelled, so the frame is visible
 /// while it's being turned.
 fn draw_axes(ctx: &ToolContext<'_>, pivot: Vec3, axes: glam::Quat) {
-    let rect = ctx.response.rect;
-    let view_proj = ctx.view.proj * ctx.view.view;
+    let rect = ctx.response().rect;
+    let view_proj = ctx.view().proj * ctx.view().view;
     let to_screen = |p: Vec3| {
         let clip = view_proj * p.extend(1.0);
         (clip.w > 1e-6).then(|| {
@@ -130,7 +130,7 @@ fn draw_axes(ctx: &ToolContext<'_>, pivot: Vec3, axes: glam::Quat) {
         return;
     };
     // World length that shows as `AXIS_LENGTH` across the view at the pivot.
-    let right = Mat4::inverse(&ctx.view.view).x_axis.truncate();
+    let right = Mat4::inverse(&ctx.view().view).x_axis.truncate();
     let Some(side) = to_screen(pivot + right) else {
         return;
     };
@@ -143,9 +143,9 @@ fn draw_axes(ctx: &ToolContext<'_>, pivot: Vec3, axes: glam::Quat) {
     for (k, (label, color)) in ["X", "Y", "Z"].into_iter().zip(colors).enumerate() {
         let tip = pivot + axes * (Vec3::AXES[k] * length);
         if let Some(end) = to_screen(tip) {
-            ctx.painter
+            ctx.painter()
                 .line_segment([center, end], Stroke::new(2.0, color));
-            ctx.painter.text(
+            ctx.painter().text(
                 end + (end - center).normalized() * 9.0,
                 egui::Align2::CENTER_CENTER,
                 label,

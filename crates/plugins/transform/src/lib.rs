@@ -67,7 +67,7 @@ impl TransformTool {
     /// Returns true while it owns the mouse (so the gizmo must not react).
     fn uniform_dot(&mut self, ctx: &mut ToolContext<'_>, center: egui::Pos2) -> bool {
         const RADIUS: f32 = 6.0;
-        let (pointer, pressed, down) = ctx.ui.input(|i| {
+        let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_pressed() && !i.modifiers.alt,
@@ -75,7 +75,7 @@ impl TransformTool {
             )
         });
         let hovered = pointer.is_some_and(|p| p.distance(center) <= RADIUS + 4.0);
-        let in_viewport = ctx.response.hovered();
+        let in_viewport = ctx.response().hovered();
         if self.uniform_drag.is_none() && pressed && hovered && in_viewport {
             self.uniform_drag = pointer;
         }
@@ -85,7 +85,7 @@ impl TransformTool {
         } else {
             egui::Color32::from_gray(235)
         };
-        ctx.painter.circle(
+        ctx.painter().circle(
             center,
             RADIUS,
             color,
@@ -98,7 +98,7 @@ impl TransformTool {
         // Right or up grows, left or down shrinks: doubling per 100 points.
         let moved = pointer.unwrap_or(start) - start;
         let factor = 2f32.powf((moved.x - moved.y) / 100.0);
-        let pivot = ctx.target.pivot;
+        let pivot = ctx.target().pivot;
         let delta = Mat4::from_translation(pivot)
             * Mat4::from_scale(Vec3::splat(factor))
             * Mat4::from_translation(-pivot);
@@ -114,8 +114,8 @@ impl TransformTool {
 
 /// Where world point `p` appears in the viewport.
 fn project(ctx: &ToolContext<'_>, p: Vec3) -> egui::Pos2 {
-    let ndc = (ctx.view.proj * ctx.view.view).project_point3(p);
-    let rect = ctx.response.rect;
+    let ndc = (ctx.view().proj * ctx.view().view).project_point3(p);
+    let rect = ctx.response().rect;
     egui::pos2(
         rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
         rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
@@ -192,15 +192,15 @@ impl Tool for TransformTool {
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         // Soft selection's radius, as the brush's.
-        let (smaller, larger) = ctx.ui.input(|i| {
+        let (smaller, larger) = ctx.ui().input(|i| {
             (
                 i.key_pressed(egui::Key::OpenBracket),
                 i.key_pressed(egui::Key::CloseBracket),
             )
         });
-        if ctx.transform.soft && (smaller || larger) {
+        if ctx.transform().soft && (smaller || larger) {
             let factor = if larger { 1.25 } else { 1.0 / 1.25 };
-            ctx.transform.soft_radius = (ctx.transform.soft_radius * factor).max(1e-4);
+            ctx.transform_mut().soft_radius = (ctx.transform().soft_radius * factor).max(1e-4);
         }
         let kind = match self.kind {
             TransformKind::Move => GizmoModeKind::Translate,
@@ -208,12 +208,12 @@ impl Tool for TransformTool {
             TransformKind::Scale => GizmoModeKind::Scale,
         };
         self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view.view),
-            projection_matrix: row_matrix(ctx.view.proj),
-            viewport: ctx.response.rect,
+            view_matrix: row_matrix(ctx.view().view),
+            projection_matrix: row_matrix(ctx.view().proj),
+            viewport: ctx.response().rect,
             modes: GizmoMode::all_from_kind(kind),
             orientation: GizmoOrientation::Local,
-            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             visuals: GizmoVisuals {
                 gizmo_size: 90.0,
                 ..Default::default()
@@ -221,19 +221,19 @@ impl Tool for TransformTool {
             ..Default::default()
         });
 
-        let target = ctx.target;
+        let target = ctx.target();
         // A layer's transform can't hold the shear that scaling it along
         // other axes than its own would need, so a layer always scales locally.
         let axes = if self.kind == TransformKind::Scale && !target.is_selection() {
             target.orientation
         } else {
-            ctx.transform.axes(&target)
+            ctx.transform().axes(&target)
         };
         let current = self
             .drag
             .map_or_else(|| gizmo_transform(target.pivot, axes), |(_, now)| now);
         let delta = |(start, now): (Transform, Transform)| matrix(&now) * matrix(&start).inverse();
-        let dragging = ctx.ui.input(|i| i.pointer.primary_down());
+        let dragging = ctx.ui().input(|i| i.pointer.primary_down());
 
         // The center dot takes priority over the gizmo's own handles, which
         // can overlap it (e.g. the axis pointing at the camera).
@@ -473,16 +473,16 @@ fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
 
 impl TransformPanel {
     fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let current = ctx.document.layers()[ctx.document.active_layer()].transform;
-        if let (Some(delta), None) = (ctx.tool_preview, self.cloud_edit) {
+        let current = ctx.document().layers()[ctx.document().active_layer()].transform;
+        if let (Some(delta), None) = (ctx.tool_preview(), self.cloud_edit) {
             let live = Trs::from_matrix(delta * current.matrix());
-            gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform.uniform_scale);
+            gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform().uniform_scale);
             return;
         }
         let mut fields = self
             .cloud_edit
             .map_or_else(|| TrsFields::from_trs(current), |(_, f)| f);
-        let (changed, active) = trs_fields(ui, &mut fields, &mut ctx.transform.uniform_scale);
+        let (changed, active) = trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
         if changed {
             let start = self.cloud_edit.map_or(current, |(start, _)| start);
             self.cloud_edit = Some((start, fields));
@@ -507,17 +507,17 @@ impl TransformPanel {
         ctx: &mut EditorContext<'_>,
         target: TransformTarget,
     ) {
-        if let Some(delta) = ctx.tool_preview
+        if let Some(delta) = ctx.tool_preview()
             && self.relative == TrsFields::IDENTITY
         {
-            let live = TrsFields::around(delta, target.pivot, ctx.transform.axes(&target));
-            gizmo_fields(ui, live, ctx.transform.uniform_scale);
+            let live = TrsFields::around(delta, target.pivot, ctx.transform().axes(&target));
+            gizmo_fields(ui, live, ctx.transform().uniform_scale);
             return;
         }
         let mut fields = self.relative;
-        trs_fields(ui, &mut fields, &mut ctx.transform.uniform_scale);
+        trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
         self.relative = fields;
-        let delta = fields.delta_around(target.pivot, ctx.transform.axes(&target));
+        let delta = fields.delta_around(target.pivot, ctx.transform().axes(&target));
         let pending = fields != TrsFields::IDENTITY;
         if pending {
             ctx.preview_transform(delta);
@@ -567,20 +567,20 @@ impl TransformPanel {
 
     /// Levels the scene to the selection; returns what happened.
     fn level(&self, ctx: &mut EditorContext<'_>) -> String {
-        let Some(stats) = ctx.document.selection_stats() else {
+        let Some(stats) = ctx.document().selection_stats() else {
             return "Nothing selected".into();
         };
         let Some(normal) = flat_normal(stats.covariance) else {
             return "The selection isn't flat: select a patch of floor".into();
         };
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         let levelling = SceneMove::level(normal, stats.mean, up, self.floor_at_zero);
         let angle = levelling.angle_degrees();
         if angle < 1e-3 && levelling.translation.length() < 1e-6 {
             return "Already level".into();
         }
         ctx.execute(SetLayerTransforms::moving(
-            ctx.document,
+            ctx.document(),
             &levelling,
             "Level Scene",
         ));
@@ -644,9 +644,9 @@ impl Panel for TransformPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let target = ctx.target;
+        let target = ctx.target();
         if !target.is_selection() {
-            let layer = &ctx.document.layers()[ctx.document.active_layer()].name;
+            let layer = &ctx.document().layers()[ctx.document().active_layer()].name;
             ui.label(egui::RichText::new(format!("Layer: {layer}")).strong());
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);
@@ -658,11 +658,11 @@ impl Panel for TransformPanel {
                     .weak(),
             );
             self.cloud_edit = None;
-            if widgets::orientation_row(ui, ctx.transform, true) {
+            if widgets::orientation_row(ui, ctx.transform_mut(), true) {
                 ctx.set_local_axes(None);
             }
             self.selection_ui(ui, ctx, target);
-            layer_summary(ui, ctx.document);
+            layer_summary(ui, ctx.document());
             self.level_ui(ui, ctx, target.selected);
         }
         let p = target.pivot;

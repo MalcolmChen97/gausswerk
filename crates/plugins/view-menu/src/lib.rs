@@ -169,7 +169,7 @@ impl MenuItem for Orthographic {
     }
 
     fn checked(&self, ctx: &EditorContext<'_>) -> Option<bool> {
-        Some(ctx.camera.orthographic)
+        Some(ctx.camera().orthographic)
     }
 
     fn enabled(&self, _ctx: &EditorContext<'_>) -> bool {
@@ -216,7 +216,7 @@ impl MenuItem for Toggle {
     fn checked(&self, ctx: &EditorContext<'_>) -> Option<bool> {
         // `checked` gets a shared context, but `setting` wants a mutable
         // one: read a copy.
-        let mut view = ctx.view_settings.clone();
+        let mut view = ctx.view_settings().clone();
         Some(*(self.setting)(&mut view))
     }
 
@@ -225,7 +225,7 @@ impl MenuItem for Toggle {
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        let on = (self.setting)(ctx.view_settings);
+        let on = (self.setting)(ctx.view_settings_mut());
         *on ^= true;
     }
 }

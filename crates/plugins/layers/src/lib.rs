@@ -78,7 +78,7 @@ enum Drop {
 
 impl LayersPanel {
     fn counts(&mut self, ctx: &EditorContext<'_>) -> Vec<usize> {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let counts = self.counts.get(doc, (), || {
             let mut counts = doc.layer_counts();
             // Mesh layers count triangles.
@@ -93,7 +93,7 @@ impl LayersPanel {
     }
 
     pub(crate) fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {
-        let old = ctx.document.layers()[index].clone();
+        let old = ctx.document().layers()[index].clone();
         if old != new {
             ctx.execute(SetLayer {
                 name: name.into(),
@@ -107,7 +107,7 @@ impl LayersPanel {
     /// The live layers `layer` can be merged into (of the same kind), top
     /// to bottom as shown.
     fn merge_targets(ctx: &EditorContext<'_>, layer: usize) -> Vec<usize> {
-        let doc = ctx.document;
+        let doc = ctx.document();
         doc.layer_order()
             .iter()
             .rev()
@@ -121,7 +121,7 @@ impl LayersPanel {
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         match action {
             Action::Activate(index) => ctx.set_active_layer(index),
             Action::SetVisible(index, visible) => {
@@ -207,7 +207,7 @@ impl LayersPanel {
         index: usize,
         actions: &mut Vec<Action>,
     ) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let layer = &doc.layers()[index];
         let live_layers = doc.layers().iter().filter(|l| !l.removed).count();
         if ui.button("Rename").clicked() {
@@ -265,7 +265,7 @@ impl LayersPanel {
             ui.menu_button("Merge into", |ui| {
                 for target in targets {
                     if ui
-                        .button(&ctx.document.layers()[target].name)
+                        .button(&ctx.document().layers()[target].name)
                         .on_hover_text(
                             "Move this layer's content into that layer, keeping its look \
                              (transform and color are baked in)",
@@ -287,7 +287,7 @@ impl LayersPanel {
 
     /// The highest SH band the document stores, for every splat.
     fn stored_band(ctx: &EditorContext<'_>) -> u8 {
-        let per = ctx.document.splats().sh_rest_count / 3;
+        let per = ctx.document().splats().sh_rest_count / 3;
         (0..=sh_bands::MAX_BAND)
             .rev()
             .find(|&b| sh_bands::coefficients(b) <= per)
@@ -296,7 +296,7 @@ impl LayersPanel {
 
     /// The SH bands splat layer `index` uses, once counted.
     fn layer_bands(ctx: &EditorContext<'_>, index: usize) -> Option<BandCounts> {
-        ctx.sh_usage?.layer(index)
+        ctx.sh_usage()?.layer(index)
     }
 
     /// "Reduce SH": clear the layer's view-dependent color above a band.
@@ -337,7 +337,7 @@ impl LayersPanel {
     fn list(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>, actions: &mut Vec<Action>) {
         let counts = self.counts(ctx);
         let stored_band = Self::stored_band(ctx);
-        let doc = ctx.document;
+        let doc = ctx.document();
         let active = doc.active_layer();
         let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
         let mut rows = Vec::new();
@@ -458,7 +458,7 @@ impl LayersPanel {
         let Some(pointer) = ui.ctx().pointer_interact_pos() else {
             return;
         };
-        let doc = ctx.document;
+        let doc = ctx.document();
         let width = ui.min_rect().x_range();
         let Some(&(target, rect)) = rows
             .iter()
@@ -575,9 +575,9 @@ impl Panel for LayersPanel {
             .auto_shrink([false, true])
             .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
-        let active = ctx.document.active_layer();
+        let active = ctx.document().active_layer();
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&ctx.document.layers()[active].name).strong());
+            ui.label(egui::RichText::new(&ctx.document().layers()[active].name).strong());
             ui.menu_button("Layer ⏷", |ui| {
                 Self::layer_menu(ui, ctx, active, &mut actions);
             });

@@ -173,7 +173,7 @@ impl MeasureTool {
 
     /// Gives the scene its scale from the measurement (Set length).
     fn set_length(&mut self, ctx: &mut EditorContext<'_>) {
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         let Some((length, center)) = self.measurement(up) else {
             return;
         };
@@ -182,7 +182,7 @@ impl MeasureTool {
         } else {
             SetLength::Rescale
         };
-        let Some((edit, factor)) = set_length(ctx.document, length, self.meters, center, how)
+        let Some((edit, factor)) = set_length(ctx.document(), length, self.meters, center, how)
         else {
             self.note = Some("Can't scale by that much".into());
             return;
@@ -246,33 +246,33 @@ impl MeasureTool {
     }
 
     fn draw_distance(&self, ctx: &ToolContext<'_>, chaining: bool) {
-        let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter();
+        let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
+        let units = ctx.document().units_per_meter();
         for w in self.points.windows(2) {
             if self.axis_legs {
                 draw_legs(ctx, w[0], w[1]);
             }
             if let (Some(a), Some(b)) = (screen(w[0]), screen(w[1])) {
-                ctx.painter.line_segment([a, b], Stroke::new(2.0, LINE));
+                ctx.painter().line_segment([a, b], Stroke::new(2.0, LINE));
                 label(
-                    ctx.painter,
+                    ctx.painter(),
                     a.lerp(b, 0.5),
                     &format_length(w[0].distance(w[1]), units),
                 );
             }
         }
         for p in self.points.iter().filter_map(|p| screen(*p)) {
-            ctx.painter.circle_filled(p, 4.0, LINE);
+            ctx.painter().circle_filled(p, 4.0, LINE);
         }
         // The segment a click would add.
         let open = self.points.len() == 1 || (chaining && !self.points.is_empty());
         if let (true, Some(last), Some(hover)) = (open, self.points.last(), self.picker.hover())
             && let (Some(a), Some(b)) = (screen(*last), screen(hover))
         {
-            ctx.painter
+            ctx.painter()
                 .line_segment([a, b], Stroke::new(1.5, LINE.gamma_multiply(0.6)));
             label(
-                ctx.painter,
+                ctx.painter(),
                 a.lerp(b, 0.5),
                 &format_length(last.distance(hover), units),
             );
@@ -282,17 +282,17 @@ impl MeasureTool {
         {
             let total: f32 = self.points.windows(2).map(|w| w[0].distance(w[1])).sum();
             let total = format!("Total {}", format_length(total, units));
-            label(ctx.painter, end + egui::vec2(0.0, -18.0), &total);
+            label(ctx.painter(), end + egui::vec2(0.0, -18.0), &total);
         }
         self.picker.draw(ctx, LINE);
     }
 
     fn draw_plane(&self, ctx: &ToolContext<'_>, up: Vec3, shift: bool) {
-        let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter();
+        let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
+        let units = ctx.document().units_per_meter();
         let defining: Vec<&SurfacePoint> = self.with_role(Role::Plane).collect();
         for p in defining.iter().filter_map(|p| screen(p.point)) {
-            ctx.painter.circle_filled(p, 4.0, PLANE);
+            ctx.painter().circle_filled(p, 4.0, PLANE);
         }
         match self.plane(up) {
             Ok(plane) => {
@@ -308,11 +308,11 @@ impl MeasureTool {
                 for target in self.with_role(Role::Target) {
                     let foot = plane.project(target.point);
                     if let (Some(a), Some(b)) = (screen(target.point), screen(foot)) {
-                        ctx.painter.line_segment([a, b], Stroke::new(2.0, LINE));
-                        ctx.painter.circle_filled(a, 4.0, LINE);
-                        ctx.painter.circle_stroke(b, 3.0, Stroke::new(1.5, LINE));
+                        ctx.painter().line_segment([a, b], Stroke::new(2.0, LINE));
+                        ctx.painter().circle_filled(a, 4.0, LINE);
+                        ctx.painter().circle_stroke(b, 3.0, Stroke::new(1.5, LINE));
                         let text = target_text(&plane, target, units);
-                        label(ctx.painter, label_at(a, b), &text);
+                        label(ctx.painter(), label_at(a, b), &text);
                         placed.push(a);
                     }
                 }
@@ -323,10 +323,10 @@ impl MeasureTool {
                     && let (Some(a), Some(b)) = (screen(hover), screen(plane.project(hover)))
                     && placed.iter().all(|p| p.distance(a) > 10.0)
                 {
-                    ctx.painter
+                    ctx.painter()
                         .line_segment([a, b], Stroke::new(1.5, LINE.gamma_multiply(0.6)));
                     label(
-                        ctx.painter,
+                        ctx.painter(),
                         label_at(a, b),
                         &format_signed(plane.distance(hover), units),
                     );
@@ -334,7 +334,7 @@ impl MeasureTool {
             }
             Err(why) => {
                 if let Some(at) = defining.last().and_then(|p| screen(p.point)) {
-                    label(ctx.painter, at + egui::vec2(0.0, -18.0), why);
+                    label(ctx.painter(), at + egui::vec2(0.0, -18.0), why);
                 }
             }
         }
@@ -376,7 +376,7 @@ fn target_text(plane: &Plane, target: &SurfacePoint, units: Option<f32>) -> Stri
 /// The plane as a circle of `radius` about `center`, with a tick along its
 /// normal.
 fn draw_disc(ctx: &ToolContext<'_>, plane: &Plane, center: Vec3, radius: f32) {
-    let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
+    let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
     let (u, v) = plane.normal.any_orthonormal_pair();
     let ring: Option<Vec<Pos2>> = (0..=48)
         .map(|k| {
@@ -386,17 +386,17 @@ fn draw_disc(ctx: &ToolContext<'_>, plane: &Plane, center: Vec3, radius: f32) {
         .collect();
     let stroke = Stroke::new(1.5, PLANE);
     if let Some(ring) = ring {
-        ctx.painter.add(egui::Shape::line(ring, stroke));
+        ctx.painter().add(egui::Shape::line(ring, stroke));
     }
     if let (Some(a), Some(b)) = (screen(center), screen(center + plane.normal * radius * 0.5)) {
-        ctx.painter.line_segment([a, b], stroke);
+        ctx.painter().line_segment([a, b], stroke);
     }
 }
 
 /// The segment `a`–`b` as legs along X, then Y, then Z, each labeled.
 fn draw_legs(ctx: &ToolContext<'_>, a: Vec3, b: Vec3) {
-    let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-    let units = ctx.document.units_per_meter();
+    let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
+    let units = ctx.document().units_per_meter();
     let d = b - a;
     let mut from = a;
     for (axis, color) in AXES.into_iter().enumerate() {
@@ -405,10 +405,10 @@ fn draw_legs(ctx: &ToolContext<'_>, a: Vec3, b: Vec3) {
         if let (Some(p), Some(q)) = (screen(from), screen(to))
             && d[axis].abs() > d.length() * 0.01
         {
-            ctx.painter.line_segment([p, q], Stroke::new(1.5, color));
+            ctx.painter().line_segment([p, q], Stroke::new(1.5, color));
             let name = ["ΔX", "ΔY", "ΔZ"][axis];
             label(
-                ctx.painter,
+                ctx.painter(),
                 p.lerp(q, 0.5),
                 &format!("{name} {}", format_length(d[axis].abs(), units)),
             );
@@ -579,8 +579,8 @@ impl Tool for MeasureTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let up = ctx.camera.up_frame * Vec3::Y;
-        let shift = ctx.ui.input(|i| i.modifiers.shift);
+        let up = ctx.camera().up_frame * Vec3::Y;
+        let shift = ctx.ui().input(|i| i.modifiers.shift);
         match self.mode {
             Mode::Distance => {
                 if let Some((point, keys)) = self.picker.update(ctx) {
@@ -602,7 +602,7 @@ impl Tool for MeasureTool {
                 self.draw_plane(ctx, up, shift);
             }
         }
-        self.readout = self.readout(ctx.document.units_per_meter(), up);
+        self.readout = self.readout(ctx.document().units_per_meter(), up);
         self.measured = self.measurement(up).is_some();
     }
 

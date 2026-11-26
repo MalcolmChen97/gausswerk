@@ -99,7 +99,7 @@ impl LevelTool {
     }
 
     fn turn(&mut self, ctx: &mut EditorContext<'_>) {
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         let Ok(plan) = self.plan(up) else {
             return;
         };
@@ -107,7 +107,7 @@ impl LevelTool {
             Mode::Floor => "Level Scene",
             Mode::Wall => "Align Heading",
         };
-        let edit = SetLayerTransforms::moving(ctx.document, &plan.scene_move, name);
+        let edit = SetLayerTransforms::moving(ctx.document(), &plan.scene_move, name);
         ctx.execute(edit);
         // Done with them; undo then undoes the move, not a point.
         self.points.clear();
@@ -116,18 +116,18 @@ impl LevelTool {
     }
 
     fn draw(&self, ctx: &ToolContext<'_>, up: Vec3) {
-        let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
+        let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
         let shown: Vec<_> = self.points.iter().filter_map(|p| screen(p.point)).collect();
         if shown.len() == self.points.len() && shown.len() >= 2 {
             let mut outline = shown.clone();
             if shown.len() >= 3 {
                 outline.push(shown[0]);
             }
-            ctx.painter
+            ctx.painter()
                 .add(egui::Shape::line(outline, Stroke::new(1.5, LINE)));
         }
         for p in &shown {
-            ctx.painter.circle_filled(*p, 4.0, LINE);
+            ctx.painter().circle_filled(*p, 4.0, LINE);
         }
         match self.plan(up) {
             Ok(plan) => {
@@ -140,12 +140,12 @@ impl LevelTool {
                     Mode::Wall => format!("Off by {angle:.2}°"),
                 };
                 if let Some(c) = screen(plan.at) {
-                    label(ctx.painter, c + egui::vec2(0.0, -18.0), &text);
+                    label(ctx.painter(), c + egui::vec2(0.0, -18.0), &text);
                 }
             }
             Err(why) => {
                 if let Some(last) = shown.last() {
-                    label(ctx.painter, *last + egui::vec2(0.0, -18.0), why);
+                    label(ctx.painter(), *last + egui::vec2(0.0, -18.0), why);
                 }
             }
         }
@@ -193,8 +193,8 @@ fn wall_facing(points: &[SurfacePoint], up: Vec3) -> Result<(Vec3, Vec3), &'stat
 /// The wall's heading (solid) and the axis it will face (dashed, in the
 /// axis's color), from `at`.
 fn draw_heading(ctx: &ToolContext<'_>, at: Vec3, facing: Vec3, target: Vec3, up: Vec3) {
-    let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-    let length = 0.15 * ctx.camera.eye.distance(at);
+    let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
+    let length = 0.15 * ctx.camera().eye.distance(at);
     let flat = (facing - up * facing.dot(up)).normalize_or_zero();
     let (Some(a), Some(f), Some(t)) = (
         screen(at),
@@ -204,14 +204,14 @@ fn draw_heading(ctx: &ToolContext<'_>, at: Vec3, facing: Vec3, target: Vec3, up:
         return;
     };
     let color = AXIS_COLORS[axis_index(target)];
-    ctx.painter.line_segment([a, f], Stroke::new(2.0, LINE));
-    ctx.painter.add(egui::Shape::dashed_line(
+    ctx.painter().line_segment([a, f], Stroke::new(2.0, LINE));
+    ctx.painter().add(egui::Shape::dashed_line(
         &[a, t],
         Stroke::new(2.0, color),
         6.0,
         4.0,
     ));
-    label(ctx.painter, t + egui::vec2(0.0, -14.0), axis_name(target));
+    label(ctx.painter(), t + egui::vec2(0.0, -14.0), axis_name(target));
 }
 
 /// 0, 1 or 2 for an axis along X, Y or Z.
@@ -360,8 +360,8 @@ impl Tool for LevelTool {
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         // Not while typing into a field elsewhere.
-        let enter = !ctx.ui.ctx().egui_wants_keyboard_input()
-            && ctx.ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let enter = !ctx.ui().ctx().egui_wants_keyboard_input()
+            && ctx.ui().input(|i| i.key_pressed(egui::Key::Enter));
         if enter {
             self.turn(ctx);
         }
@@ -369,7 +369,7 @@ impl Tool for LevelTool {
             self.points.push(point);
             self.note = None;
         }
-        self.up = ctx.camera.up_frame * Vec3::Y;
+        self.up = ctx.camera().up_frame * Vec3::Y;
         self.draw(ctx, self.up);
     }
 

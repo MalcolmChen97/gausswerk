@@ -193,7 +193,7 @@ impl AlignTool {
             for side in [Side::Subject, Side::Reference] {
                 let Some(dot) = self
                     .shown_point(pair, side)
-                    .and_then(|p| to_screen(&ctx.view, ctx.response.rect, p))
+                    .and_then(|p| to_screen(&ctx.view(), ctx.response().rect, p))
                 else {
                     continue;
                 };
@@ -216,7 +216,7 @@ impl AlignTool {
             return;
         }
         let motion = fit.motion;
-        let error = format_length(fit.rms, ctx.document.units_per_meter());
+        let error = format_length(fit.rms, ctx.document().units_per_meter());
         ctx.commit_transform(motion.matrix(), "Align");
         // Done with them; undo then undoes the alignment, not a point.
         self.pairs.clear();
@@ -235,7 +235,7 @@ impl AlignTool {
         let Some(drag) = &mut self.drag else {
             return;
         };
-        if ctx.response.drag_stopped() {
+        if ctx.response().drag_stopped() {
             drag.released = true;
         }
         let drag = *drag;
@@ -255,9 +255,9 @@ impl AlignTool {
             return;
         }
         let side = self.drag.map_or_else(|| self.next_side(), |d| d.side);
-        let active = ctx.document.active_layer();
+        let active = ctx.document().active_layer();
         let hidden: Vec<_> = ctx
-            .document
+            .document()
             .layers()
             .iter()
             .enumerate()
@@ -274,14 +274,14 @@ impl AlignTool {
     }
 
     fn draw(&self, ctx: &ToolContext<'_>, hovered: Option<(usize, Side)>) {
-        let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
-        let units = ctx.document.units_per_meter();
+        let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
+        let units = ctx.document().units_per_meter();
         let fit = self.ok_fit();
         for (i, pair) in self.pairs.iter().enumerate() {
             let subject = self.shown_point(pair, Side::Subject).and_then(screen);
             let reference = self.shown_point(pair, Side::Reference).and_then(screen);
             if let (Some(a), Some(b)) = (subject, reference) {
-                ctx.painter.add(egui::Shape::dashed_line(
+                ctx.painter().add(egui::Shape::dashed_line(
                     &[a, b],
                     Stroke::new(1.0, Color32::from_white_alpha(160)),
                     4.0,
@@ -293,9 +293,9 @@ impl AlignTool {
                 && let (Some(fit), Some(reference)) = (fit, reference)
                 && let Some(moved) = screen(fit.motion.point(pair.subject))
             {
-                ctx.painter
+                ctx.painter()
                     .line_segment([moved, reference], Stroke::new(1.0, SUBJECT));
-                ctx.painter
+                ctx.painter()
                     .circle_stroke(moved, 3.0, Stroke::new(1.0, SUBJECT));
             }
             let lit = self.highlighted == Some(i) || hovered.is_some_and(|(h, _)| h == i);
@@ -303,9 +303,9 @@ impl AlignTool {
                 let Some(dot) = dot else {
                     continue;
                 };
-                ctx.painter.circle_filled(dot, 4.5, side.color());
+                ctx.painter().circle_filled(dot, 4.5, side.color());
                 if lit {
-                    ctx.painter
+                    ctx.painter()
                         .circle_stroke(dot, 7.0, Stroke::new(1.5, Color32::WHITE));
                 }
                 // Previewed, the subject's points sit on the reference's.
@@ -319,7 +319,7 @@ impl AlignTool {
                     text += &format!("  {}", format_length(r, units));
                 }
                 let offset = egui::vec2(8.0 + 3.5 * text.len() as f32, -12.0);
-                label(ctx.painter, dot + offset, &text);
+                label(ctx.painter(), dot + offset, &text);
             }
         }
         // The pair a click would finish.
@@ -330,7 +330,7 @@ impl AlignTool {
             }) = self.pairs.last()
             && let (Some(a), Some(b)) = (screen(*subject), self.picker.hover().and_then(screen))
         {
-            ctx.painter
+            ctx.painter()
                 .line_segment([a, b], Stroke::new(1.0, REFERENCE.gamma_multiply(0.6)));
         }
         let color = self
@@ -482,27 +482,27 @@ impl Tool for AlignTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        self.subject = if ctx.target.is_selection() {
-            format!("selection ({})", ctx.target.describe())
+        self.subject = if ctx.target().is_selection() {
+            format!("selection ({})", ctx.target().describe())
         } else {
-            ctx.document
+            ctx.document()
                 .layers()
-                .get(ctx.document.active_layer())
+                .get(ctx.document().active_layer())
                 .map_or_else(String::new, |l| l.name.clone())
         };
-        self.subject_is_layer = !ctx.target.is_selection();
-        self.units_per_meter = ctx.document.units_per_meter();
+        self.subject_is_layer = !ctx.target().is_selection();
+        self.units_per_meter = ctx.document().units_per_meter();
 
         // Not while typing into a field elsewhere.
         let backspace = std::mem::take(&mut self.backspace);
-        let (enter, pointer, modifiers) = ctx.ui.input(|i| {
+        let (enter, pointer, modifiers) = ctx.ui().input(|i| {
             (
                 i.key_pressed(egui::Key::Enter),
                 i.pointer.latest_pos(),
                 i.modifiers,
             )
         });
-        let typing = ctx.ui.ctx().egui_wants_keyboard_input();
+        let typing = ctx.ui().ctx().egui_wants_keyboard_input();
         self.refit();
         if enter && !typing {
             self.align(ctx);
@@ -510,18 +510,19 @@ impl Tool for AlignTool {
 
         let editable = !self.preview;
         let hovered = pointer
-            .filter(|p| editable && ctx.response.rect.contains(*p))
+            .filter(|p| editable && ctx.response().rect.contains(*p))
             .and_then(|p| self.point_at(ctx, p));
         self.point_hovered = hovered.is_some();
-        let remove = hovered.filter(|_| backspace || (ctx.response.clicked() && modifiers.command));
+        let remove =
+            hovered.filter(|_| backspace || (ctx.response().clicked() && modifiers.command));
         if let Some((i, _)) = remove {
             self.pairs.remove(i);
             self.note = None;
         } else if editable {
             if self.drag.is_none()
-                && ctx.response.drag_started_by(egui::PointerButton::Primary)
+                && ctx.response().drag_started_by(egui::PointerButton::Primary)
                 && !modifiers.alt
-                && let Some(origin) = ctx.ui.input(|i| i.pointer.press_origin())
+                && let Some(origin) = ctx.ui().input(|i| i.pointer.press_origin())
                 && let Some((pair, side)) = self.point_at(ctx, origin)
                 && let Some(from) = self.pairs.get(pair).and_then(|p| p.get(side))
             {

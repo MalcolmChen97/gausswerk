@@ -49,7 +49,7 @@ impl FillPanel {
     /// Gathers the selection here (that needs the document) and fills in a
     /// background job.
     fn fill(&mut self, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         if self.match_cell
             && let Some(sample) = SelectionSample::new(doc, 4096, self.settings.seed)
         {
@@ -57,7 +57,7 @@ impl FillPanel {
         }
         // The selection's axes: Y is the normal of a flat selection (or the
         // scene's up), which is the direction the surface is a height field in.
-        let Some(source) = FillSource::gather(doc, ctx.target.orientation) else {
+        let Some(source) = FillSource::gather(doc, ctx.target().orientation) else {
             return;
         };
         // `FillSettings` is `Copy`, so the job gets its own copy and the
@@ -122,7 +122,7 @@ impl Panel for FillPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let has_selection = ctx.target.selected > 0;
+        let has_selection = ctx.target().selected > 0;
         if !self.job.ui(ui) {
             self.actions_ui(ui, ctx, has_selection);
         }

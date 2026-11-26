@@ -221,7 +221,7 @@ impl CropTool {
     }
 
     fn act(&mut self, ctx: &mut EditorContext<'_>, index: usize, action: Action) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         // A crop without volumes (only a plugin could make one) is as none.
         let crop = doc.layers()[index]
             .crop
@@ -313,7 +313,7 @@ impl CropTool {
 
     /// Gives layer `index` the crop `crop`, as one edit.
     fn set_crop(&self, ctx: &mut EditorContext<'_>, index: usize, crop: Option<Crop>, name: &str) {
-        let old = ctx.document.layers()[index].clone();
+        let old = ctx.document().layers()[index].clone();
         if old.crop == crop {
             return;
         }
@@ -338,18 +338,18 @@ impl CropTool {
         index: usize,
         crop: &Crop,
     ) -> Option<Crop> {
-        let (pointer, pressed, down) = ctx.ui.input(|i| {
+        let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_pressed() && !i.modifiers.alt,
                 i.pointer.primary_down(),
             )
         });
-        let layer = ctx.document.layers()[index].transform.matrix();
-        let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, p);
+        let layer = ctx.document().layers()[index].transform.matrix();
+        let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
         if self.face_drag.is_none()
             && pressed
-            && ctx.response.hovered()
+            && ctx.response().hovered()
             && let Some(pos) = pointer
         {
             // The volume being edited wins a tie, as its dots are on top.
@@ -405,15 +405,15 @@ impl CropTool {
     /// Moves and turns the volume being edited with a gizmo; returns the
     /// crop as dragged, while the gizmo is being dragged.
     fn gizmo(&mut self, ctx: &mut ToolContext<'_>, index: usize, crop: &Crop) -> Option<Crop> {
-        let layer = ctx.document.layers()[index].transform;
+        let layer = ctx.document().layers()[index].transform;
         self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view.view),
-            projection_matrix: row_matrix(ctx.view.proj),
-            viewport: ctx.response.rect,
+            view_matrix: row_matrix(ctx.view().view),
+            projection_matrix: row_matrix(ctx.view().proj),
+            viewport: ctx.response().rect,
             modes: GizmoMode::all_from_kind(GizmoModeKind::Translate)
                 | GizmoMode::all_from_kind(GizmoModeKind::Rotate),
             orientation: GizmoOrientation::Local,
-            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             visuals: GizmoVisuals {
                 gizmo_size: 70.0,
                 ..Default::default()
@@ -427,7 +427,7 @@ impl CropTool {
         let current = self
             .gizmo_drag
             .unwrap_or_else(|| gizmo_transform(center, rotation));
-        let down = ctx.ui.input(|i| i.pointer.primary_down());
+        let down = ctx.ui().input(|i| i.pointer.primary_down());
         let to_crop = |t: &Transform| {
             let (_, r, p) = matrix(t).to_scale_rotation_translation();
             let mut moved = v;
@@ -487,7 +487,7 @@ fn volume_label(crop: &Crop, k: usize) -> String {
 /// Draws volume `v` placed by `world` (unit volume to world), with its face
 /// handles; the one being edited (`active`) stands out.
 fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, enabled: bool, active: bool) {
-    let screen = |p: Vec3| to_screen(&ctx.view, ctx.response.rect, world.transform_point3(p));
+    let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, world.transform_point3(p));
     let color = if v.cut { CUT } else { KEEP };
     let alpha = match (enabled, active) {
         (true, true) => 1.0,
@@ -498,7 +498,7 @@ fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, enabled: bool, activ
     let stroke = Stroke::new(width, color.gamma_multiply(alpha));
     let line = |a: Vec3, b: Vec3| {
         if let (Some(a), Some(b)) = (screen(a), screen(b)) {
-            ctx.painter.line_segment([a, b], stroke);
+            ctx.painter().line_segment([a, b], stroke);
         }
     };
     match v.shape {
@@ -527,7 +527,7 @@ fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, enabled: bool, activ
     let radius = if active { 4.5 } else { 3.5 };
     for axis in Vec3::AXES {
         for p in [axis, -axis].into_iter().filter_map(screen) {
-            ctx.painter
+            ctx.painter()
                 .circle_filled(p, radius, color.gamma_multiply(alpha.max(0.7)));
         }
     }
@@ -586,9 +586,9 @@ impl Tool for CropTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let index = ctx.document.active_layer();
-        let is_splats = !ctx.document.layers()[index].is_mesh();
-        let crop = ctx.document.layers()[index].crop.clone();
+        let index = ctx.document().active_layer();
+        let is_splats = !ctx.document().layers()[index].is_mesh();
+        let crop = ctx.document().layers()[index].crop.clone();
         // Undo or another layer can leave fewer volumes.
         if let Some(c) = &crop {
             self.active = self.active.min(c.volumes.len().saturating_sub(1));
@@ -596,7 +596,7 @@ impl Tool for CropTool {
         self.seen = Seen {
             layer: is_splats.then_some(index),
             crop: crop.clone(),
-            has_selection: ctx.target.selected > 0,
+            has_selection: ctx.target().selected > 0,
         };
         if !is_splats {
             self.deactivate();
@@ -605,8 +605,8 @@ impl Tool for CropTool {
         // Enter applies, as in the other tools with an edit to finish (not
         // while typing into a field elsewhere).
         let enter = crop.is_some()
-            && !ctx.ui.ctx().egui_wants_keyboard_input()
-            && ctx.ui.input(|i| i.key_pressed(egui::Key::Enter));
+            && !ctx.ui().ctx().egui_wants_keyboard_input()
+            && ctx.ui().input(|i| i.key_pressed(egui::Key::Enter));
         if enter {
             self.act(ctx, index, Action::Apply);
             return;
@@ -623,12 +623,12 @@ impl Tool for CropTool {
         if let Some(shown) = &dragged {
             let layer = Layer {
                 crop: Some(shown.clone()),
-                ..ctx.document.layers()[index].clone()
+                ..ctx.document().layers()[index].clone()
             };
             ctx.preview_layer(index, layer);
         }
         let shown = dragged.unwrap_or(crop);
-        let layer = ctx.document.layers()[index].transform.matrix();
+        let layer = ctx.document().layers()[index].transform.matrix();
         // The volume being edited last, on top.
         let order = (0..shown.volumes.len())
             .filter(|&k| k != self.active)

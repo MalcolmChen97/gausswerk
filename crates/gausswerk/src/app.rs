@@ -145,10 +145,10 @@ pub struct GausswerkApp {
     palette: palette::Palette,
     /// Panels open as floating dialogs.
     dialogs: dialogs::Dialogs,
-    /// The tabs in the dock this frame, for [`OverlayContext::open`] (the
+    /// The tabs in the dock this frame, for [`OverlayContext::is_open`] (the
     /// dock itself is taken out of `self` while it's drawn).
     ///
-    /// [`OverlayContext::open`]: gw_plugin_api::OverlayContext::open
+    /// [`OverlayContext::is_open`]: gw_plugin_api::OverlayContext::is_open
     docked: Vec<dock::Tab>,
     /// Notices at the viewport's corner.
     toasts: toasts::Toasts,

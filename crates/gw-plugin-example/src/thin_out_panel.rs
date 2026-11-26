@@ -87,7 +87,7 @@ impl Panel for ThinOutPanel {
         // Edits wait while a selection is being read back from the GPU or a
         // background job runs (the app would drop them).
         let idle = ctx.can_edit();
-        let has_selection = ctx.target.selected > 0;
+        let has_selection = ctx.target().selected > 0;
         let button = ui
             .add_enabled(
                 idle && has_selection,
@@ -95,7 +95,7 @@ impl Panel for ThinOutPanel {
             )
             .on_disabled_hover_text("Select some splats first.");
         if button.clicked()
-            && let Some(change) = thin_out(ctx.document, self.keep, self.seed)
+            && let Some(change) = thin_out(ctx.document(), self.keep, self.seed)
         {
             ctx.execute(change);
         }

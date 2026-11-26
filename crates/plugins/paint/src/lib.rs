@@ -456,7 +456,7 @@ impl Tool for PaintTool {
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         let (pointer, primary_pressed, primary_down, modifiers, smaller, larger) =
-            ctx.ui.input(|i| {
+            ctx.ui().input(|i| {
                 (
                     i.pointer.latest_pos(),
                     i.pointer.primary_pressed(),
@@ -474,8 +474,8 @@ impl Tool for PaintTool {
         }
         let can_edit = ctx.can_edit();
 
-        if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target.is_selection() {
-            let doc = ctx.document;
+        if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target().is_selection() {
+            let doc = ctx.document();
             let indices = doc.selected_indices();
             let weights = vec![1.0; indices.len()];
             let splats = PaintSplats::new("Paint Selection", self.paint, indices, weights);
@@ -497,22 +497,22 @@ impl Tool for PaintTool {
         // The cursor: the brush in the paint color, with its hard core.
         let sampling = self.stroke.as_ref().map_or(modifiers.command, |s| s.sample);
         if let Some(pos) =
-            pointer.filter(|p| ctx.response.rect.contains(*p) || self.stroke.is_some())
+            pointer.filter(|p| ctx.response().rect.contains(*p) || self.stroke.is_some())
         {
             let color = to_color32(self.paint.color);
-            ctx.painter
+            ctx.painter()
                 .circle_stroke(pos, self.radius, Stroke::new(2.5, Color32::BLACK));
-            ctx.painter
+            ctx.painter()
                 .circle_stroke(pos, self.radius, Stroke::new(1.5, color));
             if self.hardness < 1.0 {
-                ctx.painter.circle_stroke(
+                ctx.painter().circle_stroke(
                     pos,
                     self.radius * self.hardness,
                     Stroke::new(1.0, color.gamma_multiply(0.6)),
                 );
             }
             if sampling {
-                ctx.painter.text(
+                ctx.painter().text(
                     pos + egui::vec2(self.radius * 0.7, -self.radius * 0.7),
                     egui::Align2::LEFT_BOTTOM,
                     "pick",
@@ -527,27 +527,27 @@ impl Tool for PaintTool {
         // over, `can_edit`; one still in `finished` then was dropped.)
         if self.stroke.is_none()
             && can_edit
-            && ctx.response.hovered()
+            && ctx.response().hovered()
             && primary_pressed
             && !modifiers.alt
             && let Some(pos) = pointer
         {
-            let rect = ctx.response.rect;
-            let ppp = ctx.ui.ctx().pixels_per_point();
+            let rect = ctx.response().rect;
+            let ppp = ctx.ui().ctx().pixels_per_point();
             let p = Vec2::from(ctx.to_viewport_px(pos));
             let sample = modifiers.command;
             let stroke = PaintStroke {
                 sample,
                 paint: self.paint,
                 hardness: self.hardness,
-                masked: self.only_selected && ctx.target.is_selection() && !sample,
+                masked: self.only_selected && ctx.target().is_selection() && !sample,
                 radius_px,
-                view_proj: ctx.view.proj * ctx.view.view,
+                view_proj: ctx.view().proj * ctx.view().view,
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
                 points: vec![p],
             };
             // Picking up looks at the surface, not through it.
-            let depth = match ctx.selection.depth {
+            let depth = match ctx.selection().depth {
                 DepthLimit::Off if sample => DepthLimit::SURFACE,
                 depth => depth,
             };
@@ -567,7 +567,7 @@ impl Tool for PaintTool {
         let p = pointer.map_or(last, |pos| Vec2::from(ctx.to_viewport_px(pos)));
         let finish = !primary_down;
         if finish || p.distance(last) >= STEP * stroke.radius_px {
-            let depth = ctx.selection.depth;
+            let depth = ctx.selection().depth;
             let step = stroke.step(last, p, false, finish, depth);
             if p != last {
                 stroke.points.push(p);

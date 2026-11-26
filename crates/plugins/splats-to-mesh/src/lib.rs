@@ -156,7 +156,7 @@ impl MeshPanel {
     /// Gathers the splats here (that needs the document) and meshes them in
     /// a background job.
     fn convert(&mut self, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let source = if self.others_block {
             MeshSource::gather_with_blockers(doc)
         } else {
@@ -175,7 +175,7 @@ impl MeshPanel {
         };
         let empty = match self.subject {
             Subject::Object => EmptySpace::Outside,
-            Subject::Room => EmptySpace::Around(ctx.camera.eye),
+            Subject::Room => EmptySpace::Around(ctx.camera().eye),
             Subject::Open => EmptySpace::Off,
         };
         let settings = MeshSettings {
@@ -397,8 +397,8 @@ impl Panel for MeshPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if !self.job.ui(ui) {
-            let doc = ctx.document;
-            let selected = ctx.target.selected;
+            let doc = ctx.document();
+            let selected = ctx.target().selected;
             let has_splats = selected > 0 || !doc.splats().is_empty();
             ui.horizontal_wrapped(|ui| {
                 let why_not = ctx
@@ -430,8 +430,8 @@ impl Panel for MeshPanel {
             });
         }
         ui.separator();
-        self.settings_ui(ui, ctx.target.selected > 0);
-        self.capture_ui(ui, ctx.document);
+        self.settings_ui(ui, ctx.target().selected > 0);
+        self.capture_ui(ui, ctx.document());
     }
 }
 

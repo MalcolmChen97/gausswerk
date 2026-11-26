@@ -604,6 +604,7 @@ fn the_plugin_guide_covers_the_api() {
         code_text.push('\n');
     }
     let contexts = ["EditorContext", "ToolContext", "OverlayContext", "Registry"];
+    const LENDS: &str = "the app lends it to the context it makes";
     // The app's side of the types plugins see, each with why it's left out.
     let apps = [
         ("Registry", "formats", "the app lists the formats"),
@@ -633,6 +634,15 @@ fn the_plugin_guide_covers_the_api() {
             "load_last_plugin_settings",
             "the app loads a plugin's settings",
         ),
+        ("EditorContext", "with_environment", LENDS),
+        ("EditorContext", "with_tool_preview", LENDS),
+        ("EditorContext", "with_histograms", LENDS),
+        ("EditorContext", "with_sh_usage", LENDS),
+        ("EditorContext", "with_counts", LENDS),
+        ("EditorContext", "with_splat_colors", LENDS),
+        ("EditorContext", "with_pasted", LENDS),
+        ("EditorContext", "with_active_tool", LENDS),
+        ("OverlayContext", "with_open", LENDS),
     ];
     let ident = |s: &str| -> String {
         s.chars()

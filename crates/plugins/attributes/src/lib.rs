@@ -150,7 +150,7 @@ impl HistogramView {
 
     /// Asks for histograms if the shown ones are stale, and takes new ones.
     fn update(&mut self, ctx: &mut EditorContext<'_>, references: References) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         if self.asked.as_ref().is_some_and(|a| a.doc != doc.id()) {
             // Another scene: start over.
             *self = Self::default();
@@ -165,7 +165,7 @@ impl HistogramView {
             self.tag += 1;
             self.asked = Some(want.clone());
         }
-        if let Some(h) = ctx.histograms.filter(|h| h.tag == self.tag)
+        if let Some(h) = ctx.histograms().filter(|h| h.tag == self.tag)
             && self.shown.as_ref().is_none_or(|s| s.tag != self.tag)
         {
             self.shown = Some(h.clone());
@@ -224,7 +224,7 @@ impl AttributePanel {
         }
         if attribute == Attribute::Distance && !self.rules.iter().any(|r| r.attribute == attribute)
         {
-            self.references.center = ctx.camera.target;
+            self.references.center = ctx.camera().target;
         }
         self.rules.push(Rule::open(attribute));
     }
@@ -287,12 +287,12 @@ impl AttributePanel {
             ) {
                 // Measured from the orbit point now; the histogram is from the
                 // old center until it's counted again.
-                let same_center = self.references.center == ctx.camera.target;
-                self.references.center = ctx.camera.target;
+                let same_center = self.references.center == ctx.camera().target;
+                self.references.center = ctx.camera().target;
                 let far = if same_center {
-                    self.quantile(Attribute::Distance, 0.95, ctx.camera.distance * 4.0)
+                    self.quantile(Attribute::Distance, 0.95, ctx.camera().distance * 4.0)
                 } else {
-                    ctx.camera.distance * 4.0
+                    ctx.camera().distance * 4.0
                 };
                 vec![Rule::new(Attribute::Distance, far, OPEN)]
             } else if preset(
@@ -349,7 +349,7 @@ impl AttributePanel {
                             if r.clicked() && rule.attribute != attribute {
                                 rule = Rule::open(attribute);
                                 if attribute == Attribute::Distance {
-                                    self.references.center = ctx.camera.target;
+                                    self.references.center = ctx.camera().target;
                                 }
                             }
                         }
@@ -437,15 +437,15 @@ impl AttributePanel {
                     ui.color_edit_button_rgb(&mut rgb);
                     self.references.color = Vec3::from(rgb);
                     if ui
-                        .add_enabled(ctx.target.selected > 0, egui::Button::new("Selection's"))
+                        .add_enabled(ctx.target().selected > 0, egui::Button::new("Selection's"))
                         .on_hover_text("The average color of the selected splats.")
                         .on_disabled_hover_text("Select some splats first.")
                         .clicked()
                     {
-                        let indices = ctx.document.selected_indices();
+                        let indices = ctx.document().selected_indices();
                         let weights = vec![1.0; indices.len()];
                         if let Some(c) =
-                            gw_core::paint::average_color(ctx.document, &indices, &weights)
+                            gw_core::paint::average_color(ctx.document(), &indices, &weights)
                         {
                             self.references.color = c;
                         }
@@ -472,7 +472,7 @@ impl AttributePanel {
                         )
                         .clicked()
                     {
-                        self.references.center = ctx.camera.target;
+                        self.references.center = ctx.camera().target;
                     }
                 });
             }
@@ -537,7 +537,7 @@ impl Panel for AttributePanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         if !up.abs_diff_eq(self.references.up, 1e-4) {
             self.references.up = up;
         }
@@ -601,7 +601,7 @@ impl Panel for AttributePanel {
                     ui.label(
                         egui::RichText::new(format!(
                             "{} selected",
-                            format_count(ctx.target.selected)
+                            format_count(ctx.target().selected)
                         ))
                         .weak(),
                     );

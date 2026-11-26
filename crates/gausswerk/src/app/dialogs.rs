@@ -94,7 +94,7 @@ impl GausswerkApp {
                 });
             if !open {
                 self.dialogs.open.retain(|t| t != title);
-                // What it drew over the viewport goes (`OverlayContext::open`).
+                // What it drew over the viewport goes (`OverlayContext::is_open`).
                 ctx.request_repaint();
             }
         }

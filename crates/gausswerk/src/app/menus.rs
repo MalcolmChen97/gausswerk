@@ -230,11 +230,13 @@ impl GausswerkApp {
         for item in self.registry.menu_items_mut() {
             if let Some(command) = item.clipboard() {
                 for (_, pasted) in clipboard.iter().filter(|(c, _)| *c == command) {
-                    editor.pasted = pasted.as_deref();
+                    // `with_pasted` takes the context by value, and the
+                    // assignment hands it back to `editor`.
+                    editor = editor.with_pasted(pasted.as_deref());
                     if item.enabled(&editor) {
                         item.run(&mut editor);
                     }
-                    editor.pasted = None;
+                    editor = editor.with_pasted(None);
                 }
             }
             // `any` stops at the first key pressed, so one press runs it once.

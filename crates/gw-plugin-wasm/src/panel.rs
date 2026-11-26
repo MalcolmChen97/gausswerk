@@ -134,7 +134,7 @@ impl Panel for WasmPanel {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
             return;
         }
-        self.refresh(ui, ctx.document);
+        self.refresh(ui, ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
         // widgets, which an answer from the plugin replaces.
         let mut events = Vec::new();
@@ -156,17 +156,17 @@ impl Panel for WasmPanel {
         // frame.
         for event in &events {
             self.instance
-                .ask_update(&self.title, &self.id, event, ctx.document);
+                .ask_update(&self.title, &self.id, event, ctx.document());
         }
         // Asked for now rather than next frame, after the events.
-        self.refresh(ui, ctx.document);
+        self.refresh(ui, ctx.document());
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         if self.instance.broken().is_some() {
             return;
         }
-        let key = self.key(ctx.document);
+        let key = self.key(ctx.document());
         let ask = || self.instance.ask_overlay(&self.id);
         self.asking_overlay.ask_for(key, ask);
         if let Some(answer) = self.asking_overlay.answer() {
@@ -186,11 +186,11 @@ impl Panel for WasmPanel {
             match *shape {
                 Shape::Line(line) => {
                     let stroke = (line.width, color32(line.color));
-                    ctx.scene.line(point(line.a), point(line.b), stroke);
+                    ctx.scene().line(point(line.a), point(line.b), stroke);
                 }
                 Shape::Marker(marker) => {
                     let center = point(marker.center);
-                    ctx.scene
+                    ctx.scene()
                         .marker(center, marker.radius, color32(marker.color));
                 }
             }

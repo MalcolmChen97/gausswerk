@@ -44,7 +44,7 @@ fn mode_badge(mode: SelectionMode) -> &'static str {
 fn draw_badge(ctx: &ToolContext<'_>, pos: Pos2, mode: SelectionMode) {
     let badge = mode_badge(mode);
     if !badge.is_empty() {
-        ctx.painter.text(
+        ctx.painter().text(
             pos + egui::vec2(10.0, -10.0),
             egui::Align2::LEFT_BOTTOM,
             badge,
@@ -60,10 +60,10 @@ const MODE_KEYS: &str = "Shift: add · Ctrl: subtract · Shift+Ctrl: intersect";
 /// Whether the left button was just pressed in the viewport to start a selection.
 /// Alt + left drag is left to the camera.
 fn starts_selection(ctx: &ToolContext<'_>) -> bool {
-    ctx.response.hovered()
+    ctx.response().hovered()
         && ctx.can_edit()
         && ctx
-            .ui
+            .ui()
             .input(|i| i.pointer.primary_pressed() && !i.modifiers.alt)
 }
 
@@ -81,7 +81,7 @@ struct Clicks {
 
 impl Clicks {
     fn shape(&mut self, ctx: &ToolContext<'_>, pos: Pos2) -> SelectionShape {
-        let camera = ctx.view.proj * ctx.view.view;
+        let camera = ctx.view().proj * ctx.view().view;
         let behind = match self.last {
             Some((at, seen_from, behind))
                 if at.distance(pos) <= CLICK_SLOP && seen_from == camera =>
@@ -110,9 +110,9 @@ struct StrokeSettings {
 impl StrokeSettings {
     fn new(ctx: &ToolContext<'_>, modifiers: egui::Modifiers) -> Self {
         Self {
-            mode: ctx.selection.mode_with(modifiers),
-            whole_gaussian: ctx.selection.whole_gaussian,
-            depth: ctx.selection.depth,
+            mode: ctx.selection().mode_with(modifiers),
+            whole_gaussian: ctx.selection().whole_gaussian,
+            depth: ctx.selection().depth,
         }
     }
 
@@ -173,7 +173,7 @@ impl Tool for BoxSelect {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let (pointer, primary_down, modifiers) = ctx.ui.input(|i| {
+        let (pointer, primary_down, modifiers) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_down(),
@@ -188,8 +188,8 @@ impl Tool for BoxSelect {
             self.drag = Some((start, StrokeSettings::new(ctx, modifiers), false));
         }
         let Some((start, settings, dragging)) = &mut self.drag else {
-            if let Some(pos) = ctx.response.hover_pos() {
-                draw_badge(ctx, pos, ctx.selection.mode_with(modifiers));
+            if let Some(pos) = ctx.response().hover_pos() {
+                draw_badge(ctx, pos, ctx.selection().mode_with(modifiers));
             }
             return;
         };
@@ -206,10 +206,10 @@ impl Tool for BoxSelect {
             }
             return;
         }
-        let rect = Rect::from_two_pos(start, current).intersect(ctx.response.rect);
-        ctx.painter
+        let rect = Rect::from_two_pos(start, current).intersect(ctx.response().rect);
+        ctx.painter()
             .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 200, 30, 20));
-        ctx.painter.rect_stroke(
+        ctx.painter().rect_stroke(
             rect,
             0.0,
             Stroke::new(1.0, OUTLINE),
@@ -313,7 +313,7 @@ impl Tool for BrushSelect {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let (pointer, primary_down, modifiers, smaller, larger) = ctx.ui.input(|i| {
+        let (pointer, primary_down, modifiers, smaller, larger) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_down(),
@@ -330,14 +330,14 @@ impl Tool for BrushSelect {
         }
 
         if let Some(pos) =
-            pointer.filter(|p| ctx.response.rect.contains(*p) || self.stroke.is_some())
+            pointer.filter(|p| ctx.response().rect.contains(*p) || self.stroke.is_some())
         {
-            ctx.painter
+            ctx.painter()
                 .circle_stroke(pos, self.radius, Stroke::new(1.5, OUTLINE));
             let mode = self
                 .stroke
                 .as_ref()
-                .map_or_else(|| ctx.selection.mode_with(modifiers), |s| s.settings.mode);
+                .map_or_else(|| ctx.selection().mode_with(modifiers), |s| s.settings.mode);
             draw_badge(ctx, pos + egui::vec2(self.radius * 0.7, 0.0), mode);
         }
 
@@ -436,7 +436,7 @@ impl Tool for LassoSelect {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        let (pointer, primary_down, modifiers) = ctx.ui.input(|i| {
+        let (pointer, primary_down, modifiers) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_down(),
@@ -453,8 +453,8 @@ impl Tool for LassoSelect {
             });
         }
         let Some(stroke) = &mut self.stroke else {
-            if let Some(pos) = ctx.response.hover_pos() {
-                draw_badge(ctx, pos, ctx.selection.mode_with(modifiers));
+            if let Some(pos) = ctx.response().hover_pos() {
+                draw_badge(ctx, pos, ctx.selection().mode_with(modifiers));
             }
             return;
         };
@@ -469,7 +469,7 @@ impl Tool for LassoSelect {
         // The path, closed back to its start.
         let mut outline = stroke.points.clone();
         outline.push(stroke.points[0]);
-        ctx.painter
+        ctx.painter()
             .add(egui::Shape::line(outline, Stroke::new(1.5, OUTLINE)));
         if let Some(&last) = stroke.points.last() {
             draw_badge(ctx, last, stroke.settings.mode);

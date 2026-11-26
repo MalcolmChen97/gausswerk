@@ -41,8 +41,8 @@ impl Panel for NotesPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let layer = ctx.document.active_layer();
-        let Some(active) = ctx.document.layers().get(layer) else {
+        let layer = ctx.document().active_layer();
+        let Some(active) = ctx.document().layers().get(layer) else {
             return;
         };
         ui.label(format!("Note on layer “{}”", active.name));
@@ -65,7 +65,7 @@ impl Panel for NotesPanel {
             let value = (!text.is_empty()).then(|| text.clone());
             if let Some(edit) = SetPluginData::new(
                 "Edit Note",
-                ctx.document,
+                ctx.document(),
                 DataOwner::Layer(layer),
                 NOTE_KEY,
                 value,

@@ -192,12 +192,12 @@ impl Shown {
 
     fn configure(&mut self, ctx: &ToolContext<'_>) {
         self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view.view),
-            projection_matrix: row_matrix(ctx.view.proj),
-            viewport: ctx.response.rect,
+            view_matrix: row_matrix(ctx.view().view),
+            projection_matrix: row_matrix(ctx.view().proj),
+            viewport: ctx.response().rect,
             modes: self.spec.modes,
             orientation: self.spec.orientation,
-            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             // The size of the app's Move, Rotate and Scale tools' gizmo.
             visuals: GizmoVisuals {
                 gizmo_size: 90.0,
@@ -224,7 +224,7 @@ impl Shown {
             self.gizmo.update(GizmoInteraction::default(), &targets);
             return None;
         }
-        let (pressed, down) = ctx.ui.input(|i| {
+        let (pressed, down) = ctx.ui().input(|i| {
             let p = &i.pointer;
             (p.primary_pressed() && !i.modifiers.alt, p.primary_down())
         });

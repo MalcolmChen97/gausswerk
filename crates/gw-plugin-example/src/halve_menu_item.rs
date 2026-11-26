@@ -46,12 +46,12 @@ impl MenuItem for HalveSelection {
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && ctx.counts.selected > 0
+        ctx.can_edit() && ctx.counts().selected > 0
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         self.runs += 1;
-        if let Some(change) = thin_out(ctx.document, 0.5, self.runs) {
+        if let Some(change) = thin_out(ctx.document(), 0.5, self.runs) {
             ctx.execute(change);
         }
     }

@@ -711,7 +711,7 @@ pub trait Panel {
 
     /// Draws over the viewport, every frame a document is shown, whether
     /// the panel is open or not (e.g. a capture's cameras): check
-    /// [`OverlayContext::open`] to draw only while it is. Under the tools'
+    /// [`OverlayContext::is_open`] to draw only while it is. Under the tools'
     /// overlays.
     fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
 
@@ -735,20 +735,77 @@ pub trait Panel {
 }
 
 /// What [`Panel::viewport_overlay`] and [`Tool::viewport_overlay`] draw with.
+///
+/// Read through methods, as [`EditorContext`] is, so it can change inside
+/// without breaking plugins.
 pub struct OverlayContext<'a> {
-    pub document: &'a Document,
-    /// Clipped to the viewport.
-    pub painter: &'a egui::Painter,
+    document: &'a Document,
+    painter: &'a egui::Painter,
+    scene: &'a ScenePainter,
+    rect: egui::Rect,
+    view: ViewInfo,
+    open: bool,
+}
+
+impl<'a> OverlayContext<'a> {
+    /// Called by the app (and tests in its place), for an open panel or a
+    /// tool: see [`Self::with_open`].
+    pub fn new(
+        document: &'a Document,
+        painter: &'a egui::Painter,
+        scene: &'a ScenePainter,
+        rect: egui::Rect,
+        view: ViewInfo,
+    ) -> Self {
+        Self {
+            document,
+            painter,
+            scene,
+            rect,
+            view,
+            open: true,
+        }
+    }
+
+    /// For the app: whether the panel drawing is open ([`Self::is_open`]).
+    #[must_use]
+    pub fn with_open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    /// The document, to read.
+    pub fn document(&self) -> &'a Document {
+        self.document
+    }
+
+    /// Draws over the viewport, clipped to it.
+    pub fn painter(&self) -> &'a egui::Painter {
+        self.painter
+    }
+
     /// Draws in the 3D scene, depth tested (see [`ScenePainter`]).
-    pub scene: &'a ScenePainter,
+    pub fn scene(&self) -> &'a ScenePainter {
+        self.scene
+    }
+
     /// The viewport, in points.
-    pub rect: egui::Rect,
-    pub view: ViewInfo,
+    pub fn rect(&self) -> egui::Rect {
+        self.rect
+    }
+
+    /// The camera's matrices.
+    pub fn view(&self) -> ViewInfo {
+        self.view
+    }
+
     /// For [`Panel::viewport_overlay`]: whether the panel is open (its
     /// dialog, its tab in the dock even behind another tab, or the
     /// Properties tab it's a section of). A dialog's settings usually draw
     /// only while it's open. Always `true` for tools.
-    pub open: bool,
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
 }
 
 /// What a file dialog opened by [`EditorContext::open_dialog`] does with
@@ -1341,51 +1398,39 @@ impl<'a> BarButton<'a> {
 }
 
 /// The editor as seen by tools and panels for one frame.
+///
+/// Its state is read through methods rather than public fields, so it can be
+/// kept differently (counted when asked, say) without breaking plugins.
 pub struct EditorContext<'a> {
-    pub document: &'a Document,
-    pub selection: &'a mut SelectionSettings,
-    pub transform: &'a mut TransformSettings,
-    /// The scene's lights: changes show from the next frame.
-    pub lighting: &'a mut LightingSettings,
-    /// How the viewport shows the scene (View menu): changes show from the
-    /// next frame.
-    pub view_settings: &'a mut ViewSettings,
-    /// The environment map lighting the scene; `None`: the default sky
-    /// (`gw_core::environment::default_sky`).
-    pub environment: Option<&'a Arc<HdrImage>>,
-    pub target: TransformTarget,
-    pub camera: CameraFocus,
-    /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
-    /// panels can show it live. `None` when no tool is mid-edit.
-    pub tool_preview: Option<Mat4>,
-    /// The last histograms counted for anyone's request
-    /// ([`EditorContext::request_histograms`]); check their `tag`.
-    pub histograms: Option<&'a Histograms>,
-    /// The SH bands each layer uses, counted in the background.
-    pub sh_usage: Option<&'a ShUsage>,
-    /// Selected, hidden, locked and deleted splats (counted once per edit).
-    pub counts: StateCounts,
-    /// Selected, hidden and locked mesh faces.
-    pub face_counts: FaceCounts,
-    /// The colors the splats are drawn with
-    /// ([`EditorContext::set_splat_colors`]), whoever set them.
-    pub splat_colors: Option<&'a ShaderColors>,
-    /// The text pasted, while a [`MenuItem`] runs for a paste
-    /// ([`MenuItem::clipboard`]); `None` otherwise, as when it's clicked in
-    /// the menu. Check it's yours before pasting (it may come from another
-    /// program).
-    pub pasted: Option<&'a str>,
-    /// The name of the active tool, if any ([`EditorContext::set_tool`]).
-    pub active_tool: Option<&'a str>,
+    document: &'a Document,
+    selection: &'a mut SelectionSettings,
+    transform: &'a mut TransformSettings,
+    lighting: &'a mut LightingSettings,
+    view_settings: &'a mut ViewSettings,
+    environment: Option<&'a Arc<HdrImage>>,
+    target: TransformTarget,
+    camera: CameraFocus,
+    tool_preview: Option<Mat4>,
+    histograms: Option<&'a Histograms>,
+    sh_usage: Option<&'a ShUsage>,
+    counts: StateCounts,
+    face_counts: FaceCounts,
+    splat_colors: Option<&'a ShaderColors>,
+    pasted: Option<&'a str>,
+    active_tool: Option<&'a str>,
     // Private, so that plugins ask `can_edit()` and can't each work out
     // their own (incomplete) answer from the parts.
     busy: Busy,
     actions: &'a mut Vec<ToolAction>,
 }
 
+// The getters that hand out what the context borrows for `'a` return it with
+// that lifetime rather than one tied to `&self`: `let doc = ctx.document();`
+// then leaves `ctx` free for a `selection_mut()` or an `execute` while `doc`
+// is in use.
 impl<'a> EditorContext<'a> {
-    /// Called by the app, which then fills in the optional fields it has
-    /// (`environment`, `histograms`, `counts` and so on).
+    /// Called by the app, which then lends what else it has with the
+    /// `with_*` methods (`with_environment`, `with_counts` and so on).
     #[expect(
         clippy::too_many_arguments,
         reason = "what the context borrows from the app, field by field; only the app (and tests in its place) calls it"
@@ -1421,6 +1466,176 @@ impl<'a> EditorContext<'a> {
             busy,
             actions,
         }
+    }
+
+    // What the app lends besides `new`'s arguments. They take the context by
+    // value, so a plugin, which is handed `&mut EditorContext`, can't call
+    // them on its own.
+
+    /// For the app: the environment map ([`Self::environment`]).
+    #[must_use]
+    pub fn with_environment(mut self, environment: Option<&'a Arc<HdrImage>>) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// For the app: the previewed transform ([`Self::tool_preview`]).
+    #[must_use]
+    pub fn with_tool_preview(mut self, preview: Option<Mat4>) -> Self {
+        self.tool_preview = preview;
+        self
+    }
+
+    /// For the app: the last histograms ([`Self::histograms`]).
+    #[must_use]
+    pub fn with_histograms(mut self, histograms: Option<&'a Histograms>) -> Self {
+        self.histograms = histograms;
+        self
+    }
+
+    /// For the app: the SH bands in use ([`Self::sh_usage`]).
+    #[must_use]
+    pub fn with_sh_usage(mut self, usage: Option<&'a ShUsage>) -> Self {
+        self.sh_usage = usage;
+        self
+    }
+
+    /// For the app: the splat and face counts ([`Self::counts`],
+    /// [`Self::face_counts`]).
+    #[must_use]
+    pub fn with_counts(mut self, counts: StateCounts, face_counts: FaceCounts) -> Self {
+        self.counts = counts;
+        self.face_counts = face_counts;
+        self
+    }
+
+    /// For the app: the splats' colors ([`Self::splat_colors`]).
+    #[must_use]
+    pub fn with_splat_colors(mut self, colors: Option<&'a ShaderColors>) -> Self {
+        self.splat_colors = colors;
+        self
+    }
+
+    /// For the app: the text pasted ([`Self::pasted`]).
+    #[must_use]
+    pub fn with_pasted(mut self, pasted: Option<&'a str>) -> Self {
+        self.pasted = pasted;
+        self
+    }
+
+    /// For the app: the active tool's name ([`Self::active_tool`]).
+    #[must_use]
+    pub fn with_active_tool(mut self, name: Option<&'a str>) -> Self {
+        self.active_tool = name;
+        self
+    }
+
+    /// The document: read it here, change it with [`Self::execute`].
+    pub fn document(&self) -> &'a Document {
+        self.document
+    }
+
+    /// The selection tools' shared options (mode, whole Gaussians, depth).
+    pub fn selection(&self) -> &SelectionSettings {
+        self.selection
+    }
+
+    /// The selection tools' shared options, to change.
+    pub fn selection_mut(&mut self) -> &mut SelectionSettings {
+        self.selection
+    }
+
+    /// The transform tools' shared options (orientation, soft selection, ...).
+    pub fn transform(&self) -> &TransformSettings {
+        self.transform
+    }
+
+    /// The transform tools' shared options, to change.
+    pub fn transform_mut(&mut self) -> &mut TransformSettings {
+        self.transform
+    }
+
+    /// The scene's lights.
+    pub fn lighting(&self) -> &LightingSettings {
+        self.lighting
+    }
+
+    /// The scene's lights, to change: changes show from the next frame.
+    pub fn lighting_mut(&mut self) -> &mut LightingSettings {
+        self.lighting
+    }
+
+    /// How the viewport shows the scene (View menu).
+    pub fn view_settings(&self) -> &ViewSettings {
+        self.view_settings
+    }
+
+    /// How the viewport shows the scene, to change: changes show from the
+    /// next frame.
+    pub fn view_settings_mut(&mut self) -> &mut ViewSettings {
+        self.view_settings
+    }
+
+    /// The environment map lighting the scene; `None`: the default sky
+    /// (`gw_core::environment::default_sky`).
+    pub fn environment(&self) -> Option<&'a Arc<HdrImage>> {
+        self.environment
+    }
+
+    /// What transform tools and panels act on.
+    pub fn target(&self) -> TransformTarget {
+        self.target
+    }
+
+    /// Where the camera looks.
+    pub fn camera(&self) -> CameraFocus {
+        self.camera
+    }
+
+    /// The transform a tool (e.g. a gizmo drag) was previewing last frame, so
+    /// panels can show it live. `None` when no tool is mid-edit.
+    pub fn tool_preview(&self) -> Option<Mat4> {
+        self.tool_preview
+    }
+
+    /// The last histograms counted for anyone's request
+    /// ([`Self::request_histograms`]); check their `tag`.
+    pub fn histograms(&self) -> Option<&'a Histograms> {
+        self.histograms
+    }
+
+    /// The SH bands each layer uses, counted in the background.
+    pub fn sh_usage(&self) -> Option<&'a ShUsage> {
+        self.sh_usage
+    }
+
+    /// Selected, hidden, locked and deleted splats (counted once per edit).
+    pub fn counts(&self) -> StateCounts {
+        self.counts
+    }
+
+    /// Selected, hidden and locked mesh faces.
+    pub fn face_counts(&self) -> FaceCounts {
+        self.face_counts
+    }
+
+    /// The colors the splats are drawn with ([`Self::set_splat_colors`]),
+    /// whoever set them.
+    pub fn splat_colors(&self) -> Option<&'a ShaderColors> {
+        self.splat_colors
+    }
+
+    /// The text pasted, while a [`MenuItem`] runs for a paste
+    /// ([`MenuItem::clipboard`]); `None` otherwise, as when it's clicked in
+    /// the menu. Check it's yours before pasting (it may come from another
+    /// program).
+    pub fn pasted(&self) -> Option<&'a str> {
+        self.pasted
+    }
+
+    /// The name of the active tool, if any ([`Self::set_tool`]).
+    pub fn active_tool(&self) -> Option<&'a str> {
+        self.active_tool
     }
 
     /// Whether edits run now: no selection is being worked out, no job runs
@@ -1737,17 +1952,15 @@ pub struct ViewInfo {
 /// A tool's view of the app for one frame: the editor plus the viewport.
 ///
 /// It dereferences to [`EditorContext`] (via the `Deref` trait), so
-/// `ctx.document` or `ctx.select(..)` work directly on a `ToolContext`.
+/// `ctx.document()` or `ctx.select(..)` work directly on a `ToolContext`.
+/// Read through methods, as `EditorContext` is.
 pub struct ToolContext<'a> {
-    pub ui: &'a egui::Ui,
-    /// The viewport's response: hover, clicks and drags.
-    pub response: &'a egui::Response,
-    /// Painter clipped to the viewport, for overlays like a selection rectangle.
-    pub painter: &'a egui::Painter,
-    /// Draws in the 3D scene, depth tested (see [`ScenePainter`]).
-    pub scene: &'a ScenePainter,
-    pub view: ViewInfo,
-    pub editor: EditorContext<'a>,
+    ui: &'a egui::Ui,
+    response: &'a egui::Response,
+    painter: &'a egui::Painter,
+    scene: &'a ScenePainter,
+    view: ViewInfo,
+    editor: EditorContext<'a>,
 }
 
 impl<'a> std::ops::Deref for ToolContext<'a> {
@@ -1764,7 +1977,52 @@ impl std::ops::DerefMut for ToolContext<'_> {
     }
 }
 
-impl ToolContext<'_> {
+impl<'a> ToolContext<'a> {
+    /// Called by the app (and tests in its place).
+    pub fn new(
+        ui: &'a egui::Ui,
+        response: &'a egui::Response,
+        painter: &'a egui::Painter,
+        scene: &'a ScenePainter,
+        view: ViewInfo,
+        editor: EditorContext<'a>,
+    ) -> Self {
+        Self {
+            ui,
+            response,
+            painter,
+            scene,
+            view,
+            editor,
+        }
+    }
+
+    /// The viewport's `Ui`, for reading input and the egui context.
+    pub fn ui(&self) -> &'a egui::Ui {
+        self.ui
+    }
+
+    /// The viewport's response: hover, clicks and drags.
+    pub fn response(&self) -> &'a egui::Response {
+        self.response
+    }
+
+    /// Draws over the viewport, clipped to it, for overlays like a selection
+    /// rectangle.
+    pub fn painter(&self) -> &'a egui::Painter {
+        self.painter
+    }
+
+    /// Draws in the 3D scene, depth tested (see [`ScenePainter`]).
+    pub fn scene(&self) -> &'a ScenePainter {
+        self.scene
+    }
+
+    /// The camera's matrices.
+    pub fn view(&self) -> ViewInfo {
+        self.view
+    }
+
     /// Converts a screen position to viewport pixels (origin top-left, y down),
     /// the space [`SelectionShape`] uses.
     pub fn to_viewport_px(&self, pos: egui::Pos2) -> [f32; 2] {

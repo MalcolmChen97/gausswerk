@@ -348,7 +348,7 @@ impl WasmTool {
     /// What the pointer did since it was last sent, if anything worth
     /// sending, and where it is.
     fn pointer_event(&mut self, ctx: &ToolContext<'_>) -> Option<(PointerKind, [f32; 2])> {
-        let (latest, pressed, down, modifiers) = ctx.ui.input(|i| {
+        let (latest, pressed, down, modifiers) = ctx.ui().input(|i| {
             let p = &i.pointer;
             (
                 p.latest_pos(),
@@ -357,7 +357,7 @@ impl WasmTool {
                 i.modifiers,
             )
         });
-        let hover = ctx.response.hover_pos();
+        let hover = ctx.response().hover_pos();
         let moved = |at: [f32; 2]| self.last != Some((at, modifiers));
         let (kind, at) = if self.pressed {
             // Followed outside the viewport too, until it's let go, and let
@@ -392,17 +392,17 @@ impl WasmTool {
             kind,
             position: (at[0], at[1]),
             modifiers: plugin_modifiers(modifiers),
-            mode: ctx.selection.mode_with(modifiers).into(),
+            mode: ctx.selection().mode_with(modifiers).into(),
             camera: camera(ctx),
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_input(&self.info.id, pointer, dragged, ctx.document);
+        let answer = (self.instance).ask_input(&self.info.id, pointer, dragged, ctx.document());
         self.take_answers(ctx, answer);
     }
 
     /// Asks the plugin what to do about `key`, and does it.
     fn send_key(&mut self, ctx: &mut ToolContext<'_>, key: Claimed) {
-        let position = ctx.response.hover_pos().map(|p| {
+        let position = ctx.response().hover_pos().map(|p| {
             let [x, y] = ctx.to_viewport_px(p);
             (x, y)
         });
@@ -411,12 +411,12 @@ impl WasmTool {
             pressed: key.pressed,
             repeat: key.repeat,
             modifiers: plugin_modifiers(key.modifiers),
-            mode: ctx.selection.mode_with(key.modifiers).into(),
+            mode: ctx.selection().mode_with(key.modifiers).into(),
             position,
             camera: camera(ctx),
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_key(&self.info.id, event, dragged, ctx.document);
+        let answer = (self.instance).ask_key(&self.info.id, event, dragged, ctx.document());
         self.take_answers(ctx, answer);
     }
 
@@ -429,7 +429,7 @@ impl WasmTool {
             point: point.map(|p| (p.x, p.y, p.z)),
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_picked(&self.info.id, pick, dragged, ctx.document);
+        let answer = (self.instance).ask_picked(&self.info.id, pick, dragged, ctx.document());
         self.take_answers(ctx, answer);
     }
 
@@ -444,8 +444,13 @@ impl WasmTool {
         };
         let transform = gizmo::plugin_transform(&transform);
         let dragged = self.gizmo_dragged();
-        let answer =
-            (self.instance).ask_gizmo_moved(&self.info.id, transform, done, dragged, ctx.document);
+        let answer = (self.instance).ask_gizmo_moved(
+            &self.info.id,
+            transform,
+            done,
+            dragged,
+            ctx.document(),
+        );
         self.take_answers(ctx, answer);
     }
 
@@ -483,7 +488,7 @@ impl WasmTool {
         if self.pick.is_some() {
             // Its answer is read at a later frame, which mustn't wait for
             // the pointer to move.
-            ctx.ui.ctx().request_repaint();
+            ctx.ui().ctx().request_repaint();
         }
     }
 
@@ -517,18 +522,18 @@ impl WasmTool {
             None => {}
         }
         self.marks = marks;
-        if !reply.is_for(ctx.document) {
+        if !reply.is_for(ctx.document()) {
             // Made on a document since closed: its edits and stroke would
             // land in another scene.
             return;
         }
         // A copy of the reference, so `commands` doesn't borrow `ctx`.
-        let doc = ctx.document;
+        let doc = ctx.document();
         let mut commands = edit::Commands::new(doc);
         self.instance.finish(reply, ctx, &mut commands);
         if let Some(stroke) = stroke {
             let settings = if self.info.selects {
-                *ctx.selection
+                *ctx.selection()
             } else {
                 SelectionSettings::default()
             };
@@ -538,10 +543,10 @@ impl WasmTool {
 
     /// Draws the marks of the last response.
     fn draw_marks(&self, ctx: &ToolContext<'_>) {
-        let ppp = ctx.ui.ctx().pixels_per_point();
-        let origin = ctx.response.rect.min;
+        let ppp = ctx.ui().ctx().pixels_per_point();
+        let origin = ctx.response().rect.min;
         let pos = |(x, y): (f32, f32)| origin + egui::vec2(x, y) / ppp;
-        let painter = ctx.painter;
+        let painter = ctx.painter();
         for mark in &self.marks {
             match mark {
                 Mark::Path(path) => {
@@ -575,11 +580,11 @@ impl WasmTool {
                 }
                 Mark::SceneLine(line) => {
                     let stroke = (line.width, color32(line.color));
-                    ctx.scene.line(point(line.a), point(line.b), stroke);
+                    ctx.scene().line(point(line.a), point(line.b), stroke);
                 }
                 Mark::SceneMarker(marker) => {
                     let center = point(marker.center);
-                    ctx.scene
+                    ctx.scene()
                         .marker(center, marker.radius, color32(marker.color));
                 }
             }
@@ -824,11 +829,11 @@ fn plugin_modifiers(modifiers: egui::Modifiers) -> Modifiers {
 
 /// How the viewport sees the scene, as the plugin is told it.
 fn camera(ctx: &ToolContext<'_>) -> Camera {
-    let ppp = ctx.ui.ctx().pixels_per_point();
-    let size = ctx.response.rect.size() * ppp;
+    let ppp = ctx.ui().ctx().pixels_per_point();
+    let size = ctx.response().rect.size() * ppp;
     Camera {
-        view: ctx.view.view.to_cols_array().to_vec(),
-        proj: ctx.view.proj.to_cols_array().to_vec(),
+        view: ctx.view().view.to_cols_array().to_vec(),
+        proj: ctx.view().proj.to_cols_array().to_vec(),
         size: (size.x, size.y),
         pixels_per_point: ppp,
     }

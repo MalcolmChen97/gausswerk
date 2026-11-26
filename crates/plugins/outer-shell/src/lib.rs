@@ -127,7 +127,7 @@ impl Panel for ShellPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document;
+        let doc = ctx.document();
         let Some((index, layer, scene)) = widgets::active_mesh_layer(
             ui,
             doc,
@@ -253,7 +253,7 @@ impl ShellPanel {
         layer: &Layer,
         measured: &Measured,
     ) {
-        let (doc, index, scene) = (ctx.document, key.layer, &key.scene);
+        let (doc, index, scene) = (ctx.document(), key.layer, &key.scene);
         ui.separator();
         let mut dragging = false;
         egui::Grid::new("shell split")
@@ -347,7 +347,7 @@ impl ShellPanel {
         let scene = key.scene.clone();
         let to_world = key.transform;
         let blockers = key.blockers.clone();
-        let up = ctx.camera.up_frame * Vec3::Y;
+        let up = ctx.camera().up_frame * Vec3::Y;
         let settings = self.settings;
         let slot = self.measured.clone();
         let handle = ctx.run_job("Measure visibility", move |progress| {

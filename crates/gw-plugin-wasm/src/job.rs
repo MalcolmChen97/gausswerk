@@ -198,7 +198,7 @@ pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
 /// Hands the app `request` to run in the background, on a snapshot of the
 /// document.
 pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, request: JobRequest) {
-    let doc = ctx.document.snapshot();
+    let doc = ctx.document().snapshot();
     let template = Arc::clone(template);
     let name = request.name.clone();
     // `move`: the closure owns the snapshot, the template and the request,

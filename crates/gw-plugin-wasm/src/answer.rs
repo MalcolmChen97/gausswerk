@@ -229,7 +229,7 @@ impl FrameHook for WasmFrameHook {
         // A copy of the reference, so `commands` doesn't borrow `ctx`: the
         // frame's answers are made one after the other, each against the
         // document as those before it left it.
-        let doc = ctx.document;
+        let doc = ctx.document();
         let mut commands = edit::Commands::new(doc);
         // Answers wait while edits can't be made (they'd be dropped), and
         // after one that starts a job, which keeps them from being made

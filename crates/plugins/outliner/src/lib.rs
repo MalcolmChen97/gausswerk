@@ -26,7 +26,7 @@ pub struct OutlinerPanel;
 impl OutlinerPanel {
     /// Runs a [`SetLayer`] that gives layer `index` the node tree `scene`.
     fn set_scene(ctx: &mut EditorContext<'_>, index: usize, name: &str, scene: MeshScene) {
-        let old = ctx.document.layers()[index].clone();
+        let old = ctx.document().layers()[index].clone();
         let new = Layer {
             content: LayerContent::Mesh(scene),
             ..old.clone()
@@ -120,8 +120,8 @@ impl Panel for OutlinerPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let index = ctx.document.active_layer();
-        let layer = &ctx.document.layers()[index];
+        let index = ctx.document().active_layer();
+        let layer = &ctx.document().layers()[index];
         let Some(scene) = layer.mesh_scene() else {
             ui.label(egui::RichText::new("Make a mesh layer active to see its parts.").weak());
             return;

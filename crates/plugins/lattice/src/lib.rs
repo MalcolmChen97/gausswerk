@@ -376,10 +376,10 @@ impl LatticeTool {
     /// whenever the selection changes, except that a bent lattice survives
     /// edits that leave the selection as it was.
     fn sync(&mut self, ctx: &ToolContext<'_>) {
-        let (doc, target) = (ctx.document, ctx.target);
+        let (doc, target) = (ctx.document(), ctx.target());
         // Local: a cage turned to the selection's own axes, which fits a
         // tilted patch more snugly than a world-aligned box.
-        let rotation = ctx.transform.axes(&target);
+        let rotation = ctx.transform().axes(&target);
         if target.selected == 0 {
             self.session = None;
             self.drag = None;
@@ -430,13 +430,13 @@ impl LatticeTool {
             return false;
         };
         self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view.view),
-            projection_matrix: row_matrix(ctx.view.proj),
-            viewport: ctx.response.rect,
+            view_matrix: row_matrix(ctx.view().view),
+            projection_matrix: row_matrix(ctx.view().proj),
+            viewport: ctx.response().rect,
             modes: GizmoMode::all_from_kind(kind),
             // Along the lattice's own axes.
             orientation: GizmoOrientation::Local,
-            pixels_per_point: ctx.ui.ctx().pixels_per_point(),
+            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             visuals: GizmoVisuals {
                 gizmo_size: 70.0,
                 ..Default::default()
@@ -623,10 +623,10 @@ impl Tool for LatticeTool {
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.sync(ctx);
-        let rect = ctx.response.rect;
+        let rect = ctx.response().rect;
         if self.session.is_none() {
             self.apply_requested = false;
-            ctx.painter.text(
+            ctx.painter().text(
                 rect.center_top() + egui::vec2(0.0, 24.0),
                 egui::Align2::CENTER_TOP,
                 "Select splats to bend them with a lattice",
@@ -636,7 +636,7 @@ impl Tool for LatticeTool {
             return;
         }
 
-        let (pointer, pressed, down, modifiers, enter) = ctx.ui.input(|i| {
+        let (pointer, pressed, down, modifiers, enter) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 // Alt + left drag orbits the camera.
@@ -646,7 +646,7 @@ impl Tool for LatticeTool {
                 i.key_pressed(egui::Key::Enter),
             )
         });
-        let enter = enter && !ctx.ui.ctx().egui_wants_keyboard_input();
+        let enter = enter && !ctx.ui().ctx().egui_wants_keyboard_input();
         if (enter || std::mem::take(&mut self.apply_requested))
             && self.drag.is_none()
             && let Some(command) = self.pending_command()
@@ -656,14 +656,14 @@ impl Tool for LatticeTool {
         }
 
         // Lattice shapes go under the gizmo, which draws itself as it updates.
-        let slot = ctx.painter.add(Shape::Noop);
+        let slot = ctx.painter().add(Shape::Noop);
         let gizmo_busy = self.update_gizmo(ctx, down);
 
         let Some(session) = &mut self.session else {
             return;
         };
         session.lattice.interpolation = self.interpolation;
-        let view = ctx.view;
+        let view = ctx.view();
         let projected: Vec<Option<(Pos2, f32)>> = session
             .lattice
             .points
@@ -704,14 +704,14 @@ impl Tool for LatticeTool {
         }
         match (&self.drag, hovered) {
             (Some(Drag::Points { .. }), _) => {
-                ctx.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                ctx.ui().ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
-            (None, Some(_)) => ctx.ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+            (None, Some(_)) => ctx.ui().ctx().set_cursor_icon(egui::CursorIcon::Grab),
             _ => {}
         }
 
         let shapes = lattice_shapes(session, &projected, hovered, band);
-        ctx.painter.set(slot, Shape::Vec(shapes));
+        ctx.painter().set(slot, Shape::Vec(shapes));
     }
 
     fn deactivate(&mut self) {

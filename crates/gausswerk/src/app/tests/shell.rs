@@ -691,7 +691,7 @@ impl gw_plugin_api::Tool for HandOff {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut gw_plugin_api::EditorContext<'_>) {
-        *self.seen.borrow_mut() = ctx.active_tool.map(str::to_owned);
+        *self.seen.borrow_mut() = ctx.active_tool().map(str::to_owned);
         if ui.button("Hand off").clicked() {
             ctx.notify(gw_plugin_api::Notice::Info, "Handed off");
             ctx.set_tool(Some("Box Select"));

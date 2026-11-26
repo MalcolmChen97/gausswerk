@@ -318,5 +318,3 @@ with solved vertex placement, and along rims.
 - Big structs: `GausswerkApp` and `SceneRenderer` hold most of the app's and the
   renderer's state. Fields a feature adds go in a group with what they belong to (as
   `Highlights`, `Shadows` and `Walk::settings` do), not beside it.
-- `EditorContext` gains a public field with most features: changing that breaks plugins,
-  so it waits for a release that breaks the API anyway.
