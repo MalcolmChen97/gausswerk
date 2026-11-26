@@ -26,6 +26,7 @@ mod selection_ui;
 mod shared;
 mod target;
 mod toasts;
+mod tool_keys;
 mod toolbar;
 mod viewport_tab;
 mod welcome;
@@ -675,7 +676,7 @@ impl GausswerkApp {
                     ui.label(&self.status);
                 }
                 if self.document.is_some() {
-                    let hint = self.usage_hint();
+                    let hint = self.usage_hint(ui.ctx());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
                     });
@@ -968,7 +969,7 @@ impl GausswerkApp {
             && !self.target.editing_axes
             && let Some(tool) = self.active_tool_mut()
         {
-            tool.claim_keys(ctx);
+            tool_keys::claim(ctx, tool);
         }
 
         // Copy, paste and the view keys are menu items

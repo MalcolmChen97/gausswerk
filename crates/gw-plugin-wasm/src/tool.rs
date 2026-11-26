@@ -20,7 +20,7 @@ use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::{
     PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
-    ToolGroup, icons,
+    ToolGroup, ToolKey, icons,
 };
 
 use crate::answer::{Asking, Pending, Reply};
@@ -673,6 +673,15 @@ impl Tool for WasmTool {
             .instance
             .saved_settings(&Owner::Tool(self.info.id.clone()))?;
         kept_settings(saved, &self.info.name)
+    }
+
+    /// The keys it asked for, all claimed. The WIT gives them no
+    /// descriptions, so they show in the Controls window only.
+    fn keys(&self) -> Vec<ToolKey> {
+        self.keys
+            .iter()
+            .map(|&(key, _)| ToolKey::new(key, "").claimed())
+            .collect()
     }
 
     /// Takes the events of the keys it asked for out of egui's input,

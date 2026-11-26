@@ -10,7 +10,7 @@
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
+use gw_plugin_api::{Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets;
 
@@ -474,16 +474,32 @@ impl Tool for MeasureTool {
     fn hint(&self) -> Option<String> {
         Some(match self.mode {
             Mode::Distance => "Click two points to measure · Shift+click: chain · Set length \
-                               scales the scene · Ctrl+Z: last point · Esc: cancel"
+                               scales the scene"
                 .into(),
             Mode::FromPlane if self.clicks.is_empty() => "Click a flat surface for the plane \
                                                           (Shift+click 3 or more points to \
-                                                          fit through them) · Esc: cancel"
+                                                          fit through them)"
                 .into(),
-            Mode::FromPlane => "Click to measure from the plane · Shift+click: add to the \
-                                plane · Ctrl+Z: last point · Esc: start over"
-                .into(),
+            Mode::FromPlane => {
+                "Click to measure from the plane · Shift+click: add to the plane".into()
+            }
         })
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        match self.mode {
+            Mode::Distance => vec![
+                ToolKey::undo("last point"),
+                ToolKey::new(egui::Key::Escape, "cancel"),
+            ],
+            Mode::FromPlane if self.clicks.is_empty() => {
+                vec![ToolKey::new(egui::Key::Escape, "cancel")]
+            }
+            Mode::FromPlane => vec![
+                ToolKey::undo("last point"),
+                ToolKey::new(egui::Key::Escape, "start over"),
+            ],
+        }
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

@@ -44,13 +44,13 @@ impl GausswerkApp {
         };
         let tool = &self.registry.tools_mut()[i];
         let header = format!("{} {}", tool.icon(), tool.name());
-        let hint = tool.hint();
+        let usage = super::tool_keys::usage(ui.ctx(), tool.as_ref());
         egui::CollapsingHeader::new(egui::RichText::new(header).strong())
             .id_salt("properties tool")
             .default_open(true)
             .show(ui, |ui| {
-                if let Some(hint) = hint {
-                    ui.label(hint);
+                if !usage.is_empty() {
+                    ui.label(usage.join(" · "));
                 }
             });
     }

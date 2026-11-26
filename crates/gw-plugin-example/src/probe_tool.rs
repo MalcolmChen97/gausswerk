@@ -11,7 +11,7 @@
 
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::{OverlayContext, Tool, ToolContext, ToolGroup, ViewInfo, icons};
+use gw_plugin_api::{OverlayContext, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, icons};
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, to_screen};
 
@@ -44,9 +44,11 @@ impl Tool for ProbeTool {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(
-            "Hover: the surface point's coordinates · Click: pin them · Esc: clear the pins".into(),
-        )
+        Some("Hover: the surface point's coordinates · Click: pin them".into())
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![ToolKey::new(egui::Key::Escape, "clear the pins")]
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

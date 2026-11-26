@@ -88,11 +88,9 @@ before a plugin gets rights it wasn't given.
     twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
-- List the keys the active tool takes (status bar, Controls window). A tool's keys win over
-  the app's while it's active (H doesn't hide while a tool that took H is picked), so a taken
-  shortcut shouldn't be a surprise. Tools have a hand-written status-bar `hint()`, but
-  `Tool::claim_keys` takes keys in code, so there's no list to show yet: tools would need to
-  declare them.
+- Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
+  they show in the Controls window but not the status bar: descriptions would need a
+  `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection

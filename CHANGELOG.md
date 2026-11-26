@@ -67,6 +67,12 @@ only.
 
 ### Plugin API
 
+- **`Tool::keys` lists the keys a tool reads**, each a `ToolKey` saying what it does:
+  the app names them after the tool's `hint` in the status bar and the tool strip's
+  tooltip, and in the Controls window (F1), where a key the tool claims also says which
+  of the app's commands it takes the place of. Leave keys out of `hint`. `claim_keys`
+  can take only the keys `keys` marks `claimed()`: the app gives others back to its
+  shortcuts and logs a warning. Sandboxed tools' keys are listed in the Controls window.
 - **`RefineRequest::cameras` takes any number of views** (at most 128 before), so
   that each step can have a fresh one; one in eight, at most 32, is held out.
 - **`SplatCloud::morton_order` and `permute`, `Document::morton_order` and

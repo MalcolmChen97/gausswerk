@@ -15,8 +15,8 @@ use gw_core::{Batch, Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
-    serde_json,
+    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core,
+    icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 
@@ -376,10 +376,14 @@ impl Tool for PaintTool {
 
     fn hint(&self) -> Option<String> {
         Some(
-            "Drag to paint · Ctrl+click: pick up the color under the brush · [ / ]: radius · \
-             Depth Surface keeps paint off what's behind"
+            "Drag to paint · Ctrl+click: pick up the color under the brush · Depth Surface \
+             keeps paint off what's behind"
                 .into(),
         )
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![ToolKey::new(egui::Key::OpenBracket, "radius").or(egui::Key::CloseBracket)]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

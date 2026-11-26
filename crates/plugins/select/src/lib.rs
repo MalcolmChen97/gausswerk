@@ -8,7 +8,7 @@ use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, glam, gw_core, icons,
+    SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -290,7 +290,11 @@ impl Tool for BrushSelect {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(format!("Drag to brush · [ / ]: radius · {MODE_KEYS}"))
+        Some(format!("Drag to brush · {MODE_KEYS}"))
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![ToolKey::new(egui::Key::OpenBracket, "radius").or(egui::Key::CloseBracket)]
     }
 
     fn shared_options(&self) -> SharedOptions {

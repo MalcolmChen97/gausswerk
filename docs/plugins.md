@@ -132,7 +132,8 @@ egui `ui`, the viewport's `response`, a 2D `painter` and a 3D `scene` painter, t
 matrices, and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
 `points_to_px` turn screen positions and lengths into the viewport pixels a
 `SelectionShape` is in. Its `icon` (one of `icons`) and `group` place it in the tool
-strip, its `hint` shows in the status bar, and its `options_ui` above the viewport.
+strip, its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
+and its `options_ui` above the viewport.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
@@ -147,7 +148,12 @@ Some conventions every tool keeps:
 - **Escape peels off one layer per press**: while the button is held it cancels the drag
   (`cancel_drag`), otherwise it drops a pending edit (`cancel`). It never leaves the tool.
 - **Keys** are read in `update`, after the app's own shortcuts. A key that must win over
-  the app's is taken earlier, in `claim_keys`.
+  the app's is taken earlier, in `claim_keys`. List every key the tool reads in `keys`,
+  with what it does (`ToolKey::new(Key::Enter, "apply")`, `ToolKey::undo("last point")`
+  for what Ctrl+Z does in it), rather than in the `hint`: the app names them in the
+  status bar and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
+  the app gives a key it takes that isn't back to its own shortcuts, and the Controls
+  window says which of the app's commands a claimed one stands in for.
 - **Shortcut letters** are shared by every tool and menu item: check the Controls window
   (F1) for free ones, or go without. Tools may share one on purpose (Box, Brush and Lasso
   Select share Q, and it cycles between them).

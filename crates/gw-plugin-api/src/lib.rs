@@ -117,10 +117,27 @@ pub trait Tool {
         None
     }
 
-    /// How to use the tool (mouse buttons, keys), shown in the status bar
-    /// while it is active. Keep it to one line.
+    /// How to use the tool with the mouse, shown in the status bar while it
+    /// is active, followed by its [`Tool::keys`]: leave the keys out here.
+    /// Keep it to one line, its parts joined by ` · `.
     fn hint(&self) -> Option<String> {
         None
+    }
+
+    /// The keys the tool reads while it's active, each with what it does,
+    /// for the status bar (after [`Tool::hint`]), the tool strip's tooltip
+    /// and the Controls window. List the app's keys that do something of
+    /// the tool's too, such as Escape for [`Tool::cancel`] and Ctrl+Z for
+    /// [`Tool::undo`]. Called every frame, so the list can follow the
+    /// tool's state (a mode with keys of its own).
+    ///
+    /// A key [`Tool::claim_keys`] takes must be in the list, marked
+    /// [`ToolKey::claimed`], whenever it's taken: the app gives the key
+    /// events it takes that aren't back to its own shortcuts (and logs a
+    /// warning). Keys read in [`Tool::update`] aren't checked; list them all
+    /// the same.
+    fn keys(&self) -> Vec<ToolKey> {
+        Vec::new()
     }
 
     /// Other words to find it by in the command palette (Ctrl+K), such as
@@ -182,7 +199,8 @@ pub trait Tool {
     /// handles itself, so the app doesn't act on them too, and keep them
     /// for [`Tool::update`]. Most tools read keys in `update` instead, after
     /// the app has taken its own (Delete, Escape, the shortcuts); this is
-    /// for one whose keys must win over the app's.
+    /// for one whose keys must win over the app's. Only the keys
+    /// [`Tool::keys`] lists as claimed can be taken.
     fn claim_keys(&mut self, _ctx: &egui::Context) {}
 
     /// Called every frame while the tool is active and a document is loaded.
@@ -279,6 +297,77 @@ impl SharedOptions {
         soft_selection: true,
         ..Self::NONE
     };
+}
+
+/// A key a tool reads while it's active ([`Tool::keys`]), shown as
+/// `Enter: apply` in the status bar. Start from [`ToolKey::new`] or
+/// [`ToolKey::shortcut`]:
+/// `ToolKey::new(Key::OpenBracket, "radius").or(Key::CloseBracket)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolKey {
+    /// The keys, with the modifiers they're read with, matched as egui's
+    /// `consume_key` matches them: extra Shift and Alt are ignored, a
+    /// missing Ctrl (Cmd on a Mac) isn't. More than one for keys that go
+    /// together, shown as `[ / ]`.
+    pub shortcuts: Vec<egui::KeyboardShortcut>,
+    /// What it does, short and lower case but for names: "apply",
+    /// "radius", "Align". Empty if the tool doesn't say (a sandboxed
+    /// plugin's keys): then the key is in the Controls window only.
+    pub action: String,
+    /// Taken in [`Tool::claim_keys`], ahead of the app's shortcuts. The
+    /// Controls window says which of the app's commands it stands in for.
+    pub claimed: bool,
+}
+
+impl ToolKey {
+    /// `key` without modifiers, read in [`Tool::update`].
+    pub fn new(key: egui::Key, action: impl Into<String>) -> Self {
+        Self::shortcut(
+            egui::KeyboardShortcut::new(egui::Modifiers::NONE, key),
+            action,
+        )
+    }
+
+    /// A key with modifiers, such as Ctrl+Z.
+    pub fn shortcut(shortcut: egui::KeyboardShortcut, action: impl Into<String>) -> Self {
+        Self {
+            shortcuts: vec![shortcut],
+            action: action.into(),
+            claimed: false,
+        }
+    }
+
+    /// Ctrl+Z (Cmd+Z on a Mac), the app's undo, for what the tool's
+    /// [`Tool::undo`] does ("last point").
+    pub fn undo(action: impl Into<String>) -> Self {
+        Self::shortcut(
+            egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z),
+            action,
+        )
+    }
+
+    /// Another key, without modifiers, for the same action.
+    #[must_use]
+    pub fn or(mut self, key: egui::Key) -> Self {
+        self.shortcuts
+            .push(egui::KeyboardShortcut::new(egui::Modifiers::NONE, key));
+        self
+    }
+
+    /// Taken in [`Tool::claim_keys`] ([`Self::claimed`]).
+    #[must_use]
+    pub fn claimed(mut self) -> Self {
+        self.claimed = true;
+        self
+    }
+
+    /// Whether a key pressed with `modifiers` is this one, as
+    /// [`Self::shortcuts`] says they match.
+    pub fn matches(&self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
+        self.shortcuts
+            .iter()
+            .any(|s| s.logical_key == key && modifiers.matches_logically(s.modifiers))
+    }
 }
 
 /// Groups of tools in the tool strip, in strip order.

@@ -7,7 +7,7 @@
 use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, glam, gw_core, icons};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::SurfacePicker;
@@ -379,10 +379,23 @@ impl Tool for AlignTool {
         }
         let n = self.pairs.len() + usize::from(self.next_side() == Side::Subject);
         Some(format!(
-            "Click point {n} on the {} · Drag a point to move it · Ctrl+click or Backspace: \
-             remove its pair · Enter: Align · Ctrl+Z: last point · Esc: cancel",
+            "Click point {n} on the {} · Drag a point to move it · Ctrl+click: remove its pair",
             self.next_side().name()
         ))
+    }
+
+    /// Backspace is taken (in `claim_keys`) only with a point under the
+    /// cursor, but listed throughout, so the status bar doesn't flicker.
+    fn keys(&self) -> Vec<ToolKey> {
+        if self.preview {
+            return Vec::new();
+        }
+        vec![
+            ToolKey::new(egui::Key::Backspace, "remove the pair under the cursor").claimed(),
+            ToolKey::new(egui::Key::Enter, "Align"),
+            ToolKey::undo("last point"),
+            ToolKey::new(egui::Key::Escape, "cancel"),
+        ]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

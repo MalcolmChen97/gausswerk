@@ -14,7 +14,7 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, SharedOptions, Tool, ToolContext, ToolGroup,
+    EditorContext, Panel, PanelCategory, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey,
     TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -179,9 +179,15 @@ impl Tool for TransformTool {
         };
         Some(format!(
             "Drag the gizmo: acts on the selection, or on the active layer if nothing \
-             is selected{extra} · Soft: [ and ] change the radius · Transform panel: \
-             exact values"
+             is selected{extra} · Transform panel: exact values"
         ))
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![
+            ToolKey::new(egui::Key::OpenBracket, "soft selection's radius")
+                .or(egui::Key::CloseBracket),
+        ]
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

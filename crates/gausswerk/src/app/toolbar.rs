@@ -9,7 +9,7 @@ use gw_plugin_api::{
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
-use super::GausswerkApp;
+use super::{GausswerkApp, menus, tool_keys};
 use crate::viewport::ViewSettings;
 
 /// Tool strip buttons, in points.
@@ -245,20 +245,44 @@ impl GausswerkApp {
     }
 
     /// One line on how to use what's active, for the status bar.
-    pub(super) fn usage_hint(&mut self) -> String {
+    pub(super) fn usage_hint(&mut self, ctx: &egui::Context) -> String {
         if self.target.editing_axes {
             return "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into();
         }
         match self.active_tool {
             Some(i) => {
                 let tool = &self.registry.tools_mut()[i];
-                let hint = tool.hint().unwrap_or_else(|| tool.name().to_owned());
+                let usage = tool_keys::usage(ctx, tool.as_ref());
+                let hint = if usage.is_empty() {
+                    tool.name().to_owned()
+                } else {
+                    usage.join(" · ")
+                };
                 // The left button is the tool's, so how to move the camera
                 // is what a newcomer needs to find.
                 format!("{hint} · {CAMERA_HINT}")
             }
             None => CAMERA_HINT.into(),
         }
+    }
+
+    /// Every key a tool can claim that means something else otherwise, and
+    /// what: the app's own, the menu items' and the tools' letters.
+    fn shortcuts_a_tool_may_take(&mut self) -> Vec<(egui::KeyboardShortcut, String)> {
+        let mut keys = tool_keys::app_keys();
+        for item in self.registry.menu_items_mut() {
+            let shortcuts = menus::item_shortcut(item.as_ref())
+                .into_iter()
+                .chain(item.alt_shortcuts().iter().copied());
+            keys.extend(shortcuts.map(|s| (s, item.name().to_owned())));
+        }
+        for tool in self.registry.tools_mut() {
+            if let Some(key) = tool.shortcut() {
+                let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
+                keys.push((shortcut, format!("picking {}", tool.name())));
+            }
+        }
+        keys
     }
 
     /// Every mouse and key control, in a window (Help → Controls, F1).
@@ -275,6 +299,14 @@ impl GausswerkApp {
                 (key, t.name().to_owned())
             })
             .collect();
+        let active = self.active_tool.map(|i| {
+            let tool = &self.registry.tools_mut()[i];
+            (tool.name().to_owned(), tool.keys())
+        });
+        let active = active.map(|(name, keys)| {
+            let app = self.shortcuts_a_tool_may_take();
+            (name, tool_keys::rows(ctx, &keys, &app))
+        });
         let (view_keys, commands): (Vec<_>, Vec<_>) = self
             .menu_shortcut_rows(ctx)
             .into_iter()
@@ -347,6 +379,12 @@ impl GausswerkApp {
                 ));
                 tool_rows.push(("D (hold)", "Edit the selection's local axes"));
                 section(ui, "Tools", &tool_rows);
+                if let Some((name, rows)) = &active
+                    && !rows.is_empty()
+                {
+                    let rows: Vec<_> = rows.iter().map(|(k, a)| (k.as_str(), a.as_str())).collect();
+                    section(ui, &format!("{name} (the active tool)"), &rows);
+                }
                 let mut editing = vec![
                     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
                     ("Right click", "Edit menu, and Frame Selection"),
@@ -416,8 +454,10 @@ fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) 
     if let Some(description) = tool.description() {
         ui.label(description);
     }
-    if let Some(hint) = tool.hint() {
-        ui.label(RichText::new(hint.replace(" · ", "\n")).weak().small());
+    let usage = tool_keys::usage(ui.ctx(), tool);
+    if !usage.is_empty() {
+        let lines = usage.join(" · ").replace(" · ", "\n");
+        ui.label(RichText::new(lines).weak().small());
     }
 }
 

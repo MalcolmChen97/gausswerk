@@ -9,7 +9,7 @@
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
-use gw_plugin_api::{Tool, ToolContext, glam, gw_core, icons};
+use gw_plugin_api::{Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::plane::{FitError, Plane};
 
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -276,14 +276,23 @@ impl Tool for LevelTool {
     fn hint(&self) -> Option<String> {
         Some(
             match self.mode {
-                Mode::Floor => "Click the floor, or 3+ points on it, then Level (Enter)",
-                Mode::Wall => {
-                    "Click a wall, 2 points along it or 3+ on it, then Align heading (Enter)"
-                }
+                Mode::Floor => "Click the floor, or 3+ points on it",
+                Mode::Wall => "Click a wall, 2 points along it or 3+ on it",
             }
-            .to_owned()
-                + " · Ctrl+Z: last point · Esc: cancel",
+            .to_owned(),
         )
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        let apply = match self.mode {
+            Mode::Floor => "Level",
+            Mode::Wall => "Align heading",
+        };
+        vec![
+            ToolKey::new(egui::Key::Enter, apply),
+            ToolKey::undo("last point"),
+            ToolKey::new(egui::Key::Escape, "cancel"),
+        ]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

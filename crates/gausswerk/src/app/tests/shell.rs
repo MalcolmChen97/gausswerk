@@ -615,17 +615,30 @@ fn view_toggles_sit_in_the_options_bar_for_every_tool() {
 }
 
 /// A tool that takes Delete for itself before the app's shortcuts
-/// (`Tool::claim_keys`), and counts the presses.
-struct DeleteTaker(std::rc::Rc<std::cell::Cell<u32>>);
+/// (`Tool::claim_keys`), and counts the presses; with `listed` false, it
+/// doesn't say so in its `keys`.
+struct DeleteTaker {
+    presses: std::rc::Rc<std::cell::Cell<u32>>,
+    listed: bool,
+}
 
 impl gw_plugin_api::Tool for DeleteTaker {
     fn name(&self) -> &str {
         "Delete Taker"
     }
 
+    fn keys(&self) -> Vec<gw_plugin_api::ToolKey> {
+        let delete = gw_plugin_api::ToolKey::new(Key::Delete, "count").claimed();
+        if self.listed {
+            vec![delete]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn claim_keys(&mut self, ctx: &egui::Context) {
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
-            self.0.set(self.0.get() + 1);
+            self.presses.set(self.presses.get() + 1);
         }
     }
 
@@ -642,8 +655,10 @@ fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
     };
     let presses = std::rc::Rc::new(std::cell::Cell::new(0));
     let app = harness.state_mut();
-    app.registry
-        .register_tool(DeleteTaker(std::rc::Rc::clone(&presses)));
+    app.registry.register_tool(DeleteTaker {
+        presses: std::rc::Rc::clone(&presses),
+        listed: true,
+    });
     let taker = app.registry.tools_mut().len() - 1;
     app.set_tool(Some(taker));
     harness.step();
@@ -661,4 +676,58 @@ fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
     harness.step();
     assert_eq!(presses.get(), 1);
     assert_eq!(doc(&harness).state_counts().deleted, all);
+}
+
+/// A key a tool takes without listing it as claimed in its `keys` stays the
+/// app's: Delete still deletes the selection.
+#[test]
+fn a_key_taken_without_being_listed_stays_the_apps() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let presses = std::rc::Rc::new(std::cell::Cell::new(0));
+    let app = harness.state_mut();
+    app.registry.register_tool(DeleteTaker {
+        presses: std::rc::Rc::clone(&presses),
+        listed: false,
+    });
+    let taker = app.registry.tools_mut().len() - 1;
+    app.set_tool(Some(taker));
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let all = selected(&harness);
+    assert!(all > 0);
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    harness.step();
+    assert_eq!(doc(&harness).state_counts().deleted, all);
+}
+
+/// The status bar names the active tool's keys after its hint, from its
+/// `keys`, and the Controls window lists them.
+#[test]
+fn the_status_bar_and_controls_list_the_tools_keys() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let app = harness.state_mut();
+    let lattice = app
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Lattice")
+        .expect("the Lattice tool");
+    app.set_tool(Some(lattice));
+    harness.step();
+    let ctx = harness.ctx.clone();
+    let hint = harness.state_mut().usage_hint(&ctx);
+    assert!(
+        hint.contains("Drag points to bend the selection") && hint.contains("Enter: apply"),
+        "{hint}"
+    );
+    harness.state_mut().windows.controls = true;
+    harness.step();
+    harness.get_by_label("Lattice (the active tool)");
+    harness.get_by_label("Step back");
 }

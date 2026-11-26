@@ -214,7 +214,9 @@ Planned ways to get a plugin, besides installing from a file:
 - **More from images:** a guest-held image (a resource the guest updates) so an
   unchanged one doesn't cross the boundary with every view; clicks on an image or plot
   (the point under the pointer) as events.
-- **More for tools:** Escape for a tool that needs it: the tool would have to
+- **More for tools:** what each of its keys does, for the status bar and the Controls
+  window, as the app's tools say in `Tool::keys` (`keys` is names only, so a
+  `tool-info2`). Escape for a tool that needs it: the tool would have to
   say whether it used the key (as `Tool::cancel` does), so that the app can leave the
   tool otherwise; that's a new function, not a name in `keys`. A pick's normal and the
   splat or mesh it found, which the app's pick API doesn't read back yet. More from the

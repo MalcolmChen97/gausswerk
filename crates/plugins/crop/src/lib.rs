@@ -13,7 +13,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, glam, gw_core, icons};
+use gw_plugin_api::{Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -439,9 +439,16 @@ impl Tool for CropTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Drag the dots to resize a volume (another volume's dots edit that one), the gizmo to \
-             move and turn it · Apply crop (Enter) deletes what the crop cuts"
+             move and turn it"
                 .into(),
         )
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![ToolKey::new(
+            egui::Key::Enter,
+            "apply the crop (deletes what it cuts)",
+        )]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {

@@ -14,7 +14,9 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{SharedOptions, Tool, ToolContext, ToolGroup, ViewInfo, glam, gw_core, icons};
+use gw_plugin_api::{
+    SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, glam, gw_core, icons,
+};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -511,9 +513,17 @@ impl Tool for LatticeTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Drag points to bend the selection · Click: pick · Shift+click: pick more · \
-             Drag on empty space: pick in a box · Enter: apply · Esc: cancel · Ctrl+Z: step back"
+             Drag on empty space: pick in a box"
                 .into(),
         )
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![
+            ToolKey::new(egui::Key::Enter, "apply"),
+            ToolKey::new(egui::Key::Escape, "cancel"),
+            ToolKey::undo("step back"),
+        ]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
