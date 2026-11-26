@@ -98,8 +98,10 @@ before a plugin gets rights it wasn't given.
 - Before a release with WIT 0.2.1: on the web, plugins built for 0.2.0 don't load. wcmp
   0.1.3 finds a component's exports by their exact versioned name (the bindings' `Guest::new`
   asks for `about@0.2.1`; a 0.2.0 guest exports `about@0.2.0`), where wasmtime takes a
-  compatible version, as wcmp's linker does for imports. `--features wcmp`'s
-  `guests_built_for_every_release_still_load` shows it; `check.sh` doesn't run it.
+  compatible version, as wcmp's linker does for imports. The fix is for wcmp upstream
+  (branch `fix/export-version-lookup` of github.com/Mistale/wasm-component-model-polyfill):
+  bump wcmp to the release that has it, and drop the `cfg_attr(wcmp, ignore)` on
+  `guests_built_for_every_release_still_load` and `a_plugin_with_only_menus_has_nothing_else`.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection

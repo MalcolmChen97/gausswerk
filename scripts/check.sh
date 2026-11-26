@@ -51,5 +51,7 @@ else
   echo; echo "== cargo-semver-checks not installed: skipping the plugin API's check"
 fi
 step "Tests" cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
+step "Tests, sandboxed plugins on the web's engine (wcmp, natively)" \
+  cargo test -p gw-plugin-wasm --features wcmp
 echo
 echo "all of CI's checks passed"

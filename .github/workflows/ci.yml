@@ -72,3 +72,7 @@ jobs:
       # example plugins (the app's tests are GPU tests, so most of them skip here).
       - name: Tests
         run: cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
+      # The web's host code for sandboxed plugins, on wcmp over wasmtime: the browser's
+      # engine differs from wasmtime in what it accepts.
+      - name: Tests, sandboxed plugins on the web's engine (wcmp, natively)
+        run: cargo test -p gw-plugin-wasm --features wcmp
