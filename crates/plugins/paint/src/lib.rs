@@ -15,8 +15,8 @@ use gw_core::{Batch, Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core,
-    icons, serde_json,
+    EditorContext, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, ToolKey,
+    glam, gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 
@@ -386,7 +386,7 @@ impl Tool for PaintTool {
         vec![ToolKey::new(egui::Key::OpenBracket, "radius").or(egui::Key::CloseBracket)]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         ui.checkbox(&mut self.paint.recolor, "Color")
             .on_hover_text("Change the splats' color.");
         ui.add_enabled_ui(self.paint.recolor, |ui| {

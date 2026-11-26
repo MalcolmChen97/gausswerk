@@ -15,7 +15,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, glam, gw_core, icons,
+    EditorContext, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, glam, gw_core,
+    icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -526,7 +527,7 @@ impl Tool for LatticeTool {
         ]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         let edited = self.session.as_ref().is_some_and(Session::edited);
         ui.label("Gizmo");
         for kind in GizmoKind::ALL {

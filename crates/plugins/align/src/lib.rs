@@ -7,7 +7,7 @@
 use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::SurfacePicker;
@@ -118,9 +118,6 @@ pub struct AlignTool {
     units_per_meter: Option<f32>,
     /// The pair whose button in the options bar is hovered.
     highlighted: Option<usize>,
-    /// Align was pressed (in `options_ui`, which can't edit): done in the
-    /// next `update`.
-    apply: bool,
     /// What the last Align did.
     note: Option<String>,
     /// A point was under the cursor last frame: Backspace is for it, not
@@ -145,7 +142,6 @@ impl Default for AlignTool {
             subject_is_layer: true,
             units_per_meter: None,
             highlighted: None,
-            apply: false,
             note: None,
             point_hovered: false,
             backspace: false,
@@ -211,7 +207,7 @@ impl AlignTool {
         best
     }
 
-    fn align(&mut self, ctx: &mut ToolContext<'_>) {
+    fn align(&mut self, ctx: &mut EditorContext<'_>) {
         let Some(fit) = self.ok_fit() else {
             return;
         };
@@ -398,7 +394,7 @@ impl Tool for AlignTool {
         ]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         ui.label(egui::RichText::new(format!("{} {}", icons::CIRCLE, self.subject)).color(SUBJECT))
             .on_hover_text(
                 "The subject, which Align moves: the selection, or the active layer if \
@@ -425,7 +421,7 @@ impl Tool for AlignTool {
             .on_disabled_hover_text(why_not.clone().unwrap_or_default())
             .clicked()
         {
-            self.apply = true;
+            self.align(ctx);
         }
         if let Some(fit) = self.ok_fit() {
             let error = format_length(fit.rms, self.units_per_meter);
@@ -508,7 +504,7 @@ impl Tool for AlignTool {
         });
         let typing = ctx.ui.ctx().egui_wants_keyboard_input();
         self.refit();
-        if std::mem::take(&mut self.apply) || (enter && !typing) {
+        if enter && !typing {
             self.align(ctx);
         }
 

@@ -42,6 +42,8 @@ pub(super) struct Shared {
     pub counts: StateCounts,
     /// Selected, hidden and locked mesh faces, counted with `counts`.
     pub face_counts: FaceCounts,
+    /// The active tool's name.
+    pub active_tool: Option<String>,
 }
 
 impl Shared {
@@ -73,6 +75,7 @@ impl Shared {
         ctx.counts = self.counts;
         ctx.face_counts = self.face_counts;
         ctx.splat_colors = self.splat_colors.as_ref();
+        ctx.active_tool = self.active_tool.as_deref();
         ctx
     }
 }

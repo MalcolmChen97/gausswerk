@@ -678,6 +678,59 @@ fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
     assert_eq!(doc(&harness).state_counts().deleted, all);
 }
 
+/// A tool whose options bar has a button that hands off to Box Select,
+/// with a notice; it records the active tool its context names.
+#[derive(Default)]
+struct HandOff {
+    seen: std::rc::Rc<std::cell::RefCell<Option<String>>>,
+}
+
+impl gw_plugin_api::Tool for HandOff {
+    fn name(&self) -> &str {
+        "Hand Off"
+    }
+
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        *self.seen.borrow_mut() = ctx.active_tool.map(str::to_owned);
+        if ui.button("Hand off").clicked() {
+            ctx.notify(gw_plugin_api::Notice::Info, "Handed off");
+            ctx.set_tool(Some("Box Select"));
+        }
+    }
+
+    fn update(&mut self, _ctx: &mut gw_plugin_api::ToolContext<'_>) {}
+}
+
+/// A button in a tool's options bar can act through its context: here it
+/// shows a notice and picks another tool by name, at the end of the frame.
+#[test]
+fn the_options_bar_can_notify_and_pick_another_tool() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let tool = HandOff::default();
+    let seen = std::rc::Rc::clone(&tool.seen);
+    let app = harness.state_mut();
+    app.registry.register_tool(tool);
+    let hand_off = app.registry.tools_mut().len() - 1;
+    app.set_tool(Some(hand_off));
+    harness.step();
+    assert_eq!(seen.borrow().as_deref(), Some("Hand Off"));
+    harness.get_by_label("Hand off").click();
+    harness.step();
+    harness.step();
+    let app = harness.state_mut();
+    let box_select = app
+        .registry
+        .tools_mut()
+        .iter()
+        .position(|t| t.name() == "Box Select");
+    assert_eq!(app.active_tool, box_select);
+    assert_eq!(app.status, "Handed off");
+    assert!(app.toasts.texts().contains(&"Handed off"));
+}
+
 /// A key a tool takes without listing it as claimed in its `keys` stays the
 /// app's: Delete still deletes the selection.
 #[test]

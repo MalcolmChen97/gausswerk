@@ -10,7 +10,7 @@
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{Tool, ToolContext, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets;
 
@@ -92,9 +92,6 @@ pub struct MeasureTool {
     meters: f32,
     /// Set length only records the scale; nothing moves.
     units_only: bool,
-    /// Set length was pressed (in `options_ui`, which can't edit): done in
-    /// the next `update`.
-    apply: bool,
     /// What Set length did.
     note: Option<String>,
 }
@@ -113,7 +110,6 @@ impl Default for MeasureTool {
             measured: false,
             meters: 1.0,
             units_only: false,
-            apply: false,
             note: None,
         }
     }
@@ -176,7 +172,7 @@ impl MeasureTool {
     }
 
     /// Gives the scene its scale from the measurement (Set length).
-    fn set_length(&mut self, ctx: &mut ToolContext<'_>) {
+    fn set_length(&mut self, ctx: &mut EditorContext<'_>) {
         let up = ctx.camera.up_frame * Vec3::Y;
         let Some((length, center)) = self.measurement(up) else {
             return;
@@ -502,7 +498,7 @@ impl Tool for MeasureTool {
         }
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let before = self.mode;
         egui::ComboBox::from_id_salt("measure mode")
             .selected_text(self.mode.label())
@@ -556,7 +552,7 @@ impl Tool for MeasureTool {
             .on_disabled_hover_text("Measure something first")
             .clicked()
         {
-            self.apply = true;
+            self.set_length(ctx);
         }
         if let Some(note) = &self.note {
             ui.label(egui::RichText::new(note).small().weak());
@@ -583,9 +579,6 @@ impl Tool for MeasureTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        if std::mem::take(&mut self.apply) {
-            self.set_length(ctx);
-        }
         let up = ctx.camera.up_frame * Vec3::Y;
         let shift = ctx.ui.input(|i| i.modifiers.shift);
         match self.mode {

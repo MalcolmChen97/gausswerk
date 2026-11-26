@@ -1,5 +1,6 @@
 //! Helpers for writing plugins, built on [`gw_plugin_api`]'s public surface
-//! only: shared widgets, surface pickers, gizmo and overlay helpers.
+//! only: shared widgets, surface pickers, gizmo and overlay helpers, and
+//! the state panels keep about jobs and the document.
 //!
 //! The split keeps the plugin API small. `gw-plugin-api` holds what a
 //! plugin can't do without the app (the traits, the registry, the contexts
@@ -13,8 +14,12 @@
 
 pub mod gizmo;
 pub mod overlay;
+mod per_edit;
 mod picker;
 pub mod plane;
+mod slot;
 pub mod widgets;
 
+pub use per_edit::PerEdit;
 pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
+pub use slot::Slot;

@@ -8,7 +8,8 @@ use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons,
+    EditorContext, SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, glam,
+    gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -306,7 +307,7 @@ impl Tool for BrushSelect {
         Some(egui::Key::Q)
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
             .on_hover_text("In screen points. [ and ] change it.");
     }

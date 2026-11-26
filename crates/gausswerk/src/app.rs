@@ -836,10 +836,28 @@ impl GausswerkApp {
             }
         }
         self.active_tool = tool;
+        self.shared.active_tool = tool.map(|i| self.registry.tools_mut()[i].name().to_owned());
         if let Some(i) = tool
             && let Some(key) = self.registry.tools_mut()[i].shortcut()
         {
             self.last_on_key.insert(key, i);
+        }
+    }
+
+    /// Picks the tool named `name` (`EditorContext::set_tool`), or none.
+    fn set_tool_named(&mut self, name: Option<&str>) {
+        let Some(name) = name else {
+            self.set_tool(None);
+            return;
+        };
+        match self
+            .registry
+            .tools_mut()
+            .iter()
+            .position(|t| t.name() == name)
+        {
+            Some(i) => self.set_tool(Some(i)),
+            None => log::warn!("no tool is named {name:?}: the active tool stays"),
         }
     }
 

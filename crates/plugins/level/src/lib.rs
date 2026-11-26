@@ -9,7 +9,7 @@
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLayerTransforms, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
-use gw_plugin_api::{Tool, ToolContext, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::plane::{FitError, Plane};
 
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -64,9 +64,6 @@ pub struct LevelTool {
     /// Wall mode: the axis the wall's front is turned to face; `None`, or
     /// one that isn't horizontal (the up axis changed), is the nearest.
     toward: Option<Vec3>,
-    /// The button was pressed (in `options_ui`, which can't edit): done in
-    /// the next `update`.
-    apply: bool,
     /// What the last Level or Align heading did.
     note: Option<String>,
     /// The scene's up, for the options panel (which has no context).
@@ -101,7 +98,7 @@ impl LevelTool {
         }
     }
 
-    fn turn(&mut self, ctx: &mut ToolContext<'_>) {
+    fn turn(&mut self, ctx: &mut EditorContext<'_>) {
         let up = ctx.camera.up_frame * Vec3::Y;
         let Ok(plan) = self.plan(up) else {
             return;
@@ -295,7 +292,7 @@ impl Tool for LevelTool {
         ]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let up = self.up;
         let before = self.mode;
         egui::ComboBox::from_id_salt("level mode")
@@ -331,7 +328,7 @@ impl Tool for LevelTool {
             .on_disabled_hover_text(why)
             .clicked()
         {
-            self.apply = true;
+            self.turn(ctx);
         }
         self.picker.radius_ui(ui);
         match self.mode {
@@ -365,7 +362,7 @@ impl Tool for LevelTool {
         // Not while typing into a field elsewhere.
         let enter = !ctx.ui.ctx().egui_wants_keyboard_input()
             && ctx.ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if std::mem::take(&mut self.apply) || enter {
+        if enter {
             self.turn(ctx);
         }
         if let Some((point, _)) = self.picker.update(ctx) {

@@ -5,20 +5,20 @@
 use eframe::egui;
 use gw_plugin_api::icons;
 
-/// What a notice is about, which sets its icon, color and how long it stays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Notice {
-    /// Something finished as asked (a save, a job).
-    Done,
-    /// Worth knowing, nothing went wrong (a job cancelled).
-    Info,
-    /// Something failed or couldn't be done.
-    Error,
+/// The app's notices are the ones plugins give (`EditorContext::notify`).
+pub use gw_plugin_api::Notice;
+
+/// How a notice looks. A trait, as `Notice` is the API crate's, which only
+/// it can give methods of its own.
+trait Look {
+    /// Seconds shown, not counting while hovered.
+    fn duration(self) -> f32;
+    fn icon(self) -> &'static str;
+    fn color(self, visuals: &egui::Visuals) -> egui::Color32;
 }
 
-impl Notice {
-    /// Seconds shown, not counting while hovered. Errors stay longer: they
-    /// usually say what to do.
+impl Look for Notice {
+    /// Errors stay longer: they usually say what to do.
     fn duration(self) -> f32 {
         match self {
             Notice::Done | Notice::Info => 4.0,

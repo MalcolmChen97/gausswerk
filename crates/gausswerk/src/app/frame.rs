@@ -143,6 +143,8 @@ impl GausswerkApp {
                 ToolAction::SetEnvironment(image) => self.set_environment(image),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),
                 ToolAction::Status(message) => self.status = message,
+                ToolAction::Notify(notice, message) => self.notify(notice, message),
+                ToolAction::SetTool(name) => self.set_tool_named(name.as_deref()),
                 ToolAction::MoveCamera(camera_move) => self.move_camera(camera_move),
                 ToolAction::CopyText(text) => ctx.copy_text(text),
                 ToolAction::RunJob(job) => self.run_job(ctx, job),

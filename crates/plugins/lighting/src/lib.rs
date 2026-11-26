@@ -6,18 +6,19 @@
 pub mod capture;
 pub mod relight;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gw_core::Document;
 use gw_core::environment::HdrImage;
 use gw_core::environment::ToneMapping;
-use gw_core::mesh::Id;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     EditorContext, JobOutput, LightingSettings, OpenMode, Panel, PanelCategory, ViewOutput,
     ViewRequest, gw_core,
 };
+use gw_plugin_kit::PerEdit;
+use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::PanelJob;
 
 /// The Lighting plugin.
@@ -47,7 +48,7 @@ pub struct LightingPanel {
     /// The last environment captured and the one it was captured over
     /// (`None`: the default sky). Set from the UI thread only (a job's
     /// `then`), which reads it too, so the lock is never contended.
-    captured: Arc<Mutex<Option<Captured>>>,
+    captured: Slot<Captured>,
     warnings: RelightWarnings,
 }
 
@@ -183,11 +184,11 @@ impl LightingPanel {
         // What shows where the splats don't: the environment the last
         // capture was made over if it's still in use, else the one in use.
         let base = {
-            let captured = self.captured.lock().unwrap_or_else(|e| e.into_inner());
-            match (ctx.environment, captured.as_ref()) {
-                (Some(env), Some(last)) if Arc::ptr_eq(env, &last.image) => last.base.clone(),
-                (env, _) => env.cloned(),
-            }
+            self.captured
+                .with(|captured| match (ctx.environment, captured) {
+                    (Some(env), Some(last)) if Arc::ptr_eq(env, &last.image) => last.base.clone(),
+                    (env, _) => env.cloned(),
+                })
         };
         let to_y_up = Mat3::from_quat(ctx.camera.up_frame.inverse());
         let base_rotation =
@@ -206,7 +207,7 @@ impl LightingPanel {
             progress_share: 0.8,
             ..ViewRequest::new(capture::face_cameras(center, FACE_SIZE), ViewOutput::Color)
         };
-        let slot = Arc::clone(&self.captured);
+        let slot = self.captured.clone();
         let handle = ctx.run_view_job(
             "Capture Environment",
             request,
@@ -229,7 +230,7 @@ impl LightingPanel {
                     ..Default::default()
                 }
                 .then(move |ctx| {
-                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Captured {
+                    slot.put(Captured {
                         image: Arc::clone(&image),
                         base,
                     });
@@ -407,19 +408,14 @@ struct RelightWarning {
 /// document changes, and only while asked (relighting is on).
 #[derive(Default)]
 struct RelightWarnings {
-    /// Document id and revision measured.
-    key: Option<(Id, u64)>,
-    warnings: Vec<RelightWarning>,
+    warnings: PerEdit<Vec<RelightWarning>>,
 }
 
 impl RelightWarnings {
     fn get(&mut self, doc: &Document) -> &[RelightWarning] {
-        let key = (doc.id(), doc.revision());
-        if self.key != Some(key) {
-            self.key = Some(key);
+        self.warnings.get(doc, (), || {
             let reports = crate::relight::layer_reports(doc);
-            self.warnings = doc
-                .layers()
+            doc.layers()
                 .iter()
                 .zip(reports)
                 .filter(|(layer, _)| layer.relit)
@@ -430,8 +426,7 @@ impl RelightWarnings {
                         view_dependent: share,
                     })
                 })
-                .collect();
-        }
-        &self.warnings
+                .collect()
+        })
     }
 }

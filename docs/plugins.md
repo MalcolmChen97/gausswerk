@@ -133,7 +133,8 @@ matrices, and the `EditorContext` (below), which it dereferences to; `to_viewpor
 `points_to_px` turn screen positions and lengths into the viewport pixels a
 `SelectionShape` is in. Its `icon` (one of `icons`) and `group` place it in the tool
 strip, its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
-and its `options_ui` above the viewport.
+and its `options_ui` above the viewport, with an `EditorContext` like a panel's, so an
+Apply button there can make its edit.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
@@ -280,12 +281,16 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
+| `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
+| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
 
 It also carries the editor's state: the shared tool options, lighting, view settings,
 the camera, counts, the last histograms, and so on. Results that come later (picks,
 hits, jobs) arrive as handles you keep in your struct and check each frame;
-`widgets::PanelJob` shows a job's progress, Cancel and outcome.
+`widgets::PanelJob` shows a job's progress, Cancel and outcome. What you work out from
+the document to show every frame (a count, an area) can wait in a kit `PerEdit`, which
+works it out again only once the document changes.
 
 ### Jobs
 
@@ -308,9 +313,11 @@ ctx.run_job("Select Bright", move |progress| {
 
 - Move a `ctx.document.snapshot()` into a job that reads the document: it copies nothing
   and stays as it was. Functions that only read can take `&Snapshot`.
-- Hand results back through `then` or a channel, never an `Arc<Mutex<..>>` your `ui`
-  locks: in the threaded web build the job runs in a Web Worker, and the browser traps
-  a UI thread that waits for a lock.
+- Hand results back to your panel through `then`, into a kit `Slot` your panel keeps a
+  clone of (`slot.put(value)` in `then`, `slot.with(..)` or `take()` in `ui`), or a
+  channel. Never lock an `Arc<Mutex<..>>` from the job's work that your `ui` locks too: in
+  the threaded web build the job runs in a Web Worker, and the browser traps a UI thread
+  that waits for a lock.
 
 ## Running a rule on the GPU
 

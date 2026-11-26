@@ -5,7 +5,7 @@
 
 pub mod visibility;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use glam::{Mat4, Vec3};
@@ -17,6 +17,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
 use gw_plugin_kit::widgets;
 
+use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{PanelJob, format_count};
 
 /// The Outer Shell plugin.
@@ -71,7 +72,7 @@ pub struct ShellPanel {
     /// How "Select hidden faces" combines with the selection.
     mode: SelectionMode,
     /// Filled in by the measuring job.
-    measured: Arc<Mutex<Option<Measured>>>,
+    measured: Slot<Measured>,
     shown: Option<Shown>,
     /// The hidden faces' look in the preview.
     tint: Arc<Material>,
@@ -86,7 +87,7 @@ impl Default for ShellPanel {
             blockers: true,
             preview: true,
             mode: SelectionMode::Set,
-            measured: Arc::default(),
+            measured: Slot::default(),
             shown: None,
             tint: Arc::new(Material {
                 name: "Hidden faces".into(),
@@ -216,13 +217,12 @@ impl Panel for ShellPanel {
             );
         }
 
+        // A clone, so that `measured_ui` can borrow `self` meanwhile.
         let slot = self.measured.clone();
-        let measured = slot.lock().unwrap_or_else(|e| e.into_inner());
-        match measured.as_ref().filter(|m| m.key == key) {
+        slot.with(|measured| match measured.filter(|m| m.key == key) {
             Some(measured) => self.measured_ui(ui, ctx, &key, layer, measured),
             None => self.shown = None,
-        }
-        drop(measured);
+        });
 
         let selected = doc.selected_face_count();
         if ui
@@ -365,14 +365,12 @@ impl ShellPanel {
                 visibility,
                 sorted,
             };
-            // Stored from the UI thread, which reads `slot` every frame:
-            // on the web it mustn't wait for a lock a worker holds.
             Ok(JobOutput {
                 command: None,
                 message,
                 ..Default::default()
             }
-            .then(move |_| *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(measured)))
+            .then(move |_| slot.put(measured)))
         });
         self.job.start(handle);
     }

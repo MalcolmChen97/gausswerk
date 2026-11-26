@@ -5,13 +5,13 @@
 
 mod layer_properties;
 
-use gw_core::mesh::Id;
 use gw_core::sh_bands::{self, BandCounts, ReduceShBands};
 use gw_core::{
     AddLayer, Layer, MergeLayer, RemoveLayer, SelectionMode, SetLayer, SetLayerOrder, select_layer,
 };
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode};
+use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
 /// The Layers plugin.
@@ -32,9 +32,8 @@ impl gw_plugin_api::Plugin for LayersPlugin {
 pub struct LayersPanel {
     /// The layer being renamed in its row, and the name typed so far.
     renaming: Option<(usize, String)>,
-    /// Live splat (or triangle) count per layer, for the document state
-    /// (id and revision) it was counted at.
-    counts: Option<((Id, u64), Vec<usize>)>,
+    /// Live splat (or triangle) count per layer.
+    counts: PerEdit<Vec<usize>>,
 }
 
 /// What's carried while a layer's row is dragged.
@@ -80,21 +79,17 @@ enum Drop {
 impl LayersPanel {
     fn counts(&mut self, ctx: &EditorContext<'_>) -> Vec<usize> {
         let doc = ctx.document;
-        if let Some((key, counts)) = &self.counts
-            && *key == (doc.id(), doc.revision())
-            && counts.len() == doc.layers().len()
-        {
-            return counts.clone();
-        }
-        let mut counts = doc.layer_counts();
-        // Mesh layers count triangles.
-        for (count, layer) in counts.iter_mut().zip(doc.layers()) {
-            if let Some(scene) = layer.mesh_scene() {
-                *count = scene.stats().triangles;
+        let counts = self.counts.get(doc, (), || {
+            let mut counts = doc.layer_counts();
+            // Mesh layers count triangles.
+            for (count, layer) in counts.iter_mut().zip(doc.layers()) {
+                if let Some(scene) = layer.mesh_scene() {
+                    *count = scene.stats().triangles;
+                }
             }
-        }
-        self.counts = Some(((doc.id(), doc.revision()), counts.clone()));
-        counts
+            counts
+        });
+        counts.clone()
     }
 
     pub(crate) fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {

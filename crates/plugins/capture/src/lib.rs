@@ -5,7 +5,7 @@
 
 pub mod frame;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::frame::find_frame;
 use glam::{DQuat, DVec2, DVec3, Vec3};
@@ -22,6 +22,7 @@ use gw_plugin_api::{
     EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext, Panel,
     PanelCategory, Registry, ViewOutput, ViewRequest, glam, gw_core,
 };
+use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, PanelJob};
 
 /// The Capture plugin.
@@ -53,7 +54,7 @@ const EXPORT_TITLE: &str = "Empty folder for the aligned dataset";
 
 /// The last depth check's findings, with the capture they're about (shown
 /// while it is attached). Written by the check's job.
-type Report = Arc<Mutex<Option<(CaptureRef, String)>>>;
+type Report = Slot<(CaptureRef, String)>;
 
 pub struct CapturePanel {
     /// Draw the active layer's capture's cameras (saved between sessions).
@@ -268,7 +269,7 @@ impl CapturePanel {
             ..ViewRequest::new(views.cameras(), ViewOutput::Depth)
         };
         let each = Arc::clone(&views);
-        let report = Arc::clone(&self.report);
+        let report = self.report.clone();
         let work = move |maps, progress: gw_core::progress::Span<'_>| {
             // No priors to add, so putting the maps together takes no time.
             let maps = views.finish(maps, progress.span(0.0, 0.0))?;
@@ -289,14 +290,12 @@ impl CapturePanel {
                 .map(|(k, _)| capture.views[maps.view(k)].name.clone());
             let text = depth_report(&summary, least.as_deref());
             let checked = (capture, text.clone());
-            // Stored from the UI thread, which reads `report` every frame:
-            // on the web it mustn't wait for a lock a worker holds.
             Ok(JobOutput {
                 command: None,
                 message: text,
                 ..Default::default()
             }
-            .then(move |_| *report.lock().unwrap_or_else(|e| e.into_inner()) = Some(checked)))
+            .then(move |_| report.put(checked)))
         };
         self.job.start(ctx.run_view_job(
             "Compare Depth",
@@ -398,16 +397,15 @@ impl Panel for CapturePanel {
         if check.clicked() {
             self.compare_depth(ctx, index, capture.clone());
         }
-        {
-            let report = self.report.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((checked, text)) = report.as_ref()
+        self.report.with(|report| {
+            if let Some((checked, text)) = report
                 && *checked == capture
             {
                 ui.label(text);
             } else if !self.job.status.is_empty() {
                 ui.label(&self.job.status);
             }
-        }
+        });
         ui.horizontal_wrapped(|ui| {
             ui.label("Frame:");
             let mut how = None;

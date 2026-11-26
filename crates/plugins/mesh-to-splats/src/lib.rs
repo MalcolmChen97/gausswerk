@@ -16,6 +16,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_api::{egui, gw_core};
 
+use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Mesh to Splats plugin.
@@ -54,8 +55,8 @@ pub struct BakePanel {
     /// The views' largest size in pixels: the far ones are made about two
     /// pixels a splat up to that (`refine_request`).
     view_size: u32,
-    /// The active mesh layer's surface area, for (document revision, layer).
-    area: Option<((u64, usize), f32)>,
+    /// The active mesh layer's surface area, for the layer.
+    area: PerEdit<f32, usize>,
     job: PanelJob,
 }
 
@@ -84,7 +85,7 @@ impl Default for BakePanel {
             // time rather than memory, and splats smaller than a pixel train
             // poorly.
             view_size: 4096,
-            area: None,
+            area: PerEdit::default(),
             job: PanelJob::default(),
         }
     }
@@ -126,15 +127,9 @@ impl Panel for BakePanel {
         };
         // Summing triangle areas is a pass over the whole mesh: only redo
         // it when the document changes.
-        let key = (doc.revision(), index);
-        let area = match self.area {
-            Some((k, area)) if k == key => area,
-            _ => {
-                let area = surface_area(scene, layer.transform.matrix());
-                self.area = Some((key, area));
-                area
-            }
-        };
+        let area = *self
+            .area
+            .get(doc, index, || surface_area(scene, layer.transform.matrix()));
         // What's baked: the budget, or more to merge down to it.
         let baked = (self.budget * self.oversample).min(MAX_SPLATS.max(self.budget));
         let merge_to = (baked > self.budget).then_some(self.budget);

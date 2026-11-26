@@ -13,7 +13,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -41,7 +41,7 @@ const HANDLE_REACH: f32 = 9.0;
 /// Segments per circle of a drawn sphere.
 const CIRCLE_SEGMENTS: usize = 48;
 
-/// An edit asked for in `options_ui` (which can't edit), done in `update`.
+/// An edit asked for in the options bar.
 #[derive(Clone, Copy, Debug)]
 enum Action {
     Add(CropShape),
@@ -83,7 +83,6 @@ pub struct CropTool {
     /// The volume being edited (an index into the crop's volumes).
     active: usize,
     seen: Seen,
-    pending: Option<Action>,
     note: Option<String>,
 }
 
@@ -95,7 +94,133 @@ fn with_volume(crop: &Crop, k: usize, volume: CropVolume) -> Crop {
 }
 
 impl CropTool {
-    fn act(&mut self, ctx: &mut ToolContext<'_>, index: usize, action: Action) {
+    /// The options bar, and the edit asked for there, if any.
+    fn options_row(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        let mut pending = None;
+        if self.seen.layer.is_none() {
+            ui.label("Make a splat layer active to crop it");
+            return pending;
+        }
+        let crop = self.seen.crop.clone().filter(|c| !c.volumes.is_empty());
+        for shape in CropShape::ALL {
+            let hover = match (&crop, self.seen.has_selection) {
+                (None, _) => "A crop around the bulk of the active layer",
+                (Some(_), true) => "Another volume, around the selected splats, cutting them away",
+                (Some(_), false) => "Another volume, cutting away what's inside it",
+            };
+            let label = format!("Add {}", shape.label().to_lowercase());
+            let text = format!("{} {}", icons::PLUS, shape_icon(shape));
+            let response = ui.button(egui::RichText::new(text).size(widgets::ICON_SIZE));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &label)
+            });
+            if response
+                .on_hover_text(format!("{label}: {hover}"))
+                .clicked()
+            {
+                pending = Some(Action::Add(shape));
+            }
+        }
+        let Some(crop) = crop else {
+            if let Some(note) = &self.note {
+                ui.label(egui::RichText::new(note).small().weak());
+            }
+            return pending;
+        };
+        let active = self.active.min(crop.volumes.len() - 1);
+        ui.separator();
+        if crop.volumes.len() > 1 {
+            egui::ComboBox::from_id_salt("crop volume")
+                .selected_text(volume_label(&crop, active))
+                .show_ui(ui, |ui| {
+                    for k in 0..crop.volumes.len() {
+                        if ui
+                            .selectable_label(k == active, volume_label(&crop, k))
+                            .clicked()
+                        {
+                            pending = Some(Action::Select(k));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("The volume being edited");
+        }
+        let v = crop.volumes[active];
+        for shape in CropShape::ALL {
+            if widgets::icon_toggle(ui, v.shape == shape, shape_icon(shape), shape.label())
+                .clicked()
+                && v.shape != shape
+            {
+                pending = Some(Action::SetShape(shape));
+            }
+        }
+        for (cut, icon, label) in [
+            (
+                false,
+                icons::BOUNDING_BOX,
+                "Keep what's inside (with several, what's inside any of them)",
+            ),
+            (true, icons::SCISSORS, "Cut away what's inside"),
+        ] {
+            if widgets::icon_toggle(ui, v.cut == cut, icon, label).clicked() && v.cut != cut {
+                pending = Some(Action::SetCut(cut));
+            }
+        }
+        ui.separator();
+        let mut enabled = crop.enabled;
+        if ui
+            .checkbox(&mut enabled, "On")
+            .on_hover_text("Turned off, the crop is kept but cuts nothing")
+            .changed()
+        {
+            pending = Some(Action::SetEnabled(enabled));
+        }
+        if ui
+            .button("Apply crop")
+            .on_hover_text("Delete what the crop cuts and remove the crop (Enter)")
+            .clicked()
+        {
+            pending = Some(Action::Apply);
+        }
+        let has_selection = self.seen.has_selection;
+        let several = crop.volumes.len() > 1;
+        let picked = widgets::more_options(ui, |ui| {
+            let mut picked = None;
+            if ui
+                .add_enabled(has_selection, egui::Button::new("Fit to selection"))
+                .on_hover_text("Fit the volume being edited around the selected splats")
+                .on_disabled_hover_text("Select splats of the layer first")
+                .clicked()
+            {
+                picked = Some(Action::FitToSelection);
+            }
+            if ui
+                .add_enabled(several, egui::Button::new("Remove volume"))
+                .on_hover_text("Remove the volume being edited")
+                .on_disabled_hover_text("The crop's only volume: Remove crop removes it")
+                .clicked()
+            {
+                picked = Some(Action::RemoveVolume);
+            }
+            if ui
+                .button("Remove crop")
+                .on_hover_text("Remove the crop with all its volumes; nothing is deleted")
+                .clicked()
+            {
+                picked = Some(Action::Remove);
+            }
+            picked
+        });
+        if let Some(action) = picked.flatten() {
+            pending = Some(action);
+        }
+        if let Some(note) = &self.note {
+            ui.label(egui::RichText::new(note).small().weak());
+        }
+        pending
+    }
+
+    fn act(&mut self, ctx: &mut EditorContext<'_>, index: usize, action: Action) {
         let doc = ctx.document;
         // A crop without volumes (only a plugin could make one) is as none.
         let crop = doc.layers()[index]
@@ -187,7 +312,7 @@ impl CropTool {
     }
 
     /// Gives layer `index` the crop `crop`, as one edit.
-    fn set_crop(&self, ctx: &mut ToolContext<'_>, index: usize, crop: Option<Crop>, name: &str) {
+    fn set_crop(&self, ctx: &mut EditorContext<'_>, index: usize, crop: Option<Crop>, name: &str) {
         let old = ctx.document.layers()[index].clone();
         if old.crop == crop {
             return;
@@ -451,126 +576,12 @@ impl Tool for CropTool {
         )]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
-        if self.seen.layer.is_none() {
-            ui.label("Make a splat layer active to crop it");
-            return;
-        }
-        let crop = self.seen.crop.clone().filter(|c| !c.volumes.is_empty());
-        for shape in CropShape::ALL {
-            let hover = match (&crop, self.seen.has_selection) {
-                (None, _) => "A crop around the bulk of the active layer",
-                (Some(_), true) => "Another volume, around the selected splats, cutting them away",
-                (Some(_), false) => "Another volume, cutting away what's inside it",
-            };
-            let label = format!("Add {}", shape.label().to_lowercase());
-            let text = format!("{} {}", icons::PLUS, shape_icon(shape));
-            let response = ui.button(egui::RichText::new(text).size(widgets::ICON_SIZE));
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &label)
-            });
-            if response
-                .on_hover_text(format!("{label}: {hover}"))
-                .clicked()
-            {
-                self.pending = Some(Action::Add(shape));
-            }
-        }
-        let Some(crop) = crop else {
-            if let Some(note) = &self.note {
-                ui.label(egui::RichText::new(note).small().weak());
-            }
-            return;
-        };
-        let active = self.active.min(crop.volumes.len() - 1);
-        ui.separator();
-        if crop.volumes.len() > 1 {
-            egui::ComboBox::from_id_salt("crop volume")
-                .selected_text(volume_label(&crop, active))
-                .show_ui(ui, |ui| {
-                    for k in 0..crop.volumes.len() {
-                        if ui
-                            .selectable_label(k == active, volume_label(&crop, k))
-                            .clicked()
-                        {
-                            self.pending = Some(Action::Select(k));
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("The volume being edited");
-        }
-        let v = crop.volumes[active];
-        for shape in CropShape::ALL {
-            if widgets::icon_toggle(ui, v.shape == shape, shape_icon(shape), shape.label())
-                .clicked()
-                && v.shape != shape
-            {
-                self.pending = Some(Action::SetShape(shape));
-            }
-        }
-        for (cut, icon, label) in [
-            (
-                false,
-                icons::BOUNDING_BOX,
-                "Keep what's inside (with several, what's inside any of them)",
-            ),
-            (true, icons::SCISSORS, "Cut away what's inside"),
-        ] {
-            if widgets::icon_toggle(ui, v.cut == cut, icon, label).clicked() && v.cut != cut {
-                self.pending = Some(Action::SetCut(cut));
-            }
-        }
-        ui.separator();
-        let mut enabled = crop.enabled;
-        if ui
-            .checkbox(&mut enabled, "On")
-            .on_hover_text("Turned off, the crop is kept but cuts nothing")
-            .changed()
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        // On the layer the bar showed.
+        if let Some(action) = self.options_row(ui)
+            && let Some(index) = self.seen.layer
         {
-            self.pending = Some(Action::SetEnabled(enabled));
-        }
-        if ui
-            .button("Apply crop")
-            .on_hover_text("Delete what the crop cuts and remove the crop (Enter)")
-            .clicked()
-        {
-            self.pending = Some(Action::Apply);
-        }
-        let has_selection = self.seen.has_selection;
-        let several = crop.volumes.len() > 1;
-        let picked = widgets::more_options(ui, |ui| {
-            let mut picked = None;
-            if ui
-                .add_enabled(has_selection, egui::Button::new("Fit to selection"))
-                .on_hover_text("Fit the volume being edited around the selected splats")
-                .on_disabled_hover_text("Select splats of the layer first")
-                .clicked()
-            {
-                picked = Some(Action::FitToSelection);
-            }
-            if ui
-                .add_enabled(several, egui::Button::new("Remove volume"))
-                .on_hover_text("Remove the volume being edited")
-                .on_disabled_hover_text("The crop's only volume: Remove crop removes it")
-                .clicked()
-            {
-                picked = Some(Action::RemoveVolume);
-            }
-            if ui
-                .button("Remove crop")
-                .on_hover_text("Remove the crop with all its volumes; nothing is deleted")
-                .clicked()
-            {
-                picked = Some(Action::Remove);
-            }
-            picked
-        });
-        if let Some(action) = picked.flatten() {
-            self.pending = Some(action);
-        }
-        if let Some(note) = &self.note {
-            ui.label(egui::RichText::new(note).small().weak());
+            self.act(ctx, index, action);
         }
     }
 
@@ -596,11 +607,8 @@ impl Tool for CropTool {
         let enter = crop.is_some()
             && !ctx.ui.ctx().egui_wants_keyboard_input()
             && ctx.ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if enter && self.pending.is_none() {
-            self.pending = Some(Action::Apply);
-        }
-        if let Some(action) = self.pending.take() {
-            self.act(ctx, index, action);
+        if enter {
+            self.act(ctx, index, Action::Apply);
             return;
         }
         let Some(crop) = crop.filter(|c| !c.volumes.is_empty()) else {
@@ -635,7 +643,6 @@ impl Tool for CropTool {
     fn deactivate(&mut self) {
         self.gizmo_drag = None;
         self.face_drag = None;
-        self.pending = None;
     }
 
     fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {

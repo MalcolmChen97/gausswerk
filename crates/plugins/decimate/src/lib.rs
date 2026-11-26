@@ -2,11 +2,11 @@
 //! possible, by merging neighbouring ones (see `gw_op_decimate`).
 
 use gw_core::Document;
-use gw_core::mesh::Id;
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
 
+use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Decimate plugin.
@@ -29,10 +29,9 @@ pub struct DecimatePanel {
     by_count: bool,
     percent: f32,
     count: usize,
-    /// The number of visible, unlocked splats, for the document state
-    /// (id, revision) it was counted in: counting takes a pass over all
-    /// splats, too slow to repeat every frame on large scenes.
-    visible: Option<(Id, u64, usize)>,
+    /// The number of visible, unlocked splats: counting takes a pass over
+    /// all splats, too slow to repeat every frame on large scenes.
+    visible: PerEdit<usize>,
     job: PanelJob,
 }
 
@@ -43,7 +42,7 @@ impl Default for DecimatePanel {
             by_count: false,
             percent: 50.0,
             count: 1_000_000,
-            visible: None,
+            visible: PerEdit::default(),
             job: PanelJob::default(),
         }
     }
@@ -64,14 +63,9 @@ impl DecimatePanel {
         if selected > 0 {
             return selected;
         }
-        match self.visible {
-            Some((id, revision, n)) if id == doc.id() && revision == doc.revision() => n,
-            _ => {
-                let n = doc.count_where(|i| doc.is_selectable(i));
-                self.visible = Some((doc.id(), doc.revision(), n));
-                n
-            }
-        }
+        *self
+            .visible
+            .get(doc, (), || doc.count_where(|i| doc.is_selectable(i)))
     }
 
     /// Gathers the splats here (that needs the document) and merges them in

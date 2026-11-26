@@ -18,8 +18,8 @@ use gw_core::faces::FaceHits;
 use gw_core::{Command, Document, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, glam,
-    gw_core, icons,
+    EditorContext, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
+    ToolGroup, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -178,7 +178,7 @@ impl Tool for SimilarSelect {
         }
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         self.dragging = false;
         if let Some(last) = &self.last {
             let (rect, response) =

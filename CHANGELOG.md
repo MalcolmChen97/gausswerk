@@ -67,6 +67,19 @@ only.
 
 ### Plugin API
 
+- **Breaking: `Tool::options_ui` takes an `EditorContext`**, as a panel's `ui` does, so
+  a button in the options bar can make its edit there rather than leave a flag for
+  `update`: add `ctx: &mut EditorContext<'_>` (or `_ctx`) to your `options_ui`.
+- **`EditorContext::notify(notice, message)`** shows a notice (`Notice::Done`, `Info`,
+  `Error`) at the viewport's corner and in the status bar, as the app's own are.
+- **`EditorContext::set_tool(name)` and `EditorContext::active_tool`** pick a tool by
+  name and say which one is active, so a panel can start a tool and a tool hand off to
+  another.
+- **Breaking: `ToolAction` gains `Notify` and `SetTool`**: only code that matches on
+  `ToolAction` needs new arms.
+- **The kit's `Slot<T>`** hands a job's result back to the panel that started it (put in
+  `JobOutput::then`, read in `ui`), and **`PerEdit<V, K>`** keeps a value worked out from
+  the document until the document changes.
 - **`Tool::keys` lists the keys a tool reads**, each a `ToolKey` saying what it does:
   the app names them after the tool's `hint` in the status bar and the tool strip's
   tooltip, and in the Controls window (F1), where a key the tool claims also says which

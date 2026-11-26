@@ -19,8 +19,8 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::{
-    PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
-    ToolGroup, ToolKey, icons,
+    EditorContext, PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool,
+    ToolContext, ToolGroup, ToolKey, icons,
 };
 
 use crate::answer::{Asking, Pending, Reply};
@@ -638,7 +638,7 @@ impl Tool for WasmTool {
         None
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         if self.instance.broken().is_some() {
             return;
         }

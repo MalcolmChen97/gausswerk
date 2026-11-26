@@ -1877,7 +1877,9 @@ impl ToolApp {
             self.unclaimed.extend(pressed);
         });
         ui.text_edit_singleline(&mut self.text);
-        ui.horizontal_wrapped(|ui| tool.options_ui(ui));
+        with_context(&self.doc, &mut self.actions, |mut editor| {
+            ui.horizontal_wrapped(|ui| tool.options_ui(ui, &mut editor));
+        });
         let sense = egui::Sense::click_and_drag();
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
         self.viewport = rect;

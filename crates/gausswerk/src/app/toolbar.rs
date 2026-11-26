@@ -179,6 +179,7 @@ impl GausswerkApp {
         };
         let has_selection = self.shared.counts.selected > 0;
         let distance = self.camera.distance;
+        let (camera, busy, target) = (self.camera_focus(), self.busy(), self.transform_target());
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
         title(ui, tool.icon(), tool.name());
@@ -201,7 +202,14 @@ impl GausswerkApp {
             ui.separator();
             widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
-        separated(ui, |ui| tool.options_ui(ui));
+        // What it asks for is done with the panels' and menu items', at the
+        // end of the frame.
+        if let (Some(doc), Some(target)) = (&self.document, target) {
+            let mut editor =
+                self.shared
+                    .context(doc, busy, target, camera, &mut self.frame_actions);
+            separated(ui, |ui| tool.options_ui(ui, &mut editor));
+        }
         if auto_axes {
             self.set_local_axes(None);
         }

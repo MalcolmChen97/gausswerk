@@ -175,10 +175,13 @@ pub trait Tool {
     }
 
     /// Tool-specific options, shown in the options bar above the viewport
-    /// while the tool is active. `ui` lays widgets out in a wrapping row, so
-    /// keep them compact (toggles, short sliders, drag values) and put rarely
-    /// changed options in `gw_plugin_kit::widgets::more_options`.
-    fn options_ui(&mut self, _ui: &mut egui::Ui) {}
+    /// while the tool is active and a document is loaded. `ui` lays widgets
+    /// out in a wrapping row, so keep them compact (toggles, short sliders,
+    /// drag values) and put rarely changed options in
+    /// `gw_plugin_kit::widgets::more_options`. A button there can edit
+    /// through `ctx` (an Apply), as a panel's can; the edit is made at the
+    /// end of the frame.
+    fn options_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
 
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
@@ -989,6 +992,18 @@ pub struct CameraFocus {
     pub orthographic: bool,
 }
 
+/// What a notice ([`EditorContext::notify`]) is about, which sets its icon,
+/// color and how long it stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// Something finished as asked (a save, a job).
+    Done,
+    /// Worth knowing, nothing went wrong (a job cancelled).
+    Info,
+    /// Something failed or couldn't be done.
+    Error,
+}
+
 /// What a tool or panel asks the app to do.
 pub enum ToolAction {
     Execute(Box<dyn Command>),
@@ -1048,6 +1063,12 @@ pub enum ToolAction {
     RunFolderJob(FolderJob),
     /// Show a message in the status bar.
     Status(String),
+    /// Show a notice at the viewport's corner (a toast), and in the status
+    /// bar.
+    Notify(Notice, String),
+    /// Make the tool with this name the active one (`None`: no tool), as
+    /// picking it in the tool strip does.
+    SetTool(Option<String>),
     /// Move the camera.
     MoveCamera(CameraMove),
     /// Put this text on the system clipboard.
@@ -1283,6 +1304,8 @@ pub struct EditorContext<'a> {
     /// the menu. Check it's yours before pasting (it may come from another
     /// program).
     pub pasted: Option<&'a str>,
+    /// The name of the active tool, if any ([`EditorContext::set_tool`]).
+    pub active_tool: Option<&'a str>,
     // Private, so that plugins ask `can_edit()` and can't each work out
     // their own (incomplete) answer from the parts.
     busy: Busy,
@@ -1323,6 +1346,7 @@ impl<'a> EditorContext<'a> {
             face_counts: FaceCounts::default(),
             splat_colors: None,
             pasted: None,
+            active_tool: None,
             busy,
             actions,
         }
@@ -1499,6 +1523,24 @@ impl<'a> EditorContext<'a> {
     /// Shows `message` in the status bar.
     pub fn set_status(&mut self, message: impl Into<String>) {
         self.actions.push(ToolAction::Status(message.into()));
+    }
+
+    /// Shows `message` as a notice at the viewport's corner for a few
+    /// seconds (longer for an error), and in the status bar: for what the
+    /// user should see even when looking elsewhere, such as a menu item's
+    /// failure. A job's message is shown so already.
+    pub fn notify(&mut self, notice: Notice, message: impl Into<String>) {
+        self.actions
+            .push(ToolAction::Notify(notice, message.into()));
+    }
+
+    /// Makes the tool named `name` the active one (`None`: no tool) at the
+    /// end of the frame, as picking it in the tool strip does: the tool that
+    /// was active applies what it had pending and is deactivated. A name no
+    /// tool has is ignored (and logged).
+    pub fn set_tool(&mut self, name: Option<&str>) {
+        self.actions
+            .push(ToolAction::SetTool(name.map(str::to_owned)));
     }
 
     /// Moves the camera (at the end of the frame).
