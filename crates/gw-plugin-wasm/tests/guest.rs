@@ -100,6 +100,58 @@ fn document() -> Document {
     doc
 }
 
+/// `document()` with splats 1 and 2 locked and 3 deleted, a hidden second
+/// layer of two splats moved to (1, 2, 3), active, and a scale.
+fn layered_document() -> Document {
+    let mut doc = document();
+    doc.set_flags(&[1, 2], SplatState::LOCKED, true);
+    doc.set_flags(&[3], SplatState::DELETED, true);
+    let mut cloud = SplatCloud::with_capacity(2, 0);
+    for _ in 0..2 {
+        cloud.positions.push([0.0; 3]);
+        cloud.scales.push([-3.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(2.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    let mut layer = gw_plugin_api::gw_core::Layer::new("b");
+    layer.transform.translation = Vec3::new(1.0, 2.0, 3.0);
+    layer.visible = false;
+    doc.add_layer(layer, cloud, SplatState::default(), 1);
+    doc.set_active_layer(1);
+    doc.set_units_per_meter(Some(2.0));
+    doc
+}
+
+/// What Describe the Scene says of `layered_document()`.
+const DESCRIBED: &str = "test (150000 splats), b (2 splats, hidden); active: b at [1.0, 2.0, 3.0]; \
+                         1 hidden, 2 locked, 1 deleted; 2 units a meter";
+
+/// A plugin reads the layers, the active one, each splat's layer and
+/// state, and the scale: in a menu item, and in a job, from its copy.
+#[test]
+fn a_plugin_reads_layers_states_and_the_scale() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let doc = layered_document();
+    let actions = plugin.run_menu_item("describe", &doc).expect("it runs");
+    let [Action::Status(status)] = &actions[..] else {
+        panic!("a status, not {actions:?}");
+    };
+    assert_eq!(status, DESCRIBED);
+
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut actions =
+        run_in_app(&mut registry, "Describe the Scene in a Job", &doc).expect("it runs");
+    let job = take_job(&mut actions).expect("a job asked for");
+    let Ok(output) = run_job(job, None) else {
+        panic!("the job fails");
+    };
+    assert_eq!(output.message, DESCRIBED);
+}
+
 #[test]
 fn a_plugin_reads_the_document_in_chunks_and_asks_for_a_selection() {
     let Some(plugin) = load(limits()) else {

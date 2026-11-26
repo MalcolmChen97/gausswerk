@@ -532,7 +532,8 @@ gausswerk_plugin::export!(Hello);
 ```
 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
-`opacities`, `colors`, `selected`, ...). A call returns actions (`select`,
+`opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layers`, the
+`active-layer` and `units-per-meter` whole. A call returns actions (`select`,
 `select-by-filter` with a WGSL rule as in [Running a rule on the
 GPU](#running-a-rule-on-the-gpu), `set-splat-colors`, `status`), and the app makes them
 undoable edits.

@@ -3,13 +3,15 @@
 
 use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
-use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
+use gw_plugin_api::gw_core::{LayerContent, Snapshot, SplatCloud, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 #[cfg(not(wcmp))]
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-use crate::bindings::gausswerk::plugin::host::{Host, HostDocument};
+use crate::bindings::gausswerk::plugin::host::{
+    Host, HostDocument, LayerInfo, LayerKind, SplatState as States,
+};
 use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
 use crate::engine;
@@ -50,6 +52,33 @@ pub(crate) trait Doc {
     fn selected_count(&self) -> usize;
     /// See [`revision`].
     fn tag(&self) -> u64;
+    /// Splat `i`'s state flags, as [`SplatState::bits`].
+    fn state_bits(&self, i: usize) -> u8;
+    fn layer_facts(&self) -> Vec<LayerFacts>;
+    fn active_layer(&self) -> usize;
+    fn units_per_meter(&self) -> Option<f32>;
+}
+
+/// What a plugin reads of a layer besides its transform.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LayerFacts {
+    pub name: String,
+    pub meshes: bool,
+    pub visible: bool,
+    pub removed: bool,
+}
+
+/// `doc`'s layers' facts.
+fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
+    doc.layers()
+        .iter()
+        .map(|l| LayerFacts {
+            name: l.name.clone(),
+            meshes: matches!(l.content, LayerContent::Mesh(_)),
+            visible: l.visible,
+            removed: l.removed,
+        })
+        .collect()
 }
 
 impl Doc for Snapshot {
@@ -80,6 +109,22 @@ impl Doc for Snapshot {
     fn tag(&self) -> u64 {
         revision(self)
     }
+
+    fn state_bits(&self, i: usize) -> u8 {
+        self.states()[i].bits()
+    }
+
+    fn layer_facts(&self) -> Vec<LayerFacts> {
+        facts_of(self)
+    }
+
+    fn active_layer(&self) -> usize {
+        Snapshot::active_layer(self)
+    }
+
+    fn units_per_meter(&self) -> Option<f32> {
+        Snapshot::units_per_meter(self)
+    }
 }
 
 /// What a job reads of a document, copied to a worker apart in the
@@ -94,6 +139,37 @@ pub(crate) struct Copied {
     flags: Vec<u8>,
     selected: usize,
     tag: u64,
+    /// Per splat, as [`SplatState::bits`].
+    states: Vec<u8>,
+    layers: Vec<LayerFacts>,
+    active_layer: u32,
+    units_per_meter: Option<f32>,
+}
+
+#[cfg(wire)]
+fn put_layers(out: &mut crate::wire::Out, layers: &[LayerFacts]) {
+    out.len(layers.len());
+    for l in layers {
+        out.str(&l.name);
+        out.bool(l.meshes);
+        out.bool(l.visible);
+        out.bool(l.removed);
+    }
+}
+
+#[cfg(wire)]
+fn get_layers(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Vec<LayerFacts>> {
+    let n = input.len()?;
+    (0..n)
+        .map(|_| {
+            Ok(LayerFacts {
+                name: input.str()?,
+                meshes: input.bool()?,
+                visible: input.bool()?,
+                removed: input.bool()?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(wire)]
@@ -123,6 +199,11 @@ impl Copied {
         out.len(flags.iter().filter(|&&f| f & SELECTED != 0).count());
         out.pod(&flags);
         out.u64(revision(doc));
+        // A `SplatState` is its byte (`repr(transparent)`).
+        out.pod(doc.states());
+        put_layers(out, &facts_of(doc));
+        out.u32(doc.active_layer() as u32);
+        out.some(doc.units_per_meter().as_ref(), |out, u| out.f32(*u));
     }
 }
 
@@ -136,6 +217,10 @@ impl crate::wire::Wire for Copied {
         out.len(self.selected);
         out.pod(&self.flags);
         out.u64(self.tag);
+        out.pod(&self.states);
+        put_layers(out, &self.layers);
+        out.u32(self.active_layer);
+        out.some(self.units_per_meter.as_ref(), |out, u| out.f32(*u));
     }
 
     fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
@@ -145,9 +230,16 @@ impl crate::wire::Wire for Copied {
         let selected = input.len()?;
         let flags: Vec<u8> = input.pod()?;
         let tag = input.u64()?;
+        let states: Vec<u8> = input.pod()?;
+        let layers = get_layers(input)?;
+        let active_layer = input.u32()?;
+        let units_per_meter = input.some(crate::wire::In::f32)?;
         let n = splats.len();
-        if layer_of.len() != n || flags.len() != n {
+        if layer_of.len() != n || flags.len() != n || states.len() != n {
             return Err("a document whose splats and states don't agree".into());
+        }
+        if layers.len() != matrices.len() || active_layer as usize >= layers.len().max(1) {
+            return Err("a document whose layers don't agree".into());
         }
         if layer_of.iter().any(|&l| l as usize >= matrices.len()) {
             return Err("a document with splats in layers it hasn't".into());
@@ -159,6 +251,10 @@ impl crate::wire::Wire for Copied {
             flags,
             selected,
             tag,
+            states,
+            layers,
+            active_layer,
+            units_per_meter,
         })
     }
 }
@@ -192,8 +288,23 @@ impl Doc for Copied {
     fn tag(&self) -> u64 {
         self.tag
     }
-}
 
+    fn state_bits(&self, i: usize) -> u8 {
+        self.states[i]
+    }
+
+    fn layer_facts(&self) -> Vec<LayerFacts> {
+        self.layers.clone()
+    }
+
+    fn active_layer(&self) -> usize {
+        self.active_layer as usize
+    }
+
+    fn units_per_meter(&self) -> Option<f32> {
+        self.units_per_meter
+    }
+}
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
 pub struct LentDocument;
@@ -431,8 +542,81 @@ impl HostDocument for State {
         })
     }
 
+    fn layers(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<LayerInfo>> {
+        with_document(|doc| {
+            doc.layer_facts()
+                .into_iter()
+                .enumerate()
+                .map(|(i, l)| LayerInfo {
+                    name: l.name,
+                    kind: if l.meshes {
+                        LayerKind::Meshes
+                    } else {
+                        LayerKind::Splats
+                    },
+                    visible: l.visible,
+                    removed: l.removed,
+                    transform: doc.layer_matrix(i).to_cols_array().to_vec(),
+                })
+                .collect()
+        })
+    }
+
+    fn active_layer(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
+        with_document(|doc| doc.active_layer() as u32)
+    }
+
+    fn layer_of(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<u32>> {
+        with_document(|doc| {
+            let layer_of = doc.layer_of();
+            layer_of[span(start, count, layer_of.len())]
+                .iter()
+                .map(|&l| u32::from(l))
+                .collect()
+        })
+    }
+
+    fn states(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<States>> {
+        with_document(|doc| {
+            span(start, count, doc.splats().len())
+                .map(|i| states_of(doc.state_bits(i)))
+                .collect()
+        })
+    }
+
+    fn units_per_meter(&mut self, _: Resource<LentDocument>) -> engine::Result<Option<f32>> {
+        with_document(|doc| doc.units_per_meter())
+    }
+
     // Only called for owned handles, which plugins never get.
     fn drop(&mut self, _: Resource<LentDocument>) -> engine::Result<()> {
         Ok(())
     }
+}
+
+/// The WIT flags for a splat's state `bits`.
+fn states_of(bits: u8) -> States {
+    let state = SplatState::from_bits(bits);
+    let mut flags = States::empty();
+    for (flag, wit) in [
+        (SplatState::SELECTED, States::SELECTED),
+        (SplatState::HIDDEN, States::HIDDEN),
+        (SplatState::LOCKED, States::LOCKED),
+        (SplatState::DELETED, States::DELETED),
+    ] {
+        if state.has(flag) {
+            flags |= wit;
+        }
+    }
+    flags
 }

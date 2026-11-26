@@ -98,6 +98,10 @@ only.
   save them in plugin data.
 - **`AddLayer` puts the splats it adds in Morton order**: the new layer's splats aren't
   in the order of the cloud handed to it.
+- **Sandboxed plugins read layers, states and the scale** (WIT 0.2.1): the document's
+  `layers` (name, splats or meshes, shown, removed, transform), its `active-layer`, each
+  splat's `layer-of` and `states` (selected, hidden, locked, deleted), and
+  `units-per-meter`. Plugins built for 0.2.0 still load.
 - **A sandboxed plugin's stderr goes to the log on the desktop too**, as on the web: a
   warning a line, tagged with the plugin's file name, rather than straight to the
   console. The desktop app shows the plugin host's warnings by default.

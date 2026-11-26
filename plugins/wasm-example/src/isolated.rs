@@ -95,6 +95,7 @@ pub(crate) fn run_job(
             Ok(vec![Action::Status(format!("{n} isolated splats deleted"))])
         }
         "soften" => crate::edits::soften(doc),
+        "describe" => Ok(crate::scene::describe(doc)),
         "brightest" => crate::select_brightest(doc, progress),
         // Never checks whether it was cancelled: the host stops it.
         "endless" if cfg!(feature = "misbehave") => loop {

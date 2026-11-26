@@ -117,7 +117,7 @@ pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built
 /// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)
 /// are refused with a message saying so.
-pub const WIT_VERSION: &str = "0.2.0";
+pub const WIT_VERSION: &str = "0.2.1";
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -1914,10 +1914,11 @@ mod tests {
 
     #[test]
     fn guests_of_this_minor_version_and_no_later_patch_are_run() {
-        assert_eq!(WIT_VERSION, "0.2.0", "update these cases with the version");
+        assert_eq!(WIT_VERSION, "0.2.1", "update these cases with the version");
         assert!(compatible("0.2.0"));
+        assert!(compatible("0.2.1"));
         // A guest built for a later host may use what this one lacks.
-        assert!(!compatible("0.2.1"));
+        assert!(!compatible("0.2.2"));
         assert!(!compatible("0.1.14"));
         assert!(!compatible("0.3.0"));
         assert!(!compatible("1.2.0"));

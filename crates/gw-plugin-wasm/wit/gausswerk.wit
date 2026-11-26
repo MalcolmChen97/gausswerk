@@ -30,7 +30,7 @@
 // (`tests/compat.rs`) checks that a guest built for any of them still fits
 // this one.
 
-package gausswerk:plugin@0.2.0;
+package gausswerk:plugin@0.2.1;
 
 interface types {
     // A point in the scene (world space unless said otherwise).
@@ -95,6 +95,33 @@ interface types {
 }
 
 interface host {
+    // What is true of a splat. A deleted splat stays in the document, so
+    // indices hold, until the document is saved without it.
+    flags splat-state {
+        selected,
+        hidden,
+        locked,
+        deleted,
+    }
+
+    // What a layer holds.
+    enum layer-kind {
+        splats,
+        meshes,
+    }
+
+    // A layer of the document, as the Layers panel shows it.
+    record layer-info {
+        name: string,
+        kind: layer-kind,
+        // Shown, as its eye in the Layers panel says.
+        visible: bool,
+        // A removed layer stays in the list, empty, so layer indices hold.
+        removed: bool,
+        // Its local space to the scene's, a 4x4 matrix column by column.
+        transform: list<f32>,
+    }
+
     // The open document, lent to the plugin for one call (`borrow<document>`
     // in an export's arguments): its handle is only valid until the call
     // returns. Reads are by range so large clouds needn't be copied at once.
@@ -131,6 +158,19 @@ interface host {
         // `job-control.job-options`): its copy of the document has only
         // their count.
         sh-rest: func(start: u32, count: u32) -> list<f32>;
+        // The layers, in the order they were made (what `layer-of` counts
+        // by), removed ones included. Since 0.2.1.
+        layers: func() -> list<layer-info>;
+        // The active layer, which edits of a whole layer act on. Since 0.2.1.
+        active-layer: func() -> u32;
+        // Each splat's layer, an index into `layers`. Since 0.2.1.
+        layer-of: func(start: u32, count: u32) -> list<u32>;
+        // Each splat's state as stored (`selectable` also counts its
+        // layer's visibility and crop). Since 0.2.1.
+        states: func(start: u32, count: u32) -> list<splat-state>;
+        // Scene units in a meter, once the user has said (by measuring a
+        // known length). Since 0.2.1.
+        units-per-meter: func() -> option<f32>;
     }
 
     // A line in the app's log, tagged with the plugin's name.

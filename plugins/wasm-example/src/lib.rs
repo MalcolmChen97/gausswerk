@@ -7,7 +7,8 @@
 //! data for the app to draw, and whose settings the app keeps between
 //! sessions; a menu item whose job ends in
 //! GPU work (Select Brightest 10%); menu items that edit splats
-//! (`edits.rs`), one in a job that reads the higher SH; a file format
+//! (`edits.rs`), one in a job that reads the higher SH; one that describes
+//! the scene's layers and splat states (`scene.rs`); a file format
 //! (point lists, `points.rs`); two mesh formats (ASCII STL, and mesh lists
 //! that place STL files from their folder, `meshes.rs`); a panel that runs a background job (Isolated
 //! Splats, `isolated.rs`); and four viewport tools (Erase Brush, Band
@@ -38,6 +39,7 @@ mod isolated;
 mod meshes;
 mod misbehave;
 mod points;
+mod scene;
 mod tools;
 
 /// A job whose copy of the document needn't have the higher SH.
@@ -201,6 +203,12 @@ impl Plugin for Example {
                 Menu::Splats,
                 "Halves how much the selected splats' color changes with the view",
             ),
+            item(
+                "describe",
+                "Describe the Scene",
+                Menu::View,
+                "Says in the status bar what layers there are and how many splats are hidden, locked or deleted",
+            ),
         ];
         if cfg!(feature = "misbehave") {
             items.extend([
@@ -238,6 +246,12 @@ impl Plugin for Example {
                     "Soften View-Dependent Color, not in a job",
                 ),
                 item(
+                    "describe-job",
+                    "Describe the Scene in a Job",
+                    Menu::View,
+                    "Describe the Scene, from a job's copy of the document",
+                ),
+                item(
                     "soften-without",
                     "Soften Without SH",
                     Menu::Splats,
@@ -254,6 +268,11 @@ impl Plugin for Example {
             "delete-faint" => edits::delete_faint(doc),
             "grey" => edits::grey_out(doc),
             "axes" => edits::add_axes(),
+            "describe" => Ok(scene::describe(doc)),
+            "describe-job" if cfg!(feature = "misbehave") => {
+                start_job("Describe the Scene", "describe", &[], PLAIN)?;
+                Ok(Vec::new())
+            }
             // A job, for large selections: it has to ask for the higher SH
             // to read them. What it can't do is said now, not when it ends.
             "soften" => {
