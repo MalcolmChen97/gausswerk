@@ -30,7 +30,9 @@ web-time = "1.1.0"
 # the web's host code (`cargo test -p gw-plugin-wasm --features wcmp`).
 # wcmp is the component model over the browser's own WebAssembly, with an API
 # that mirrors wasmtime's. MPL-2.0: its files stay MPL, the rest stays MIT
-# (the exception is in `deny.toml`).
+# (the exception is in `deny.toml`). Built from a fork until upstream finds
+# exports under a compatible version: see `[patch.crates-io]` in the workspace
+# manifest.
 [features]
 wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
 

@@ -1070,10 +1070,6 @@ fn a_plugins_manifest_is_read_before_it_starts() {
 }
 
 #[test]
-#[cfg_attr(
-    wcmp,
-    ignore = "wcmp 0.1.3 finds exports by exact version: 0.2.0 guests don't load"
-)]
 fn a_plugin_with_only_menus_has_nothing_else() {
     let host = PluginHost::new(limits()).unwrap();
     let plugin = host.load(&minimal()).expect("it loads");

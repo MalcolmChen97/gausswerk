@@ -90,19 +90,15 @@ before a plugin gets rights it wasn't given.
     twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
+  - Drop the wcmp fork once upstream finds a component's exports under a compatible
+    version (the fork's `fix/export-version-lookup`, for a PR upstream): wcmp 0.1.3
+    finds them by their exact versioned name, so on the web a plugin built for WIT 0.2.0
+    doesn't load in a 0.2.1 host.
 - Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
   they show in the Controls window but not the status bar: descriptions would need a
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
-  the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Before a release with WIT 0.2.1: on the web, plugins built for 0.2.0 don't load. wcmp
-  0.1.3 finds a component's exports by their exact versioned name (the bindings' `Guest::new`
-  asks for `about@0.2.1`; a 0.2.0 guest exports `about@0.2.0`), where wasmtime takes a
-  compatible version, as wcmp's linker does for imports. The fix is for wcmp upstream
-  (branch `fix/export-version-lookup` of github.com/Mistale/wasm-component-model-polyfill):
-  bump wcmp to the release that has it, and drop the `cfg_attr(wcmp, ignore)` on
-  `guests_built_for_every_release_still_load` and `a_plugin_with_only_menus_has_nothing_else`.
-- See-through geometry is drawn over all splats (there's no splat depth to test it against).
+  the document's dirty marks for the GPU, so it would keep a copy for plugins.- See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection
 
