@@ -375,6 +375,18 @@ fn real_splats_decimate() {
         harness.step();
         eprintln!("{:.2?}: {}", t.elapsed(), harness.state().status);
         close_dialog(&mut harness, "Decimate");
+        // The job's notice lies over the viewport the views are measured in.
+        let notices: Vec<String> = harness
+            .state()
+            .toasts
+            .texts()
+            .into_iter()
+            .map(String::from)
+            .collect();
+        for notice in notices {
+            harness.state_mut().toasts.dismiss(&notice);
+        }
+        harness.step();
     } else {
         let source = gw_op_decimate::DecimateSource::gather(doc(&harness)).unwrap();
         let command = source.decimate(&settings, &Default::default()).unwrap();
