@@ -6,7 +6,7 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
-## Unreleased
+## 0.5.0
 
 ### Added
 
@@ -24,13 +24,19 @@ only.
   and from the cameras of the layer's capture that still see its splats; the message
   says how close the result came on views held out of the training. Steps and view size
   are under Advanced.
+- **The Controls window (F1) lists the active tool's keys**, and which of the app's
+  shortcuts a key takes the place of while the tool is active. The status bar and the
+  tool strip's tooltips name them after the tool's hint.
 
 ### Changed
 
 - **Splats draw faster.** The viewport draws them front to back, and leaves out the
   splats behind pixels those in front have already made opaque: on a 12-million-splat
   scan at 2560×1440, the draw takes about a third less time, and close up, where splats
-  pile up, two fifths less. The image is the same.
+  pile up, two fifths less, for the same image. While the view moves, they're sorted
+  in half the passes, by depths fitted to the range in view, and faint splats are drawn
+  only as far out as they show (a splat fades under a 255th of its color well inside its
+  outline).
 - **Decimate keeps small details.** Merges are chosen by how much detail they lose: the
   colors merged away and how much larger the merged splat is than the ones it replaces,
   counted per splat rather than by how much each covers. Small splats, which a trained
@@ -59,9 +65,6 @@ only.
 - **A refine's reported result counts every splat.** Its last measurement could run out
   of room for the splats' overlaps after training had grown them, leaving some out and
   reporting less than it gained.
-- **Splats draw faster, above all while the view moves.** They're sorted by depths fitted
-  to the range in view, in half the passes, and faint splats are drawn only as far out
-  as they show (a splat fades under a 255th of its color well inside its outline).
 - **Splats draw much faster in scenes whose files keep them in no spatial order.** Files
   and projects are put in Morton order as they open (neighbours in space are neighbours
   in memory), so the draw, which reads the splats in depth order, reads far less memory:
