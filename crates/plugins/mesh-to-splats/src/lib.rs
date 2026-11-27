@@ -118,18 +118,20 @@ impl Panel for BakePanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
-        let Some((index, layer, scene)) = widgets::active_mesh_layer(
+        let Some((index, layer, _)) = widgets::active_mesh_layer(
             ui,
             doc,
             "Make a mesh layer active to bake it into splats, lit as it's shown.",
         ) else {
             return;
         };
+        // What's baked: the layer's faces that aren't hidden.
+        let shown = || doc.scene_as_shown(index);
         // Summing triangle areas is a pass over the whole mesh: only redo
         // it when the document changes.
-        let area = *self
-            .area
-            .get(doc, index, || surface_area(scene, layer.transform.matrix()));
+        let area = *self.area.get(doc, index, || {
+            shown().map_or(0.0, |s| surface_area(&s, layer.transform.matrix()))
+        });
         // What's baked: the budget, or more to merge down to it.
         let baked = (self.budget * self.oversample).min(MAX_SPLATS.max(self.budget));
         let merge_to = (baked > self.budget).then_some(self.budget);
@@ -170,7 +172,10 @@ impl Panel for BakePanel {
                     let finish =
                         BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
                     let up = ctx.camera().up_frame * Vec3::Y;
-                    match self.refine_request(scene, layer.transform.matrix(), area, up) {
+                    let refine = shown().and_then(|scene| {
+                        self.refine_request(&scene, layer.transform.matrix(), area, up)
+                    });
+                    match refine {
                         Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
                         None => ctx.bake_mesh_with(request, finish),
                     }

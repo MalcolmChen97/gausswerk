@@ -73,6 +73,8 @@ only.
   the segments near it, on all cores.
 - **Faces collapsed to a point are no longer painted or brush-selected from anywhere.**
   A face whose corners meet counted as under the brush wherever the stroke was.
+- **Mesh to Splats leaves hidden faces out.** It baked a mesh layer's hidden faces too,
+  and they cast shadows in the bake; the splat count was also worked out from their area.
 
 ### Plugin API
 

@@ -332,6 +332,24 @@ impl MeshCaches {
         }
     }
 
+    /// `draw`, of the document's own scene of layer `layer`, as it's shown:
+    /// naming the subset of its faces left to draw if some are hidden;
+    /// `None` if all are.
+    pub(super) fn shown_draw(&self, layer: usize, mut draw: MeshDraw) -> Option<MeshDraw> {
+        let key = PlacedPrimitive {
+            layer,
+            node: draw.node,
+            primitive: draw.primitive,
+        };
+        if let Some(drawn) = self.drawn_faces.get(&key) {
+            if drawn.indices.is_empty() {
+                return None;
+            }
+            draw.primitive = drawn.id;
+        }
+        Some(draw)
+    }
+
     /// The mesh draws of the layers, placed as `layers` says, a preview's
     /// scene (in `previews`) instead of its layer's, and what each draw
     /// places if it's the document's (not a preview's). A primitive with
@@ -352,20 +370,21 @@ impl MeshCaches {
             };
             let mut draws = Vec::new();
             gw_render::scene::collect_draws(scene, &layers[i], &mut draws);
-            for mut draw in draws {
-                let key = preview.is_none().then_some(PlacedPrimitive {
+            for draw in draws {
+                if preview.is_some() {
+                    mesh_draws.push(draw);
+                    placed.push(None);
+                    continue;
+                }
+                let key = PlacedPrimitive {
                     layer: i,
                     node: draw.node,
                     primitive: draw.primitive,
-                });
-                if let Some(drawn) = key.and_then(|k| self.drawn_faces.get(&k)) {
-                    if drawn.indices.is_empty() {
-                        continue;
-                    }
-                    draw.primitive = drawn.id;
+                };
+                if let Some(draw) = self.shown_draw(i, draw) {
+                    mesh_draws.push(draw);
+                    placed.push(Some(key));
                 }
-                mesh_draws.push(draw);
-                placed.push(key);
             }
         }
         (mesh_draws, placed)

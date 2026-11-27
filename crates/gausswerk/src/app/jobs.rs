@@ -16,9 +16,10 @@ use gw_plugin_kit::widgets::format_count;
 use gw_render::scene::MeshViews;
 use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::views::ViewRenders;
-use gw_render::{BakeJob, BakeSettings, FrameParams, Lighting, MeshDraw};
+use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
 
 use super::edit::layer_params;
+use super::frame::MeshCaches;
 use crate::viewport::ViewportResources;
 
 /// Work running away from the UI thread: on a worker thread (`crate::threads`),
@@ -154,21 +155,21 @@ impl Jobs {
         self.start(ctx, Job { name, handle, work });
     }
 
-    /// Starts baking mesh layer `request.layer` of `doc`: placing the samples
-    /// in the background, then shading them on the GPU batch by batch.
+    /// Starts baking mesh layer `request.layer` of the open scene: placing
+    /// the samples in the background, then shading them on the GPU batch by
+    /// batch.
     pub fn start_bake(
         &mut self,
         ctx: &egui::Context,
-        doc: &Document,
+        open: BakeScene<'_>,
         request: &BakeRequest,
         finish: Option<BakeFinish>,
-        lighting: Lighting,
         handle: JobHandle,
     ) {
         if self.refuse(&handle) {
             return;
         }
-        match BakeTask::new(ctx, doc, request, finish, lighting) {
+        match BakeTask::new(ctx, open, request, finish) {
             Ok(task) => {
                 self.running = Some(Running {
                     name: "Convert to Splats".into(),
@@ -318,6 +319,14 @@ impl Drop for Finishing {
     }
 }
 
+/// What a bake takes from the open scene: the document, its lighting, and
+/// the meshes on the GPU (for the faces left to draw where some are hidden).
+pub struct BakeScene<'a> {
+    pub doc: &'a Document,
+    pub lighting: Lighting,
+    pub meshes: &'a MeshCaches,
+}
+
 /// A mesh layer being baked into splats, with what's needed to start the GPU
 /// part and to build the edit at the end, taken from the document up front.
 struct BakeTask {
@@ -353,35 +362,47 @@ const FINISHED: f32 = 0.35;
 impl BakeTask {
     fn new(
         ctx: &egui::Context,
-        doc: &Document,
+        open: BakeScene<'_>,
         request: &BakeRequest,
         finish: Option<BakeFinish>,
-        lighting: Lighting,
     ) -> Result<Self, String> {
+        let BakeScene {
+            doc,
+            lighting,
+            meshes,
+        } = open;
         let layer = doc
             .layers()
             .get(request.layer)
             .filter(|l| !l.removed)
             .ok_or("That layer is gone.")?;
-        let scene = layer
-            .mesh_scene()
+        // Hidden faces are neither baked nor drawn: the samples are placed
+        // on the faces shown, and the draws name the subsets the viewport
+        // draws in their primitives' place. (With none hidden, the scene is
+        // cloned, which only clones `Arc`s to its meshes.)
+        let scene = doc
+            .scene_as_shown(request.layer)
             .ok_or("Only mesh layers can be baked.")?
-            .clone();
+            .into_owned();
         let mut all = layer_params(doc, &[]);
         // The baked layer casts shadows on itself even while it's hidden.
         all[request.layer].visible = true;
-        let mut casters = Vec::new();
-        for (l, p) in doc.layers().iter().zip(&all) {
+        let draws_of = |index: usize, l: &gw_core::Layer, params: &LayerParams| {
+            let mut draws = Vec::new();
             if let Some(s) = l.mesh_scene() {
-                gw_render::scene::collect_draws(s, p, &mut casters);
+                gw_render::scene::collect_draws(s, params, &mut draws);
             }
-        }
+            draws
+                .into_iter()
+                .filter_map(move |d| meshes.shown_draw(index, d))
+        };
+        let casters: Vec<MeshDraw> = (doc.layers().iter().zip(&all).enumerate())
+            .flat_map(|(i, (l, p))| draws_of(i, l, p))
+            .collect();
         let params = all[request.layer].clone();
-        let mut drawn = Vec::new();
-        gw_render::scene::collect_draws(&scene, &params, &mut drawn);
+        let drawn: Vec<MeshDraw> = draws_of(request.layer, layer, &params).collect();
         let spacing = request.spacing;
         let model = params.model;
-        // Cloning a scene only clones `Arc`s to its meshes, so it's cheap.
         let placing = Background::spawn(ctx, move || gw_core::bake::place(&scene, model, spacing));
         Ok(Self {
             phase: BakePhase::Placing(placing),
@@ -833,8 +854,12 @@ impl super::GausswerkApp {
                         .get(doc, || super::edit::scene_sphere(doc, None)),
                     ..crate::lighting::to_render(&self.shared.lighting, self.camera.up)
                 };
-                self.jobs
-                    .start_bake(ctx, doc, request, finish, lighting, handle);
+                let open = BakeScene {
+                    doc,
+                    lighting,
+                    meshes: &self.meshes,
+                };
+                self.jobs.start_bake(ctx, open, request, finish, handle);
             }
             None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
         }

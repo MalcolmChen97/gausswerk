@@ -241,6 +241,52 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!(doc(&harness).layers().len(), 1);
 }
 
+/// Hidden faces are left out of a bake: no splats are placed on them.
+#[test]
+fn baking_leaves_hidden_faces_out() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
+    harness
+        .state_mut()
+        .set_document("quad.glb".into(), Document::with_layer(layer));
+    harness.step();
+    // Triangle 1 is the quad's half above the diagonal (y > x).
+    let hide =
+        faces::FaceChange::from_fn("Hide", doc(&harness), faces::FaceFlag::Hidden, |_, _| {
+            vec![0b10]
+        })
+        .expect("a face to hide");
+    harness.state_mut().execute(Box::new(hide));
+    harness.step();
+    assert_eq!(doc(&harness).face_counts().hidden, 1);
+
+    let request = gw_plugin_api::BakeRequest::new(0, 0.02);
+    harness.state_mut().frame_actions.push(ToolAction::BakeMesh(
+        request,
+        None,
+        JobHandle::default(),
+    ));
+    finish_job(&mut harness);
+    finish_job(&mut harness);
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 2);
+    // Half of 2.4 × 2.4 at 0.02 apart.
+    let n = d.splats().len();
+    assert!((n as f32 / 7_200.0 - 1.0).abs() < 0.03, "{n}");
+    // In the quad's own space (the splats are placed in the world).
+    let to_quad = d.layer_matrix(0).inverse();
+    let above = d.splats().positions.iter().filter(|&&p| {
+        let p = to_quad.transform_point3(p.into());
+        p.y > p.x + 0.05
+    });
+    assert_eq!(above.count(), 0, "splats on the hidden face");
+}
+
 #[test]
 fn splats_convert_to_a_mesh_layer() {
     let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {
