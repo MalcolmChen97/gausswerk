@@ -236,11 +236,11 @@ which into the viewport's Rgba16Float costs about twice an 8-bit target's.
 Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 **Done:** mesh primitives (Primitives → Make Mesh), hide/lock for faces, transforms of
-selected faces, painting faces, hidden faces left out of the bake.
+selected faces, painting faces, hidden faces left out of the bake, face flags
+and the face selection saved in projects.
 
 **Open:**
 
-- Save face flags (hidden, locked) and the face selection in projects.
 - Cut, copy and paste of faces (splats only now).
 - A cheaper drag preview for faces of big meshes (index subsets moved by the draw matrix).
 - A live preview while painting faces.

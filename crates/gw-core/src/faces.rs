@@ -127,6 +127,18 @@ impl FaceStates {
         }
     }
 
+    /// Gives `key` the `flag` bits `words` (one per triangle, as in
+    /// [`FaceBits::words`]), or none if all are clear. For building a
+    /// document's flags, as a project is read: edits go through
+    /// [`FaceChange`], for undo.
+    pub fn set(&mut self, flag: FaceFlag, key: PlacedPrimitive, words: Vec<u32>) {
+        let bits = words
+            .iter()
+            .any(|&w| w != 0)
+            .then(|| Arc::new(FaceBits::new(words)));
+        self.get_mut(flag).replace(key, bits);
+    }
+
     fn get_mut(&mut self, flag: FaceFlag) -> &mut FaceSet {
         match flag {
             FaceFlag::Selected => &mut self.selected,

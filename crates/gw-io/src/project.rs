@@ -12,11 +12,16 @@
 //!   `gw_state` (selected/hidden/locked flags). Format version 1 had one
 //!   `splats.ply` for all layers, padded, with `gw_layer` naming the layer;
 //!   it still reads;
-//! - `meshes/<n>.glb`: each mesh layer's scene ([`write_scene_glb`]);
+//! - `meshes/<n>.glb`: each mesh layer's scene ([`write_scene_glb`]), its
+//!   hidden faces too;
+//! - `meshes/<n>.faces`: which of its faces are selected, hidden and locked,
+//!   if any are ([`faces`]);
 //! - `environment.hdr`: the environment map, if one is loaded.
 //!
 //! Deleted splats and removed layers aren't saved: like the undo history,
 //! they only live as long as the session.
+
+mod faces;
 
 use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek, Write};
@@ -25,6 +30,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::environment::HdrImage;
+use gw_core::faces::FaceStates;
 use gw_core::plugin_data::PluginData;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, DocumentParts, Layer, LayerContent, SplatCloud,
@@ -105,6 +111,7 @@ impl ProjectSave {
         let mut layers = Vec::new();
         let mut splat_files = Vec::new();
         let mut meshes = Vec::new();
+        let mut face_files = Vec::new();
         for &i in doc.layer_order() {
             let layer = &doc.layers()[i];
             if layer.removed {
@@ -123,7 +130,12 @@ impl ProjectSave {
                 LayerContent::Mesh(scene) => {
                     let file = format!("meshes/{index}.glb");
                     meshes.push((file.clone(), scene));
-                    ContentEntry::Mesh { file }
+                    let faces = faces::write(doc.faces(), i, scene).map(|bytes| {
+                        let file = format!("meshes/{index}.faces");
+                        face_files.push((file.clone(), bytes));
+                        file
+                    });
+                    ContentEntry::Mesh { file, faces }
                 }
             };
             layers.push(LayerEntry::new(layer, content));
@@ -184,6 +196,10 @@ impl ProjectSave {
             zip.start_file(file, stored).map_err(zip_error)?;
             write_scene_glb(scene, &mut zip)?;
         }
+        for (file, bytes) in face_files {
+            zip.start_file(file, stored).map_err(zip_error)?;
+            zip.write_all(&bytes)?;
+        }
         if let Some(env) = &self.environment {
             zip.start_file(ENVIRONMENT, stored).map_err(zip_error)?;
             let pixels: Vec<image::Rgb<f32>> = env.pixels.iter().map(|&p| image::Rgb(p)).collect();
@@ -215,13 +231,18 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     }
 
     let mut layers = Vec::with_capacity(manifest.layers.len());
+    let mut face_states = FaceStates::default();
     for saved in &manifest.layers {
         let mut layer = match &saved.content {
             ContentEntry::Splats { .. } => Layer::new(saved.name.clone()),
-            ContentEntry::Mesh { file } => {
+            ContentEntry::Mesh { file, faces } => {
                 let bytes = entry(&mut zip, data, file)?;
                 let scene = crate::mesh::gltf::read_gltf(&bytes, &no_files)
                     .map_err(|e| IoError::Invalid(format!("{file}: {e}")))?;
+                if let Some(faces) = faces {
+                    let bytes = entry(&mut zip, data, faces)?;
+                    faces::read(&bytes, faces, layers.len(), &scene, &mut face_states)?;
+                }
                 Layer::mesh(saved.name.clone(), scene)
             }
         };
@@ -306,7 +327,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer_of,
         layers,
         layer_order: Vec::new(),
-        faces: Default::default(),
+        faces: face_states,
         active_layer: manifest.active_layer,
         units_per_meter: manifest
             .units_per_meter
@@ -508,7 +529,9 @@ impl LayerEntry {
 
 /// What a layer holds: `"kind": "splats"` with the PLY of its splats (none
 /// if it has none, or in format version 1, where they're in the shared file)
-/// or `"kind": "mesh"` with the scene's file.
+/// or `"kind": "mesh"` with the scene's file and its faces' flags (none if no
+/// face has one). Versions without face flags read projects with them,
+/// leaving them out.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ContentEntry {
@@ -518,6 +541,8 @@ enum ContentEntry {
     },
     Mesh {
         file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        faces: Option<String>,
     },
 }
 
@@ -1100,6 +1125,125 @@ mod tests {
         assert_eq!(project.document.layers().len(), 1);
         assert!(project.document.layers()[0].is_mesh());
         assert!(project.environment.is_none());
+        let bytes = written(&doc);
+        let zip = ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+        assert!(zip.index_for_name("meshes/0.faces").is_none(), "no flags");
+    }
+
+    /// `n` separate triangles at height `z`.
+    fn strip(n: usize, z: f32) -> Primitive {
+        let positions = (0..n)
+            .flat_map(|i| {
+                let x = i as f32;
+                [[x, 0.0, z], [x + 1.0, 0.0, z], [x, 1.0, z]]
+            })
+            .collect();
+        let indices = (0..3 * n as u32).collect();
+        Primitive::new(positions, None, indices, Arc::new(Material::default()))
+    }
+
+    /// The triangles of `words` (one bit each).
+    fn triangles(words: &[u32]) -> Vec<usize> {
+        (0..words.len() * 32)
+            .filter(|t| words[t / 32] >> (t % 32) & 1 != 0)
+            .collect()
+    }
+
+    /// A scene whose nodes aren't in the order the GLB reads them back in
+    /// (depth first: `a`, `c`, `b`), with a primitive left out of it for
+    /// having no triangles: its faces' flags come back on the same faces.
+    #[test]
+    fn face_flags_round_trip() {
+        use gw_core::faces::{FaceFlag, PlacedPrimitive};
+        use gw_core::mesh::MeshNode;
+        let mut scene = MeshScene::default();
+        let node = |name, parent, primitives| {
+            let mut node = MeshNode::new(name, parent, Mat4::IDENTITY);
+            node.mesh = Some(Arc::new(Mesh::new(name, primitives)));
+            node
+        };
+        scene.nodes.push(node("a", None, vec![strip(40, 0.0)]));
+        scene
+            .nodes
+            .push(node("b", None, vec![strip(0, 1.0), strip(3, 1.0)]));
+        scene.nodes.push(node("c", Some(0), vec![strip(5, 2.0)]));
+        let id = |node: usize, p: usize| scene.nodes[node].mesh.as_ref().unwrap().primitives[p].id;
+        let key = |node, p| PlacedPrimitive {
+            layer: 0,
+            node,
+            primitive: id(node, p),
+        };
+        // By node name, primitive and flag: the triangles flagged.
+        let flagged = [
+            ("a", 0, FaceFlag::Selected, vec![1, 33]),
+            ("b", 1, FaceFlag::Locked, vec![2]),
+            ("c", 0, FaceFlag::Hidden, vec![0, 4]),
+        ];
+        let mut doc = Document::with_layer(Layer::mesh("mesh", scene.clone()));
+        for (name, p, flag, tris) in &flagged {
+            let node = scene.nodes.iter().position(|n| n.name == *name).unwrap();
+            let mut words = vec![0u32; 2];
+            tris.iter().for_each(|&t| words[t / 32] |= 1 << (t % 32));
+            doc.faces_mut().set(*flag, key(node, *p), words);
+        }
+        let doc = Arc::new(doc);
+
+        let back = round_trip(&doc, None).document;
+        let scene = back.layers()[0].mesh_scene().unwrap();
+        let names: Vec<&str> = scene.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["a", "c", "b"], "read back depth first");
+        let mut found = 0;
+        for (node, n) in scene.nodes.iter().enumerate() {
+            for (p, primitive) in n.mesh.as_ref().unwrap().primitives.iter().enumerate() {
+                for flag in [FaceFlag::Selected, FaceFlag::Hidden, FaceFlag::Locked] {
+                    let key = PlacedPrimitive {
+                        layer: 0,
+                        node,
+                        primitive: primitive.id,
+                    };
+                    let Some(bits) = back.faces().get(flag).get(&key) else {
+                        continue;
+                    };
+                    // "b" lost its empty primitive: its second is now its first.
+                    let saved_p = if n.name == "b" { p + 1 } else { p };
+                    let expected = flagged
+                        .iter()
+                        .find(|(name, sp, f, _)| *name == n.name && *sp == saved_p && *f == flag);
+                    assert_eq!(
+                        Some(triangles(&bits.words)),
+                        expected.map(|e| e.3.clone()),
+                        "{} {p} {flag:?}",
+                        n.name
+                    );
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, flagged.len());
+    }
+
+    #[test]
+    fn broken_face_flags_are_refused() {
+        use gw_core::faces::{FaceFlag, FaceStates, PlacedPrimitive};
+        let scene = MeshScene::single(Mesh::new("m", vec![strip(4, 0.0)]));
+        let mut states = FaceStates::default();
+        let key = PlacedPrimitive {
+            layer: 0,
+            node: 0,
+            primitive: scene.nodes[0].mesh.as_ref().unwrap().primitives[0].id,
+        };
+        states.set(FaceFlag::Hidden, key, vec![0b10]);
+        let bytes = faces::write(&states, 0, &scene).unwrap();
+        let read = |bytes: &[u8], scene: &MeshScene| {
+            faces::read(bytes, "f", 0, scene, &mut FaceStates::default())
+        };
+        assert!(read(&bytes, &scene).is_ok());
+        assert!(matches!(
+            read(&bytes[..bytes.len() - 4], &scene),
+            Err(IoError::Truncated)
+        ));
+        let other = MeshScene::single(Mesh::new("m", vec![strip(5, 0.0)]));
+        assert!(matches!(read(&bytes, &other), Err(IoError::Invalid(_))));
     }
 
     /// Times saving and reopening a real scene as a project. A `.gwproj`

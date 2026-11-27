@@ -99,6 +99,45 @@ pub fn write_scene_glb(scene: &MeshScene, out: &mut impl Write) -> std::io::Resu
     write_glb_container(&json, &bin, out)
 }
 
+/// Where [`super::gltf::read_gltf`] puts what [`write_scene_glb`] writes of
+/// `scene`, per node: its index as read back, and per primitive of its mesh
+/// that index in the mesh read back (`None`: not written, having no
+/// triangles). The writer lists the nodes in `scene`'s order, but the
+/// reader adds them depth first from the roots, which is another order
+/// where a child comes before a later node's sibling. `None` for a node no
+/// root leads to (read back by no one).
+pub(crate) fn read_back_places(scene: &MeshScene) -> Vec<Option<(usize, Vec<Option<usize>>)>> {
+    let mut places = vec![None; scene.nodes.len()];
+    let mut next = 0;
+    // Depth first, children in order: a stack of what's left to visit,
+    // with each node's children pushed in reverse.
+    let mut stack: Vec<usize> = scene.children(None).collect();
+    stack.reverse();
+    while let Some(n) = stack.pop() {
+        let primitives = scene.nodes[n].mesh.as_ref().map_or_else(Vec::new, |mesh| {
+            let mut kept = 0;
+            let place = |p: &Primitive| {
+                written(p).then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            };
+            mesh.primitives.iter().map(place).collect()
+        });
+        places[n] = Some((next, primitives));
+        next += 1;
+        let first = stack.len();
+        stack.extend(scene.children(Some(n)));
+        stack[first..].reverse();
+    }
+    places
+}
+
+/// Whether `p` is written (with no triangles, it's left out).
+fn written(p: &Primitive) -> bool {
+    !p.positions.is_empty() && !p.indices.is_empty()
+}
+
 /// Writes a GLB file: the header, the JSON chunk and (if not empty) the
 /// binary chunk, each padded to 4 bytes.
 pub(crate) fn write_glb_container(
@@ -227,7 +266,7 @@ impl Writer {
     }
 
     fn primitive(&mut self, p: &Primitive) -> std::io::Result<Option<Value>> {
-        if p.positions.is_empty() || p.indices.is_empty() {
+        if !written(p) {
             return Ok(None);
         }
         let mut attributes = Map::new();
