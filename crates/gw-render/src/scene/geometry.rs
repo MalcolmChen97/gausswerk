@@ -121,7 +121,9 @@ pub(super) struct GeometryRenderer {
     lines: Pipelines,
     markers: Pipelines,
     meshes: Pipelines,
-    composite: wgpu::RenderPipeline,
+    /// Composite the opaque geometry under the splats, and the see-through
+    /// geometry over them (as `targets`).
+    composite: [wgpu::RenderPipeline; 2],
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     line_buffer: Grown,
@@ -244,7 +246,11 @@ impl GeometryRenderer {
                 Some(instances(size_of::<MeshInstance>(), &mesh_attributes)),
             ],
         );
-        let composite = composite_pipeline(device, &module, target_format);
+        let composite = [
+            crate::target::UNDER,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        ]
+        .map(|blend| composite_pipeline(device, &module, target_format, blend));
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("geometry"),
             size: size_of::<GeometryUniform>() as u64,
@@ -397,7 +403,7 @@ impl GeometryRenderer {
                 continue;
             }
             if self.targets[layer].as_ref().is_none_or(|t| t.size != size) {
-                self.targets[layer] = Some(self.create_target(device, size));
+                self.targets[layer] = Some(self.create_target(device, size, layer));
             }
             self.record(encoder, layer, depth_ms, [meshes, lines, markers], &ids);
             self.drawn[layer] = true;
@@ -491,12 +497,13 @@ impl GeometryRenderer {
     }
 
     /// Composites the opaque geometry [`Self::prepare`] drew into the
-    /// viewport, under the splats.
+    /// viewport, under what it holds: after the splats.
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.composite(pass, 0);
     }
 
-    /// Composites the see-through geometry, over the splats.
+    /// Composites the see-through geometry over what the viewport holds:
+    /// last.
     pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.composite(pass, 1);
     }
@@ -505,12 +512,12 @@ impl GeometryRenderer {
         let Some(target) = self.targets[layer].as_ref().filter(|_| self.drawn[layer]) else {
             return;
         };
-        pass.set_pipeline(&self.composite);
+        pass.set_pipeline(&self.composite[layer]);
         pass.set_bind_group(0, &target.composite, &[]);
         pass.draw(0..3, 0..1);
     }
 
-    fn create_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Target {
+    fn create_target(&self, device: &wgpu::Device, size: [u32; 2], layer: usize) -> Target {
         let texture = |label, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -538,7 +545,7 @@ impl GeometryRenderer {
         );
         let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("geometry composite"),
-            layout: &self.composite.get_bind_group_layout(0),
+            layout: &self.composite[layer].get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(&resolved),
@@ -554,11 +561,12 @@ impl GeometryRenderer {
 }
 
 /// The pipeline compositing a geometry target into the viewport's
-/// `target_format` target.
+/// `target_format` target with `blend`.
 fn composite_pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     target_format: wgpu::TextureFormat,
+    blend: wgpu::BlendState,
 ) -> wgpu::RenderPipeline {
     let srgb = [("SRGB_TARGET", f64::from(u8::from(target_format.is_srgb())))];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -582,7 +590,7 @@ fn composite_pipeline(
             },
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                blend: Some(blend),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),

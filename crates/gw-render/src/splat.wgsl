@@ -1,15 +1,17 @@
-// Gaussian splat rasterizer: one triangle per splat, drawn back to front,
-// blended with premultiplied alpha. `project.wgsl` is prepended to this file.
+// Gaussian splat rasterizer: one triangle per splat, drawn front to back,
+// each blended under those before it (premultiplied alpha, `UNDER` in
+// target.rs). `project.wgsl` is prepended to this file.
 //
 // Each frame (unless nothing changed) the splats are shaded once each and
 // the visible ones listed, in three dispatches over all splats:
 // `cs_project` shades (placement, projection, color) into `projected_out`
 // and counts each workgroup's visible splats; `cs_offsets` turns the counts
 // into where each workgroup's list starts; `cs_compact` lists the visible
-// splats' depth keys and indices for the radix sort. The list is in index
-// order, so splats at the same depth always blend in the same order. Then
-// `vs_projected` only expands each sorted splat into its triangle. The
-// surface and sky occluder passes shade in the vertex shader (`vs_main`).
+// splats' depth keys and indices for the radix sort, which puts them back
+// to front. The list is in index order, so splats at the same depth always
+// blend in the same order. Then `vs_projected` only expands each sorted
+// splat into its triangle, running the list from its end. The surface and
+// sky occluder passes shade in the vertex shader (`vs_main`).
 
 struct Uniforms {
     view: mat4x4<f32>,
@@ -87,8 +89,8 @@ struct Relight {
 @group(0) @binding(1) var<storage, read> centers: array<vec4<f32>>;
 // Upper triangle of the 3D covariance per splat: xx, xy, xz, yy, yz, zz.
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
-// `vs_projected`: the drawn splats' indices, sorted back to front. The sky
-// occluder pass: the splats its maps see.
+// `vs_projected`: the drawn splats' indices, sorted back to front (it draws
+// them from the end). The sky occluder pass: the splats its maps see.
 @group(0) @binding(3) var<storage, read> order: array<u32>;
 // Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
 // word. Coefficient 0 holds the base color 0.5 + C0 * dc.
@@ -129,12 +131,19 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(13) var<storage, read_write> values_out: array<u32>;
 @group(0) @binding(14) var<storage, read_write> sort_len: array<u32>;
 // Indirect arguments of the main draw: all the splats, then those beyond
-// `u.split` and those on the camera's side (`SplitPart`).
+// `u.split` and those on the camera's side (`SplitPart`); then the same
+// three each in DRAW_CHUNKS chunks (`SplatRenderer::paint_chunked`).
 @group(0) @binding(15) var<storage, read_write> draw_args: array<u32>;
+// `sort_len` again, for `vs_projected`: a vertex shader can't bind it
+// writable.
+@group(0) @binding(16) var<storage, read> listed_len: array<u32>;
 
 const NOT_DRAWN: u32 = 0xffffffffu;
 // In `projected`'s depths: on the camera's side of `u.split`.
 const FRONT: u32 = 1u;
+// Padding records to 8 words, so none straddles a 32-byte sector, doesn't
+// speed up `vs_projected`: with the splats in Morton order, those drawn one
+// after another mostly share cache lines anyway.
 const RECORD_WORDS: u32 = 7u;
 
 // View depth of the meshes drawn under the splats, per viewport pixel:
@@ -722,6 +731,34 @@ var<workgroup> front_total: atomic<u32>;
 var<workgroup> frame_lo: atomic<u32>;
 var<workgroup> frame_hi: atomic<u32>;
 
+// Must match DRAW_CHUNKS in splat.rs.
+const DRAW_CHUNKS: u32 = 8u;
+
+// Writes the indirect arguments of a draw of the splats `first..end` in
+// draw order (front to back) at word `at` of `draw_args`.
+fn write_draw(at: u32, first: u32, end: u32) {
+    // Vertices, instances, first vertex, first instance.
+    draw_args[at] = 3u * (end - first);
+    draw_args[at + 1u] = 1u;
+    draw_args[at + 2u] = 3u * first;
+    draw_args[at + 3u] = 0u;
+}
+
+// Writes draw `part` (0: all, 1: beyond `u.split`, 2: on the camera's
+// side) of the splats `first..end`, and its DRAW_CHUNKS chunks: as near
+// equal as whole splats go, the first `n % DRAW_CHUNKS` one larger.
+fn write_part(part: u32, first: u32, end: u32) {
+    write_draw(4u * part, first, end);
+    let n = end - first;
+    let size = n / DRAW_CHUNKS;
+    let larger = n % DRAW_CHUNKS;
+    for (var k = 0u; k < DRAW_CHUNKS; k++) {
+        let start = first + size * k + min(k, larger);
+        let stop = first + size * (k + 1u) + min(k + 1u, larger);
+        write_draw(12u + 4u * (DRAW_CHUNKS * part + k), start, stop);
+    }
+}
+
 // One workgroup: turns `group_counts` into each workgroup's first entry
 // (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
 // to sort and draw (in all, and on each side of `u.split`) and the frame's
@@ -775,21 +812,12 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
         sort_len[0] = total;
         group_counts[3u * groups] = atomicLoad(&frame_lo);
         group_counts[3u * groups + 1u] = atomicLoad(&frame_hi);
-        // Vertices, instances, first vertex, first instance.
-        draw_args[0] = 3u * total;
-        draw_args[1] = 1u;
-        draw_args[2] = 0u;
-        draw_args[3] = 0u;
-        // The sort puts the splats beyond `u.split` first.
-        let beyond = total - atomicLoad(&front_total);
-        draw_args[4] = 3u * beyond;
-        draw_args[5] = 1u;
-        draw_args[6] = 0u;
-        draw_args[7] = 0u;
-        draw_args[8] = 3u * (total - beyond);
-        draw_args[9] = 1u;
-        draw_args[10] = 3u * beyond;
-        draw_args[11] = 0u;
+        // The sort puts the splats beyond `u.split` first, so drawn from
+        // the list's end, those on the camera's side come first.
+        let front = atomicLoad(&front_total);
+        write_part(0u, 0u, total);
+        write_part(1u, front, total);
+        write_part(2u, 0u, front);
     }
 }
 
@@ -835,14 +863,23 @@ const TRIANGLE = array<vec2<f32>, 3>(
     vec2<f32>(3.4641016, -2.0),
 );
 
-// The main draw: a triangle per listed splat, back to front. One triangle
-// instead of a quad's two, and no instancing: the draw is limited by how
-// fast the GPU takes in splats, not by their pixels, so instanced quads are
-// slower at any resolution, though triangles cover more pixels
-// (`examples/render_bench.rs` times the draw).
+// The main draw: a triangle per listed splat, front to back (the list from
+// its end), so that the pixels the splats in front make opaque can be left
+// out of the rest (`SplatRenderer::paint_chunked`). One triangle instead of
+// a quad's two, and no instancing: instances of a few vertices fill the
+// vertex shader's waves poorly, so instanced quads are slower at any
+// resolution, though triangles cover more pixels (`examples/render_bench.rs`
+// times the draw).
+//
+// With BACK_TO_FRONT, the list runs from its start, for blending over what's
+// drawn before (`SplatRenderer::depth_pipeline`): blending under needs the
+// target's alpha, which two-channel targets haven't got.
+override BACK_TO_FRONT: bool = false;
+
 @vertex
 fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
-    let idx = order[v / 3u];
+    let drawn = v / 3u;
+    let idx = order[select(listed_len[0] - 1u - drawn, drawn, BACK_TO_FRONT)];
     let base = u.prepass.z + idx * RECORD_WORDS;
     let ndc = vec2<f32>(bitcast<f32>(projected[base]), bitcast<f32>(projected[base + 1u]));
     let color = vec4<f32>(unpack2x16float(projected[base + 4u]), unpack2x16float(projected[base + 5u]));
@@ -911,7 +948,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 // Depth views (`views.rs`, `ViewOutput::Depth`): the splats' view depth
-// blended like a color (premultiplied, back to front), so r / g is the
+// blended like a color (premultiplied, front to back), so r / g is the
 // expected depth and g the coverage. Alpha repeats g for the blend.
 @fragment
 fn fs_depth(in: VsOut) -> @location(0) vec4<f32> {

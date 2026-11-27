@@ -38,7 +38,7 @@ pub use scene::{
 };
 pub use selection::SelectionRequest;
 pub use splat::{FrameParams, GpuSplats, SplatRenderer, SplitPart, UploadError};
-pub use target::ViewportTarget;
+pub use target::{ViewportDraw, ViewportTarget};
 
 /// Re-exported so dependents use exactly the wgpu version this crate was built against.
 pub use wgpu;

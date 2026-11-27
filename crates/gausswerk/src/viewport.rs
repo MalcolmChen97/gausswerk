@@ -8,7 +8,7 @@ use gw_core::SelectionMode;
 use gw_core::attributes::HistogramRequest;
 use gw_render::{
     FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
-    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, SplitPart, ViewportTarget, wgpu,
+    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
 };
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
@@ -58,8 +58,8 @@ impl CallbackTrait for ViewportCallback {
                 splats,
                 scene,
                 grid,
+                target,
                 ctx,
-                ..
             } = res;
             let busy = scene.update_contact_shadows(
                 device,
@@ -114,8 +114,14 @@ impl CallbackTrait for ViewportCallback {
             // Everything is drawn here, into the float target; `paint` only
             // draws that onto the window.
             let size = self.frame.viewport_px.map(|v| v.round() as u32);
-            let mut pass = res.target.begin(device, encoder, size);
-            self.draw(&mut pass, res);
+            target.start(device, size);
+            let draw = ViewportDraw {
+                renderer,
+                splats: splats.as_ref(),
+                scene,
+                grid: self.grid.is_some().then_some(&*grid),
+            };
+            draw.paint(encoder, target);
         }
         Vec::new()
     }
@@ -128,46 +134,6 @@ impl CallbackTrait for ViewportCallback {
     ) {
         if let Some(res) = resources.get::<ViewportResources>() {
             res.target.paint(pass);
-        }
-    }
-}
-
-impl ViewportCallback {
-    /// Draws the meshes, splats, grid and plugin geometry into `pass`.
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, res: &ViewportResources) {
-        res.scene.paint(pass);
-        // See-through meshes go between the splats (and grid) behind them
-        // and those in front.
-        if let Some(behind) = res.scene.behind_glass() {
-            self.paint_splats(pass, res, Some(behind));
-            res.scene.paint_glass(pass);
-        }
-        self.paint_splats(pass, res, res.scene.occluder());
-        res.scene.paint_over(pass);
-    }
-
-    /// Paints the splats, and the grid between those beyond the ground and
-    /// those in front of it (`FrameParams::split_plane`), hidden by
-    /// `occluder` as the splat shader does.
-    fn paint_splats(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        res: &ViewportResources,
-        occluder: Option<&wgpu::BindGroup>,
-    ) {
-        if self.grid.is_some() {
-            if let Some(splats) = &res.splats {
-                res.renderer
-                    .paint_part(pass, splats, occluder, SplitPart::Beyond);
-            }
-            res.grid
-                .paint(pass, occluder.unwrap_or(res.renderer.no_occluder()));
-            if let Some(splats) = &res.splats {
-                res.renderer
-                    .paint_part(pass, splats, occluder, SplitPart::Front);
-            }
-        } else if let Some(splats) = &res.splats {
-            res.renderer.paint(pass, splats, occluder);
         }
     }
 }

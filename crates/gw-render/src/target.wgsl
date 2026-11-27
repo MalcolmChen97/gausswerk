@@ -1,6 +1,7 @@
 // Draws the viewport's float target (`target.rs`) onto the window's surface.
-// Its colors are premultiplied by coverage (cleared transparent, splats
-// blended over that), so what's under the viewport shows where it's empty.
+// Its colors are premultiplied by coverage (cleared transparent, the
+// splats and the rest blended under that), so what's under the viewport
+// shows where it's empty.
 
 // 1 when the surface stores sRGB: it expects linear colors.
 override SRGB_TARGET: bool = false;
@@ -25,6 +26,19 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> Fullscreen {
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// What's left showing through a pixel, at most, for `fs_mark` to mark it
+// opaque: less than an 8-bit step of the surface.
+const SEE_THROUGH: f32 = 1.0 / 255.0;
+
+// `ViewportTarget::mark`: keeps (at depth 0, `vs_main`'s) the pixels the
+// target's contents leave less than SEE_THROUGH of the rest showing through.
+@fragment
+fn fs_mark(in: Fullscreen) {
+    if textureLoad(color, vec2<u32>(in.position.xy), 0).a < 1.0 - SEE_THROUGH {
+        discard;
+    }
 }
 
 @fragment

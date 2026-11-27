@@ -22,6 +22,7 @@ use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
     SelectionBuffers, SelectionRequest, SurfaceKey,
 };
+use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
 pub(crate) mod sky;
@@ -138,7 +139,7 @@ impl FrameParams {
     }
 }
 
-/// Which splats [`SplatRenderer::paint_part`] draws: by which side of
+/// Which splats [`SplatRenderer::paint_chunked`] draws: by which side of
 /// [`FrameParams::split_plane`] their centers are on, seen from the camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitPart {
@@ -178,6 +179,8 @@ struct Uniforms {
 /// GPU pipeline state shared by every splat cloud.
 pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
+    /// `pipeline` depth-tested against a [`ViewportTarget`]'s marks.
+    marked_pipeline: wgpu::RenderPipeline,
     /// Draws the surface image for depth-limited selection.
     surface_pipeline: wgpu::RenderPipeline,
     /// Draws splats into a sky direction's depth map (contact shadows).
@@ -533,6 +536,7 @@ fn draw_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             storage_entry(3),
             storage_entry(11),
+            storage_entry(16),
         ],
     })
 }
@@ -644,12 +648,32 @@ fn layers_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-/// The arguments of the splats' three indirect draws (`draw_args` in
-/// `splat.wgsl`).
+/// The chunks [`SplatRenderer::paint_chunked`] draws the splats in
+/// (`DRAW_CHUNKS` in `splat.wgsl`). Each but the last is followed by a pass
+/// over the target ([`ViewportTarget::mark`]); the fewer there are, the
+/// more of each is drawn over pixels already opaque.
+const DRAW_CHUNKS: u64 = 8;
+
+/// Byte offset in `draw_args` of the draw of `part` (`None`: all the
+/// splats), or with `chunk`, of that chunk of it.
+fn draw_offset(part: Option<SplitPart>, chunk: Option<u64>) -> u64 {
+    let part = match part {
+        None => 0,
+        Some(SplitPart::Beyond) => 1,
+        Some(SplitPart::Front) => 2,
+    };
+    16 * match chunk {
+        None => part,
+        Some(k) => 3 + DRAW_CHUNKS * part + k,
+    }
+}
+
+/// The arguments of the splats' indirect draws (`draw_args` in
+/// `splat.wgsl`): three, then each of them in chunks.
 fn draw_args_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("splat draw args"),
-        size: 48,
+        size: 16 * 3 * (1 + DRAW_CHUNKS),
         // COPY_SRC: tests read it back.
         usage: wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::STORAGE
@@ -833,34 +857,41 @@ impl SplatRenderer {
             bind_group_layouts: &[Some(&draw_layout), Some(&occluder_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("splat pipeline"),
-            layout: Some(&draw_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_projected"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let draw_pipeline = |label, depth_stencil| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&draw_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_projected"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(UNDER),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = draw_pipeline("splat pipeline", None);
+        let marked_pipeline = draw_pipeline(
+            "splat pipeline (marked)",
+            Some(ViewportTarget::marks_test(false)),
+        );
 
         // The surface image for depth-limited selection, and a sky
         // direction's depth map of the splats (depth only).
@@ -911,6 +942,7 @@ impl SplatRenderer {
 
         Self {
             pipeline,
+            marked_pipeline,
             surface_pipeline,
             occluder_pipeline,
             sky: sky::SkyPipelines::new(device),
@@ -1238,7 +1270,12 @@ impl SplatRenderer {
         let draw_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat draw"),
             layout: &self.draw_layout,
-            entries: &entries(&[(0, &self.uniforms), (3, &b.sort.values), (11, b.projected)]),
+            entries: &entries(&[
+                (0, &self.uniforms),
+                (3, &b.sort.values),
+                (11, b.projected),
+                (16, &b.sort.len),
+            ]),
         });
         [
             bind_group,
@@ -1653,9 +1690,11 @@ impl SplatRenderer {
         pass.draw(0..3 * splats.count, 0..1);
     }
 
-    /// Records the draw into `pass`. The viewport must already be set to the
-    /// area the splats should cover. `occluder` holds the view depth of
-    /// meshes drawn under the splats (with [`FrameParams::mesh_occlusion`]).
+    /// Records the draw into `pass`, front to back, each splat blended
+    /// under what's there (so cleared to transparent, or holding only what's
+    /// in front of the splats). The viewport must already be set to the area
+    /// the splats should cover. `occluder` holds the view depth of meshes
+    /// drawn with the splats (with [`FrameParams::mesh_occlusion`]).
     pub fn paint(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -1672,34 +1711,40 @@ impl SplatRenderer {
         pass.draw_indirect(&splats.draw_args, 0);
     }
 
-    /// [`SplatRenderer::paint`] of the splats on one side of
-    /// [`FrameParams::split_plane`] (all of them are beyond it without one).
-    /// Painting [`SplitPart::Beyond`], then whatever lies on the plane, then
-    /// [`SplitPart::Front`] layers that between the splats.
-    pub fn paint_part(
+    /// [`SplatRenderer::paint`] into `target`, of the splats on one side of
+    /// [`FrameParams::split_plane`] (`None`: all of them; they're all beyond
+    /// it without one). Painting [`SplitPart::Front`], then whatever lies on
+    /// the plane, then [`SplitPart::Beyond`] layers that between the splats.
+    /// Drawn in chunks, between which the pixels already opaque are marked
+    /// ([`ViewportTarget::mark`]) and left out of the chunks after them.
+    pub fn paint_chunked(
         &self,
-        pass: &mut wgpu::RenderPass<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &mut ViewportTarget,
         splats: &GpuSplats,
         occluder: Option<&wgpu::BindGroup>,
-        part: SplitPart,
+        part: Option<SplitPart>,
     ) {
         if splats.count == 0 {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
-        pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
-        let offset = match part {
-            SplitPart::Beyond => 16,
-            SplitPart::Front => 32,
-        };
-        pass.draw_indirect(&splats.draw_args, offset);
+        for k in 0..DRAW_CHUNKS {
+            if k > 0 {
+                target.mark(encoder);
+            }
+            let mut pass = target.marked_pass(encoder);
+            pass.set_pipeline(&self.marked_pipeline);
+            pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+            pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
+            pass.draw_indirect(&splats.draw_args, draw_offset(part, Some(k)));
+        }
     }
 
     /// A pipeline drawing the splats' view depth and coverage into `format`
     /// targets (`fs_depth`: premultiplied, r = α-weighted depth, g =
     /// coverage), for [`SplatRenderer::paint_with`]. `format` must be
-    /// blendable.
+    /// blendable, and may have two channels: the splats are drawn back to
+    /// front, each blended over those before it.
     pub(crate) fn depth_pipeline(
         &self,
         device: &wgpu::Device,
@@ -1711,7 +1756,10 @@ impl SplatRenderer {
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs_projected"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("BACK_TO_FRONT", 1.0)],
+                    ..Default::default()
+                },
                 buffers: &[],
             },
             primitive: wgpu::PrimitiveState {
@@ -2921,7 +2969,7 @@ mod tests {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -3555,7 +3603,7 @@ mod tests {
 
     /// With a split plane, the splats beyond it are listed first and those on
     /// the camera's side after, each back to front, and the draw arguments
-    /// cover the two runs.
+    /// cover the two runs, drawn from the list's end, whole and in chunks.
     #[test]
     fn split_plane_lists_far_side_first() {
         let Some((device, queue)) = device() else {
@@ -3622,11 +3670,35 @@ mod tests {
             assert!(run.windows(2).all(|w| w[0] >= w[1]), "not back to front");
         }
 
-        let args = read_u32s(&device, &queue, &splats.draw_args, 12);
+        let words = (draw_offset(Some(SplitPart::Front), Some(DRAW_CHUNKS)) / 4) as usize;
+        let args = read_u32s(&device, &queue, &splats.draw_args, words);
         let (n, beyond) = (n as u32, beyond as u32);
-        assert_eq!(args[..4], [3 * n, 1, 0, 0], "all");
-        assert_eq!(args[4..8], [3 * beyond, 1, 0, 0], "beyond");
-        assert_eq!(args[8..], [3 * (n - beyond), 1, 3 * beyond, 0], "front");
+        let front = n - beyond;
+        let draw = |part, chunk| {
+            let at = (draw_offset(part, chunk) / 4) as usize;
+            <[u32; 4]>::try_from(&args[at..at + 4]).unwrap()
+        };
+        let parts = [
+            (None, 0, n),
+            (Some(SplitPart::Beyond), front, beyond),
+            (Some(SplitPart::Front), 0, front),
+        ];
+        for (part, first, count) in parts {
+            assert_eq!(draw(part, None), [3 * count, 1, 3 * first, 0], "{part:?}");
+            // The chunks follow each other, as near equal as can be.
+            let mut next = 3 * first;
+            for k in 0..DRAW_CHUNKS {
+                let [vertices, instances, start, _] = draw(part, Some(k));
+                assert_eq!((instances, start), (1, next), "{part:?} chunk {k}");
+                assert!(
+                    vertices / 3 >= count / DRAW_CHUNKS as u32
+                        && vertices / 3 <= count.div_ceil(DRAW_CHUNKS as u32),
+                    "{part:?} chunk {k}: {vertices} vertices of {count} splats"
+                );
+                next += vertices;
+            }
+            assert_eq!(next, 3 * (first + count), "{part:?}");
+        }
     }
 
     /// Splats at the same depth are drawn in index order, whatever order the

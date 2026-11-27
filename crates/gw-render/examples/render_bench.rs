@@ -1,19 +1,20 @@
 //! Times the splat renderer's GPU work per frame on a real scene, with GPU
 //! timestamps: shading, listing and sorting the splats (`prepare`, each
-//! stage apart) and the draw (`paint`).
+//! stage apart) and the draw (`paint_chunked`).
 //!
 //! `cargo run --release -p gw-render --example render_bench -- scene.gwproj [width height]`
 //!
 //! Uses the project's saved camera and layer visibility. Runs each case twice:
 //! with every splat on the GPU (as the app does: hidden layers included) and
 //! with only the shown splats uploaded. `RELIGHT=1` relights the splats.
-//! The splats are drawn into the app's viewport format
-//! ([`gw_render::ViewportTarget::FORMAT`]), or with `RGBA8=1` into an 8-bit
-//! one, to compare what blending in floats costs. The splats are put in
-//! Morton order, as the app opens files, or with `FILE_ORDER=1` kept in the
-//! file's, to compare what their order in memory costs. Where the GPU counts them,
-//! the draw's pipeline statistics are printed after each view: triangles
-//! drawn, those left after clipping and culling, and fragments shaded.
+//! The splats are drawn into a [`gw_render::ViewportTarget`] as the app
+//! draws them, in chunks that leave out the pixels already opaque, or with
+//! `UNCHUNKED=1` in one pass, to compare what that saves. The splats are put
+//! in Morton order, as the app opens files, or with `FILE_ORDER=1` kept in
+//! the file's, to compare what their order in memory costs. Where the GPU
+//! counts them, the draw's pipeline statistics are printed after each view,
+//! for the draw in one pass: triangles drawn, those left after clipping and
+//! culling, and fragments shaded.
 
 use glam::Vec3;
 use gw_core::{Document, SplatState};
@@ -22,15 +23,6 @@ use gw_render::{
 };
 
 const FRAMES: u32 = 40;
-
-/// The format drawn into: see the module docs.
-fn format() -> wgpu::TextureFormat {
-    if std::env::var_os("RGBA8").is_some() {
-        wgpu::TextureFormat::Rgba8Unorm
-    } else {
-        ViewportTarget::FORMAT
-    }
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -53,23 +45,17 @@ fn main() {
     let layers: Vec<LayerParams> = doc.layers().iter().map(LayerParams::from_layer).collect();
 
     let (device, queue) = device();
-    let renderer = SplatRenderer::new(&device, format());
-    let view = target(&device, width, height);
+    let renderer = SplatRenderer::new(&device, ViewportTarget::FORMAT);
+    let mut view = Target::new(&device, [width, height]);
     let timer = Timer::new(&device, &queue);
 
-    let shown: Vec<u32> = (0..doc.splats().len() as u32)
-        .filter(|&i| {
-            let s = doc.states()[i as usize];
-            !s.has(SplatState::HIDDEN | SplatState::DELETED)
-                && doc.layers()[doc.layer_of()[i as usize] as usize].is_shown()
-        })
-        .collect();
+    let shown = shown(&doc);
     println!(
-        "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}, {:?}",
+        "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}, {}",
         doc.splats().len(),
         shown.len(),
         doc.splats().sh_rest_count,
-        format()
+        view.how()
     );
 
     for compact in [false, true] {
@@ -140,25 +126,57 @@ fn main() {
             // the last one, which only draws.
             for _ in 0..3 {
                 cam.orbit(0.01, 0.0);
-                timer.frame(&device, &queue, &renderer, &mut gpu, &frame(&cam), &view);
+                timer.frame(
+                    &device,
+                    &queue,
+                    &renderer,
+                    &mut gpu,
+                    &frame(&cam),
+                    &mut view,
+                );
             }
             let mut orbit = Stats::default();
             for _ in 0..FRAMES {
                 cam.orbit(0.01, 0.0);
-                orbit.add(timer.frame(&device, &queue, &renderer, &mut gpu, &frame(&cam), &view));
+                orbit.add(timer.frame(
+                    &device,
+                    &queue,
+                    &renderer,
+                    &mut gpu,
+                    &frame(&cam),
+                    &mut view,
+                ));
             }
             let mut still = Stats::default();
             for _ in 0..FRAMES {
-                still.add(timer.frame(&device, &queue, &renderer, &mut gpu, &frame(&cam), &view));
+                still.add(timer.frame(
+                    &device,
+                    &queue,
+                    &renderer,
+                    &mut gpu,
+                    &frame(&cam),
+                    &mut view,
+                ));
             }
             println!("  {label}:");
             orbit.print("orbiting:");
             still.print("still:   ");
-            if let Some(stats) = timer.draw_stats(&device, &queue, &renderer, &gpu, &view) {
+            if let Some(stats) = timer.draw_stats(&device, &queue, &renderer, &gpu, &mut view) {
                 stats.print(width * height);
             }
         }
     }
+}
+
+/// The splats `doc` shows.
+fn shown(doc: &Document) -> Vec<u32> {
+    (0..doc.splats().len() as u32)
+        .filter(|&i| {
+            let s = doc.states()[i as usize];
+            !s.has(SplatState::HIDDEN | SplatState::DELETED)
+                && doc.layers()[doc.layer_of()[i as usize] as usize].is_shown()
+        })
+        .collect()
 }
 
 /// The project at `path`.
@@ -182,24 +200,46 @@ fn morton_order(doc: &mut Document) {
     );
 }
 
-/// What the frames are drawn into, `width` × `height`.
-fn target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("bench target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: format(),
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&Default::default())
+/// What the frames are drawn into, and how.
+struct Target {
+    target: ViewportTarget,
+    size: [u32; 2],
+    /// Drawn as the app draws: see the module docs.
+    chunked: bool,
+}
+
+impl Target {
+    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+        Self {
+            target: ViewportTarget::new(device, wgpu::TextureFormat::Rgba8Unorm),
+            size,
+            chunked: std::env::var_os("UNCHUNKED").is_none(),
+        }
+    }
+
+    fn how(&self) -> &'static str {
+        if self.chunked {
+            "chunked"
+        } else {
+            "in one pass"
+        }
+    }
+
+    /// Draws the splats into the target, chunked or not.
+    fn paint(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        renderer: &SplatRenderer,
+        splats: &GpuSplats,
+    ) {
+        self.target.start(device, self.size);
+        if self.chunked {
+            renderer.paint_chunked(encoder, &mut self.target, splats, None, None);
+        } else {
+            renderer.paint(&mut self.target.pass(encoder), splats, None);
+        }
+    }
 }
 
 /// With `RELIGHT=1`, relighting with the default sky and a sun, with sun
@@ -402,27 +442,14 @@ impl Timer {
         queue: &wgpu::Queue,
         renderer: &SplatRenderer,
         splats: &GpuSplats,
-        target: &wgpu::TextureView,
+        target: &mut Target,
     ) -> Option<DrawStats> {
         let set = self.statistics.as_ref()?;
         let mut encoder = device.create_command_encoder(&Default::default());
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("bench splats (statistics)"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            // A query counts within one pass.
+            target.target.start(device, target.size);
+            let mut pass = target.target.pass(&mut encoder);
             pass.begin_pipeline_statistics_query(set, 0);
             renderer.paint(&mut pass, splats, None);
             pass.end_pipeline_statistics_query();
@@ -451,7 +478,7 @@ impl Timer {
         renderer: &SplatRenderer,
         splats: &mut GpuSplats,
         frame: &FrameParams,
-        target: &wgpu::TextureView,
+        target: &mut Target,
     ) -> [f64; STAGES] {
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.write_timestamp(&self.queries, 0);
@@ -465,25 +492,7 @@ impl Timer {
             encoder.write_timestamp(&self.queries, next);
             next += 1;
         }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("bench splats"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            renderer.paint(&mut pass, splats, None);
-        }
+        target.paint(device, &mut encoder, renderer, splats);
         encoder.write_timestamp(&self.queries, next);
         encoder.resolve_query_set(&self.queries, 0..next + 1, &self.resolve, 0);
         encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, TIMESTAMPS_BYTES);
@@ -539,7 +548,7 @@ fn time_relight_maps(
     lighting: &gw_render::Lighting,
     relight: &gw_render::Relight,
 ) {
-    let mut scene = gw_render::SceneRenderer::new(device, queue, format());
+    let mut scene = gw_render::SceneRenderer::new(device, queue, ViewportTarget::FORMAT);
     let scene_frame = gw_render::SceneFrame {
         view: glam::Mat4::IDENTITY,
         proj: glam::Mat4::IDENTITY,

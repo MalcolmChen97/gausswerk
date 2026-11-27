@@ -1,8 +1,8 @@
 //! The ground grid: lines on the plane through the origin across the up axis,
 //! with the two horizontal world axes in color. It's drawn straight into the
-//! viewport after the meshes and background, between the splats beyond the
-//! ground and those in front of it (`SplitPart`, splitting by each splat's
-//! center), and meshes hide it where they're in front. It fades out around
+//! viewport between the splats in front of the ground and those beyond it
+//! (`SplitPart`, splitting by each splat's center), blended under the first
+//! (`UNDER`), and meshes hide it where they're in front. It fades out around
 //! the point looked at ([`GridFrame::focus`]).
 
 use glam::{Mat4, Vec3, Vec4};
@@ -119,7 +119,7 @@ impl GridRenderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    blend: Some(crate::target::UNDER),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

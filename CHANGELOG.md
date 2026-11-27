@@ -27,6 +27,10 @@ only.
 
 ### Changed
 
+- **Splats draw faster.** The viewport draws them front to back, and leaves out the
+  splats behind pixels those in front have already made opaque: on a 12-million-splat
+  scan at 2560×1440, the draw takes about a third less time, and close up, where splats
+  pile up, two fifths less. The image is the same.
 - **Decimate keeps small details.** Merges are chosen by how much detail they lose: the
   colors merged away and how much larger the merged splat is than the ones it replaces,
   counted per splat rather than by how much each covers. Small splats, which a trained

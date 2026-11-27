@@ -8,7 +8,7 @@
 //! that can cast shadows. Then the depth is resolved to linear view depth,
 //! which the splat shader tests against so meshes hide the splats behind
 //! them. [`SceneRenderer::paint`] tone-maps and composites the result into
-//! the viewport, under the splats.
+//! the viewport, blended under the splats drawn there first.
 //!
 //! With no meshes and a solid background, nothing of this runs.
 
@@ -689,12 +689,17 @@ impl PostPasses {
                 LINEAR_DEPTH_FORMAT,
                 None,
             ),
-            composite: pipeline("scene composite", "fs_composite", target_format, None),
+            composite: pipeline(
+                "scene composite",
+                "fs_composite",
+                target_format,
+                Some(crate::target::UNDER),
+            ),
             glass_composite: pipeline(
                 "glass composite",
                 "fs_composite_glass",
                 target_format,
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                Some(crate::target::UNDER),
             ),
             srgb_target: target_format.is_srgb(),
         }
@@ -1134,19 +1139,22 @@ impl SceneRenderer {
     }
 
     /// Draws the meshes and background into the viewport (whose area the
-    /// pass's viewport must cover), if [`SceneRenderer::prepare`] drew any.
+    /// pass's viewport must cover), if [`SceneRenderer::prepare`] drew any,
+    /// under what it holds: after the splats.
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(targets) = self.targets.as_ref().filter(|_| self.active) else {
             return;
         };
+        // The geometry is in front of the meshes and background: under the
+        // splats, but over them.
+        self.geometry.paint(pass);
         pass.set_pipeline(&self.post.composite);
         pass.set_bind_group(0, &targets.composite_bind_group, &[]);
         pass.draw(0..3, 0..1);
-        self.geometry.paint(pass);
     }
 
     /// Draws see-through plugin geometry ([`SceneFrame::geometry`]) over
-    /// the splats: call after them. Splats have no depth to test against,
+    /// the splats: call last. Splats have no depth to test against,
     /// so it shows over all of them, hidden only by meshes and opaque
     /// geometry in front.
     pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -1170,8 +1178,8 @@ impl SceneRenderer {
 
     /// If see-through meshes were drawn this frame: an occluder keeping the
     /// splats between them and the surfaces behind them. Paint the splats
-    /// with it, then [`SceneRenderer::paint_glass`], then the splats again
-    /// with [`SceneRenderer::occluder`], so the meshes go between the two.
+    /// with [`SceneRenderer::occluder`], then [`SceneRenderer::paint_glass`],
+    /// then the splats again with this, so the meshes go between the two.
     /// Exact with one see-through surface in front of a pixel's splats;
     /// splats between two of them count as behind both.
     pub fn behind_glass(&self) -> Option<&wgpu::BindGroup> {
@@ -1181,7 +1189,7 @@ impl SceneRenderer {
             .map(|t| &t.behind_glass)
     }
 
-    /// Blends the see-through meshes over the viewport: see
+    /// Blends the see-through meshes under what the viewport holds: see
     /// [`SceneRenderer::behind_glass`].
     pub fn paint_glass(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(targets) = self.targets.as_ref().filter(|_| self.active && self.glass) else {
@@ -1795,7 +1803,7 @@ mod tests {
 
     use super::*;
     use crate::radix_sort::tests::device;
-    use crate::{FrameParams, SplatRenderer};
+    use crate::{FrameParams, GpuSplats, SplatRenderer, ViewportDraw, ViewportTarget};
 
     const SIZE: u32 = 64;
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -1925,7 +1933,10 @@ mod tests {
         sh_degree: u32,
     ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
-        let mut scene = SceneRenderer::new(&device, &queue, FORMAT);
+        // Drawn as the viewport draws, into its target, then onto a FORMAT
+        // surface.
+        let format = ViewportTarget::FORMAT;
+        let mut scene = SceneRenderer::new(&device, &queue, format);
         if layers.needs_masks && !scene.masks_faces() {
             return None;
         }
@@ -1933,7 +1944,7 @@ mod tests {
             scene.set_environment(&device, &queue, Some(environment));
         }
         scene.sync_meshes(&device, &queue, scenes.iter().copied(), &[]);
-        let splat_renderer = splats.map(|_| SplatRenderer::new(&device, FORMAT));
+        let splat_renderer = splats.map(|_| SplatRenderer::new(&device, format));
         let mut gpu_splats = splat_renderer.as_ref().zip(splats).map(|(r, cloud)| {
             let mut gpu = r.upload(&device, &queue, cloud).unwrap();
             let n = cloud.len();
@@ -1971,21 +1982,6 @@ mod tests {
             geometry: layers.geometry.clone(),
         };
         let splat_frame = splat_frame(proj, layers, sh_degree, frame.is_active());
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: SIZE,
-                height: SIZE,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = target.create_view(&Default::default());
         // Contact shadows and sky occlusion take a few frames to work out.
         loop {
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -2013,6 +2009,52 @@ mod tests {
         if let (Some(r), Some(gpu)) = (&splat_renderer, &mut gpu_splats) {
             r.prepare(&device, &queue, &mut encoder, gpu, &splat_frame);
         }
+        let splats = splat_renderer.as_ref().zip(gpu_splats.as_ref());
+        Some(show(&device, &queue, encoder, &scene, splats))
+    }
+
+    /// Draws what `scene` and `splats` prepared (with `encoder`) as the
+    /// viewport does, onto a black FORMAT surface, and reads it back.
+    fn show(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut encoder: wgpu::CommandEncoder,
+        scene: &SceneRenderer,
+        splats: Option<(&SplatRenderer, &GpuSplats)>,
+    ) -> Vec<[u8; 4]> {
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let mut viewport = ViewportTarget::new(device, FORMAT);
+        viewport.start(device, [SIZE; 2]);
+        // Without splats, a renderer only for its occluder stand-in.
+        let no_splats;
+        let (renderer, splats) = match splats {
+            Some((r, gpu)) => (r, Some(gpu)),
+            None => {
+                no_splats = SplatRenderer::new(device, ViewportTarget::FORMAT);
+                (&no_splats, None)
+            }
+        };
+        let draw = ViewportDraw {
+            renderer,
+            splats,
+            scene,
+            grid: None,
+        };
+        draw.paint(&mut encoder, &mut viewport);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -2027,18 +2069,7 @@ mod tests {
                 })],
                 ..Default::default()
             });
-            scene.paint(&mut pass);
-            let splats = splat_renderer.as_ref().zip(gpu_splats.as_ref());
-            if let Some(behind) = scene.behind_glass() {
-                if let Some((r, gpu)) = splats {
-                    r.paint(&mut pass, gpu, Some(behind));
-                }
-                scene.paint_glass(&mut pass);
-            }
-            if let Some((r, gpu)) = splats {
-                r.paint(&mut pass, gpu, scene.occluder());
-            }
-            scene.paint_over(&mut pass);
+            viewport.paint(&mut pass);
         }
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -2063,7 +2094,7 @@ mod tests {
         readback.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let bytes = readback.get_mapped_range(..).unwrap().to_vec();
-        Some(bytemuck::cast_slice(&bytes).to_vec())
+        bytemuck::cast_slice(&bytes).to_vec()
     }
 
     fn pixel(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {

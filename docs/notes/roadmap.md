@@ -158,16 +158,15 @@ are done.
 
 ### Splat frame time
 
-The draw is the biggest part (`render_bench` prints its triangles and fragments): the
-vertex shader's reads of each splat's record, scattered in depth order, then blending,
-which into the viewport's Rgba16Float costs about twice an 8-bit target's.
+The draw is the biggest part (`render_bench` prints its triangles and fragments;
+`UNCHUNKED=1` draws without leaving out the pixels already opaque): at high resolutions
+the blending of the fragments in front, at low ones taking in the triangles.
 
 - Splats added to a layer that exists (none do yet: new splats come as a layer) would
   stay in the order they came in until the scene is opened again.
-- A 32-bit target (Rg11b10Ufloat, or Rgba8 where HDR isn't needed) for the main draw, if
-  150-odd faint layers blended into it don't band.
-- Smaller records (`RECORD_WORDS` in `splat.wgsl`): each drawn splat's is read from memory
-  on its own.
+- The main draw's vertex output carries what only the other passes use (`screen`, `id`
+  in `VsOut`), and interpolates the color and depth, which are the same over a triangle
+  (`@interpolate(flat)`): a few percent of the draw in a trial.
 - Fused count/scatter (onesweep) and subgroups where available, for the sort.
 - The draw might move to a compute rasterizer like Brush's.
 
