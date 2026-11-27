@@ -1535,6 +1535,11 @@ impl Region {
 
 /// Whether point `p` is in triangle `t` (either winding, edges included).
 fn inside_triangle(t: [Vec2; 3], p: Vec2) -> bool {
+    // A triangle without area holds nothing: all of `d` would be 0 for any
+    // point when its corners meet (its edges still measure distances to it).
+    if (t[1] - t[0]).perp_dot(t[2] - t[0]) == 0.0 {
+        return false;
+    }
     let d = [0, 1, 2].map(|i| (t[(i + 1) % 3] - t[i]).perp_dot(p - t[i]));
     d.iter().all(|&v| v >= 0.0) || d.iter().all(|&v| v <= 0.0)
 }
@@ -2057,6 +2062,13 @@ mod tests {
         );
         let d = triangle_distance(t, Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0));
         assert!((d - 2f32.sqrt()).abs() < 1e-5, "{d}");
+        // A face collapsed to a point or a line is as far as its edges.
+        let point = [Vec2::splat(1.0); 3];
+        let far = triangle_distance(point, Vec2::new(4.0, 5.0), Vec2::new(4.0, 5.0));
+        assert_eq!(far, 5.0);
+        let line = [Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0)];
+        let beyond = triangle_distance(line, Vec2::new(5.0, 0.0), Vec2::new(5.0, 0.0));
+        assert_eq!(beyond, 3.0);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! the brush falloff and makes one undoable edit.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
-use gw_core::faces::{FaceFlag, FaceHits, triangle_distance};
+use gw_core::faces::{FaceFlag, FaceHits};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
 use gw_core::{Batch, Command, DepthLimit, Document, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
@@ -19,6 +19,11 @@ use gw_plugin_api::{
     glam, gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
+use rayon::prelude::*;
+
+mod brush;
+
+use brush::SegmentGrid;
 
 /// The Paint plugin.
 pub struct PaintPlugin;
@@ -214,85 +219,139 @@ impl PaintStroke {
         std::iter::once((first, first)).chain(segments)
     }
 
+    /// The finished stroke, ready to weigh what it hit.
+    fn brush(&self) -> Brush<'_> {
+        Brush {
+            stroke: self,
+            grid: SegmentGrid::new(self.segments().collect(), self.radius_px),
+        }
+    }
+}
+
+/// A finished stroke with its segments filed by where they are on screen,
+/// for weighing the splats and faces it hit. (`'a`: it borrows the stroke,
+/// which outlives it.)
+struct Brush<'a> {
+    stroke: &'a PaintStroke,
+    grid: SegmentGrid,
+}
+
+impl Brush<'_> {
+    /// The falloff at `distance` pixels from the stroke.
+    fn falloff(&self, distance: f32) -> f32 {
+        let s = self.stroke;
+        paint::falloff(distance / s.radius_px.max(1e-3), s.hardness)
+    }
+
     /// Brush weight of a splat at world position `p`: the falloff at its
     /// distance from the stroke on screen.
     fn weight(&self, p: Vec3) -> f32 {
-        let Some(px) = self.to_px(p) else {
-            return 0.0;
-        };
-        let r = self.radius_px;
-        let mut best = f32::INFINITY;
-        for (a, b) in self.segments() {
-            // Skip segments whose box, grown by the radius, misses the point.
-            if px.cmplt(a.min(b) - r).any() || px.cmpgt(a.max(b) + r).any() {
-                continue;
-            }
-            best = best.min(segment_distance(px, a, b));
+        match self.stroke.to_px(p) {
+            Some(px) => self.falloff(self.grid.distance(px)),
+            None => 0.0,
         }
-        paint::falloff(best / r.max(1e-3), self.hardness)
     }
 
     /// Brush weight of a face with world corners `corners`: the falloff at
     /// its distance from the stroke on screen (0 where the stroke crosses
     /// it), so faces bigger than the brush get paint too.
     fn face_weight(&self, corners: [Vec3; 3]) -> f32 {
-        let [Some(a), Some(b), Some(c)] = corners.map(|p| self.to_px(p)) else {
+        let [Some(a), Some(b), Some(c)] = corners.map(|p| self.stroke.to_px(p)) else {
             // Reaching behind the camera: by its corners.
             return corners
                 .map(|p| self.weight(p))
                 .into_iter()
                 .fold(0.0, f32::max);
         };
-        let best = self
-            .segments()
-            .map(|(s, e)| triangle_distance([a, b, c], s, e))
-            .fold(f32::INFINITY, f32::min);
-        paint::falloff(best / self.radius_px.max(1e-3), self.hardness)
+        self.falloff(self.grid.triangle_distance([a, b, c]))
     }
-}
 
-impl PaintStroke {
+    /// The splats `hits` marks (a bit each) that get paint, and how much:
+    /// selectable ones (selected ones only, if masked) within the radius.
+    fn weigh_hits(&self, hits: &[u32], doc: &Document) -> (Vec<u32>, Vec<f32>) {
+        // Words of hits per task: enough splats to be worth a thread.
+        const WORDS: usize = 1024;
+        let masked = self.stroke.masked;
+        let matrices: Vec<Mat4> = (0..doc.layers().len())
+            .map(|l| doc.layer_matrix(l))
+            .collect();
+        let weigh = |(chunk, words): (usize, &[u32])| {
+            let (mut indices, mut weights) = (Vec::new(), Vec::new());
+            for (k, &word) in words.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let i = (chunk * WORDS + k) * 32 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if i >= doc.states().len()
+                        || !doc.is_selectable(i)
+                        || (masked && !doc.states()[i].is_selected())
+                    {
+                        continue;
+                    }
+                    let m = &matrices[doc.layer_of()[i] as usize];
+                    let weight = self.weight(m.transform_point3(doc.splats().positions[i].into()));
+                    if weight > 0.0 {
+                        indices.push(i as u32);
+                        weights.push(weight);
+                    }
+                }
+            }
+            (indices, weights)
+        };
+        // (`collect` keeps the chunks in order, so the indices stay sorted.)
+        let parts: Vec<_> = hits.par_chunks(WORDS).enumerate().map(weigh).collect();
+        let (mut indices, mut weights) = (Vec::new(), Vec::new());
+        for (i, w) in parts {
+            indices.extend(i);
+            weights.extend(w);
+        }
+        (indices, weights)
+    }
+
     /// What the stroke paints of the faces it touched (selected ones only,
     /// if masked): their corners, by the brush falloff.
     fn face_paints(&self, hits: &FaceHits, doc: &Document) -> Vec<FacePaint> {
+        let masked = self.stroke.masked;
         let mut out = Vec::new();
         for placed in doc.placed_primitives() {
             let Some(hit) = hits.get(&placed.key) else {
                 continue;
             };
             let selected = doc.faces().get(FaceFlag::Selected).get(&placed.key);
-            let painted: Vec<u32> = match (self.masked, selected) {
+            let painted: Vec<u32> = match (masked, selected) {
                 (false, _) => hit.clone(),
                 (true, Some(s)) => hit.iter().zip(&s.words).map(|(h, s)| h & s).collect(),
                 (true, None) => continue,
             };
-            // Each corner gets the most paint of the faces it's on.
             let p = placed.primitive;
-            let mut weights = vec![0.0f32; p.positions.len()];
-            for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
-                if painted
-                    .get(t / 32)
-                    .is_some_and(|w| w & (1 << (t % 32)) != 0)
-                {
+            let triangles = p.indices.as_chunks::<3>().0;
+            let face_weights: Vec<f32> = triangles
+                .par_iter()
+                .enumerate()
+                .map(|(t, tri)| {
+                    if painted.get(t / 32).is_none_or(|w| w & (1 << (t % 32)) == 0) {
+                        return 0.0;
+                    }
                     let corners = tri.map(|v| {
                         placed
                             .matrix
                             .transform_point3(p.positions[v as usize].into())
                     });
-                    let w = self.face_weight(corners);
-                    for &v in tri {
-                        weights[v as usize] = weights[v as usize].max(w);
-                    }
+                    self.face_weight(corners)
+                })
+                .collect();
+            // Each corner gets the most paint of the faces it's on.
+            let mut weights = vec![0.0f32; p.positions.len()];
+            for (tri, &w) in triangles.iter().zip(&face_weights) {
+                for &v in tri {
+                    weights[v as usize] = weights[v as usize].max(w);
                 }
             }
             out.push(FacePaint {
                 key: placed.key,
                 weights,
                 // Masked: the paint stops at the selection's edge.
-                only: self
-                    .masked
-                    .then(|| selected.map(|s| s.words.clone()))
-                    .flatten(),
+                only: masked.then(|| selected.map(|s| s.words.clone())).flatten(),
             });
         }
         out
@@ -314,17 +373,6 @@ fn combined(
         (None, Some(f)) => Some(Box::new(f)),
         (None, None) => None,
     }
-}
-
-fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let e = b - a;
-    let ee = e.length_squared();
-    let t = if ee > 1e-12 {
-        ((p - a).dot(e) / ee).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    p.distance(a + t * e)
 }
 
 impl Tool for PaintTool {
@@ -586,30 +634,9 @@ impl Tool for PaintTool {
         doc: &Document,
     ) -> Option<Box<dyn Command>> {
         let stroke = self.finished.take()?;
-        let faces = stroke.face_paints(faces, doc);
-        let matrices: Vec<Mat4> = (0..doc.layers().len())
-            .map(|l| doc.layer_matrix(l))
-            .collect();
-        let (mut indices, mut weights) = (Vec::new(), Vec::new());
-        for (w, &word) in hits.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let i = w * 32 + bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                if i >= doc.states().len()
-                    || !doc.is_selectable(i)
-                    || (stroke.masked && !doc.states()[i].is_selected())
-                {
-                    continue;
-                }
-                let m = &matrices[doc.layer_of()[i] as usize];
-                let weight = stroke.weight(m.transform_point3(doc.splats().positions[i].into()));
-                if weight > 0.0 {
-                    indices.push(i as u32);
-                    weights.push(weight);
-                }
-            }
-        }
+        let brush = stroke.brush();
+        let faces = brush.face_paints(faces, doc);
+        let (indices, weights) = brush.weigh_hits(hits, doc);
         if stroke.sample {
             // Splats and face corners, by their total weights.
             let total: f32 = weights.iter().sum();
@@ -682,12 +709,75 @@ mod tests {
             points: vec![Vec2::new(20.0, 50.0), Vec2::new(80.0, 50.0)],
         };
         // NDC (0, 0) is pixel (50, 50): on the stroke.
-        assert_eq!(stroke.weight(Vec3::ZERO), 1.0);
+        let brush = stroke.brush();
+        assert_eq!(brush.weight(Vec3::ZERO), 1.0);
         // 7.5 px off the stroke: halfway through the soft edge.
-        let w = stroke.weight(Vec3::new(0.0, 0.15, 0.0));
+        let w = brush.weight(Vec3::new(0.0, 0.15, 0.0));
         assert!((w - 0.5).abs() < 1e-4, "{w}");
         // Past the radius, and past the stroke's end.
-        assert_eq!(stroke.weight(Vec3::new(0.0, 0.3, 0.0)), 0.0);
-        assert_eq!(stroke.weight(Vec3::new(0.9, 0.0, 0.0)), 0.0);
+        assert_eq!(brush.weight(Vec3::new(0.0, 0.3, 0.0)), 0.0);
+        assert_eq!(brush.weight(Vec3::new(0.9, 0.0, 0.0)), 0.0);
+    }
+
+    /// Weighing the hits of a stroke zigzagging over a whole 2000 × 1200
+    /// viewport (radius 25 px, so some 12,000 segments) on 4M splats
+    /// covering it, every one of them hit. `RAYON_NUM_THREADS=1` times it
+    /// as the single-threaded web build runs it.
+    #[test]
+    #[ignore]
+    fn long_stroke_timing() {
+        let (w, h, r) = (2000.0f32, 1200.0f32, 25.0f32);
+        let mut points = Vec::new();
+        let mut y = r;
+        while y < h {
+            let row = points.len();
+            let mut x = 0.0;
+            while x <= w {
+                points.push(Vec2::new(x, y));
+                x += STEP * r;
+            }
+            if (y / (1.6 * r)) as usize % 2 == 1 {
+                points[row..].reverse();
+            }
+            y += 1.6 * r;
+        }
+        let stroke = PaintStroke {
+            sample: false,
+            paint: Paint::default(),
+            hardness: 0.5,
+            masked: false,
+            radius_px: r,
+            view_proj: Mat4::IDENTITY,
+            viewport_px: Vec2::new(w, h),
+            points,
+        };
+        let side = 2000;
+        let mut cloud = gw_core::SplatCloud::with_capacity(side * side, 0);
+        for i in 0..side * side {
+            let (u, v) = ((i % side) as f32, (i / side) as f32);
+            let p = [
+                u / side as f32 * 2.0 - 1.0,
+                v / side as f32 * 2.0 - 1.0,
+                0.0,
+            ];
+            cloud.positions.push(p);
+            cloud.scales.push([0.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(0.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let doc = Document::new(cloud, "timing");
+        let hits = vec![u32::MAX; (side * side).div_ceil(32)];
+        let start = std::time::Instant::now();
+        let brush = stroke.brush();
+        let (indices, _) = brush.weigh_hits(&hits, &doc);
+        eprintln!(
+            "{} segments, {} splats hit, {} painted, on {} threads: {:?}",
+            stroke.points.len(),
+            side * side,
+            indices.len(),
+            rayon::current_num_threads(),
+            start.elapsed()
+        );
     }
 }

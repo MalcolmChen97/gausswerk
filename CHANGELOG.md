@@ -65,6 +65,15 @@ only.
   shadows' sky lookups too. With a few meshes over each other, the mesh pass takes less
   than half the time.
 
+### Fixed
+
+- **A long Paint stroke over a big scene no longer stalls the app.** Ending it weighed
+  every splat it hit against every segment of the stroke, one after another: on millions
+  of splats, seconds natively and longer on the web. Each splat is now measured against
+  the segments near it, on all cores.
+- **Faces collapsed to a point are no longer painted or brush-selected from anywhere.**
+  A face whose corners meet counted as under the brush wherever the stroke was.
+
 ### Plugin API
 
 - **Breaking: `Tool::options_ui` takes an `EditorContext`**, as a panel's `ui` does, so

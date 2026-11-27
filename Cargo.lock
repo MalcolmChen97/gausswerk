@@ -2479,6 +2479,7 @@ version = "0.4.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
+ "rayon",
 ]
 
 [[package]]

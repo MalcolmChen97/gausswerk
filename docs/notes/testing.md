@@ -60,6 +60,7 @@
   | gw-plugin-capture | `real_frame` | `_SPLATS`, `_CAPTURE` |
   | gw-plugin-mesh-to-splats | `refining_at_a_chosen_size` (a bake refined against its views, measured on 32 views from all around and 32 from closer that it never trains on, by how far behind the surface the splats are and by how much of the mesh the splats on its visible surface cover alone; 8–12 GB at the defaults on real meshes) | `_REFINE_MESH` (a mesh file instead of the box), `_REFINE_SPLATS`, `_REFINE_OVERSAMPLE`, `_REFINE_STEPS`, `_REFINE_VIEWS`, `_REFINE_CLOSE` (close-up views besides; both follow `_REFINE_STEPS` otherwise), `_REFINE_SIZE`, `_SHOTS` |
   | gw-plugin-fill | `large_fill_timing` | none |
+  | gw-plugin-paint | `long_stroke_timing` (weighing a stroke's hits; `RAYON_NUM_THREADS=1` as on the single-threaded web) | none |
 
   `_X` is short for `GAUSSWERK_TEST_X`. Benchmarks outside the tests:
   `gw-render/examples/render_bench.rs` (a `.gwproj`'s saved camera, GPU timestamps;
