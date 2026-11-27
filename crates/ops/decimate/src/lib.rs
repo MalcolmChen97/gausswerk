@@ -45,10 +45,12 @@
 #![warn(clippy::excessive_nesting)]
 
 mod fit;
+mod refine;
 
 use glam::{Mat3, Quat, Vec3};
 
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
+pub use self::refine::{Layout, Originals, RefineLayer};
 use gw_core::kdtree::{KdTree, Nearest};
 use rayon::prelude::*;
 
@@ -488,6 +490,7 @@ impl DecimateSource {
             weights: members.iter().map(|&k| self.own[k as usize].mass).collect(),
             members: members.iter().map(|&k| self.indices[k as usize]).collect(),
             offsets,
+            dropped: Vec::new(),
             before: None,
             decimated: n,
             kept,
@@ -602,6 +605,9 @@ pub struct DecimateSplats {
     /// Their masses, for averaging SH.
     weights: Vec<f32>,
     offsets: Vec<u32>,
+    /// Splats deleted besides the groups' others: those a refine trained
+    /// away ([`DecimateSplats::refined`]).
+    dropped: Vec<u32>,
     /// The kept splats' data from before, while the edit is applied.
     before: Option<SplatCloud>,
     decimated: usize,
@@ -654,32 +660,22 @@ impl DecimateSplats {
     /// Deletes (or with `deleted` false, restores) the splats each group
     /// merges into the one it keeps.
     fn set_merged_deleted(&self, doc: &mut Document, deleted: bool) {
-        let states = doc.edit_states(&self.members);
+        let touched: Vec<u32> = self.members.iter().chain(&self.dropped).copied().collect();
+        let states = doc.edit_states(&touched[..]);
         for group in self.groups() {
             for &i in &group[1..] {
                 states[i as usize].set(SplatState::DELETED, deleted);
             }
+        }
+        for &i in &self.dropped {
+            states[i as usize].set(SplatState::DELETED, deleted);
         }
     }
 
     /// Averages the groups' view-dependent SH coefficients into `merged`.
     fn average_sh_rest(&mut self, splats: &SplatCloud) {
         let n = splats.sh_rest_count;
-        let mut rest = vec![0f32; self.reps.len() * n];
-        if n > 0 {
-            const SLOTS: usize = 1024;
-            let mut chunks: Vec<(usize, &mut [f32])> =
-                rest.chunks_mut(SLOTS * n).enumerate().collect();
-            let (members, weights, offsets) = (&self.members, &self.weights, &self.offsets);
-            chunks.par_iter_mut().for_each(|(chunk, out)| {
-                for (k, dst) in out.chunks_mut(n).enumerate() {
-                    let s = *chunk * SLOTS + k;
-                    let range = offsets[s] as usize..offsets[s + 1] as usize;
-                    let (members, weights) = (&members[range.clone()], &weights[range]);
-                    add_weighted_mean(dst, &splats.sh_rest, members, weights);
-                }
-            });
-        }
+        let rest = sh_rest_means(&self.members, &self.weights, &self.offsets, splats);
         self.merged.sh_rest = rest;
         self.merged.sh_rest_count = n;
         // The merged shape already includes the filter.
@@ -688,6 +684,33 @@ impl DecimateSplats {
             .as_ref()
             .map(|_| vec![0.0; self.reps.len()]);
     }
+}
+
+/// Each group's view-dependent SH coefficients averaged, `splats`'
+/// `sh_rest_count` a group: group `s` being `members[offsets[s]..offsets[s +
+/// 1]]` (indices into `splats`) weighted by the same range of `weights`.
+fn sh_rest_means(
+    members: &[u32],
+    weights: &[f32],
+    offsets: &[u32],
+    splats: &SplatCloud,
+) -> Vec<f32> {
+    let n = splats.sh_rest_count;
+    let groups = offsets.len().saturating_sub(1);
+    let mut rest = vec![0f32; groups * n];
+    if n > 0 {
+        const SLOTS: usize = 1024;
+        let mut chunks: Vec<(usize, &mut [f32])> = rest.chunks_mut(SLOTS * n).enumerate().collect();
+        chunks.par_iter_mut().for_each(|(chunk, out)| {
+            for (k, dst) in out.chunks_mut(n).enumerate() {
+                let s = *chunk * SLOTS + k;
+                let range = offsets[s] as usize..offsets[s + 1] as usize;
+                let (members, weights) = (&members[range.clone()], &weights[range]);
+                add_weighted_mean(dst, &splats.sh_rest, members, weights);
+            }
+        });
+    }
+    rest
 }
 
 /// Adds to `dst` the mean of the `members`' rows of `rows` (each as long as

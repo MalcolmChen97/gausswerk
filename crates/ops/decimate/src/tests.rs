@@ -483,3 +483,149 @@ fn color_from_above(doc: &Document, x: f32, z: f32) -> Vec3 {
     }
     sum / total.max(1e-12)
 }
+
+/// Split by layer for a refine and put back untrained, a decimation does
+/// what it does unrefined; the splats a refine drops are deleted too, and
+/// undo brings everything back. Each layer's part has its own originals,
+/// and keeps the merged splats and those in no group.
+#[test]
+fn a_refine_split_by_layer_puts_back_what_it_trained() {
+    let mut splats = grid(10, 0.1);
+    splats.extend(grid(10, 0.1));
+    // Far from the rest: in no group.
+    splats.push(S::at(Vec3::splat(50.0)));
+    for (k, s) in splats.iter_mut().enumerate() {
+        s.rgb = Vec3::new((k % 7) as f32 / 7.0, 0.5, (k % 5) as f32 / 5.0);
+        s.rest = (k % 3) as f32 * 0.1;
+    }
+    let build = || {
+        let mut doc = doc_of(&splats);
+        doc.add_layer(
+            Layer::new("second"),
+            gw_core::SplatCloud::default(),
+            gw_core::SplatState::default(),
+            usize::MAX,
+        );
+        doc.move_to_layer(&(100..201).collect::<Vec<u32>>(), 1);
+        doc
+    };
+    let doc = build();
+    let original = doc.splats().clone();
+    let source = DecimateSource::gather(&doc).unwrap();
+    let originals = source.originals(&doc);
+    let settings = count(40);
+    let command = source.decimate(&settings, &Progress::default()).unwrap();
+
+    let mut plain = build();
+    let unrefined = source.decimate(&settings, &Progress::default()).unwrap();
+    History::default().execute(&mut plain, Box::new(unrefined));
+
+    let layers = command.refine_layers(&source, &originals);
+    assert_eq!(layers.iter().map(|l| l.layer).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(layers[0].originals.len(), 100);
+    assert_eq!(layers[1].originals.len(), 101);
+    assert_eq!(
+        layers.iter().map(|l| l.kept.len()).sum::<usize>(),
+        command.kept()
+    );
+    assert!(
+        layers[1].indices.contains(&200),
+        "the lone splat is trained too"
+    );
+    for l in &layers {
+        assert_eq!(l.kept.len(), l.indices.len());
+        assert_eq!(l.kept.sh_rest_count, REST);
+        assert!(
+            l.indices
+                .iter()
+                .all(|&i| usize::from(doc.layer_of()[i as usize]) == l.layer)
+        );
+    }
+
+    let untrained = layers.iter().map(|l| (l.indices.clone(), l.kept.clone()));
+    let same = command.refine_layers(&source, &originals);
+    let command = command.refined(untrained, Vec::new(), originals.layout());
+    let mut history = History::default();
+    let mut refined = build();
+    history.execute(&mut refined, Box::new(command));
+    assert_eq!(live(&refined), live(&plain));
+    for i in live(&plain) {
+        assert_eq!(refined.splats().positions[i], plain.splats().positions[i]);
+        assert_eq!(refined.splats().scales[i], plain.splats().scales[i]);
+        assert_eq!(refined.splats().sh_dc[i], plain.splats().sh_dc[i]);
+        let rest = |d: &Document| d.splats().sh_rest[i * REST..(i + 1) * REST].to_vec();
+        for (a, b) in rest(&refined).iter().zip(rest(&plain)) {
+            assert!((a - b).abs() < 1e-6, "{a} {b}");
+        }
+    }
+
+    // Dropping one of those kept: it's deleted too, and undo restores all.
+    let dropped = same[0].indices[0];
+    let kept = same.iter().map(|l| {
+        let keep: Vec<usize> = (0..l.indices.len())
+            .filter(|&k| l.indices[k] != dropped)
+            .collect();
+        let picks: Vec<u32> = keep.iter().map(|&k| k as u32).collect();
+        (
+            keep.iter().map(|&k| l.indices[k]).collect(),
+            l.kept.subset(&picks),
+        )
+    });
+    let source = DecimateSource::gather(&doc).unwrap();
+    let command = source
+        .decimate(&settings, &Progress::default())
+        .unwrap()
+        .refined(kept, vec![dropped], originals.layout());
+    assert_eq!(command.kept(), live(&plain).len() - 1);
+    let mut doc2 = build();
+    let mut history = History::default();
+    history.execute(&mut doc2, Box::new(command));
+    assert!(doc2.states()[dropped as usize].is_deleted());
+    assert_eq!(live(&doc2).len(), live(&plain).len() - 1);
+    history.undo(&mut doc2);
+    assert_eq!(live(&doc2).len(), 201);
+    assert_eq!(doc2.splats().positions, original.positions);
+    assert_eq!(doc2.splats().sh_rest, original.sh_rest);
+}
+
+/// A splat's 3D filter is baked into it for training, and the refined
+/// splats written back have none left, as the document still has filters.
+#[test]
+fn a_refine_bakes_in_the_3d_filter() {
+    let mut doc = doc_of(&grid(6, 0.1));
+    // Far from the rest, with a filter: in no group.
+    let mut lone = doc_of(&[S::at(Vec3::splat(50.0))]).splats().clone();
+    lone.filter_3d = Some(vec![0.05]);
+    let mut cloud = doc.splats().clone();
+    cloud.filter_3d = Some(vec![0.0; cloud.len()]);
+    cloud.append(&lone);
+    doc = Document::new(cloud, "test");
+    let source = DecimateSource::gather(&doc).unwrap();
+    let originals = source.originals(&doc);
+    let command = source.decimate(&count(10), &Progress::default()).unwrap();
+    let layers = command.refine_layers(&source, &originals);
+    let l = &layers[0];
+    let k = l
+        .indices
+        .iter()
+        .position(|&i| i == 36)
+        .expect("the lone splat");
+    assert!(l.kept.filter_3d.is_none());
+    let (scale, dim) = apply_filter_3d(doc.splats().scales[36], 0.05);
+    assert_eq!(l.kept.scales[k], <[f32; 3]>::from(scale.ln()));
+    let alpha = sigmoid(l.kept.opacities[k]);
+    assert!((alpha - 0.5 * dim).abs() < 1e-5, "{alpha}");
+    assert_eq!(originals_filter(&l.originals), Some(0.05));
+
+    let trained = layers.iter().map(|l| (l.indices.clone(), l.kept.clone()));
+    assert!(originals.layout().filter);
+    let command = command.refined(trained, Vec::new(), originals.layout());
+    History::default().execute(&mut doc, Box::new(command));
+    assert_eq!(doc.splats().filter_3d.as_ref().unwrap()[36], 0.0);
+    assert_eq!(doc.splats().scales[36], <[f32; 3]>::from(scale.ln()));
+}
+
+/// The filter of the last of `cloud`'s splats.
+fn originals_filter(cloud: &SplatCloud) -> Option<f32> {
+    cloud.filter_3d.as_ref().and_then(|f| f.last().copied())
+}

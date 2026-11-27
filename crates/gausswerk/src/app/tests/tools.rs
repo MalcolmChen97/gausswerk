@@ -269,9 +269,22 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     finish_job(&mut harness);
     harness.step();
     let status = harness.state().status.clone();
+    eprintln!("{status}");
     assert!(status.starts_with("Merged"), "{status}");
-    // Half the splats by default, and the sphere still covers the middle.
-    assert_eq!(doc(&harness).live_count(), 10_000);
+    // Refined by default, closer to the splats before merging after than
+    // before: "Refined: a → b dB on views it wasn't trained on."
+    let psnr: Vec<f64> = status
+        .split_once("Refined: ")
+        .map(|(_, r)| r.split(" dB").next().unwrap_or(""))
+        .unwrap_or_else(|| panic!("not refined: {status}"))
+        .split(" → ")
+        .map(|v| v.parse().expect("a PSNR"))
+        .collect();
+    assert!(psnr[1] > psnr[0] + 1.0, "{status}");
+    // Half the splats by default (fewer if training turned some
+    // see-through), and the sphere still covers the middle.
+    let live = doc(&harness).live_count();
+    assert!((9_900..=10_000).contains(&live), "{live}");
     shot(&mut harness, "70_decimated_sphere");
     assert!(is_red(pixel_at(&mut harness, center)));
 
@@ -286,7 +299,9 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
 /// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1), `GAUSSWERK_TEST_TARGET`
 /// (`x,y,z`, the point the views orbit), `GAUSSWERK_TEST_PITCH` (radians, 0),
 /// `GAUSSWERK_TEST_YAWS` (`a,b,..` in radians: the views, `0,1.6,3.14` by default),
-/// `GAUSSWERK_TEST_SHOTS=<dir>` saves the views.
+/// `GAUSSWERK_TEST_SHOTS=<dir>` saves the views, `GAUSSWERK_TEST_REFINE=1`
+/// decimates through the panel, refining (its default), rather than merging
+/// alone.
 ///
 /// PSNR is over the pixels either image shows splats in, so empty background
 /// doesn't count.
@@ -344,15 +359,33 @@ fn real_splats_decimate() {
         color_detail: env("GAUSSWERK_TEST_COLOR", 2.0),
     };
     let t = std::time::Instant::now();
-    let source = gw_op_decimate::DecimateSource::gather(doc(&harness)).unwrap();
-    let command = source.decimate(&settings, &Default::default()).unwrap();
-    eprintln!(
-        "{:.2?}: {} → {} splats",
-        t.elapsed(),
-        command.decimated(),
-        command.kept()
-    );
-    harness.state_mut().execute(Box::new(command));
+    if std::env::var("GAUSSWERK_TEST_REFINE").is_ok_and(|v| v == "1") {
+        open_panel(&mut harness, "Decimate");
+        move_dialog_aside(&mut harness, "Decimate");
+        set_drag_value(&mut harness, 50.0, share * 100.0);
+        set_drag_value(&mut harness, 2.0, settings.color_detail);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate")
+            .click();
+        harness.run_steps(2);
+        // A real scene's refine takes longer than `finish_job` waits.
+        while harness.state().jobs.running().is_some() {
+            harness.step();
+        }
+        harness.step();
+        eprintln!("{:.2?}: {}", t.elapsed(), harness.state().status);
+        close_dialog(&mut harness, "Decimate");
+    } else {
+        let source = gw_op_decimate::DecimateSource::gather(doc(&harness)).unwrap();
+        let command = source.decimate(&settings, &Default::default()).unwrap();
+        eprintln!(
+            "{:.2?}: {} → {} splats",
+            t.elapsed(),
+            command.decimated(),
+            command.kept()
+        );
+        harness.state_mut().execute(Box::new(command));
+    }
     let after = shoot(&mut harness, "after");
 
     // PSNR over the viewport's scene pixels, per view and over all.
@@ -383,6 +416,30 @@ fn real_splats_decimate() {
         count += n;
     }
     eprintln!("all views: {:.2} dB", psnr(total, count));
+}
+
+/// Types `value` into the drag value showing `now` (a slider's): focused,
+/// it selects its text, so the typing replaces it.
+fn set_drag_value(harness: &mut Harness<'_, GausswerkApp>, now: f32, value: f32) {
+    let shows = |node: &egui_kittest::Node<'_>| {
+        node.value()
+            .and_then(|v| v.split_whitespace().next()?.parse::<f32>().ok())
+            .is_some_and(|v| (v - now).abs() < 1e-3)
+    };
+    harness
+        .get_all_by_role(egui::accesskit::Role::SpinButton)
+        .find(|node| shows(node))
+        .unwrap_or_else(|| panic!("no drag value shows {now}"))
+        .focus();
+    harness.step();
+    harness
+        .get_all_by_role(egui::accesskit::Role::SpinButton)
+        .find(|node| shows(node))
+        .expect("still there")
+        .type_text(&value.to_string());
+    harness.step();
+    key(harness, Key::Enter, Modifiers::NONE);
+    harness.step();
 }
 
 /// Display color (view-independent) of the grid splat nearest (x, y).

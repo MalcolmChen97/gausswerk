@@ -1,14 +1,16 @@
-//! Where the training views look from: all around what's baked, and
-//! closer in.
+//! Where a refine's training views look from ([`gw_plugin_api::RefineRequest`]):
+//! all around what's trained ([`cameras_around`]), and closer in
+//! ([`cameras_closer`], keeping out of a [`Surface`] that stands in for
+//! what's trained: a mesh, or splats' centers).
 //!
 //! Views from one distance teach the splats to look right from there
 //! alone. Their soft edges, stacked along grazing lines of sight, make the
 //! silhouette a couple of the views' pixels too wide, and the training's
 //! way of narrowing it is to sink the splats into the surface: from closer,
 //! where a pixel is smaller, they then look shrunk. Views from closer show
-//! the mesh's own silhouette at a finer scale and hold the splats out, so
-//! that they look right from both. (Keeping the splats from moving off the
-//! surface, wholly or in part, stops the sinking too, but then nothing
+//! the surface's own silhouette at a finer scale and hold the splats out,
+//! so that they look right from both. (Keeping the splats from moving off
+//! the surface, wholly or in part, stops the sinking too, but then nothing
 //! narrows the silhouette from any distance, and the training gains next
 //! to nothing.)
 
@@ -33,14 +35,20 @@ const CLOSER: f32 = 3.0;
 /// The surface stand-in's spacing, as a part of the close views' distance:
 /// finer finds narrower gaps between parts to look through.
 const DETAIL: f32 = 16.0;
-/// The stand-in's points per square spacing.
+/// A mesh's stand-in's points per square spacing.
 const DENSITY: f32 = 4.0;
-/// The most points the stand-in has, however large the surface.
-const MAX_POINTS: f32 = 200_000.0;
-/// How far from a stand-in point the surface can be, in spacings. The
+/// The most points a stand-in has, however large the surface.
+const MAX_POINTS: usize = 200_000;
+/// How far from a stand-in point the surface can be, in spacings. A mesh's
 /// points are at random, so this is a likelihood: that a spot has none
 /// within is e^(-π · COVER² · DENSITY), about e^-50.
 const COVER: f32 = 2.0;
+/// The share of a stand-in's points from points (splats' centers) whose
+/// nearest neighbour is nearer than its cover reaches: the rest are where
+/// the points are sparse, their gaps taken for open space.
+const COVERED: f32 = 0.95;
+/// Points measured for [`COVERED`].
+const MEASURED: usize = 2_000;
 /// Close cameras keep at least this part of their distance from every
 /// surface: one right beside the camera would fill the view.
 const CLEARANCE: f32 = 0.25;
@@ -86,35 +94,34 @@ pub fn cameras_around(
         .collect()
 }
 
-/// Up to `count` cameras closer in than `far` (`cameras_around`'s, made
-/// around `bounds` with pixels `pixel` wide at its center), for the visible
-/// meshes of `scene` shown with transform `model`, `area` in all.
+/// How far [`cameras_closer`]'s cameras are from what they look at, for
+/// far cameras like `far` ([`cameras_around`]'s, with pixels `pixel` wide
+/// at the bounds' center): where their pixels are a `CLOSER`th of that.
+/// `None` without far cameras.
+pub fn close_distance(far: &[ViewCamera], pixel: f32) -> Option<f32> {
+    let first = far.first()?;
+    Some(first.height as f32 * pixel / CLOSER / (2.0 * (FOV * 0.5).tan()))
+}
+
+/// Up to `count` cameras closer in than `far` (made around `bounds`), each
+/// `distance` ([`close_distance`]) from what it looks at on `surface`.
 ///
-/// Each is a far camera moved in along one of its lines of sight, to where
-/// its pixels are a `CLOSER`th of `pixel` at what the line meets first. The
-/// line between the far camera and that is free of the mesh, so the close
-/// one is outside every part and sees what it looks at unblocked, however
-/// the parts stand about each other. They're picked spread out over what
-/// they look at.
+/// Each is a far camera moved in along one of its lines of sight, to that
+/// distance from what the line meets first. The line between the far
+/// camera and that is free of the surface, so the close one is outside
+/// every part and sees what it looks at unblocked, however the parts stand
+/// about each other. They're picked spread out over what they look at.
 pub fn cameras_closer(
-    scene: &MeshScene,
-    model: Mat4,
-    area: f32,
+    surface: &Surface,
     bounds: (Vec3, Vec3),
     far: &[ViewCamera],
     count: usize,
-    pixel: f32,
+    distance: f32,
 ) -> Vec<ViewCamera> {
-    let Some(first) = far.first() else {
-        return Vec::new();
-    };
-    if count == 0 || area.is_nan() || area <= 0.0 {
+    if far.is_empty() || count == 0 || distance.is_nan() || distance <= 0.0 {
         return Vec::new();
     }
-    let distance = first.height as f32 * pixel / CLOSER / (2.0 * (FOV * 0.5).tan());
-    let spacing = (distance / DETAIL).max((DENSITY * area / MAX_POINTS).sqrt());
-    let surface = StandIn::new(surface_points(scene, model, spacing), spacing);
-    closer(&surface, bounds, far, count, distance)
+    closer(surface, bounds, far, count, distance)
 }
 
 /// Points at random on the visible meshes of `scene` shown with transform
@@ -150,15 +157,62 @@ fn surface_points(scene: &MeshScene, model: Mat4, spacing: f32) -> Vec<Vec3> {
     points
 }
 
-/// The surface as points about `spacing` apart, for finding how far a line
-/// of sight goes before it meets it.
-struct StandIn {
+/// A surface as points about a spacing apart, for finding how far a line
+/// of sight goes before it meets it: what [`cameras_closer`] keeps out of
+/// and looks at.
+pub struct Surface {
     points: Vec<Vec3>,
     tree: KdTree,
     spacing: f32,
 }
 
-impl StandIn {
+impl Surface {
+    /// The visible meshes of `scene` shown with transform `model` (`area`
+    /// in all), fine enough for cameras `distance` from them
+    /// ([`close_distance`]). `None` if there's no area.
+    pub fn of_mesh(scene: &MeshScene, model: Mat4, area: f32, distance: f32) -> Option<Self> {
+        if area.is_nan() || area <= 0.0 {
+            return None;
+        }
+        let spacing = (distance / DETAIL).max((DENSITY * area / MAX_POINTS as f32).sqrt());
+        Some(Self::new(surface_points(scene, model, spacing), spacing))
+    }
+
+    /// What `points` lie on (splats' centers), for cameras `distance` from
+    /// it: up to `MAX_POINTS` of them, spread over all, their gaps up to the
+    /// `COVERED` share of their nearest neighbours' distances taken for
+    /// surface. `None` without points.
+    pub fn of_points(points: &[Vec3], distance: f32) -> Option<Self> {
+        if points.is_empty() {
+            return None;
+        }
+        // Every so many, from a place of its own in each run.
+        let every = points.len().div_ceil(MAX_POINTS);
+        let kept: Vec<Vec3> = (0..points.len().div_ceil(every))
+            .filter_map(|k| {
+                let skip = (random(k as u32, 1)[0] * every as f32) as usize;
+                points.get(k * every + skip.min(every - 1))
+            })
+            .copied()
+            .collect();
+        let mut surface = Self::new(kept, 0.0);
+        let measured = surface.points.len().min(MEASURED);
+        let mut gaps: Vec<f32> = (0..measured)
+            .filter_map(|k| {
+                let i = k * surface.points.len() / measured;
+                let mut near = Nearest::<1>::default();
+                surface.tree.nearest(surface.points[i], i as u32, &mut near);
+                let j = near.ids().next()?;
+                Some(surface.points[j as usize].distance(surface.points[i]))
+            })
+            .collect();
+        gaps.sort_by(f32::total_cmp);
+        let at = ((gaps.len() as f32 * COVERED) as usize).min(gaps.len().saturating_sub(1));
+        let gap = gaps.get(at).copied().unwrap_or(0.0);
+        surface.spacing = (gap / COVER).max(distance / DETAIL);
+        Some(surface)
+    }
+
     fn new(points: Vec<Vec3>, spacing: f32) -> Self {
         let ids = (0u32..).zip(&points).map(|(i, &p)| (p, i)).collect();
         Self {
@@ -196,10 +250,9 @@ impl StandIn {
     }
 }
 
-/// [`cameras_closer`] on `surface`, each camera `distance` from what it
-/// looks at.
+/// [`cameras_closer`], with cameras to move in.
 fn closer(
-    surface: &StandIn,
+    surface: &Surface,
     (lo, hi): (Vec3, Vec3),
     far: &[ViewCamera],
     count: usize,
@@ -362,11 +415,10 @@ mod tests {
         (lo - p).max(p - hi).max(Vec3::ZERO).length()
     }
 
-    #[test]
-    fn close_cameras_see_what_they_look_at_from_outside_every_part() {
-        // A block in a ring of pillars, under a lid on four legs: lines of
-        // sight between the pillars and under the lid, and pieces in the way
-        // of most of them.
+    /// A block in a ring of pillars, under a lid: lines of sight between
+    /// the pillars and under the lid, and pieces in the way of most of
+    /// them.
+    fn pillars() -> Vec<(Vec3, Vec3)> {
         let mut parts = vec![
             (Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)),
             (Vec3::new(-1.6, 1.6, -1.6), Vec3::new(1.6, 1.9, 1.6)),
@@ -376,21 +428,84 @@ mod tests {
             let c = Vec3::new(a.cos(), 0.0, a.sin()) * 1.2;
             parts.push((c - Vec3::new(0.1, 0.0, 0.1), c + Vec3::new(0.1, 1.6, 0.1)));
         }
+        parts
+    }
+
+    #[test]
+    fn close_cameras_see_what_they_look_at_from_outside_every_part() {
+        let parts = pillars();
         let scene = boxes(&parts);
         let area = surface_area(&scene, Mat4::IDENTITY);
         let bounds = scene.bounds(Mat4::IDENTITY).expect("bounds");
         let pixel = 0.01;
         let far = cameras_around(bounds.0, bounds.1, Vec3::Y, 32, pixel, 4096);
-        let close = cameras_closer(&scene, Mat4::IDENTITY, area, bounds, &far, 32, pixel);
+        let distance = close_distance(&far, pixel).expect("far cameras");
+        let surface = Surface::of_mesh(&scene, Mat4::IDENTITY, area, distance).expect("area");
+        let close = cameras_closer(&surface, bounds, &far, 32, distance);
+        check_close(&parts, &close, distance);
+    }
+
+    /// As from a mesh, from splats' centers: unevenly spread (denser on
+    /// the block than on the pillars and lid, as a capture's are where
+    /// it's seen most), and more than a stand-in holds, so it keeps some.
+    #[test]
+    fn close_cameras_keep_out_of_points_as_of_a_mesh() {
+        let parts = pillars();
+        let scene = boxes(&parts);
+        let bounds = scene.bounds(Mat4::IDENTITY).expect("bounds");
+        let block = parts[0];
+        let mut centers = surface_points(&scene, Mat4::IDENTITY, 0.004);
+        centers.retain(|&p| gap(p, block) < 1e-4 || random(p.x.to_bits(), p.z.to_bits())[0] < 0.3);
+        assert!(centers.len() > MAX_POINTS, "{}", centers.len());
+        let pixel = 0.01;
+        let far = cameras_around(bounds.0, bounds.1, Vec3::Y, 32, pixel, 4096);
+        let distance = close_distance(&far, pixel).expect("far cameras");
+        let surface = Surface::of_points(&centers, distance).expect("points");
+        assert!(surface.points.len() <= MAX_POINTS);
+        let close = cameras_closer(&surface, bounds, &far, 32, distance);
+        check_close(&parts, &close, distance);
+    }
+
+    /// Points further apart than the close views' detail (large splats)
+    /// cover the gaps between them: a line of sight through a gap meets
+    /// the surface, and one beside it doesn't. A few close together (small
+    /// splats in a corner) don't make the rest's gaps open, nor do a few
+    /// far from all (floaters) close everything.
+    #[test]
+    fn sparse_points_cover_their_gaps() {
+        let step = 0.5;
+        let mut points: Vec<Vec3> = (0..20)
+            .flat_map(|x| (0..20).map(move |z| Vec3::new(x as f32, 0.0, z as f32) * step))
+            .collect();
+        points.extend((0..10).map(|k| Vec3::new(0.001 * k as f32, 0.0, 0.0)));
+        points.extend((0..5).map(|k| Vec3::new(100.0 * k as f32, 50.0, 0.0)));
+        let distance = 1.0;
+        let surface = Surface::of_points(&points, distance).expect("points");
+        let cover = surface.spacing * COVER;
+        assert!(
+            cover >= step && cover < 2.0 * step,
+            "{cover} for points {step} apart"
+        );
+        // Down through the middle of a square of four points, and beside
+        // the grid.
+        let between = Vec3::new(5.25, 3.0, 5.25);
+        assert!(surface.hit(between, Vec3::NEG_Y, 6.0).is_some());
+        let beside = Vec3::new(-3.0, 3.0, 5.25);
+        assert!(surface.hit(beside, Vec3::NEG_Y, 6.0).is_none());
+    }
+
+    /// That `close` are 32 cameras `distance` from what they look at on
+    /// `parts`, outside each and with none in the way, looking at places
+    /// spread out.
+    fn check_close(parts: &[(Vec3, Vec3)], close: &[ViewCamera], distance: f32) {
         assert_eq!(close.len(), 32);
-        let distance = far[0].height as f32 * pixel / CLOSER / (2.0 * (FOV * 0.5).tan());
         let mut looked_at = Vec::new();
-        for camera in &close {
+        for camera in close {
             let world = camera.view.inverse();
             let eye = world.w_axis.truncate();
             let ahead = -world.z_axis.truncate();
             let target = eye + ahead * distance;
-            for &part in &parts {
+            for &part in parts {
                 assert!(
                     gap(eye, part) > CLEARANCE * distance,
                     "{eye} is too near {part:?}"

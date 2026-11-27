@@ -8,11 +8,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use gw_core::Command;
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
+use gw_core::{Command, SplatCloud};
 
-use crate::EditorContext;
+use crate::{EditorContext, RefineRequest};
 
 /// What a finished job hands back to the app. Build it with the struct
 /// update syntax, `JobOutput { command, message, ..Default::default() }`,
@@ -26,6 +26,96 @@ pub struct JobOutput {
     /// What to do on the UI thread once `command` is made; set it with
     /// [`JobOutput::then`].
     pub follow_up: Option<FollowUp>,
+    /// Splats to train on the GPU before the job ends, whose `then` makes
+    /// the job's output in this one's place; set it with
+    /// [`JobOutput::refine`].
+    pub refine: Option<SplatRefine>,
+}
+
+/// Training splats on the GPU against views of other splats, so that drawn
+/// together they look like those: where they overlap their colors and
+/// opacities settle, and edges and silhouettes sharpen. A job's work asks
+/// for it with [`JobOutput::refine`]; Decimate refines its merged splats
+/// against views of the splats before merging.
+///
+/// `#[non_exhaustive]`: build it with [`SplatRefine::new`].
+#[non_exhaustive]
+pub struct SplatRefine {
+    /// What to train, one after another: each its own splats, views and
+    /// space.
+    pub parts: Vec<RefinePart>,
+    /// The share of the job's progress the training runs over (from, to):
+    /// the work reports up to the first, and `then` from the second on.
+    pub progress: [f32; 2],
+    pub then: RefineThen,
+}
+
+/// Makes a refined job's output from what each of its parts made of its
+/// splats, in their order, in the background like a [`Job`]'s work (with
+/// the rest of the job's progress to report to). A refine it asks for in
+/// turn fails the job.
+pub type RefineThen =
+    Box<dyn FnOnce(Vec<Refined>, &Progress) -> Result<JobOutput, JobError> + Send + 'static>;
+
+/// Splats to train, and what they're to look like: other splats, drawn as
+/// they are (no layer transform, color adjustment, crop or relighting)
+/// from the request's cameras, in the same space as the splats. Trained
+/// splats keep their SH degree.
+///
+/// `#[non_exhaustive]`: build it with [`RefinePart::new`].
+#[non_exhaustive]
+pub struct RefinePart {
+    pub splats: SplatCloud,
+    pub target: SplatCloud,
+    pub request: RefineRequest,
+}
+
+impl RefinePart {
+    /// `splats` trained against views of `target` as `request` says.
+    pub fn new(splats: SplatCloud, target: SplatCloud, request: RefineRequest) -> Self {
+        Self {
+            splats,
+            target,
+            request,
+        }
+    }
+}
+
+/// What a [`RefinePart`]'s training made of its splats.
+#[non_exhaustive]
+pub struct Refined {
+    /// The splats left visible: those trained fainter than the renderer
+    /// draws are left out.
+    pub splats: SplatCloud,
+    /// Each one's index in the part's splats.
+    pub kept: Vec<u32>,
+    /// How close the splats came to the views, before and after training:
+    /// PSNR in dB over the views held out ([`RefineRequest::cameras`]),
+    /// `None` when there were too few to hold any out.
+    pub psnr: Option<[f64; 2]>,
+}
+
+impl Refined {
+    /// What training `splats` made (for tests, and code that stands in for
+    /// the app).
+    pub fn new(splats: SplatCloud, kept: Vec<u32>, psnr: Option<[f64; 2]>) -> Self {
+        Self { splats, kept, psnr }
+    }
+}
+
+impl SplatRefine {
+    /// Training `parts`, over the job's progress from 0.5 on, then `then`
+    /// from 0.95.
+    pub fn new(
+        parts: Vec<RefinePart>,
+        then: impl FnOnce(Vec<Refined>, &Progress) -> Result<JobOutput, JobError> + Send + 'static,
+    ) -> Self {
+        Self {
+            parts,
+            progress: [0.5, 0.95],
+            then: Box::new(then),
+        }
+    }
 }
 
 /// Work a finished job leaves for the UI thread, run with the editor's
@@ -49,6 +139,15 @@ impl JobOutput {
         Self {
             follow_up: Some(Box::new(f)),
             ..self
+        }
+    }
+
+    /// No edit yet: the app trains `refine`'s splats on the GPU, then its
+    /// `then` makes the job's output.
+    pub fn refine(refine: SplatRefine) -> Self {
+        Self {
+            refine: Some(refine),
+            ..Default::default()
         }
     }
 }

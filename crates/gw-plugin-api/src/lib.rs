@@ -42,7 +42,7 @@ pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
     FolderJob, FolderWork, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
-    ViewJob, ViewRequest, ViewSink,
+    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink,
 };
 pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;
@@ -1284,12 +1284,13 @@ impl BakeFinish {
     }
 }
 
-/// Training a bake's splats on the GPU against views of the mesh layer,
-/// lit as the splats are baked, so that drawn together they look like it:
-/// where splats overlap their colors and opacities settle, and edges and
-/// silhouettes sharpen. What a [`BakeFinish`] asks for after its `then`.
-/// The job's message says how close the splats came, on the views held
-/// out of the training.
+/// How to train splats on the GPU against views, so that drawn together
+/// they look like what the views show: where splats overlap their colors
+/// and opacities settle, and edges and silhouettes sharpen. A
+/// [`BakeFinish`] asks for it after its `then`, against views of the mesh
+/// layer lit as the splats are baked (the job's message says how close the
+/// splats came, on the views held out of the training); a [`RefinePart`]
+/// against views of other splats. `gw_plugin_kit::views` picks cameras.
 ///
 /// Build it from [`RefineRequest::new`] with the struct update syntax,
 /// `RefineRequest { steps: 300, ..RefineRequest::new(cameras) }`, so that

@@ -431,6 +431,18 @@ The splats are drawn as captured: placed and cropped as in the viewport, without
 scene's lighting, exposure or tints. For a capture's photos, `gw_io::capture::CaptureViews`
 makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh`.
 
+### Training splats to look like others
+
+A job's work can hand back `JobOutput::refine(SplatRefine::new(parts, then))` instead of
+an edit: the app trains each `RefinePart`'s splats on the GPU against views of its
+target splats, drawn as they are from the part's `RefineRequest::new(cameras)`, then runs
+`then` in the background on what came of them (`Refined`: the splats left, which of
+yours they are, and PSNR before and after) for the job's output. Decimate refines its
+merged splats against views of the splats before merging, a layer at a time in the
+layer's space (`crates/plugins/decimate/src/refine.rs`). The kit's `views` places
+cameras all around what's trained and closer in, keeping out of a `Surface` of a mesh or
+of splat centers.
+
 ## Drawing in the scene
 
 `ctx.painter()` draws flat over the viewport. `ctx.scene()` (a `ScenePainter`) draws lines,
@@ -488,6 +500,9 @@ In `gw-plugin-kit`:
   should always say what it waits for), `advanced` (a closed section for the settings
   most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
   `active_mesh_layer` (the active layer if it's a mesh layer, or a hint to make one active).
+- `views`: where a refine's views look from: `cameras_around` a box, and
+  `cameras_closer` in, outside a `Surface` (`of_mesh`, `of_points`), `close_distance`
+  from them.
 
 ## Testing
 

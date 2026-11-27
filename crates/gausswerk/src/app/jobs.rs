@@ -1,7 +1,8 @@
 //! Runs background jobs (see `gw_plugin_api::Job`): CPU work on a worker
 //! thread, mesh bakes as GPU batches sent and read back frame by frame, and
-//! view jobs: views of the splats drawn a few a frame, then CPU work on them.
-//! The app polls the running job once a frame. One job runs at a time, and
+//! view jobs: views of the splats drawn a few a frame, then CPU work on them;
+//! after any of them, the splats a job's output asks to refine trained on
+//! the GPU (`refine`). The app polls the running job once a frame. One job runs at a time, and
 //! the document isn't edited meanwhile (`GausswerkApp::can_edit`).
 
 use eframe::{egui, egui_wgpu};
@@ -18,9 +19,12 @@ use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::views::ViewRenders;
 use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
 
+use self::refine::RefineTask;
 use super::edit::layer_params;
 use super::frame::MeshCaches;
 use crate::viewport::ViewportResources;
+
+mod refine;
 
 /// Work running away from the UI thread: on a worker thread (`crate::threads`),
 /// or in the single-threaded web build on the UI thread one poll after it
@@ -90,6 +94,8 @@ enum Task {
     Work(Background<Result<JobOutput, JobError>>),
     Bake(Box<BakeTask>),
     Views(Box<ViewTask>),
+    /// A job's output asked for a refine ([`gw_plugin_api::SplatRefine`]).
+    Refine(Box<RefineTask>),
 }
 
 struct Running {
@@ -240,6 +246,18 @@ impl Jobs {
                     .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
                 Task::Bake(bake) => bake.poll(ctx, render_state, &running.handle),
                 Task::Views(views) => views.poll(ctx, render_state, &running.handle),
+                Task::Refine(refine) => refine.poll(ctx, render_state, &running.handle),
+            };
+            let result = match result {
+                // Trained on the GPU before it ends, whatever ran first.
+                Some(Ok(JobOutput {
+                    refine: Some(refine),
+                    ..
+                })) if !matches!(running.task, Task::Refine(_)) => {
+                    running.task = Task::Refine(Box::new(RefineTask::new(refine)));
+                    None
+                }
+                result => result,
             };
             let Some(result) = result else {
                 // Show the progress moving; the GPU needs polling anyway.

@@ -4,8 +4,6 @@
 //! in its finish, and the app refines them against views of the mesh from
 //! cameras the panel picks ([`views`]).
 
-mod views;
-
 use gw_core::bake::{spacing_for_budget, surface_area};
 use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
@@ -17,6 +15,7 @@ use gw_plugin_api::{
 use gw_plugin_api::{egui, gw_core};
 
 use gw_plugin_kit::PerEdit;
+use gw_plugin_kit::views::{self, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Mesh to Splats plugin.
@@ -267,15 +266,12 @@ impl BakePanel {
         let pixel = 0.5 * spacing_for_budget(area, self.budget);
         let [views, close] = view_counts(self.steps);
         let mut cameras = views::cameras_around(lo, hi, up, views, pixel, self.view_size);
-        cameras.extend(views::cameras_closer(
-            scene,
-            model,
-            area,
-            (lo, hi),
-            &cameras,
-            close,
-            pixel,
-        ));
+        let distance = views::close_distance(&cameras, pixel);
+        let surface = distance.and_then(|d| Surface::of_mesh(scene, model, area, d));
+        if let (Some(surface), Some(distance)) = (surface, distance) {
+            let closer = views::cameras_closer(&surface, (lo, hi), &cameras, close, distance);
+            cameras.extend(closer);
+        }
         Some(RefineRequest {
             steps: self.steps,
             ..RefineRequest::new(cameras)

@@ -1,10 +1,18 @@
 //! The Decimate panel: fewer splats that look as close to the original as
-//! possible, by merging neighbouring ones (see `gw_op_decimate`).
+//! possible, by merging neighbouring ones (see `gw_op_decimate`), then
+//! training what's kept against views of the splats before merging
+//! ([`refine`], on the GPU, which the app runs: `SplatRefine`).
+
+mod refine;
 
 use gw_core::Document;
-use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
-use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
+use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
+use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::{
+    EditorContext, JobError, JobOutput, Panel, PanelCategory, Refined, SplatRefine, egui, gw_core,
+};
+
+use self::refine::{LayerInfo, RefineSettings};
 
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
@@ -29,6 +37,9 @@ pub struct DecimatePanel {
     by_count: bool,
     percent: f32,
     count: usize,
+    /// Train the splats kept against views of those decimated.
+    refine: bool,
+    refine_settings: RefineSettings,
     /// The number of visible, unlocked splats: counting takes a pass over
     /// all splats, too slow to repeat every frame on large scenes.
     visible: PerEdit<usize>,
@@ -42,6 +53,16 @@ impl Default for DecimatePanel {
             by_count: false,
             percent: 50.0,
             count: 1_000_000,
+            refine: true,
+            refine_settings: RefineSettings {
+                // As Mesh to Splats refines: training still gains past
+                // this, but slowly for the time it takes.
+                steps: 1000,
+                // High, so that large budgets still get about two pixels
+                // a splat: views are drawn as they're needed, so their
+                // size costs time rather than memory.
+                view_size: 4096,
+            },
             visible: PerEdit::default(),
             job: PanelJob::default(),
         }
@@ -69,39 +90,123 @@ impl DecimatePanel {
     }
 
     /// Gathers the splats here (that needs the document) and merges them in
-    /// a background job.
+    /// a background job, then has the app refine them if that's on.
     fn decimate(&mut self, ctx: &mut EditorContext<'_>) {
-        let Some(source) = DecimateSource::gather(ctx.document()) else {
+        let doc = ctx.document();
+        let Some(source) = DecimateSource::gather(doc) else {
             return;
         };
         let settings = DecimateSettings {
             budget: self.budget(),
             ..self.settings
         };
+        let refining = self.refine.then(|| {
+            let world_up = ctx.camera().up_frame * Vec3::Y;
+            let layers = (0..doc.layers().len())
+                .map(|layer| LayerInfo {
+                    layer,
+                    up: doc
+                        .layer_matrix(layer)
+                        .inverse()
+                        .transform_vector3(world_up)
+                        .normalize_or(Vec3::Y),
+                    capture: doc.layers()[layer].capture.clone(),
+                })
+                .collect::<Vec<_>>();
+            (source.originals(doc), layers, self.refine_settings)
+        });
         let handle = ctx.run_job("Decimate", move |progress| {
-            let command = source.decimate(&settings, progress)?;
-            let (before, after) = (command.decimated(), command.kept());
-            if after == before {
+            let merging = match refining {
+                Some(_) => progress.span(0.0, 0.45),
+                None => progress.span(0.0, 1.0),
+            };
+            let command = source.decimate_in(&settings, merging)?;
+            if command.kept() == command.decimated() {
                 return Ok(JobOutput {
                     command: None,
                     message: "Nothing to merge: already within the budget.".into(),
                     ..Default::default()
                 });
             }
-            let message = format!(
-                "Merged {} splats into {} ({:.1} %).",
-                format_count(before),
-                format_count(after),
-                after as f64 / before as f64 * 100.0
-            );
-            Ok(JobOutput {
-                command: Some(Box::new(command)),
-                message,
-                ..Default::default()
-            })
+            let Some((originals, infos, refine)) = refining else {
+                let message = merged_message(&command, None);
+                return Ok(JobOutput {
+                    command: Some(Box::new(command)),
+                    message,
+                    ..Default::default()
+                });
+            };
+            let layout = originals.layout();
+            let layers = command.refine_layers(&source, &originals);
+            // Only the parts' copies are needed from here on.
+            drop((source, originals));
+            let indices: Vec<Vec<u32>> = layers.iter().map(|l| l.indices.clone()).collect();
+            let parts = layers
+                .into_iter()
+                .map(|l| {
+                    let info = infos.iter().find(|i| i.layer == l.layer);
+                    refine::part(l, info, refine)
+                })
+                .collect();
+            Ok(JobOutput::refine(SplatRefine::new(
+                parts,
+                move |refined, _| refined_output(command, &indices, refined, layout),
+            )))
         });
         self.job.start(handle);
     }
+}
+
+/// The edit a refine's `refined` splats make of `command`'s, each part's
+/// kept splats being at `indices` in the document.
+fn refined_output(
+    command: DecimateSplats,
+    indices: &[Vec<u32>],
+    refined: Vec<Refined>,
+    layout: Layout,
+) -> Result<JobOutput, JobError> {
+    let mut dropped = Vec::new();
+    let mut psnr = Vec::new();
+    let trained: Vec<(Vec<u32>, gw_core::SplatCloud)> = indices
+        .iter()
+        .zip(refined)
+        .map(|(indices, r)| {
+            let mut left = vec![true; indices.len()];
+            for &k in &r.kept {
+                left[k as usize] = false;
+            }
+            dropped.extend((0..indices.len()).filter(|&k| left[k]).map(|k| indices[k]));
+            psnr.extend(r.psnr);
+            let kept = r.kept.iter().map(|&k| indices[k as usize]).collect();
+            (kept, r.splats)
+        })
+        .collect();
+    let command = command.refined(trained, dropped, layout);
+    let measured = (!psnr.is_empty()).then(|| {
+        let n = psnr.len() as f64;
+        let mean = |k: usize| psnr.iter().map(|p| p[k]).sum::<f64>() / n;
+        [mean(0), mean(1)]
+    });
+    let message = merged_message(&command, measured);
+    Ok(JobOutput {
+        command: Some(Box::new(command)),
+        message,
+        ..Default::default()
+    })
+}
+
+/// What `command` merged, and how close a refine of it came if one did.
+fn merged_message(command: &DecimateSplats, refined: Option<[f64; 2]>) -> String {
+    let (before, after) = (command.decimated(), command.kept());
+    let refined = refined.map_or(String::new(), |[from, to]| {
+        format!(" Refined: {from:.1} → {to:.1} dB on views it wasn't trained on.")
+    });
+    format!(
+        "Merged {} splats into {} ({:.1} %).{refined}",
+        format_count(before),
+        format_count(after),
+        after as f64 / before as f64 * 100.0
+    )
 }
 
 impl Panel for DecimatePanel {
@@ -216,6 +321,42 @@ impl DecimatePanel {
                     "How much color differences hold back merging: higher keeps \
                          color edges and texture sharper, 0 merges by shape alone.",
                 );
+                ui.end_row();
+                ui.label("Refine");
+                ui.checkbox(&mut self.refine, "").on_hover_text(
+                    "After merging, trains the splats kept against views of the splats \
+                     before merging, on the GPU, so that drawn together they look like \
+                     those: colors (merged ones are averages), opacities and shapes \
+                     settle where splats overlap, and edges sharpen. The views are from \
+                     all around, closer in, and from the cameras of an attached capture \
+                     that still see the splats. The settings are under Advanced.",
+                );
+                ui.end_row();
+            });
+        widgets::advanced(ui, "decimate advanced", |ui| self.advanced_ui(ui));
+    }
+
+    fn advanced_ui(&mut self, ui: &mut egui::Ui) {
+        let settings = &mut self.refine_settings;
+        egui::Grid::new("decimate advanced settings")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("Refine steps");
+                ui.add(egui::Slider::new(&mut settings.steps, 50..=5000).logarithmic(true))
+                    .on_hover_text(
+                        "Steps of training per layer, each against a fresh view: half \
+                         from all around and above, half from closer in, and the \
+                         capture's cameras besides. A few are held out to measure the \
+                         result.",
+                    );
+                ui.end_row();
+                ui.label("View size");
+                ui.add(egui::Slider::new(&mut settings.view_size, 128..=4096).suffix(" px"))
+                    .on_hover_text(
+                        "The views' largest size across: they're made about two pixels \
+                         a splat, up to this. Smaller trains faster, but splats smaller \
+                         than a pixel train poorly and can turn see-through.",
+                    );
                 ui.end_row();
             });
     }

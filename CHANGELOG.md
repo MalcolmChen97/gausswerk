@@ -17,6 +17,13 @@ only.
   mesh layer are pasted as a layer of their own, with the settings and transform of the
   layer they came from, and selected, ready to move; selected splats and faces are
   copied together.
+- **Decimate refines what it merged** (Refine, on by default): after merging, the splats
+  kept are trained on the GPU against views of the splats before merging, so that
+  colors (a merged splat's were an average), opacities and shapes settle where splats
+  overlap, as Mesh to Splats refines its bake. The views are from all around, closer in,
+  and from the cameras of the layer's capture that still see its splats; the message
+  says how close the result came on views held out of the training. Steps and view size
+  are under Advanced.
 
 ### Changed
 
@@ -139,6 +146,15 @@ only.
 - **A sandboxed plugin's stderr goes to the log on the desktop too**, as on the web: a
   warning a line, tagged with the plugin's file name, rather than straight to the
   console. The desktop app shows the plugin host's warnings by default.
+- **Jobs can train splats to look like others: `JobOutput::refine(SplatRefine::new(parts,
+  then))`.** The app trains each `RefinePart`'s splats on the GPU against views of its
+  target splats from the part's `RefineRequest`, then `then` makes the job's output from
+  what came of them (`Refined`).
+- **Breaking: `JobOutput` gains `refine`**: only code that builds a `JobOutput` without
+  `..Default::default()` needs it (`refine: None`).
+- **The kit's `views`** places a refine's cameras: `cameras_around` a box and
+  `cameras_closer` in, keeping out of a `Surface` of a mesh or of points such as splat
+  centers.
 
 ## 0.4.0
 

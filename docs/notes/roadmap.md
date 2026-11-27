@@ -121,7 +121,8 @@ before a plugin gets rights it wasn't given.
 
 ### Decimate
 
-Asked for after a big-to-small bake came out as polka dots. The refit is done.
+Asked for after a big-to-small bake came out as polka dots. The refit and the refine
+are done.
 
 - The merge cost leaves out view-dependent color (SH rest): highlights merge as readily
   as flat color.
@@ -129,9 +130,15 @@ Asked for after a big-to-small bake came out as polka dots. The refit is done.
   counting area (`AREA_POWER`). Weighting by how large each shows in the views it's seen
   from (a capture's cameras, where there is one) would judge close-ups and far views each
   by their own.
-- Refine the merged splats against views of the original splats, as the mesh bake's
-  Refine does against the mesh: merged colors (DC and SH rest) are averages, which only
-  training fixes.
+- Refine: the trainer projects as plain 3DGS, without the Mip filter, so the views of
+  the original are drawn without it too: a scene viewed with the filter on is fitted to
+  a slightly different look than it shows.
+- Refine: gwcli's `decimate` merges only (the training is on the GPU, in the app).
+- Refine: the capture's cameras are drawn at their photo's size (up to View size), not
+  at a size tied to the splats', and every one that sees enough of the splats is used,
+  however many there are beside the steps.
+- Refine: a decimation over several layers trains them one after another, each for the
+  steps set: the steps could be shared out by their splats.
 
 ### Fill
 
@@ -255,7 +262,7 @@ and the face selection saved in projects, cut, copy and paste of faces.
   summing 64 values while the rest wait) with subgroup operations where the device has
   them, `timing_a_step_at_a_million_splats` to measure. Less GPU memory (about 1 GB at a
   million splats, most of it Adam's moments): f16 moments, or SH rest in f16.
-- Refine: close-ups at more than one distance (`views::CLOSER`), and from where the
+- Refine: close-ups at more than one distance (the kit's `views::CLOSER`), and from where the
   scene's camera has been. With a fresh view every step, steps past 1000 still gain,
   slowly for their time: faster steps (above) would buy more of them.
 - Refine: densify where an edge map of the views is strong (edge-aware densification,

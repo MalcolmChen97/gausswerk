@@ -20,7 +20,7 @@ use gw_render::train::{MeshView, TrainJob, TrainReport, TrainSettings, held_out}
 use gw_render::views::ViewRenders;
 use gw_render::{FrameParams, LayerParams, SplatRenderer};
 
-use super::views::{cameras_around, cameras_closer};
+use gw_plugin_kit::views::{Surface, cameras_around, cameras_closer, close_distance};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -241,14 +241,14 @@ fn cameras(
     // Trained on: the panel's views, from all around and closer in.
     let far = cameras.len();
     let mut trained_on = cameras.clone();
+    let distance = close_distance(&cameras, pixel).expect("far cameras");
+    let surface = Surface::of_mesh(scene, Mat4::IDENTITY, area, distance).expect("area");
     trained_on.extend(cameras_closer(
-        scene,
-        Mat4::IDENTITY,
-        area,
+        &surface,
         (lo, hi),
         &cameras,
         size.close,
-        pixel,
+        distance,
     ));
     eprintln!(
         "{} views, {} of them close, found in {:.2} s",
