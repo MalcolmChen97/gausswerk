@@ -588,6 +588,7 @@ impl TrainViews for Drawn<'_> {
     fn draw(
         &mut self,
         device: &wgpu::Device,
+        _queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         index: usize,
         targets: &ViewTargets<'_>,

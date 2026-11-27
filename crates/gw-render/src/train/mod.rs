@@ -30,6 +30,7 @@
 
 mod camera;
 mod gpu;
+mod splat_views;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +40,7 @@ use gw_core::views::ViewCamera;
 use rayon::prelude::*;
 
 pub use gpu::TrainJob;
+pub use splat_views::SplatViews;
 
 /// The format of [`ViewTargets::colors`].
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -49,17 +51,29 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// Where a [`TrainJob`]'s views come from: each is drawn into the job's
 /// targets as an op needs it, recorded in the op's own commands, so that a
 /// single view is on the GPU at a time, however many there are and however
-/// large. `gw_render::scene::MeshViews` draws a bake's mesh.
+/// large. `gw_render::scene::MeshViews` draws a bake's mesh, [`SplatViews`]
+/// splats.
 pub trait TrainViews {
     /// Records drawing view `index` (of the cameras the job was made with)
     /// into the top-left corner of `targets`, as large as its camera says.
     fn draw(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         index: usize,
         targets: &ViewTargets<'_>,
     );
+
+    /// Whether [`TrainViews::draw`] writes buffers through `queue`. A write
+    /// lands before the next submission's commands, all of them, so the
+    /// job then submits what it has recorded before each draw: otherwise
+    /// the views of one submission would all see the last one's writes.
+    /// Views whose buffers are all written up front can say no, and the
+    /// job submits many ops at once.
+    fn uses_queue(&self) -> bool {
+        false
+    }
 }
 
 /// What [`TrainViews::draw`] draws into: each as large as the job's largest
@@ -97,6 +111,17 @@ impl Default for TrainSettings {
     fn default() -> Self {
         Self { steps: 600 }
     }
+}
+
+/// What a [`TrainJob`] hands back.
+#[derive(Clone, Debug)]
+pub struct Trained {
+    /// The splats left visible (those that trained fainter than the
+    /// renderer draws are left out), with the SH degree they came with.
+    pub cloud: SplatCloud,
+    /// Each one's index in the cloud the job was made with.
+    pub kept: Vec<u32>,
+    pub report: TrainReport,
 }
 
 /// How close the splats came to the views, before and after.
@@ -150,14 +175,19 @@ const BETA1: f32 = 0.9;
 const BETA2: f32 = 0.999;
 const EPSILON: f32 = 1e-15;
 
-/// Adam's step size per parameter (the position's is per splat: unused).
-fn rates() -> [f32; PARAMS] {
+/// Adam's step size per parameter (the position's is per splat: unused),
+/// for splats with `rest` SH coefficients per channel besides the DC: the
+/// ones beyond aren't trained, so they stay zero and the splats keep their
+/// SH degree (a document's splats all have one, which training can't add
+/// to).
+fn rates(rest: usize) -> [f32; PARAMS] {
     let mut rates = [0.0; PARAMS];
     rates[SCALE..SCALE + 3].fill(SCALE_RATE);
     rates[ROTATION..ROTATION + 4].fill(ROTATION_RATE);
     rates[OPACITY] = OPACITY_RATE;
     rates[SH..SH + 3].fill(DC_RATE);
-    rates[SH + 3..].fill(REST_RATE);
+    let trained = rest.min(COEFFICIENTS - 1);
+    rates[SH + 3..SH + 3 * (trained + 1)].fill(REST_RATE);
     rates
 }
 
@@ -267,16 +297,25 @@ fn to_params(cloud: &SplatCloud) -> Vec<f32> {
     params
 }
 
-/// Splats made of [`PARAMS`] floats each, with degree-3 SH; those fainter
-/// than the renderer draws are left out.
-fn to_cloud(params: &[f32]) -> SplatCloud {
-    let rest = COEFFICIENTS - 1;
+/// SH coefficients per channel besides the DC that `cloud`'s splats have,
+/// as many as training keeps.
+fn rest_of(cloud: &SplatCloud) -> usize {
+    (cloud.sh_rest_count / 3).min(COEFFICIENTS - 1)
+}
+
+/// Splats made of [`PARAMS`] floats each, with `rest` SH coefficients per
+/// channel besides the DC; those fainter than the renderer draws are left
+/// out. Also each one's index in `params`.
+fn to_cloud(params: &[f32], rest: usize) -> (SplatCloud, Vec<u32>) {
+    let rest = rest.min(COEFFICIENTS - 1);
     let mut cloud = SplatCloud::with_capacity(params.len() / PARAMS, rest * 3);
+    let mut kept = Vec::with_capacity(params.len() / PARAMS);
     let min_logit = gw_core::primitive::logit(1.0 / 255.0);
-    for p in params.as_chunks::<PARAMS>().0 {
+    for (i, p) in params.as_chunks::<PARAMS>().0.iter().enumerate() {
         if p[OPACITY].is_nan() || p[OPACITY] < min_logit {
             continue;
         }
+        kept.push(i as u32);
         cloud
             .positions
             .push([p[POSITION], p[POSITION + 1], p[POSITION + 2]]);
@@ -286,12 +325,10 @@ fn to_cloud(params: &[f32]) -> SplatCloud {
         cloud.opacities.push(p[OPACITY]);
         cloud.sh_dc.push([p[SH], p[SH + 1], p[SH + 2]]);
         for c in 0..3 {
-            cloud
-                .sh_rest
-                .extend((1..COEFFICIENTS).map(|k| p[SH + 3 * k + c]));
+            cloud.sh_rest.extend((1..=rest).map(|k| p[SH + 3 * k + c]));
         }
     }
-    cloud
+    (cloud, kept)
 }
 
 /// PSNR in dB of a squared error summed over `n` values.

@@ -58,7 +58,7 @@ impl TrainJob {
         let before = (op as u32).wrapping_sub(1);
         queue.write_buffer(&self.buffers.control, 0, bytemuck::bytes_of(&before));
         let mut encoder = device.create_command_encoder(&Default::default());
-        self.encode_through(device, &mut encoder, self.plan[op], update, views);
+        self.encode_through(device, queue, &mut encoder, self.plan[op], update, views);
         queue.submit([encoder.finish()]);
         wait(device);
     }
@@ -80,7 +80,7 @@ fn finish(
 ) -> (SplatCloud, TrainReport) {
     loop {
         if let Some(done) = job.step(device, queue, views).unwrap() {
-            return done;
+            return (done.cloud, done.report);
         }
         wait(device);
     }
@@ -322,6 +322,62 @@ fn training_recovers_the_checker_from_views_of_it() {
     assert!(report.after > grid.before + 2.0, "{report:?} {grid:?}");
 }
 
+/// Trained against views of other splats ([`SplatViews`]), splats too
+/// large, out of place and gray come to look like those: as they do
+/// against views of the checker (above), and closer than at the start by
+/// far. Many views a submission, each writing the renderer's uniforms
+/// through the queue: the job submits before each, or all of a
+/// submission's views would be drawn from its last camera.
+#[test]
+fn training_against_views_of_splats_recovers_them() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let truth = grid();
+    let cameras = cameras_of(&checker_views());
+    let mut views = super::super::SplatViews::new(&device, &queue, &truth, cameras).unwrap();
+    let settings = TrainSettings { steps: 400 };
+    let mut job = TrainJob::new(&device, &disturbed(&truth), views.cameras(), &settings).unwrap();
+    let trained = loop {
+        if let Some(done) = job.step(&device, &queue, &mut views).unwrap() {
+            break done;
+        }
+        wait(&device);
+    };
+    let report = trained.report;
+    eprintln!("{report:?}");
+    assert_eq!(trained.cloud.len(), truth.len());
+    assert!(report.after > report.before + 6.0, "{report:?}");
+    assert!(report.after > 25.0, "{report:?}");
+}
+
+/// Training keeps the splats' SH degree: a degree-0 cloud comes back
+/// with no view-dependent color, as a document's splats can't gain any.
+/// And it says which splats it hands back.
+#[test]
+fn training_keeps_the_sh_degree_and_says_what_it_kept() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let mut flat = disturbed(&grid());
+    flat.sh_rest.clear();
+    flat.sh_rest_count = 0;
+    let views = checker_views();
+    let mut stored = StoredViews::new(&device, &queue, &views);
+    let settings = TrainSettings { steps: 50 };
+    let mut job = TrainJob::new(&device, &flat, &cameras_of(&views), &settings).unwrap();
+    let trained = loop {
+        if let Some(done) = job.step(&device, &queue, &mut stored).unwrap() {
+            break done;
+        }
+        wait(&device);
+    };
+    assert_eq!(trained.cloud.sh_rest_count, 0);
+    assert!(trained.cloud.sh_rest.is_empty());
+    assert_eq!(trained.kept.len(), trained.cloud.len());
+    assert!(trained.kept.is_sorted() && trained.kept.iter().all(|&i| (i as usize) < flat.len()));
+}
+
 /// The pairs `cloud` makes on the first training step against `views`, and
 /// on the first measurement.
 fn pairs(cloud: &SplatCloud, views: &[MeshView]) -> [u32; 2] {
@@ -440,7 +496,7 @@ fn timing_a_step_at_a_million_splats() {
             queue.write_buffer(&job.buffers.control, 0, bytemuck::bytes_of(&before));
             let mut encoder = device.create_command_encoder(&Default::default());
             let op = Planned { kind, view };
-            job.encode_through(&device, &mut encoder, op, update, &mut stored);
+            job.encode_through(&device, &queue, &mut encoder, op, update, &mut stored);
             queue.submit([encoder.finish()]);
         }
         wait(&device);

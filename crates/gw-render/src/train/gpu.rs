@@ -22,8 +22,8 @@ use wgpu::util::DeviceExt as _;
 use super::camera::Camera;
 use super::{
     Adam, BETA1, BETA2, COLOR_FORMAT, DEPTH_FORMAT, EPSILON, Order, PARAMS, TrainReport,
-    TrainSettings, TrainViews, ViewTargets, psnr, rates, sizes, split_views, to_cloud, to_params,
-    usable,
+    TrainSettings, TrainViews, Trained, ViewTargets, psnr, rates, rest_of, sizes, split_views,
+    to_cloud, to_params, usable,
 };
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::readback::Readback;
@@ -418,6 +418,9 @@ pub struct TrainJob {
     phase: Phase,
     trained: usize,
     held: usize,
+    /// The splats' SH coefficients per channel besides the DC, which
+    /// training keeps.
+    rest: usize,
 }
 
 impl TrainJob {
@@ -481,7 +484,8 @@ impl TrainJob {
         setup.beta1 = BETA1;
         setup.beta2 = BETA2;
         setup.epsilon = EPSILON;
-        for (k, rate) in rates().into_iter().enumerate() {
+        let rest = rest_of(cloud);
+        for (k, rate) in rates(rest).into_iter().enumerate() {
             setup.rates[k / 4][k % 4] = rate;
         }
         let views: Vec<GpuView> = cameras.iter().map(|c| GpuView::new(c, bounds)).collect();
@@ -514,6 +518,7 @@ impl TrainJob {
             phase: Phase::Running,
             trained,
             held,
+            rest,
         })
     }
 
@@ -528,14 +533,13 @@ impl TrainJob {
     }
 
     /// Moves the job on: call once a frame, with the same `views` each
-    /// time. Returns the trained splats (those left visible) and the report
-    /// once it's done.
+    /// time. Returns the trained splats once it's done.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         views: &mut dyn TrainViews,
-    ) -> Result<Option<(SplatCloud, TrainReport)>, String> {
+    ) -> Result<Option<Trained>, String> {
         match self.phase {
             Phase::Running => {
                 self.run(device, queue, views)?;
@@ -624,11 +628,17 @@ impl TrainJob {
         end: usize,
         views: &mut dyn TrainViews,
     ) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("train"),
-        });
+        let new_encoder = || {
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("train"),
+            })
+        };
+        let mut encoder = new_encoder();
         for op in self.next..end {
-            self.encode_through(device, &mut encoder, self.plan[op], true, views);
+            if op > self.next && views.uses_queue() && self.plan[op].kind != Kind::Count {
+                queue.submit([std::mem::replace(&mut encoder, new_encoder()).finish()]);
+            }
+            self.encode_through(device, queue, &mut encoder, self.plan[op], true, views);
         }
         let mut readback = Readback::new(device, "train control", 16);
         readback.copy(&mut encoder, &self.buffers.control);
@@ -648,6 +658,7 @@ impl TrainJob {
     fn encode_through(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         op: Planned,
         update: bool,
@@ -658,7 +669,7 @@ impl TrainJob {
                 colors: &self.buffers.colors,
                 depths: &self.buffers.depths,
             };
-            views.draw(device, encoder, self.sources[op.view], &targets);
+            views.draw(device, queue, encoder, self.sources[op.view], &targets);
         }
         let (k, g) = (&self.kernels, &self.groups);
         let splats = self.setup.splats;
@@ -720,7 +731,7 @@ impl TrainJob {
         };
     }
 
-    fn read(&mut self, device: &wgpu::Device) -> Result<Option<(SplatCloud, TrainReport)>, String> {
+    fn read(&mut self, device: &wgpu::Device) -> Result<Option<Trained>, String> {
         let Phase::Reading {
             params,
             partials,
@@ -757,9 +768,13 @@ impl TrainJob {
             trained: self.trained,
             held_out: self.held,
         };
-        let cloud = to_cloud(&by_splat(&params));
+        let (cloud, kept) = to_cloud(&by_splat(&params), self.rest);
         self.phase = Phase::Done;
-        Ok(Some((cloud, report)))
+        Ok(Some(Trained {
+            cloud,
+            kept,
+            report,
+        }))
     }
 }
 

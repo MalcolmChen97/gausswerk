@@ -322,7 +322,7 @@ fn run(size: &Size) -> Option<Measured> {
     let (trained, report) = loop {
         let mut drawn = views.with(&renderer);
         if let Some(done) = job.step(&device, &queue, &mut drawn).expect("training") {
-            break done;
+            break (done.cloud, done.report);
         }
         device
             .poll(wgpu::PollType::wait_indefinitely())

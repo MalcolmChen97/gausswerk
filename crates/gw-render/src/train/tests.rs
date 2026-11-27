@@ -83,6 +83,7 @@ impl TrainViews for StoredViews {
     fn draw(
         &mut self,
         _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         index: usize,
         targets: &ViewTargets<'_>,
@@ -250,13 +251,35 @@ pub fn checker_views() -> Vec<MeshView> {
 #[test]
 fn params_hold_a_cloud_exactly() {
     let cloud = grid();
-    let back = to_cloud(&to_params(&cloud));
+    let (back, kept) = to_cloud(&to_params(&cloud), super::rest_of(&cloud));
+    assert_eq!(kept, (0..cloud.len() as u32).collect::<Vec<_>>());
     assert_eq!(back.positions, cloud.positions);
     assert_eq!(back.scales, cloud.scales);
     assert_eq!(back.rotations, cloud.rotations);
     assert_eq!(back.opacities, cloud.opacities);
     assert_eq!(back.sh_dc, cloud.sh_dc);
     assert_eq!(back.sh_rest, cloud.sh_rest);
+}
+
+/// SH beyond a cloud's degree aren't trained, nor handed back; faint
+/// splats are left out, and the rest say where they came from.
+#[test]
+fn the_sh_degree_is_kept_and_faint_splats_dropped() {
+    let rates = super::rates(3);
+    let sh = super::SH;
+    assert!(rates[sh..sh + 3 * 4].iter().all(|&r| r > 0.0));
+    assert!(rates[sh + 3 * 4..].iter().all(|&r| r == 0.0));
+    assert!(super::rates(15)[sh..].iter().all(|&r| r > 0.0));
+
+    let mut cloud = grid();
+    cloud.opacities[1] = gw_core::primitive::logit(0.001);
+    let (back, kept) = to_cloud(&to_params(&cloud), 3);
+    assert_eq!(back.sh_rest_count, 9);
+    assert_eq!(back.len(), cloud.len() - 1);
+    assert_eq!(&kept[..3], &[0, 2, 3]);
+    // Channel-major, as the cloud's: red's first three past the DC.
+    assert_eq!(back.sh_rest[..3], cloud.sh_rest[..3]);
+    assert_eq!(back.sh_rest[3..6], cloud.sh_rest[15..18]);
 }
 
 #[test]

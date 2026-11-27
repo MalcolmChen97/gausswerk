@@ -100,6 +100,44 @@ pub struct FrameParams {
     pub colors: Option<ShaderColors>,
 }
 
+impl FrameParams {
+    /// The splats in `layers` shown as they are, without the viewport's
+    /// previews or highlights, for drawing them away from the viewport.
+    /// The camera is the identity: set `view`, `proj` and `viewport_px`.
+    pub fn still(
+        layers: Vec<LayerParams>,
+        max_sh_degree: u32,
+        mip_filter: bool,
+        only_selected: bool,
+    ) -> Self {
+        Self {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+            viewport_px: [1.0; 2],
+            max_sh_degree,
+            mip_filter,
+            selection: None,
+            selection_preview: None,
+            tint_locked: false,
+            layers,
+            selection_transform: None,
+            selection_lattice: None,
+            selection_soft: None,
+            pick: None,
+            depth_range: None,
+            paint_preview: None,
+            tint_selected: false,
+            only_selected,
+            rings: false,
+            mesh_occlusion: false,
+            exposure: 1.0,
+            relight: None,
+            split_plane: None,
+            colors: None,
+        }
+    }
+}
+
 /// Which splats [`SplatRenderer::paint_part`] draws: by which side of
 /// [`FrameParams::split_plane`] their centers are on, seen from the camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1598,6 +1636,15 @@ impl SplatRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        self.paint_surface(&mut pass, splats);
+    }
+
+    /// Draws the nearest surface the splats show (`fs_surface`: the view
+    /// depth of the nearest fragment at least `SURFACE_ALPHA` opaque) into
+    /// a pass with a `SURFACE_FORMAT` target cleared to `NO_SURFACE` and a
+    /// `SURFACE_DEPTH_FORMAT` depth cleared to 1. Uses the uniforms
+    /// [`SplatRenderer::prepare`] wrote.
+    pub(crate) fn paint_surface(&self, pass: &mut wgpu::RenderPass<'_>, splats: &GpuSplats) {
         pass.set_pipeline(&self.surface_pipeline);
         pass.set_bind_group(0, &splats.bind_group, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);

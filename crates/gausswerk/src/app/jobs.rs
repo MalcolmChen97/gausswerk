@@ -412,7 +412,7 @@ impl BakeTask {
             casters,
             drawn,
             lighting,
-            splat_frame: still_frame(all, 0, false, false),
+            splat_frame: FrameParams::still(all, 0, false, false),
             settings: BakeSettings {
                 min_roughness: request.min_roughness,
                 sky_occlusion: request.sky_occlusion,
@@ -500,7 +500,7 @@ impl BakeTask {
             // The views are drawn by the renderer that baked them, as the
             // steps need them.
             let done = job.step(&rs.device, &rs.queue, &mut views.with(scene))?;
-            let Some((cloud, report)) = done else {
+            let Some(gw_render::train::Trained { cloud, report, .. }) = done else {
                 let _ = handle.progress().span(finished, 1.0).set(job.fraction());
                 return Ok(None);
             };
@@ -757,47 +757,12 @@ pub(super) fn view_frame(doc: &Document, request: &ViewRequest) -> FrameParams {
         ViewOutput::Color => request.max_sh_degree.min(3),
         _ => 0,
     };
-    still_frame(
+    FrameParams::still(
         layers,
         max_sh_degree,
         request.mip_filter,
         request.only_selected,
     )
-}
-
-/// The splats in `layers` shown as they are, without the viewport's
-/// previews or highlights, for drawing them away from the viewport.
-fn still_frame(
-    layers: Vec<gw_render::LayerParams>,
-    max_sh_degree: u32,
-    mip_filter: bool,
-    only_selected: bool,
-) -> FrameParams {
-    FrameParams {
-        view: glam::Mat4::IDENTITY,
-        proj: glam::Mat4::IDENTITY,
-        viewport_px: [1.0; 2],
-        max_sh_degree,
-        mip_filter,
-        selection: None,
-        selection_preview: None,
-        tint_locked: false,
-        layers,
-        selection_transform: None,
-        selection_lattice: None,
-        selection_soft: None,
-        pick: None,
-        depth_range: None,
-        paint_preview: None,
-        tint_selected: false,
-        only_selected,
-        rings: false,
-        mesh_occlusion: false,
-        exposure: 1.0,
-        relight: None,
-        split_plane: None,
-        colors: None,
-    }
 }
 
 impl super::GausswerkApp {

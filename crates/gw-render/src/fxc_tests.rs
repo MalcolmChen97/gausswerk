@@ -62,6 +62,10 @@ fn modules() -> Vec<(&'static str, String)> {
         ("bake view", crate::scene::view_shader_source()),
         ("train", include_str!("train/train.wgsl").into()),
         (
+            "splat train views",
+            include_str!("train/splat_views.wgsl").into(),
+        ),
+        (
             "background",
             [
                 include_str!("scene/frame.wgsl"),
