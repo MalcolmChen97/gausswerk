@@ -1,12 +1,14 @@
 //! The Edit menu's Cut, Copy, Paste and Duplicate: the selected splats
-//! copied out in world space, and pasted back as a new layer.
+//! copied out in world space, and the selected mesh faces with the settings
+//! of their layers, pasted back as new layers.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gw_core::faces::{self, FaceChange};
 use gw_core::layer::extract_world;
 use gw_core::{
-    AddLayer, Batch, Command, Document, FlagSelected, Layer, SelectionChange, SplatCloud,
+    AddLayer, Batch, Command, Document, FlagSelected, Layer, SelectionChange, SplatCloud, boxed,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};
@@ -25,20 +27,60 @@ impl gw_plugin_api::Plugin for ClipboardPlugin {
     }
 }
 
-/// Put on the system clipboard when splats are copied. Pasting only uses the
-/// copied splats while the system clipboard still holds this text, so copying
+/// Put on the system clipboard when something is copied. Pasting only uses
+/// the copy while the system clipboard still holds this text, so copying
 /// something else elsewhere behaves as users expect.
-const CLIPBOARD_MARKER: &str = "Gausswerk splats";
+const CLIPBOARD_MARKER: &str = "Gausswerk selection";
 
 const GROUP: &str = "clipboard";
 
-/// What the four items share: the copied splats, and a count to number
-/// pasted layers.
+/// What the four items share: the copy, and a count to number pasted
+/// layers.
 #[derive(Default)]
 struct Clipboard {
-    /// In world space.
-    splats: Option<SplatCloud>,
+    copied: Option<Copied>,
     pastes: usize,
+}
+
+/// A copy of the selection.
+#[derive(Clone)]
+struct Copied {
+    /// The selected splats, in world space; `None` if none were.
+    splats: Option<SplatCloud>,
+    /// Per mesh layer with selected faces, the layer holding only those
+    /// ([`faces::copy_selected_faces`]).
+    meshes: Vec<Layer>,
+}
+
+impl Copied {
+    /// The selection of `doc`; `None` if nothing is selected.
+    fn of(doc: &Document) -> Option<Self> {
+        let indices = doc.selected_indices();
+        let splats = (!indices.is_empty()).then(|| extract_world(doc, &indices));
+        let meshes = faces::copy_selected_faces(doc);
+        (splats.is_some() || !meshes.is_empty()).then_some(Self { splats, meshes })
+    }
+
+    /// What it holds, as "1,234 splats and 56 faces".
+    fn describe(&self) -> String {
+        let faces: usize = self
+            .meshes
+            .iter()
+            .filter_map(Layer::mesh_scene)
+            .map(|s| s.stats().triangles)
+            .sum();
+        let count = |n: usize, what: &str| {
+            let s = if n == 1 { "" } else { "s" };
+            format!("{} {what}{s}", format_count(n))
+        };
+        let faces = (faces > 0).then(|| count(faces, "face"));
+        let splats = self.splats.as_ref().map(|s| count(s.len(), "splat"));
+        match (splats, faces) {
+            (Some(s), Some(f)) => format!("{s} and {f}"),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => "nothing".into(),
+        }
+    }
 }
 
 /// `Rc<RefCell<..>>` lets the four items own one clipboard together: `Rc`
@@ -106,18 +148,18 @@ impl MenuItem for ClipboardItem {
 
     fn disabled_hint(&self) -> Option<&str> {
         match self.action {
-            Action::Paste => Some("Copy some splats first"),
-            _ => Some("Select some splats first"),
+            Action::Paste => Some("Copy some splats or faces first"),
+            _ => Some("Select some splats or faces first"),
         }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        let selected = ctx.counts().selected > 0;
+        let selected = ctx.counts().selected > 0 || ctx.face_counts().selected > 0;
         match self.action {
             // Copying changes nothing, so it works while edits wait.
             Action::Copy => selected,
             Action::Cut | Action::Duplicate => ctx.can_edit() && selected,
-            Action::Paste => ctx.can_edit() && self.clipboard.borrow().splats.is_some(),
+            Action::Paste => ctx.can_edit() && self.clipboard.borrow().copied.is_some(),
         }
     }
 
@@ -129,11 +171,19 @@ impl MenuItem for ClipboardItem {
             Action::Copy => copy(ctx, &mut clipboard),
             Action::Cut => {
                 copy(ctx, &mut clipboard);
-                if let Some(delete) = FlagSelected::delete(ctx.document()) {
+                let doc = ctx.document();
+                let commands: Vec<Box<dyn Command>> = [
+                    boxed(FlagSelected::delete(doc)),
+                    boxed(faces::delete_selected_faces(doc)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if !commands.is_empty() {
                     // Named "Cut" in the history.
                     ctx.execute(Batch {
                         name: "Cut".into(),
-                        commands: vec![Box::new(delete)],
+                        commands,
                     });
                 }
             }
@@ -145,19 +195,17 @@ impl MenuItem for ClipboardItem {
                 {
                     return;
                 }
-                if let Some(splats) = clipboard.splats.clone() {
+                if let Some(copied) = clipboard.copied.clone() {
                     clipboard.pastes += 1;
-                    let paste = paste(ctx.document(), "Paste", splats, clipboard.pastes);
+                    let paste = paste(ctx.document(), "Paste", copied, clipboard.pastes);
                     ctx.execute(paste);
                 }
             }
             // Doesn't replace what's on the clipboard.
             Action::Duplicate => {
-                let indices = ctx.document().selected_indices();
-                if !indices.is_empty() {
-                    let splats = extract_world(ctx.document(), &indices);
+                if let Some(copied) = Copied::of(ctx.document()) {
                     clipboard.pastes += 1;
-                    let paste = paste(ctx.document(), "Duplicate", splats, clipboard.pastes);
+                    let paste = paste(ctx.document(), "Duplicate", copied, clipboard.pastes);
                     ctx.execute(paste);
                 }
             }
@@ -166,25 +214,45 @@ impl MenuItem for ClipboardItem {
 }
 
 fn copy(ctx: &mut EditorContext<'_>, clipboard: &mut Clipboard) {
-    let indices = ctx.document().selected_indices();
-    if indices.is_empty() {
+    let Some(copied) = Copied::of(ctx.document()) else {
         return;
-    }
-    let copied = extract_world(ctx.document(), &indices);
-    ctx.set_status(format!("Copied {} splats", format_count(copied.len())));
-    ctx.copy_text(format!("{CLIPBOARD_MARKER} ({})", copied.len()));
-    clipboard.splats = Some(copied);
+    };
+    let what = copied.describe();
+    ctx.set_status(format!("Copied {what}"));
+    ctx.copy_text(format!("{CLIPBOARD_MARKER} ({what})"));
+    clipboard.copied = Some(copied);
 }
 
-/// `splats` as a new, selected layer (the rest deselected), as one undo
-/// step named `name`; the layer is called `"{name} {number}"`.
-fn paste(doc: &Document, name: &str, splats: SplatCloud, number: usize) -> Batch {
+/// `copied` as new layers, selected (the rest deselected), as one undo
+/// step named `name`: the splats as a layer called `"{name} {number}"`,
+/// each mesh layer's faces as one called the same, or, if more than one
+/// layer is pasted, after the layer they were copied from too.
+fn paste(doc: &Document, name: &str, copied: Copied, number: usize) -> Batch {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    if let Some(deselect) = SelectionChange::select_none(doc) {
-        commands.push(Box::new(deselect));
+    commands.extend(boxed(SelectionChange::select_none(doc)));
+    commands.extend(boxed(FaceChange::select_none(doc)));
+    let pasted = format!("{name} {number}");
+    let several = usize::from(copied.splats.is_some()) + copied.meshes.len() > 1;
+    // Added layers go at the end of the list.
+    let mut index = doc.layers().len();
+    if let Some(splats) = copied.splats {
+        let layer = Layer::new(pasted.clone());
+        commands.push(Box::new(AddLayer::new(name, splats, layer, true)));
+        index += 1;
     }
-    let layer = Layer::new(format!("{name} {number}"));
-    commands.push(Box::new(AddLayer::new(name, splats, layer, true)));
+    for mut layer in copied.meshes {
+        layer.name = if several {
+            format!("{pasted} ({})", layer.name)
+        } else {
+            pasted.clone()
+        };
+        let select = layer
+            .mesh_scene()
+            .and_then(|scene| faces::select_added_faces(name, index, scene));
+        commands.push(Box::new(AddLayer::mesh(name, layer)));
+        commands.extend(boxed(select));
+        index += 1;
+    }
     Batch {
         name: name.into(),
         commands,

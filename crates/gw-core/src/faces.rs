@@ -22,8 +22,8 @@ use crate::mesh::{Id, Mesh, MeshScene, Primitive};
 use crate::selection::rasterize_polygon;
 use crate::soft::SoftField;
 use crate::{
-    AddLayer, Batch, Command, DepthLimit, Document, LayerContent, SelectionMode, SelectionShape,
-    SetLayer, Snapshot,
+    AddLayer, Batch, Command, DepthLimit, Document, Layer, LayerContent, SelectionMode,
+    SelectionShape, SetLayer, Snapshot,
 };
 use rayon::prelude::*;
 
@@ -608,8 +608,14 @@ pub fn carry_flags(
 /// Mesh layer `layer`'s scene split into its unselected faces and its
 /// selected ones; `None` if none are selected. Meshes without selected
 /// faces stay shared with the layer's scene (in the first part). Also
-/// returns the primitives of the first part that replace others.
-fn split_layer(doc: &Document, layer: usize) -> Option<(MeshScene, MeshScene, Vec<Replaced>)> {
+/// returns the primitives of the first part that replace others. Without
+/// `with_rest`, the first part is the layer's scene as it is (and none
+/// replace others): copying the selection needs no copy of the rest.
+fn split_layer(
+    doc: &Document,
+    layer: usize,
+    with_rest: bool,
+) -> Option<(MeshScene, MeshScene, Vec<Replaced>)> {
     let scene = doc.layers().get(layer)?.mesh_scene()?;
     let selected: HashMap<(usize, Id), &FaceBits> = doc
         .selected_faces()
@@ -638,12 +644,17 @@ fn split_layer(doc: &Document, layer: usize) -> Option<(MeshScene, MeshScene, Ve
         let (mut kept, mut taken) = (Vec::new(), Vec::new());
         for p in &mesh.primitives {
             let Some(bits) = selected.get(&(n, p.id)) else {
-                kept.push(p.clone());
+                if with_rest {
+                    kept.push(p.clone());
+                }
                 continue;
             };
             let chosen: Vec<bool> = (0..p.triangle_count()).map(|t| bits.contains(t)).collect();
-            let others: Vec<bool> = chosen.iter().map(|c| !c).collect();
             taken.extend(p.subset(&chosen));
+            if !with_rest {
+                continue;
+            }
+            let others: Vec<bool> = chosen.iter().map(|c| !c).collect();
             if let Some(subset) = p.subset(&others) {
                 replaced.push(Replaced {
                     node: n,
@@ -657,7 +668,9 @@ fn split_layer(doc: &Document, layer: usize) -> Option<(MeshScene, MeshScene, Ve
         let mesh_of = |primitives: Vec<Primitive>| {
             (!primitives.is_empty()).then(|| Arc::new(Mesh::new(mesh.name.clone(), primitives)))
         };
-        rest.nodes[n].mesh = mesh_of(kept);
+        if with_rest {
+            rest.nodes[n].mesh = mesh_of(kept);
+        }
         part.nodes[n].mesh = mesh_of(taken);
     }
     Some((rest, part, replaced))
@@ -672,7 +685,7 @@ const KEPT_FLAGS: [FaceFlag; 2] = [FaceFlag::Hidden, FaceFlag::Locked];
 pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for (index, layer) in doc.layers().iter().enumerate() {
-        let Some((rest, _, replaced)) = split_layer(doc, index) else {
+        let Some((rest, _, replaced)) = split_layer(doc, index, true) else {
             continue;
         };
         let mut new = layer.clone();
@@ -703,7 +716,7 @@ pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
 pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for (index, layer) in doc.layers().iter().enumerate() {
-        let Some((rest, part, replaced)) = split_layer(doc, index) else {
+        let Some((rest, part, replaced)) = split_layer(doc, index, true) else {
             continue;
         };
         let mut new = layer.clone();
@@ -724,6 +737,54 @@ pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
         name: "Split Off Selected Faces".into(),
         commands,
     })
+}
+
+/// The selected faces of each mesh layer that has some, as a layer of their
+/// own: the layer (its name, transform and settings) holding only those
+/// faces, as [`split_off_selected_faces`] makes it, leaving the document as
+/// it is. For copying; [`select_added_faces`] selects them once pasted.
+pub fn copy_selected_faces(doc: &Document) -> Vec<Layer> {
+    (0..doc.layers().len())
+        .filter_map(|index| {
+            let (_, part, _) = split_layer(doc, index, false)?;
+            Some(Layer {
+                content: LayerContent::Mesh(part),
+                ..doc.layers()[index].clone()
+            })
+        })
+        .collect()
+}
+
+/// Selects every face of the visible nodes of `scene`: the scene of the
+/// layer at index `layer` that the same edit adds, so that no layer places
+/// it yet (pasted faces, say). `None` if it has no faces.
+pub fn select_added_faces(
+    name: impl Into<String>,
+    layer: usize,
+    scene: &MeshScene,
+) -> Option<FaceChange> {
+    let mut entries = Vec::new();
+    for (node, (n, r)) in scene.nodes.iter().zip(scene.resolve()).enumerate() {
+        let Some(mesh) = n.mesh.as_ref().filter(|_| r.visible) else {
+            continue;
+        };
+        for p in &mesh.primitives {
+            let triangles = p.triangle_count();
+            let mut words = vec![!0u32; triangles.div_ceil(32)];
+            if triangles % 32 != 0
+                && let Some(last) = words.last_mut()
+            {
+                *last = (1 << (triangles % 32)) - 1;
+            }
+            let key = PlacedPrimitive {
+                layer,
+                node,
+                primitive: p.id,
+            };
+            entries.push((key, words));
+        }
+    }
+    FaceChange::new_primitives(name, FaceFlag::Selected, entries)
 }
 
 /// Mesh layer `layer`'s scene with its selected faces moved by
@@ -1947,6 +2008,52 @@ mod tests {
         run(h, &mut doc, delete);
         assert_eq!(doc.layers().len(), 1);
         assert_eq!(triangles(&doc, 0), 24 + 8);
+    }
+
+    #[test]
+    fn copied_faces_paste_as_a_selected_layer() {
+        let mut doc = doc(vec![grid(4, 0.0), grid(2, 1.0), grid(2, 2.0)]);
+        doc.layer_mut(0).transform.translation = Vec3::X;
+        let h = &mut History::default();
+        let keys: Vec<_> = doc.placed_primitives().iter().map(|p| p.key).collect();
+        // 3 of the first grid's faces and 2 of the second's.
+        let hits = FaceHits::from([(keys[0], vec![0b1011]), (keys[1], vec![0b110])]);
+        let change = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set);
+        run(h, &mut doc, change);
+        let before = doc.layers()[0].clone();
+
+        let copied = copy_selected_faces(&doc);
+        assert_eq!(copied.len(), 1);
+        let scene = copied[0].mesh_scene().unwrap();
+        assert_eq!(scene.stats().triangles, 5);
+        // Only the nodes with selected faces keep a mesh.
+        assert!(scene.nodes[2].mesh.is_none());
+        assert_eq!(copied[0].transform, before.transform);
+        // The document is as it was.
+        let layer = &doc.layers()[0];
+        assert!(Arc::ptr_eq(
+            layer.mesh_scene().unwrap().nodes[0].mesh.as_ref().unwrap(),
+            before.mesh_scene().unwrap().nodes[0].mesh.as_ref().unwrap()
+        ));
+
+        // Pasted: deselect, add the layer, select what it holds.
+        let index = doc.layers().len();
+        let paste = Batch {
+            name: "Paste".into(),
+            commands: vec![
+                Box::new(FaceChange::select_none(&doc).unwrap()),
+                Box::new(AddLayer::mesh("Paste", copied[0].clone())),
+                Box::new(select_added_faces("Paste", index, scene).unwrap()),
+            ],
+        };
+        crate::assert_undoes(&mut doc, paste);
+        assert_eq!(doc.layers().len(), 2);
+        assert_eq!(doc.selected_face_count(), 5);
+        assert!(
+            doc.selected_faces()
+                .iter()
+                .all(|(p, _)| p.key.layer == index)
+        );
     }
 
     #[test]

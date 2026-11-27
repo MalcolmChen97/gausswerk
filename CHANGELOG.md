@@ -13,6 +13,10 @@ only.
 - **File → Close** (Ctrl+W on the desktop; the browser keeps it for its tab) closes the
   scene, back to the welcome screen, asking first if there are unsaved changes. Files
   dropped on the window then open rather than being added as layers.
+- **Cut, Copy, Paste and Duplicate work on mesh faces.** The selected faces of each
+  mesh layer are pasted as a layer of their own, with the settings and transform of the
+  layer they came from, and selected, ready to move; selected splats and faces are
+  copied together.
 
 ### Changed
 

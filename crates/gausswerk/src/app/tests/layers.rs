@@ -54,7 +54,7 @@ fn duplicate_paste_and_layer_operations() {
     harness.step();
     let marker = harness.state().status.clone();
     assert!(marker.starts_with("Copied"), "{marker}");
-    harness.event(Event::Paste("Gausswerk splats (copied)".into()));
+    harness.event(Event::Paste("Gausswerk selection (copied)".into()));
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).layers().len(), 3);

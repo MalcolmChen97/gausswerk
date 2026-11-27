@@ -287,6 +287,67 @@ fn baking_leaves_hidden_faces_out() {
     assert_eq!(above.count(), 0, "splats on the hidden face");
 }
 
+/// Copy, paste, duplicate and cut work on selected faces as on splats.
+#[test]
+fn faces_copy_paste_duplicate_and_cut() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
+    layer.transform.translation = Vec3::X;
+    harness
+        .state_mut()
+        .set_document("quad.glb".into(), Document::with_layer(layer));
+    harness.step();
+    let select = faces::FaceChange::from_fn(
+        "Select",
+        doc(&harness),
+        faces::FaceFlag::Selected,
+        |_, _| vec![0b1],
+    )
+    .expect("a face to select");
+    harness.state_mut().execute(Box::new(select));
+    harness.step();
+    let triangles = |h: &Harness<'_, GausswerkApp>, i: usize| {
+        doc(h).layers()[i].mesh_scene().unwrap().stats().triangles
+    };
+
+    harness.event(Event::Copy);
+    harness.step();
+    let status = harness.state().status.clone();
+    assert_eq!(status, "Copied 1 face");
+    harness.event(Event::Paste("Gausswerk selection (1 face)".into()));
+    harness.step();
+    harness.step();
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 2);
+    assert_eq!(d.layers()[1].name, "Paste 1");
+    assert_eq!(d.layers()[1].transform, d.layers()[0].transform);
+    assert_eq!(d.active_layer(), 1);
+    assert_eq!((triangles(&harness, 0), triangles(&harness, 1)), (2, 1));
+    // The pasted face is selected, the original not.
+    let selected = d.selected_faces();
+    assert_eq!(d.selected_face_count(), 1);
+    assert_eq!(selected[0].0.key.layer, 1);
+
+    key(&mut harness, Key::D, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers().len(), 3);
+    assert_eq!(triangles(&harness, 2), 1);
+
+    // Cut takes the selected face out of the duplicate.
+    harness.event(Event::Cut);
+    harness.step();
+    assert_eq!(triangles(&harness, 2), 0);
+    assert_eq!(doc(&harness).selected_face_count(), 0);
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(triangles(&harness, 2), 1);
+}
+
 #[test]
 fn splats_convert_to_a_mesh_layer() {
     let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {

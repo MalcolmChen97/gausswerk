@@ -237,11 +237,10 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 **Done:** mesh primitives (Primitives → Make Mesh), hide/lock for faces, transforms of
 selected faces, painting faces, hidden faces left out of the bake, face flags
-and the face selection saved in projects.
+and the face selection saved in projects, cut, copy and paste of faces.
 
 **Open:**
 
-- Cut, copy and paste of faces (splats only now).
 - A cheaper drag preview for faces of big meshes (index subsets moved by the draw matrix).
 - A live preview while painting faces.
 - More mesh tools (extrude, merge vertices).
