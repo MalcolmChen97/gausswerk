@@ -1,10 +1,16 @@
-//! Stand-ins for the WASI interfaces Rust's std imports, where plugins run
-//! on wcmp (the web), which has no WASI of its own: natively
-//! `wasmtime-wasi` links them, granting nothing but stderr. These grant the
-//! same: stderr goes to the log, stdout nowhere, stdin is empty, there are
-//! no environment variables or arguments, clocks tell the time, and a
-//! plugin that exits or asks for secure random numbers traps (stops). A
-//! wait (`block`, `sleep`) returns at once: the UI thread can't wait.
+//! Stand-ins for the WASI interfaces Rust's std imports, linked for every
+//! plugin on both engines, so a plugin gets the same on the desktop as on
+//! the web: nothing but stderr. Stderr goes to the log, stdout nowhere,
+//! stdin is empty, there are no environment variables or arguments, clocks
+//! tell the time, and a plugin that exits or asks for secure random numbers
+//! traps (stops). A wait (`block`, `sleep`) returns at once: the web's UI
+//! thread can't wait.
+//!
+//! wcmp has no WASI of its own. wasmtime's, `wasmtime-wasi`, isn't used
+//! natively: it brings tokio, futures, rustix and a URL parser for what is
+//! a few hundred lines here, and grants more than the web can
+//! (secure random numbers, waits that wait), so a plugin could work on the
+//! desktop and fail on the web.
 //!
 //! The traits come from WASI's own WIT (`wit-wasi/`), so a guest's imports
 //! match them as they match `wasmtime-wasi`'s. A WASI interface not listed
@@ -17,7 +23,7 @@ use crate::engine::{self, Linker, Resource, bail, format_err};
 use crate::host::State;
 
 mod bindings {
-    wcmp::bindgen!({
+    crate::engine::bindgen!({
         path: "wit-wasi",
         world: "stand-ins",
         imports: { default: trappable },

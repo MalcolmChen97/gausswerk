@@ -30,8 +30,11 @@ sha2 = { version = "0.10.9", default-features = false }
 # (the exception is in `deny.toml`). Built from a fork until upstream finds
 # exports under a compatible version: see `[patch.crates-io]` in the workspace
 # manifest.
+# Clocks for the WASI stand-ins (`wasi.rs`) and call timings on wcmp:
+# std's natively, the browser's on the web.
+web-time = "1.1.0"
 [features]
-wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow", "dep:web-time"]
+wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Only what running components needs: no WAT parser, GC or profiler. Not
@@ -44,28 +47,17 @@ wasmtime = { version = "50.0.3", default-features = false, features = [
     "parallel-compilation",
     "component-model",
 ] }
-# The WASI interfaces Rust's std imports (clocks, random, stderr), with no
-# files, network or environment granted.
-wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2"] }
-# Named by the traits a plugin's stderr implements for wasmtime-wasi
-# (`stderr.rs`), which already depends on both.
-bytes = { version = "1.12.1", default-features = false }
-tokio = { version = "1.54.1", default-features = false }
 wcmp = { version = "0.1.3", optional = true }
 # wcmp's backend natively: wasmtime underneath, for the tests.
 wcmp-wasm-core-wasmtime = { version = "0.1.3", optional = true }
 # The errors host functions make on wcmp (`engine::format_err!`).
 anyhow = { version = "1.0.100", optional = true }
-# Clocks for the WASI stand-ins and call timings on wcmp (`wasi.rs`): std's
-# natively, the browser's on the web. Only wcmp's code uses them.
-web-time = { version = "1.1.0", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wcmp = "0.1.3"
 # wcmp's backend in the browser.
 wcmp-wasm-core-web = "0.1.3"
 anyhow = "1.0.100"
-web-time = "1.1.0"
 # Hides JavaScript Promise Integration from the backend (see `engine.rs`).
 js-sys = "0.3"
 # Makes a plugin's side instance again after it stopped (`side.rs`).

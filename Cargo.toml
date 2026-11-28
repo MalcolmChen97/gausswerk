@@ -206,14 +206,11 @@ wasmtime-internal-core = { opt-level = "s" }
 wasmtime-internal-fiber = { opt-level = "s" }
 wasmtime-internal-unwinder = { opt-level = "s" }
 wasmtime-internal-component-util = { opt-level = "s" }
-wasmtime-wasi = { opt-level = "s" }
-wasmtime-wasi-io = { opt-level = "s" }
 wasmparser = { opt-level = "s" }
 wasm-encoder = { opt-level = "s" }
 wasmprinter = { opt-level = "s" }
 gimli = { opt-level = "s" }
 object = { opt-level = "s" }
-tokio = { opt-level = "s" }
 pulley-interpreter = { opt-level = "s" }
 # The web's engine.
 wcmp = { opt-level = "s" }

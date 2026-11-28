@@ -4,8 +4,8 @@
 //!
 //! A component can only call the functions the host links in: the `host`
 //! interface (reading the document it's lent, logging) and the parts of WASI
-//! that Rust's std needs (clocks, random numbers, stderr), with no files,
-//! network or environment variables granted. It asks for edits by returning
+//! that Rust's std needs (clocks, insecure random numbers, stderr; see
+//! `wasi.rs`), with no files, network or environment variables granted. It asks for edits by returning
 //! [`Action`]s and calling the `editing` interface, which the host turns into
 //! the same kind of commands a compiled-in plugin would make (see `edit.rs`).
 //! Each call has a time limit and each plugin a memory limit; a plugin that
@@ -60,7 +60,6 @@ mod rights;
 mod side;
 mod stderr;
 mod tool;
-#[cfg(wcmp)]
 mod wasi;
 mod widget;
 #[cfg(wire)]
@@ -84,13 +83,6 @@ use wasmtime::component::InstancePre;
 use wasmtime::component::types::ComponentItem;
 #[cfg(not(wcmp))]
 use wasmtime::{Config, Engine, StoreLimitsBuilder};
-#[cfg(not(wcmp))]
-use wasmtime_wasi::WasiCtxBuilder;
-// Natively, wasmtime-wasi is a dependency with the `wcmp` feature too (a
-// feature can't take one away), where `wasi.rs` stands in for it: named
-// here so Cargo doesn't warn it's unused.
-#[cfg(all(wcmp, not(target_arch = "wasm32")))]
-use wasmtime_wasi as _;
 
 use answer::{Answer, Asking, Pending, Reply, WasmFrameHook};
 #[cfg(not(wcmp))]
@@ -132,32 +124,14 @@ mod bindings {
     // with wasmtime, a `GuestIndices` that finds it in a component). The
     // world's own struct (`FullPlugin`) is only used to link the imports: it
     // would refuse a component without every export, and the host looks for
-    // each export on its own instead. wcmp's macro takes the same input and
-    // generates the same names; its exports' calls are `async fn`s.
-    #[cfg(not(wcmp))]
-    wasmtime::component::bindgen!({
+    // each export on its own instead.
+    crate::engine::bindgen!({
         path: "wit",
         world: "full-plugin",
         // Every host function may trap (fail the call), e.g. when a
         // document handle is used outside its call.
         imports: { default: trappable },
         // The host's types behind the resources it lends.
-        with: {
-            "gausswerk:plugin/host.document": crate::host::LentDocument,
-            "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
-            "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
-            "gausswerk:plugin/splat-io.output": crate::format::Output,
-            "gausswerk:plugin/job-control.progress": crate::job::LentProgress,
-            "gausswerk:plugin/mesh-io.mesh-builder": crate::mesh::Building,
-            "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
-            "gausswerk:plugin/files.resolver": crate::files::Lent,
-        },
-    });
-    #[cfg(wcmp)]
-    wcmp::bindgen!({
-        path: "wit",
-        world: "full-plugin",
-        imports: { default: trappable },
         with: {
             "gausswerk:plugin/host.document": crate::host::LentDocument,
             "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
@@ -262,7 +236,7 @@ impl PluginHost {
         // the host functions are implemented on the store data itself
         // (`|state| state`), rather than on part of it.
         bindings::FullPlugin::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+        wasi::add_to_linker(&mut linker)?;
         Ok(Self {
             engine,
             linker,
@@ -271,8 +245,7 @@ impl PluginHost {
         })
     }
 
-    /// On wcmp: no clock (calls aren't stopped there yet), and stand-ins
-    /// for WASI (`wasi.rs`).
+    /// On wcmp: no clock (calls aren't stopped there yet).
     #[cfg(wcmp)]
     pub fn new(limits: Limits) -> engine::Result<Self> {
         let engine = engine::engine()?;
@@ -875,13 +848,8 @@ pub(crate) struct Template {
 fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
     State {
         name: name.to_owned(),
-        // Nothing granted but stderr, which goes to the log, so a guest's
-        // panic message shows tagged with its name.
-        #[cfg(not(wcmp))]
-        wasi: WasiCtxBuilder::new()
-            .stderr(stderr::LoggedStderr::new(name))
-            .build(),
-        #[cfg(wcmp)]
+        // Its stderr goes to the log, so a guest's panic message shows
+        // tagged with its name.
         stderr: stderr::StderrLines::new(name),
         table: ResourceTable::new(),
         #[cfg(not(wcmp))]

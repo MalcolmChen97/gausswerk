@@ -77,7 +77,9 @@ wasm-plugins = ["dep:gw-plugin-wasm"]
 automation = ["dep:kittest"]
 
 [build-dependencies]
-winresource = "0.1"
+# Without its default `toml` feature, which only reads `[package.metadata]`
+# (build.rs sets the icon in code) and adds a TOML parser to the build.
+winresource = { version = "0.1", default-features = false }
 
 [dependencies]
 gw-core.workspace = true
@@ -128,7 +130,10 @@ gw-plugin-wasm = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.36.2", features = ["persistence"] }
-env_logger = "0.11.11"
+# Without its default features: RUST_LOG's `/regex` filters (the regex
+# crates), timestamps (jiff) and coloured levels (anstream), which release
+# builds, having no console, never show.
+env_logger = { version = "0.11.11", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # eframe's defaults less its `wgpu`, which turns on egui-wgpu's

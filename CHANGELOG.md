@@ -6,6 +6,17 @@ tagging. Versions follow [semantic versioning](https://semver.org): while at 0.x
 minor number goes up for new features or plugin API changes, the patch number for fixes
 only.
 
+## Unreleased
+
+### Plugin API
+
+- **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
+  stderr (to the log), clocks and insecure random numbers, nothing else. On the
+  desktop too, a plugin that asks for secure random numbers now traps, a wait
+  (`std::thread::sleep`) returns at once, and a plugin that imports `wasi:filesystem`
+  or `wasi:sockets` (`std::fs`, `std::net`) no longer loads. A plugin that runs on
+  the web needs no change; one that doesn't should drop what it uses of those.
+
 ## 0.5.0
 
 ### Added

@@ -11,8 +11,8 @@
 //! background), and so is each call into a component, though a call that
 //! waits on nothing finishes when first polled ([`now`]); and wcmp has no
 //! time or memory limits (the host limits a plugin's memories in its bytes,
-//! `memory.rs`, and marks its calls, `calls.rs`), nor WASI (`wasi.rs` stands
-//! in for the parts Rust's std imports).
+//! `memory.rs`, and marks its calls, `calls.rs`). Neither engine brings
+//! WASI: `wasi.rs` links the parts Rust's std imports, on both.
 
 /// What preparing or starting a plugin fails with: [`why`] says why.
 #[cfg(not(wcmp))]
@@ -20,6 +20,10 @@ pub use wasmtime::Error;
 /// A running instance of a component.
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::component::Instance as ComponentInstance;
+/// Generates the bindings of a WIT world. wcmp's macro takes the same input
+/// and generates the same names; its exports' calls are `async fn`s.
+#[cfg(not(wcmp))]
+pub(crate) use wasmtime::component::bindgen;
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::component::{HasSelf, Linker, Resource, ResourceTable};
 #[cfg(not(wcmp))]
@@ -32,7 +36,7 @@ pub use wcmp::Error;
 #[cfg(wcmp)]
 pub(crate) use wcmp::Instance as ComponentInstance;
 #[cfg(wcmp)]
-pub(crate) use wcmp::{HasSelf, Linker, Resource, ResourceTable, Result, Store};
+pub(crate) use wcmp::{HasSelf, Linker, Resource, ResourceTable, Result, Store, bindgen};
 
 /// An error made by the host, as `format!` would write it: wasmtime's macro
 /// of that name natively.

@@ -7,8 +7,6 @@ use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{LayerContent, Snapshot, SplatCloud, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
-#[cfg(not(wcmp))]
-use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::gausswerk::plugin::host::{
     Host, HostDocument, LayerInfo, LayerKind, SplatState as States,
@@ -354,11 +352,7 @@ pub struct LentDocument;
 pub(crate) struct State {
     /// The plugin's file name, to tag its log lines.
     pub name: String,
-    /// WASI, granting nothing but stderr. On wcmp `wasi.rs` stands in.
-    #[cfg(not(wcmp))]
-    pub wasi: WasiCtx,
-    /// Its stderr, logged a line at a time.
-    #[cfg(wcmp)]
+    /// Its stderr, logged a line at a time (`wasi.rs` writes it).
     pub stderr: crate::stderr::StderrLines,
     pub table: ResourceTable,
     /// The memory limit. wcmp has none yet.
@@ -378,16 +372,6 @@ pub(crate) struct State {
     pub tool: ToolState,
     /// What the call asked of the app (see `app_control.rs`).
     pub app: crate::app_control::AppState,
-}
-
-#[cfg(not(wcmp))]
-impl WasiView for State {
-    fn ctx(&mut self) -> WasiCtxView<'_> {
-        WasiCtxView {
-            ctx: &mut self.wasi,
-            table: &mut self.table,
-        }
-    }
 }
 
 /// `f` with the lent document, or a trap if there is none (a handle used
