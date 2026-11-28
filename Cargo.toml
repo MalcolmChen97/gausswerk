@@ -156,7 +156,15 @@ opt-level = 2
 opt-level = 2
 
 [profile.release]
-lto = "thin"
+# For local runs and `cargo test --release` timings, so built for rebuilding
+# quickly: Cargo's default LTO, within each crate only. LTO across crates
+# (`"thin"`) redoes it over the whole program on every link, which makes a
+# one-line change about five times slower to rebuild, for code that runs
+# much the same. The released builds take `dist`'s instead.
+#
+# Not taken: `incremental = true`, which rebuilds faster again but makes
+# some of the workspace's passes over splats markedly slower, which the
+# timings would show.
 
 # The released builds (release.yml): smaller and a little faster than `release`,
 # which stays quick to build for local runs and `cargo test --release` timings.

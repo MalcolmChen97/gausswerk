@@ -1,5 +1,9 @@
 {
   "rust-analyzer.check.command": "clippy",
+  // Its own target dir (target/rust-analyzer): sharing target/ makes a build
+  // wait while clippy runs on save, and its proc-macro server holds the
+  // macros' DLLs open, so a build that relinks them fails (LNK1104).
+  "rust-analyzer.cargo.targetDir": true,
   "[rust]": {
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
