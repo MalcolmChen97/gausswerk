@@ -10,6 +10,14 @@ only.
 
 ### Added
 
+- **Nodes of mesh layers can be picked and moved.** The Transform Nodes tool picks the
+  node seen where it's clicked (a part of a glTF scene, say a car's wheel) and moves,
+  rotates or scales it, with the nodes under it, with a gizmo at the middle of what moves
+  or at the node's origin (the tool's Pivot, remembered between sessions). The Outliner
+  highlights the picked node, unfolding the tree to it, and picks one when its row is
+  clicked; under the tree, it edits the picked node's position, rotation and scale
+  relative to its parent. Each change is one undo step. The default layout gives the
+  Layers and Outliner card more of the right column.
 - **The environment map is remembered between sessions** (on the desktop): one read
   from a file lights the scene again at the next start, unless a file is opened from the
   command line. Projects keep embedding their own.
@@ -24,6 +32,8 @@ only.
 
 ### Plugin API
 
+- `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
+  (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
   stderr (to the log), clocks and insecure random numbers, nothing else. On the
   desktop too, a plugin that asks for secure random numbers now traps, a wait

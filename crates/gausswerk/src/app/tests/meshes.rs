@@ -152,6 +152,115 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert_eq!(nodes(&harness), Some(1));
 }
 
+/// The Transform Nodes tool picks the node seen where it's clicked, which
+/// the Outliner then shows with its transform under the tree, and its
+/// gizmo (at the node's middle or its origin) moves that node alone, as one
+/// undo step.
+#[test]
+fn nodes_are_picked_in_the_viewport_and_moved_with_the_gizmo() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Two squares side by side between the camera and the grid, a node each.
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut scene = red_quad(-1.2, -0.2, -0.5, 0.5, z);
+    scene.append(
+        &red_quad(0.2, 1.2, -0.5, 0.5, z),
+        glam::Mat4::IDENTITY,
+        glam::Mat3::IDENTITY,
+        1.0,
+    );
+    scene.nodes[0].name = "left".into();
+    scene.nodes[1].name = "right".into();
+    let mut layer = harness.state().mesh_layer("pair.glb", scene);
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("pair.glb".into(), layer);
+    harness.step();
+    open_panel(&mut harness, "Outliner");
+    pick_tool(&mut harness, "Transform Nodes");
+    let shown = |h: &Harness<'_, GausswerkApp>| h.query_all_by_label("right").count();
+    assert_eq!(shown(&harness), 1, "only its row");
+
+    // A click on the right square picks its node: the Outliner shows its
+    // name over its transform too.
+    let right = glam::Vec3::new(0.7, 0.0, z);
+    let at = screen_pos(&harness, right);
+    click_and_pick(&mut harness, at, Modifiers::NONE);
+    harness.run_steps(2);
+    shot(&mut harness, "node_picked");
+    assert_eq!(shown(&harness), 2, "its row, and its fields under the tree");
+    assert!(harness.query_by_label("Gizmo").is_some());
+
+    // The gizmo's Y arrow moves it. (Off the middle of the view and near
+    // the camera, its X and Z arrows both point sideways on screen.)
+    let center = screen_pos(&harness, right);
+    let up = (screen_pos(&harness, right + glam::Vec3::Y * 0.1) - center).normalized();
+    drag(&mut harness, center + up * 50.0, center + up * 110.0);
+    shot(&mut harness, "node_moved");
+    let local = |h: &Harness<'_, GausswerkApp>, node: usize| {
+        doc(h).layers()[1].mesh_scene().unwrap().nodes[node].local
+    };
+    let moved = local(&harness, 1).w_axis.truncate();
+    assert!(
+        moved.y > 0.1 && moved.x.abs() < 1e-4 && moved.z.abs() < 1e-4,
+        "expected a move along +Y: {moved}"
+    );
+    assert_eq!(
+        local(&harness, 0),
+        glam::Mat4::IDENTITY,
+        "the other node stays"
+    );
+    assert_eq!(doc(&harness).layers()[1].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(harness.state().history.undo_name(), Some("Move Node"));
+
+    // Undo puts it back, redo moves it again.
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(local(&harness, 1), glam::Mat4::IDENTITY);
+    harness.state_mut().redo_document();
+    harness.step();
+    let raised = local(&harness, 1).w_axis.y;
+    assert!(raised > 0.1);
+
+    // At its origin, the gizmo moves it from there: the view's middle,
+    // between the squares.
+    harness.get_by_label("Origin").click();
+    harness.run_steps(2);
+    let origin = local(&harness, 1).w_axis.truncate();
+    let center = screen_pos(&harness, origin);
+    let up = (screen_pos(&harness, origin + glam::Vec3::Y * 0.1) - center).normalized();
+    drag(&mut harness, center + up * 50.0, center + up * 110.0);
+    shot(&mut harness, "node_moved_from_origin");
+    assert!(local(&harness, 1).w_axis.y > raised + 0.1);
+    assert_eq!(local(&harness, 0), glam::Mat4::IDENTITY);
+
+    // A click where no mesh is drops the pick.
+    let view = harness.state().viewport.rect;
+    click_and_pick(
+        &mut harness,
+        pos2(view.left() + 10.0, view.top() + 10.0),
+        Modifiers::NONE,
+    );
+    harness.run_steps(2);
+    assert_eq!(shown(&harness), 1);
+
+    // The fields are the active layer's, as the tree: with another layer
+    // active they're gone, and back with the node's.
+    click_and_pick(&mut harness, at, Modifiers::NONE);
+    harness.run_steps(2);
+    let fields = |h: &Harness<'_, GausswerkApp>| h.query_by_label("Gizmo").is_some();
+    assert!(fields(&harness));
+    harness.state_mut().set_active_layer(0);
+    harness.run_steps(2);
+    assert!(!fields(&harness));
+    harness.state_mut().set_active_layer(1);
+    harness.run_steps(2);
+    assert!(fields(&harness));
+}
+
 #[test]
 fn mesh_layers_bake_into_splats() {
     let Some(mut harness) = harness() else {

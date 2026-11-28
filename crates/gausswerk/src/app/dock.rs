@@ -131,7 +131,7 @@ pub fn default_layout(panels: &[PanelInfo]) -> DockState<Tab> {
     // `fraction` is the share of the left or upper node.
     let [_viewport, mut edit_node] = surface.split_right(NodeIndex::root(), 0.74, edit);
     if !scene.is_empty() {
-        [edit_node, _] = surface.split_above(edit_node, 0.25, scene);
+        [edit_node, _] = surface.split_above(edit_node, 0.35, scene);
     }
     if !operations.is_empty() {
         surface.split_below(edit_node, 0.45, operations);

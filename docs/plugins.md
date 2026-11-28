@@ -495,6 +495,9 @@ In `gw-plugin-kit`:
 - `gizmo::interact`: drive a `transform_gizmo_egui` gizmo. Don't use the gizmo crate's
   own `interact`, which steals the camera's mouse drags.
 - `overlay::to_screen`, `overlay::label`: world points and labels over the viewport.
+- `trs`: Position, Rotation and Scale fields (`trs_fields`, with `TrsFields` for what they
+  hold), as the Transform panel and the Node section show them; `gizmo_fields` shows
+  them read-only while a gizmo drives them.
 - `widgets`: compact fields for the options bar, `PanelJob`, `format_count` ("1 234 567"),
   `add_unless` (greys a control out with the reason as its tooltip: a disabled control
   should always say what it waits for), `advanced` (a closed section for the settings
