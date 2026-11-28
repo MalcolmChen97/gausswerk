@@ -267,7 +267,9 @@ impl GausswerkApp {
         )]
         let mut loader = Loader::new(crate::loader::Formats::of(&registry));
         #[cfg(not(any(target_arch = "wasm32", test)))]
-        if let Some(path) = std::env::args_os().nth(1) {
+        let opening = std::env::args_os().nth(1);
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        if let Some(path) = &opening {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
         }
 
@@ -321,6 +323,12 @@ impl GausswerkApp {
         };
         if let Some(saved) = saved {
             app.restore(saved, &panels);
+        }
+        // The last session's environment map, unless a file is opening: a
+        // project's own map would race it.
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        if opening.is_none() {
+            app.reload_environment(&cc.egui_ctx);
         }
         app.active_tool = app.rest_tool();
         // Sets the fonts too, the icon font among them.
@@ -409,7 +417,10 @@ impl GausswerkApp {
                     self.set_document(loaded.name, Document::with_layer(layer));
                 }
             }
-            Content::Environment(image) => self.set_environment(Some(Arc::new(image))),
+            Content::Environment(image) => {
+                self.set_environment(Some(Arc::new(image)));
+                self.environment.file = loaded.path;
+            }
             // Projects always replace the scene.
             Content::Project { scene, native } => {
                 let path = loaded.path.filter(|_| native);
@@ -427,6 +438,7 @@ impl GausswerkApp {
     /// Lights with `image` (`None`: the default sky).
     fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
         self.shared.environment = image;
+        self.environment.file = None;
         if let Some(rs) = &self.render_state
             && let Some(res) = rs
                 .renderer

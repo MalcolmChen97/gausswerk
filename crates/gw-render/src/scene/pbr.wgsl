@@ -69,7 +69,19 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
         return 1.0;
     }
-    return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, p.z);
+    // A 3 × 3 grid of filtered comparisons a texel apart: a tent four
+    // texels across, so an edge fades over a few texels instead of
+    // stepping along the map's texels. (The map is the meshes' own or,
+    // while splats are relit, theirs: its size is the texture's.)
+    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let at = uv + vec2<f32>(f32(x), f32(y)) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, at, p.z);
+        }
+    }
+    return lit / 9.0;
 }
 
 // How the sky's light reaches `world` past the meshes and splats around it

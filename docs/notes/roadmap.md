@@ -233,9 +233,10 @@ the blending of the fragments in front, at low ones taking in the triangles.
 - More glTF extensions: `KHR_materials_*` (transmission, clearcoat, sheen, specular, ior),
   `KHR_lights_punctual`, `KHR_mesh_quantization`, Draco/meshopt.
 - Picking/selecting nodes in the viewport, and per-node transforms in the Outliner.
-- Alpha-masked shadow casters.
-- Soft shadows / cascades for large scenes.
-- Remember the HDRI between sessions (projects already embed it).
+- Cascades for large scenes (one map now covers all the meshes, or the relit splats'
+  region); shadows softer with the sun's size, as the bake's are.
+- Remember the HDRI between sessions on the web too: there's no path to read again, and
+  local storage is too small for most maps (IndexedDB would hold them).
 
 ### Mesh editing
 

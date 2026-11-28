@@ -247,7 +247,7 @@ struct PostUniform {
     params: [f32; 4],
 }
 
-/// Mirrors `Draw` in `mesh.wgsl` (and `shadow.wgsl`).
+/// Mirrors `Draw` in `mesh.wgsl` (and the shadow shaders).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct DrawUniform {
@@ -909,7 +909,7 @@ impl SceneRenderer {
     ) -> Self {
         let draws = DrawGroup::new(device);
         let cache = MeshCache::new(device, queue);
-        let shadow = Shadows::new(device, &draws.layout);
+        let shadow = Shadows::new(device, &draws.layout, &cache.material_layout);
         let sky = SkyOcclusion::new(device);
         let mut mips = MipGenerator::new(device);
         let environment = Environment::new(device, queue, &mut mips);
@@ -1352,15 +1352,20 @@ impl SceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.shadow.pipeline);
-        pass.set_bind_group(0, &self.shadow.bind_group, &[]);
-        for item in draws.items.iter().filter(|i| !i.key.blend) {
-            let p = &self.cache.primitives[&item.primitive];
-            pass.set_bind_group(1, &self.draws.bind_group, &[item.offset]);
-            pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..p.index_count, 0, 0..1);
-        }
+        let casters: Vec<(Id, u32)> = draws
+            .items
+            .iter()
+            .filter(|i| !i.key.blend)
+            .map(|i| (i.primitive, i.offset))
+            .collect();
+        draw_casters(
+            &mut pass,
+            &self.cache,
+            &self.shadow.pipelines,
+            &self.shadow.bind_group,
+            &self.draws.bind_group,
+            &casters,
+        );
         ShadowMap {
             matrix,
             texel: 2.0 * radius / SHADOW_SIZE as f32,
@@ -1401,7 +1406,7 @@ impl SceneRenderer {
                 },
                 matches!(lighting.background, Background::Environment { .. }) as u32 as f32,
             ],
-            shadow: [shadow.texel, SHADOW_SIZE as f32, 0.0, 0.0],
+            shadow: [shadow.texel, 0.0, 0.0, 0.0],
             range: depth_range.map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
             sh: self.environment.gpu.sh,
         }
@@ -1427,14 +1432,19 @@ struct Draws {
     hi: Vec3,
 }
 
-/// Drawing meshes' depth as a light sees them (`shadow.wgsl`), and the sun's
-/// shadow map of meshes made so. The maps of splats and meshes the sun and
-/// the sky light relit splats by (`sun.rs`, `sky_light.rs`), and the sky
-/// occlusion (`occlusion.rs`), draw with the same pipeline and are read with
-/// the same sampler.
+/// Drawing meshes' depth as a light sees them (`shadow.wgsl`,
+/// `shadow_masked.wgsl`), and the sun's shadow map of meshes made so. The
+/// maps of splats and meshes the sun and the sky light relit splats by
+/// (`sun.rs`, `sky_light.rs`), and the sky occlusion (`occlusion.rs`),
+/// draw with the same pipelines and are read with the same sampler.
 struct Shadows {
-    pipeline: wgpu::RenderPipeline,
-    /// `shadow.wgsl`'s group 0: the light matrix.
+    /// Drawing into maps in [`DEPTH_FORMAT`].
+    pipelines: CasterPipelines,
+    /// The opaque and masked pipelines' layouts and modules, for
+    /// [`Shadows::pipelines_for`].
+    layouts: [wgpu::PipelineLayout; 2],
+    modules: [wgpu::ShaderModule; 2],
+    /// The shadow shaders' group 0: the light matrix.
     frame_layout: wgpu::BindGroupLayout,
     /// The sun's light matrix, for its map of meshes.
     buffer: wgpu::Buffer,
@@ -1561,22 +1571,50 @@ fn background_pipeline(
 }
 
 impl Shadows {
-    /// `draw_layout` lays out the meshes' per-draw uniforms.
-    fn new(device: &wgpu::Device, draw_layout: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("shadow.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
+    /// `draw_layout` lays out the meshes' per-draw uniforms,
+    /// `material_layout` their materials.
+    fn new(
+        device: &wgpu::Device,
+        draw_layout: &wgpu::BindGroupLayout,
+        material_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let modules = [
+            ("shadow.wgsl", include_str!("shadow.wgsl").to_owned()),
+            (
+                "shadow_masked.wgsl",
+                [
+                    include_str!("material.wgsl"),
+                    include_str!("shadow_masked.wgsl"),
+                ]
+                .concat(),
+            ),
+        ]
+        .map(|(label, source)| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
         });
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow frame"),
             entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX, false)],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shadow"),
-            bind_group_layouts: &[Some(&frame_layout), Some(draw_layout)],
-            immediate_size: 0,
+        let layouts = [
+            ("shadow", vec![&frame_layout, draw_layout]),
+            (
+                "shadow masked",
+                vec![&frame_layout, material_layout, draw_layout],
+            ),
+        ]
+        .map(|(label, groups)| {
+            let groups: Vec<_> = groups.into_iter().map(Some).collect();
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &groups,
+                immediate_size: 0,
+            })
         });
-        let pipeline = shadow_pipeline(device, &layout, &module, DEPTH_FORMAT);
+        let pipelines = caster_pipelines(device, &layouts, &modules, DEPTH_FORMAT);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shadow frame"),
             size: 64,
@@ -1600,12 +1638,86 @@ impl Shadows {
             ..Default::default()
         });
         Self {
-            pipeline,
+            pipelines,
+            layouts,
+            modules,
             frame_layout,
             buffer,
             bind_group,
             view,
             sampler,
+        }
+    }
+
+    /// The pipelines drawing casters into maps in `format`.
+    fn pipelines_for(&self, device: &wgpu::Device, format: wgpu::TextureFormat) -> CasterPipelines {
+        caster_pipelines(device, &self.layouts, &self.modules, format)
+    }
+}
+
+/// The pipelines that draw meshes' depth as a light sees them, into maps of
+/// one format: [`draw_casters`] picks one per draw.
+struct CasterPipelines {
+    /// Opaque meshes (`shadow.wgsl`), depth only: a shader that may discard
+    /// would have the depth test wait for it.
+    opaque: wgpu::RenderPipeline,
+    /// Alpha-masked ones (`shadow_masked.wgsl`), cut out as the mesh pass
+    /// cuts them.
+    masked: wgpu::RenderPipeline,
+}
+
+/// [`CasterPipelines`] from the opaque and masked `layouts` and `modules`.
+fn caster_pipelines(
+    device: &wgpu::Device,
+    layouts: &[wgpu::PipelineLayout; 2],
+    modules: &[wgpu::ShaderModule; 2],
+    format: wgpu::TextureFormat,
+) -> CasterPipelines {
+    CasterPipelines {
+        opaque: shadow_pipeline(device, &layouts[0], &modules[0], format, false),
+        masked: shadow_pipeline(device, &layouts[1], &modules[1], format, true),
+    }
+}
+
+/// Records the depth of `casters` (primitives, and the offsets of their
+/// uniforms in `draws`) as the light bound with `light` sees them: the
+/// opaque ones, then the alpha-masked ones with their materials.
+fn draw_casters(
+    pass: &mut wgpu::RenderPass<'_>,
+    cache: &MeshCache,
+    pipelines: &CasterPipelines,
+    light: &wgpu::BindGroup,
+    draws: &wgpu::BindGroup,
+    casters: &[(Id, u32)],
+) {
+    for masked in [false, true] {
+        let mut started = false;
+        for &(primitive, offset) in casters {
+            let p = &cache.primitives[&primitive];
+            let Some(material) = cache.materials.get(&p.material) else {
+                continue;
+            };
+            if material.masked != masked {
+                continue;
+            }
+            if !started {
+                started = true;
+                pass.set_pipeline(if masked {
+                    &pipelines.masked
+                } else {
+                    &pipelines.opaque
+                });
+                pass.set_bind_group(0, light, &[]);
+            }
+            if masked {
+                pass.set_bind_group(1, &material.bind_group, &[]);
+                pass.set_bind_group(2, draws, &[offset]);
+            } else {
+                pass.set_bind_group(1, draws, &[offset]);
+            }
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.index_count, 0, 0..1);
         }
     }
 }
@@ -1673,13 +1785,15 @@ fn draw_buffer(
     (buffer, bind_group)
 }
 
-/// The depth-only mesh pipeline of `shadow.wgsl` (`module`, with `layout`:
-/// a light matrix, then the draw), drawing into `format`.
+/// A depth-only mesh pipeline of `shadow.wgsl` or `shadow_masked.wgsl`
+/// (`module`, with its `layout`), drawing into `format`; with `cut`, its
+/// fragment shader discards what the material masks.
 fn shadow_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    cut: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("shadow"),
@@ -1704,7 +1818,12 @@ fn shadow_pipeline(
             },
         }),
         multisample: Default::default(),
-        fragment: None,
+        fragment: cut.then(|| wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
         multiview_mask: None,
         cache: None,
     })
@@ -2490,6 +2609,78 @@ mod tests {
             (unshadowed - lit).abs() < lit * 0.15,
             "{unshadowed} vs {lit}"
         );
+    }
+
+    #[test]
+    fn masked_meshes_cast_shadows_where_they_are_kept() {
+        // `the_sun_casts_shadows` with the square masked at 0.5: cut out
+        // (alpha 0.2), it casts no shadow; kept (alpha 0.8), it does.
+        let material = |alpha| Material {
+            base_color: [1.0, 1.0, 1.0, alpha],
+            alpha_mode: AlphaMode::Mask(0.5),
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-20.0, 20.0, -20.0, 20.0, -6.0, material(1.0));
+        let lighting = Lighting {
+            environment_intensity: 0.1,
+            sun: Some(Sun {
+                direction: Vec3::new(1.0, 0.0, 1.0).normalize(),
+                color: Vec3::ONE,
+                intensity: 3.0,
+                shadows: true,
+            }),
+            ..Default::default()
+        };
+        let shot = |alpha| {
+            let blocker = quad(-1.0, 1.0, -1.0, 1.0, -3.0, material(alpha));
+            render(&[&wall, &blocker], None, lighting.clone(), 1.5)
+        };
+        let Some(cut) = shot(0.2) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let kept = shot(0.8).unwrap();
+        // Pixel 15 is in the shadow, 49 its lit mirror image.
+        let lit = luma(pixel(&cut, 49, 32));
+        let (cut, kept) = (luma(pixel(&cut, 15, 32)), luma(pixel(&kept, 15, 32)));
+        assert!((cut - lit).abs() < lit * 0.15, "cut: {cut} vs {lit}");
+        assert!(kept < lit * 0.5, "kept: {kept} vs {lit}");
+    }
+
+    #[test]
+    fn sun_shadow_edges_fade_over_a_few_texels() {
+        // `the_sun_casts_shadows` with a wall so wide that the map's texels
+        // are about 0.3 across, a pixel and a half here (two along the
+        // wall, which the sun meets at 45°). The shadow's left edge, at
+        // x = -4 (pixel 9), fades over several pixels (its right edge is
+        // behind the square).
+        let white = || Material {
+            roughness: 1.0,
+            ..Default::default()
+        };
+        let wall = quad(-200.0, 200.0, -200.0, 200.0, -6.0, white());
+        let blocker = quad(-1.0, 1.0, -1.0, 1.0, -3.0, white());
+        let lighting = Lighting {
+            environment_intensity: 0.1,
+            sun: Some(Sun {
+                direction: Vec3::new(1.0, 0.0, 1.0).normalize(),
+                color: Vec3::ONE,
+                intensity: 3.0,
+                shadows: true,
+            }),
+            ..Default::default()
+        };
+        let Some(shot) = render(&[&wall, &blocker], None, lighting, 1.5) else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let row: Vec<f32> = (0..19).map(|x| luma(pixel(&shot, x, 32))).collect();
+        let (lit, shadow) = (row[0], row[row.len() - 1]);
+        assert!(shadow < lit * 0.5, "shadow {shadow}, lit {lit}: {row:?}");
+        let (lo, hi) = (shadow + 0.1 * (lit - shadow), lit - 0.1 * (lit - shadow));
+        let between = row.iter().filter(|&&l| l > lo && l < hi).count();
+        assert!(between >= 4, "{between} pixels across the edge: {row:?}");
     }
 
     /// A rectangle in the plane y = `y`, facing up, spanning `x0..x1` × `z0..z1`.

@@ -482,3 +482,52 @@ fn real_project_contact_shadows() {
             .unwrap();
     }
 }
+
+/// An environment map read from a file lights the next session too; one
+/// whose file is gone by then is forgotten, as is one set without a file.
+#[test]
+fn the_environment_map_is_read_again_next_session() {
+    let Some(mut harness) = empty_harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let dir = std::env::temp_dir().join("gausswerk-test-environment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sky.hdr");
+    // A 2 × 1 Radiance file: flat RGBE pixels (narrower than 8 isn't
+    // run-length encoded).
+    let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    hdr.extend_from_slice(&[128, 128, 128, 129, 64, 64, 64, 129]);
+    std::fs::write(&path, hdr).unwrap();
+    let ctx = harness.ctx.clone();
+    let app = harness.state_mut();
+    app.loader
+        .load_path(&ctx, path.clone(), LoadMode::Environment);
+    finish_files(&mut harness);
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut storage);
+    let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
+    assert_eq!(saved.environment_file.0, Some(Some(path.clone())));
+
+    // The next session.
+    let mut next = empty_harness().unwrap();
+    let app = next.state_mut();
+    let panels = panel_infos(&mut app.registry);
+    app.restore(saved, &panels);
+    app.reload_environment(&ctx);
+    finish_files(&mut next);
+    let app = next.state_mut();
+    let name = app.shared.environment.as_ref().map(|e| e.name.clone());
+    assert_eq!(name.as_deref(), Some("sky.hdr"));
+    assert_eq!(app.environment.file.as_ref(), Some(&path));
+
+    // Set without a file (the default sky, a capture), it's forgotten.
+    app.set_environment(None);
+    assert!(app.environment.file.is_none());
+
+    // Gone by the next session.
+    app.environment.file = Some(path.clone());
+    std::fs::remove_file(&path).unwrap();
+    app.reload_environment(&ctx);
+    assert!(app.environment.file.is_none() && !app.loader.is_busy());
+}

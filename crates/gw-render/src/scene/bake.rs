@@ -212,7 +212,7 @@ pub(super) struct Baker {
     directions: wgpu::Buffer,
     direction_count: u32,
     /// Draws meshes' depth into the bake's sun and sky maps.
-    map_pipeline: wgpu::RenderPipeline,
+    map_pipeline: super::CasterPipelines,
     /// Merge maps of meshes and of splats into [`MAP_FORMAT`] maps and
     /// [`OCCLUDER_FORMAT`] ones.
     merge: wgpu::RenderPipeline,
@@ -324,18 +324,6 @@ impl Baker {
                 usage: wgpu::BufferUsages::STORAGE,
             },
         );
-        let map_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("bake maps"),
-            bind_group_layouts: &[
-                Some(&renderer.shadow.frame_layout),
-                Some(&renderer.draws.layout),
-            ],
-            immediate_size: 0,
-        });
-        let map_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("shadow.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
-        });
         let no_shadow = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("bake: no frame shadow map"),
@@ -358,7 +346,7 @@ impl Baker {
             frame_buffer,
             directions,
             direction_count: table.len() as u32,
-            map_pipeline: super::shadow_pipeline(device, &map_layout, &map_module, MAP_FORMAT),
+            map_pipeline: renderer.shadow.pipelines_for(device, MAP_FORMAT),
             merge: merge_pipeline(device, MAP_FORMAT),
             merge_precise: merge_pipeline(device, OCCLUDER_FORMAT),
             no_shadow,
@@ -466,7 +454,7 @@ impl SceneRenderer {
             let mut encoder = device.create_command_encoder(&Default::default());
             match (&mut splats, &merged) {
                 (Some(s), Some((mesh_map, splat_map, merge, group))) => {
-                    let meshes = &self.shadow.pipeline;
+                    let meshes = &self.shadow.pipelines;
                     self.draw_map_meshes(&mut encoder, meshes, &light, maps, mesh_map);
                     s.renderer.draw_casting_occluders(
                         device,
@@ -501,21 +489,20 @@ impl SceneRenderer {
     fn draw_map_meshes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::RenderPipeline,
+        pipelines: &super::CasterPipelines,
         light: &wgpu::BindGroup,
         maps: &MapSet<'_>,
         target: &wgpu::TextureView,
     ) {
         let mut pass = depth_pass(encoder, maps.label, target);
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, light, &[]);
-        for &(primitive, offset) in maps.items {
-            let p = &self.cache.primitives[&primitive];
-            pass.set_bind_group(1, maps.draws, &[offset]);
-            pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..p.index_count, 0, 0..1);
-        }
+        super::draw_casters(
+            &mut pass,
+            &self.cache,
+            pipelines,
+            light,
+            maps.draws,
+            maps.items,
+        );
     }
 }
 

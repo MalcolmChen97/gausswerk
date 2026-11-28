@@ -75,6 +75,14 @@ fn modules() -> Vec<(&'static str, String)> {
         ),
         ("post", [tonemap, include_str!("scene/post.wgsl")].concat()),
         ("shadow", include_str!("scene/shadow.wgsl").into()),
+        (
+            "shadow masked",
+            [
+                include_str!("scene/material.wgsl"),
+                include_str!("scene/shadow_masked.wgsl"),
+            ]
+            .concat(),
+        ),
         ("prefilter", include_str!("scene/prefilter.wgsl").into()),
         ("face_ids", include_str!("scene/face_ids.wgsl").into()),
         ("geometry", include_str!("scene/geometry.wgsl").into()),

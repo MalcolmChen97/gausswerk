@@ -1,7 +1,8 @@
 //! The UI state saved between sessions, in eframe's storage (a file
 //! natively, the browser's local storage on the web): the layout and
 //! workspaces, theme, view, camera, lighting, walk and mouse options, the
-//! plugins' settings and approvals, the palette's and the recent files.
+//! plugins' settings and approvals, the palette's and the recent files, and
+//! the environment map's file.
 //!
 //! Each part reads on its own ([`Lenient`]): one that no longer reads (its
 //! type changed in an update, say egui_dock's layout) keeps the app's
@@ -68,6 +69,9 @@ pub(super) struct Persisted {
     pub(super) workspace: Lenient<usize>,
     /// Files opened and projects saved, most recent first (natively).
     pub(super) recent_files: Lenient<Vec<std::path::PathBuf>>,
+    /// The environment map's file, natively, if it was read from one
+    /// ([`super::environment::EnvironmentState::file`]).
+    pub(super) environment_file: Lenient<Option<std::path::PathBuf>>,
 }
 
 /// One part of the saved state, `None` if it was missing or didn't read.
@@ -148,6 +152,7 @@ impl GausswerkApp {
             workspaces,
             workspace,
             recent_files,
+            environment_file,
         } = saved;
         if let Some(dock) = dock.0
             && layout_version.0.unwrap_or(0) >= LAYOUT_VERSION
@@ -161,6 +166,9 @@ impl GausswerkApp {
         }
         if let Some(files) = recent_files.0 {
             self.recent_files = files;
+        }
+        if let Some(file) = environment_file.0 {
+            self.environment.file = file;
         }
         if let Some(theme) = theme.0 {
             self.theme = theme;
@@ -224,6 +232,7 @@ impl GausswerkApp {
             workspaces: workspaces.into(),
             workspace: self.workspaces.active.into(),
             recent_files: self.recent_files.clone().into(),
+            environment_file: self.environment.file.clone().into(),
         }
     }
 }

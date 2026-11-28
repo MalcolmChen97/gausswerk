@@ -8,6 +8,20 @@ only.
 
 ## Unreleased
 
+### Added
+
+- **The environment map is remembered between sessions** (on the desktop): one read
+  from a file lights the scene again at the next start, unless a file is opened from the
+  command line. Projects keep embedding their own.
+
+### Changed
+
+- **Alpha-masked meshes cast their cut-out shapes**: leaves, fences and grilles shadow
+  as the mesh pass draws them, in the sun's shadows, contact shadows, the relit splats'
+  maps and the mesh-to-splat bake, rather than as solid quads.
+- **Softer sun shadow edges on meshes**: the shadow map is filtered over a few texels,
+  so edges fade instead of stepping along its texels.
+
 ### Plugin API
 
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:

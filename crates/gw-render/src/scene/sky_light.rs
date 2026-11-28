@@ -184,15 +184,14 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.shadow.pipeline);
-            pass.set_bind_group(0, light_group, &[]);
-            for &(primitive, offset) in &casters.items {
-                let p = &self.cache.primitives[&primitive];
-                pass.set_bind_group(1, &gpu.draw_group, &[offset]);
-                pass.set_vertex_buffer(0, p.vertices.slice(..));
-                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.index_count, 0, 0..1);
-            }
+            super::draw_casters(
+                &mut pass,
+                &self.cache,
+                &self.shadow.pipelines,
+                light_group,
+                &gpu.draw_group,
+                &casters.items,
+            );
         }
 
         let last = first + n == DIRECTIONS;
