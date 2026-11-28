@@ -86,6 +86,11 @@ use wasmtime::component::types::ComponentItem;
 use wasmtime::{Config, Engine, StoreLimitsBuilder};
 #[cfg(not(wcmp))]
 use wasmtime_wasi::WasiCtxBuilder;
+// Natively, wasmtime-wasi is a dependency with the `wcmp` feature too (a
+// feature can't take one away), where `wasi.rs` stands in for it: named
+// here so Cargo doesn't warn it's unused.
+#[cfg(all(wcmp, not(target_arch = "wasm32")))]
+use wasmtime_wasi as _;
 
 use answer::{Answer, Asking, Pending, Reply, WasmFrameHook};
 #[cfg(not(wcmp))]

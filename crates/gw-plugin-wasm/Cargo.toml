@@ -22,9 +22,6 @@ serde_json = "1.0.140"
 wasmparser = { version = "0.261.0", default-features = false, features = ["std", "component-model"] }
 # Keys the compiled plugins kept between runs (`cache.rs`).
 sha2 = { version = "0.10.9", default-features = false }
-# Clocks for the WASI stand-ins on wcmp (`wasi.rs`): std's natively, the
-# browser's on the web.
-web-time = "1.1.0"
 # On the web wcmp is the engine (`src/engine.rs`); natively wasmtime is, or
 # wcmp over wasmtime with the `wcmp` feature, which runs the guest tests on
 # the web's host code (`cargo test -p gw-plugin-wasm --features wcmp`).
@@ -34,7 +31,7 @@ web-time = "1.1.0"
 # exports under a compatible version: see `[patch.crates-io]` in the workspace
 # manifest.
 [features]
-wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow"]
+wcmp = ["dep:wcmp", "dep:wcmp-wasm-core-wasmtime", "dep:anyhow", "dep:web-time"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Only what running components needs: no WAT parser, GC or profiler. Not
@@ -59,12 +56,16 @@ wcmp = { version = "0.1.3", optional = true }
 wcmp-wasm-core-wasmtime = { version = "0.1.3", optional = true }
 # The errors host functions make on wcmp (`engine::format_err!`).
 anyhow = { version = "1.0.100", optional = true }
+# Clocks for the WASI stand-ins and call timings on wcmp (`wasi.rs`): std's
+# natively, the browser's on the web. Only wcmp's code uses them.
+web-time = { version = "1.1.0", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wcmp = "0.1.3"
 # wcmp's backend in the browser.
 wcmp-wasm-core-web = "0.1.3"
 anyhow = "1.0.100"
+web-time = "1.1.0"
 # Hides JavaScript Promise Integration from the backend (see `engine.rs`).
 js-sys = "0.3"
 # Makes a plugin's side instance again after it stopped (`side.rs`).
