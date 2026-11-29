@@ -826,6 +826,7 @@ impl App {
             .find(|p| p.title() == self.panel)
             .expect("the panel is registered");
         with_context(&self.doc, &mut self.actions, |mut ctx| {
+            ctx.set_asker(Some(Asker::Panel(0)));
             panel.ui(ui, &mut ctx)
         });
         // Every panel's overlay, open or not, as the viewport does.
@@ -845,6 +846,31 @@ impl App {
         let registry = &mut self.registry;
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             frame_hooks(registry, ui.ctx(), &mut ctx)
+        });
+    }
+
+    /// The GPU work the panel asked for so far, taken.
+    fn asked(&mut self) -> Vec<(RequestId, Request)> {
+        let mut asked = Vec::new();
+        for action in std::mem::take(&mut self.actions) {
+            match action {
+                ToolAction::Ask { id, request, .. } => asked.push((id, request)),
+                other => self.actions.push(other),
+            }
+        }
+        asked
+    }
+
+    /// Hands the panel the GPU's answer to its request `id`, as the app does.
+    fn answer(&mut self, id: RequestId, answer: Answer) {
+        let panel = self
+            .registry
+            .panels_mut()
+            .iter_mut()
+            .find(|p| p.title() == self.panel)
+            .expect("the panel is registered");
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            panel.answered(id, answer, &mut ctx);
         });
     }
 
@@ -1646,6 +1672,61 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     make_output(&mut output, &mut app.doc);
     assert_eq!(app.doc.selected_count(), 1);
     assert!(app.doc.states()[10].is_selected());
+}
+
+#[test]
+fn a_panel_asks_the_gpu_and_hears_its_answers() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Brightness"));
+    harness.run();
+    harness.get_by_label("Count").click();
+    harness.run();
+    // Asked for from the panel's `ui`, after its `update` returned.
+    let asked = harness.state_mut().asked();
+    let [(count, Request::Hits(filter))] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    assert_eq!(filter.params[0][0], 0.5, "the filter's threshold");
+    harness.get_by_label("Working on it...");
+    // Splats 1, 2 and 33 kept.
+    let mask = vec![0b110, 0b10];
+    harness.state_mut().answer(*count, Answer::Hits(mask));
+    harness.run();
+    harness.get_by_label("3 splats brighter than grey");
+
+    harness.get_by_label("Measure").click();
+    harness.run();
+    let asked = harness.state_mut().asked();
+    let [(measure, Request::Values(shader))] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    assert!(shader.source.contains("fn value"));
+    // An answer to the earlier request again is no longer waited for.
+    harness.state_mut().answer(*count, Answer::Hits(vec![1]));
+    let values = vec![0.2, f32::NAN, 0.8, 0.5];
+    harness
+        .state_mut()
+        .answer(*measure, Answer::Values(Ok(values)));
+    harness.run();
+    harness.get_by_label("Brightness 0.20 to 0.80, median 0.50");
+
+    // A shader that doesn't compile: the panel hears why.
+    harness.get_by_label("Measure").click();
+    harness.run();
+    let asked = harness.state_mut().asked();
+    let [(measure, _)] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    let failed = Answer::Values(Err("line 2: unknown function".into()));
+    harness.state_mut().answer(*measure, failed);
+    harness.run();
+    let status = harness.state().actions.iter().find_map(|a| match a {
+        ToolAction::Status(s) => Some(s.as_str()),
+        _ => None,
+    });
+    assert_eq!(status, Some("Brightness: line 2: unknown function"));
 }
 
 /// The selection by GPU filter among `actions`: its shader's first

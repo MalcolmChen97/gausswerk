@@ -10,7 +10,7 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `tools`, `formats`, `jobs`, `events`). Only `about` is required: the host looks
+// `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is required: the host looks
 // for each of the others on its own, and a plugin without one has none of
 // what it adds.
 //
@@ -1072,6 +1072,50 @@ interface tool-control {
     hide-gizmo: func() -> result<_, string>;
 }
 
+// Work a panel asks of the GPU, whose answer comes a frame or more later,
+// once the GPU has read it back: to `answering.answered`, with the id the
+// request was given. Asked for during a panel's `update` or `answered`,
+// made once the call returns (dropped if it fails), on the document as its
+// edits left it; asked for at any other time, they fail. A request whose
+// panel isn't drawn waits until it is. Since 0.2.2.
+interface requests {
+    use types.{shader};
+
+    // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`, as
+    // for `select-by-filter`), without selecting them. Returns the
+    // request's id. A filter that doesn't compile keeps none. Fails for
+    // more than 16 requests in one call.
+    ask-hits: func(filter: shader) -> result<u64, string>;
+    // Asks for a number per splat: `shader`'s source defines `fn value(i:
+    // u32) -> f32`, with the same helpers as a filter's. Returns the
+    // request's id.
+    ask-values: func(shader: shader) -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-hits`: the splats
+    // kept, in order, from the `start`th, at most `count` of them (fewer
+    // once the end is reached). Fails for another request's id, and
+    // outside its `answered`.
+    hits: func(id: u64, start: u32, count: u32) -> result<list<u32>, string>;
+    // During `answered` for request `id`, from `ask-values`: the values of
+    // splats `start` to `start + count` (fewer past the last splat),
+    // indexed like the document's splats as the GPU saw them, NaN for
+    // splats that are hidden, locked or deleted. Fails with the shader's
+    // error if it didn't compile, and as `hits` does.
+    values: func(id: u64, start: u32, count: u32) -> result<list<f32>, string>;
+}
+
+// The answers to a panel's `requests`. Since 0.2.2.
+interface answering {
+    use types.{action};
+    use host.{document};
+
+    // The GPU answered request `id`, which a panel asked for: read the
+    // answer with `requests.hits` or `requests.values` (only during this
+    // call). Answered like a panel's `update`: edits, a job and more
+    // requests can be asked for. A plugin that asks nothing never has it
+    // called.
+    answered: func(id: u64, doc: borrow<document>) -> result<list<action>, string>;
+}
+
 // Viewport tools, shown in the tool strip next to the app's own. While one
 // is active it has the left mouse button in the viewport (Alt + left still
 // orbits): the host sends it what the pointer does, the keys it asked for,
@@ -1372,9 +1416,11 @@ world full-plugin {
     import job-control;
     import tool-control;
     import app-control;
+    import requests;
     export panels;
     export tools;
     export formats;
     export jobs;
     export events;
+    export answering;
 }

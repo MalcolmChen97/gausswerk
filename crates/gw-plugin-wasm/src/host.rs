@@ -372,6 +372,9 @@ pub(crate) struct State {
     pub tool: ToolState,
     /// What the call asked of the app (see `app_control.rs`).
     pub app: crate::app_control::AppState,
+    /// The GPU work a panel's call asked for, and the answer lent to
+    /// `answered` (see `requests.rs`).
+    pub requests: crate::requests::RequestState,
 }
 
 /// `f` with the lent document, or a trap if there is none (a handle used

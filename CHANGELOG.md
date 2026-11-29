@@ -82,6 +82,11 @@ only.
   mask). Plugins built for 0.2.0 and 0.2.1 still load. `Lattice::from_parts` builds a
   lattice from what it reads back. `scene_setup::set_length` returns an
   `Edit`, and `crop::cut` says which splats applying a crop deletes.
+- **Sandboxed panels ask the GPU** (WIT 0.2.2): `requests.ask-hits` (the splats a
+  filter keeps, without selecting them) and `ask-values` (a number per splat), asked
+  for from a panel's `update`, return an id; the answer comes to the new `answering`
+  export's `answered`, which reads it with `requests.hits` and `values` and answers as
+  `update` does. The SDK has `Plugin::answered`, `read_hits` and `read_values`.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: edits are the only way to change the document.** `ctx.execute`,

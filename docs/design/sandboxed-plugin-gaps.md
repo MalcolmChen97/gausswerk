@@ -195,8 +195,9 @@ whom it serves.
 7. **Formats found by content:** a `sniff` export, for formats whose files start alike
    (PLY splats and meshes, SOG's zip). Additive. User: formats.
 8. **GPU work that answers with data:** views of the splats from given cameras (color or
-   depth) as a job, as `plugin-gpu.md` planned it, and `compute-values` answered to the
-   plugin later. Histograms are then worked out by the guest from the values. Design.
+   depth) as a job, as `plugin-gpu.md` planned it. A number per splat comes back to a
+   panel already (`requests.ask-values`, 0.2.2), so histograms are worked out by the
+   guest from the values; tools and jobs can't ask yet. Design.
    Users: lighting, capture, splats-to-mesh, attributes.
 9. **Files:** a folder chosen by the user, its files read through a `resolver` in a
    job, an open dialog (an environment map). Design. Users: capture, lighting,
@@ -247,7 +248,7 @@ whom it serves.
 - **The bake and the refine** as host services, with jobs chained after them (bake,
   merge, refine): one user each, mesh-to-splats and decimate, and `BakeRequest`
   changes with the renderer's lighting.
-- **Histograms on the GPU:** `compute-values` covers them.
+- **Histograms on the GPU:** `requests.ask-values` covers them.
 - **Captures in the document:** shaped after COLMAP datasets, read by three plugins of
   one feature.
 - **Project formats:** the app's own file (every layer, mesh, capture, state, plugin

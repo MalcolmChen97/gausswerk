@@ -11,7 +11,8 @@
 //! the scene's layers and splat states (`scene.rs`); a file format
 //! (point lists, `points.rs`); two mesh formats (ASCII STL, and mesh lists
 //! that place STL files from their folder, `meshes.rs`); a panel that runs a background job (Isolated
-//! Splats, `isolated.rs`); and four viewport tools (Erase Brush, Band
+//! Splats, `isolated.rs`); a panel whose GPU work comes back to it
+//! (Brightness, `brightness.rs`); and four viewport tools (Erase Brush, Band
 //! Select and Tape Measure, `tools.rs`, and Box Select 3D,
 //! `box_select.rs`), the Erase Brush's options kept between sessions and
 //! sized with [ and ], its hits shown as it's dragged, the Tape Measure
@@ -34,6 +35,7 @@ use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::{formats, mesh_io, splat_io, tool_control};
 
 mod box_select;
+mod brightness;
 mod edits;
 mod isolated;
 mod meshes;
@@ -370,6 +372,7 @@ impl Plugin for Example {
         let mut panels = vec![
             panel("filter", "Opacity Filter"),
             panel("isolated", "Isolated Splats"),
+            panel("brightness", "Brightness"),
         ];
         if cfg!(feature = "misbehave") {
             panels.extend([
@@ -388,6 +391,7 @@ impl Plugin for Example {
         match panel.as_str() {
             "filter" => filter_view(doc),
             "isolated" => isolated::view(),
+            "brightness" => brightness::view(),
             "widgets" | "bad-image" | "bad-plot" | "views" | "slow" | "unclosed"
                 if cfg!(feature = "misbehave") =>
             {
@@ -401,6 +405,7 @@ impl Plugin for Example {
         match panel.as_str() {
             "filter" => filter_update(event, doc),
             "isolated" => isolated::update(event),
+            "brightness" => brightness::update(event),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
             "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
             _ => Err(format!("no panel {panel}")),
@@ -520,6 +525,10 @@ impl Plugin for Example {
 
     fn on_events(events: Vec<AppEvent>) {
         scene::hear(events);
+    }
+
+    fn answered(id: u64, _doc: &Document) -> Result<Vec<Action>, String> {
+        brightness::answered(id)
     }
 }
 

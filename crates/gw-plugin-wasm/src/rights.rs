@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 pub enum Right {
     /// Read the open scene, select splats (undoable), color them in the
     /// view, show notices, pick tools and the active layer and move the
-    /// camera: what `host`, `tool-control`, `app-control` and the actions
-    /// a call returns allow. Every plugin has it.
+    /// camera: what `host`, `tool-control`, `app-control`, `requests` and
+    /// the actions a call returns allow. Every plugin has it.
     Scene,
     /// Delete, hide, lock, change, paint, bend and add splats, change and
     /// remove layers, move the scene and what's selected, and keep data in
@@ -86,9 +86,9 @@ impl Right {
             // Reads of the scene (`host`; `tool-control`'s picks of the
             // surface under the pointer, previews and gizmo), and what the
             // user could do as easily and undo or redo (`app-control`'s
-            // notices, tools, active layer and camera): every plugin has
-            // `Scene`.
-            ("host" | "tool-control" | "app-control", _) => Some(Right::Scene),
+            // notices, tools, active layer and camera), and `requests`' reads
+            // of the scene worked out on the GPU: every plugin has `Scene`.
+            ("host" | "tool-control" | "app-control" | "requests", _) => Some(Right::Scene),
             // `splat-io` and `mesh-io`: the handles a file format is lent
             // for a file the user opens or saves with it, nothing the plugin
             // can reach by itself. `types` has no functions.
@@ -103,7 +103,7 @@ impl Right {
 /// `Right::of_function`: a test checks the WIT file's `full-plugin` world
 /// imports no other, so a new one gets a right (or a reason for none) with
 /// it.
-pub const INTERFACES: [&str; 9] = [
+pub const INTERFACES: [&str; 10] = [
     "types",
     "host",
     "splat-io",
@@ -113,6 +113,7 @@ pub const INTERFACES: [&str; 9] = [
     "editing",
     "tool-control",
     "app-control",
+    "requests",
 ];
 
 /// The package every one of the host's own interfaces is in.

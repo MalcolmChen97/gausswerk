@@ -55,6 +55,7 @@ mod manifest;
 mod memory;
 mod mesh;
 mod panel;
+mod requests;
 mod rights;
 #[cfg(wcmp)]
 mod side;
@@ -92,7 +93,7 @@ use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuIt
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
-use bindings::exports::gausswerk::plugin::{about, events, formats, panels, tools};
+use bindings::exports::gausswerk::plugin::{about, answering, events, formats, panels, tools};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
@@ -679,6 +680,8 @@ impl Prepared {
         let formats = export!(formats);
         let events = export!(events);
         let hears_events = events.is_some();
+        let answering = export!(answering);
+        let takes_answers = answering.is_some();
         // What the plugin adds, through one of its exports; nothing
         // without it.
         macro_rules! ask {
@@ -715,6 +718,7 @@ impl Prepared {
             panels,
             tools,
             events,
+            answering,
             #[cfg(wcmp)]
             marking,
         };
@@ -745,6 +749,8 @@ impl Prepared {
                 settings: RefCell::default(),
                 saved: RefCell::default(),
                 hears_events,
+                takes_answers,
+                asks: RefCell::default(),
             }),
         })
     }
@@ -863,6 +869,7 @@ fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
         edit: edit::EditState::new(limits.host_memory),
         tool: Default::default(),
         app: Default::default(),
+        requests: Default::default(),
     }
 }
 
@@ -1004,6 +1011,12 @@ struct Instance {
     settings: RefCell<Asking<u64, SettingsAnswer>>,
     /// It exports `events`, so it's told what happens.
     hears_events: bool,
+    /// It exports `answering`, so its panels' requests are made.
+    takes_answers: bool,
+    /// The requests its panels' calls made, for the panel (by title) to
+    /// ask the app for from its `ui` (see `requests.rs`), with the ids the
+    /// plugin was given.
+    asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
     /// Their settings as last answered, for the app to save.
     saved: RefCell<BTreeMap<Owner, String>>,
 }
@@ -1016,6 +1029,7 @@ pub(crate) struct Running {
     panels: Option<panels::Guest>,
     tools: Option<tools::Guest>,
     events: Option<events::Guest>,
+    answering: Option<answering::Guest>,
     /// Where its calls are marked while they run, on wcmp.
     #[cfg(wcmp)]
     marking: Marking,
@@ -1197,7 +1211,7 @@ impl Instance {
         let (panel, event) = (panel.to_owned(), event.clone());
         let call = move |Running { store, panels, .. }: &mut Running, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
-            allowing(store, |store| {
+            allowing_panel(store, |store| {
                 engine::now(panels.call_update(store, &panel, &event, doc))
             })
         };
@@ -1208,6 +1222,48 @@ impl Instance {
     /// frame hook; `title` tags a failure.
     pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event, doc: &Document) {
         self.update(panel, event, doc, self.answers.deliver(title, false));
+    }
+
+    /// Tells the plugin the answer to its request `id`, which panel
+    /// `title` asked for, and sends what it returns to the frame hook.
+    pub(crate) fn ask_answered(
+        &self,
+        title: &str,
+        id: u64,
+        answer: requests::Answered,
+        doc: &Document,
+    ) {
+        let call = move |running: &mut Running, doc| {
+            let Running {
+                store, answering, ..
+            } = running;
+            let answering = answering
+                .as_ref()
+                .expect("only plugins that take answers ask");
+            requests::answering(store, id, answer, |store| {
+                allowing_panel(store, |store| {
+                    engine::now(answering.call_answered(store, id, doc))
+                })
+            })
+        };
+        self.call_editing(doc, call, self.answers.deliver(title, false));
+    }
+
+    /// Keeps the requests `reply` made, for panel `title` to ask for;
+    /// dropped if the plugin doesn't take answers.
+    fn keep_asks(&self, title: &str, reply: &mut Reply) {
+        let asks = std::mem::take(&mut reply.asks);
+        if self.takes_answers {
+            let asks = asks.into_iter().map(|(id, r)| (title.to_owned(), id, r));
+            self.asks.borrow_mut().extend(asks);
+        }
+    }
+
+    /// The requests panel `title`'s calls made, taken.
+    pub(crate) fn take_asks(&self, title: &str) -> Vec<(u64, gw_plugin_api::Request)> {
+        let mut asks = self.asks.borrow_mut();
+        let taken = asks.extract_if(.., |(owner, ..)| owner == title);
+        taken.map(|(_, id, request)| (id, request)).collect()
     }
 
     /// Asks for panel `panel`'s widgets.
@@ -1241,6 +1297,7 @@ impl Instance {
             job,
             requests,
             base,
+            ..
         } = reply;
         let len = ctx.document().splats().len() + edit::added(&edits);
         let named = |edit::Labeled { label, edit }| Named {
@@ -1412,6 +1469,7 @@ impl Instance {
                 edits: edit::take(store),
                 job: None,
                 requests: app_control::take(store),
+                asks: Vec::new(),
                 base,
             }))
         };
@@ -1613,6 +1671,7 @@ fn discard(store: &mut Store<State>) {
     job::take(store);
     tool::take(store);
     app_control::take(store);
+    requests::take(store);
 }
 
 /// The answer of one of [`WasmPlugin`]'s own calls, waited for.
@@ -1860,6 +1919,15 @@ fn allowing<R>(
     job::allowing(store, |store| {
         edit::allowing(store, |store| app_control::allowing(store, f))
     })
+}
+
+/// Calls `f` (a panel's `update` or `answered`) with `start-job`, edits
+/// and requests of the GPU allowed.
+fn allowing_panel<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
+) -> engine::Result<Result<R, String>> {
+    allowing(store, |store| requests::allowing(store, f))
 }
 
 /// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with

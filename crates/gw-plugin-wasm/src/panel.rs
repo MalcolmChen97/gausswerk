@@ -10,11 +10,12 @@ use std::rc::Rc;
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::Document;
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelCategory};
+use gw_plugin_api::{Answer, EditorContext, OverlayContext, Panel, PanelCategory, RequestId};
 
 use crate::answer::Asking;
 use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
 use crate::bindings::gausswerk::plugin::types::{Line, Marker};
+use crate::requests::Answered;
 use crate::widget::{Images, check, draw};
 use crate::{CallError, Instance, Owner, host};
 
@@ -56,6 +57,9 @@ pub(crate) struct WasmPanel {
     /// drawn.
     overlay: Vec<Shape>,
     asking_overlay: Asking<Key, Result<Vec<Shape>, CallError>>,
+    /// The requests asked of the app and not answered yet, each with the id
+    /// the plugin knows it by.
+    asked: Vec<(RequestId, u64)>,
 }
 
 impl WasmPanel {
@@ -79,6 +83,7 @@ impl WasmPanel {
             images: Images::default(),
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
+            asked: Vec::new(),
         }
     }
 
@@ -134,6 +139,16 @@ impl Panel for WasmPanel {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
             return;
         }
+        // The requests the plugin's calls made, asked for here, where the
+        // app knows whose they are. They wait while edits can't be made, as
+        // a selection's would be turned away.
+        if ctx.can_edit() {
+            for (asked, request) in self.instance.take_asks(&self.title) {
+                let id = RequestId::new();
+                ctx.ask(id, request);
+                self.asked.push((id, asked));
+            }
+        }
         self.refresh(ui, ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
         // widgets, which an answer from the plugin replaces.
@@ -160,6 +175,17 @@ impl Panel for WasmPanel {
         }
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, ctx: &mut EditorContext<'_>) {
+        let Some(i) = self.asked.iter().position(|(asked, _)| *asked == id) else {
+            return;
+        };
+        let (_, asked) = self.asked.swap_remove(i);
+        if let Some(answer) = Answered::of(answer) {
+            self.instance
+                .ask_answered(&self.title, asked, answer, ctx.document());
+        }
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {

@@ -39,7 +39,7 @@
 //! The functions a plugin calls into the app (reading the document it's
 //! lent, [`editing`] the splats, starting a job with [`job_control`],
 //! [`tool_control`] for tools, [`app_control`] for notices, tools, layers and
-//! the camera) are the generated ones, documented in the
+//! the camera, [`requests`] for a panel's GPU work) are the generated ones, documented in the
 //! WIT file. The helpers here ([`chunks`], the constructors on [`Widget`],
 //! [`MenuItem`] and the rest) are plain Rust on top of them.
 
@@ -57,9 +57,12 @@ pub mod bindings {
     });
 }
 
-pub use bindings::exports::gausswerk::plugin::{events, formats, jobs, menus, panels, tools};
+pub use bindings::exports::gausswerk::plugin::{
+    answering, events, formats, jobs, menus, panels, tools,
+};
 pub use bindings::gausswerk::plugin::{
-    app_control, editing, files, host, job_control, mesh_io, splat_io, tool_control, types,
+    app_control, editing, files, host, job_control, mesh_io, requests, splat_io, tool_control,
+    types,
 };
 
 /// What most plugins use: the [`Plugin`] trait, the document, actions and
@@ -78,7 +81,7 @@ pub mod prelude {
         ScreenShape, Stroke, StrokeUse, SurfacePick, ToolGroup, ToolInfo,
     };
     pub use crate::types::{Action, Line, Marker, SelectionMode, Shader};
-    pub use crate::{CHUNK, Happened, chunks};
+    pub use crate::{CHUNK, Happened, chunks, read_hits, read_values};
 }
 
 use events::AppEvent;
@@ -286,6 +289,42 @@ pub trait Plugin {
     /// needed and act on it in the next call that can.
     fn on_events(events: Vec<AppEvent>) {
         let _ = events;
+    }
+
+    // `answering`.
+
+    /// The GPU answered request `id`, which one of the plugin's panels
+    /// asked for with [`requests::ask_hits`] or [`requests::ask_values`]:
+    /// read it with [`read_hits`] or [`read_values`] (only here).
+    fn answered(id: u64, doc: &Document) -> Result<Vec<Action>, String> {
+        let _ = doc;
+        Err(format!("no request {id}"))
+    }
+}
+
+/// The splats request `id` (from [`requests::ask_hits`]) kept, read in
+/// chunks of [`CHUNK`], during [`Plugin::answered`] for it.
+pub fn read_hits(id: u64) -> Result<Vec<u32>, String> {
+    read_all(|start| requests::hits(id, start, CHUNK))
+}
+
+/// The values request `id` (from [`requests::ask_values`]) worked out,
+/// one per splat, read in chunks of [`CHUNK`], during
+/// [`Plugin::answered`] for it.
+pub fn read_values(id: u64) -> Result<Vec<f32>, String> {
+    read_all(|start| requests::values(id, start, CHUNK))
+}
+
+/// Every chunk `read` gives from 0 on, until one comes short.
+fn read_all<T>(read: impl Fn(u32) -> Result<Vec<T>, String>) -> Result<Vec<T>, String> {
+    let mut all = Vec::new();
+    loop {
+        let chunk = read(all.len() as u32)?;
+        let last = chunk.len() < CHUNK as usize;
+        all.extend(chunk);
+        if last {
+            return Ok(all);
+        }
     }
 }
 
@@ -537,6 +576,15 @@ macro_rules! export {
             impl e::events::Guest for Exports {
                 fn on_events(events: Vec<$crate::events::AppEvent>) {
                     <$plugin as $crate::Plugin>::on_events(events)
+                }
+            }
+
+            impl e::answering::Guest for Exports {
+                fn answered(
+                    id: u64,
+                    doc: &host::Document,
+                ) -> Result<Vec<$crate::types::Action>, String> {
+                    <$plugin as $crate::Plugin>::answered(id, doc)
                 }
             }
 

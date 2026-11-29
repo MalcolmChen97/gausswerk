@@ -583,8 +583,9 @@ plugins. The design is in `docs/design/sandboxed-plugins.md`.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `tools`, `formats`, `jobs`, `events`) and imports what the
-app provides (`host`, `editing`, `job-control`, `tool-control`, `app-control`). In Rust, write one with the
+required, `menus`, `panels`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
+what the app provides (`host`, `editing`, `job-control`, `tool-control`, `app-control`,
+`requests`). In Rust, write one with the
 `gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate implementing its `Plugin` trait,
 whose methods all have defaults but `name`:
 
@@ -629,7 +630,11 @@ undoable edits.
   owns every value; an event's `done` is false while the user is still dragging, so a
   plugin can preview on each and make one undoable edit at the end. `view` runs while a
   frame is drawn and has a short time limit, so do slow work in `update`. Panels can also
-  draw in the scene (`overlay`) and keep settings.
+  draw in the scene (`overlay`) and keep settings, and ask the GPU (`brightness.rs`):
+  `requests.ask-hits` (a filter's hits, unselected) and `ask-values` (a number per
+  splat), from `update` or `answered`, return an id, and the answer comes to the plugin's
+  `answered` with it, read there with `requests.hits` and `values` (in the SDK,
+  `Plugin::answered`, `read_hits` and `read_values`).
 - **File formats** (`points.rs`, `meshes.rs`): splat formats add splats to a builder a
   chunk at a time, mesh formats build a scene piece by piece and may fetch the files next
   to the one being read. Each call runs in a fresh instance of the plugin, which sees
@@ -691,7 +696,7 @@ calls:
 
 | Functions imported | Right shown to the user |
 |---|---|
-| any of `host`, `tool-control` and `app-control` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
+| any of `host`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
 | `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |

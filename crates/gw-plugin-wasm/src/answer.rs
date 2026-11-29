@@ -43,6 +43,8 @@ pub(crate) struct Reply {
     pub job: Option<JobRequest>,
     /// What it asked of the app.
     pub requests: Vec<app_control::Request>,
+    /// The GPU work it asked for, with the ids the plugin was given.
+    pub asks: Vec<(u64, gw_plugin_api::Request)>,
     /// The document the call was made on, as it was.
     pub base: Base,
 }
@@ -56,6 +58,7 @@ impl Reply {
             edits: edit::take(store),
             job: job::take(store),
             requests: app_control::take(store),
+            asks: crate::requests::take(store),
             base,
         }
     }
@@ -268,7 +271,13 @@ impl FrameHook for WasmFrameHook {
                         app_control::apply(request, ctx);
                     }
                 }
-                Ok(reply) => {
+                Ok(mut reply) => {
+                    // Asked for by the panel, from its `ui`, so its answer
+                    // comes to it.
+                    instance.keep_asks(&answer.from, &mut reply);
+                    if !instance.asks.borrow().is_empty() {
+                        ui.request_repaint();
+                    }
                     if instance.finish(reply, ctx) {
                         break;
                     }
