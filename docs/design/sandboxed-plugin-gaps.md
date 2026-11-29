@@ -56,7 +56,7 @@ boundary). What to add for it, and in what shape, is under [What to add](#what-t
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
 | measure | Rescaling every layer and setting the units as one undo step; undo and Escape inside the tool | design |
-| lattice | The lattice preview; `DeformSplats`; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
+| lattice | The lattice preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
 | layers | Crop on and off, layer settings (color, contact shadows); layers in display order; previewing a color while dragged; drag and drop, context menus | design |
 | similar | Selections previewed and then amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | Histograms from the GPU, delivered to the panel; an interactive histogram; amended selections; `show-panel` | design |
@@ -245,9 +245,8 @@ whom it serves.
 
 ### Wait for a second user
 
-- **A lattice preview and `DeformSplats`:** the deform seam in `plugin-gpu.md` waits
-  for a second deformation, and the guest can apply the lattice with `set-splats`
-  meanwhile (`Lattice::deform` gives the Jacobian).
+- **A lattice preview:** the deform seam in `plugin-gpu.md` waits for a second
+  deformation. Applying a lattice is `editing`'s `deform` since 0.2.2.
 - **The bake and the refine** as host services, with jobs chained after them (bake,
   merge, refine): one user each, mesh-to-splats and decimate, and `BakeRequest`
   changes with the renderer's lighting.

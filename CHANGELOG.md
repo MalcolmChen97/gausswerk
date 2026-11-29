@@ -75,8 +75,12 @@ only.
 - **Sandboxed plugins edit layers and the scene** (WIT 0.2.2): `editing` gains
   `remove-layer`, `duplicate-layer`, `move-layer`, `merge-layer`, `set-layer-name`,
   `set-layer-transform`, `set-layer-relit`, `apply-crop`, `reduce-sh`, `move-scene`,
-  `set-units`, `move-selection` (an edit, so it works in a job) and `merge-splats`.
-  Plugins built for 0.2.0 and 0.2.1 still load. `scene_setup::set_length` returns an
+  `set-units`, `move-selection` (an edit, so it works in a job), `merge-splats`,
+  `paint-splats` (with a `paint` resource, a setter per setting of the Paint brush),
+  `deform` (by a lattice, as the Lattice tool does), and `select-set` and
+  `change-set-states` (all splats, the selected or unselected ones, a layer's, or a
+  mask). Plugins built for 0.2.0 and 0.2.1 still load. `Lattice::from_parts` builds a
+  lattice from what it reads back. `scene_setup::set_length` returns an
   `Edit`, and `crop::cut` says which splats applying a crop deletes.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.

@@ -24,9 +24,9 @@ pub enum Right {
     /// camera: what `host`, `tool-control`, `app-control` and the actions
     /// a call returns allow. Every plugin has it.
     Scene,
-    /// Delete, hide, lock, change and add splats, show and hide layers,
-    /// move what's selected, and keep data in the scene (undoable):
-    /// `editing`.
+    /// Delete, hide, lock, change, paint, bend and add splats, change and
+    /// remove layers, move the scene and what's selected, and keep data in
+    /// it (undoable): `editing`.
     Edit,
     /// Run work in the background with no time limit: `job-control`'s
     /// `start-job`.
@@ -61,8 +61,8 @@ impl Right {
                  show notices, and pick tools, the active layer and camera views"
             }
             Right::Edit => {
-                "Change the scene: delete, hide, lock, move or recolor splats, add, show \
-                 and hide layers, and keep data in it (undoable)"
+                "Change the scene: select, delete, hide, lock, move, paint, bend or recolor \
+                 splats, add, change and remove layers, and keep data in it (undoable)"
             }
             Right::Jobs => {
                 "Run work in the background, without a time limit, on a copy of the splats"

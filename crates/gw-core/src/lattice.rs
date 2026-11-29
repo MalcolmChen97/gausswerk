@@ -112,6 +112,38 @@ impl Lattice {
         )
     }
 
+    /// The lattice with these parts, as its fields and [`Lattice::resolution`]
+    /// read them back: `points` holds a point per control point, in
+    /// [`Lattice::index`] order. Fails for a resolution outside
+    /// `2..=MAX_RESOLUTION`, a size that isn't positive, or another number
+    /// of points.
+    pub fn from_parts(
+        origin: Vec3,
+        rotation: Quat,
+        size: Vec3,
+        resolution: [usize; 3],
+        interpolation: Interpolation,
+        points: Vec<Vec3>,
+    ) -> Result<Self, &'static str> {
+        if !resolution.iter().all(|n| (2..=MAX_RESOLUTION).contains(n)) {
+            return Err("a lattice has 2 to 6 points along each axis");
+        }
+        if !size.cmpgt(Vec3::ZERO).all() {
+            return Err("a lattice's size must be positive");
+        }
+        if points.len() != resolution.iter().product::<usize>() {
+            return Err("a lattice needs a point per control point");
+        }
+        Ok(Self {
+            origin,
+            rotation,
+            size,
+            resolution,
+            interpolation,
+            points,
+        })
+    }
+
     /// Control points per axis.
     pub fn resolution(&self) -> [usize; 3] {
         self.resolution
@@ -342,6 +374,32 @@ mod tests {
     /// The world point at lattice coordinates `u`.
     fn at(l: &Lattice, u: Vec3) -> Vec3 {
         l.origin + l.rotation * (l.size * u)
+    }
+
+    #[test]
+    fn a_lattice_is_its_parts() {
+        let l = bent(Interpolation::Linear);
+        let parts = |points| {
+            Lattice::from_parts(
+                l.origin,
+                l.rotation,
+                l.size,
+                l.resolution(),
+                l.interpolation,
+                points,
+            )
+        };
+        assert_eq!(parts(l.points.clone()), Ok(l.clone()));
+        assert!(parts(l.points[1..].to_vec()).is_err());
+        let one_wide = Lattice::from_parts(
+            l.origin,
+            l.rotation,
+            l.size,
+            [1, 4, 2],
+            l.interpolation,
+            vec![Vec3::ZERO; 8],
+        );
+        assert!(one_wide.is_err());
     }
 
     #[test]

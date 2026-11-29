@@ -3,8 +3,9 @@
 //! once the call returns, before the actions it returns.
 
 use crate::gausswerk::plugin::editing::{
-    StateChange, add_layer, change_states, duplicate_layer, merge_splats, move_scene,
-    reduce_sh, set_layer_name, set_layer_relit, set_layer_transform, set_splats, set_units,
+    Paint, SplatSet, StateChange, add_layer, change_set_states, change_states, deform,
+    duplicate_layer, merge_splats, move_scene, paint_splats, reduce_sh, select_set, set_layer_name,
+    set_layer_relit, set_layer_transform, set_splats, set_units,
 };
 use crate::gausswerk::plugin::splat_io::Splats;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
@@ -135,7 +136,13 @@ pub fn delete_then_select() -> Result<Vec<Action>, String> {
 /// rename a layer that isn't there, which fails: its error is the status.
 pub fn layer_edits() -> Result<Vec<Action>, String> {
     set_layer_name(0, "Renamed", "Rename Layer")?;
-    set_layer_transform(0, &[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0, 0.0], &[1.0; 3], "Move Layer")?;
+    set_layer_transform(
+        0,
+        &[1.0, 0.0, 0.0],
+        &[1.0, 0.0, 0.0, 0.0],
+        &[1.0; 3],
+        "Move Layer",
+    )?;
     set_layer_relit(0, true, "Relight Layer")?;
     duplicate_layer(0, "Duplicate Layer")?;
     reduce_sh(0, 0, "Reduce SH")?;
@@ -159,6 +166,49 @@ pub fn merge_two(doc: &Document) -> Result<Vec<Action>, String> {
     };
     merge_splats(&[1, 2], &[2], &[1.0, 1.0], &merged, "Merge Two")?;
     Ok(Vec::new())
+}
+
+/// Selects every splat, paints splats 1 and 2 red (2 half as much), lifts
+/// the selection by 1 with a lattice around the scene, then takes splat 1
+/// out of the selection and locks what isn't selected: each its own undo
+/// step. Asks for a paint mode that isn't there on the way, which fails:
+/// its error is the status.
+pub fn paint_and_bend(doc: &Document) -> Result<Vec<Action>, String> {
+    select_set(&SplatSet::All, SelectionMode::Set, "Select All")?;
+    let paint = Paint::new();
+    paint.set_color(Some((1.0, 0.0, 0.0)))?;
+    paint.set_strength(1.0)?;
+    let failed = paint.set_mode("smudge").unwrap_err();
+    paint_splats(&[1, 2], &[1.0, 0.5], &paint, "Paint Two")?;
+
+    // The box around every splat, a little bigger.
+    let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for (start, count) in chunks(doc.splat_count()) {
+        for p in doc.positions(start, count).chunks_exact(3) {
+            for k in 0..3 {
+                min[k] = min[k].min(p[k] - 1.0);
+                max[k] = max[k].max(p[k] + 1.0);
+            }
+        }
+    }
+    let size = [0, 1, 2].map(|k| max[k] - min[k]);
+    // Its 2 × 2 × 2 corners, x varying fastest, each moved up by 1: the
+    // lattice moves what's in it by as much.
+    let mut points = Vec::new();
+    for corner in 0..8 {
+        let at = [0, 1, 2].map(|k| min[k] + size[k] * ((corner >> k) & 1) as f32);
+        points.extend([at[0], at[1] + 1.0, at[2]]);
+    }
+    let still = [1.0, 0.0, 0.0, 0.0];
+    deform(&min, &still, &size, &[2, 2, 2], &points, "linear", "Lift")?;
+
+    select_set(
+        &SplatSet::Mask(vec![0b10]),
+        SelectionMode::Subtract,
+        "Deselect One",
+    )?;
+    change_set_states(&SplatSet::Unselected, StateChange::Lock, "Lock the Rest")?;
+    Ok(vec![Action::Status(failed)])
 }
 
 /// No splats: every list empty, so `set-splats` keeps every value.

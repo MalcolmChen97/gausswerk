@@ -1913,6 +1913,49 @@ fn a_plugin_merges_splats() {
 }
 
 #[test]
+fn a_plugin_paints_bends_and_edits_sets_of_splats() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let before = doc.splats().clone();
+    let (done, status) = edit_in_app(&mut registry, "Paint and Bend", &mut doc);
+    assert_eq!(status.as_deref(), Some("no paint mode `smudge`"));
+    assert_eq!(done.done_names().count(), 5);
+    let splats = doc.splats();
+    for i in [1, 2] {
+        let [r, g, b] = splats.sh_dc[i];
+        assert!(
+            r > g && g == b,
+            "splat {i} painted red: {:?}",
+            splats.sh_dc[i]
+        );
+    }
+    assert_eq!(splats.sh_dc[3], before.sh_dc[3]);
+    // The hidden splat 0 wasn't selected, so stayed; the others were lifted.
+    assert_eq!(splats.positions[0], before.positions[0]);
+    for i in 1..SPLATS {
+        let lifted = Vec3::from(before.positions[i]) + Vec3::Y;
+        let at = Vec3::from(splats.positions[i]);
+        // As near as f32 holds coordinates that big.
+        let near = 1e-6 * lifted.length() + 1e-4;
+        assert!(
+            at.abs_diff_eq(lifted, near),
+            "splat {i} at {at}, not {lifted}"
+        );
+    }
+    let states = doc.states();
+    assert!(states[1].is_locked() && !states[1].is_selected());
+    assert!(states[2].is_selected() && !states[2].is_locked());
+    assert!(!states[0].is_locked(), "hidden, so not unselected");
+    undo(done, &mut doc);
+    assert_eq!(doc.splats(), &before);
+    assert_eq!(doc.states(), document().states());
+}
+
+#[test]
 fn a_job_deletes_splats_once_its_done() {
     let Some(plugin) = load(limits()) else {
         return;

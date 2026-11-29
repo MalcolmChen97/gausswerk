@@ -17,6 +17,8 @@
 use crate::engine;
 use crate::engine::Store;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
+use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
     Edit, LayerChange, NewLayer, SelectionMode, Snapshot, SplatCloud, SplatValues, Splats as Which,
@@ -24,8 +26,10 @@ use gw_plugin_api::gw_core::{
 };
 
 use crate::Action;
-use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
+use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, SplatSet, StateChange};
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
+use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
+use crate::engine::Resource;
 use crate::format::too_large;
 use crate::host::{State, with_document};
 
@@ -41,10 +45,131 @@ pub(crate) struct Labeled {
 #[cfg(wire)]
 mod wire_impls {
     use super::{
-        Change, Edit, Labeled, LayerChange, Mat4, NewLayer, Quat, SceneMove, SplatValues, Trs,
-        Vec3, Which,
+        Change, Edit, Interpolation, Labeled, Lattice, LayerChange, Mat4, NewLayer, Paint,
+        PaintMode, Quat, SceneMove, SelectionMode, SplatValues, Trs, Vec3, Which,
     };
     use crate::wire::{In, Out, Result, Wire, get_cloud, put_cloud};
+
+    fn put_which(out: &mut Out, which: &Which) {
+        match which {
+            Which::Indices(indices) => {
+                out.u8(0);
+                out.pod(indices);
+            }
+            Which::Mask(words) => {
+                out.u8(1);
+                out.pod(words);
+            }
+            Which::All => out.u8(2),
+            Which::Selected => out.u8(3),
+            Which::Unselected => out.u8(4),
+            Which::Layer(layer) => {
+                out.u8(5);
+                out.u32(*layer as u32);
+            }
+        }
+    }
+
+    fn get_which(input: &mut In<'_>) -> Result<Which> {
+        Ok(match input.u8()? {
+            0 => Which::Indices(input.pod()?),
+            1 => Which::Mask(input.pod()?),
+            2 => Which::All,
+            3 => Which::Selected,
+            4 => Which::Unselected,
+            5 => Which::Layer(input.u32()? as usize),
+            n => return Err(format!("splats {n}")),
+        })
+    }
+
+    fn mode(mode: SelectionMode) -> u8 {
+        match mode {
+            SelectionMode::Set => 0,
+            SelectionMode::Add => 1,
+            SelectionMode::Subtract => 2,
+            SelectionMode::Intersect => 3,
+        }
+    }
+
+    fn get_mode(input: &mut In<'_>) -> Result<SelectionMode> {
+        Ok(match input.u8()? {
+            0 => SelectionMode::Set,
+            1 => SelectionMode::Add,
+            2 => SelectionMode::Subtract,
+            3 => SelectionMode::Intersect,
+            n => return Err(format!("selection mode {n}")),
+        })
+    }
+
+    fn put_paint(out: &mut Out, paint: &Paint) {
+        // Taken apart, so that a field added to `Paint` is added here too.
+        let Paint {
+            recolor,
+            color,
+            mode,
+            strength,
+            flatten,
+            set_opacity,
+            opacity,
+        } = *paint;
+        out.bool(recolor);
+        out.floats(&color.to_array());
+        out.u8(match mode {
+            PaintMode::Paint => 0,
+            PaintMode::Tint => 1,
+        });
+        out.f32(strength);
+        out.f32(flatten);
+        out.bool(set_opacity);
+        out.f32(opacity);
+    }
+
+    fn get_paint(input: &mut In<'_>) -> Result<Paint> {
+        Ok(Paint {
+            recolor: input.bool()?,
+            color: Vec3::from_array(input.floats()?),
+            mode: match input.u8()? {
+                0 => PaintMode::Paint,
+                1 => PaintMode::Tint,
+                n => return Err(format!("paint mode {n}")),
+            },
+            strength: input.f32()?,
+            flatten: input.f32()?,
+            set_opacity: input.bool()?,
+            opacity: input.f32()?,
+        })
+    }
+
+    fn put_lattice(out: &mut Out, lattice: &Lattice) {
+        out.floats(&lattice.origin.to_array());
+        out.floats(&lattice.rotation.to_array());
+        out.floats(&lattice.size.to_array());
+        for n in lattice.resolution() {
+            out.u32(n as u32);
+        }
+        out.u8(match lattice.interpolation {
+            Interpolation::Smooth => 0,
+            Interpolation::Linear => 1,
+        });
+        let points: Vec<[f32; 3]> = lattice.points.iter().map(|p| p.to_array()).collect();
+        out.pod(&points);
+    }
+
+    fn get_lattice(input: &mut In<'_>) -> Result<Lattice> {
+        let origin = Vec3::from_array(input.floats()?);
+        let rotation = Quat::from_array(input.floats()?);
+        let size = Vec3::from_array(input.floats()?);
+        let resolution = [input.u32()?, input.u32()?, input.u32()?].map(|n| n as usize);
+        let interpolation = match input.u8()? {
+            0 => Interpolation::Smooth,
+            1 => Interpolation::Linear,
+            n => return Err(format!("interpolation {n}")),
+        };
+        let points: Vec<[f32; 3]> = input.pod()?;
+        let points = points.into_iter().map(Vec3::from_array).collect();
+        Lattice::from_parts(origin, rotation, size, resolution, interpolation, points)
+            .map_err(String::from)
+    }
 
     fn change(c: Change) -> u8 {
         match c {
@@ -133,12 +258,9 @@ mod wire_impls {
         fn put(&self, out: &mut Out) {
             out.str(&self.label);
             match &self.edit {
-                Edit::SetStates {
-                    splats: Which::Indices(indices),
-                    change: c,
-                } => {
+                Edit::SetStates { splats, change: c } => {
                     out.u8(0);
-                    out.pod(indices);
+                    put_which(out, splats);
                     out.u8(change(*c));
                 }
                 Edit::SetSplats { splats, values } => {
@@ -227,6 +349,25 @@ mod wire_impls {
                     out.pod(weights);
                     put_cloud(out, merged, true);
                 }
+                Edit::Paint {
+                    splats,
+                    weights,
+                    paint,
+                } => {
+                    out.u8(15);
+                    out.pod(splats);
+                    out.pod(weights);
+                    put_paint(out, paint);
+                }
+                Edit::Deform { lattice } => {
+                    out.u8(16);
+                    put_lattice(out, lattice);
+                }
+                Edit::Select { splats, mode: m } => {
+                    out.u8(17);
+                    put_which(out, splats);
+                    out.u8(mode(*m));
+                }
                 other => unreachable!("`editing` makes no such edit: {other:?}"),
             }
         }
@@ -235,7 +376,7 @@ mod wire_impls {
             let label = input.str()?;
             let edit = match input.u8()? {
                 0 => Edit::SetStates {
-                    splats: Which::Indices(input.pod()?),
+                    splats: get_which(input)?,
                     change: get_change(input)?,
                 },
                 // The values are checked against the splats when it's made.
@@ -299,6 +440,18 @@ mod wire_impls {
                     sizes: input.pod()?,
                     weights: input.pod()?,
                     merged: get_cloud(input, false)?,
+                },
+                15 => Edit::Paint {
+                    splats: input.pod()?,
+                    weights: input.pod()?,
+                    paint: get_paint(input)?,
+                },
+                16 => Edit::Deform {
+                    lattice: get_lattice(input)?,
+                },
+                17 => Edit::Select {
+                    splats: get_which(input)?,
+                    mode: get_mode(input)?,
                 },
                 n => return Err(format!("edit {n}")),
             };
@@ -663,9 +816,221 @@ impl Host for State {
         };
         Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
     }
+
+    fn paint_splats(
+        &mut self,
+        splats: Vec<u32>,
+        weights: Vec<f32>,
+        paint: Resource<PaintSettings>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = self.table.get(&paint)?.0;
+        if weights.len() != splats.len() || !weights.iter().all(|w| (0.0..=1.0).contains(w)) {
+            return Ok(Err("`weights` needs a weight, 0 to 1, per splat".into()));
+        }
+        let len = self.edit.splats()?;
+        let bytes = size_of_val(&splats[..]) + size_of_val(&weights[..]) + label.len();
+        let (splats, weights) = splats
+            .into_iter()
+            .zip(weights)
+            .filter(|&(i, _)| (i as usize) < len)
+            .unzip();
+        let edit = Edit::Paint {
+            splats,
+            weights,
+            paint,
+        };
+        Ok(self.edit.push(label, edit, bytes))
+    }
+
+    fn deform(
+        &mut self,
+        origin: Vec<f32>,
+        rotation: Vec<f32>,
+        size: Vec<f32>,
+        resolution: Vec<u32>,
+        points: Vec<f32>,
+        interpolation: String,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let bytes = size_of_val(&points[..]) + label.len();
+        let edit = || -> Result<Edit, String> {
+            let resolution = resolution
+                .iter()
+                .map(|&n| n as usize)
+                .collect::<Vec<_>>()
+                .try_into()
+                .map_err(|_| format!("{} values in `resolution` (3 expected)", resolution.len()))?;
+            if !points.len().is_multiple_of(3) || !points.iter().all(|v| v.is_finite()) {
+                return Err("`points` needs x, y and z, finite, per point".into());
+            }
+            let interpolation = match interpolation.as_str() {
+                "smooth" => Interpolation::Smooth,
+                "linear" => Interpolation::Linear,
+                other => return Err(format!("no interpolation `{other}`")),
+            };
+            let lattice = Lattice::from_parts(
+                floats::<3>("origin", &origin)?.into(),
+                rotation_from(&rotation)?,
+                floats::<3>("size", &size)?.into(),
+                resolution,
+                interpolation,
+                points
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&p| p.into())
+                    .collect(),
+            )?;
+            Ok(Edit::Deform { lattice })
+        };
+        Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+
+    fn select_set(
+        &mut self,
+        splats: SplatSet,
+        mode: WitMode,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let bytes = set_size(&splats) + label.len();
+        let edit = self.which(splats)?.map(|splats| Edit::Select {
+            splats,
+            mode: mode.into(),
+        });
+        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+
+    fn change_set_states(
+        &mut self,
+        splats: SplatSet,
+        change: StateChange,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let bytes = set_size(&splats) + label.len();
+        let edit = self.which(splats)?.map(|splats| Edit::SetStates {
+            splats,
+            change: change.into(),
+        });
+        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+}
+
+/// The host's side of a `paint` handle: the settings it's been given.
+pub struct PaintSettings(Paint);
+
+impl PaintSettings {
+    /// Sets `value` if it's 0 to 1, with `set`.
+    fn unit(
+        &mut self,
+        name: &str,
+        value: f32,
+        set: impl FnOnce(&mut Paint, f32),
+    ) -> Result<(), String> {
+        match (0.0..=1.0).contains(&value) {
+            true => {
+                set(&mut self.0, value);
+                Ok(())
+            }
+            false => Err(format!("a {name} of {value} (0 to 1 expected)")),
+        }
+    }
+}
+
+impl HostPaint for State {
+    fn new(&mut self) -> engine::Result<Resource<PaintSettings>> {
+        Ok(self.table.push(PaintSettings(Paint::default()))?)
+    }
+
+    fn set_color(
+        &mut self,
+        paint: Resource<PaintSettings>,
+        color: Option<(f32, f32, f32)>,
+    ) -> engine::Result<Result<(), String>> {
+        let settings = self.table.get_mut(&paint)?;
+        let Some((r, g, b)) = color else {
+            settings.0.recolor = false;
+            return Ok(Ok(()));
+        };
+        if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
+            return Ok(Err(format!(
+                "a color of {r}, {g}, {b} (0 to 1 each expected)"
+            )));
+        }
+        settings.0.recolor = true;
+        settings.0.color = Vec3::new(r, g, b);
+        Ok(Ok(()))
+    }
+
+    fn set_mode(
+        &mut self,
+        paint: Resource<PaintSettings>,
+        mode: String,
+    ) -> engine::Result<Result<(), String>> {
+        let settings = self.table.get_mut(&paint)?;
+        settings.0.mode = match mode.as_str() {
+            "paint" => PaintMode::Paint,
+            "tint" => PaintMode::Tint,
+            other => return Ok(Err(format!("no paint mode `{other}`"))),
+        };
+        Ok(Ok(()))
+    }
+
+    fn set_strength(
+        &mut self,
+        paint: Resource<PaintSettings>,
+        strength: f32,
+    ) -> engine::Result<Result<(), String>> {
+        let settings = self.table.get_mut(&paint)?;
+        Ok(settings.unit("strength", strength, |p, v| p.strength = v))
+    }
+
+    fn set_flatten(
+        &mut self,
+        paint: Resource<PaintSettings>,
+        flatten: f32,
+    ) -> engine::Result<Result<(), String>> {
+        let settings = self.table.get_mut(&paint)?;
+        Ok(settings.unit("flatten", flatten, |p, v| p.flatten = v))
+    }
+
+    fn set_opacity(
+        &mut self,
+        paint: Resource<PaintSettings>,
+        opacity: Option<f32>,
+    ) -> engine::Result<Result<(), String>> {
+        let settings = self.table.get_mut(&paint)?;
+        let Some(opacity) = opacity else {
+            settings.0.set_opacity = false;
+            return Ok(Ok(()));
+        };
+        Ok(settings.unit("opacity", opacity, |p, v| {
+            p.set_opacity = true;
+            p.opacity = v;
+        }))
+    }
+
+    fn drop(&mut self, paint: Resource<PaintSettings>) -> engine::Result<()> {
+        self.table.delete(paint)?;
+        Ok(())
+    }
 }
 
 impl State {
+    /// The splats `set` names, but those past the end of the document.
+    fn which(&self, set: SplatSet) -> engine::Result<Result<Which, String>> {
+        Ok(Ok(match set {
+            SplatSet::All => Which::All,
+            SplatSet::Selected => Which::Selected,
+            SplatSet::Unselected => Which::Unselected,
+            SplatSet::Layer(layer) => match crate::app_control::live_layer(layer)? {
+                Ok(layer) => Which::Layer(layer),
+                Err(why) => return Ok(Err(why)),
+            },
+            SplatSet::Mask(words) => Which::Mask(mask_within(words, self.edit.splats()?)),
+        }))
+    }
+
     /// Keeps the edit `make` makes of layer `layer`, if it's there.
     fn layer_edit(
         &mut self,
@@ -721,6 +1086,23 @@ impl From<StateChange> for Change {
 fn within(mut indices: Vec<u32>, len: usize) -> Vec<u32> {
     indices.retain(|&i| (i as usize) < len);
     indices
+}
+
+/// The bitset `words` without the bits of splats past `len`.
+fn mask_within(mut words: Vec<u32>, len: usize) -> Vec<u32> {
+    words.truncate(len.div_ceil(32));
+    if let (Some(last), rest @ 1..) = (words.last_mut(), len % 32) {
+        *last &= (1 << rest) - 1;
+    }
+    words
+}
+
+/// The bytes `set` holds.
+fn set_size(set: &SplatSet) -> usize {
+    match set {
+        SplatSet::Mask(words) => size_of_val(&words[..]),
+        _ => 0,
+    }
 }
 
 /// `indices` and their rows of `values`, but those past `len`.
@@ -973,6 +1355,20 @@ mod tests {
         Document::new(cloud, "test")
     }
 
+    /// A turned lattice around splats 0 to 9 of [`document`], a corner
+    /// moved.
+    fn bent_lattice() -> Lattice {
+        let mut lattice = Lattice::around(
+            Vec3::new(0.0, -1.0, -1.0),
+            Vec3::new(9.0, 1.0, 1.0),
+            Quat::from_rotation_z(0.25),
+            [3, 2, 2],
+            Interpolation::Linear,
+        );
+        lattice.points[0] += Vec3::Y;
+        lattice
+    }
+
     fn labeled(label: &str, edit: Edit) -> Labeled {
         Labeled {
             label: label.into(),
@@ -1028,6 +1424,9 @@ mod tests {
         assert_eq!(rest.len(), 18);
         assert_eq!(rest[9], 18.0, "the third splat's row");
         assert_eq!(within(vec![0, 7, 3], 4), [0, 3]);
+        assert_eq!(mask_within(vec![u32::MAX; 3], 40), [u32::MAX, 0xff]);
+        assert_eq!(mask_within(vec![7], 64), [7]);
+        assert_eq!(mask_within(vec![u32::MAX; 2], 32), [u32::MAX]);
     }
 
     #[test]
@@ -1156,6 +1555,30 @@ mod tests {
                 weights: vec![1.0, 0.5, 1.0],
                 merged: into_cloud(checked(splats(2), 2, 0, true).unwrap(), 2),
             },
+            Edit::Paint {
+                splats: vec![2, 0],
+                weights: vec![0.5, 1.0],
+                paint: Paint {
+                    mode: PaintMode::Tint,
+                    set_opacity: true,
+                    ..Paint::default()
+                },
+            },
+            Edit::Deform {
+                lattice: bent_lattice(),
+            },
+            Edit::Select {
+                splats: Which::Mask(vec![5, 1]),
+                mode: SelectionMode::Intersect,
+            },
+            Edit::Select {
+                splats: Which::Layer(3),
+                mode: SelectionMode::Subtract,
+            },
+            Edit::SetStates {
+                splats: Which::Unselected,
+                change: Change::Lock,
+            },
         ];
         for edit in edits {
             let edit = labeled("Label", edit);
@@ -1207,6 +1630,22 @@ mod tests {
                 key: "test/k".into(),
                 layer: Some(0),
                 value: Some("v".into()),
+            },
+            Edit::Paint {
+                splats: (0..3000).collect(),
+                weights: vec![0.5; 3000],
+                paint: Paint::default(),
+            },
+            Edit::Deform {
+                lattice: bent_lattice(),
+            },
+            Edit::Select {
+                splats: Which::Unselected,
+                mode: SelectionMode::Set,
+            },
+            Edit::SetStates {
+                splats: Which::Mask(vec![u32::MAX; 3000 / 32]),
+                change: Change::Delete,
             },
         ];
         for edit in edits {

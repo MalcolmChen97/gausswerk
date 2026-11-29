@@ -628,9 +628,11 @@ undoable edits.
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
-  `move-scene`, `set-units`, `move-selection` and `commit-transform`, called while a
-  call runs, each made an undoable edit once it returns: the same `gw_core::Edit`s a
-  compiled-in plugin makes.
+  `move-scene`, `set-units`, `move-selection` and `commit-transform`, `paint-splats`
+  (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
+  `select-set` and `change-set-states` (of a `splat-set`: all, the selected or
+  unselected, a layer's, or a mask), called while a call runs, each made an undoable
+  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`,
   `set-tool`, `set-active-layer`, `move-camera`), done once the call returns. A plugin
   that exports `events` hears what happens (`on-events`: a scene opened or closed, an
@@ -676,7 +678,7 @@ calls:
 | Functions imported | Right shown to the user |
 |---|---|
 | any of `host`, `tool-control` and `app-control` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
-| any of `editing` | Change the scene: delete, hide, lock, move or recolor splats, add, show and hide layers, and keep data in it |
+| any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
 | `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |

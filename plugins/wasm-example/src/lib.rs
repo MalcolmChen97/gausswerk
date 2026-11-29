@@ -264,6 +264,12 @@ impl Plugin for Example {
                     "Merges splats 1 and 2 into one",
                 ),
                 item(
+                    "paint-bend",
+                    "Paint and Bend",
+                    Menu::Edit,
+                    "Selects everything, paints splats 1 and 2, lifts the selection and locks splat 1",
+                ),
+                item(
                     "soften-here",
                     "Soften Here",
                     Menu::Splats,
@@ -335,6 +341,7 @@ impl Plugin for Example {
             "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
             "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(),
             "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
+            "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
             "brighter" => select_brighter(doc),
             // A job, for large clouds, that ends in GPU work.
             "brightest" => {

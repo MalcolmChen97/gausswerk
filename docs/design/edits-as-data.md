@@ -434,7 +434,10 @@ to the open step (see "In the WIT"), not to requests.
    strict for compiled-in plugins.
 5. Make `Command` private to `gw-core`, remove `ToolAction::Execute` and
    `EditorContext::execute`, and add the conventions check that every `Edit` variant has
-   its WIT function. `docs/plugins.md` and CHANGELOG.md's `**Breaking: ...**` line
+   its WIT function, or is listed with what it waits for: the mesh kinds (faces, nodes,
+   a mesh layer) for plugins to read meshes, a layer's colour adjustment, contact
+   shadows and crop for settings set by name (`sandboxed-plugin-gaps.md`, "Reshape
+   before adding"), and a capture for plugins to read a dataset. `docs/plugins.md` and CHANGELOG.md's `**Breaking: ...**` line
    describe the move.
 6. Requests and answers, one handle at a time: picks, hits and values first (their
    answers are app data), then `JobOutput::then` once a job result's type is decided.

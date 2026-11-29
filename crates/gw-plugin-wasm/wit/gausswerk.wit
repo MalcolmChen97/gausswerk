@@ -777,6 +777,7 @@ interface jobs {
 // once, with an error saying why, and the call can carry on.
 interface editing {
     use splat-io.{splats};
+    use types.{rgb, selection-mode};
 
     enum state-change {
         // Gone from the scene and from saved files; undo brings it back.
@@ -868,6 +869,75 @@ interface editing {
     // each group's own are averaged by weight. Fails for a splat past the
     // end or in two groups. Since 0.2.2.
     merge-splats: func(splats: list<u32>, sizes: list<u32>, weights: list<f32>, merged: splats, label: string) -> result<_, string>;
+
+    // What `paint-splats` paints with: the Paint brush's settings, made with
+    // its defaults (a green, strength 0.8, flatten 1, opacity left as it
+    // is), with a setter for each. Each setter fails for a number that isn't
+    // finite or is outside its range, and changes nothing then. Since 0.2.2.
+    resource paint {
+        constructor();
+        // The color painted splats move toward (a display color, each
+        // channel 0 to 1), or none to leave their color.
+        set-color: func(color: option<rgb>) -> result<_, string>;
+        // How their color moves toward it: `paint` (toward the color
+        // itself) or `tint` (toward its hue and saturation at each
+        // splat's own brightness, so shading stays). More may come: an
+        // unknown one fails.
+        set-mode: func(mode: string) -> result<_, string>;
+        // How far a fully painted splat moves toward the color and the
+        // opacity, 0 to 1.
+        set-strength: func(strength: f32) -> result<_, string>;
+        // How much of its view-dependent color a fully painted splat
+        // loses, 0 to 1.
+        set-flatten: func(flatten: f32) -> result<_, string>;
+        // The opacity painted splats move toward, as seen (after their
+        // layer's), 0 to 1, or none to leave it. Splats painted invisible
+        // are deleted.
+        set-opacity: func(opacity: option<f32>) -> result<_, string>;
+    }
+
+    // Paints the splats at `splats`, each by its weight (0 to 1) in
+    // `weights`, as a stroke of the Paint brush does: each one's color is
+    // worked out from its own when the edit is made, so the plugin needn't
+    // read it. Fails for weights that don't match `splats` or are outside
+    // 0 to 1. Since 0.2.2.
+    paint-splats: func(splats: list<u32>, weights: list<f32>, paint: borrow<paint>, label: string) -> result<_, string>;
+
+    // Bends the selected splats by a lattice, as the Lattice tool does. The
+    // lattice is a box in the scene, turned by `rotation` (w, x, y, z),
+    // with its minimum corner at `origin` (x, y, z) and `size` (x, y, z,
+    // each positive) long along its own axes. It has `resolution` (x, y, z)
+    // control points along its axes, 2 to 6 each, which at rest are spread
+    // evenly over the box; `points` are where they are moved to, x, y, z
+    // each, in the scene, x varying fastest, then y, then z.
+    // `interpolation` is `smooth` (every point pulls on the whole box) or
+    // `linear` (a point moves only the cells around it). More may come: an
+    // unknown one fails. Since 0.2.2.
+    deform: func(origin: list<f32>, rotation: list<f32>, size: list<f32>, resolution: list<u32>, points: list<f32>, interpolation: string, label: string) -> result<_, string>;
+
+    // Splats named by what they are rather than by index, worked out when
+    // the edit is made: every one, the selected ones, the unselected ones,
+    // those of a layer (an index into `document.layers`), or those whose
+    // bit is set in a mask (bit `i % 32` of word `i / 32` for splat `i`;
+    // bits past the last splat are left out). Since 0.2.2.
+    variant splat-set {
+        all,
+        selected,
+        unselected,
+        layer(u32),
+        mask(list<u32>),
+    }
+
+    // Combines `splats` with the selection as `mode` says, as a `select`
+    // action does, but made in order with the call's other edits. Splats
+    // that can't be selected (hidden, locked, deleted, in a hidden layer)
+    // keep their selection: `all` with `set` selects everything there is
+    // to select, `subtract` nothing, and `unselected` with `set` inverts
+    // the selection. Fails for a layer that isn't there or was removed.
+    // Since 0.2.2.
+    select-set: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
+    // `change-states` for a set of splats. Since 0.2.2.
+    change-set-states: func(splats: splat-set, change: state-change, label: string) -> result<_, string>;
 }
 
 // What a plugin asks of the app that isn't an edit: a notice, another
