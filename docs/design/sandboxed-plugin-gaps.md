@@ -14,7 +14,7 @@ problem: `gw-core`, `gw-io` and the `ops/*` crates are plain Rust, and a guest c
 depend on them and compile them in. What's missing is the seam around the algorithm:
 what the plugin can read, the edits it can ask for, its previews, its UI and the GPU.
 
-Every plugin asks for edits as data (`gw_core::Edit`, `edits-as-data.md`), and
+Every plugin asks for edits as data (`gw_core::Edit`, see its module), and
 `editing` has a function for each kind of edit, except those listed in
 `app/conventions.rs` with what they wait for: the mesh kinds, a layer's colour
 adjustment, contact shadows and crop, and a capture.
@@ -165,8 +165,8 @@ whom it serves.
    outer-shell, primitives, mesh-to-splats, splats-to-mesh, the faces in edit-menu,
    paint and clipboard, the mesh surface fit of level and measure.
 2. **A job's result back to the plugin.** A job runs in a fresh instance and answers
-   with edits only; natively `JobOutput::then` runs on the UI thread (it sets the
-   environment, fills a panel's slot). An export called in the plugin's own instance
+   with edits only; natively `JobOutput::hand_back` fills a panel's slot on the UI
+   thread, and the panel acts on the job's end in `answered` (`Request::JobEnded`). An export called in the plugin's own instance
    with bytes the job returned can't fit one plugin too closely. Design. Users:
    outer-shell, capture, lighting, splats-to-mesh, attributes.
 3. **A tool's lifecycle:** undo and redo within the tool (`Tool::undo`, `redo`), Escape

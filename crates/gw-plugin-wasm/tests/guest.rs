@@ -1742,6 +1742,19 @@ fn filter_selection(actions: &[ToolAction]) -> Option<(f32, &str)> {
     })
 }
 
+/// Runs what a finished job hands back, as the app does once its edit is
+/// made, then the plugin's frame hook, which does its GPU work: what that
+/// asks of the app.
+fn hand_back(output: &mut JobOutput, registry: &mut Registry, doc: &Document) -> Vec<ToolAction> {
+    let hand_back = output.hand_back.take().expect("GPU work to do");
+    hand_back();
+    let mut actions = Vec::new();
+    with_context(doc, &mut actions, |mut ctx| {
+        frame_hooks_alone(registry, &mut ctx)
+    });
+    actions
+}
+
 #[test]
 fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     let Some(plugin) = load(limits()) else {
@@ -1771,9 +1784,7 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     assert_eq!(output.message, "GPU work asked for");
     make_output(&mut output, &mut doc);
     assert!(doc.states()[3].is_deleted());
-    let follow_up = output.follow_up.expect("GPU work to do");
-    let mut actions = Vec::new();
-    with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
+    let actions = hand_back(&mut output, &mut registry, &doc);
     let [
         ToolAction::SetSplatColors(Some(colors)),
         ToolAction::Select(_),
@@ -1815,13 +1826,11 @@ fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
     let mut actions = run_in_app(&mut registry, "Select Brightest 10%", &doc).expect("it runs");
     let job = take_job(&mut actions).expect("a job asked for");
     assert_eq!(job.name, "Select Brightest 10%");
-    let Ok(output) = run_job(job, None) else {
+    let Ok(mut output) = run_job(job, None) else {
         panic!("the job fails");
     };
     assert!(output.edit.is_none(), "no edit");
-    let mut actions = Vec::new();
-    let follow_up = output.follow_up.expect("GPU work to do");
-    with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
+    let actions = hand_back(&mut output, &mut registry, &doc);
     // Halfway between grey (0.5) and white (1).
     let (threshold, label) = filter_selection(&actions).expect("a selection by filter");
     assert!((threshold - 0.75).abs() < 1e-5, "{threshold}");

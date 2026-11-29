@@ -128,7 +128,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
     harness.get_by_label("Capture from splats").click();
     harness.run_steps(2);
     finish_job(&mut harness);
-    // The job's follow-up sets the environment.
+    // The panel hears that the job ended, and sets the environment.
     harness.step();
     let app = harness.state();
     let env = app.shared.environment.clone().expect("captured");

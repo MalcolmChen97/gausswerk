@@ -233,6 +233,13 @@ impl FrameHook for WasmFrameHook {
         // frame's edits are made after it, one after the other, each against
         // the document as those before it left it.
         let doc = ctx.document();
+        // A finished job's GPU work, about the document its edit left, before
+        // the answers that came while it ran.
+        if ctx.can_edit() {
+            for action in instance.after_jobs.take().flatten() {
+                apply_gpu(action, ctx);
+            }
+        }
         // Answers wait while edits can't be made (they'd be dropped), and
         // after one that starts a job, which keeps them from being made
         // until it ends.

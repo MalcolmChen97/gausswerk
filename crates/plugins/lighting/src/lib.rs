@@ -14,8 +14,8 @@ use gw_core::environment::ToneMapping;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
-    EditorContext, JobOutput, LightingSettings, OpenMode, Panel, PanelCategory, ViewOutput,
-    ViewRequest, gw_core,
+    Answer, EditorContext, JobOutcome, JobOutput, LightingSettings, OpenMode, Panel, PanelCategory,
+    Request, RequestId, ViewOutput, ViewRequest, gw_core,
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
@@ -47,8 +47,10 @@ pub struct LightingPanel {
     capture: PanelJob,
     /// The last environment captured and the one it was captured over
     /// (`None`: the default sky). Set from the UI thread only (a job's
-    /// `then`), which reads it too, so the lock is never contended.
+    /// `hand_back`), which reads it too, so the lock is never contended.
     captured: Slot<Captured>,
+    /// The capture whose end is waited for, to light the scene with it.
+    capturing: Option<RequestId>,
     warnings: RelightWarnings,
 }
 
@@ -77,6 +79,20 @@ impl Panel for LightingPanel {
 
     fn category(&self) -> PanelCategory {
         PanelCategory::Setup
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, ctx: &mut EditorContext<'_>) {
+        if self.capturing != Some(id) {
+            return;
+        }
+        self.capturing = None;
+        if !matches!(answer.job(), Some(JobOutcome::Done(_))) {
+            return;
+        }
+        if let Some(image) = self.captured.with(|c| c.map(|c| Arc::clone(&c.image))) {
+            ctx.lighting_mut().environment_rotation = 0.0;
+            ctx.set_environment(Some(image));
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -232,16 +248,13 @@ impl LightingPanel {
                     message: "Captured the environment from the splats.".into(),
                     ..Default::default()
                 }
-                .then(move |ctx| {
-                    slot.put(Captured {
-                        image: Arc::clone(&image),
-                        base,
-                    });
-                    ctx.lighting_mut().environment_rotation = 0.0;
-                    ctx.set_environment(Some(image));
-                }))
+                .hand_back(move || slot.put(Captured { image, base })))
             },
         );
+        // Lit with once it has ended (`answered`).
+        let id = RequestId::new();
+        ctx.ask(id, Request::JobEnded(handle.clone()));
+        self.capturing = Some(id);
         self.capture.start(handle);
     }
 }

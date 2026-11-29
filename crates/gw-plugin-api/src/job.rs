@@ -12,7 +12,7 @@ use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
 use gw_core::{Edit, SplatCloud};
 
-use crate::{EditorContext, RefineRequest};
+use crate::RefineRequest;
 
 /// What a finished job hands back to the app. Build it with
 /// [`JobOutput::edit`] or the struct update syntax,
@@ -26,9 +26,9 @@ pub struct JobOutput {
     pub edit: Option<(String, Edit)>,
     /// Shown in the status bar, e.g. "Filled 120 cells".
     pub message: String,
-    /// What to do on the UI thread once `edit` is made; set it with
-    /// [`JobOutput::then`].
-    pub follow_up: Option<FollowUp>,
+    /// Hands the job's result to the plugin on the UI thread once `edit` is
+    /// made; set it with [`JobOutput::hand_back`].
+    pub hand_back: Option<HandBack>,
     /// Splats to train on the GPU before the job ends, whose `then` makes
     /// the job's output in this one's place; set it with
     /// [`JobOutput::refine`].
@@ -121,16 +121,12 @@ impl SplatRefine {
     }
 }
 
-/// Work a finished job leaves for the UI thread, run with the editor's
-/// context right after the job's edit: what only the app can do, such as
-/// GPU work ([`EditorContext::select_by_filter`],
-/// [`EditorContext::set_splat_colors`]). The job's own thread has no
-/// context to ask with.
-///
-/// `for<'a>` (a "higher-ranked" bound) says the closure takes a context of
-/// any lifetime: the job is made long before the app knows what the
-/// context it's handed will borrow, so it can't name one.
-pub type FollowUp = Box<dyn for<'a> FnOnce(&mut EditorContext<'a>) + Send + 'static>;
+/// What a finished job hands back to the plugin that started it, run on the
+/// UI thread right after the job's edit ([`JobOutput::hand_back`]). It gets
+/// no editor context: what the plugin does about the job's end with one
+/// (GPU work, the environment) it does in `answered`, asked for with
+/// [`crate::Request::JobEnded`].
+pub type HandBack = Box<dyn FnOnce() + Send + 'static>;
 
 impl JobOutput {
     /// Makes `edit`, named `name` in the history.
@@ -141,14 +137,15 @@ impl JobOutput {
         }
     }
 
-    /// Has `f` run with the editor's context once the job's edit is made,
-    /// e.g. `.then(move |ctx| ctx.select_by_filter(filter, mode, label))`.
-    /// The document is then as the job saw it, plus its edit: the app
-    /// makes no edits while a job runs. What `f` asks for is done like a
-    /// menu item's (a selection by filter is an undo step of its own).
-    pub fn then(self, f: impl for<'a> FnOnce(&mut EditorContext<'a>) + Send + 'static) -> Self {
+    /// Has `f` run on the UI thread once the job's edit is made, to hand
+    /// the job's result to the plugin, e.g. `.hand_back(move ||
+    /// slot.put(result))` with the kit's `Slot`: the panel or tool that
+    /// started the job reads it there, without a lock a worker could hold.
+    /// To act on the job's end with the editor's context, ask for
+    /// [`crate::Request::JobEnded`]: its answer comes after `f` has run.
+    pub fn hand_back(self, f: impl FnOnce() + Send + 'static) -> Self {
         Self {
-            follow_up: Some(Box::new(f)),
+            hand_back: Some(Box::new(f)),
             ..self
         }
     }

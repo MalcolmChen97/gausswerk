@@ -279,7 +279,7 @@ impl CapturePanel {
                 message: text,
                 ..Default::default()
             }
-            .then(move |_| report.put(checked)))
+            .hand_back(move || report.put(checked)))
         };
         self.job.start(ctx.run_view_job(
             "Compare Depth",

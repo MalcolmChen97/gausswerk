@@ -751,6 +751,7 @@ impl Prepared {
                 hears_events,
                 takes_answers,
                 asks: RefCell::default(),
+                after_jobs: job::AfterJobs::new(),
             }),
         })
     }
@@ -1011,6 +1012,8 @@ struct Instance {
     settings: RefCell<Asking<u64, SettingsAnswer>>,
     /// It exports `events`, so it's told what happens.
     hears_events: bool,
+    /// The GPU work its finished jobs handed back, for its frame hook.
+    after_jobs: job::AfterJobs,
     /// It exports `answering`, so its panels' requests are made.
     takes_answers: bool,
     /// The requests its panels' calls made, for the panel (by title) to
@@ -1322,7 +1325,7 @@ impl Instance {
         }
         let started = job.is_some();
         if let Some(request) = job {
-            job::start(ctx, &self.template, request);
+            job::start(ctx, &self.template, request, &self.after_jobs);
         }
         started
     }

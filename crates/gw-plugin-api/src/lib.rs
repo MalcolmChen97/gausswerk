@@ -41,7 +41,7 @@ pub use format::{
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
-    FolderJob, FolderWork, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
+    FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink,
 };
 pub use lighting::LightingSettings;
@@ -991,6 +991,11 @@ pub enum Request {
     /// newer request waits for it, and replaces one still waiting (which is
     /// answered with an error).
     Values(ShaderValues),
+    /// Word once the job `handle` follows has ended (from
+    /// [`EditorContext::run_job`] or its kin), after its edit is made and
+    /// its [`JobOutput::hand_back`] has run: how it ended. Asked for after
+    /// the job ended, it's answered too.
+    JobEnded(JobHandle),
 }
 
 /// The app's answer to a [`Request`].
@@ -1010,6 +1015,8 @@ pub enum Answer {
     /// document's splats, NaN for those not asked about), or why the shader
     /// didn't compile.
     Values(Values),
+    /// To [`Request::JobEnded`]: how the job ended.
+    Job(JobOutcome),
 }
 
 impl Answer {
@@ -1033,6 +1040,14 @@ impl Answer {
     pub fn into_values(self) -> Option<Values> {
         match self {
             Self::Values(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// How a job ended.
+    pub fn job(&self) -> Option<&JobOutcome> {
+        match self {
+            Self::Job(outcome) => Some(outcome),
             _ => None,
         }
     }

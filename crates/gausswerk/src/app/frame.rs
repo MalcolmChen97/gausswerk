@@ -281,6 +281,10 @@ impl GausswerkApp {
                 }
                 None
             }
+            Request::JobEnded(handle) => {
+                self.jobs.waiting.push((handle, asker, id));
+                None
+            }
         }
     }
 

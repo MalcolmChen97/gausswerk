@@ -625,8 +625,8 @@ impl GausswerkApp {
             .is_some_and(|doc| Arc::strong_count(doc) > 1)
     }
 
-    /// Advances the running job; once it has ended, runs its edit, then its
-    /// follow-up (whose actions are done with this frame's). Returns its
+    /// Advances the running job; once it has ended, makes its edit, then
+    /// hands its result back to its plugin. Returns its
     /// notice and message, and the document's revision after its edit, if it
     /// made one.
     fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String, Option<u64>)> {
@@ -642,8 +642,8 @@ impl GausswerkApp {
         {
             edited = self.document.as_ref().map(|doc| doc.revision());
         }
-        if let Some(follow_up) = finished.follow_up {
-            self.run_follow_up(follow_up);
+        if let Some(hand_back) = finished.hand_back {
+            hand_back();
         }
         Some((finished.notice, finished.message, edited))
     }
@@ -778,20 +778,17 @@ impl GausswerkApp {
         self.toasts.push(notice, self.status.clone());
     }
 
-    /// Runs a finished job's follow-up with an editor context like a menu
-    /// item's, on the document as the job's edit left it.
-    fn run_follow_up(&mut self, follow_up: gw_plugin_api::FollowUp) {
-        let camera = self.camera_focus();
-        // Worked out again after the edit (and kept for the frame).
-        let target = self.transform_target();
-        let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, target) else {
-            return;
-        };
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
-        follow_up(&mut editor);
+    /// Answers those who asked to hear when a job ends
+    /// ([`gw_plugin_api::Request::JobEnded`]), for each job that has: after
+    /// its edit and hand-back, which [`Self::poll_job`] makes as it ends.
+    fn answer_ended_jobs(&mut self) {
+        let waiting = std::mem::take(&mut self.jobs.waiting);
+        for (handle, asker, id) in waiting {
+            match handle.outcome() {
+                Some(outcome) => self.answer(asker, id, Answer::Job(outcome)),
+                None => self.jobs.waiting.push((handle, asker, id)),
+            }
+        }
     }
 
     /// Hands `answer` to the tool or panel that asked for it, with an editor
@@ -1257,6 +1254,7 @@ impl eframe::App for GausswerkApp {
         }
         self.update_axes_editing(&ctx);
         let job_message = self.poll_job(&ctx);
+        self.answer_ended_jobs();
         self.sync_gpu();
         if let Some(doc) = self.document.as_deref()
             && self.shared.sh_usage.update(doc)

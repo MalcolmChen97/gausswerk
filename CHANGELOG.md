@@ -51,7 +51,7 @@ only.
   crop, ...), handed to the app with `ctx.edit(name, edit)` and applied to the document
   as it is then (`History::apply`). An edit made against a document that an undo has
   since shortened is refused. `gw_core::assert_edit_undoes` tests one. See
-  `docs/design/edits-as-data.md`.
+  `docs/plugins.md`, "Editing the document".
 - **Breaking: `ToolAction` has an `Edit` variant** (what `ctx.edit` hands the app): a
   plugin that matches on `ToolAction` needs an arm for it.
 - **Breaking: `Tool::take_pending` hands over an edit**: it's given the document and
@@ -109,6 +109,11 @@ only.
   ask instead of keeping a handle, and move the polling of it into `answered`. The kit's
   `SurfacePicker` and `PlanePicker` have an `answered` to forward to. Menu items and
   hooks get no answers.
+- **Breaking: `JobOutput::then` is `JobOutput::hand_back`**, whose closure gets no
+  editor context (`FollowUp` is `HandBack`, the field `follow_up` is `hand_back`):
+  put the job's result in a kit `Slot` there, and do what needs the context (GPU work,
+  the environment) in `answered`, asked for with `ctx.ask(id, Request::JobEnded(handle))`
+  on the handle `run_job` returned; `Answer::Job` says how the job ended.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
   stderr (to the log), clocks and insecure random numbers, nothing else. On the
   desktop too, a plugin that asks for secure random numbers now traps, a wait

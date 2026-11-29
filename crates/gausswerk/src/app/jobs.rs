@@ -10,7 +10,7 @@ use gw_core::bake::Placement;
 use gw_core::progress::Progress;
 use gw_core::{Base, Document, Edit, Layer, LayerChange, Named, NewLayer, SplatCloud};
 use gw_plugin_api::{
-    BakeFinish, BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput,
+    BakeFinish, BakeRequest, FolderJob, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput,
     ViewJob, ViewOutput, ViewRequest, ViewSink,
 };
 use gw_plugin_kit::widgets::format_count;
@@ -111,12 +111,16 @@ struct Running {
 #[derive(Default)]
 pub struct Jobs {
     running: Option<Running>,
+    /// Who asked to hear when a job ends ([`gw_plugin_api::Request::JobEnded`]):
+    /// the job's handle, and the asker and id to answer.
+    pub waiting: Vec<(JobHandle, gw_plugin_api::Asker, gw_plugin_api::RequestId)>,
 }
 
-/// A finished job's edit, what to do after it, and the message about it.
+/// A finished job's edit, what it hands back to its plugin after it, and
+/// the message about it.
 pub struct Finished {
     pub edit: Option<Named>,
-    pub follow_up: Option<FollowUp>,
+    pub hand_back: Option<HandBack>,
     pub message: String,
     /// Whether it was done, failed or was cancelled.
     pub notice: super::toasts::Notice,
@@ -285,7 +289,7 @@ impl Jobs {
                         edit,
                         base: running.base,
                     }),
-                    follow_up: output.follow_up,
+                    hand_back: output.hand_back,
                     message: output.message,
                     notice: super::toasts::Notice::Done,
                 },
@@ -294,7 +298,7 @@ impl Jobs {
                 JobOutcome::Failed(message.clone()),
                 Finished {
                     edit: None,
-                    follow_up: None,
+                    hand_back: None,
                     message,
                     notice: super::toasts::Notice::Error,
                 },
@@ -303,7 +307,7 @@ impl Jobs {
                 JobOutcome::Cancelled,
                 Finished {
                     edit: None,
-                    follow_up: None,
+                    hand_back: None,
                     message: format!("{} cancelled.", running.name),
                     notice: super::toasts::Notice::Info,
                 },

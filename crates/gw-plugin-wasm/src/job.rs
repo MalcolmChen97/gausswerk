@@ -12,7 +12,7 @@ use crate::engine::format_err;
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::{EditorContext, JobError, JobOutput};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
@@ -25,6 +25,33 @@ use crate::{Action, Template};
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
 /// lent to `run-job`.
 pub struct LentProgress;
+
+/// The GPU work finished jobs left (`select-by-filter`, `set-splat-colors`),
+/// handed back once their edit is made, for the plugin's frame hook to do
+/// with the editor's context. (A job asked for by a menu item has no panel
+/// or tool to answer.)
+pub(crate) struct AfterJobs {
+    send: mpsc::Sender<Vec<Action>>,
+    receive: mpsc::Receiver<Vec<Action>>,
+}
+
+impl AfterJobs {
+    pub fn new() -> Self {
+        let (send, receive) = mpsc::channel();
+        Self { send, receive }
+    }
+
+    /// What a job hands its GPU work back through.
+    fn sender(&self) -> mpsc::Sender<Vec<Action>> {
+        self.send.clone()
+    }
+
+    /// The GPU work handed back since the last call, oldest first. Never
+    /// waits.
+    pub fn take(&self) -> impl Iterator<Item = Vec<Action>> + '_ {
+        self.receive.try_iter()
+    }
+}
 
 /// A job a plugin asked for.
 pub(crate) struct JobRequest {
@@ -196,15 +223,21 @@ pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
 }
 
 /// Hands the app `request` to run in the background, on a snapshot of the
-/// document.
-pub(crate) fn start(ctx: &mut EditorContext<'_>, template: &Arc<Template>, request: JobRequest) {
+/// document; its GPU work is handed back to `after`.
+pub(crate) fn start(
+    ctx: &mut EditorContext<'_>,
+    template: &Arc<Template>,
+    request: JobRequest,
+    after: &AfterJobs,
+) {
     let doc = ctx.document().snapshot();
     let template = Arc::clone(template);
     let name = request.name.clone();
-    // `move`: the closure owns the snapshot, the template and the request,
-    // as it must to go to another thread.
+    let after = after.sender();
+    // `move`: the closure owns the snapshot, the template, the request and
+    // the sender, as it must to go to another thread.
     ctx.run_job(name, move |progress| {
-        template.run_job(request, doc, progress)
+        template.run_job(request, doc, progress, after)
     });
 }
 
@@ -220,6 +253,7 @@ impl Template {
         request: JobRequest,
         doc: Snapshot,
         progress: &Progress,
+        after: mpsc::Sender<Vec<Action>>,
     ) -> Result<JobOutput, JobError> {
         let JobRequest {
             name,
@@ -240,7 +274,7 @@ impl Template {
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
-            Ok((actions, edits)) => Ok(output(&name, actions, edits, &doc)),
+            Ok((actions, edits)) => Ok(output(&name, actions, edits, &doc, after)),
         }
     }
 
@@ -252,6 +286,7 @@ impl Template {
         request: JobRequest,
         doc: Snapshot,
         progress: &Progress,
+        after: mpsc::Sender<Vec<Action>>,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
         let run = || -> engine::Result<Result<Asked, String>> {
@@ -294,17 +329,23 @@ impl Template {
                 Err(JobError::Failed(format!("the plugin stopped: {why}")))
             }
             Ok(Err(message)) => Err(JobError::Failed(message)),
-            Ok(Ok((actions, edits))) => Ok(output(&request.name, actions, edits, &doc)),
+            Ok(Ok((actions, edits))) => Ok(output(&request.name, actions, edits, &doc, after)),
         }
     }
 }
 
 /// What a finished job comes to: its edits and selections as one undoable
-/// edit, then its GPU work in the order asked, done on the UI thread with
-/// the editor's context, and its last status as the message. `doc` is the
+/// edit, then its GPU work in the order asked, handed back to `after` once
+/// the edit is made, and its last status as the message. `doc` is the
 /// snapshot it ran on, the same as the app's document when the job's
 /// output is applied.
-fn output(name: &str, actions: Vec<Action>, edits: Vec<Labeled>, doc: &Snapshot) -> JobOutput {
+fn output(
+    name: &str,
+    actions: Vec<Action>,
+    edits: Vec<Labeled>,
+    doc: &Snapshot,
+    after: mpsc::Sender<Vec<Action>>,
+) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {
         edit: outcome.edit.map(|Labeled { label, edit }| (label, edit)),
@@ -314,9 +355,6 @@ fn output(name: &str, actions: Vec<Action>, edits: Vec<Labeled>, doc: &Snapshot)
     if outcome.gpu.is_empty() {
         return output;
     }
-    output.then(move |ctx| {
-        for action in outcome.gpu {
-            crate::apply_gpu(action, ctx);
-        }
-    })
+    // Dropped if the plugin has gone meanwhile.
+    output.hand_back(move || drop(after.send(outcome.gpu)))
 }

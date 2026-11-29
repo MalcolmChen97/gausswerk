@@ -65,7 +65,7 @@ ctx.run_view_job(
     move |faces, progress| {
         let image = panorama(&faces, base, progress)?;
         Ok(JobOutput { message: "Captured.".into(), ..Default::default() }
-            .then(move |ctx| ctx.set_environment(Some(Arc::new(image)))))
+            .hand_back(move || slot.put(Arc::new(image))))
     },
 );
 ```

@@ -67,11 +67,15 @@ Docs: `docs/plugins.md`.
 - Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
 - Events (`on_events`): scenes opened and closed, edits made, undone and redone, project
   saves and tool changes, told to every part, shown or not.
+- Edits as data (`gw_core::Edit`, through `ctx.edit` and `JobOutput::edit`), the same
+  kinds sandboxed plugins ask for; requests answered later (`ctx.ask`, `answered`):
+  picks, a filter's hits, values per splat, a job's end.
 
 **In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, in every release
 build: wasmtime on the desktop, wcmp on the web, where calls aren't stopped at their time
 limit but for formats and jobs in the threaded build, on a worker apart of each plugin's
-own) add menu items, panels (UI as data, with overlays in the scene and saved settings), splat and mesh
+own) add menu items, panels (UI as data, with overlays in the scene, saved settings and
+GPU work answered later), splat and mesh
 formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
 surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked
 before a plugin gets rights it wasn't given.
@@ -99,7 +103,19 @@ before a plugin gets rights it wasn't given.
   they show in the Controls window but not the status bar: descriptions would need a
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
-  the document's dirty marks for the GPU, so it would keep a copy for plugins.- See-through geometry is drawn over all splats (there's no splat depth to test it against).
+  the document's dirty marks for the GPU, so it would keep a copy for plugins.
+- Sandboxed requests are a panel's only: tools can't ask for hits or values, and nothing
+  sandboxed hears a job's end or gets a job's result back (`run-job`'s bytes, handed to
+  `answered`; `docs/design/sandboxed-plugin-gaps.md`, "A job's result back to the plugin").
+- An open step (`sandboxed-plugin-gaps.md`): edits that can be replaced until committed,
+  previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
+  natively too.
+- Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
+  to one layer property.
+- Stable layer ids, if naming layers by index proves awkward for plugins. Splats are
+  named by index either way, which `History::apply`'s check of an edit's base keeps sound
+  across undos that shorten the document.
+- See-through geometry is drawn over all splats (there's no splat depth to test it against).
 
 ## Selection
 

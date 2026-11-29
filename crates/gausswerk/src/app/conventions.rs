@@ -582,9 +582,8 @@ fn shared_modules_have_two_users() {
 
 /// Every type an edit holds can cross to sandboxed plugins: each has a
 /// counterpart in the WIT, or gets one with its kind's `editing` function,
-/// or is listed with why it can't (`docs/design/edits-as-data.md`, "One
-/// shape on both sides"). A field of a type not listed fails this until it
-/// is, so that compiled-in plugins get no kind of edit sandboxed ones can't.
+/// or is listed with why it can't. A field of a type not listed fails this
+/// until it is, so that compiled-in plugins get no kind of edit sandboxed ones can't.
 #[test]
 fn edits_hold_only_what_the_wit_can_carry() {
     let carried = [
@@ -717,7 +716,7 @@ fn edits_hold_only_what_the_wit_can_carry() {
 
 /// Every kind of edit, of a layer's parts and of new layer has the `editing`
 /// function sandboxed plugins ask for it with, or is listed with what it
-/// waits for (`docs/design/edits-as-data.md`, step 5), so that a kind
+/// waits for, so that a kind
 /// added to gw-core fails this until sandboxed plugins can make it too, or
 /// it says why not.
 #[test]

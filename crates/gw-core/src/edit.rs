@@ -45,7 +45,10 @@ use crate::{
 ///
 /// Unmarked (not `#[non_exhaustive]`): plugins build edits and the app takes
 /// them apart, so its matches stay exhaustive. A kind of edit is added to
-/// gw-core, and so is one sandboxed plugins can ask for too.
+/// gw-core, and so is one sandboxed plugins can ask for too. There's no
+/// kind holding a plugin's own command: whatever is awkward to model would
+/// go through it, and each use would be an edit sandboxed plugins can't
+/// make.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     /// Combines `splats` with the selection as `mode` says. Hidden and

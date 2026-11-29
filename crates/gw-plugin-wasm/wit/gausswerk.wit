@@ -1112,7 +1112,9 @@ interface answering {
     // answer with `requests.hits` or `requests.values` (only during this
     // call). Answered like a panel's `update`: edits, a job and more
     // requests can be asked for. A plugin that asks nothing never has it
-    // called.
+    // called. One function for every kind of answer, which it reads by
+    // calling in: a new kind of request is new `requests` functions, and
+    // this signature never changes.
     answered: func(id: u64, doc: borrow<document>) -> result<list<action>, string>;
 }
 

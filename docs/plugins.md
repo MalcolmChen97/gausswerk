@@ -327,15 +327,16 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
 
-### Asking the GPU
+### Answers that come later
 
-What the GPU works out comes back a few frames later, so a tool or a panel asks for it
-with `ctx.ask(id, request)` and gets it in its `answered(id, answer, ctx)`, with an
+What the GPU works out comes back a few frames later, and a job ends when it ends, so a
+tool or a panel asks for it with `ctx.ask(id, request)` and gets it in its `answered(id, answer, ctx)`, with an
 editor context to act on it (make an edit, ask again):
 
 | `Request` | `Answer`, read with |
 |---|---|
 | `Pick { at }`: the surface point at a viewport pixel | `pick()`: the point, or `None` where there's no surface |
+| `JobEnded(handle)`: the end of a job (below) | `job()`: how it ended |
 | `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: their indices |
 | `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |
 
@@ -364,9 +365,9 @@ It also carries the editor's state, read through methods:
 The read-only ones hand out what they return for the whole frame, so
 `let doc = ctx.document();` leaves `ctx` free for `ctx.edit(..)` while `doc` is in
 use. A `_mut` borrows all of `ctx` while what it returns is in use: read what else you
-need first. Results that come later (picks,
-hits, jobs) arrive as handles you keep in your struct and check each frame;
-`widgets::PanelJob` shows a job's progress, Cancel and outcome. What you work out from
+need first. Results that come later (picks, hits, values, a job's end) come to your
+`answered` ([Answers that come later](#answers-that-come-later)); a job's progress is in the handle
+`run_job` returns, which `widgets::PanelJob` shows with Cancel and the outcome. What you work out from
 the document to show every frame (a count, an area) can wait in a kit `PerEdit`, which
 works it out again only once the document changes.
 
@@ -374,28 +375,38 @@ works it out again only once the document changes.
 
 A job's work runs on another thread and returns a `JobOutput`: the edit to make
 (`JobOutput::edit(name, edit)`, made against the document as it was when the job
-started, which can't change while it runs), a message, and optionally a `then` closure
-run on the UI thread with the editor's context, for what the worker can't ask for, such
-as GPU work:
+started, which can't change while it runs), a message, and optionally a `hand_back`
+closure run on the UI thread once the edit is made, which hands the job's result to your
+panel. What the worker can't ask for, such as GPU work, the panel does once it hears the
+job ended: `ctx.ask(id, Request::JobEnded(handle))` answers `answered` with
+`Answer::Job(outcome)`, after the hand-back:
 
 ```rust
-ctx.run_job("Select Bright", move |progress| {
+let slot = self.threshold.clone(); // a kit `Slot<f32>`
+let handle = ctx.run_job("Select Bright", move |progress| {
     let threshold = brightest_tenth(&colors, progress)?;
     let output = JobOutput {
         message: format!("Above {threshold}"),
         ..Default::default()
     };
-    Ok(output.then(move |ctx| {
-        ctx.select_by_filter(above(threshold), SelectionMode::Set, "Select Bright")
-    }))
+    Ok(output.hand_back(move || slot.put(threshold)))
 });
+self.selecting = Some(RequestId::new());
+ctx.ask(self.selecting.unwrap(), Request::JobEnded(handle));
+
+// In `answered`, with the id kept:
+if let Some(JobOutcome::Done(_)) = answer.job()
+    && let Some(threshold) = self.threshold.take()
+{
+    ctx.select_by_filter(above(threshold), SelectionMode::Set, "Select Bright");
+}
 ```
 
 - Move a `ctx.document().snapshot()` into a job that reads the document: it copies nothing
   and stays as it was. Functions that only read can take `&Snapshot`.
-- Hand results back to your panel through `then`, into a kit `Slot` your panel keeps a
-  clone of (`slot.put(value)` in `then`, `slot.with(..)` or `take()` in `ui`), or a
-  channel. Never lock an `Arc<Mutex<..>>` from the job's work that your `ui` locks too: in
+- Hand results back to your panel through `hand_back`, into a kit `Slot` your panel
+  keeps a clone of (`slot.put(value)` in `hand_back`, `slot.with(..)` or `take()` in
+  `ui` or `answered`), or a channel. Never lock an `Arc<Mutex<..>>` from the job's work that your `ui` locks too: in
   the threaded web build the job runs in a Web Worker, and the browser traps a UI thread
   that waits for a lock.
 

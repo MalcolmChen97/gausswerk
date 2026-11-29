@@ -3,16 +3,18 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A value a job hands back to the panel or tool that started it. The panel
-/// keeps one and moves a clone into the job's [`JobOutput::then`], which
-/// [`put`](Self::put)s the result; the panel reads it on the frames after.
+/// keeps one and moves a clone into the job's [`JobOutput::hand_back`],
+/// which [`put`](Self::put)s the result; the panel reads it on the frames
+/// after, or in its `answered` to [`Request::JobEnded`].
 /// Clones share the value.
 ///
-/// `then` runs on the UI thread, as the panel does, so the lock inside is
-/// never waited for: the threaded web build traps a UI thread that waits for
-/// one a worker holds. Put a value only from `then`, never from the job's
-/// work itself.
+/// `hand_back` runs on the UI thread, as the panel does, so the lock inside
+/// is never waited for: the threaded web build traps a UI thread that waits
+/// for one a worker holds. Put a value only from `hand_back`, never from the
+/// job's work itself.
 ///
-/// [`JobOutput::then`]: gw_plugin_api::JobOutput::then
+/// [`JobOutput::hand_back`]: gw_plugin_api::JobOutput::hand_back
+/// [`Request::JobEnded`]: gw_plugin_api::Request::JobEnded
 pub struct Slot<T>(Arc<Mutex<Option<T>>>);
 
 // By hand: derived, they would ask `T` to be `Clone` and `Default` too.

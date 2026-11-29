@@ -367,7 +367,7 @@ impl ShellPanel {
                 message,
                 ..Default::default()
             }
-            .then(move |_| slot.put(measured)))
+            .hand_back(move || slot.put(measured)))
         });
         self.job.start(handle);
     }
