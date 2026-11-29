@@ -192,7 +192,8 @@ whom it serves.
 7. **GPU work that answers with data:** views of the splats from given cameras (color or
    depth) as a job, as `plugin-gpu.md` planned it. A number per splat comes back to a
    menu item, panel or tool already (`requests.ask-values`, 0.2.2), so histograms are
-   worked out by the guest from the values; jobs can't ask yet. Design.
+   worked out by the guest from the values; a job's follow-up asks in `answered` for
+   its end. Design.
    Users: lighting, capture, splats-to-mesh, attributes.
 8. **Files:** a folder chosen by the user, its files read through a `resolver` in a
    job, an open dialog (an environment map). Design. Users: capture, lighting,

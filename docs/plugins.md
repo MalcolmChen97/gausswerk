@@ -662,7 +662,9 @@ undoable edits.
   panel or a tool), and reads how it ended with `requests.job-ended` (done, failed or
   cancelled). The job's own instance is gone by then, so it hands its result back with
   `job-control.hand-back(bytes)`, read in `answered` with `requests.job-result` (in the
-  SDK, `read_job_result`). Isolated Splats shows how many it found this way.
+  SDK, `read_job_result`). Isolated Splats shows how many it found this way. A job
+  can't ask the GPU itself (it has no `answered`): ask in `answered` for its end, where
+  `ask-hits` and `ask-values` work, or return `select-by-filter` from `run-job`.
 - **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
