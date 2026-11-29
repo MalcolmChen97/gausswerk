@@ -6,7 +6,8 @@ release build). Plugins add menu items, panels, splat and mesh formats, backgrou
 splat edits and viewport tools, and the user allows each its rights. They run on wasmtime
 on the desktop and on wcmp on the web, and are installed from a file. How to write one is
 in `docs/plugins.md`. What's still open is under [Next phases](#next-phases) and
-[Open on the web](#open-on-the-web).
+[Open on the web](#open-on-the-web); what stops the built-in plugins from being written
+as sandboxed ones is surveyed in `sandboxed-plugin-gaps.md`.
 
 ## Goal
 
