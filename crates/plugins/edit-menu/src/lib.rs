@@ -2,8 +2,7 @@
 //! their shortcuts (as in Blender). Each acts on the selected splats and
 //! mesh faces both, as one undo step.
 
-use gw_core::faces::{self, FaceChange};
-use gw_core::{Batch, ClearFlag, Command, Document, FlagSelected, SelectionChange, boxed};
+use gw_core::{Edit, Faces, SelectionMode, Splats, StateChange};
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{BarButton, EditorContext, Menu, MenuItem, Registry, gw_core, icons};
 
@@ -34,7 +33,8 @@ struct EditCommand {
     /// Whether there's anything to act on (besides the document being
     /// editable).
     applies: fn(&EditorContext<'_>) -> bool,
-    edit: fn(&Document) -> Option<Box<dyn Command>>,
+    /// The edit, and its name in the history.
+    edit: fn() -> (&'static str, Edit),
 }
 
 impl MenuItem for EditCommand {
@@ -75,9 +75,8 @@ impl MenuItem for EditCommand {
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        if let Some(command) = (self.edit)(ctx.document()) {
-            ctx.execute(command);
-        }
+        let (name, edit) = (self.edit)();
+        ctx.edit(name, edit);
     }
 }
 
@@ -108,7 +107,7 @@ fn edit(
     group: &'static str,
     shortcut: Option<KeyboardShortcut>,
     applies: fn(&EditorContext<'_>) -> bool,
-    edit: fn(&Document) -> Option<Box<dyn Command>>,
+    edit: fn() -> (&'static str, Edit),
 ) -> EditCommand {
     EditCommand {
         name,
@@ -121,6 +120,22 @@ fn edit(
         applies,
         edit,
     }
+}
+
+/// Selects `splats` and `faces`, combined with what's selected by `mode`.
+fn select_both(splats: Splats, faces: Faces, mode: SelectionMode) -> Edit {
+    Edit::Batch(vec![
+        Edit::Select { splats, mode },
+        Edit::SelectFaces { faces, mode },
+    ])
+}
+
+/// Changes the states of `splats` and `faces`.
+fn states_of(splats: Splats, faces: Faces, change: StateChange) -> Edit {
+    Edit::Batch(vec![
+        Edit::SetStates { splats, change },
+        Edit::SetFaceStates { faces, change },
+    ])
 }
 
 /// A selection bar button. They come in this order, before other plugins'
@@ -140,13 +155,10 @@ fn register_select(registry: &mut Registry) {
         select,
         shortcut(Modifiers::COMMAND, Key::A),
         always,
-        |doc| {
-            Batch::of(
+        || {
+            (
                 "Select All",
-                [
-                    boxed(SelectionChange::select_all(doc)),
-                    boxed(FaceChange::select_all(doc)),
-                ],
+                select_both(Splats::All, Faces::All, SelectionMode::Set),
             )
         },
     ));
@@ -162,14 +174,9 @@ fn register_select(registry: &mut Registry) {
             select,
             shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
             always,
-            |doc| {
-                Batch::of(
-                    "Select None",
-                    [
-                        boxed(SelectionChange::select_none(doc)),
-                        boxed(FaceChange::select_none(doc)),
-                    ],
-                )
+            || {
+                let none = select_both(Splats::All, Faces::All, SelectionMode::Subtract);
+                ("Select None", none)
             },
         )
     });
@@ -180,14 +187,10 @@ fn register_select(registry: &mut Registry) {
             select,
             shortcut(Modifiers::COMMAND, Key::I),
             always,
-            |doc| {
-                Batch::of(
-                    "Invert Selection",
-                    [
-                        boxed(SelectionChange::invert(doc)),
-                        boxed(FaceChange::invert(doc)),
-                    ],
-                )
+            || {
+                let inverted =
+                    select_both(Splats::Unselected, Faces::Unselected, SelectionMode::Set);
+                ("Invert Selection", inverted)
             },
         )
     });
@@ -207,13 +210,10 @@ fn register_delete(registry: &mut Registry) {
             delete,
             shortcut(Modifiers::NONE, Key::Delete),
             has_selection,
-            |doc| {
-                Batch::of(
+            || {
+                (
                     "Delete",
-                    [
-                        boxed(FlagSelected::delete(doc)),
-                        boxed(faces::delete_selected_faces(doc)),
-                    ],
+                    states_of(Splats::Selected, Faces::Selected, StateChange::Delete),
                 )
             },
         )
@@ -226,7 +226,10 @@ fn register_delete(registry: &mut Registry) {
             delete,
             None,
             |ctx| ctx.face_counts().selected > 0,
-            |doc| boxed(faces::split_off_selected_faces(doc)),
+            || {
+                let faces = Faces::Selected;
+                ("Split Off Selected Faces", Edit::SplitOffFaces { faces })
+            },
         )
     });
 }
@@ -240,13 +243,10 @@ fn register_hide(registry: &mut Registry) {
             hide,
             shortcut(Modifiers::NONE, Key::H),
             has_selection,
-            |doc| {
-                Batch::of(
+            || {
+                (
                     "Hide",
-                    [
-                        boxed(FlagSelected::hide(doc)),
-                        boxed(faces::hide_selected_faces(doc)),
-                    ],
+                    states_of(Splats::Selected, Faces::Selected, StateChange::Hide),
                 )
             },
         )
@@ -256,14 +256,9 @@ fn register_hide(registry: &mut Registry) {
         hide,
         shortcut(Modifiers::SHIFT, Key::H),
         always,
-        |doc| {
-            Batch::of(
-                "Hide Unselected",
-                [
-                    boxed(FlagSelected::hide_unselected(doc)),
-                    boxed(faces::hide_unselected_faces(doc)),
-                ],
-            )
+        || {
+            let hide = states_of(Splats::Unselected, Faces::Unselected, StateChange::Hide);
+            ("Hide Unselected", hide)
         },
     ));
     registry.register_menu_item(edit(
@@ -271,13 +266,10 @@ fn register_hide(registry: &mut Registry) {
         hide,
         shortcut(Modifiers::ALT, Key::H),
         |ctx| ctx.counts().hidden + ctx.face_counts().hidden > 0,
-        |doc| {
-            Batch::of(
+        || {
+            (
                 "Unhide All",
-                [
-                    boxed(ClearFlag::unhide_all(doc)),
-                    boxed(faces::unhide_all_faces(doc)),
-                ],
+                states_of(Splats::All, Faces::All, StateChange::Unhide),
             )
         },
     ));
@@ -292,13 +284,10 @@ fn register_lock(registry: &mut Registry) {
             lock,
             shortcut(Modifiers::NONE, Key::L),
             has_selection,
-            |doc| {
-                Batch::of(
+            || {
+                (
                     "Lock",
-                    [
-                        boxed(FlagSelected::lock(doc)),
-                        boxed(faces::lock_selected_faces(doc)),
-                    ],
+                    states_of(Splats::Selected, Faces::Selected, StateChange::Lock),
                 )
             },
         )
@@ -308,13 +297,10 @@ fn register_lock(registry: &mut Registry) {
         lock,
         shortcut(Modifiers::ALT, Key::L),
         |ctx| ctx.counts().locked + ctx.face_counts().locked > 0,
-        |doc| {
-            Batch::of(
+        || {
+            (
                 "Unlock All",
-                [
-                    boxed(ClearFlag::unlock_all(doc)),
-                    boxed(faces::unlock_all_faces(doc)),
-                ],
+                states_of(Splats::All, Faces::All, StateChange::Unlock),
             )
         },
     ));

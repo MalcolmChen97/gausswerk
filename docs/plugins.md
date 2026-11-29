@@ -170,7 +170,8 @@ Read these for more:
   attribute panel, Select Similar).
 - **Pending edits with steps of their own**: a tool can undo its own steps before
   applying (`undo`/`redo`) and hand an unfinished edit over when the user switches tools
-  (`take_pending`): `plugins/lattice`, `plugins/align`.
+  (`take_pending`, an edit made against the document it's given): `plugins/lattice`,
+  `plugins/align`.
 - **Drawing while another tool is active**: `viewport_overlay` (the example Probe's pins).
 
 ### Panels
@@ -272,26 +273,34 @@ does the same for mesh faces. An edit that changes nothing adds no undo step. On
 doesn't fit the document (a layer that isn't there) does nothing, and the app tells the
 user. Test them with `gw_core::assert_edit_undoes(&mut doc, edit)`.
 
+The kinds of edit, each documented on `Edit`:
+
+- selection and states: `Select`, `SetStates` (hide, lock, delete, unhide, unlock), and
+  `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces;
+- layers: `AddLayer` (splats or a mesh, with `LayerChange`s for its settings;
+  `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
+  `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
+  (name, visibility, transform, color, crop, a node's transform, ...);
+- the scene: `MoveScene` (level, rescale), `SetUnits`; splat positions: `MoveSelection`,
+  or `ctx.commit_transform`, which adds soft selection as the user set it;
+- heavier work done as the edit is applied: `Paint`, `PaintFaces`, `Deform` (a
+  lattice), `ApplyCrop`, `ReduceSh`;
+- your plugin's data: `SetPluginData` (below);
+- several as one undo step: `Batch`, each part applied to what the parts before it left.
+  A layer a batch adds is named by the index it gets: the number of layers before it.
+
+An edit names splats and layers by index, so make it from the document of the frame
+you hand it over in. One made against a document that an undo has since cut short is
+turned away rather than applied to the wrong splats.
+
 The other way, being replaced by edits, is a `gw_core::Command` handed over with
-`ctx.execute(command)`.
-
-Look for a command in `gw_core` before writing your own:
-
-- selection: `SelectionChange::from_fn(name, doc, |i, selected| ...)`, `from_hits`,
-  `select_all`, `invert`;
-- hide, lock, delete: `FlagSelected::hide(doc)`, `ClearFlag::unhide_all(doc)`;
-- layers: `SetLayer`, `AddLayer`, `RemoveLayer`;
-- splat positions: `ctx.commit_transform`;
-- your plugin's data: `plugin_data::SetPluginData` (below);
-- several as one undo step: `Batch::of(name, [boxed(a), boxed(b)])`.
-
-A command of your own implements `name`, `apply` and `revert`, and changes the document
+`ctx.execute(command)`. A command of your own implements `name`, `apply` and `revert`, and changes the document
 only through its editing methods (`edit_splats(&indices)`, `edit_states`, `set_flags`,
 `layer_mut`, ...), which tell the renderer what to upload again. Copy one from
 `gw-core/src/selection.rs` or `crop.rs`. Deleting only sets a flag; deleted splats are
 dropped when the file is saved, which keeps undo cheap.
 
-Test each command with `gw_core::assert_undoes(&mut doc, command)`: it applies, undoes and
+Test a command with `gw_core::assert_undoes(&mut doc, command)`: it applies, undoes and
 redoes it twice, and says what differs if an undo doesn't restore the document, a redo
 doesn't match the first apply, or the command changed splats it didn't open.
 
@@ -334,7 +343,7 @@ It also carries the editor's state, read through methods:
 | `ctx.pasted()` | The text pasted, while a clipboard menu item runs for a paste |
 
 The read-only ones hand out what they return for the whole frame, so
-`let doc = ctx.document();` leaves `ctx` free for `ctx.execute(..)` while `doc` is in
+`let doc = ctx.document();` leaves `ctx` free for `ctx.edit(..)` while `doc` is in
 use. A `_mut` borrows all of `ctx` while what it returns is in use: read what else you
 need first. Results that come later (picks,
 hits, jobs) arrive as handles you keep in your struct and check each frame;
@@ -499,7 +508,7 @@ missing fields, and check values before using them.
 
 **Data in the document**: `Layer::plugin_data` and `Document::plugin_data` hold strings
 by key, saved in projects and covered by undo. Start keys with your plugin's name
-(`"example/note"`) and change them with `SetPluginData` (`notes_panel.rs`). Don't keep
+(`"example/note"`) and change them with `Edit::SetPluginData` (`notes_panel.rs`). Don't keep
 splat indices there: the app puts the splats of every file it opens in Morton order
 (`Document::morton_order`, `permute_splats`), so they draw fast, and a project opened
 again may number them differently. Indices hold for as long as the document is open.

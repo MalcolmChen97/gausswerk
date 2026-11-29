@@ -886,17 +886,19 @@ impl GausswerkApp {
         if tool == self.active_tool {
             return;
         }
+        // A handle on the document, so the tool can read it while borrowed.
+        let doc = self.document.clone();
         if let Some(old) = self.active_tool_mut() {
             // Apply what the tool had pending rather than lose it; it can be undone.
-            let pending = old.take_pending();
+            let pending = doc.and_then(|doc| old.take_pending(&doc));
             old.deactivate();
             // A stroke the tool won't finish now would keep the selection
             // busy for good. (A finished one is still read back and applied.)
             self.selecting.drop_unfinished();
-            if let Some(command) = pending
+            if let Some(named) = pending
                 && self.can_edit()
             {
-                self.execute(command);
+                self.apply_edit(named);
             }
         }
         self.active_tool = tool;

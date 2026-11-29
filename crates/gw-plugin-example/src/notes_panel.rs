@@ -3,11 +3,11 @@
 //!
 //! Plugin data lives in `Layer::plugin_data` (or `Document::plugin_data` for
 //! the whole scene): strings by key, the key starting with the plugin's name.
-//! It changes through the [`SetPluginData`] edit, so it's undoable like
+//! It changes through the [`Edit::SetPluginData`] edit, so it's undoable like
 //! everything else, and marks the project as having unsaved changes.
 
 use gw_plugin_api::egui;
-use gw_plugin_api::gw_core::plugin_data::{DataOwner, SetPluginData};
+use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory};
 
 /// Where the note is kept in a layer's plugin data.
@@ -63,15 +63,12 @@ impl Panel for NotesPanel {
         );
         if response.lost_focus() {
             let value = (!text.is_empty()).then(|| text.clone());
-            if let Some(edit) = SetPluginData::new(
-                "Edit Note",
-                ctx.document(),
-                DataOwner::Layer(layer),
-                NOTE_KEY,
+            let edit = Edit::SetPluginData {
+                key: NOTE_KEY.into(),
+                layer: Some(layer),
                 value,
-            ) {
-                ctx.execute(edit);
-            }
+            };
+            ctx.edit("Edit Note", edit);
         } else if response.has_focus() {
             self.draft = Some((layer, text));
         }

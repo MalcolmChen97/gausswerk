@@ -6,10 +6,9 @@
 use std::sync::Arc;
 
 use glam::Vec3;
-use gw_core::faces::FaceChange;
 use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
-use gw_core::{AddLayer, Batch, Command, Layer, LayerContent, SelectionChange, Trs};
+use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, glam, gw_core};
 use gw_plugin_kit::widgets;
@@ -334,15 +333,12 @@ impl PrimitivesPanel {
         let solid = Vec3::from(self.solid.map(|c| c as f32 / 255.0));
         // The shape's own axes become the layer's, so moving the layer (with
         // nothing selected) and Local orientation follow the primitive.
-        let layer = Layer {
-            transform: Trs {
-                translation: center,
-                rotation,
-                scale: Vec3::ONE,
-            },
-            ..Layer::new(self.kind.label())
+        let transform = Trs {
+            translation: center,
+            rotation,
+            scale: Vec3::ONE,
         };
-        let add = match self.output {
+        let content = match self.output {
             Output::Splats => {
                 // Too fine a spacing for the size (say, fitted to a huge
                 // selection of tiny splats): coarsen it rather than make
@@ -364,7 +360,7 @@ impl PrimitivesPanel {
                     self.kind.label(),
                     widgets::format_count(cloud.len())
                 );
-                AddLayer::new("Add", cloud, layer, false)
+                NewLayer::Splats(cloud)
             }
             Output::Mesh => {
                 let color = match (self.color_mode, &sample) {
@@ -378,26 +374,28 @@ impl PrimitivesPanel {
                     widgets::format_count(primitive.triangle_count())
                 );
                 let mesh = Mesh::new(self.kind.label(), vec![primitive]);
-                let layer = Layer {
-                    content: LayerContent::Mesh(MeshScene::single(mesh)),
-                    ..layer
-                };
-                AddLayer::mesh("Add", layer)
+                NewLayer::Mesh(MeshScene::single(mesh))
             }
         };
-        let mut commands: Vec<Box<dyn Command>> = Vec::new();
-        // Deselect, so transform tools act on the new layer as a whole.
-        if let Some(none) = SelectionChange::select_none(doc) {
-            commands.push(Box::new(none));
-        }
-        if let Some(none) = FaceChange::select_none(doc) {
-            commands.push(Box::new(none));
-        }
-        commands.push(Box::new(add));
-        ctx.execute(Batch {
-            name: format!("Create {}", self.kind.label()),
-            commands,
-        });
+        let none = SelectionMode::Subtract;
+        let edit = Edit::Batch(vec![
+            // Deselect, so transform tools act on the new layer as a whole.
+            Edit::Select {
+                splats: Splats::All,
+                mode: none,
+            },
+            Edit::SelectFaces {
+                faces: Faces::All,
+                mode: none,
+            },
+            Edit::AddLayer {
+                name: self.kind.label().into(),
+                content,
+                settings: vec![LayerChange::Transform(transform)],
+                select: false,
+            },
+        ]);
+        ctx.edit(format!("Create {}", self.kind.label()), edit);
     }
 }
 

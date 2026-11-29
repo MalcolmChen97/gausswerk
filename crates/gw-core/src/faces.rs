@@ -817,27 +817,57 @@ pub(crate) fn delete_faces_where(
 /// ("<name> part", with the same transform and settings); `None` if no
 /// face is selected.
 pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
+    split_off_faces_where("Split Off Selected Faces", doc, |p| {
+        doc.faces()
+            .selected
+            .words(&p.key, p.primitive.triangle_count())
+    })
+}
+
+/// Moves the selectable faces among those `target` gives for each placed
+/// primitive (bits as in [`FaceBits::words`]) to a new layer per mesh layer
+/// that has some ("<name> part", with the same transform and settings);
+/// `None` if there are none.
+pub(crate) fn split_off_faces_where(
+    name: &str,
+    doc: &Document,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+) -> Option<Batch> {
+    let targets = selectable_targets(doc, target);
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for (index, layer) in doc.layers().iter().enumerate() {
-        let Some((rest, part, replaced)) = split_layer(doc, index, true) else {
+        let chosen: HashMap<(usize, Id), &[u32]> = targets
+            .iter()
+            .filter(|(k, _)| k.layer == index)
+            .map(|(k, words)| ((k.node, k.primitive), words.as_slice()))
+            .collect();
+        let Some((rest, part, replaced)) = split_layer_by(doc, index, true, &chosen) else {
             continue;
         };
         let mut new = layer.clone();
         new.content = LayerContent::Mesh(rest);
         commands.push(Box::new(SetLayer {
-            name: "Split Off".into(),
+            name: name.into(),
             index,
             old: layer.clone(),
             new,
         }));
-        commands.extend(carry_flags("Split Off", doc, index, &replaced, &KEPT_FLAGS));
+        // The faces left keep their selection: those split off needn't be
+        // the selected ones.
+        commands.extend(carry_flags(
+            name,
+            doc,
+            index,
+            &replaced,
+            &[FaceFlag::Hidden, FaceFlag::Locked, FaceFlag::Selected],
+        ));
         let mut split = layer.clone();
         split.name = format!("{} part", layer.name);
         split.content = LayerContent::Mesh(part);
-        commands.push(Box::new(AddLayer::mesh("Split Off", split)));
+        commands.push(Box::new(AddLayer::mesh(name, split)));
     }
     (!commands.is_empty()).then(|| Batch {
-        name: "Split Off Selected Faces".into(),
+        name: name.into(),
         commands,
     })
 }

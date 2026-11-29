@@ -6,8 +6,11 @@
 //! and redo step through the point moves.
 
 use glam::{Vec3, Vec4Swizzles as _};
-use gw_core::Command;
-use gw_core::lattice::{DeformSplats, Interpolation, Lattice, MAX_RESOLUTION};
+use gw_core::lattice::{Interpolation, Lattice, MAX_RESOLUTION};
+use gw_core::{Document, Edit, Named};
+
+/// The lattice's edit's name in the history.
+const DEFORM: &str = "Lattice Deform";
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -344,14 +347,16 @@ fn lattice_shapes(
 }
 
 impl LatticeTool {
-    /// The lattice edit as a command, if a lattice is bent. Ends the session.
-    fn pending_command(&mut self) -> Option<DeformSplats> {
+    /// The lattice's edit, if a lattice is bent. Ends the session.
+    fn pending_edit(&mut self) -> Option<Edit> {
         self.drag = None;
         if !self.session.as_ref().is_some_and(Session::edited) {
             return None;
         }
         let session = self.session.take()?;
-        Some(DeformSplats::new("Lattice Deform", session.lattice))
+        Some(Edit::Deform {
+            lattice: session.lattice,
+        })
     }
 
     /// Puts all points back, as one undoable step. Returns `false` if they
@@ -649,9 +654,9 @@ impl Tool for LatticeTool {
         let enter = enter && !ctx.ui().ctx().egui_wants_keyboard_input();
         if (enter || std::mem::take(&mut self.apply_requested))
             && self.drag.is_none()
-            && let Some(command) = self.pending_command()
+            && let Some(edit) = self.pending_edit()
         {
-            ctx.execute(command);
+            ctx.edit(DEFORM, edit);
             return;
         }
 
@@ -738,9 +743,9 @@ impl Tool for LatticeTool {
         self.update(ctx);
     }
 
-    fn take_pending(&mut self) -> Option<Box<dyn Command>> {
-        self.pending_command()
-            .map(|command| Box::new(command) as Box<dyn Command>)
+    fn take_pending(&mut self, doc: &Document) -> Option<Named> {
+        self.pending_edit()
+            .map(|edit| Named::new(DEFORM, edit, doc))
     }
 
     fn cancel(&mut self) -> bool {

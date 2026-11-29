@@ -22,7 +22,7 @@ use crate::mesh::{Id, Material, Mesh, Primitive};
 use crate::{Batch, Command, Document, LayerContent, SetLayer};
 
 /// Paint for one placed primitive.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FacePaint {
     pub key: PlacedPrimitive,
     /// Brush weight per vertex, 0..1.

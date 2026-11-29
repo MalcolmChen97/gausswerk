@@ -127,6 +127,7 @@ of the splats or the parallel loop that applies them.
 | `SelectFaces { faces, mode }` | `FaceChange` for the selection | edit menu, clipboard, primitives, outer shell |
 | `SetStates { splats, change }` | `FlagSelected`, `ClearFlag` | edit menu |
 | `SetFaceStates { faces, change }` | `FaceChange` for the other flags, the hide and lock batches in `faces.rs` | edit menu |
+| `SplitOffFaces { faces }` | `split_off_selected_faces` | edit menu, outer shell |
 | `SetSplats { splats, values }` | the WASM host's `SetSplats` (step 4, with the command) | sandboxed plugins |
 | `MoveSelection { delta, soft }` | `TransformSplats`, `DeformBand` (`transform_command_soft`) | transform (`CommitTransform`) |
 | `AddLayer { name, content, settings, select }` | `AddLayer::new`, `AddLayer::mesh` | layers, clipboard, fill, primitives, outer shell |
@@ -144,6 +145,7 @@ of the splats or the parallel loop that applies them.
 | Edit | Replaces | Why it isn't a primitive |
 |---|---|---|
 | `Paint { splats, weights, paint }` | `PaintSplats` | the colour is worked out per splat as it's applied: as `SetSplats` the plugin would read and send every painted splat's SH |
+| `PaintFaces { faces, paint }` | `paint_faces` | the same, for mesh faces' vertices |
 | `Deform { lattice }` | `DeformSplats` | resolves the selection when applied, and deforms it in parallel |
 | `ApplyCrop { layer }` | `ApplyCrop` | deletes what the layer's crop leaves out, whatever is there when it's applied |
 | `ReduceSh { layer, keep }` | `ReduceShBands` | shrinks the SH storage, which `SetSplats` can't |
@@ -414,10 +416,12 @@ to the open step (see "In the WIT"), not to requests.
    return the document they started from) and the conventions test of what an `Edit`
    holds now, so every step after is checked by them. `SetSplats` waits for step 4 and
    `MergeSplats` for step 3, which bring the commands they're made from.
-2. Move plugins over one at a time, starting with layers (8 places, most kinds of edit).
-   Each command's public constructors become `from_edit`.
+2. Move plugins over one at a time, starting with layers (8 places, most kinds of edit),
+   and `Tool::take_pending` to hand over an edit. `Tool::receive_hits` waits for step
+   4: the sandboxed host's tools answer it with commands of their own.
 3. Move `JobOutput::command` to `edit`, and move decimate to `MergeSplats`.
-4. Point `gw-plugin-wasm` at `gw_core::Edit`, and delete its own edits. Add an
+4. Point `gw-plugin-wasm` at `gw_core::Edit`, and delete its own edits. `Tool::receive_hits`
+   then returns a `Named`, and paint, Select Similar and Transform Nodes make edits there. Add an
    `editing` function for each kind it lacks, shaped as "One shape on both sides"
    says (additive: a patch version each).
 5. Make `Command` private to `gw-core`, remove `ToolAction::Execute` and

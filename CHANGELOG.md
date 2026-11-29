@@ -54,6 +54,11 @@ only.
   (`ctx.execute`) still work. See `docs/design/edits-as-data.md`.
 - **Breaking: `ToolAction` has an `Edit` variant** (what `ctx.edit` hands the app): a
   plugin that matches on `ToolAction` needs an arm for it.
+- **Breaking: `Tool::take_pending` hands over an edit**: it's given the document and
+  returns `Option<Named>` (`Named::new(name, edit, doc)`) instead of a command.
+- The built-in plugins make their edits as `Edit`s, which gained `SplitOffFaces` and
+  `PaintFaces`, and `LayerChange::settings_of`. `scene_setup::set_length` returns an
+  `Edit`, and `crop::cut` says which splats applying a crop deletes.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:

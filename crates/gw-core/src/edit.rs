@@ -23,7 +23,7 @@ use crate::crop::{ApplyCrop, Crop};
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
 use crate::mesh::{Id, MeshScene};
-use crate::paint::{Paint, PaintSplats};
+use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
 use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits};
 use crate::sh_bands::ReduceShBands;
@@ -61,6 +61,10 @@ pub enum Edit {
     /// [`Edit::SetStates`] for mesh faces. Deleting faces takes them out of
     /// their layers' meshes.
     SetFaceStates { faces: Faces, change: StateChange },
+    /// Moves the selectable faces among `faces` to a new mesh layer per
+    /// layer that has some, named "<name> part", with the same transform and
+    /// settings, shown above the active layer.
+    SplitOffFaces { faces: Faces },
     /// Moves what's selected (splats and mesh faces) by the world-space
     /// transform `delta`, or the active layer if nothing is. With `soft`,
     /// what's within that distance of the selection moves too, less the
@@ -111,6 +115,10 @@ pub enum Edit {
         weights: Vec<f32>,
         paint: Paint,
     },
+    /// Paints placed primitives' vertices, each by its weight: the colors are
+    /// worked out from each vertex's own as it's applied. Only a `paint`
+    /// that recolors changes faces.
+    PaintFaces { faces: Vec<FacePaint>, paint: Paint },
     /// Bends the selected splats by a lattice moved from its rest shape.
     Deform { lattice: Lattice },
     /// Deletes the splats a layer's crop leaves out, whatever is there when
@@ -253,6 +261,39 @@ impl LayerChange {
     }
 }
 
+impl LayerChange {
+    /// The parts of `layer` other than its name, content and plugin data,
+    /// as changes: the `settings` of an [`Edit::AddLayer`] of a layer like it.
+    pub fn settings_of(layer: &Layer) -> Vec<Self> {
+        // Taken apart, so that a part added to `Layer` is added here too.
+        let Layer {
+            name: _,
+            transform,
+            visible,
+            adjust,
+            contact_shadows,
+            relit,
+            capture,
+            crop,
+            removed: _,
+            content,
+            plugin_data: _,
+        } = layer;
+        let mut parts = vec![
+            Self::Visible(*visible),
+            Self::Transform(*transform),
+            Self::Adjust(*adjust),
+            Self::ContactShadows(*contact_shadows),
+            Self::Relit(*relit),
+        ];
+        if matches!(content, LayerContent::Splats) {
+            parts.push(Self::Crop(crop.clone()));
+            parts.push(Self::Capture(capture.clone()));
+        }
+        parts
+    }
+}
+
 fn scene_node(
     layer: &mut Layer,
     index: usize,
@@ -378,7 +419,9 @@ impl Edit {
                 Splats::Layer(l) => name_layer(*l),
                 Splats::All | Splats::Selected | Splats::Unselected => {}
             },
-            Self::SelectFaces { faces, .. } | Self::SetFaceStates { faces, .. } => match faces {
+            Self::SelectFaces { faces, .. }
+            | Self::SetFaceStates { faces, .. }
+            | Self::SplitOffFaces { faces } => match faces {
                 Faces::Hits(hits) => hits.keys().for_each(|k| name_layer(k.layer)),
                 Faces::Layer(l) => name_layer(*l),
                 Faces::All | Faces::Selected | Faces::Unselected => {}
@@ -388,6 +431,7 @@ impl Edit {
                     *splat = Some(splat.map_or(max, |h| h.max(max)));
                 }
             }
+            Self::PaintFaces { faces, .. } => faces.iter().for_each(|f| name_layer(f.key.layer)),
             Self::DuplicateLayer { layer: l }
             | Self::RemoveLayer { layer: l }
             | Self::ChangeLayer { layer: l, .. }
@@ -525,6 +569,11 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 )),
                 StateChange::Delete => boxed(faces::delete_faces_where(name, doc, target)),
             }
+        }
+        Edit::SplitOffFaces { faces } => {
+            faces.check(doc)?;
+            let target = |placed: &Placed<'_>| faces.words(doc, placed);
+            boxed(faces::split_off_faces_where(name, doc, target))
         }
         Edit::MoveSelection { delta, soft } => {
             if !delta.is_finite() {
@@ -675,6 +724,12 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 return Err(EditError::NoSplat(bad));
             }
             boxed(PaintSplats::new(name, paint, splats, weights))
+        }
+        Edit::PaintFaces { faces, paint } => {
+            for f in &faces {
+                check_layer(doc, f.key.layer)?;
+            }
+            boxed(paint::paint_faces(name, doc, &paint, &faces))
         }
         Edit::Deform { lattice } => {
             let selected = doc.states().iter().any(|s| s.is_selected());
@@ -870,7 +925,10 @@ mod tests {
 
     use super::*;
     use crate::crop::CropShape;
-    use crate::faces::{FaceChange, delete_selected_faces, hide_selected_faces, unhide_all_faces};
+    use crate::faces::{
+        FaceChange, delete_selected_faces, hide_selected_faces, hide_unselected_faces,
+        lock_selected_faces, split_off_selected_faces, unhide_all_faces, unlock_all_faces,
+    };
     use crate::lattice::Interpolation;
     use crate::mesh::{Material, Mesh, Primitive};
     use crate::{ClearFlag, FlagSelected, History, assert_edit_undoes};
@@ -975,11 +1033,12 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 20] = [
+    const KINDS: [&str; 22] = [
         "Select",
         "SelectFaces",
         "SetStates",
         "SetFaceStates",
+        "SplitOffFaces",
         "MoveSelection",
         "AddLayer",
         "AddMeshLayer",
@@ -992,6 +1051,7 @@ mod tests {
         "SetUnits",
         "SetPluginData",
         "Paint",
+        "PaintFaces",
         "Deform",
         "ApplyCrop",
         "ReduceSh",
@@ -1118,6 +1178,9 @@ mod tests {
                 faces: faces(rng, doc),
                 change: change(rng),
             },
+            "SplitOffFaces" => Edit::SplitOffFaces {
+                faces: faces(rng, doc),
+            },
             "MoveSelection" => Edit::MoveSelection {
                 delta: Mat4::from_rotation_translation(
                     Quat::from_rotation_y(rng.unit()),
@@ -1178,6 +1241,25 @@ mod tests {
                 Edit::Paint {
                     splats,
                     weights,
+                    paint: Paint::default(),
+                }
+            }
+            "PaintFaces" => {
+                let placed = doc.placed_primitives();
+                let faces = placed
+                    .get(rng.below(placed.len().max(1)))
+                    .map(|p| FacePaint {
+                        key: p.key,
+                        weights: p.primitive.positions.iter().map(|_| rng.unit()).collect(),
+                        only: rng.chance(2).then(|| {
+                            let words = p.primitive.triangle_count().div_ceil(32);
+                            (0..words).map(|_| rng.next() as u32).collect()
+                        }),
+                    })
+                    .into_iter()
+                    .collect();
+                Edit::PaintFaces {
+                    faces,
                     paint: Paint::default(),
                 }
             }
@@ -1332,66 +1414,93 @@ mod tests {
     }
 
     /// The edits that replace the editing menu's commands do what they do.
-    #[test]
-    fn edits_do_what_the_commands_they_replace_do() {
-        let same = |edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>| {
-            let (mut a, mut b) = (doc(), doc());
-            // Some faces selected, some hidden: faces 0 to 5, then 2 and 3.
-            for d in [&mut a, &mut b] {
-                let key = d.placed_primitives()[0].key;
-                let select = |bits| Edit::SelectFaces {
-                    faces: Faces::Hits(FaceHits::from([(key, vec![bits])])),
-                    mode: SelectionMode::Set,
-                };
-                let h = &mut History::default();
-                apply(h, d, "t", select(0b1100)).unwrap();
-                apply(
-                    h,
-                    d,
-                    "t",
-                    Edit::SetFaceStates {
-                        faces: Faces::Selected,
-                        change: StateChange::Hide,
-                    },
-                )
-                .unwrap();
-                apply(h, d, "t", select(0b11_0011)).unwrap();
-            }
-            let shown = format!("{edit:?}");
-            assert!(
-                apply(&mut History::default(), &mut a, "t", edit).unwrap(),
-                "{shown}"
-            );
-            command(&b).expect("changes something").apply(&mut b);
-            assert_eq!(a.states(), b.states(), "{shown}");
-            // Meshes get new ids in each document: compare what they hold.
-            let layers = |d: &Document| {
-                d.layers()
-                    .iter()
-                    .map(|l| {
-                        let triangles: usize = l.mesh_scene().map_or(0, |s| {
-                            s.nodes
-                                .iter()
-                                .filter_map(|n| n.mesh.as_ref())
-                                .flat_map(|m| &m.primitives)
-                                .map(Primitive::triangle_count)
-                                .sum()
-                        });
-                        (l.name.clone(), l.visible, l.removed, triangles)
-                    })
-                    .collect::<Vec<_>>()
+    /// Checks that `edit` does to a document with some splats and faces
+    /// selected, hidden and locked what the command `command` makes does.
+    fn same(edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
+        let (mut a, mut b) = (doc(), doc());
+        // Some faces selected, some hidden: faces 0 to 5, then 2 and 3.
+        for d in [&mut a, &mut b] {
+            let key = d.placed_primitives()[0].key;
+            let select = |bits| Edit::SelectFaces {
+                faces: Faces::Hits(FaceHits::from([(key, vec![bits])])),
+                mode: SelectionMode::Set,
             };
-            assert_eq!(layers(&a), layers(&b), "{shown}");
-            let faces = |d: &Document| {
-                [FaceFlag::Selected, FaceFlag::Hidden].map(|f| {
-                    d.flagged_faces(f)
-                        .iter()
-                        .map(|(_, b)| b.count())
-                        .sum::<usize>()
+            let h = &mut History::default();
+            apply(h, d, "t", select(0b1100)).unwrap();
+            apply(
+                h,
+                d,
+                "t",
+                Edit::SetFaceStates {
+                    faces: Faces::Selected,
+                    change: StateChange::Hide,
+                },
+            )
+            .unwrap();
+            // Face 0 and splat 0 locked, for the unlocking edits.
+            let lock = StateChange::Lock;
+            let face = Faces::Hits(FaceHits::from([(key, vec![1])]));
+            apply(
+                h,
+                d,
+                "t",
+                Edit::SetFaceStates {
+                    faces: face,
+                    change: lock,
+                },
+            )
+            .unwrap();
+            let splat = Splats::Indices(vec![0]);
+            apply(
+                h,
+                d,
+                "t",
+                Edit::SetStates {
+                    splats: splat,
+                    change: lock,
+                },
+            )
+            .unwrap();
+            apply(h, d, "t", select(0b11_0011)).unwrap();
+        }
+        let shown = format!("{edit:?}");
+        assert!(
+            apply(&mut History::default(), &mut a, "t", edit).unwrap(),
+            "{shown}"
+        );
+        command(&b).expect("changes something").apply(&mut b);
+        assert_eq!(a.states(), b.states(), "{shown}");
+        // Meshes get new ids in each document: compare what they hold.
+        let layers = |d: &Document| {
+            d.layers()
+                .iter()
+                .map(|l| {
+                    let triangles: usize = l.mesh_scene().map_or(0, |s| {
+                        s.nodes
+                            .iter()
+                            .filter_map(|n| n.mesh.as_ref())
+                            .flat_map(|m| &m.primitives)
+                            .map(Primitive::triangle_count)
+                            .sum()
+                    });
+                    (l.name.clone(), l.visible, l.removed, triangles)
                 })
-            };
-            assert_eq!(faces(&a), faces(&b), "{shown}");
+                .collect::<Vec<_>>()
         };
+        assert_eq!(layers(&a), layers(&b), "{shown}");
+        let faces = |d: &Document| {
+            [FaceFlag::Selected, FaceFlag::Hidden].map(|f| {
+                d.flagged_faces(f)
+                    .iter()
+                    .map(|(_, b)| b.count())
+                    .sum::<usize>()
+            })
+        };
+        assert_eq!(faces(&a), faces(&b), "{shown}");
+    }
+
+    #[test]
+    fn splat_edits_do_what_the_commands_they_replace_do() {
         let select = |splats, mode| Edit::Select { splats, mode };
         same(select(Splats::All, SelectionMode::Set), &|d| {
             boxed(SelectionChange::select_all(d))
@@ -1420,6 +1529,13 @@ mod tests {
         same(states(Splats::Selected, StateChange::Lock), &|d| {
             boxed(FlagSelected::lock(d))
         });
+        same(states(Splats::All, StateChange::Unlock), &|d| {
+            boxed(ClearFlag::unlock_all(d))
+        });
+    }
+
+    #[test]
+    fn face_edits_do_what_the_commands_they_replace_do() {
         let faces = |faces, change| Edit::SetFaceStates { faces, change };
         same(faces(Faces::Selected, StateChange::Hide), &|d| {
             boxed(hide_selected_faces(d))
@@ -1430,13 +1546,31 @@ mod tests {
         same(faces(Faces::Selected, StateChange::Delete), &|d| {
             boxed(delete_selected_faces(d))
         });
+        same(faces(Faces::Unselected, StateChange::Hide), &|d| {
+            boxed(hide_unselected_faces(d))
+        });
+        same(faces(Faces::Selected, StateChange::Lock), &|d| {
+            boxed(lock_selected_faces(d))
+        });
+        same(faces(Faces::All, StateChange::Unlock), &|d| {
+            boxed(unlock_all_faces(d))
+        });
         same(
-            Edit::SelectFaces {
-                faces: Faces::Unselected,
-                mode: SelectionMode::Set,
+            Edit::SplitOffFaces {
+                faces: Faces::Selected,
             },
-            &|d| boxed(FaceChange::invert(d)),
+            &|d| boxed(split_off_selected_faces(d)),
         );
+        let select_faces = |faces, mode| Edit::SelectFaces { faces, mode };
+        same(select_faces(Faces::Unselected, SelectionMode::Set), &|d| {
+            boxed(FaceChange::invert(d))
+        });
+        same(select_faces(Faces::All, SelectionMode::Set), &|d| {
+            boxed(FaceChange::select_all(d))
+        });
+        same(select_faces(Faces::All, SelectionMode::Subtract), &|d| {
+            boxed(FaceChange::select_none(d))
+        });
     }
 
     #[test]

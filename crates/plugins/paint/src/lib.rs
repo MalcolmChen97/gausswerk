@@ -11,7 +11,7 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
-use gw_core::{Batch, Command, DepthLimit, Document, SelectionShape};
+use gw_core::{Batch, Command, DepthLimit, Document, Edit, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
@@ -526,7 +526,6 @@ impl Tool for PaintTool {
             let doc = ctx.document();
             let indices = doc.selected_indices();
             let weights = vec![1.0; indices.len()];
-            let splats = PaintSplats::new("Paint Selection", self.paint, indices, weights);
             let faces: Vec<FacePaint> = doc
                 .selected_faces()
                 .into_iter()
@@ -536,10 +535,16 @@ impl Tool for PaintTool {
                     only: Some(bits.words.clone()),
                 })
                 .collect();
-            let faces = paint::paint_faces("Paint Selection", doc, &self.paint, &faces);
-            if let Some(command) = combined("Paint Selection", splats, faces) {
-                ctx.execute(command);
-            }
+            let paint = self.paint;
+            let edit = Edit::Batch(vec![
+                Edit::Paint {
+                    splats: indices,
+                    weights,
+                    paint,
+                },
+                Edit::PaintFaces { faces, paint },
+            ]);
+            ctx.edit("Paint Selection", edit);
         }
 
         // The cursor: the brush in the paint color, with its hard core.

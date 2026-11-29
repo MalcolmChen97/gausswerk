@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use glam::{Mat4, Vec3};
-use gw_core::faces::{FaceChange, split_off_selected_faces};
 use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
+use gw_core::{Edit, Faces};
 use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
@@ -234,9 +234,9 @@ impl Panel for ShellPanel {
             )
             .on_disabled_hover_text("Select some faces first.")
             .clicked()
-            && let Some(split) = split_off_selected_faces(doc)
         {
-            ctx.execute(split);
+            let faces = Faces::Selected;
+            ctx.edit("Split Off Selected Faces", Edit::SplitOffFaces { faces });
             // Adding the layer made it the active one; the shell stays active.
             ctx.set_active_layer(index);
         }
@@ -253,7 +253,7 @@ impl ShellPanel {
         layer: &Layer,
         measured: &Measured,
     ) {
-        let (doc, index, scene) = (ctx.document(), key.layer, &key.scene);
+        let (index, scene) = (key.layer, &key.scene);
         ui.separator();
         let mut dragging = false;
         egui::Grid::new("shell split")
@@ -323,17 +323,15 @@ impl ShellPanel {
                 )
                 .on_disabled_hover_text("No face is hidden from outside.")
                 .clicked();
-            if select
-                && let Some(change) = FaceChange::from_hits(
-                    "Select Hidden Faces",
-                    doc,
-                    &measured
-                        .visibility
-                        .hidden_faces(scene, index, self.threshold),
-                    self.mode,
-                )
-            {
-                ctx.execute(change);
+            if select {
+                let hidden = measured
+                    .visibility
+                    .hidden_faces(scene, index, self.threshold);
+                let edit = Edit::SelectFaces {
+                    faces: Faces::Hits(hidden),
+                    mode: self.mode,
+                };
+                ctx.edit("Select Hidden Faces", edit);
                 // The preview would hide the selection.
                 self.preview = false;
             }

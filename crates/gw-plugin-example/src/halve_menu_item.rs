@@ -5,7 +5,7 @@
 //! Menu items are for one-shot commands. The app greys one out while
 //! [`MenuItem::enabled`] is false, and runs [`MenuItem::run`] when it's
 //! clicked or its shortcut is pressed. Like panels, they get an
-//! [`EditorContext`] and edit through `ctx.execute`.
+//! [`EditorContext`] and edit through `ctx.edit`.
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{EditorContext, Menu, MenuItem};
@@ -51,8 +51,8 @@ impl MenuItem for HalveSelection {
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         self.runs += 1;
-        if let Some(change) = thin_out(ctx.document(), 0.5, self.runs) {
-            ctx.execute(change);
+        if let Some(edit) = thin_out(ctx.document(), 0.5, self.runs) {
+            ctx.edit("Thin Out Selection", edit);
         }
     }
 }

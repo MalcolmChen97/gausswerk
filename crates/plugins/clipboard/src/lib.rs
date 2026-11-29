@@ -5,10 +5,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gw_core::faces::{self, FaceChange};
+use gw_core::faces;
 use gw_core::layer::extract_world;
 use gw_core::{
-    AddLayer, Batch, Command, Document, FlagSelected, Layer, SelectionChange, SplatCloud, boxed,
+    Document, Edit, Faces, Layer, LayerChange, NewLayer, SelectionMode, SplatCloud, Splats,
+    StateChange,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};
@@ -171,21 +172,18 @@ impl MenuItem for ClipboardItem {
             Action::Copy => copy(ctx, &mut clipboard),
             Action::Cut => {
                 copy(ctx, &mut clipboard);
-                let doc = ctx.document();
-                let commands: Vec<Box<dyn Command>> = [
-                    boxed(FlagSelected::delete(doc)),
-                    boxed(faces::delete_selected_faces(doc)),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                if !commands.is_empty() {
-                    // Named "Cut" in the history.
-                    ctx.execute(Batch {
-                        name: "Cut".into(),
-                        commands,
-                    });
-                }
+                let delete = StateChange::Delete;
+                let cut = Edit::Batch(vec![
+                    Edit::SetStates {
+                        splats: Splats::Selected,
+                        change: delete,
+                    },
+                    Edit::SetFaceStates {
+                        faces: Faces::Selected,
+                        change: delete,
+                    },
+                ]);
+                ctx.edit("Cut", cut);
             }
             Action::Paste => {
                 // Text copied in another program since: not ours to paste.
@@ -198,7 +196,7 @@ impl MenuItem for ClipboardItem {
                 if let Some(copied) = clipboard.copied.clone() {
                     clipboard.pastes += 1;
                     let paste = paste(ctx.document(), "Paste", copied, clipboard.pastes);
-                    ctx.execute(paste);
+                    ctx.edit("Paste", paste);
                 }
             }
             // Doesn't replace what's on the clipboard.
@@ -206,7 +204,7 @@ impl MenuItem for ClipboardItem {
                 if let Some(copied) = Copied::of(ctx.document()) {
                     clipboard.pastes += 1;
                     let paste = paste(ctx.document(), "Duplicate", copied, clipboard.pastes);
-                    ctx.execute(paste);
+                    ctx.edit("Duplicate", paste);
                 }
             }
         }
@@ -223,38 +221,61 @@ fn copy(ctx: &mut EditorContext<'_>, clipboard: &mut Clipboard) {
     clipboard.copied = Some(copied);
 }
 
-/// `copied` as new layers, selected (the rest deselected), as one undo
-/// step named `name`: the splats as a layer called `"{name} {number}"`,
-/// each mesh layer's faces as one called the same, or, if more than one
-/// layer is pasted, after the layer they were copied from too.
-fn paste(doc: &Document, name: &str, copied: Copied, number: usize) -> Batch {
-    let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    commands.extend(boxed(SelectionChange::select_none(doc)));
-    commands.extend(boxed(FaceChange::select_none(doc)));
+/// `copied` as new layers, selected (the rest deselected), as one edit:
+/// the splats as a layer called `"{name} {number}"`, each mesh layer's
+/// faces as one called the same, or, if more than one layer is pasted,
+/// after the layer they were copied from too.
+fn paste(doc: &Document, name: &str, copied: Copied, number: usize) -> Edit {
+    let none = SelectionMode::Subtract;
+    let mut parts = vec![
+        Edit::Select {
+            splats: Splats::All,
+            mode: none,
+        },
+        Edit::SelectFaces {
+            faces: Faces::All,
+            mode: none,
+        },
+    ];
     let pasted = format!("{name} {number}");
     let several = usize::from(copied.splats.is_some()) + copied.meshes.len() > 1;
     // Added layers go at the end of the list.
     let mut index = doc.layers().len();
     if let Some(splats) = copied.splats {
-        let layer = Layer::new(pasted.clone());
-        commands.push(Box::new(AddLayer::new(name, splats, layer, true)));
+        parts.push(Edit::AddLayer {
+            name: pasted.clone(),
+            content: NewLayer::Splats(splats),
+            settings: Vec::new(),
+            select: true,
+        });
         index += 1;
     }
-    for mut layer in copied.meshes {
-        layer.name = if several {
-            format!("{pasted} ({})", layer.name)
-        } else {
-            pasted.clone()
+    for layer in copied.meshes {
+        let Some(scene) = layer.mesh_scene().cloned() else {
+            continue;
         };
-        let select = layer
-            .mesh_scene()
-            .and_then(|scene| faces::select_added_faces(name, index, scene));
-        commands.push(Box::new(AddLayer::mesh(name, layer)));
-        commands.extend(boxed(select));
+        parts.push(Edit::AddLayer {
+            name: if several {
+                format!("{pasted} ({})", layer.name)
+            } else {
+                pasted.clone()
+            },
+            content: NewLayer::Mesh(scene),
+            settings: LayerChange::settings_of(&layer),
+            select: true,
+        });
+        // The plugins' data about the layer comes along.
+        parts.extend(
+            layer
+                .plugin_data
+                .into_iter()
+                .map(|(key, value)| Edit::SetPluginData {
+                    key,
+                    layer: Some(index),
+                    value: Some(value),
+                }),
+        );
         index += 1;
     }
-    Batch {
-        name: name.into(),
-        commands,
-    }
+    Edit::Batch(parts)
 }

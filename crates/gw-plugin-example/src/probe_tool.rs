@@ -6,8 +6,8 @@
 //! other buttons). Each frame the app calls [`Tool::update`] with a
 //! [`ToolContext`]: the document, the viewport's input and a painter to draw
 //! on. A tool never changes the document itself; it asks the app through the
-//! context (`ctx.execute(command)`, `ctx.select(step)`, ...), which keeps every
-//! edit undoable.
+//! context (`ctx.edit(name, edit)`, `ctx.select(step)`, ...), which keeps
+//! every edit undoable.
 
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;

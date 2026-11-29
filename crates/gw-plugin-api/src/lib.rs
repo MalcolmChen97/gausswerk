@@ -218,8 +218,9 @@ pub trait Tool {
     fn deactivate(&mut self) {}
 
     /// Called before [`Tool::deactivate`]: a pending edit to apply rather than
-    /// lose, such as a lattice that was bent but not applied yet.
-    fn take_pending(&mut self) -> Option<Box<dyn Command>> {
+    /// lose, such as a lattice that was bent but not applied yet, made
+    /// against `doc` ([`Named::new`]).
+    fn take_pending(&mut self, _doc: &Document) -> Option<Named> {
         None
     }
 

@@ -4,11 +4,11 @@
 //!
 //! A panel draws itself with egui every frame it's shown and gets an
 //! [`EditorContext`]: the document (read-only) and ways to ask the app for
-//! things. Edits are [`gw_core::Command`]s run with `ctx.execute`, so they
-//! land in the undo history like every built-in edit.
+//! things. Edits are [`gw_core::Edit`]s handed over with `ctx.edit`, so
+//! they land in the undo history like every built-in edit.
 
 use gw_plugin_api::egui;
-use gw_plugin_api::gw_core::{Document, SelectionChange};
+use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, serde_json};
 
@@ -95,19 +95,26 @@ impl Panel for ThinOutPanel {
             )
             .on_disabled_hover_text("Select some splats first.");
         if button.clicked()
-            && let Some(change) = thin_out(ctx.document(), self.keep, self.seed)
+            && let Some(edit) = thin_out(ctx.document(), self.keep, self.seed)
         {
-            ctx.execute(change);
+            ctx.edit("Thin Out Selection", edit);
         }
     }
 }
 
 /// The edit that keeps about `keep` (0–1) of the selected splats selected,
-/// chosen by `seed`. `None` if it would change nothing.
-pub fn thin_out(doc: &Document, keep: f32, seed: u32) -> Option<SelectionChange> {
+/// chosen by `seed`: it deselects the others. `None` if it would change
+/// nothing.
+pub fn thin_out(doc: &Document, keep: f32, seed: u32) -> Option<Edit> {
     let threshold = (f64::from(keep.clamp(0.0, 1.0)) * f64::from(u32::MAX)) as u32;
-    SelectionChange::from_fn("Thin Out Selection", doc, |i, selected| {
-        selected && hash(i as u32 ^ seed.wrapping_mul(0x9e37_79b9)) <= threshold
+    let dropped: Vec<u32> = doc
+        .selected_indices()
+        .into_iter()
+        .filter(|&i| hash(i ^ seed.wrapping_mul(0x9e37_79b9)) > threshold)
+        .collect();
+    (!dropped.is_empty()).then_some(Edit::Select {
+        splats: Splats::Indices(dropped),
+        mode: SelectionMode::Subtract,
     })
 }
 
@@ -124,7 +131,7 @@ fn hash(mut x: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gw_plugin_api::gw_core::{History, SplatCloud};
+    use gw_plugin_api::gw_core::{History, Named, SplatCloud};
 
     fn document(n: usize) -> Document {
         let mut cloud = SplatCloud::with_capacity(n, 0);
@@ -146,11 +153,16 @@ mod tests {
     fn keeps_about_the_share_asked_for_and_undoes() {
         let mut doc = document(10_000);
         let mut history = History::default();
-        let all = SelectionChange::select_all(&doc).unwrap();
-        history.execute(&mut doc, Box::new(all));
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        let all = Named::new("Select All", all, &doc);
+        assert_eq!(history.apply(&mut doc, all), Ok(true));
 
-        let change = thin_out(&doc, 0.25, 7).unwrap();
-        history.execute(&mut doc, Box::new(change));
+        let edit = thin_out(&doc, 0.25, 7).unwrap();
+        let named = Named::new("Thin Out Selection", edit, &doc);
+        assert_eq!(history.apply(&mut doc, named), Ok(true));
         let kept = selected(&doc);
         assert!((2_300..2_700).contains(&kept), "kept {kept}");
 

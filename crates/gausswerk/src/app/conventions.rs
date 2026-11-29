@@ -641,6 +641,10 @@ fn edits_hold_only_what_the_wit_can_carry() {
         ),
         ("Paint", "a `paint` resource with a setter per field"),
         (
+            "FacePaint",
+            "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
+        ),
+        (
             "Lattice",
             "its box, resolution and points as lists, `interpolation` by name",
         ),
