@@ -518,8 +518,12 @@ fn soft_move_carries_the_splats_near_the_selection() {
     // Select the grid's left quarter (x < -0.5), soft selection on.
     let grid = grid_cloud();
     let x = |i: usize| grid.positions[i][0];
-    let select = SelectionChange::from_fn("t", doc(&harness), |i, _| x(i % 100) < -0.5).unwrap();
-    harness.state_mut().execute(Box::new(select));
+    let left = (0..doc(&harness).splats().len() as u32).filter(|&i| x(i as usize % 100) < -0.5);
+    let select = Edit::Select {
+        splats: Splats::Indices(left.collect()),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "t", select);
     harness.state_mut().shared.transform_settings.soft = true;
     harness.state_mut().shared.transform_settings.soft_radius = 0.5;
     key(&mut harness, Key::W, Modifiers::NONE);

@@ -171,7 +171,7 @@ impl SceneMove {
 
 /// Changes several layers' transforms as one edit. Unlike a batch of
 /// [`crate::SetLayer`]s it doesn't copy the layers (mesh scenes included).
-pub struct SetLayerTransforms {
+pub(crate) struct SetLayerTransforms {
     pub name: String,
     /// Layer index, old transform, new transform.
     pub changes: Vec<(usize, Trs, Trs)>,
@@ -213,7 +213,7 @@ impl Command for SetLayerTransforms {
 }
 
 /// Sets [`Snapshot::units_per_meter`](crate::Snapshot::units_per_meter).
-pub struct SetUnits {
+pub(crate) struct SetUnits {
     pub old: Option<f32>,
     pub new: Option<f32>,
 }

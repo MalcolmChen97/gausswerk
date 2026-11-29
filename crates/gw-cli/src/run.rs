@@ -135,7 +135,7 @@ fn run_job(
     for path in inputs {
         let other = scene::read_for_edit(path)?;
         let splats = other.document.live_count();
-        scene::merge(&mut scene, other);
+        scene::merge(&mut scene, other)?;
         log(format!(
             "merged {} ({} splats)",
             path.display(),

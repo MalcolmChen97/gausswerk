@@ -1,7 +1,7 @@
 //! What a plugin asks of the app that isn't an edit of the document (the
 //! `app-control` interface: a notice, another tool, the active layer, a
 //! camera move), and `editing`'s `commit-transform`, which the app's
-//! editor context makes rather than a command of the plugin's. Kept in the
+//! editor context makes rather than an edit of the plugin's. Kept in the
 //! store while a call runs, and done once it returns, after its edits and
 //! actions ([`apply`]).
 

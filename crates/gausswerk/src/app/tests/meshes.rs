@@ -113,17 +113,15 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert!(is_red(pixel_at(&mut harness, behind)));
 
     // Hiding its only node (as the Outliner does) reveals the grid.
-    let old = doc(&harness).layers()[1].clone();
-    let mut new = old.clone();
-    if let gw_core::LayerContent::Mesh(scene) = &mut new.content {
-        scene.nodes[0].visible = false;
-    }
-    harness.state_mut().execute(Box::new(gw_core::SetLayer {
-        name: "Hide Node".into(),
-        index: 1,
-        old,
-        new,
-    }));
+    let change = LayerChange::NodeVisible {
+        node: 0,
+        visible: false,
+    };
+    make_edit(
+        &mut harness,
+        "Hide Node",
+        Edit::ChangeLayer { layer: 1, change },
+    );
     harness.step();
     assert!(!is_red(pixel_at(&mut harness, behind)));
     harness.state_mut().undo_document();
@@ -138,10 +136,9 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
         .state_mut()
         .import_mesh_layer("b.obj".into(), second);
     harness.step();
-    let d = doc(&harness);
-    assert!(gw_core::MergeLayer::new(d, 2, 0).is_none());
-    let merge = gw_core::MergeLayer::new(d, 2, 1).unwrap();
-    harness.state_mut().execute(Box::new(merge));
+    let with_splats = Edit::MergeLayer { src: 2, dst: 0 };
+    assert!(!harness.state_mut().edit("Merge", with_splats));
+    make_edit(&mut harness, "Merge", Edit::MergeLayer { src: 2, dst: 1 });
     harness.step();
     let nodes =
         |h: &Harness<'_, GausswerkApp>| doc(h).layers()[1].mesh_scene().map(|s| s.nodes.len());
@@ -365,12 +362,11 @@ fn baking_leaves_hidden_faces_out() {
         .set_document("quad.glb".into(), Document::with_layer(layer));
     harness.step();
     // Triangle 1 is the quad's half above the diagonal (y > x).
-    let hide =
-        faces::FaceChange::from_fn("Hide", doc(&harness), faces::FaceFlag::Hidden, |_, _| {
-            vec![0b10]
-        })
-        .expect("a face to hide");
-    harness.state_mut().execute(Box::new(hide));
+    let hide = Edit::SetFaceStates {
+        faces: every_primitive(&harness, &[0b10]),
+        change: gw_core::StateChange::Hide,
+    };
+    make_edit(&mut harness, "Hide", hide);
     harness.step();
     assert_eq!(doc(&harness).face_counts().hidden, 1);
 
@@ -411,14 +407,11 @@ fn faces_copy_paste_duplicate_and_cut() {
         .state_mut()
         .set_document("quad.glb".into(), Document::with_layer(layer));
     harness.step();
-    let select = faces::FaceChange::from_fn(
-        "Select",
-        doc(&harness),
-        faces::FaceFlag::Selected,
-        |_, _| vec![0b1],
-    )
-    .expect("a face to select");
-    harness.state_mut().execute(Box::new(select));
+    let select = Edit::SelectFaces {
+        faces: every_primitive(&harness, &[0b1]),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "Select", select);
     harness.step();
     let triangles = |h: &Harness<'_, GausswerkApp>, i: usize| {
         doc(h).layers()[i].mesh_scene().unwrap().stats().triangles
@@ -858,14 +851,11 @@ fn gizmo_moves_selected_faces() {
     // corners move, the other face stretches after them.
     harness.state_mut().run_menu_item("Select None");
     harness.step();
-    let select = faces::FaceChange::from_fn(
-        "Select",
-        doc(&harness),
-        faces::FaceFlag::Selected,
-        |_, _| vec![0b1],
-    )
-    .expect("a face to select");
-    harness.state_mut().execute(Box::new(select));
+    let select = Edit::SelectFaces {
+        faces: every_primitive(&harness, &[0b1]),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "Select", select);
     harness.step();
     assert_eq!(harness.state().shared.face_counts.selected, 1);
     let center = screen_pos(&harness, pivot(&harness));
@@ -920,14 +910,11 @@ fn previewed_transforms_keep_faces_highlighted() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.step();
     // The face below the diagonal (y < x).
-    let select = faces::FaceChange::from_fn(
-        "Select",
-        doc(&harness),
-        faces::FaceFlag::Selected,
-        |_, _| vec![0b1],
-    )
-    .expect("a face to select");
-    harness.state_mut().execute(Box::new(select));
+    let select = Edit::SelectFaces {
+        faces: every_primitive(&harness, &[0b1]),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "Select", select);
     harness.step();
     let is_selected = |p: [u8; 4]| p[0] > 180 && p[1] > 100 && p[2] < 60;
     let inside = glam::Vec3::new(-0.1, -0.6, z);
@@ -1021,26 +1008,19 @@ fn real_splats_to_mesh() {
         gw_core::mesh::Primitive::new(mesh.positions, None, mesh.indices, material.into());
     primitive.colors = Some(mesh.colors);
     let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![primitive]));
-    let old = doc(&harness).layers()[0].clone();
-    let hidden = gw_core::Layer {
-        visible: false,
-        ..old.clone()
-    };
-    harness.state_mut().execute(Box::new(gw_core::Batch {
-        name: "Mesh".into(),
-        commands: vec![
-            Box::new(gw_core::AddLayer::mesh(
-                "Mesh",
-                gw_core::Layer::mesh("Mesh", scene),
-            )),
-            Box::new(gw_core::SetLayer {
-                name: "Hide".into(),
-                index: 0,
-                old,
-                new: hidden,
-            }),
-        ],
-    }));
+    let mesh = Edit::Batch(vec![
+        Edit::AddLayer {
+            name: "Mesh".into(),
+            content: NewLayer::Mesh(scene),
+            settings: Vec::new(),
+            select: false,
+        },
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Visible(false),
+        },
+    ]);
+    make_edit(&mut harness, "Mesh", mesh);
     harness.state_mut().shared.lighting.sun = true;
     harness.step();
     shoot(&mut harness, "mesh");

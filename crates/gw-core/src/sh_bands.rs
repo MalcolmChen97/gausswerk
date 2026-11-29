@@ -1,5 +1,6 @@
 //! Which spherical-harmonic bands splats really use, per layer
-//! ([`ShUsage`]), and clearing a layer's higher bands ([`ReduceShBands`]).
+//! ([`ShUsage`]), and clearing a layer's higher bands
+//! ([`Edit::ReduceSh`](crate::Edit::ReduceSh)).
 //!
 //! All splats share one SH layout ([`crate::SplatCloud::sh_rest_count`]):
 //! adding an SH-3 layer to SH-0 ones pads every splat with zeros, which costs
@@ -317,7 +318,7 @@ impl ShUsage {
 ///
 /// Undo restores every coefficient it cleared or dropped, including those of
 /// deleted splats and removed layers, which don't hold the layout up.
-pub struct ReduceShBands {
+pub(crate) struct ReduceShBands {
     name: String,
     layer: usize,
     keep: u8,

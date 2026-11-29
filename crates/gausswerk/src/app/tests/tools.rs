@@ -178,11 +178,13 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
             // Wait until the test has looked at the running job.
             gate.wait();
             progress.check()?;
+            let all = Edit::Select {
+                splats: Splats::All,
+                mode: SelectionMode::Set,
+            };
             Ok(JobOutput {
-                command: SelectionChange::select_all(doc_ref())
-                    .map(|c| Box::new(c) as Box<dyn gw_core::Command>),
                 message: "Done!".into(),
-                ..Default::default()
+                ..JobOutput::edit("Select All", all)
             })
         };
         harness
@@ -198,13 +200,6 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
         harness.step();
         handle
     };
-    // A job's work can't borrow the document: here it builds its edit from
-    // a document of its own with the same splats.
-    fn doc_ref() -> &'static Document {
-        static DOC: std::sync::OnceLock<Document> = std::sync::OnceLock::new();
-        DOC.get_or_init(|| Document::new(grid_cloud(), "test"))
-    }
-
     // While it runs, edits wait and the status bar shows it.
     let handle = run(&mut harness, gate.clone());
     assert!(handle.is_running());
@@ -785,7 +780,6 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
             let solid: Vec<usize> = maps.views.iter().map(|v| v.solid_pixels()).collect();
             *self.record.lock().unwrap() = Some(solid);
             Ok(JobOutput {
-                command: None,
                 message: "rendered".into(),
                 ..Default::default()
             })
@@ -1160,24 +1154,16 @@ fn align_tool_fits_a_layer_to_point_pairs() {
         rotation: glam::Quat::from_rotation_z(20f32.to_radians()),
         scale: glam::Vec3::splat(0.8),
     };
-    let app = harness.state_mut();
-    app.execute(Box::new(gw_core::AddLayer::new(
-        "Add",
-        grid_cloud(),
-        gw_core::Layer::new("copy"),
-        false,
-    )));
-    let d = doc(&harness);
-    assert_eq!(d.active_layer(), 1);
-    let mut moved = d.layers()[1].clone();
-    moved.transform = misplaced;
-    let command = gw_core::SetLayer {
-        name: "Move".into(),
-        index: 1,
-        old: d.layers()[1].clone(),
-        new: moved,
+    let add = Edit::AddLayer {
+        name: "copy".into(),
+        content: NewLayer::Splats(grid_cloud()),
+        settings: Vec::new(),
+        select: false,
     };
-    harness.state_mut().execute(Box::new(command));
+    make_edit(&mut harness, "Add", add);
+    assert_eq!(doc(&harness).active_layer(), 1);
+    let change = LayerChange::Transform(misplaced);
+    make_edit(&mut harness, "Move", Edit::ChangeLayer { layer: 1, change });
     harness.step();
 
     harness.get_by_label("Align").scroll_to_me();

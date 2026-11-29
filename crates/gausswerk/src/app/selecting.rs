@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
-use gw_core::faces::{self, FaceChange, FaceFlag, FaceStroke, PlacedPrimitive};
+use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
-use gw_core::{Batch, Document, SelectionChange, SelectionMode, SelectionShape, boxed};
+use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{HighlightFaces, SelectionRequest};
 
@@ -213,17 +213,16 @@ impl GausswerkApp {
                 named.is_some_and(|named| self.can_edit() && self.apply_edit(named))
             }
             None => {
-                let faces = pending.faces.as_ref().and_then(|f| {
-                    FaceChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
-                });
-                let splats = SelectionChange::from_hits(&*pending.label, doc, &hits, pending.mode);
-                match Batch::of(&pending.label, [boxed(splats), boxed(faces)]) {
-                    Some(command) if self.can_edit() => {
-                        self.execute(command);
-                        true
-                    }
-                    _ => false,
+                let mode = pending.mode;
+                // Hits read back for splats an undo has taken away since
+                // are left out.
+                let splats = Splats::mask_within(hits, doc.splats().len());
+                let mut edits = vec![Edit::Select { splats, mode }];
+                if let Some(faces) = &pending.faces {
+                    let faces = Faces::Hits(faces.hits());
+                    edits.push(Edit::SelectFaces { faces, mode });
                 }
+                self.can_edit() && self.edit(&*pending.label, Edit::Batch(edits))
             }
         };
         if made && let (Some(key), Some(doc)) = (pending.amend, &self.document) {

@@ -1,15 +1,16 @@
-//! A test helper for commands: [`assert_undoes`] checks that a command's
-//! `revert` really undoes its `apply`, that redoing it gives the same result,
-//! and that both mark what they change as dirty for the renderer.
+//! A test helper for edits: [`assert_edit_undoes`] checks that undoing the
+//! commands an edit makes really brings back the document, that redoing them
+//! gives the same result, and that both mark what they change as dirty for
+//! the renderer.
 //!
 //! The app can't check this while it runs (it would mean copying the document
 //! around every edit), and a mistake is easy to miss by hand: an undo that
 //! leaves one splat's color changed, or a redo that reuses state cached by the
-//! first apply. Every command type, built-in or a plugin's, should have a test
-//! that runs it through here:
+//! first apply. Every kind of edit should have a test that runs it through
+//! here:
 //!
 //! ```
-//! use gw_core::{Document, SelectionChange, SplatCloud, assert_undoes};
+//! use gw_core::{Document, Edit, SelectionMode, SplatCloud, Splats, assert_edit_undoes};
 //! # let mut cloud = SplatCloud::with_capacity(1, 0);
 //! # cloud.positions.push([0.0; 3]);
 //! # cloud.scales.push([0.0; 3]);
@@ -17,8 +18,11 @@
 //! # cloud.opacities.push(0.0);
 //! # cloud.sh_dc.push([0.0; 3]);
 //! let mut doc = Document::new(cloud, "scan");
-//! let command = SelectionChange::select_all(&doc).unwrap();
-//! assert_undoes(&mut doc, command);
+//! let select = Edit::Select {
+//!     splats: Splats::All,
+//!     mode: SelectionMode::Set,
+//! };
+//! assert_eq!(assert_edit_undoes(&mut doc, select), Ok(true));
 //! ```
 
 use std::collections::HashMap;
@@ -45,6 +49,7 @@ use crate::{Command, Dirty, Document, Edit, EditError, Layer, SplatCloud, SplatS
 ///
 /// Meant for tests: it copies the whole document a few times.
 #[track_caller] // a panic reports the caller's line, not this function's
+#[cfg(test)]
 pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
     let before = Snapshot::of(doc);
     doc.take_dirty();
@@ -52,9 +57,23 @@ pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
     undoes(doc, &mut command, &before);
 }
 
-/// [`assert_undoes`] for an edit: applies `edit` as
-/// [`History::apply`](crate::History::apply) does, then checks the commands
-/// it makes as [`assert_undoes`] does. Returns `Ok(true)` if they change
+/// Applies `edit` as [`History::apply`](crate::History::apply) does, then
+/// undoes and redoes the commands it makes twice, and panics with what
+/// differs if:
+///
+/// - an undo doesn't bring back the document as it was before the apply,
+/// - a redo doesn't give the same document as the first apply,
+/// - any of those steps changes a splat without marking it in
+///   [`Document::dirty`] (data in `dirty.splats`; state flags and layer ids in
+///   `dirty.state`), so the renderer would keep showing the old one.
+///
+/// Splat data compares with a small tolerance (a transform is undone by
+/// applying its inverse, which rounds; a rotation `q` and `-q` count as the
+/// same); everything else compares exactly. `dirty`, `revision` and `id` are
+/// left out. `doc` is left as after the last redo, as the undo history would
+/// leave it.
+///
+/// Meant for tests: it copies the whole document a few times. Returns `Ok(true)` if they change
 /// something, `Ok(false)` if there are none, and the error if `edit` can't
 /// be applied; in those last two cases it checks that `doc` is as it was.
 #[track_caller]
@@ -313,7 +332,7 @@ mod tests {
     use crate::plugin_data::{DataOwner, SetPluginData};
     use crate::scene_setup::SetUnits;
     use crate::{AddLayer, MergeLayer, RemoveLayer, Touch};
-    use crate::{ClearFlag, FlagSelected, SelectionChange, transform_command};
+    use crate::{SelectionChange, transform_command};
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);
@@ -356,12 +375,6 @@ mod tests {
     fn built_in_commands_undo_cleanly() {
         let none = |_: &mut Document| {};
         check(none, |d| SelectionChange::invert(d).unwrap());
-        check(none, |d| FlagSelected::delete(d).unwrap());
-        check(none, |d| FlagSelected::hide_unselected(d).unwrap());
-        check(
-            |d| FlagSelected::lock(d).unwrap().apply(d),
-            |d| ClearFlag::unlock_all(d).unwrap(),
-        );
 
         let move_rotate_scale = Mat4::from_scale_rotation_translation(
             Vec3::new(2.0, 2.0, 2.0),

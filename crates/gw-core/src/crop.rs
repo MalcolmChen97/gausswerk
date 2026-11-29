@@ -163,7 +163,7 @@ pub fn cut(doc: &Document, layer: usize) -> Option<Vec<u32>> {
 
 /// Applies a layer's crop: the splats it cuts become deleted, and the crop
 /// is removed. Undo brings both back.
-pub struct ApplyCrop {
+pub(crate) struct ApplyCrop {
     layer: usize,
     crop: Crop,
     /// The splats it deleted (not deleted before).
@@ -182,6 +182,7 @@ impl ApplyCrop {
     }
 
     /// How many splats it deletes.
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.cut.len()
     }

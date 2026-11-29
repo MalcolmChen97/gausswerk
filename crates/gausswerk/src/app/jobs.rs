@@ -8,7 +8,7 @@
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
 use gw_core::progress::Progress;
-use gw_core::{AddLayer, Base, Batch, Command, Document, Layer, Named, SetLayer, SplatCloud};
+use gw_core::{Base, Document, Edit, Layer, LayerChange, Named, NewLayer, SplatCloud};
 use gw_plugin_api::{
     BakeFinish, BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput,
     ViewJob, ViewOutput, ViewRequest, ViewSink,
@@ -116,7 +116,6 @@ pub struct Jobs {
 /// A finished job's edit, what to do after it, and the message about it.
 pub struct Finished {
     pub edit: Option<Named>,
-    pub command: Option<Box<dyn Command>>,
     pub follow_up: Option<FollowUp>,
     pub message: String,
     /// Whether it was done, failed or was cancelled.
@@ -286,7 +285,6 @@ impl Jobs {
                         edit,
                         base: running.base,
                     }),
-                    command: output.command,
                     follow_up: output.follow_up,
                     message: output.message,
                     notice: super::toasts::Notice::Done,
@@ -296,7 +294,6 @@ impl Jobs {
                 JobOutcome::Failed(message.clone()),
                 Finished {
                     edit: None,
-                    command: None,
                     follow_up: None,
                     message,
                     notice: super::toasts::Notice::Error,
@@ -306,7 +303,6 @@ impl Jobs {
                 JobOutcome::Cancelled,
                 Finished {
                     edit: None,
-                    command: None,
                     follow_up: None,
                     message: format!("{} cancelled.", running.name),
                     notice: super::toasts::Notice::Info,
@@ -629,33 +625,22 @@ impl BakeTask {
             layer.name,
             format_count(cloud.len())
         );
-        let mut hidden = layer.clone();
-        hidden.visible = false;
-        let command = Batch {
-            name: "Convert to Splats".into(),
-            commands: vec![
-                Box::new(SetLayer {
-                    name: "Hide Mesh".into(),
-                    index: self.index,
-                    old: layer.clone(),
-                    new: hidden,
-                }),
-                Box::new(AddLayer::new(
-                    "Add Baked Splats",
-                    cloud,
-                    Layer {
-                        // Lit by the scene's lights already.
-                        relit: false,
-                        ..Layer::new(format!("{} splats", layer.name))
-                    },
-                    false,
-                )),
-            ],
-        };
+        let edit = Edit::Batch(vec![
+            Edit::ChangeLayer {
+                layer: self.index,
+                change: LayerChange::Visible(false),
+            },
+            Edit::AddLayer {
+                name: format!("{} splats", layer.name),
+                content: NewLayer::Splats(cloud),
+                // Lit by the scene's lights already.
+                settings: vec![LayerChange::Relit(false)],
+                select: false,
+            },
+        ]);
         JobOutput {
-            command: Some(Box::new(command)),
             message,
-            ..Default::default()
+            ..JobOutput::edit("Convert to Splats", edit)
         }
     }
 }

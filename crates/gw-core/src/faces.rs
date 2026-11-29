@@ -134,7 +134,7 @@ impl FaceStates {
     /// Gives `key` the `flag` bits `words` (one per triangle, as in
     /// [`FaceBits::words`]), or none if all are clear. For building a
     /// document's flags, as a project is read: edits go through
-    /// [`FaceChange`], for undo.
+    /// [`Edit`](crate::Edit)s, for undo.
     pub fn set(&mut self, flag: FaceFlag, key: PlacedPrimitive, words: Vec<u32>) {
         let bits = words
             .iter()
@@ -327,7 +327,7 @@ pub type FaceHits = HashMap<PlacedPrimitive, Vec<u32>>;
 
 /// Changes which faces have a flag. Swapping is its own inverse, so apply
 /// and revert are the same operation.
-pub struct FaceChange {
+pub(crate) struct FaceChange {
     name: String,
     flag: FaceFlag,
     changes: Vec<(PlacedPrimitive, Option<Arc<FaceBits>>)>,
@@ -408,6 +408,7 @@ impl FaceChange {
     }
 
     /// Combines `hits` with the current selection using `mode`.
+    #[cfg(test)]
     pub fn from_hits(
         name: impl Into<String>,
         doc: &Document,
@@ -423,28 +424,17 @@ impl FaceChange {
         })
     }
 
+    #[cfg(test)]
     pub fn select_all(doc: &Document) -> Option<Self> {
         Self::select("Select All", doc, |_, old| vec![!0; old.len()])
     }
 
-    /// Combines the faces of `layer` (as if a stroke had hit them all) with
-    /// the current selection using `mode`; see [`crate::select_layer`].
-    pub fn select_layer(
-        name: impl Into<String>,
-        doc: &Document,
-        layer: usize,
-        mode: SelectionMode,
-    ) -> Option<Self> {
-        Self::select(name, doc, |placed, old| {
-            let hit = if placed.key.layer == layer { !0 } else { 0 };
-            old.iter().map(|&s| mode.combine_bits(s, hit)).collect()
-        })
-    }
-
+    #[cfg(test)]
     pub fn select_none(doc: &Document) -> Option<Self> {
         Self::select("Select None", doc, |_, old| vec![0; old.len()])
     }
 
+    #[cfg(test)]
     pub fn invert(doc: &Document) -> Option<Self> {
         Self::select("Invert Selection", doc, |_, old| {
             old.iter().map(|w| !w).collect()
@@ -452,6 +442,7 @@ impl FaceChange {
     }
 
     /// Clears `flag` (hidden or locked) on every face that has it.
+    #[cfg(test)]
     fn clear_all(name: &str, doc: &Document, flag: FaceFlag) -> Option<Self> {
         Self::from_fn(name, doc, flag, |_, old| vec![0; old.len()])
     }
@@ -481,6 +472,7 @@ impl Command for FaceChange {
 /// Flags `flag` (hidden or locked) on the selected faces, or with
 /// `unselected` on the selectable ones that aren't selected, and deselects
 /// them; `None` if there are none.
+#[cfg(test)]
 fn flag_faces(name: &str, doc: &Document, flag: FaceFlag, unselected: bool) -> Option<Batch> {
     flag_faces_where(name, doc, flag, |p| {
         let selected = doc
@@ -574,25 +566,30 @@ pub(crate) fn clear_faces_where(
 }
 
 /// Hides the selected faces.
-pub fn hide_selected_faces(doc: &Document) -> Option<Batch> {
+#[cfg(test)]
+pub(crate) fn hide_selected_faces(doc: &Document) -> Option<Batch> {
     flag_faces("Hide", doc, FaceFlag::Hidden, false)
 }
 
 /// Hides every selectable face that isn't selected.
-pub fn hide_unselected_faces(doc: &Document) -> Option<Batch> {
+#[cfg(test)]
+pub(crate) fn hide_unselected_faces(doc: &Document) -> Option<Batch> {
     flag_faces("Hide Unselected", doc, FaceFlag::Hidden, true)
 }
 
 /// Locks the selected faces: drawn, but no longer selectable.
-pub fn lock_selected_faces(doc: &Document) -> Option<Batch> {
+#[cfg(test)]
+pub(crate) fn lock_selected_faces(doc: &Document) -> Option<Batch> {
     flag_faces("Lock", doc, FaceFlag::Locked, false)
 }
 
-pub fn unhide_all_faces(doc: &Document) -> Option<FaceChange> {
+#[cfg(test)]
+pub(crate) fn unhide_all_faces(doc: &Document) -> Option<FaceChange> {
     FaceChange::clear_all("Unhide All", doc, FaceFlag::Hidden)
 }
 
-pub fn unlock_all_faces(doc: &Document) -> Option<FaceChange> {
+#[cfg(test)]
+pub(crate) fn unlock_all_faces(doc: &Document) -> Option<FaceChange> {
     FaceChange::clear_all("Unlock All", doc, FaceFlag::Locked)
 }
 
@@ -608,7 +605,7 @@ pub struct Replaced {
 /// Commands giving the primitives that replace others in layer `layer` the
 /// `flags` of the triangles they keep, so hidden or locked faces (or the
 /// selection, for edits that keep it) stay so through geometry edits.
-pub fn carry_flags(
+pub(crate) fn carry_flags(
     name: &str,
     doc: &Document,
     layer: usize,
@@ -738,11 +735,13 @@ fn split_layer_by(
 
 /// Hidden and locked faces can't be selected, so the faces a split keeps
 /// have all of them.
+#[cfg(test)]
 const KEPT_FLAGS: [FaceFlag; 2] = [FaceFlag::Hidden, FaceFlag::Locked];
 
 /// Removes the selected faces from their layers' meshes; `None` if no face
 /// is selected.
-pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
+#[cfg(test)]
+pub(crate) fn delete_selected_faces(doc: &Document) -> Option<Batch> {
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for (index, layer) in doc.layers().iter().enumerate() {
         let Some((rest, _, replaced)) = split_layer(doc, index, true) else {
@@ -816,7 +815,8 @@ pub(crate) fn delete_faces_where(
 /// Moves the selected faces of each mesh layer to a new layer of their own
 /// ("<name> part", with the same transform and settings); `None` if no
 /// face is selected.
-pub fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
+#[cfg(test)]
+pub(crate) fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
     split_off_faces_where("Split Off Selected Faces", doc, |p| {
         doc.faces()
             .selected
@@ -891,7 +891,8 @@ pub fn copy_selected_faces(doc: &Document) -> Vec<Layer> {
 /// Selects every face of the visible nodes of `scene`: the scene of the
 /// layer at index `layer` that the same edit adds, so that no layer places
 /// it yet (pasted faces, say). `None` if it has no faces.
-pub fn select_added_faces(
+#[cfg(test)]
+pub(crate) fn select_added_faces(
     name: impl Into<String>,
     layer: usize,
     scene: &MeshScene,
@@ -1196,7 +1197,7 @@ fn moved_primitive(p: &Primitive, classes: &MoveClasses, moves: Moves<'_>) -> Op
 /// which keep the old ones' flags (so the faces stay selected). With
 /// `soft` (the field around the selection), the vertices near the
 /// selection move too. Empty if no vertex moves.
-pub fn transform_selected_faces(
+pub(crate) fn transform_selected_faces(
     doc: &Document,
     world_delta: Mat4,
     name: &str,

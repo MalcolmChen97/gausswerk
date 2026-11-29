@@ -25,7 +25,7 @@ use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Command, DepthLimit, Document, Edit, Layer, Named, SelectionMode, SelectionShape, ShaderColors,
+    DepthLimit, Document, Edit, Layer, Named, SelectionMode, SelectionShape, ShaderColors,
     ShaderFilter, ShaderValues, SplatCloud, StateCounts,
 };
 
@@ -862,7 +862,7 @@ pub fn modifier_mode(modifiers: egui::Modifiers) -> Option<SelectionMode> {
 
 /// One step of a GPU selection, evaluated by the renderer. A stroke is a
 /// sequence of steps; the first has `begin`, the last has `finish`, and the
-/// app turns the accumulated hits into one undoable command (or hands them
+/// app turns the accumulated hits into one undoable edit (or hands them
 /// to the tool, see [`StrokeUse`]).
 ///
 /// Build it from [`SelectionStep::new`] with the struct update syntax,
@@ -1131,7 +1131,6 @@ pub enum Notice {
 
 /// What a tool or panel asks the app to do.
 pub enum ToolAction {
-    Execute(Box<dyn Command>),
     /// Apply an edit through the undo history (see [`EditorContext::edit`]).
     Edit(Named),
     Select(SelectionStep),
@@ -1139,7 +1138,7 @@ pub enum ToolAction {
     /// changing the document yet.
     PreviewTransform(Mat4),
     /// Show the selected splats bent by this lattice, without changing the
-    /// document yet. Apply it with a [`gw_core::lattice::DeformSplats`] command.
+    /// document yet. Apply it with an [`Edit::Deform`].
     PreviewLattice(Lattice),
     /// Apply a world-space transform to the target as one undoable edit.
     CommitTransform {
@@ -1426,7 +1425,7 @@ pub struct EditorContext<'a> {
 
 // The getters that hand out what the context borrows for `'a` return it with
 // that lifetime rather than one tied to `&self`: `let doc = ctx.document();`
-// then leaves `ctx` free for a `selection_mut()` or an `execute` while `doc`
+// then leaves `ctx` free for a `selection_mut()` or an `edit` while `doc`
 // is in use.
 impl<'a> EditorContext<'a> {
     /// Called by the app, which then lends what else it has with the
@@ -1530,7 +1529,7 @@ impl<'a> EditorContext<'a> {
         self
     }
 
-    /// The document: read it here, change it with [`Self::execute`].
+    /// The document: read it here, change it with [`Self::edit`].
     pub fn document(&self) -> &'a Document {
         self.document
     }
@@ -1655,11 +1654,6 @@ impl<'a> EditorContext<'a> {
     /// can start).
     pub fn why_no_job(&self) -> Option<String> {
         self.busy.why_no_job()
-    }
-
-    /// Runs an edit through the undo history.
-    pub fn execute(&mut self, command: impl Command + 'static) {
-        self.actions.push(ToolAction::Execute(Box::new(command)));
     }
 
     /// Asks for `edit` as one undo step named `name` ("Crop", "Paste"),

@@ -45,7 +45,7 @@ fn shown_color(doc: &Document, key: &PlacedPrimitive) -> Option<Mat3> {
 
 /// Paints placed primitives' vertices with `paint` as one undoable edit;
 /// `None` if nothing would change.
-pub fn paint_faces(
+pub(crate) fn paint_faces(
     name: &str,
     doc: &Document,
     paint: &Paint,

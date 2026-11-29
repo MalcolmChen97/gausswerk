@@ -76,7 +76,7 @@ impl Default for Trs {
 
 /// Applies affine transforms to some splats, each group in its layer's local
 /// space. Reverting applies the inverses, so undo is exact up to float rounding.
-pub struct TransformSplats {
+pub(crate) struct TransformSplats {
     name: String,
     groups: Vec<(Vec<u32>, Mat4)>,
 }
@@ -106,7 +106,8 @@ impl Command for TransformSplats {
 /// The command that applies `world_delta` (a world-space transform) to the
 /// selection (splats and mesh faces), or to the active layer if nothing is
 /// selected.
-pub fn transform_command(
+#[cfg(test)]
+pub(crate) fn transform_command(
     doc: &Document,
     world_delta: Mat4,
     name: impl Into<String>,
@@ -114,11 +115,12 @@ pub fn transform_command(
     transform_command_soft(doc, world_delta, name, None)
 }
 
-/// [`transform_command`], with soft selection if `soft` is given: the
-/// splats and mesh vertices near the selection move too, less the farther
-/// they are ([`crate::soft`]). `soft` must be the field around `doc`'s
-/// selection.
-pub fn transform_command_soft(
+/// The command that applies `world_delta` (a world-space transform) to the
+/// selection (splats and mesh faces), or to the active layer if nothing is
+/// selected, with soft selection if `soft` is given: the splats and mesh
+/// vertices near the selection move too, less the farther they are
+/// ([`crate::soft`]). `soft` must be the field around `doc`'s selection.
+pub(crate) fn transform_command_soft(
     doc: &Document,
     world_delta: Mat4,
     name: impl Into<String>,

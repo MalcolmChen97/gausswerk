@@ -15,10 +15,10 @@ use crate::{Command, Document, SplatState, SplatsEdit};
 
 mod faces;
 
-pub(crate) use faces::selected_face_surface;
 pub use faces::{
-    FacePaint, SurfaceTriangle, average_face_color, paint_faces, preview_paint, stroke_face_paints,
+    FacePaint, SurfaceTriangle, average_face_color, preview_paint, stroke_face_paints,
 };
+pub(crate) use faces::{paint_faces, selected_face_surface};
 
 /// Rec. 709 luma weights.
 const LUMA: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
@@ -187,7 +187,7 @@ pub fn average_color(doc: &Document, indices: &[u32], weights: &[f32]) -> Option
 
 /// Paints splats `indices` with weights `weights` (0..1 each), as one
 /// undoable edit.
-pub struct PaintSplats {
+pub(crate) struct PaintSplats {
     name: String,
     paint: Paint,
     indices: Vec<u32>,
@@ -226,15 +226,6 @@ impl PaintSplats {
             weights,
             before: None,
         })
-    }
-
-    /// Number of splats painted.
-    pub fn len(&self) -> usize {
-        self.indices.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.indices.is_empty()
     }
 }
 

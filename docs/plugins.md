@@ -256,7 +256,7 @@ Plugins never change the document directly. They read `ctx.document()` (a
 `gw_core::Document`: `splats()` as a structure of arrays, `states()` (per-splat flags),
 `layers()`, ...) and ask for changes, each of which goes in the undo history.
 
-The way to ask is an edit: a `gw_core::Edit`, plain data saying what to change, handed
+Each is an edit: a `gw_core::Edit`, plain data saying what to change, handed
 over with `ctx.edit(name, edit)`. The app applies it to the document as it is then and
 records it as one undo step called `name`:
 
@@ -298,16 +298,11 @@ turned away rather than applied to the wrong splats. An edit worked out from an 
 frame's document (an answer that took a while) goes with that document's revision:
 `ctx.edit_named(Named::new(name, edit, &earlier))`, so the same check covers it.
 
-The other way, being replaced by edits, is a `gw_core::Command` handed over with
-`ctx.execute(command)`. A command of your own implements `name`, `apply` and `revert`, and changes the document
-only through its editing methods (`edit_splats(&indices)`, `edit_states`, `set_flags`,
-`layer_mut`, ...), which tell the renderer what to upload again. Copy one from
-`gw-core/src/selection.rs` or `crop.rs`. Deleting only sets a flag; deleted splats are
-dropped when the file is saved, which keeps undo cheap.
-
-Test a command with `gw_core::assert_undoes(&mut doc, command)`: it applies, undoes and
-redoes it twice, and says what differs if an undo doesn't restore the document, a redo
-doesn't match the first apply, or the command changed splats it didn't open.
+There is no other way: `gw-core`'s commands, which keep what undo needs, are its own,
+made from an edit as it's applied. A kind of edit `Edit` lacks is added to `gw-core`,
+and so is one sandboxed plugins can ask for too: `app/conventions.rs` checks that each
+kind has its `editing` function in the WIT, or says what it waits for. Deleting only
+sets a flag; deleted splats are dropped when the file is saved, which keeps undo cheap.
 
 Edits and selections only run while `ctx.can_edit()` is true (not while a job runs, a
 selection is worked out on the GPU or a project is saved). Grey out your buttons with it,

@@ -212,7 +212,6 @@ fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobH
         }
         message += "). Splats trained from it need no layer transform.";
         Ok(JobOutput {
-            command: None,
             message,
             ..Default::default()
         })
@@ -277,7 +276,6 @@ impl CapturePanel {
             let text = depth_report(&summary, least.as_deref());
             let checked = (capture, text.clone());
             Ok(JobOutput {
-                command: None,
                 message: text,
                 ..Default::default()
             }

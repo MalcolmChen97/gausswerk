@@ -1027,7 +1027,7 @@ impl State {
                 Ok(layer) => Which::Layer(layer),
                 Err(why) => return Ok(Err(why)),
             },
-            SplatSet::Mask(words) => Which::Mask(mask_within(words, self.edit.splats()?)),
+            SplatSet::Mask(words) => Which::mask_within(words, self.edit.splats()?),
         }))
     }
 
@@ -1086,15 +1086,6 @@ impl From<StateChange> for Change {
 fn within(mut indices: Vec<u32>, len: usize) -> Vec<u32> {
     indices.retain(|&i| (i as usize) < len);
     indices
-}
-
-/// The bitset `words` without the bits of splats past `len`.
-fn mask_within(mut words: Vec<u32>, len: usize) -> Vec<u32> {
-    words.truncate(len.div_ceil(32));
-    if let (Some(last), rest @ 1..) = (words.last_mut(), len % 32) {
-        *last &= (1 << rest) - 1;
-    }
-    words
 }
 
 /// The bytes `set` holds.
@@ -1424,9 +1415,6 @@ mod tests {
         assert_eq!(rest.len(), 18);
         assert_eq!(rest[9], 18.0, "the third splat's row");
         assert_eq!(within(vec![0, 7, 3], 4), [0, 3]);
-        assert_eq!(mask_within(vec![u32::MAX; 3], 40), [u32::MAX, 0xff]);
-        assert_eq!(mask_within(vec![7], 64), [7]);
-        assert_eq!(mask_within(vec![u32::MAX; 2], 32), [u32::MAX]);
     }
 
     #[test]

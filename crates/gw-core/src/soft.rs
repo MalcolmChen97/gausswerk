@@ -343,7 +343,7 @@ pub fn selection_points(doc: &Document, spacing: f32) -> Vec<Vec3> {
 /// Moves the unselected splats near the selection by a soft transform: the
 /// band around it, which [`crate::transform::transform_command_soft`] adds
 /// to the rigid move of the selection itself.
-pub struct DeformBand {
+pub(crate) struct DeformBand {
     name: String,
     field: Arc<SoftField>,
     delta: Mat4,

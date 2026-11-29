@@ -1,8 +1,9 @@
 # Design note: edits as data
 
-Status: a proposal (2026-11-29, contract 0.2.1, at 187cd82). Step 1 is built: `gw_core::Edit`,
-`History::apply` and `ctx.edit`, beside the commands they will replace. It
-would break compiled-in plugins, which is fine while no plugin outside this repo exists.
+Status: steps 1 to 5 are built (2026-11-30): every plugin, compiled in or sandboxed,
+changes the document with `gw_core::Edit`s, and the commands are private to `gw-core`.
+Step 6, requests and answers, is open. "What's there today" below describes where it
+started.
 It follows from `sandboxed-plugin-gaps.md`: most gaps there are edits that sandboxed
 plugins can't ask for. This note proposes that every plugin, compiled in or not, asks
 for edits the same way.

@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use gw_core::sh_bands::{ReduceShBands, ShUsage};
-use gw_core::{Dirty, Document, History, SplatState, Touch};
+use gw_core::sh_bands::ShUsage;
+use gw_core::{Dirty, Document, Edit, History, Named, SplatState, Touch};
 
 /// Runs `usage.update` until it's done: (calls, slowest call, total).
 fn count(usage: &mut ShUsage, doc: &Document) -> (usize, Duration, Duration) {
@@ -91,7 +91,8 @@ fn main() {
     let mut history = History::default();
     for &l in &layers {
         let t = Instant::now();
-        history.execute(&mut doc, Box::new(ReduceShBands::new(l, 0)));
+        let reduce = Named::new("Reduce SH", Edit::ReduceSh { layer: l, keep: 0 }, &doc);
+        history.apply(&mut doc, reduce).expect("a splat layer");
         println!(
             "reduce layer {l} to SH 0: {:.2?}, layout now {} floats",
             t.elapsed(),

@@ -202,11 +202,6 @@ impl GausswerkApp {
         let mut previews = Previews::default();
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
-                ToolAction::Execute(command) => {
-                    if self.can_edit() {
-                        self.execute(command);
-                    }
-                }
                 ToolAction::Edit(named) => {
                     if self.can_edit() {
                         self.apply_edit(named);

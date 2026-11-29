@@ -5,7 +5,7 @@ use eframe::{egui, egui_wgpu};
 use glam::{Mat4, Vec3};
 use gw_core::layer::{export_meshes, flatten};
 use gw_core::mesh::MeshScene;
-use gw_core::{AddLayer, Dirty, Document, Layer, SplatCloud};
+use gw_core::{Dirty, Document, Edit, Layer, LayerChange, LayerContent, NewLayer, SplatCloud};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::LayerParams;
 
@@ -216,13 +216,13 @@ impl GausswerkApp {
         if !self.can_edit() {
             return;
         }
-        let command = AddLayer::new(
-            format!("Import {name}"),
-            cloud,
-            Layer::new(file_stem(&name)),
-            false,
-        );
-        self.execute(Box::new(command));
+        let add = Edit::AddLayer {
+            name: file_stem(&name).into(),
+            content: NewLayer::Splats(cloud),
+            settings: Vec::new(),
+            select: false,
+        };
+        self.edit(format!("Import {name}"), add);
     }
 
     /// A mesh layer for a file's scene, stood upright in the scene: mesh
@@ -238,7 +238,22 @@ impl GausswerkApp {
         if !self.can_edit() {
             return;
         }
-        self.execute(Box::new(AddLayer::mesh(format!("Import {name}"), layer)));
+        let settings = LayerChange::settings_of(&layer);
+        let Layer {
+            name: layer_name,
+            content: LayerContent::Mesh(scene),
+            ..
+        } = layer
+        else {
+            return;
+        };
+        let add = Edit::AddLayer {
+            name: layer_name,
+            content: NewLayer::Mesh(scene),
+            settings,
+            select: false,
+        };
+        self.edit(format!("Import {name}"), add);
     }
 
     /// Saves the visible layers, flattened (layer transforms and colors baked

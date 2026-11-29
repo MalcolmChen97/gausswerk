@@ -658,12 +658,13 @@ fn layers_show_their_sh_bands_and_reduce_them() {
         sh3.sh_rest
             .extend((0..45).map(|_| if i % 2 == 0 { 0.1 } else { 0.0 }));
     }
-    harness.state_mut().execute(Box::new(gw_core::AddLayer::new(
-        "Paste",
-        sh3,
-        gw_core::Layer::new("sh3"),
-        false,
-    )));
+    let add = Edit::AddLayer {
+        name: "sh3".into(),
+        content: NewLayer::Splats(sh3),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Paste", add);
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).splats().sh_rest_count, 45);

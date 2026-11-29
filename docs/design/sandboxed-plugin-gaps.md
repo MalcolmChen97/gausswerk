@@ -14,13 +14,10 @@ problem: `gw-core`, `gw-io` and the `ops/*` crates are plain Rust, and a guest c
 depend on them and compile them in. What's missing is the seam around the algorithm:
 what the plugin can read, the edits it can ask for, its previews, its UI and the GPU.
 
-One reason is structural. A compiled-in plugin can make any edit, since it hands the app
-a `Box<dyn Command>` (`ToolAction::Execute`). Code can't cross the boundary, so each
-kind of edit a sandboxed plugin makes has to be a function of `editing` that wraps a
-command in the host. Today those cover the splats (states, values, a new layer, a layer's
-visibility, moving the selection, plugin data) and little else, which is why most of the
-gaps below are edits nobody has wrapped yet. `edits-as-data.md` proposes that every
-plugin asks for edits as data, so that each kind of edit is one the WIT can carry.
+Every plugin asks for edits as data (`gw_core::Edit`, `edits-as-data.md`), and
+`editing` has a function for each kind of edit, except those listed in
+`app/conventions.rs` with what they wait for: the mesh kinds, a layer's colour
+adjustment, contact shadows and crop, and a capture.
 
 Two more hold for every plugin:
 

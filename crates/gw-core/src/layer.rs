@@ -9,10 +9,7 @@ use crate::crop::Crop;
 use crate::mesh::{FlatMesh, MeshNode, MeshScene};
 use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
-use crate::{
-    AddedLayer, Command, Document, SelectionChange, SelectionMode, SplatCloud, SplatState,
-    SplatsMut, Trs,
-};
+use crate::{AddedLayer, Command, Document, SplatCloud, SplatState, SplatsMut, Trs};
 
 /// Zeroth-order spherical-harmonic basis constant.
 const SH_C0: f32 = 0.282_094_8;
@@ -322,53 +319,13 @@ pub fn export_meshes(doc: &Document, root: Mat4) -> MeshScene {
 }
 
 /// Several commands as one undo step.
-pub struct Batch {
+pub(crate) struct Batch {
     pub name: String,
     pub commands: Vec<Box<dyn Command>>,
 }
 
-impl Batch {
-    /// The commands there are as one undo step named `name`: the one itself
-    /// if there is only one, `None` if there are none. With [`boxed`], e.g.
-    /// `Batch::of("Hide", [boxed(splat_edit), boxed(face_edit)])`.
-    pub fn of(
-        name: &str,
-        commands: impl IntoIterator<Item = Option<Box<dyn Command>>>,
-    ) -> Option<Box<dyn Command>> {
-        let mut commands: Vec<Box<dyn Command>> = commands.into_iter().flatten().collect();
-        match commands.len() {
-            0 => None,
-            1 => commands.pop(),
-            _ => Some(Box::new(Batch {
-                name: name.into(),
-                commands,
-            })),
-        }
-    }
-}
-
-/// Combines everything in layer `layer`, its splats or its mesh faces, with
-/// the selection using `mode`, as one undo step: [`SelectionMode::Set`]
-/// selects just the layer (splats and faces elsewhere are deselected),
-/// `Add` adds it, and so on. Hidden and locked splats and faces keep their
-/// selection, as do hidden layers (so a hidden layer itself gets nothing).
-/// `None` if nothing changes.
-pub fn select_layer(doc: &Document, layer: usize, mode: SelectionMode) -> Option<Box<dyn Command>> {
-    let name = match mode {
-        SelectionMode::Set => "Select Layer",
-        SelectionMode::Add => "Add Layer to Selection",
-        SelectionMode::Subtract => "Deselect Layer",
-        SelectionMode::Intersect => "Intersect Selection with Layer",
-    };
-    let splats = SelectionChange::from_fn(name, doc, |i, selected| {
-        mode.combine(selected, doc.layer_of()[i] as usize == layer)
-    });
-    let faces = crate::faces::FaceChange::select_layer(name, doc, layer, mode);
-    Batch::of(name, [boxed(splats), boxed(faces)])
-}
-
 /// A command as a boxed one (a trait object), if there is one.
-pub fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
+pub(crate) fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
     command.map(|c| Box::new(c) as Box<dyn Command>)
 }
 
@@ -392,7 +349,7 @@ impl Command for Batch {
 
 /// Adds splats as a new layer (paste, duplicate, import), shown right
 /// above the active layer. The new layer becomes active.
-pub struct AddLayer {
+pub(crate) struct AddLayer {
     name: String,
     /// The splats to add while the command isn't applied. Applying hands them
     /// to the document and reverting takes them back, so the history holds no
@@ -466,7 +423,7 @@ impl Command for AddLayer {
 }
 
 /// Changes the order layers are shown in ([`Snapshot::layer_order`](crate::Snapshot::layer_order)).
-pub struct SetLayerOrder {
+pub(crate) struct SetLayerOrder {
     old: Vec<usize>,
     new: Vec<usize>,
 }
@@ -502,7 +459,7 @@ impl Command for SetLayerOrder {
 }
 
 /// Changes a layer's settings (name, visibility, transform, color).
-pub struct SetLayer {
+pub(crate) struct SetLayer {
     pub name: String,
     pub index: usize,
     pub old: Layer,
@@ -524,7 +481,7 @@ impl Command for SetLayer {
 }
 
 /// Removes a layer (its splats stay in the data, hidden with it).
-pub struct RemoveLayer {
+pub(crate) struct RemoveLayer {
     index: usize,
     old_active: usize,
 }
@@ -560,7 +517,7 @@ impl Command for RemoveLayer {
 /// Moves all splats (or mesh nodes) of layer `src` into layer `dst`, baking
 /// the difference in transform and color so they look the same, then
 /// removes `src`.
-pub struct MergeLayer {
+pub(crate) struct MergeLayer {
     src: usize,
     dst: usize,
     kind: MergeKind,
@@ -672,7 +629,9 @@ impl Command for MergeLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DocumentParts, History, SelectionChange};
+    use crate::{
+        DocumentParts, Edit, Faces, History, Named, SelectionChange, SelectionMode, Splats,
+    };
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);
@@ -995,8 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn select_layer_combines_splats_and_faces_by_mode() {
-        use crate::faces::FaceChange;
+    fn layer_selections_combine_splats_and_faces_by_mode() {
         // Layers: 0 = 3 splats, 1 = 2 splats, 2 = a one-triangle mesh.
         let mut doc = Document::new(cloud(3), "a");
         let mut history = History::default();
@@ -1016,44 +974,58 @@ mod tests {
         // `history` is a parameter, not captured: a closure that captured it
         // would borrow it mutably for as long as the closure lives.
         let select = |history: &mut History, doc: &mut Document, layer, mode| {
-            let command = select_layer(doc, layer, mode).expect("something changes");
-            history.execute(doc, command);
+            let edit = Edit::Batch(vec![
+                Edit::Select {
+                    splats: Splats::Layer(layer),
+                    mode,
+                },
+                Edit::SelectFaces {
+                    faces: Faces::Layer(layer),
+                    mode,
+                },
+            ]);
+            let named = Named::new("t", edit, doc);
+            history.apply(doc, named).expect("edit applies")
         };
 
-        select(&mut history, &mut doc, 1, SelectionMode::Set);
+        assert!(select(&mut history, &mut doc, 1, SelectionMode::Set));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 0));
-        select(&mut history, &mut doc, 2, SelectionMode::Add);
+        assert!(select(&mut history, &mut doc, 2, SelectionMode::Add));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 1));
         // Set replaces faces and splats alike.
-        select(&mut history, &mut doc, 0, SelectionMode::Set);
+        assert!(select(&mut history, &mut doc, 0, SelectionMode::Set));
         assert_eq!(
             (splats(&doc), doc.selected_face_count()),
             (vec![0, 1, 2], 0)
         );
-        select(&mut history, &mut doc, 2, SelectionMode::Set);
+        assert!(select(&mut history, &mut doc, 2, SelectionMode::Set));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![], 1));
 
         // Intersect keeps only the layer's part of the selection.
-        let all = Batch::of(
-            "all",
-            [
-                boxed(SelectionChange::select_all(&doc)),
-                boxed(FaceChange::select_all(&doc)),
-            ],
-        );
-        history.execute(&mut doc, all.unwrap());
-        select(&mut history, &mut doc, 1, SelectionMode::Intersect);
+        let all = Edit::Batch(vec![
+            Edit::Select {
+                splats: Splats::All,
+                mode: SelectionMode::Set,
+            },
+            Edit::SelectFaces {
+                faces: Faces::All,
+                mode: SelectionMode::Set,
+            },
+        ]);
+        let all = Named::new("all", all, &doc);
+        assert!(history.apply(&mut doc, all).unwrap());
+        assert!(select(&mut history, &mut doc, 1, SelectionMode::Intersect));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 0));
-        select(&mut history, &mut doc, 1, SelectionMode::Subtract);
+        assert!(select(&mut history, &mut doc, 1, SelectionMode::Subtract));
         assert!(splats(&doc).is_empty());
-        assert!(select_layer(&doc, 1, SelectionMode::Subtract).is_none());
+        assert!(!select(&mut history, &mut doc, 1, SelectionMode::Subtract));
 
         // A hidden layer gets nothing; Set still clears the rest.
-        select(&mut history, &mut doc, 0, SelectionMode::Set);
+        assert!(select(&mut history, &mut doc, 0, SelectionMode::Set));
         doc.layer_mut(1).visible = false;
-        select(&mut history, &mut doc, 1, SelectionMode::Set);
+        assert!(select(&mut history, &mut doc, 1, SelectionMode::Set));
         assert!(splats(&doc).is_empty());
-        assert!(select_layer(&doc, 1, SelectionMode::Add).is_none());
+        assert!(!select(&mut history, &mut doc, 1, SelectionMode::Add));
 
         history.undo(&mut doc);
         assert_eq!(splats(&doc), vec![0, 1, 2]);

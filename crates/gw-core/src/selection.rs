@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::attributes::AttributeFilter;
-use crate::{Command, DirtyChunks, Document, Snapshot, SplatState, StateFlags};
+use crate::{Command, DirtyChunks, Document, Snapshot, SplatState};
 
 /// Which splats under a selection shape can be hit, by their distance from
 /// the camera, so a selection doesn't reach through to what's behind.
@@ -173,7 +173,7 @@ enum Flips {
 
 /// Changes the selection. Flipping is its own inverse, so apply and revert are
 /// the same operation, and memory use is proportional to what changed.
-pub struct SelectionChange {
+pub(crate) struct SelectionChange {
     name: String,
     flips: Flips,
 }
@@ -228,6 +228,7 @@ impl SelectionChange {
 
     /// Combines a hit bitset (bit `i % 32` of word `i / 32` set if splat `i` was
     /// hit) with the current selection using `mode`.
+    #[cfg(test)]
     pub fn from_hits(
         name: impl Into<String>,
         doc: &Document,
@@ -240,28 +241,28 @@ impl SelectionChange {
         })
     }
 
+    #[cfg(test)]
     pub fn select_all(doc: &Document) -> Option<Self> {
         Self::from_fn("Select All", doc, |_, _| true)
     }
 
+    #[cfg(test)]
     pub fn select_none(doc: &Document) -> Option<Self> {
         Self::from_fn("Select None", doc, |_, _| false)
     }
 
+    #[cfg(test)]
     pub fn invert(doc: &Document) -> Option<Self> {
         Self::from_fn("Invert Selection", doc, |_, selected| !selected)
     }
 
+    #[cfg(test)]
     /// Number of splats whose selection this command flips.
     pub fn len(&self) -> usize {
         match &self.flips {
             Flips::Indices(indices) => indices.len(),
             Flips::Mask(mask) => mask.iter().map(|w| w.count_ones() as usize).sum(),
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     fn flip(&self, doc: &mut Document) {
@@ -301,132 +302,6 @@ impl Command for SelectionChange {
 
     fn revert(&mut self, doc: &mut Document) {
         self.flip(doc);
-    }
-}
-
-/// Sets a state flag on the selected splats and deselects them: delete, hide
-/// or lock. Deleted splats are only removed for real on export, so all three
-/// are cheap to undo.
-pub struct FlagSelected {
-    name: &'static str,
-    flag: StateFlags,
-    indices: Vec<u32>,
-    /// Whether the splats were selected (and are again after undo).
-    selected: bool,
-}
-
-impl FlagSelected {
-    /// Returns `None` if nothing is selected.
-    pub fn new(name: &'static str, doc: &Document, flag: StateFlags) -> Option<Self> {
-        Self::matching(name, doc, flag, true)
-    }
-
-    /// For the selectable splats whose selection is `selected`.
-    fn matching(
-        name: &'static str,
-        doc: &Document,
-        flag: StateFlags,
-        selected: bool,
-    ) -> Option<Self> {
-        let indices = doc
-            .indices_where(|i| doc.is_selectable(i) && doc.states()[i].is_selected() == selected);
-        (!indices.is_empty()).then_some(Self {
-            name,
-            flag,
-            indices,
-            selected,
-        })
-    }
-
-    /// Hides every selectable splat that isn't selected.
-    pub fn hide_unselected(doc: &Document) -> Option<Self> {
-        Self::matching("Hide Unselected", doc, SplatState::HIDDEN, false)
-    }
-
-    pub fn delete(doc: &Document) -> Option<Self> {
-        Self::new("Delete", doc, SplatState::DELETED)
-    }
-
-    /// Hidden splats are neither drawn nor selectable until unhidden.
-    pub fn hide(doc: &Document) -> Option<Self> {
-        Self::new("Hide", doc, SplatState::HIDDEN)
-    }
-
-    /// Locked splats are drawn but can't be selected (so not edited either).
-    pub fn lock(doc: &Document) -> Option<Self> {
-        Self::new("Lock", doc, SplatState::LOCKED)
-    }
-
-    fn set(&self, doc: &mut Document, on: bool) {
-        let states = doc.edit_states(&self.indices);
-        for &i in &self.indices {
-            let state = &mut states[i as usize];
-            state.set(self.flag, on);
-            if self.selected {
-                state.set(SplatState::SELECTED, !on);
-            }
-        }
-    }
-}
-
-impl Command for FlagSelected {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        self.set(doc, true);
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        self.set(doc, false);
-    }
-}
-
-/// Clears a state flag on every splat that has it: unhide or unlock all.
-/// Deleted splats keep their flags (they stay deleted either way).
-pub struct ClearFlag {
-    name: &'static str,
-    flag: StateFlags,
-    indices: Vec<u32>,
-}
-
-impl ClearFlag {
-    /// Returns `None` if no splat has `flag`.
-    pub fn new(name: &'static str, doc: &Document, flag: StateFlags) -> Option<Self> {
-        let indices =
-            doc.indices_where(|i| doc.states()[i].has(flag) && !doc.states()[i].is_deleted());
-        (!indices.is_empty()).then_some(Self {
-            name,
-            flag,
-            indices,
-        })
-    }
-
-    pub fn unhide_all(doc: &Document) -> Option<Self> {
-        Self::new("Unhide All", doc, SplatState::HIDDEN)
-    }
-
-    pub fn unlock_all(doc: &Document) -> Option<Self> {
-        Self::new("Unlock All", doc, SplatState::LOCKED)
-    }
-
-    fn set(&self, doc: &mut Document, on: bool) {
-        doc.set_flags(&self.indices, self.flag, on);
-    }
-}
-
-impl Command for ClearFlag {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        self.set(doc, false);
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        self.set(doc, true);
     }
 }
 
@@ -485,7 +360,7 @@ fn iter_bits(mask: &[u32]) -> impl Iterator<Item = usize> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{History, SplatCloud};
+    use crate::{Edit, History, Named, SplatCloud, Splats, StateChange};
 
     fn doc(n: usize) -> Document {
         let mut cloud = SplatCloud::with_capacity(n, 0);
@@ -577,8 +452,7 @@ mod tests {
         // `&mut doc` is taken, so reading `doc` inside the call would not borrow-check.
         let select_all = SelectionChange::select_all(&doc).unwrap();
         history.execute(&mut doc, Box::new(select_all));
-        let delete = FlagSelected::delete(&doc).unwrap();
-        history.execute(&mut doc, Box::new(delete));
+        set_states(&mut history, &mut doc, StateChange::Delete);
         assert_eq!(doc.live_count(), 0);
         assert_eq!(doc.selected_count(), 0);
         // Deleted splats can't be selected.
@@ -598,6 +472,29 @@ mod tests {
         history.execute(doc, Box::new(command));
     }
 
+    /// Applies `edit` through `history`; whether it changed something.
+    fn edit(history: &mut History, doc: &mut Document, edit: Edit) -> bool {
+        let named = Named::new("t", edit, doc);
+        history.apply(doc, named).expect("edit applies")
+    }
+
+    /// `change` on the selected splats.
+    fn set_states(history: &mut History, doc: &mut Document, change: StateChange) {
+        let edit_ = Edit::SetStates {
+            splats: Splats::Selected,
+            change,
+        };
+        assert!(edit(history, doc, edit_), "something changes");
+    }
+
+    /// `change` on every splat.
+    fn all(change: StateChange) -> Edit {
+        Edit::SetStates {
+            splats: Splats::All,
+            change,
+        }
+    }
+
     fn pick(indices: &[usize]) -> impl FnOnce(&Document) -> Option<SelectionChange> {
         move |doc| {
             let n = doc.states().len();
@@ -610,9 +507,9 @@ mod tests {
         let mut doc = doc(10);
         let h = &mut History::default();
         run(h, &mut doc, pick(&[1, 2]));
-        run(h, &mut doc, FlagSelected::hide);
+        set_states(h, &mut doc, StateChange::Hide);
         run(h, &mut doc, pick(&[3]));
-        run(h, &mut doc, FlagSelected::lock);
+        set_states(h, &mut doc, StateChange::Lock);
         assert_eq!(doc.state_counts().hidden, 2);
         assert_eq!(doc.state_counts().locked, 1);
         assert_eq!(doc.selected_count(), 0);
@@ -622,7 +519,7 @@ mod tests {
         assert_eq!(doc.selected_count(), 7);
         assert_eq!(doc.live_count(), 10);
         // So they aren't deleted with the rest.
-        run(h, &mut doc, FlagSelected::delete);
+        set_states(h, &mut doc, StateChange::Delete);
         assert_eq!(doc.live_count(), 3);
         let expected = crate::StateCounts {
             selected: 0,
@@ -632,9 +529,9 @@ mod tests {
         };
         assert_eq!(doc.state_counts(), expected);
 
-        run(h, &mut doc, ClearFlag::unhide_all);
-        run(h, &mut doc, ClearFlag::unlock_all);
-        assert!(ClearFlag::unhide_all(&doc).is_none());
+        assert!(edit(h, &mut doc, all(StateChange::Unhide)));
+        assert!(edit(h, &mut doc, all(StateChange::Unlock)));
+        assert!(!edit(h, &mut doc, all(StateChange::Unhide)));
         assert_eq!(doc.state_counts().hidden, 0);
         // Unhidden splats come back unselected.
         assert_eq!(doc.selected_count(), 0);
@@ -651,7 +548,11 @@ mod tests {
         let mut doc = doc(10);
         let h = &mut History::default();
         run(h, &mut doc, pick(&[1, 2]));
-        run(h, &mut doc, FlagSelected::hide_unselected);
+        let hide = Edit::SetStates {
+            splats: Splats::Unselected,
+            change: StateChange::Hide,
+        };
+        assert!(edit(h, &mut doc, hide));
         assert_eq!(doc.state_counts().hidden, 8);
         assert_eq!(selected(&doc), [1, 2]);
         h.undo(&mut doc);
@@ -671,7 +572,7 @@ mod tests {
         assert_eq!(doc.dirty().state.ranges(n), [0..C, 7 * C..8 * C]);
         assert!(doc.dirty().splats.is_empty());
         doc.take_dirty();
-        run(h, &mut doc, FlagSelected::hide);
+        set_states(h, &mut doc, StateChange::Hide);
         assert_eq!(doc.dirty().state.ranges(n), [0..C, 7 * C..8 * C]);
     }
 

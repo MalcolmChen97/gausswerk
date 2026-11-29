@@ -167,7 +167,7 @@ impl MeshPanel {
         };
         let blockers = source.blockers;
         // Hiding is built against the document as it is now, as the job's
-        // command is.
+        // edit is.
         let hide = if self.hide_splats {
             hide_edits(doc, source.from_selection)
         } else {

@@ -1,6 +1,6 @@
-//! Times the CPU work a selection edit costs on a big scene: building the
-//! command, applying it, and the passes the app makes after every edit
-//! (counts, the transform target's stats, layer counts).
+//! Times the CPU work a selection edit costs on a big scene: applying it
+//! (which makes its command), and the passes the app makes after every
+//! edit (counts, the transform target's stats, layer counts).
 //!
 //! `cargo test --release -p gw-core --test edit_timing -- --ignored --nocapture`
 //! (`GW_TIMING_SPLATS`, default 20M: ~60 bytes a splat with no SH rest, so
@@ -9,9 +9,7 @@
 use std::time::Instant;
 
 use glam::Mat4;
-use gw_core::{
-    Document, FlagSelected, History, SelectionChange, SelectionMode, SplatCloud, transform_command,
-};
+use gw_core::{Document, Edit, History, Named, SelectionMode, SplatCloud, Splats, StateChange};
 
 fn time<T>(label: &str, f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
@@ -63,10 +61,11 @@ fn selection_edit_timing() {
     for (round, (from, len, mode)) in rounds.into_iter().enumerate() {
         eprintln!("round {round}");
         let hits = hits(from, len);
-        let change = time("SelectionChange::from_hits", || {
-            SelectionChange::from_hits("t", &doc, &hits, mode).unwrap()
-        });
-        time("execute", || history.execute(&mut doc, Box::new(change)));
+        let select = Edit::Select {
+            splats: Splats::Mask(hits),
+            mode,
+        };
+        time("apply", || apply(&mut history, &mut doc, select));
         time("take dirty + ranges", || {
             let dirty = doc.take_dirty();
             dirty.state.ranges(n).len()
@@ -78,11 +77,17 @@ fn selection_edit_timing() {
     }
     eprintln!("edits of the selection");
     let delta = Mat4::from_translation(glam::Vec3::X);
-    let command = time("transform_command", || {
-        transform_command(&doc, delta, "Move").unwrap()
-    });
-    time("execute transform", || history.execute(&mut doc, command));
-    time("undo transform", || history.undo(&mut doc));
-    let hide = time("FlagSelected::hide", || FlagSelected::hide(&doc).unwrap());
-    time("execute hide", || history.execute(&mut doc, Box::new(hide)));
+    let move_ = Edit::MoveSelection { delta, soft: None };
+    time("apply move", || apply(&mut history, &mut doc, move_));
+    time("undo move", || history.undo(&mut doc));
+    let hide = Edit::SetStates {
+        splats: Splats::Selected,
+        change: StateChange::Hide,
+    };
+    time("apply hide", || apply(&mut history, &mut doc, hide));
+}
+
+fn apply(history: &mut History, doc: &mut Document, edit: Edit) {
+    let named = Named::new("t", edit, doc);
+    assert!(history.apply(doc, named).unwrap(), "something changes");
 }

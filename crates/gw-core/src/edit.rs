@@ -168,6 +168,19 @@ pub enum Splats {
     Layer(usize),
 }
 
+impl Splats {
+    /// [`Splats::Mask`] of `words` without the bits of splats past `len`,
+    /// for hits that may have been made for a document with more splats
+    /// (an edit names only splats there are).
+    pub fn mask_within(mut words: Vec<u32>, len: usize) -> Self {
+        words.truncate(len.div_ceil(32));
+        if let (Some(last), rest @ 1..) = (words.last_mut(), len % 32) {
+            *last &= (1 << rest) - 1;
+        }
+        Self::Mask(words)
+    }
+}
+
 /// Which mesh faces an edit is about, worked out when it's applied.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Faces {
@@ -207,7 +220,10 @@ impl StateChange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum NewLayer {
     /// Splats in the new layer's own space, which starts as world space.
-    /// They go in in Morton order of their positions (see [`AddLayer::new`]).
+    /// They go in in Morton order of their positions, whatever order they
+    /// have here, so they draw as fast as a file's
+    /// ([`SplatCloud::morton_order`]): refer to them as the layer's, not by
+    /// where they are in the cloud.
     Splats(SplatCloud),
     Mesh(MeshScene),
 }
@@ -965,7 +981,7 @@ mod tests {
     };
     use crate::lattice::Interpolation;
     use crate::mesh::{Material, Mesh, Primitive};
-    use crate::{ClearFlag, FlagSelected, History, assert_edit_undoes};
+    use crate::{History, assert_edit_undoes};
 
     fn cloud(n: usize, at: f32) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);
@@ -1667,22 +1683,6 @@ mod tests {
                 s || d.layer_of()[i] == 1
             }))
         });
-        let states = |splats, change| Edit::SetStates { splats, change };
-        same(states(Splats::Selected, StateChange::Hide), &|d| {
-            boxed(FlagSelected::hide(d))
-        });
-        same(states(Splats::Selected, StateChange::Delete), &|d| {
-            boxed(FlagSelected::delete(d))
-        });
-        same(states(Splats::Unselected, StateChange::Hide), &|d| {
-            boxed(FlagSelected::hide_unselected(d))
-        });
-        same(states(Splats::Selected, StateChange::Lock), &|d| {
-            boxed(FlagSelected::lock(d))
-        });
-        same(states(Splats::All, StateChange::Unlock), &|d| {
-            boxed(ClearFlag::unlock_all(d))
-        });
     }
 
     #[test]
@@ -1725,24 +1725,38 @@ mod tests {
     }
 
     #[test]
-    fn unhiding_everything_matches_unhide_all() {
+    fn a_mask_within_leaves_out_splats_past_the_end() {
+        let within = |words, len| match Splats::mask_within(words, len) {
+            Splats::Mask(words) => words,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(within(vec![u32::MAX; 3], 40), [u32::MAX, 0xff]);
+        assert_eq!(within(vec![7], 64), [7]);
+        assert_eq!(within(vec![u32::MAX; 2], 32), [u32::MAX]);
+    }
+
+    #[test]
+    fn a_layer_added_with_all_its_parts_is_like_it() {
         let mut doc = doc();
         let h = &mut History::default();
-        let hide = Edit::SetStates {
-            splats: Splats::Selected,
-            change: StateChange::Hide,
+        let scene = grid();
+        let like = Layer {
+            transform: Trs {
+                translation: Vec3::X,
+                ..Trs::IDENTITY
+            },
+            visible: false,
+            relit: false,
+            ..Layer::mesh("m", scene.clone())
         };
-        apply(h, &mut doc, "Hide", hide).unwrap();
-        let mut command = ClearFlag::unhide_all(&doc).unwrap();
-        command.apply(&mut doc);
-        let expected = doc.states().to_vec();
-        command.revert(&mut doc);
-        let unhide = Edit::SetStates {
-            splats: Splats::All,
-            change: StateChange::Unhide,
+        let add = Edit::AddLayer {
+            name: "m".into(),
+            content: NewLayer::Mesh(scene),
+            settings: LayerChange::settings_of(&like),
+            select: false,
         };
-        apply(h, &mut doc, "Unhide All", unhide).unwrap();
-        assert_eq!(doc.states(), expected.as_slice());
+        apply(h, &mut doc, "Add", add).unwrap();
+        assert_eq!(doc.layers().last(), Some(&like));
     }
 
     #[test]

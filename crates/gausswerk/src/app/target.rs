@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use eframe::egui;
 use glam::{Mat3, Mat4, Quat, Vec3};
-use gw_core::SelectionStats;
-use gw_core::transform::{rotation_part, transform_command_soft};
+use gw_core::transform::rotation_part;
+use gw_core::{Edit, SelectionStats};
 use gw_plugin_api::TransformTarget;
 
 use super::{GausswerkApp, axes_editor, edit};
@@ -50,23 +50,21 @@ impl GausswerkApp {
     /// selection's field moving what's near too. A transformed selection
     /// keeps its axes, turned along.
     pub(super) fn commit_transform(&mut self, delta: Mat4, name: String) {
-        let soft = self.soft_field();
+        // An edit holds the radius, not the field: applying it makes the
+        // field again.
+        let soft = self
+            .soft_field()
+            .map(|_| self.shared.transform_settings.soft_radius);
         if !self.can_edit() {
             return;
         }
-        let Some(doc) = &self.document else {
-            return;
-        };
-        let Some(command) = transform_command_soft(doc, delta, name, soft.as_ref()) else {
-            return;
-        };
         let frame = self
             .target
             .frame
             .filter(|t| t.is_selection())
             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
-        self.execute(command);
-        if let (Some(frame), Some(doc)) = (frame, &self.document) {
+        let moved = self.edit(name, Edit::MoveSelection { delta, soft });
+        if moved && let (Some(frame), Some(doc)) = (frame, &self.document) {
             self.target.hint = Some((doc.revision(), frame.normalize()));
         }
     }

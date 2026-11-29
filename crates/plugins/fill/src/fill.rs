@@ -630,7 +630,7 @@ where
 mod tests {
     use super::*;
     use gw_core::primitive::rgb_to_sh_dc;
-    use gw_core::{Command, SelectionChange};
+    use gw_core::{Edit, History, Named, SelectionMode, Splats};
 
     #[test]
     fn push_pull_interpolates_smoothly() {
@@ -700,8 +700,12 @@ mod tests {
             push(Vec3::new(x, 1.5, x * 0.5), 0.2, Vec3::ONE);
         }
         let mut doc = Document::new(cloud, "surface");
-        let mut all = SelectionChange::select_all(&doc).unwrap();
-        all.apply(&mut doc);
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        let all = Named::new("Select All", all, &doc);
+        assert!(History::default().apply(&mut doc, all).unwrap());
         doc
     }
 

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
-use gw_core::{Command, Edit, SplatCloud};
+use gw_core::{Edit, SplatCloud};
 
 use crate::{EditorContext, RefineRequest};
 
@@ -24,9 +24,6 @@ pub struct JobOutput {
     /// made against the document as it was when the job started, which
     /// can't be edited while a job runs.
     pub edit: Option<(String, Edit)>,
-    /// A command to run through the undo history: the older way of handing
-    /// over an edit, being replaced by `edit`.
-    pub command: Option<Box<dyn Command>>,
     /// Shown in the status bar, e.g. "Filled 120 cells".
     pub message: String,
     /// What to do on the UI thread once `edit` is made; set it with

@@ -16,7 +16,7 @@ use super::picking::{Pick, PickUse};
 use super::*;
 use glam::Vec3;
 use gw_core::faces;
-use gw_core::{DepthLimit, SelectionChange, SelectionMode, SelectionShape};
+use gw_core::{DepthLimit, Faces, LayerChange, NewLayer, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
 use gw_render::{Projection, UpAxis};
@@ -365,6 +365,22 @@ fn release(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
 /// has its own lifetime too, so Rust can't pick one on its own).
 fn doc<'a>(harness: &'a Harness<'_, GausswerkApp>) -> &'a Document {
     harness.state().document.as_ref().unwrap()
+}
+
+/// Makes `edit` as one undo step named `name`, and checks it changed
+/// something.
+fn make_edit(harness: &mut Harness<'_, GausswerkApp>, name: &str, edit: Edit) {
+    assert!(
+        harness.state_mut().edit(name, edit),
+        "{name} changes nothing"
+    );
+}
+
+/// The faces of every placed primitive of the document whose bits (one
+/// per triangle) are set in `words`.
+fn every_primitive(harness: &Harness<'_, GausswerkApp>, words: &[u32]) -> Faces {
+    let placed = doc(harness).placed_primitives();
+    Faces::Hits(placed.iter().map(|p| (p.key, words.to_vec())).collect())
 }
 
 /// Viewport pixels that show something other than the background.

@@ -715,6 +715,112 @@ fn edits_hold_only_what_the_wit_can_carry() {
     );
 }
 
+/// Every kind of edit, of a layer's parts and of new layer has the `editing`
+/// function sandboxed plugins ask for it with, or is listed with what it
+/// waits for (`docs/design/edits-as-data.md`, step 5), so that a kind
+/// added to gw-core fails this until sandboxed plugins can make it too, or
+/// it says why not.
+#[test]
+fn every_edit_has_its_wit_function() {
+    const MESHES: &str = "plugins can't read the document's meshes yet";
+    const BY_NAME: &str = "settings set by name, a part at a time \
+        (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
+    // A kind, and its `editing` function or what it waits for.
+    type Kind = (&'static str, Result<&'static str, &'static str>);
+    let kinds: [(&str, &[Kind]); 3] = [
+        (
+            "Edit",
+            &[
+                ("Select", Ok("select-set")),
+                ("SelectFaces", Err(MESHES)),
+                ("SetStates", Ok("change-set-states")),
+                ("SetFaceStates", Err(MESHES)),
+                ("SplitOffFaces", Err(MESHES)),
+                ("SetSplats", Ok("set-splats")),
+                ("MoveSelection", Ok("move-selection")),
+                ("AddLayer", Ok("add-layer")),
+                ("DuplicateLayer", Ok("duplicate-layer")),
+                ("RemoveLayer", Ok("remove-layer")),
+                ("MoveLayer", Ok("move-layer")),
+                ("MergeLayer", Ok("merge-layer")),
+                // Its parts' functions are below.
+                ("ChangeLayer", Ok("set-layer-visible")),
+                ("MoveScene", Ok("move-scene")),
+                ("SetUnits", Ok("set-units")),
+                ("SetPluginData", Ok("set-plugin-data")),
+                ("Paint", Ok("paint-splats")),
+                ("PaintFaces", Err(MESHES)),
+                ("MergeSplats", Ok("merge-splats")),
+                ("Deform", Ok("deform")),
+                ("ApplyCrop", Ok("apply-crop")),
+                ("ReduceSh", Ok("reduce-sh")),
+                (
+                    "Batch",
+                    Err("a call's edits are an undo step each until the step that \
+                     stays open (`sandboxed-plugin-gaps.md`)"),
+                ),
+            ],
+        ),
+        (
+            "LayerChange",
+            &[
+                ("Name", Ok("set-layer-name")),
+                ("Visible", Ok("set-layer-visible")),
+                ("Transform", Ok("set-layer-transform")),
+                ("Adjust", Err(BY_NAME)),
+                ("ContactShadows", Err(BY_NAME)),
+                ("Relit", Ok("set-layer-relit")),
+                ("Crop", Err(BY_NAME)),
+                (
+                    "Capture",
+                    Err("plugins can't read a dataset folder yet \
+                     (`sandboxed-plugin-gaps.md`, \"Files\")"),
+                ),
+                ("NodeVisible", Err(MESHES)),
+                ("NodeTransform", Err(MESHES)),
+            ],
+        ),
+        (
+            "NewLayer",
+            &[("Splats", Ok("add-layer")), ("Mesh", Err(MESHES))],
+        ),
+    ];
+    let code = code(&root().join("crates/gw-core/src/edit.rs"));
+    let wit =
+        std::fs::read_to_string(root().join("crates/gw-plugin-wasm/wit/gausswerk.wit")).unwrap();
+    let editing = &wit[wit
+        .find("interface editing {")
+        .expect("an `editing` interface")..];
+    let editing = &editing[..editing.find("\n}").unwrap()];
+    for (name, listed) in kinds {
+        let start = code
+            .find(&format!("pub enum {name} {{"))
+            .unwrap_or_else(|| panic!("gw-core's edit.rs has no `pub enum {name}`"));
+        let body = &code[start..];
+        let body = &body[..body.find("\n}").unwrap()];
+        // The variants start their lines, one indent in.
+        let variants: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("    "))
+            .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+            .map(|line| line.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+            .collect();
+        let names: Vec<&str> = listed.iter().map(|(v, _)| *v).collect();
+        assert_eq!(
+            variants, names,
+            "`{name}`'s kinds, in order, each with its `editing` function or what it waits for"
+        );
+        for (variant, function) in listed {
+            if let Ok(function) = function {
+                assert!(
+                    editing.contains(&format!(" {function}: func(")),
+                    "{name}::{variant}: `editing` has no `{function}`"
+                );
+            }
+        }
+    }
+}
+
 /// `docs/plugins.md` mentions (in code) every method of the traits plugins
 /// implement and of the contexts they're handed, so a new one gets said
 /// what it's for where plugin authors look. Rustdoc says the rest.

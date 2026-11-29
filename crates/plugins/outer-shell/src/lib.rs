@@ -364,7 +364,6 @@ impl ShellPanel {
                 sorted,
             };
             Ok(JobOutput {
-                command: None,
                 message,
                 ..Default::default()
             }

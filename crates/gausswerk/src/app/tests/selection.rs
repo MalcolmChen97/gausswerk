@@ -189,12 +189,13 @@ fn select_contents_of_mesh_and_splat_layers() {
         Default::default(),
     );
     let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![triangle]));
-    harness
-        .state_mut()
-        .execute(Box::new(gw_core::AddLayer::mesh(
-            "Import",
-            gw_core::Layer::mesh("Mesh", scene),
-        )));
+    let add = Edit::AddLayer {
+        name: "Mesh".into(),
+        content: NewLayer::Mesh(scene),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Import", add);
     harness.step();
     let faces =
         |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();

@@ -2,7 +2,8 @@
 //! and for the whole scene ([`Snapshot::plugin_data`](crate::Snapshot::plugin_data)). Each value is
 //! a string the plugin encodes as it likes (plain text, JSON, ...), under a
 //! key that starts with the plugin's name, such as `"example/note"`.
-//! Projects save it, and [`SetPluginData`] changes it as an undoable edit.
+//! Projects save it, and [`Edit::SetPluginData`](crate::Edit::SetPluginData)
+//! changes it as an undoable edit.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ pub type PluginData = BTreeMap<String, String>;
 
 /// Where a [`SetPluginData`] edit goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DataOwner {
+pub(crate) enum DataOwner {
     /// The whole scene: [`Snapshot::plugin_data`](crate::Snapshot::plugin_data).
     Document,
     /// The layer at this index: [`crate::Layer::plugin_data`].
@@ -22,7 +23,7 @@ pub enum DataOwner {
 }
 
 /// Sets (or with `None`, removes) one plugin value.
-pub struct SetPluginData {
+pub(crate) struct SetPluginData {
     name: String,
     owner: DataOwner,
     key: String,

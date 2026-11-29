@@ -7,7 +7,8 @@ use glam::Vec3;
 use gw_core::environment::HdrImage;
 use gw_core::layer::{extract_world, flatten};
 use gw_core::{
-    AddLayer, ColorAdjust, Command, Document, Layer, LayerContent, SplatState, Touch, Trs,
+    ColorAdjust, Document, Edit, History, Layer, LayerChange, LayerContent, Named, NewLayer,
+    SplatState, Touch, Trs,
 };
 use gw_io::Format;
 use gw_io::project::{self, ProjectSave};
@@ -84,7 +85,7 @@ pub fn read_for_edit(path: &Path) -> Result<Scene, String> {
 
 /// Adds the visible layers of `other` to `into` as layers of their own,
 /// their transforms and color adjustments baked in.
-pub fn merge(into: &mut Scene, other: Scene) {
+pub fn merge(into: &mut Scene, other: Scene) -> Result<(), String> {
     let doc = &other.document;
     for &index in doc.layer_order() {
         let layer = &doc.layers()[index];
@@ -96,9 +97,12 @@ pub fn merge(into: &mut Scene, other: Scene) {
         } else {
             layer.name.clone()
         };
-        let mut command = match &layer.content {
+        let (content, settings) = match &layer.content {
             // Mesh scenes are cheap to copy and keep their transform.
-            LayerContent::Mesh(_) => AddLayer::mesh(format!("Import {name}"), layer.clone()),
+            LayerContent::Mesh(scene) => (
+                NewLayer::Mesh(scene.clone()),
+                LayerChange::settings_of(layer),
+            ),
             LayerContent::Splats => {
                 let indices: Vec<u32> = (0..doc.splats().len() as u32)
                     .filter(|&i| {
@@ -109,7 +113,6 @@ pub fn merge(into: &mut Scene, other: Scene) {
                     continue;
                 }
                 let baked = Layer {
-                    name: name.clone(),
                     transform: Trs::IDENTITY,
                     adjust: ColorAdjust::IDENTITY,
                     crop: None,
@@ -118,12 +121,33 @@ pub fn merge(into: &mut Scene, other: Scene) {
                     ..layer.clone()
                 };
                 let cloud = extract_world(doc, &indices);
-                AddLayer::new(format!("Import {name}"), cloud, baked, false)
+                (NewLayer::Splats(cloud), LayerChange::settings_of(&baked))
             }
         };
-        command.apply(&mut into.document);
+        let added = into.document.layers().len();
+        let mut edits = vec![Edit::AddLayer {
+            name: name.clone(),
+            content,
+            settings,
+            select: false,
+        }];
+        edits.extend(
+            layer
+                .plugin_data
+                .iter()
+                .map(|(key, value)| Edit::SetPluginData {
+                    key: key.clone(),
+                    layer: Some(added),
+                    value: Some(value.clone()),
+                }),
+        );
+        let named = Named::new(format!("Import {name}"), Edit::Batch(edits), &into.document);
+        History::default()
+            .apply(&mut into.document, named)
+            .map_err(|e| format!("{}: layer {name}: {e}", other.path.display()))?;
     }
     into.antialiased |= other.antialiased;
+    Ok(())
 }
 
 /// Writes `scene` to `path` (atomically: an error leaves what was there),

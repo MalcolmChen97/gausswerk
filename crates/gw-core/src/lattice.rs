@@ -309,7 +309,7 @@ pub fn deform_splats(doc: &mut Document, indices: &[u32], lattice: &Lattice) {
 }
 
 /// Bends the selected splats with a lattice, as one undoable edit.
-pub struct DeformSplats {
+pub(crate) struct DeformSplats {
     name: String,
     lattice: Lattice,
     /// The splats it bends: the selection when first applied.

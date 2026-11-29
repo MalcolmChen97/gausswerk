@@ -1,7 +1,7 @@
 //! Move, rotate and scale: gizmo tools and a panel for numeric input.
 //!
 //! Both work on world-space deltas. The app previews a delta while it is being
-//! edited and applies it as one undoable command when the edit ends, to the
+//! edited and applies it as one undoable edit when the edit ends, to the
 //! selection, or to the whole cloud if nothing is selected.
 
 use glam::{Mat4, Vec3};

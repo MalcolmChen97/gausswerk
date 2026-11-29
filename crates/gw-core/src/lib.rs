@@ -44,23 +44,27 @@ mod up_axis;
 pub mod views;
 
 pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
-pub use command::{Command, History};
+pub(crate) use command::Command;
+pub use command::History;
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{
     AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,
     StateCounts, Touch,
 };
 pub use edit::{Base, Edit, EditError, Faces, LayerChange, Named, NewLayer, Splats, StateChange};
-pub use layer::{
-    AddLayer, Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, MergeLayer,
-    RemoveLayer, SetLayer, SetLayerOrder, boxed, select_layer,
-};
+pub(crate) use layer::{AddLayer, Batch, MergeLayer, RemoveLayer, SetLayer, SetLayerOrder, boxed};
+pub use layer::{ColorAdjust, ContactShadowSettings, Layer, LayerContent};
+pub(crate) use selection::SelectionChange;
 pub use selection::{
-    ClearFlag, DepthLimit, FlagSelected, PixelBounds, SelectionChange, SelectionMode,
-    SelectionShape, ShaderColors, ShaderFilter, ShaderValues, rasterize_polygon,
+    DepthLimit, PixelBounds, SelectionMode, SelectionShape, ShaderColors, ShaderFilter,
+    ShaderValues, rasterize_polygon,
 };
 pub use set_splats::SplatValues;
 pub use state::{SplatState, StateFlags};
-pub use transform::{TransformSplats, Trs, transform_command};
-pub use undo_check::{assert_edit_undoes, assert_undoes};
+pub use transform::Trs;
+#[cfg(test)]
+pub(crate) use transform::transform_command;
+pub use undo_check::assert_edit_undoes;
+#[cfg(test)]
+pub(crate) use undo_check::assert_undoes;
 pub use up_axis::UpAxis;

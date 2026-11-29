@@ -50,14 +50,14 @@ only.
   lock, delete, move the selection, add, change, order and merge layers, paint, deform,
   crop, ...), handed to the app with `ctx.edit(name, edit)` and applied to the document
   as it is then (`History::apply`). An edit made against a document that an undo has
-  since shortened is refused. `gw_core::assert_edit_undoes` tests one. Commands
-  (`ctx.execute`) still work. See `docs/design/edits-as-data.md`.
+  since shortened is refused. `gw_core::assert_edit_undoes` tests one. See
+  `docs/design/edits-as-data.md`.
 - **Breaking: `ToolAction` has an `Edit` variant** (what `ctx.edit` hands the app): a
   plugin that matches on `ToolAction` needs an arm for it.
 - **Breaking: `Tool::take_pending` hands over an edit**: it's given the document and
   returns `Option<Named>` (`Named::new(name, edit, doc)`) instead of a command.
 - **Jobs hand over edits**: `JobOutput::edit(name, edit)`, made against the document as
-  it was when the job started. `JobOutput::command` still works. `JobOutput` has a new
+  it was when the job started. `JobOutput` has a new
   field, so build it with `..Default::default()` or `..JobOutput::edit(..)`, as its
   docs say.
 - `Edit::MergeSplats` merges groups of splats into one each (Decimate makes one), and
@@ -69,7 +69,7 @@ only.
 - **Breaking: `Tool::receive_hits` returns the edit to make** as `Option<Named>`
   (`Named::new(name, edit, doc)`), not a command.
 - **Breaking: `gw_core::selection` is private**: its items are at `gw_core`'s root
-  (`gw_core::SelectionChange`, `gw_core::rasterize_polygon`).
+  (`gw_core::rasterize_polygon`, `gw_core::SelectionMode`).
 - Sandboxed plugins' edits are `Edit`s too, made against the document their call
   saw: one that an undo since made stale is refused, as a compiled-in plugin's is.
 - **Sandboxed plugins edit layers and the scene** (WIT 0.2.2): `editing` gains
@@ -84,6 +84,16 @@ only.
   `Edit`, and `crop::cut` says which splats applying a crop deletes.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
+- **Breaking: edits are the only way to change the document.** `ctx.execute`,
+  `ToolAction::Execute` and `JobOutput::command` are gone, and `gw_core::Command` and
+  the commands (`SelectionChange`, `AddLayer`, `SetLayer`, `Batch`, `TransformSplats`,
+  `transform_command`, `FaceChange`, `ReduceShBands`, `plugin_data::DataOwner`, ...)
+  are private to `gw-core`, which makes them from edits: hand over an `Edit` with
+  `ctx.edit` or `JobOutput::edit` instead (`SetLayer` is `Edit::ChangeLayer` with the
+  part that changes, `Batch` is `Edit::Batch`), and test it with
+  `gw_core::assert_edit_undoes` rather than `assert_undoes`. `History::execute` is gone
+  too: `History::apply` takes a `Named` edit. `Splats::mask_within` leaves out hits
+  past the last splat.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
   stderr (to the log), clocks and insecure random numbers, nothing else. On the
   desktop too, a plugin that asks for secure random numbers now traps, a wait

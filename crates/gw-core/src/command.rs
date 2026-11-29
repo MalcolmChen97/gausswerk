@@ -10,7 +10,7 @@ use crate::{Batch, Document, EditError, Named};
 /// `apply` and `revert` take `&mut self` so a command can cache data it only
 /// learns while applying (for example, which splats it actually changed).
 /// `Send` lets commands be built on worker threads later.
-pub trait Command: Send {
+pub(crate) trait Command: Send {
     /// Short label for menus, e.g. "Undo Box Select".
     fn name(&self) -> &str;
     fn apply(&mut self, doc: &mut Document);
@@ -54,7 +54,8 @@ struct Shrink {
 
 impl History {
     /// Applies `command` and records it. Clears the redo stack.
-    pub fn execute(&mut self, doc: &mut Document, mut command: Box<dyn Command>) {
+    #[cfg(test)]
+    pub(crate) fn execute(&mut self, doc: &mut Document, mut command: Box<dyn Command>) {
         let before = Lengths::of(doc);
         command.apply(doc);
         self.note_shrink(before, doc);

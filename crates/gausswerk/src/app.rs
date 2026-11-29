@@ -42,7 +42,7 @@ use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
-use gw_core::{Command, DepthLimit, Document, History, SplatCloud, StateCounts};
+use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
 use gw_plugin_api::{AppEvent, Busy, CameraMove, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
@@ -502,14 +502,6 @@ impl GausswerkApp {
         self.project.path = None;
     }
 
-    fn execute(&mut self, command: Box<dyn Command>) {
-        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
-            let name = command.name().to_owned();
-            self.history.execute(doc, command);
-            self.events.push(AppEvent::Edited { name });
-        }
-    }
-
     /// Applies an edit through the undo history, or says why it couldn't.
     /// Returns whether it changed the document.
     fn apply_edit(&mut self, named: gw_core::Named) -> bool {
@@ -530,6 +522,16 @@ impl GausswerkApp {
         }
     }
 
+    /// Applies `edit`, made against the document as it is now, as one undo
+    /// step named `name` (see [`Self::apply_edit`]).
+    fn edit(&mut self, name: impl Into<String>, edit: Edit) -> bool {
+        let Some(doc) = &self.document else {
+            return false;
+        };
+        let named = gw_core::Named::new(name, edit, doc);
+        self.apply_edit(named)
+    }
+
     /// Records the walk scale (the slider's or the wheel's) as the document's
     /// `units_per_meter`, so it's saved with the project and isn't guessed
     /// again. Returns `false` if it has to wait (see [`Self::can_edit`]).
@@ -540,7 +542,7 @@ impl GausswerkApp {
         let new = Some(self.walk.settings.units_per_meter);
         let old = self.document.as_ref().and_then(|doc| doc.units_per_meter());
         if old != new {
-            self.execute(Box::new(gw_core::scene_setup::SetUnits { old, new }));
+            self.edit("Set Units", Edit::SetUnits { per_meter: new });
         }
         true
     }
@@ -638,10 +640,6 @@ impl GausswerkApp {
         if let Some(named) = finished.edit
             && self.apply_edit(named)
         {
-            edited = self.document.as_ref().map(|doc| doc.revision());
-        }
-        if let Some(command) = finished.command {
-            self.execute(command);
             edited = self.document.as_ref().map(|doc| doc.revision());
         }
         if let Some(follow_up) = finished.follow_up {

@@ -283,16 +283,12 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
 
     // A layer that isn't relit shows as captured.
-    let layer = doc(&harness).layers()[0].clone();
-    harness.state_mut().execute(Box::new(gw_core::SetLayer {
-        name: "Relit".into(),
-        index: 0,
-        old: layer.clone(),
-        new: gw_core::Layer {
-            relit: false,
-            ..layer
-        },
-    }));
+    let change = LayerChange::Relit(false);
+    make_edit(
+        &mut harness,
+        "Relit",
+        Edit::ChangeLayer { layer: 0, change },
+    );
     harness.step();
     let opted_out = luma_around(&mut harness, center);
     assert!(
