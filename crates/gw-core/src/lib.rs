@@ -15,6 +15,7 @@ mod command;
 pub mod crop;
 mod dirty;
 mod document;
+mod edit;
 pub mod environment;
 pub mod faces;
 pub mod kdtree;
@@ -47,6 +48,7 @@ pub use document::{
     AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,
     StateCounts, Touch,
 };
+pub use edit::{Base, Edit, EditError, Faces, LayerChange, Named, NewLayer, Splats, StateChange};
 pub use layer::{
     AddLayer, Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, MergeLayer,
     RemoveLayer, SetLayer, SetLayerOrder, boxed, select_layer,
@@ -57,5 +59,5 @@ pub use selection::{
 };
 pub use state::{SplatState, StateFlags};
 pub use transform::{TransformSplats, Trs, transform_command};
-pub use undo_check::assert_undoes;
+pub use undo_check::{assert_edit_undoes, assert_undoes};
 pub use up_axis::UpAxis;

@@ -252,8 +252,28 @@ needs `sniff`, and a project format's `sniff` must be sure.
 
 Plugins never change the document directly. They read `ctx.document()` (a
 `gw_core::Document`: `splats()` as a structure of arrays, `states()` (per-splat flags),
-`layers()`, ...) and make changes as `gw_core::Command`s with `ctx.execute(command)`, so
-each goes in the undo history.
+`layers()`, ...) and ask for changes, each of which goes in the undo history.
+
+The way to ask is an edit: a `gw_core::Edit`, plain data saying what to change, handed
+over with `ctx.edit(name, edit)`. The app applies it to the document as it is then and
+records it as one undo step called `name`:
+
+```rust
+use gw_core::{Edit, SelectionMode, Splats, StateChange};
+
+ctx.edit("Select Layer", Edit::Select { splats: Splats::Layer(1), mode: SelectionMode::Set });
+ctx.edit("Hide", Edit::SetStates { splats: Splats::Selected, change: StateChange::Hide });
+ctx.edit("Cut", Edit::Batch(vec![/* parts, applied in order */]));
+```
+
+`Splats` names what an edit touches: `Indices`, a `Mask` (a bit per splat), or a set the
+app works out when it applies it (`All`, `Selected`, `Unselected`, a `Layer`); `Faces`
+does the same for mesh faces. An edit that changes nothing adds no undo step. One that
+doesn't fit the document (a layer that isn't there) does nothing, and the app tells the
+user. Test them with `gw_core::assert_edit_undoes(&mut doc, edit)`.
+
+The other way, being replaced by edits, is a `gw_core::Command` handed over with
+`ctx.execute(command)`.
 
 Look for a command in `gw_core` before writing your own:
 

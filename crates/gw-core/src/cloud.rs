@@ -5,7 +5,7 @@ use glam::Vec3;
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
 /// All per-splat vectors have the same length, [`SplatCloud::len`].
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct SplatCloud {
     pub positions: Vec<[f32; 3]>,
     /// Log-space scales, as stored in 3DGS PLY files.

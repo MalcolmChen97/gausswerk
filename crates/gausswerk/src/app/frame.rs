@@ -207,6 +207,11 @@ impl GausswerkApp {
                         self.execute(command);
                     }
                 }
+                ToolAction::Edit(named) => {
+                    if self.can_edit() {
+                        self.apply_edit(named);
+                    }
+                }
                 ToolAction::Select(step) => {
                     if let Some(step) = self.select_step(ctx, step, &tool_name) {
                         previews.selection = Some(step);

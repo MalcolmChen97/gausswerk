@@ -580,6 +580,133 @@ fn shared_modules_have_two_users() {
     );
 }
 
+/// Every type an edit holds can cross to sandboxed plugins: each has a
+/// counterpart in the WIT, or gets one with its kind's `editing` function,
+/// or is listed with why it can't (`docs/design/edits-as-data.md`, "One
+/// shape on both sides"). A field of a type not listed fails this until it
+/// is, so that compiled-in plugins get no kind of edit sandboxed ones can't.
+#[test]
+fn edits_hold_only_what_the_wit_can_carry() {
+    let carried = [
+        (
+            "Edit",
+            "an `editing` function per kind, not a WIT variant, which can't grow",
+        ),
+        (
+            "Splats",
+            "indices or a mask as `list<u32>`; the rest a function each",
+        ),
+        (
+            "Faces",
+            "bits per placed primitive, as `surface-pick`'s faces will be named",
+        ),
+        (
+            "FaceHits",
+            "a list of (layer, node, primitive) with `list<u32>` bits",
+        ),
+        (
+            "StateChange",
+            "the `state-change` enum `change-states` takes",
+        ),
+        ("SelectionMode", "the `selection-mode` enum `select` takes"),
+        (
+            "NewLayer",
+            "`splats` for splats, a `mesh-builder` for a mesh",
+        ),
+        (
+            "SplatCloud",
+            "the `splats` record of value lists `add-layer` takes",
+        ),
+        ("MeshScene", "the `mesh-builder` mesh formats build with"),
+        ("LayerChange", "a function per part, as `set-layer-visible`"),
+        ("Trs", "translation, rotation and scale as `list<f32>`"),
+        ("Mat4", "`list<f32>` of 16, as `commit-transform`'s delta"),
+        (
+            "ColorAdjust",
+            "set by name, a part at a time (`sandboxed-plugin-gaps.md`)",
+        ),
+        ("ContactShadowSettings", "set by name, a part at a time"),
+        (
+            "Crop",
+            "volumes whose shape is a name, or a `crop` resource",
+        ),
+        (
+            "CaptureRef",
+            "none: a capture is read from a dataset folder, which sandboxed plugins \
+             can't read yet (`sandboxed-plugin-gaps.md`, \"Files\")",
+        ),
+        (
+            "SceneMove",
+            "rotation and translation as `list<f32>`, scale as `f32`",
+        ),
+        ("Paint", "a `paint` resource with a setter per field"),
+        (
+            "Lattice",
+            "its box, resolution and points as lists, `interpolation` by name",
+        ),
+        ("String", "`string`"),
+        ("Vec", "`list`"),
+        ("Option", "`option`"),
+        ("bool", "`bool`"),
+        ("u8", "`u8`"),
+        ("u32", "`u32`"),
+        ("usize", "`u32`"),
+        ("f32", "`f32`"),
+    ];
+    let code = code(&root().join("crates/gw-core/src/edit.rs"));
+    let mut held = BTreeSet::new();
+    for name in [
+        "Edit",
+        "Splats",
+        "Faces",
+        "StateChange",
+        "NewLayer",
+        "LayerChange",
+    ] {
+        let start = code
+            .find(&format!("pub enum {name} {{"))
+            .unwrap_or_else(|| panic!("gw-core's edit.rs has no `pub enum {name}`"));
+        let body = &code[start..];
+        let body = &body[..body.find("\n}").unwrap()];
+        for line in body.lines().skip(1) {
+            // A field's type follows its colon; a tuple variant's are in
+            // parentheses.
+            let mut types = String::new();
+            for part in line.split(':').skip(1) {
+                types += part.split([',', '}']).next().unwrap();
+                types.push(' ');
+            }
+            if let (Some(open), Some(close)) = (line.find('('), line.rfind(')')) {
+                types += &line[open + 1..close];
+            }
+            held.extend(
+                types
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    let unlisted: Vec<_> = held
+        .iter()
+        .filter(|t| !carried.iter().any(|(c, _)| c == *t))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "types edits hold without a WIT counterpart listed here (add one, \
+         with how the WIT carries it or why it can't): {unlisted:?}"
+    );
+    let stale: Vec<_> = carried
+        .iter()
+        .filter(|(c, _)| !held.contains(*c))
+        .map(|(c, _)| c)
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "listed, but no edit holds them: {stale:?}"
+    );
+}
+
 /// `docs/plugins.md` mentions (in code) every method of the traits plugins
 /// implement and of the contexts they're handed, so a new one gets said
 /// what it's for where plugin authors look. Rustdoc says the rest.

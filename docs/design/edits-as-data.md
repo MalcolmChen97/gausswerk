@@ -1,6 +1,7 @@
 # Design note: edits as data
 
-Status: a proposal (2026-11-29, contract 0.2.1, at 187cd82). Nothing here is built. It
+Status: a proposal (2026-11-29, contract 0.2.1, at 187cd82). Step 1 is built: `gw_core::Edit`,
+`History::apply` and `ctx.edit`, beside the commands they will replace. It
 would break compiled-in plugins, which is fine while no plugin outside this repo exists.
 It follows from `sandboxed-plugin-gaps.md`: most gaps there are edits that sandboxed
 plugins can't ask for. This note proposes that every plugin, compiled in or not, asks
@@ -71,9 +72,9 @@ Some facts that bear on the cost:
 // #[non_exhaustive]) and the app's matches stay exhaustive.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
-    Select { splats: Vec<u32>, mode: SelectionMode },
-    SetStates { splats: Vec<u32>, change: StateChange },
-    SetSplats { splats: Vec<u32>, values: SplatValues },
+    Select { splats: Splats, mode: SelectionMode },
+    SetStates { splats: Splats, change: StateChange },
+    MoveSelection { delta: Mat4, soft: Option<f32> },
     AddLayer { name: String, content: NewLayer, settings: Vec<LayerChange>, select: bool },
     DuplicateLayer { layer: usize },
     RemoveLayer { layer: usize },
@@ -81,10 +82,19 @@ pub enum Edit {
     Batch(Vec<Edit>),
 }
 
+/// Which splats an edit touches: a list, a mask, or a set the document
+/// knows, resolved when the edit is applied. `Faces` is the same for faces.
+pub enum Splats { Indices(Vec<u32>), Mask(Vec<u32>), All, Selected, Unselected, Layer(usize) }
+
 /// An edit with the name it has in the history ("Crop", "Paste"), and the
-/// revision of the document it was made against (see "What an edit names").
-pub struct Named { pub name: String, pub edit: Edit, pub base: u64 }
+/// document and revision it was made against (see "What an edit names").
+pub struct Named { pub name: String, pub edit: Edit, pub base: Base }
+pub struct Base { pub document: Id, pub revision: u64 }
 ```
+
+The targets save a plugin from listing every index for the common cases (select all,
+invert, unhide all, a layer's splats), which would also copy them across the WIT. They
+are resolved against the document the edit meets, as the selection is.
 
 - **Native plugins** call `ctx.edit(name, Edit::..)` in place of `ctx.execute(..)`.
   `JobOutput` gets `edit: Option<Named>` in place of `command`.
@@ -95,8 +105,8 @@ pub struct Named { pub name: String, pub edit: Edit, pub base: u64 }
   seeing the document the parts before it left. Clipboard's cut and the primitives
   plugin's create-and-select are batches.
 - **Commands** stay as they are inside `gw-core`, with their undo data (`before`
-  buffers, flags from before). A command gets `from_edit` in place of its public
-  constructors, which take the document as it is when the edit is applied.
+  buffers, flags from before). `edit.rs` makes them with their constructors, against
+  the document as it is when the edit is applied, and step 5 makes those private.
 
 In Rust terms: plugins stop making trait objects (`Box<dyn Command>`, a value whose
 type is known only at run time, called through a table of function pointers). They make
@@ -113,12 +123,12 @@ of the splats or the parallel loop that applies them.
 
 | Edit | Replaces | Who uses it today |
 |---|---|---|
-| `Select { splats, mode }` | `SelectionChange` (`from_fn`, `from_hits`, all, none) | edit menu, layers, clipboard, fill, primitives, splats to mesh |
+| `Select { splats, mode }` | `SelectionChange` (`from_fn`, `from_hits`, all, none, invert) | edit menu, layers, clipboard, fill, primitives, splats to mesh |
 | `SelectFaces { faces, mode }` | `FaceChange` for the selection | edit menu, clipboard, primitives, outer shell |
 | `SetStates { splats, change }` | `FlagSelected`, `ClearFlag` | edit menu |
 | `SetFaceStates { faces, change }` | `FaceChange` for the other flags, the hide and lock batches in `faces.rs` | edit menu |
-| `SetSplats { splats, values }` | the WASM host's `SetSplats` | sandboxed plugins |
-| `TransformSplats { groups }` | `TransformSplats` | transform (`CommitTransform`) |
+| `SetSplats { splats, values }` | the WASM host's `SetSplats` (step 4, with the command) | sandboxed plugins |
+| `MoveSelection { delta, soft }` | `TransformSplats`, `DeformBand` (`transform_command_soft`) | transform (`CommitTransform`) |
 | `AddLayer { name, content, settings, select }` | `AddLayer::new`, `AddLayer::mesh` | layers, clipboard, fill, primitives, outer shell |
 | `DuplicateLayer { layer }` | `AddLayer` of a copied `Layer` and its splats | layers |
 | `RemoveLayer { layer }` | `RemoveLayer` | layers |
@@ -135,10 +145,9 @@ of the splats or the parallel loop that applies them.
 |---|---|---|
 | `Paint { splats, weights, paint }` | `PaintSplats` | the colour is worked out per splat as it's applied: as `SetSplats` the plugin would read and send every painted splat's SH |
 | `Deform { lattice }` | `DeformSplats` | resolves the selection when applied, and deforms it in parallel |
-| `DeformBand { field, delta }` | `DeformBand` | the same, for soft selection |
 | `ApplyCrop { layer }` | `ApplyCrop` | deletes what the layer's crop leaves out, whatever is there when it's applied |
 | `ReduceSh { layer, keep }` | `ReduceShBands` | shrinks the SH storage, which `SetSplats` can't |
-| `MergeSplats { groups, merged }` | `DecimateSplats` | see below |
+| `MergeSplats { groups, merged }` | `DecimateSplats` (step 3, with decimate) | see below |
 
 `DecimateSplats` is in `ops/decimate`, so `gw-core` can't name it. What it does is
 general, though. Each group of splats becomes one: the first splat of the group gets
@@ -158,11 +167,14 @@ So the change says which part it sets:
 pub enum LayerChange {
     Name(String),
     Visible(bool),
-    Transform(Mat4),
-    Adjustments(LayerAdjustments),
-    Crop(Option<CropVolume>),
+    Transform(Trs),
+    Adjust(ColorAdjust),
+    ContactShadows(ContactShadowSettings),
+    Relit(bool),
+    Crop(Option<Crop>),
+    Capture(Option<CaptureRef>),
+    NodeVisible { node: usize, visible: bool },
     NodeTransform { node: usize, local: Mat4 },
-    // ...
 }
 ```
 
@@ -183,7 +195,8 @@ An edit that holds a native type the WIT can't carry gives compiled-in plugins m
 sandboxed ones, which is the split this proposal removes. So every field of every
 variant is one of:
 
-- **indices and value buffers**: `Vec<u32>`, `SplatValues`, `SplatCloud`;
+- **indices and value buffers**: `Vec<u32>`, `SplatValues`, `SplatCloud`, and the
+  `Splats` and `Faces` targets made of them;
 - **plain maths**: `Mat4`, `Vec3`, `Quat`;
 - **an enum that won't grow**, such as `SelectionMode` (set, add, subtract, intersect);
 - **a type with a WIT counterpart that can grow**: a list of parts (`LayerChange`),
@@ -216,9 +229,10 @@ added gets the same index and the same range of splats. An edit made before the 
 applied after it lands on the new layer, with no error. This already holds for a
 sandboxed plugin's answers, which are worked out against the document they meet.
 
-Each `Named` carries the revision it was made against (`base`). `History` keeps a
-short log of the undos that shrank the layers or splats, each with its revision and the
-lengths left. `History::apply` refuses an edit that names an index at or past a length
+Each `Named` carries the document and revision it was made against (`base`), and an
+edit made against another document is refused. `History` keeps a short log of the
+steps that shrank the layers or splats (undos of `AddLayer`), each with its revision and
+the lengths left. `History::apply` refuses an edit that names an index at or past a length
 that was cut after its base, and the app says so in the status bar. An edit made and
 applied in one frame always passes, since nothing was undone between. A batch that adds a
 layer and then edits it names it by the index it will get (the layer count at `base`,
@@ -395,9 +409,11 @@ to the open step (see "In the WIT"), not to requests.
 
 1. Add `gw_core::edit` with `Edit`, `Named` and `LayerChange`, and
    `History::apply`, which makes the commands and checks an edit's base against the
-   undos that shrank the document. Keep `execute` for now. Add the property test
-   (apply, undo and redo return the document they started from) and the conventions
-   test of what an `Edit` holds now, so every step after is checked by them.
+   undos that shrank the document, and `ctx.edit` (`ToolAction::Edit`) for plugins to
+   hand one over. Keep `execute` for now. Add the property test (apply, undo and redo
+   return the document they started from) and the conventions test of what an `Edit`
+   holds now, so every step after is checked by them. `SetSplats` waits for step 4 and
+   `MergeSplats` for step 3, which bring the commands they're made from.
 2. Move plugins over one at a time, starting with layers (8 places, most kinds of edit).
    Each command's public constructors become `from_edit`.
 3. Move `JobOutput::command` to `edit`, and move decimate to `MergeSplats`.

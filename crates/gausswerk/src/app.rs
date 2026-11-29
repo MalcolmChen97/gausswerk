@@ -510,6 +510,19 @@ impl GausswerkApp {
         }
     }
 
+    /// Applies an edit through the undo history, or says why it couldn't.
+    fn apply_edit(&mut self, named: gw_core::Named) {
+        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+            return;
+        };
+        let name = named.name.clone();
+        match self.history.apply(doc, named) {
+            Ok(true) => self.events.push(AppEvent::Edited { name }),
+            Ok(false) => {}
+            Err(e) => self.notify(Notice::Error, format!("{name} not done: {e}")),
+        }
+    }
+
     /// Records the walk scale (the slider's or the wheel's) as the document's
     /// `units_per_meter`, so it's saved with the project and isn't guessed
     /// again. Returns `false` if it has to wait (see [`Self::can_edit`]).

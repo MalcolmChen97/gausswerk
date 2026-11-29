@@ -96,7 +96,7 @@ impl FaceSet {
 
     /// The flags of `key`'s `triangles` triangles as words, all clear if
     /// it has none.
-    fn words(&self, key: &PlacedPrimitive, triangles: usize) -> Vec<u32> {
+    pub(crate) fn words(&self, key: &PlacedPrimitive, triangles: usize) -> Vec<u32> {
         let mut words = self.get(key).map_or_else(Vec::new, |b| b.words.clone());
         words.resize(triangles.div_ceil(32), 0);
         words
@@ -389,7 +389,7 @@ impl FaceChange {
 
     /// Changes the selection to `new_words(placed, old)`, except of hidden
     /// and locked faces, which keep theirs.
-    fn select(
+    pub(crate) fn select(
         name: impl Into<String>,
         doc: &Document,
         new_words: impl Fn(&Placed<'_>, &[u32]) -> Vec<u32>,
@@ -482,31 +482,29 @@ impl Command for FaceChange {
 /// `unselected` on the selectable ones that aren't selected, and deselects
 /// them; `None` if there are none.
 fn flag_faces(name: &str, doc: &Document, flag: FaceFlag, unselected: bool) -> Option<Batch> {
-    // The faces to flag, per placed primitive.
-    let targets: HashMap<PlacedPrimitive, Vec<u32>> = doc
-        .placed_primitives()
-        .iter()
-        .map(|p| {
-            let triangles = p.primitive.triangle_count();
-            let selected = doc.faces().selected.words(&p.key, triangles);
-            let blocked = doc.faces().blocked(&p.key).unwrap_or_default();
-            let mut words: Vec<u32> = selected
-                .iter()
-                .enumerate()
-                .map(|(i, &s)| {
-                    let b = blocked.get(i).copied().unwrap_or(0);
-                    if unselected { !s & !b } else { s & !b }
-                })
-                .collect();
-            if triangles % 32 != 0
-                && let Some(last) = words.last_mut()
-            {
-                *last &= (1 << (triangles % 32)) - 1;
-            }
-            (p.key, words)
-        })
-        .filter(|(_, words)| words.iter().any(|&w| w != 0))
-        .collect();
+    flag_faces_where(name, doc, flag, |p| {
+        let selected = doc
+            .faces()
+            .selected
+            .words(&p.key, p.primitive.triangle_count());
+        if unselected {
+            selected.iter().map(|w| !w).collect()
+        } else {
+            selected
+        }
+    })
+}
+
+/// Flags `flag` (hidden or locked) on the selectable faces among those
+/// `target` gives for each placed primitive (bits as in
+/// [`FaceBits::words`]), and deselects them; `None` if there are none.
+pub(crate) fn flag_faces_where(
+    name: &str,
+    doc: &Document,
+    flag: FaceFlag,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+) -> Option<Batch> {
+    let targets = selectable_targets(doc, target);
     if targets.is_empty() {
         return None;
     }
@@ -528,6 +526,50 @@ fn flag_faces(name: &str, doc: &Document, flag: FaceFlag, unselected: bool) -> O
     Some(Batch {
         name: name.into(),
         commands,
+    })
+}
+
+/// The faces `target` gives for each placed primitive that aren't hidden or
+/// locked, cut to its triangles: only primitives with some.
+fn selectable_targets(
+    doc: &Document,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+) -> HashMap<PlacedPrimitive, Vec<u32>> {
+    doc.placed_primitives()
+        .iter()
+        .map(|p| {
+            let triangles = p.primitive.triangle_count();
+            let blocked = doc.faces().blocked(&p.key).unwrap_or_default();
+            let mut words = target(p);
+            words.resize(triangles.div_ceil(32), 0);
+            for (i, w) in words.iter_mut().enumerate() {
+                *w &= !blocked.get(i).copied().unwrap_or(0);
+            }
+            if triangles % 32 != 0
+                && let Some(last) = words.last_mut()
+            {
+                *last &= (1 << (triangles % 32)) - 1;
+            }
+            (p.key, words)
+        })
+        .filter(|(_, words)| words.iter().any(|&w| w != 0))
+        .collect()
+}
+
+/// Clears `flag` (hidden or locked) on the faces `target` gives for each
+/// placed primitive; `None` if none has it.
+pub(crate) fn clear_faces_where(
+    name: &str,
+    doc: &Document,
+    flag: FaceFlag,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+) -> Option<FaceChange> {
+    FaceChange::from_fn(name, doc, flag, |p, old| {
+        let t = target(p);
+        old.iter()
+            .enumerate()
+            .map(|(i, &o)| o & !t.get(i).copied().unwrap_or(0))
+            .collect()
     })
 }
 
@@ -620,13 +662,25 @@ fn split_layer(
     layer: usize,
     with_rest: bool,
 ) -> Option<(MeshScene, MeshScene, Vec<Replaced>)> {
-    let scene = doc.layers().get(layer)?.mesh_scene()?;
-    let selected: HashMap<(usize, Id), &FaceBits> = doc
+    let selected: HashMap<(usize, Id), &[u32]> = doc
         .selected_faces()
         .into_iter()
         .filter(|(p, _)| p.key.layer == layer)
-        .map(|(p, bits)| ((p.key.node, p.key.primitive), bits.as_ref()))
+        .map(|(p, bits)| ((p.key.node, p.key.primitive), bits.words.as_slice()))
         .collect();
+    split_layer_by(doc, layer, with_rest, &selected)
+}
+
+/// [`split_layer`], into the faces not `chosen` and those that are (bits
+/// as in [`FaceBits::words`], by node and primitive).
+fn split_layer_by(
+    doc: &Document,
+    layer: usize,
+    with_rest: bool,
+    chosen: &HashMap<(usize, Id), &[u32]>,
+) -> Option<(MeshScene, MeshScene, Vec<Replaced>)> {
+    let scene = doc.layers().get(layer)?.mesh_scene()?;
+    let selected = chosen;
     if selected.is_empty() {
         return None;
     }
@@ -653,7 +707,9 @@ fn split_layer(
                 }
                 continue;
             };
-            let chosen: Vec<bool> = (0..p.triangle_count()).map(|t| bits.contains(t)).collect();
+            let chosen: Vec<bool> = (0..p.triangle_count())
+                .map(|t| bits.get(t / 32).is_some_and(|w| w & (1 << (t % 32)) != 0))
+                .collect();
             taken.extend(p.subset(&chosen));
             if !with_rest {
                 continue;
@@ -710,6 +766,49 @@ pub fn delete_selected_faces(doc: &Document) -> Option<Batch> {
     }
     (!commands.is_empty()).then(|| Batch {
         name: "Delete Faces".into(),
+        commands,
+    })
+}
+
+/// Removes the selectable faces among those `target` gives for each
+/// placed primitive (bits as in [`FaceBits::words`]) from their layers'
+/// meshes; `None` if there are none.
+pub(crate) fn delete_faces_where(
+    name: &str,
+    doc: &Document,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+) -> Option<Batch> {
+    let targets = selectable_targets(doc, target);
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    for (index, layer) in doc.layers().iter().enumerate() {
+        let chosen: HashMap<(usize, Id), &[u32]> = targets
+            .iter()
+            .filter(|(k, _)| k.layer == index)
+            .map(|(k, words)| ((k.node, k.primitive), words.as_slice()))
+            .collect();
+        let Some((rest, _, replaced)) = split_layer_by(doc, index, true, &chosen) else {
+            continue;
+        };
+        let mut new = layer.clone();
+        new.content = LayerContent::Mesh(rest);
+        commands.push(Box::new(SetLayer {
+            name: name.into(),
+            index,
+            old: layer.clone(),
+            new,
+        }));
+        // What's left of a split primitive keeps its selection too: the
+        // faces deleted needn't be the selected ones.
+        commands.extend(carry_flags(
+            name,
+            doc,
+            index,
+            &replaced,
+            &[FaceFlag::Hidden, FaceFlag::Locked, FaceFlag::Selected],
+        ));
+    }
+    (!commands.is_empty()).then(|| Batch {
+        name: name.into(),
         commands,
     })
 }

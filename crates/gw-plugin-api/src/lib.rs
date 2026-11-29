@@ -25,7 +25,7 @@ use gw_core::paint::PaintPreview;
 use gw_core::primitive::SplatStyle;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Command, DepthLimit, Document, Layer, SelectionMode, SelectionShape, ShaderColors,
+    Command, DepthLimit, Document, Edit, Layer, Named, SelectionMode, SelectionShape, ShaderColors,
     ShaderFilter, ShaderValues, SplatCloud, StateCounts,
 };
 
@@ -1135,6 +1135,8 @@ pub enum Notice {
 /// What a tool or panel asks the app to do.
 pub enum ToolAction {
     Execute(Box<dyn Command>),
+    /// Apply an edit through the undo history (see [`EditorContext::edit`]).
+    Edit(Named),
     Select(SelectionStep),
     /// Show this world-space transform applied to the target, without
     /// changing the document yet.
@@ -1661,6 +1663,17 @@ impl<'a> EditorContext<'a> {
     /// Runs an edit through the undo history.
     pub fn execute(&mut self, command: impl Command + 'static) {
         self.actions.push(ToolAction::Execute(Box::new(command)));
+    }
+
+    /// Asks for `edit` as one undo step named `name` ("Crop", "Paste"),
+    /// made against the document as it is now. The app applies it once the
+    /// frame's plugins have run, in the order edits were asked for, each
+    /// seeing what the ones before it changed; if it can't, it says why in
+    /// the status bar and changes nothing. An edit that would change nothing
+    /// adds no undo step.
+    pub fn edit(&mut self, name: impl Into<String>, edit: Edit) {
+        let named = Named::new(name, edit, self.document);
+        self.actions.push(ToolAction::Edit(named));
     }
 
     /// Queues a GPU selection step. At most one is evaluated per frame; later

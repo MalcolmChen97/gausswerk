@@ -26,7 +26,7 @@ use std::fmt::Debug;
 
 use crate::faces::{FaceFlag, PlacedPrimitive};
 use crate::plugin_data::PluginData;
-use crate::{Command, Dirty, Document, Layer, SplatCloud, SplatState};
+use crate::{Command, Dirty, Document, Edit, EditError, Layer, SplatCloud, SplatState};
 
 /// Applies `command` to `doc`, then undoes and redoes it twice, and panics
 /// with what differs if:
@@ -46,19 +46,48 @@ use crate::{Command, Dirty, Document, Layer, SplatCloud, SplatState};
 /// Meant for tests: it copies the whole document a few times.
 #[track_caller] // a panic reports the caller's line, not this function's
 pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
+    let before = Snapshot::of(doc);
+    doc.take_dirty();
+    command.apply(doc);
+    undoes(doc, &mut command, &before);
+}
+
+/// [`assert_undoes`] for an edit: applies `edit` as
+/// [`History::apply`](crate::History::apply) does, then checks the commands
+/// it makes as [`assert_undoes`] does. Returns `Ok(true)` if they change
+/// something, `Ok(false)` if there are none, and the error if `edit` can't
+/// be applied; in those last two cases it checks that `doc` is as it was.
+#[track_caller]
+pub fn assert_edit_undoes(doc: &mut Document, edit: Edit) -> Result<bool, EditError> {
+    let before = Snapshot::of(doc);
+    let shown = format!("{edit:?}");
+    doc.take_dirty();
+    match crate::edit::apply(doc, "Edit", edit) {
+        Ok(Some(mut command)) => {
+            undoes(doc, &mut *command, &before);
+            Ok(true)
+        }
+        made => {
+            if let Err(e) = before.compare(&Snapshot::of(doc)) {
+                let shown: String = shown.chars().take(300).collect();
+                panic!("edit {shown}: made nothing, yet changed the document: {e}");
+            }
+            made.map(|_| false)
+        }
+    }
+}
+
+/// Checks `command`, just applied to `doc`, which was `before` then.
+#[track_caller]
+fn undoes(doc: &mut Document, command: &mut dyn Command, before: &Snapshot) {
     let name = command.name().to_owned();
     let fail = |step: &str, problem: String| -> ! {
         panic!("command \"{name}\": {step}: {problem}");
     };
-
-    let before = Snapshot::of(doc);
-    doc.take_dirty();
-    command.apply(doc);
     let after = Snapshot::of(doc);
-    if let Err(e) = unmarked(&before, &after, doc.dirty()) {
+    if let Err(e) = unmarked(before, &after, doc.dirty()) {
         fail("apply", e);
     }
-
     for round in ["first", "second"] {
         doc.take_dirty();
         command.revert(doc);

@@ -46,6 +46,14 @@ only.
 
 ### Plugin API
 
+- **Edits as data**: `gw_core::Edit`, plain data saying what to change (select, hide,
+  lock, delete, move the selection, add, change, order and merge layers, paint, deform,
+  crop, ...), handed to the app with `ctx.edit(name, edit)` and applied to the document
+  as it is then (`History::apply`). An edit made against a document that an undo has
+  since shortened is refused. `gw_core::assert_edit_undoes` tests one. Commands
+  (`ctx.execute`) still work. See `docs/design/edits-as-data.md`.
+- **Breaking: `ToolAction` has an `Edit` variant** (what `ctx.edit` hands the app): a
+  plugin that matches on `ToolAction` needs an arm for it.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
