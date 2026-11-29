@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
-use gw_core::{AddLayer, Batch, Command, Document, FlagSelected, Layer, SetLayer, SplatState};
+use gw_core::{Document, Edit, LayerChange, NewLayer, Splats, StateChange};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::egui;
@@ -169,7 +169,7 @@ impl MeshPanel {
         // Hiding is built against the document as it is now, as the job's
         // command is.
         let hide = if self.hide_splats {
-            hide_commands(doc, source.from_selection)
+            hide_edits(doc, source.from_selection)
         } else {
             Vec::new()
         };
@@ -233,18 +233,16 @@ impl MeshPanel {
                 Primitive::new(mesh.positions, None, mesh.indices, Arc::new(material));
             primitive.colors = Some(mesh.colors);
             let scene = MeshScene::single(Mesh::new("Splat mesh", vec![primitive]));
-            let mut commands: Vec<Box<dyn Command>> = vec![Box::new(AddLayer::mesh(
-                "Add mesh",
-                Layer::mesh("Mesh", scene),
-            ))];
-            commands.extend(hide);
+            let mut parts = vec![Edit::AddLayer {
+                name: "Mesh".into(),
+                content: NewLayer::Mesh(scene),
+                settings: Vec::new(),
+                select: false,
+            }];
+            parts.extend(hide);
             Ok(JobOutput {
-                command: Some(Box::new(Batch {
-                    name: "Splats to Mesh".into(),
-                    commands,
-                })),
                 message,
-                ..Default::default()
+                ..JobOutput::edit("Splats to Mesh", Edit::Batch(parts))
             })
         };
         let handle = match views {
@@ -285,29 +283,22 @@ impl MeshPanel {
     }
 }
 
-/// Commands hiding the splats meshed: the selected ones if
+/// The edits hiding the splats meshed: the selected ones if
 /// `from_selection`, else the shown splat layers.
-fn hide_commands(doc: &Document, from_selection: bool) -> Vec<Box<dyn Command>> {
+fn hide_edits(doc: &Document, from_selection: bool) -> Vec<Edit> {
     if from_selection {
-        FlagSelected::new("Hide", doc, SplatState::HIDDEN)
-            .into_iter()
-            .map(|c| Box::new(c) as Box<dyn Command>)
-            .collect()
+        vec![Edit::SetStates {
+            splats: Splats::Selected,
+            change: StateChange::Hide,
+        }]
     } else {
         doc.layers()
             .iter()
             .enumerate()
             .filter(|(_, l)| l.is_shown() && !l.is_mesh())
-            .map(|(index, l)| {
-                Box::new(SetLayer {
-                    name: "Hide layer".into(),
-                    index,
-                    old: l.clone(),
-                    new: Layer {
-                        visible: false,
-                        ..l.clone()
-                    },
-                }) as Box<dyn Command>
+            .map(|(layer, _)| Edit::ChangeLayer {
+                layer,
+                change: LayerChange::Visible(false),
             })
             .collect()
     }

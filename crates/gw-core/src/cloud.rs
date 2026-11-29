@@ -1,6 +1,7 @@
 //! The splat data itself.
 
 use glam::Vec3;
+use rayon::prelude::*;
 
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
@@ -46,6 +47,30 @@ impl SplatCloud {
 
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty()
+    }
+
+    /// Each group's view-dependent SH coefficients averaged, a row of
+    /// `sh_rest_count` per group: group `g` being
+    /// `members[offsets[g]..offsets[g + 1]]` (indices of these splats),
+    /// weighted by the same range of `weights`.
+    pub fn sh_rest_means(&self, members: &[u32], weights: &[f32], offsets: &[u32]) -> Vec<f32> {
+        let n = self.sh_rest_count;
+        let groups = offsets.len().saturating_sub(1);
+        let mut rest = vec![0f32; groups * n];
+        if n > 0 {
+            const SLOTS: usize = 1024;
+            let mut chunks: Vec<(usize, &mut [f32])> =
+                rest.chunks_mut(SLOTS * n).enumerate().collect();
+            chunks.par_iter_mut().for_each(|(chunk, out)| {
+                for (k, dst) in out.chunks_mut(n).enumerate() {
+                    let g = *chunk * SLOTS + k;
+                    let range = offsets[g] as usize..offsets[g + 1] as usize;
+                    let (members, weights) = (&members[range.clone()], &weights[range]);
+                    add_weighted_mean(dst, &self.sh_rest, members, weights);
+                }
+            });
+        }
+        rest
     }
 
     /// Copies the splats at `indices` into a new cloud.
@@ -255,6 +280,25 @@ impl SplatsMut<'_> {
             for (k, &i) in indices.iter().enumerate() {
                 f[i as usize] = sub[k];
             }
+        }
+    }
+}
+
+/// Adds to `dst` the mean of the `members`' rows of `rows` (each as long as
+/// `dst`), weighted by `weights`: evenly if they add up to nothing.
+fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[f32]) {
+    let n = dst.len();
+    let total: f32 = weights.iter().sum();
+    for (&i, &w) in members.iter().zip(weights) {
+        let share = if total > 0.0 {
+            w / total
+        } else {
+            1.0 / members.len() as f32
+        };
+        let i = i as usize;
+        let src = &rows[i * n..(i + 1) * n];
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d += s * share;
         }
     }
 }

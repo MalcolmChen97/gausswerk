@@ -8,7 +8,7 @@
 use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
 use gw_core::progress::Progress;
-use gw_core::{AddLayer, Batch, Command, Document, Layer, SetLayer, SplatCloud};
+use gw_core::{AddLayer, Base, Batch, Command, Document, Layer, Named, SetLayer, SplatCloud};
 use gw_plugin_api::{
     BakeFinish, BakeRequest, FolderJob, FollowUp, Job, JobError, JobHandle, JobOutcome, JobOutput,
     ViewJob, ViewOutput, ViewRequest, ViewSink,
@@ -102,6 +102,9 @@ struct Running {
     name: String,
     handle: JobHandle,
     task: Task,
+    /// The document as it was when the job started, which its edit is made
+    /// against.
+    base: Base,
 }
 
 /// The background job, if one is running.
@@ -112,6 +115,7 @@ pub struct Jobs {
 
 /// A finished job's edit, what to do after it, and the message about it.
 pub struct Finished {
+    pub edit: Option<Named>,
     pub command: Option<Box<dyn Command>>,
     pub follow_up: Option<FollowUp>,
     pub message: String,
@@ -126,7 +130,7 @@ impl Jobs {
     }
 
     /// Starts `job`, unless one is running already (then `job` fails).
-    pub fn start(&mut self, ctx: &egui::Context, job: Job) {
+    pub fn start(&mut self, ctx: &egui::Context, job: Job, base: Base) {
         if self.refuse(&job.handle) {
             return;
         }
@@ -139,6 +143,7 @@ impl Jobs {
             name: job.name,
             handle: job.handle,
             task: Task::Work(task),
+            base,
         });
     }
 
@@ -149,6 +154,7 @@ impl Jobs {
         ctx: &egui::Context,
         job: FolderJob,
         folder: Option<std::path::PathBuf>,
+        base: Base,
     ) {
         let FolderJob {
             name, handle, work, ..
@@ -158,7 +164,7 @@ impl Jobs {
             return;
         };
         let work = Box::new(move |progress: &gw_core::progress::Progress| work(folder, progress));
-        self.start(ctx, Job { name, handle, work });
+        self.start(ctx, Job { name, handle, work }, base);
     }
 
     /// Starts baking mesh layer `request.layer` of the open scene: placing
@@ -175,12 +181,14 @@ impl Jobs {
         if self.refuse(&handle) {
             return;
         }
+        let base = Base::of(open.doc);
         match BakeTask::new(ctx, open, request, finish) {
             Ok(task) => {
                 self.running = Some(Running {
                     name: "Convert to Splats".into(),
                     handle,
                     task: Task::Bake(Box::new(task)),
+                    base,
                 })
             }
             Err(e) => handle.finish(JobOutcome::Failed(e)),
@@ -194,6 +202,7 @@ impl Jobs {
         render_state: Option<&egui_wgpu::RenderState>,
         job: ViewJob,
         frame: FrameParams,
+        base: Base,
     ) {
         if self.refuse(&job.handle) {
             return;
@@ -205,6 +214,7 @@ impl Jobs {
                     name,
                     handle,
                     task: Task::Views(Box::new(task)),
+                    base,
                 })
             }
             Err(e) => handle.finish(JobOutcome::Failed(e)),
@@ -271,6 +281,11 @@ impl Jobs {
             Ok(output) => (
                 JobOutcome::Done(output.message.clone()),
                 Finished {
+                    edit: output.edit.map(|(name, edit)| Named {
+                        name,
+                        edit,
+                        base: running.base,
+                    }),
                     command: output.command,
                     follow_up: output.follow_up,
                     message: output.message,
@@ -280,6 +295,7 @@ impl Jobs {
             Err(JobError::Failed(message)) => (
                 JobOutcome::Failed(message.clone()),
                 Finished {
+                    edit: None,
                     command: None,
                     follow_up: None,
                     message,
@@ -289,6 +305,7 @@ impl Jobs {
             Err(JobError::Cancelled) => (
                 JobOutcome::Cancelled,
                 Finished {
+                    edit: None,
                     command: None,
                     follow_up: None,
                     message: format!("{} cancelled.", running.name),
@@ -787,8 +804,8 @@ impl super::GausswerkApp {
     /// Starts a plugin's job ([`gw_plugin_api::ToolAction::RunJob`]), if a
     /// scene is open.
     pub(super) fn run_job(&mut self, ctx: &egui::Context, job: Job) {
-        if self.document.is_some() {
-            self.jobs.start(ctx, job);
+        if let Some(doc) = &self.document {
+            self.jobs.start(ctx, job, Base::of(doc));
         } else {
             job.handle.finish(no_scene());
         }
@@ -797,9 +814,10 @@ impl super::GausswerkApp {
     /// Asks for a folder, then starts the job on it
     /// ([`gw_plugin_api::ToolAction::RunFolderJob`]).
     pub(super) fn run_folder_job(&mut self, ctx: &egui::Context, job: FolderJob) {
-        if self.document.is_some() {
+        if let Some(doc) = &self.document {
+            let base = Base::of(doc);
             let folder = (self.pick_folder)(&job.title);
-            self.jobs.start_folder(ctx, job, folder);
+            self.jobs.start_folder(ctx, job, folder, base);
         } else {
             job.handle.finish(no_scene());
         }
@@ -813,8 +831,9 @@ impl super::GausswerkApp {
             return;
         };
         let frame = view_frame(doc, &job.request);
+        let base = Base::of(doc);
         self.jobs
-            .start_views(self.render_state.as_ref(), job, frame);
+            .start_views(self.render_state.as_ref(), job, frame, base);
     }
 
     /// Bakes a mesh layer into splats on the GPU

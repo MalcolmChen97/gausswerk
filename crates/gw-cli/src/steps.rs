@@ -1,5 +1,5 @@
 //! The processing steps of `gwcli run`, parsed from the command line in the
-//! order given and applied to a document as the app's commands.
+//! order given and applied to a document as the app's edits.
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use clap::{ArgAction, ArgMatches};
 use glam::{EulerRot, Quat, Vec3};
 use gw_core::progress::Progress;
-use gw_core::scene_setup::{SceneMove, SetLayerTransforms};
-use gw_core::sh_bands::ReduceShBands;
-use gw_core::{Command, Document, UpAxis};
+use gw_core::scene_setup::SceneMove;
+use gw_core::{Document, Edit, History, Named, UpAxis};
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 
 use crate::scene;
@@ -109,8 +108,10 @@ impl Step {
             Self::Decimate(budget) => decimate(doc, budget, options),
             Self::Sh(band) => {
                 for layer in 0..doc.layers().len() {
-                    if !doc.layers()[layer].is_mesh() {
-                        execute(doc, ReduceShBands::new(layer, band));
+                    let l = &doc.layers()[layer];
+                    if !l.is_mesh() && !l.removed {
+                        let keep = band;
+                        apply(doc, "Reduce SH", Edit::ReduceSh { layer, keep });
                     }
                 }
                 format!("SH reduced to band {band}")
@@ -171,10 +172,13 @@ impl Step {
     }
 }
 
-/// Applies `command` without recording it: there's no undo here, and
-/// commands keep what they replaced for undo, which would cost memory.
-fn execute(doc: &mut Document, mut command: impl Command) {
-    command.apply(doc);
+/// Applies `edit`, made against `doc` as it is. There's no undo here: what
+/// it keeps for undo goes once it's applied.
+fn apply(doc: &mut Document, name: &str, edit: Edit) {
+    let named = Named::new(name, edit, doc);
+    if let Err(e) = History::default().apply(doc, named) {
+        panic!("{name} doesn't fit the document: {e}");
+    }
 }
 
 fn still() -> SceneMove {
@@ -188,8 +192,7 @@ fn still() -> SceneMove {
 /// Moves every layer (as Level Scene does): the move goes into the layer
 /// transforms, which are baked into the splats on export.
 fn move_scene(doc: &mut Document, scene_move: SceneMove) {
-    let command = SetLayerTransforms::moving(doc, &scene_move, "Move Scene");
-    execute(doc, command);
+    apply(doc, "Move Scene", Edit::MoveScene { scene_move });
 }
 
 fn decimate(doc: &mut Document, budget: Budget, options: &Options) -> String {
@@ -209,7 +212,7 @@ fn decimate(doc: &mut Document, budget: Budget, options: &Options) -> String {
     if before == after {
         return format!("{} splats already within the budget", scene::count(before));
     }
-    execute(doc, command);
+    apply(doc, "Decimate", command.edit());
     format!(
         "decimated {} splats to {}",
         scene::count(before),

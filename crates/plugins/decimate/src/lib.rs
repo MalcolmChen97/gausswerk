@@ -123,7 +123,6 @@ impl DecimatePanel {
             let command = source.decimate_in(&settings, merging)?;
             if command.kept() == command.decimated() {
                 return Ok(JobOutput {
-                    command: None,
                     message: "Nothing to merge: already within the budget.".into(),
                     ..Default::default()
                 });
@@ -131,9 +130,8 @@ impl DecimatePanel {
             let Some((originals, infos, refine)) = refining else {
                 let message = merged_message(&command, None);
                 return Ok(JobOutput {
-                    command: Some(Box::new(command)),
                     message,
-                    ..Default::default()
+                    ..JobOutput::edit("Decimate", command.edit())
                 });
             };
             let layout = originals.layout();
@@ -189,9 +187,8 @@ fn refined_output(
     });
     let message = merged_message(&command, measured);
     Ok(JobOutput {
-        command: Some(Box::new(command)),
         message,
-        ..Default::default()
+        ..JobOutput::edit("Decimate", command.edit())
     })
 }
 

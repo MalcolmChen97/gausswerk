@@ -5,7 +5,7 @@ pub mod fill;
 
 use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
-use gw_core::{AddLayer, Layer};
+use gw_core::{Edit, LayerChange, NewLayer};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
 
@@ -70,7 +70,6 @@ impl FillPanel {
             };
             if fill.holes == 0 {
                 return Ok(JobOutput {
-                    command: None,
                     message: "No holes found. Try a higher threshold or smaller cells.".into(),
                     ..Default::default()
                 });
@@ -79,17 +78,17 @@ impl FillPanel {
                 "Filled {} cells ({} × {} grid, cells {:.4} wide).",
                 fill.holes, fill.grid[0], fill.grid[1], fill.cell
             );
-            let layer = Layer {
-                transform: fill.frame,
-                ..Layer::new("Fill")
-            };
             // The selection stays, so the fill can be undone and redone with
             // other settings straight away.
-            let command = AddLayer::new("Fill Holes", fill.splats, layer, false);
+            let edit = Edit::AddLayer {
+                name: "Fill".into(),
+                content: NewLayer::Splats(fill.splats),
+                settings: vec![LayerChange::Transform(fill.frame)],
+                select: false,
+            };
             Ok(JobOutput {
-                command: Some(Box::new(command)),
                 message,
-                ..Default::default()
+                ..JobOutput::edit("Fill Holes", edit)
             })
         });
         self.job.start(handle);

@@ -22,6 +22,7 @@ use crate::capture::CaptureRef;
 use crate::crop::{ApplyCrop, Crop};
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
+use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
@@ -119,6 +120,19 @@ pub enum Edit {
     /// worked out from each vertex's own as it's applied. Only a `paint`
     /// that recolors changes faces.
     PaintFaces { faces: Vec<FacePaint>, paint: Paint },
+    /// Merges groups of splats into one each: a group's first splat takes
+    /// its row of `merged`, and the others are deleted. Group `g` is the
+    /// next `sizes[g]` of `splats`, each splat with a weight (not negative)
+    /// in `weights`. If `merged` has another number of higher SH coefficients
+    /// than the document (none, say), each group's own are averaged by
+    /// weight; without a 3D filter where the document has one, the merged
+    /// splats get none (0).
+    MergeSplats {
+        splats: Vec<u32>,
+        sizes: Vec<u32>,
+        weights: Vec<f32>,
+        merged: SplatCloud,
+    },
     /// Bends the selected splats by a lattice moved from its rest shape.
     Deform { lattice: Lattice },
     /// Deletes the splats a layer's crop leaves out, whatever is there when
@@ -426,7 +440,7 @@ impl Edit {
                 Faces::Layer(l) => name_layer(*l),
                 Faces::All | Faces::Selected | Faces::Unselected => {}
             },
-            Self::Paint { splats, .. } => {
+            Self::Paint { splats, .. } | Self::MergeSplats { splats, .. } => {
                 if let Some(&max) = splats.iter().max() {
                     *splat = Some(splat.map_or(max, |h| h.max(max)));
                 }
@@ -731,6 +745,13 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             boxed(paint::paint_faces(name, doc, &paint, &faces))
         }
+        Edit::MergeSplats {
+            splats,
+            sizes,
+            weights,
+            merged,
+        } => MergeSplats::new(name, doc, splats, &sizes, &weights, merged)?
+            .map(|c| Box::new(c) as Box<dyn Command>),
         Edit::Deform { lattice } => {
             let selected = doc.states().iter().any(|s| s.is_selected());
             (selected && !lattice.is_rest())
@@ -1033,7 +1054,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 22] = [
+    const KINDS: [&str; 23] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1052,6 +1073,7 @@ mod tests {
         "SetPluginData",
         "Paint",
         "PaintFaces",
+        "MergeSplats",
         "Deform",
         "ApplyCrop",
         "ReduceSh",
@@ -1157,6 +1179,65 @@ mod tests {
         }
     }
 
+    /// A few groups of 1 to 3 splats not deleted yet, each first one moved
+    /// a little, as one [`Edit::MergeSplats`].
+    fn merge_splats(rng: &mut Rng, doc: &Document) -> Edit {
+        let mut free = doc.indices_where(|i| !doc.states()[i].is_deleted());
+        let mut splats = Vec::new();
+        let mut sizes = Vec::new();
+        for _ in 0..1 + rng.below(3) {
+            let size = (1 + rng.below(3)).min(free.len());
+            if size == 0 {
+                break;
+            }
+            for _ in 0..size {
+                splats.push(free.swap_remove(rng.below(free.len())));
+            }
+            sizes.push(size as u32);
+        }
+        let mut firsts = Vec::new();
+        let mut at = 0;
+        for &s in &sizes {
+            firsts.push(splats[at]);
+            at += s as usize;
+        }
+        let mut merged = doc.splats().subset(&firsts);
+        for p in &mut merged.positions {
+            p[1] += rng.unit();
+        }
+        if rng.chance(2) {
+            merged.sh_rest = Vec::new();
+            merged.sh_rest_count = 0;
+        }
+        Edit::MergeSplats {
+            weights: splats.iter().map(|_| 0.5 + rng.unit()).collect(),
+            splats,
+            sizes,
+            merged,
+        }
+    }
+
+    /// Random paint on one placed primitive's vertices.
+    fn paint_faces(rng: &mut Rng, doc: &Document) -> Edit {
+        let placed = doc.placed_primitives();
+        let faces = placed
+            .get(rng.below(placed.len().max(1)))
+            .map(|p| FacePaint {
+                key: p.key,
+                weights: p.primitive.positions.iter().map(|_| rng.unit()).collect(),
+                only: rng.chance(2).then(|| {
+                    let words = p.primitive.triangle_count().div_ceil(32);
+                    (0..words).map(|_| rng.next() as u32).collect()
+                }),
+            })
+            .into_iter()
+            .collect();
+        Edit::PaintFaces {
+            faces,
+            paint: Paint::default(),
+        }
+    }
+
     fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
         let layers = doc.layers().len();
         let layer = rng.below(layers);
@@ -1244,25 +1325,8 @@ mod tests {
                     paint: Paint::default(),
                 }
             }
-            "PaintFaces" => {
-                let placed = doc.placed_primitives();
-                let faces = placed
-                    .get(rng.below(placed.len().max(1)))
-                    .map(|p| FacePaint {
-                        key: p.key,
-                        weights: p.primitive.positions.iter().map(|_| rng.unit()).collect(),
-                        only: rng.chance(2).then(|| {
-                            let words = p.primitive.triangle_count().div_ceil(32);
-                            (0..words).map(|_| rng.next() as u32).collect()
-                        }),
-                    })
-                    .into_iter()
-                    .collect();
-                Edit::PaintFaces {
-                    faces,
-                    paint: Paint::default(),
-                }
-            }
+            "PaintFaces" => paint_faces(rng, doc),
+            "MergeSplats" => merge_splats(rng, doc),
             "Deform" => {
                 let (lo, hi) = bounds(doc);
                 let mut lattice =

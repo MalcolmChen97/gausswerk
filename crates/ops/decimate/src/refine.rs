@@ -8,11 +8,11 @@
 //! from what's trained but not from the views, and the merged splats would
 //! stretch over where they are.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gw_core::{Document, SplatCloud, apply_filter_3d};
 
-use super::{DecimateSource, DecimateSplats, sh_rest_means};
+use super::{DecimateSource, DecimateSplats};
 
 /// The splats a [`DecimateSource`] gathered, whole (SH and 3D filter), with
 /// their layers: what a refine draws its views of.
@@ -87,7 +87,7 @@ impl DecimateSplats {
         // The merged splats with their SH, averaged from the originals.
         let members: Vec<u32> = self.members.iter().map(|&m| at(m)).collect();
         let mut merged = self.merged.clone();
-        merged.sh_rest = sh_rest_means(&members, &self.weights, &self.offsets, cloud);
+        merged.sh_rest = cloud.sh_rest_means(&members, &self.weights, &self.offsets);
         merged.sh_rest_count = n;
         merged.filter_3d = None;
         let mut grouped = vec![false; cloud.len()];
@@ -142,7 +142,7 @@ impl DecimateSplats {
     pub fn refined(
         mut self,
         layers: impl IntoIterator<Item = (Vec<u32>, SplatCloud)>,
-        dropped: Vec<u32>,
+        mut dropped: Vec<u32>,
         layout: Layout,
     ) -> Self {
         let mut reps = Vec::new();
@@ -153,9 +153,42 @@ impl DecimateSplats {
         }
         // Training has none, so those it trained have none left.
         merged.filter_3d = layout.filter.then(|| vec![0.0; merged.len()]);
+        // The groups again, a kept splat first: the groups whose first splat
+        // was kept, and the splats in no group alone. A dropped splat's
+        // group goes with it.
+        let group_of: HashMap<u32, usize> = self
+            .offsets
+            .windows(2)
+            .enumerate()
+            .map(|(g, w)| (self.members[w[0] as usize], g))
+            .collect();
+        let group = |g: usize| self.offsets[g] as usize..self.offsets[g + 1] as usize;
+        let (mut members, mut weights, mut offsets) = (Vec::new(), Vec::new(), vec![0u32]);
+        for &rep in &reps {
+            match group_of.get(&rep) {
+                Some(&g) => {
+                    members.extend_from_slice(&self.members[group(g)]);
+                    weights.extend_from_slice(&self.weights[group(g)]);
+                }
+                None => {
+                    members.push(rep);
+                    weights.push(1.0);
+                }
+            }
+            offsets.push(members.len() as u32);
+        }
+        let extra: Vec<u32> = dropped
+            .iter()
+            .filter_map(|d| group_of.get(d))
+            .flat_map(|&g| self.members[group(g)][1..].iter().copied())
+            .collect();
+        dropped.extend(extra);
         self.kept = reps.len();
         self.reps = reps;
         self.merged = merged;
+        self.members = members;
+        self.weights = weights;
+        self.offsets = offsets;
         self.dropped = dropped;
         self
     }

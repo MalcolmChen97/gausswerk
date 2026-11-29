@@ -97,7 +97,9 @@ invert, unhide all, a layer's splats), which would also copy them across the WIT
 are resolved against the document the edit meets, as the selection is.
 
 - **Native plugins** call `ctx.edit(name, Edit::..)` in place of `ctx.execute(..)`.
-  `JobOutput` gets `edit: Option<Named>` in place of `command`.
+  `JobOutput` gets `edit` (a name and an `Edit`) in place of `command`: the app makes
+  it against the document as it was when the job started, which no edit changes while
+  the job runs, so a job can't name the wrong base.
 - **The app** applies it with `history.apply(doc, named)`. That makes a command,
   applies it and records it. An edit that would change nothing makes no command, so it
   adds no undo step. This is the same rule `Commands::select` applies today.
@@ -149,7 +151,7 @@ of the splats or the parallel loop that applies them.
 | `Deform { lattice }` | `DeformSplats` | resolves the selection when applied, and deforms it in parallel |
 | `ApplyCrop { layer }` | `ApplyCrop` | deletes what the layer's crop leaves out, whatever is there when it's applied |
 | `ReduceSh { layer, keep }` | `ReduceShBands` | shrinks the SH storage, which `SetSplats` can't |
-| `MergeSplats { groups, merged }` | `DecimateSplats` (step 3, with decimate) | see below |
+| `MergeSplats { splats, sizes, weights, merged }` | `DecimateSplats` | see below |
 
 `DecimateSplats` is in `ops/decimate`, so `gw-core` can't name it. What it does is
 general, though. Each group of splats becomes one: the first splat of the group gets
@@ -419,7 +421,10 @@ to the open step (see "In the WIT"), not to requests.
 2. Move plugins over one at a time, starting with layers (8 places, most kinds of edit),
    and `Tool::take_pending` to hand over an edit. `Tool::receive_hits` waits for step
    4: the sandboxed host's tools answer it with commands of their own.
-3. Move `JobOutput::command` to `edit`, and move decimate to `MergeSplats`.
+3. Move `JobOutput::command` to `edit`, and move decimate to `MergeSplats` (groups as
+   flat lists: millions of small `Vec`s would cost more than the splats). A refined
+   decimation is a `MergeSplats` of the groups whose kept splat stayed, each trained
+   splat in no group alone, and a delete of what the refine dropped.
 4. Point `gw-plugin-wasm` at `gw_core::Edit`, and delete its own edits. `Tool::receive_hits`
    then returns a `Named`, and paint, Select Similar and Transform Nodes make edits there. Add an
    `editing` function for each kind it lacks, shaped as "One shape on both sides"

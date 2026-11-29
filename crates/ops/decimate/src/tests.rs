@@ -1,6 +1,6 @@
 use super::*;
 use glam::Vec2;
-use gw_core::{History, Layer};
+use gw_core::{History, Layer, Named, SplatState};
 
 /// A splat at `p` with scale `s`, opacity `alpha`, display color `rgb` and
 /// view-dependent SH coefficients all `rest`.
@@ -51,8 +51,14 @@ fn decimate(
         .decimate(&settings, &Progress::default())
         .expect("not cancelled");
     let counts = (command.decimated(), command.kept());
-    history.execute(doc, Box::new(command));
+    make(history, doc, command);
     counts
+}
+
+/// Makes `command`'s edit through `history`.
+fn make(history: &mut History, doc: &mut Document, command: DecimateSplats) {
+    let named = Named::new("Decimate", command.edit(), doc);
+    assert_eq!(history.apply(doc, named), Ok(true));
 }
 
 fn count(n: usize) -> DecimateSettings {
@@ -375,7 +381,7 @@ fn splats_merge_only_within_their_layer_and_selection() {
         assert!(group.iter().all(|&i| doc.layer_of()[i as usize] == layer));
         assert!(!group.contains(&200));
     }
-    History::default().execute(&mut doc, Box::new(command));
+    make(&mut History::default(), &mut doc, command);
     assert_eq!(live(&doc).len(), 21);
     assert_eq!(doc.splats().positions[200], original.positions[200]);
 }
@@ -518,7 +524,7 @@ fn a_refine_split_by_layer_puts_back_what_it_trained() {
 
     let mut plain = build();
     let unrefined = source.decimate(&settings, &Progress::default()).unwrap();
-    History::default().execute(&mut plain, Box::new(unrefined));
+    make(&mut History::default(), &mut plain, unrefined);
 
     let layers = command.refine_layers(&source, &originals);
     assert_eq!(layers.iter().map(|l| l.layer).collect::<Vec<_>>(), [0, 1]);
@@ -547,7 +553,7 @@ fn a_refine_split_by_layer_puts_back_what_it_trained() {
     let command = command.refined(untrained, Vec::new(), originals.layout());
     let mut history = History::default();
     let mut refined = build();
-    history.execute(&mut refined, Box::new(command));
+    make(&mut history, &mut refined, command);
     assert_eq!(live(&refined), live(&plain));
     for i in live(&plain) {
         assert_eq!(refined.splats().positions[i], plain.splats().positions[i]);
@@ -579,7 +585,7 @@ fn a_refine_split_by_layer_puts_back_what_it_trained() {
     assert_eq!(command.kept(), live(&plain).len() - 1);
     let mut doc2 = build();
     let mut history = History::default();
-    history.execute(&mut doc2, Box::new(command));
+    make(&mut history, &mut doc2, command);
     assert!(doc2.states()[dropped as usize].is_deleted());
     assert_eq!(live(&doc2).len(), live(&plain).len() - 1);
     history.undo(&mut doc2);
@@ -620,7 +626,7 @@ fn a_refine_bakes_in_the_3d_filter() {
     let trained = layers.iter().map(|l| (l.indices.clone(), l.kept.clone()));
     assert!(originals.layout().filter);
     let command = command.refined(trained, Vec::new(), originals.layout());
-    History::default().execute(&mut doc, Box::new(command));
+    make(&mut History::default(), &mut doc, command);
     assert_eq!(doc.splats().filter_3d.as_ref().unwrap()[36], 0.0);
     assert_eq!(doc.splats().scales[36], <[f32; 3]>::from(scale.ln()));
 }

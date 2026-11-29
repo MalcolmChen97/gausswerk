@@ -511,15 +511,22 @@ impl GausswerkApp {
     }
 
     /// Applies an edit through the undo history, or says why it couldn't.
-    fn apply_edit(&mut self, named: gw_core::Named) {
+    /// Returns whether it changed the document.
+    fn apply_edit(&mut self, named: gw_core::Named) -> bool {
         let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
-            return;
+            return false;
         };
         let name = named.name.clone();
         match self.history.apply(doc, named) {
-            Ok(true) => self.events.push(AppEvent::Edited { name }),
-            Ok(false) => {}
-            Err(e) => self.notify(Notice::Error, format!("{name} not done: {e}")),
+            Ok(true) => {
+                self.events.push(AppEvent::Edited { name });
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                self.notify(Notice::Error, format!("{name} not done: {e}"));
+                false
+            }
         }
     }
 
@@ -628,6 +635,11 @@ impl GausswerkApp {
         }
         let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
         let mut edited = None;
+        if let Some(named) = finished.edit
+            && self.apply_edit(named)
+        {
+            edited = self.document.as_ref().map(|doc| doc.revision());
+        }
         if let Some(command) = finished.command {
             self.execute(command);
             edited = self.document.as_ref().map(|doc| doc.revision());

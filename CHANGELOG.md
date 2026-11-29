@@ -56,6 +56,13 @@ only.
   plugin that matches on `ToolAction` needs an arm for it.
 - **Breaking: `Tool::take_pending` hands over an edit**: it's given the document and
   returns `Option<Named>` (`Named::new(name, edit, doc)`) instead of a command.
+- **Jobs hand over edits**: `JobOutput::edit(name, edit)`, made against the document as
+  it was when the job started. `JobOutput::command` still works. `JobOutput` has a new
+  field, so build it with `..Default::default()` or `..JobOutput::edit(..)`, as its
+  docs say.
+- `Edit::MergeSplats` merges groups of splats into one each (Decimate makes one), and
+  `SplatCloud::sh_rest_means` averages groups' higher SH. `gw_op_decimate::DecimateSplats`
+  is no longer a command: `edit()` makes its edit.
 - The built-in plugins make their edits as `Edit`s, which gained `SplitOffFaces` and
   `PaintFaces`, and `LayerChange::settings_of`. `scene_setup::set_length` returns an
   `Edit`, and `crop::cut` says which splats applying a crop deletes.

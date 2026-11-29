@@ -21,6 +21,7 @@ pub mod faces;
 pub mod kdtree;
 pub mod lattice;
 pub mod layer;
+mod merge;
 pub mod mesh;
 mod morton;
 pub mod paint;

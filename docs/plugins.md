@@ -353,9 +353,11 @@ works it out again only once the document changes.
 
 ### Jobs
 
-A job's work runs on another thread and returns a `JobOutput`: the command to run, a
-message, and optionally a `then` closure run on the UI thread with the editor's context,
-for what the worker can't ask for, such as GPU work:
+A job's work runs on another thread and returns a `JobOutput`: the edit to make
+(`JobOutput::edit(name, edit)`, made against the document as it was when the job
+started, which can't change while it runs), a message, and optionally a `then` closure
+run on the UI thread with the editor's context, for what the worker can't ask for, such
+as GPU work:
 
 ```rust
 ctx.run_job("Select Bright", move |progress| {
@@ -722,8 +724,8 @@ in another language, use your linker or `wasm-tools`.
   is capped at 4 GB, and `std::thread` doesn't work: use rayon for parallel loops, and
   don't lock a `Mutex` (or wait on a `OnceLock` or channel) in a loop the UI thread runs,
   since its pieces run on workers and the browser traps a UI thread that waits.
-- Edits go through commands. Heavy per-splat work goes on the GPU (a filter) or in a
-  job, never in a panel's `ui`.
+- Edits go through `ctx.edit` (or a job's `JobOutput::edit`). Heavy per-splat work goes
+  on the GPU (a filter) or in a job, never in a panel's `ui`.
 
 ## Not a seam yet
 

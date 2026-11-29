@@ -11,7 +11,7 @@ use crate::frame::find_frame;
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
-use gw_core::{Document, Edit, Layer, LayerChange, SetLayer};
+use gw_core::{Document, Edit, LayerChange};
 use gw_io::capture::{
     CaptureError, CaptureViews, MapSize, PriorKinds, ViewPick, export_moved, prior_depth,
     read_capture,
@@ -83,7 +83,6 @@ fn capture_layer(doc: &Document) -> Option<usize> {
 /// background job, then one undoable edit.
 fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     let index = capture_layer(ctx.document())?;
-    let old = ctx.document().layers()[index].clone();
     // Copied now: the job runs on another thread.
     let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
@@ -106,19 +105,16 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
             }
         }
         message += &summary(&capture);
-        let new = Layer {
-            capture: Some(CaptureRef::new(capture)),
-            ..old.clone()
-        };
+        let change = LayerChange::Capture(Some(CaptureRef::new(capture)));
         Ok(JobOutput {
-            command: Some(Box::new(SetLayer {
-                name: "Attach Capture".into(),
-                index,
-                old,
-                new,
-            })),
             message,
-            ..Default::default()
+            ..JobOutput::edit(
+                "Attach Capture",
+                Edit::ChangeLayer {
+                    layer: index,
+                    change,
+                },
+            )
         })
     };
     Some(ctx.run_folder_job("Attach Capture", ATTACH_TITLE, work))
@@ -139,8 +135,7 @@ enum Reframe {
 /// then one undoable edit).
 fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
     let index = capture_layer(ctx.document())?;
-    let old = ctx.document().layers()[index].clone();
-    let capture = old.capture.clone()?;
+    let capture = ctx.document().layers()[index].capture.clone()?;
     let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
     let name = match how {
         Reframe::Find => "Find Capture Frame",
@@ -174,19 +169,16 @@ fn reframe(ctx: &mut EditorContext<'_>, how: Reframe) -> Option<JobHandle> {
         progress.set(0.85)?;
         moved.alignment = moved.alignment(&centers);
         let message = format!("{}. {}", frame_text(&moved.frame), summary(&moved));
-        let new = Layer {
-            capture: Some(CaptureRef::new(moved)),
-            ..old.clone()
-        };
+        let change = LayerChange::Capture(Some(CaptureRef::new(moved)));
         Ok(JobOutput {
-            command: Some(Box::new(SetLayer {
-                name: name.into(),
-                index,
-                old,
-                new,
-            })),
             message,
-            ..Default::default()
+            ..JobOutput::edit(
+                name,
+                Edit::ChangeLayer {
+                    layer: index,
+                    change,
+                },
+            )
         })
     };
     Some(ctx.run_job(name, work))

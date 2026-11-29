@@ -396,7 +396,8 @@ fn real_splats_decimate() {
             command.decimated(),
             command.kept()
         );
-        harness.state_mut().execute(Box::new(command));
+        let named = gw_core::Named::new("Decimate", command.edit(), doc(&harness));
+        assert!(harness.state_mut().apply_edit(named));
     }
     let after = shoot(&mut harness, "after");
 

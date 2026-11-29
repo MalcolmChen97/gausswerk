@@ -10,20 +10,26 @@ use std::sync::{Arc, Mutex};
 
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
-use gw_core::{Command, SplatCloud};
+use gw_core::{Command, Edit, SplatCloud};
 
 use crate::{EditorContext, RefineRequest};
 
-/// What a finished job hands back to the app. Build it with the struct
-/// update syntax, `JobOutput { command, message, ..Default::default() }`,
-/// so that fields added later get their defaults.
+/// What a finished job hands back to the app. Build it with
+/// [`JobOutput::edit`] or the struct update syntax,
+/// `JobOutput { message, ..JobOutput::edit(name, edit) }`, so that fields
+/// added later get their defaults.
 #[derive(Default)]
 pub struct JobOutput {
-    /// An edit to run through the undo history.
+    /// An edit to make through the undo history, and its name there. It's
+    /// made against the document as it was when the job started, which
+    /// can't be edited while a job runs.
+    pub edit: Option<(String, Edit)>,
+    /// A command to run through the undo history: the older way of handing
+    /// over an edit, being replaced by `edit`.
     pub command: Option<Box<dyn Command>>,
     /// Shown in the status bar, e.g. "Filled 120 cells".
     pub message: String,
-    /// What to do on the UI thread once `command` is made; set it with
+    /// What to do on the UI thread once `edit` is made; set it with
     /// [`JobOutput::then`].
     pub follow_up: Option<FollowUp>,
     /// Splats to train on the GPU before the job ends, whose `then` makes
@@ -130,6 +136,14 @@ impl SplatRefine {
 pub type FollowUp = Box<dyn for<'a> FnOnce(&mut EditorContext<'a>) + Send + 'static>;
 
 impl JobOutput {
+    /// Makes `edit`, named `name` in the history.
+    pub fn edit(name: impl Into<String>, edit: Edit) -> Self {
+        Self {
+            edit: Some((name.into(), edit)),
+            ..Default::default()
+        }
+    }
+
     /// Has `f` run with the editor's context once the job's edit is made,
     /// e.g. `.then(move |ctx| ctx.select_by_filter(filter, mode, label))`.
     /// The document is then as the job saw it, plus its edit: the app

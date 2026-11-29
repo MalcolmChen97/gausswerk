@@ -36,9 +36,10 @@
 //! neighbour (by k-d tree), then the cheapest pairs merge, each group at
 //! most once a round, until the budget is met.
 //!
-//! The result is a [`DecimateSplats`] command: each merged group keeps one
-//! of its splats (overwritten with the merged one) and flags the others
-//! deleted, so undo is cheap and saving drops them, like any deletion.
+//! The result is a [`DecimateSplats`], made into an edit
+//! ([`Edit::MergeSplats`]): each merged group keeps one of its splats
+//! (overwritten with the merged one) and flags the others deleted, so undo is
+//! cheap and saving drops them, like any deletion.
 
 // Deep nesting, which the workspace leaves off for egui's closures: on in
 // the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
@@ -52,13 +53,12 @@ use glam::{Mat3, Quat, Vec3};
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
 pub use self::refine::{Layout, Originals, RefineLayer};
 use gw_core::kdtree::{KdTree, Nearest};
-use rayon::prelude::*;
 
 use gw_core::parallel::for_each_chunk;
 use gw_core::primitive::{logit, sigmoid};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
-use gw_core::{Command, Document, SplatCloud, SplatState, apply_filter_3d};
+use gw_core::{Document, Edit, SplatCloud, Splats, StateChange, apply_filter_3d};
 
 /// How many splats to keep.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -491,7 +491,6 @@ impl DecimateSource {
             members: members.iter().map(|&k| self.indices[k as usize]).collect(),
             offsets,
             dropped: Vec::new(),
-            before: None,
             decimated: n,
             kept,
         })
@@ -592,8 +591,8 @@ fn root(parent: &mut [u32], i: u32) -> u32 {
     r
 }
 
-/// Replaces groups of splats by one merged splat each, as one undoable
-/// edit: each group's first splat is overwritten, the others are deleted.
+/// Groups of splats to replace by one merged splat each: each group's
+/// first splat is overwritten, the others are deleted ([`Self::edit`]).
 pub struct DecimateSplats {
     /// The splat kept per group (document indices).
     reps: Vec<u32>,
@@ -608,8 +607,6 @@ pub struct DecimateSplats {
     /// Splats deleted besides the groups' others: those a refine trained
     /// away ([`DecimateSplats::refined`]).
     dropped: Vec<u32>,
-    /// The kept splats' data from before, while the edit is applied.
-    before: Option<SplatCloud>,
     decimated: usize,
     kept: usize,
 }
@@ -657,25 +654,30 @@ impl DecimateSplats {
             .map(|w| &self.members[w[0] as usize..w[1] as usize])
     }
 
-    /// Deletes (or with `deleted` false, restores) the splats each group
-    /// merges into the one it keeps.
-    fn set_merged_deleted(&self, doc: &mut Document, deleted: bool) {
-        let touched: Vec<u32> = self.members.iter().chain(&self.dropped).copied().collect();
-        let states = doc.edit_states(&touched[..]);
-        for group in self.groups() {
-            for &i in &group[1..] {
-                states[i as usize].set(SplatState::DELETED, deleted);
-            }
+    /// The edit that makes it: the groups merged, and the splats a refine
+    /// dropped deleted.
+    pub fn edit(self) -> Edit {
+        let sizes = self.offsets.windows(2).map(|w| w[1] - w[0]).collect();
+        let merge = Edit::MergeSplats {
+            splats: self.members,
+            sizes,
+            weights: self.weights,
+            merged: self.merged,
+        };
+        if self.dropped.is_empty() {
+            return merge;
         }
-        for &i in &self.dropped {
-            states[i as usize].set(SplatState::DELETED, deleted);
-        }
+        let delete = Edit::SetStates {
+            splats: Splats::Indices(self.dropped),
+            change: StateChange::Delete,
+        };
+        Edit::Batch(vec![merge, delete])
     }
 
     /// Averages the groups' view-dependent SH coefficients into `merged`.
     fn average_sh_rest(&mut self, splats: &SplatCloud) {
         let n = splats.sh_rest_count;
-        let rest = sh_rest_means(&self.members, &self.weights, &self.offsets, splats);
+        let rest = splats.sh_rest_means(&self.members, &self.weights, &self.offsets);
         self.merged.sh_rest = rest;
         self.merged.sh_rest_count = n;
         // The merged shape already includes the filter.
@@ -683,77 +685,6 @@ impl DecimateSplats {
             .filter_3d
             .as_ref()
             .map(|_| vec![0.0; self.reps.len()]);
-    }
-}
-
-/// Each group's view-dependent SH coefficients averaged, `splats`'
-/// `sh_rest_count` a group: group `s` being `members[offsets[s]..offsets[s +
-/// 1]]` (indices into `splats`) weighted by the same range of `weights`.
-fn sh_rest_means(
-    members: &[u32],
-    weights: &[f32],
-    offsets: &[u32],
-    splats: &SplatCloud,
-) -> Vec<f32> {
-    let n = splats.sh_rest_count;
-    let groups = offsets.len().saturating_sub(1);
-    let mut rest = vec![0f32; groups * n];
-    if n > 0 {
-        const SLOTS: usize = 1024;
-        let mut chunks: Vec<(usize, &mut [f32])> = rest.chunks_mut(SLOTS * n).enumerate().collect();
-        chunks.par_iter_mut().for_each(|(chunk, out)| {
-            for (k, dst) in out.chunks_mut(n).enumerate() {
-                let s = *chunk * SLOTS + k;
-                let range = offsets[s] as usize..offsets[s + 1] as usize;
-                let (members, weights) = (&members[range.clone()], &weights[range]);
-                add_weighted_mean(dst, &splats.sh_rest, members, weights);
-            }
-        });
-    }
-    rest
-}
-
-/// Adds to `dst` the mean of the `members`' rows of `rows` (each as long as
-/// `dst`), weighted by `weights`.
-fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[f32]) {
-    let n = dst.len();
-    let total: f32 = weights.iter().sum();
-    for (&i, &w) in members.iter().zip(weights) {
-        let i = i as usize;
-        let src = &rows[i * n..(i + 1) * n];
-        for (d, s) in dst.iter_mut().zip(src) {
-            *d += s * (w / total);
-        }
-    }
-}
-
-impl Command for DecimateSplats {
-    fn name(&self) -> &str {
-        "Decimate"
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        let n = doc.splats().sh_rest_count;
-        if self.merged.sh_rest_count != n || self.merged.sh_rest.len() != self.reps.len() * n {
-            self.average_sh_rest(doc.splats());
-        }
-        self.before = Some(doc.splats().subset(&self.reps));
-        doc.edit_splats(&self.reps)
-            .splats
-            .set_subset(&self.reps, &self.merged);
-        self.set_merged_deleted(doc, true);
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        let Some(before) = self.before.take() else {
-            return;
-        };
-        doc.edit_splats(&self.reps)
-            .splats
-            .set_subset(&self.reps, &before);
-        // The splats decimated weren't deleted before (deleted ones aren't
-        // selectable, so never gathered).
-        self.set_merged_deleted(doc, false);
     }
 }
 

@@ -4,7 +4,7 @@
 //! Env `COLOR` sets the color detail (default 2).
 
 use gw_core::progress::Progress;
-use gw_core::{Document, History};
+use gw_core::{Document, History, Named};
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
 
 fn main() {
@@ -50,7 +50,10 @@ fn main() {
         t.elapsed()
     );
     let t = std::time::Instant::now();
-    History::default().execute(&mut doc, Box::new(command));
+    let named = Named::new("Decimate", command.edit(), &doc);
+    History::default()
+        .apply(&mut doc, named)
+        .expect("the decimation fits the document");
     println!("applied in {:.2?}", t.elapsed());
 
     let format = gw_io::Format::from_name(output).expect("output extension: .ply, .spz or .splat");
