@@ -1079,12 +1079,14 @@ interface tool-control {
     hide-gizmo: func() -> result<_, string>;
 }
 
-// Work a panel asks of the GPU, whose answer comes a frame or more later,
-// once the GPU has read it back: to `answering.answered`, with the id the
-// request was given. Asked for during a panel's `update` or `answered`,
-// made once the call returns (dropped if it fails), on the document as its
-// edits left it; asked for at any other time, they fail. A request whose
-// panel isn't drawn waits until it is. Since 0.2.2.
+// Work a plugin asks of the GPU, and the ends of its jobs, whose answers
+// come a frame or more later: to `answering.answered`, with the id the
+// request was given. GPU work is asked for during `run-menu-item`, a
+// panel's `update`, `answered` or a tool's `input`, `key`, `picked` or
+// `gizmo-moved`, and made once the call returns (dropped if it fails), on
+// the document as its edits left it; asked for at any other time, it
+// fails. A panel's request waits until the panel is drawn; a tool's is
+// answered whether or not the tool is still active. Since 0.2.2.
 interface requests {
     use types.{shader};
 
@@ -1135,15 +1137,15 @@ interface requests {
     job-result: func(id: u64, start: u32, count: u32) -> result<list<u8>, string>;
 }
 
-// The answers to a panel's `requests`. Since 0.2.2.
+// The answers to a plugin's `requests`. Since 0.2.2.
 interface answering {
     use types.{action};
     use host.{document};
 
-    // The app answered request `id`: the GPU's work a panel asked for, or
-    // the end of a job. Read the answer with `requests.hits`, `values`,
-    // `job-ended` or `job-result` (only during this call). Answered like a panel's `update`: edits, a job and more
-    // requests can be asked for. A plugin that asks nothing never has it
+    // The app answered request `id`: GPU work, or the end of a job. Read
+    // the answer with `requests.hits`, `values`, `job-ended` or
+    // `job-result` (only during this call). Answered like a panel's
+    // `update`: edits, a job and more requests can be asked for. A plugin that asks nothing never has it
     // called. One function for every kind of answer, which it reads by
     // calling in: a new kind of request is new `requests` functions, and
     // this signature never changes.

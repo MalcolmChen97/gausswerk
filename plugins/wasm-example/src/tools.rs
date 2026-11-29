@@ -245,7 +245,7 @@ pub(crate) fn load_tool_settings(tool: String, saved: String) {
 fn keys(tool: &str) -> Vec<String> {
     let keys: &[&str] = match tool {
         "erase" => &["[", "]"],
-        box_select::ID => &["enter", "delete"],
+        box_select::ID => &["enter", "c", "delete"],
         // For the host's tests: one of the app's keys, one of its
         // shortcut letters, and keys a tool can't have.
         "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],

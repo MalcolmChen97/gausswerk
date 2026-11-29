@@ -1890,6 +1890,49 @@ fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
 }
 
 #[test]
+fn a_menu_items_gpu_work_is_asked_for_and_answered_through_the_frame_hook() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let label = "Count Brighter than Grey";
+    let mut actions = run_in_app(&mut registry, label, &doc).expect("it runs");
+    let asked: Vec<_> = (actions.iter())
+        .filter_map(|a| match a {
+            ToolAction::Ask {
+                asker: Asker::Hook(0),
+                id,
+                request: Request::Hits(filter),
+            } => Some((*id, filter.params[0][0])),
+            _ => None,
+        })
+        .collect();
+    let [(count, 0.5)] = asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    actions.clear();
+    // Splats 1, 2 and 33.
+    with_context(&doc, &mut actions, |mut ctx| {
+        ctx.set_asker(Some(Asker::Hook(0)));
+        let hook = &mut registry.frame_hooks_mut()[0];
+        hook.answered(count, Answer::Hits(vec![0b110, 0b10]), &mut ctx);
+    });
+    // The frame that sends its call, and the next, which does its answer.
+    for _ in 0..2 {
+        with_context(&doc, &mut actions, |mut ctx| {
+            frame_hooks_alone(&mut registry, &mut ctx)
+        });
+    }
+    let status = actions.iter().find_map(|a| match a {
+        ToolAction::Status(s) => Some(s.as_str()),
+        _ => None,
+    });
+    assert_eq!(status, Some("3 splats brighter than grey"));
+}
+
+#[test]
 fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -2334,6 +2377,35 @@ impl ToolApp {
             ToolAction::Select(step) => Some(step),
             _ => unreachable!(),
         }
+    }
+
+    /// The filters whose hits the plugin's frame hook asked for since the
+    /// last call, and their ids, to answer as the GPU would
+    /// ([`Self::answer_hook`]).
+    fn hook_hits(&mut self) -> Vec<(RequestId, f32)> {
+        let mut asked = Vec::new();
+        self.actions.retain(|a| match a {
+            ToolAction::Ask {
+                asker: Asker::Hook(0),
+                id,
+                request: Request::Hits(filter),
+            } => {
+                asked.push((*id, filter.params[0][0]));
+                false
+            }
+            _ => true,
+        });
+        asked
+    }
+
+    /// Hands the plugin's frame hook the answer to its request `id`, as
+    /// the app does.
+    fn answer_hook(&mut self, id: RequestId, answer: Answer) {
+        let hook = &mut self.registry.frame_hooks_mut()[0];
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            ctx.set_asker(Some(Asker::Hook(0)));
+            hook.answered(id, answer, &mut ctx);
+        });
     }
 
     /// The surface points asked for since the last call, and their ids,
@@ -2992,9 +3064,22 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
         .answer_pick(picks[0].1, Some(Vec3::ZERO));
     step_answered(&mut harness);
     assert!(gizmo_bounds(&harness).is_some());
+    // C counts what's inside with the same filter, asked for by the frame
+    // hook, whose answer the plugin hears even once the tool is left.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::C);
+    let asked = harness.state_mut().hook_hits();
+    let [(count, 4.0)] = asked[..] else {
+        panic!("asked for {asked:?}");
+    };
     harness.state_mut().tool().deactivate();
     step_answered(&mut harness);
     assert_eq!(gizmo_bounds(&harness), None);
+    // Splats 1, 2 and 33.
+    let mask = vec![0b110, 0b10];
+    harness.state_mut().answer_hook(count, Answer::Hits(mask));
+    step_answered(&mut harness);
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("3 splats in the box"));
 }
 
 #[test]

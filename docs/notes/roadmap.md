@@ -105,9 +105,9 @@ before a plugin gets rights it wasn't given.
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Sandboxed GPU requests are a panel's only: tools, menu items and jobs can't ask for hits
-  or values (a job's end and its result, from `ask-job-ended` and `hand-back`, come to
-  any of them), and there's no views job (`run_view_job`; `plugin-gpu.md`, seam 1).
+- Sandboxed jobs can't ask the GPU for hits or values (menu items, panels and tools can,
+  and hear a job's end with its result), and there's no views job (`run_view_job`;
+  `plugin-gpu.md`, seam 1).
 - An open step (`sandboxed-plugin-gaps.md`): edits that can be replaced until committed,
   previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
   natively too.

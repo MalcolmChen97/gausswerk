@@ -1,20 +1,20 @@
 //! A plugin's requests of the app (the `requests` interface of
 //! `wit/gausswerk.wit`) and their answers (`answering`).
 //!
-//! GPU work asked for during a panel's `update` or `answered` is kept in
-//! the store with the id the plugin is given, and goes with the call's
-//! reply to the frame hook, which hands it to the panel that asked
-//! ([`crate::Instance::asks`]). The panel asks the app for it from its
-//! `ui`, where the app knows who is asking, and takes the answer in
-//! [`gw_plugin_api::Panel::answered`], which calls the plugin's
-//! `answered` with it lent to the store for the call ([`answering`]).
+//! GPU work asked for during a call is kept in the store with the id the
+//! plugin is given, and goes with the call's reply. A panel's goes to the
+//! panel that asked ([`crate::Instance::asks`]), which asks the app for it
+//! from its `ui`, where the app knows who is asking, and takes the answer
+//! in [`gw_plugin_api::Panel::answered`]. A menu item gets no answers and a
+//! tool none once it's left, so theirs, and those made while answering the
+//! frame hook, go to the frame hook, which asks for them
+//! ([`gw_plugin_api::FrameHook::answered`]). Either calls the plugin's
+//! `answered` with the answer lent to the store for the call
+//! ([`answering`]).
 //!
 //! A job's end (`ask-job-ended`) goes with the job the call started, and
 //! the frame hook asks for it once the job has: every job is the
-//! plugin's, whoever started it, so its answer comes to the hook
-//! ([`gw_plugin_api::FrameHook::answered`]), and so does the GPU work
-//! `answered` asks for then.
-
+//! plugin's, whoever started it, so its answer comes to the hook too.
 use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{JobOutcome, Request, Values};
 
@@ -27,7 +27,8 @@ use crate::host::{State, span};
 /// The most requests one call may make.
 const MAX_ASKS: usize = 16;
 
-const NOT_NOW: &str = "GPU work can only be asked for during a panel's `update` or `answered`";
+const NOT_NOW: &str = "GPU work can only be asked for during `run-menu-item`, `update`, `answered` \
+                       and a tool's `input`, `key`, `picked` or `gizmo-moved`";
 
 /// An answer, as the plugin reads it.
 #[derive(Debug)]

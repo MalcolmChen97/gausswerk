@@ -1211,7 +1211,9 @@ impl Instance {
     /// Runs menu item `id` on `doc`, and sends the answer to the frame
     /// hook; `label` tags a failure.
     fn ask_menu_item(&self, label: &str, id: &str, doc: &Document) {
-        self.run_menu_item(id, doc, self.answers.deliver(label, false));
+        // What it asks the GPU for is asked by the frame hook: a menu item
+        // gets no answers.
+        self.run_menu_item(id, doc, self.answers.deliver_as(label, false, true));
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.
@@ -1225,7 +1227,7 @@ impl Instance {
         let (panel, event) = (panel.to_owned(), event.clone());
         let call = move |Running { store, panels, .. }: &mut Running, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
-            allowing_panel(store, |store| {
+            allowing(store, |store| {
                 engine::now(panels.call_update(store, &panel, &event, doc))
             })
         };
@@ -1257,7 +1259,7 @@ impl Instance {
                 .as_ref()
                 .expect("only plugins that take answers ask");
             requests::answering(store, id, answer, |store| {
-                allowing_panel(store, |store| {
+                allowing(store, |store| {
                     engine::now(answering.call_answered(store, id, doc))
                 })
             })
@@ -1266,9 +1268,9 @@ impl Instance {
     }
 
     /// Keeps the requests `reply` made, for panel `title` to ask for (or
-    /// the frame hook, if `to_hook`); dropped if the plugin doesn't take
-    /// answers.
-    fn keep_asks(&self, title: &str, to_hook: bool, reply: &mut Reply) {
+    /// the frame hook, if `to_hook`, about `title`); dropped if the plugin
+    /// doesn't take answers.
+    pub(crate) fn keep_asks(&self, title: &str, to_hook: bool, reply: &mut Reply) {
         let asks = std::mem::take(&mut reply.asks);
         if self.takes_answers {
             let asks = asks.into_iter().map(|(id, r)| (title.to_owned(), id, r));
@@ -1606,11 +1608,12 @@ impl Instance {
             let Some(answer) = pending.try_take() else {
                 return true;
             };
+            // What it asked the GPU for too: the tool is gone.
             self.answers.send(Answer {
                 from: name.clone(),
                 reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
                 one_step: false,
-                to_hook: false,
+                to_hook: true,
             });
             false
         });
@@ -1937,28 +1940,22 @@ impl MenuItem for WasmMenuItem {
     }
 }
 
-/// Calls `f` (`run-menu-item` or `update`) with `start-job` and edits
-/// allowed.
+/// Calls `f` (`run-menu-item`, a panel's `update` or `answered`) with
+/// `start-job`, edits and requests of the GPU allowed.
 fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
 ) -> engine::Result<Result<R, String>> {
     job::allowing(store, |store| {
-        edit::allowing(store, |store| app_control::allowing(store, f))
+        edit::allowing(store, |store| {
+            app_control::allowing(store, |store| requests::allowing(store, f))
+        })
     })
 }
 
-/// Calls `f` (a panel's `update` or `answered`) with `start-job`, edits
-/// and requests of the GPU allowed.
-fn allowing_panel<R>(
-    store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
-    allowing(store, |store| requests::allowing(store, f))
-}
-
 /// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
-/// `start-job`, edits, picks, previews and gizmos allowed.
+/// `start-job`, edits, requests of the GPU, picks, previews and gizmos
+/// allowed.
 fn allowing_tool<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,

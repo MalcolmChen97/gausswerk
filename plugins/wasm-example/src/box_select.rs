@@ -2,7 +2,8 @@
 //! (`pick-surface`) and moved, turned and sized with a gizmo the app draws
 //! and drags (`show-gizmo`, its drags coming to `gizmo-moved`). Enter
 //! selects the splats inside it, with a GPU filter that has the box as its
-//! parameters; Delete takes the box away.
+//! parameters; C counts them with the same filter (`ask-hits`), its
+//! answer coming to `answered`; Delete takes the box away.
 
 use std::sync::Mutex;
 
@@ -15,9 +16,10 @@ use crate::exports::gausswerk::plugin::tools::{
 use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
 };
+use crate::gausswerk::plugin::requests::ask_hits;
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
 use crate::tools::scene_line;
-use crate::widget;
+use crate::{read_hits, thousands, widget};
 
 pub const ID: &str = "box";
 
@@ -56,6 +58,8 @@ struct BoxTool {
     /// How the scene was seen at the last pointer event, to size a new
     /// box.
     camera: Option<Camera>,
+    /// The id of the count asked for last, until it's answered.
+    counting: Option<u64>,
 }
 
 static BOX: Mutex<BoxTool> = Mutex::new(BoxTool {
@@ -63,6 +67,7 @@ static BOX: Mutex<BoxTool> = Mutex::new(BoxTool {
     mode: 0,
     stale: false,
     camera: None,
+    counting: None,
 });
 
 pub fn info() -> ToolInfo {
@@ -73,7 +78,7 @@ pub fn info() -> ToolInfo {
         icon: Some("cube".into()),
         hint: Some(
             "Click the surface to place a box, drag its gizmo to move, turn or size it · \
-             Enter: select what's inside · Delete: remove it"
+             Enter: select what's inside · C: count it · Delete: remove it"
                 .into(),
         ),
         shortcut: None,
@@ -102,7 +107,11 @@ pub fn key(event: KeyEvent) -> Result<Response, String> {
     let mut actions = Vec::new();
     match (event.pressed, event.key.as_str(), tool.placed) {
         (true, "enter", Some(placed)) => actions.push(select_inside(&placed, event.mode)),
-        (true, "enter", None) => actions.push(Action::Status("Place a box first".into())),
+        (true, "c", Some(placed)) => {
+            tool.counting = Some(ask_hits(&inside(&placed))?);
+            actions.push(Action::Status("Counting...".into()));
+        }
+        (true, "enter" | "c", None) => actions.push(Action::Status("Place a box first".into())),
         (true, "delete", Some(_)) => {
             tool.placed = None;
             hide_gizmo()?;
@@ -249,8 +258,27 @@ fn rotate((w, x, y, z): (f32, f32, f32, f32), v: [f32; 3]) -> (f32, f32, f32) {
     )
 }
 
+/// The count of splats in the box, if `id` is the one asked for last.
+/// Answered whether the tool is still active or not.
+pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
+    let mut tool = BOX.lock().unwrap();
+    if tool.counting != Some(id) {
+        return None;
+    }
+    tool.counting = None;
+    Some(read_hits(id).map(|hits| {
+        let n = thousands(hits.len() as u32);
+        vec![Action::Status(format!("{n} splats in the box"))]
+    }))
+}
+
 /// Selects the splats inside the box, on the GPU.
 fn select_inside(placed: &GizmoTransform, mode: SelectionMode) -> Action {
+    Action::SelectByFilter((inside(placed), mode, "Box Select 3D".into()))
+}
+
+/// The filter that keeps the splats inside the box.
+fn inside(placed: &GizmoTransform) -> Shader {
     // The box's axes in the scene; its inverse turns back along them and
     // divides by its scale: row k is axis k / scale k, and the move.
     let (tx, ty, tz) = placed.translation;
@@ -268,11 +296,10 @@ fn select_inside(placed: &GizmoTransform, mode: SelectionMode) -> Action {
             (ax, ay, az, -(ax * tx + ay * ty + az * tz))
         })
         .collect();
-    let shader = Shader {
+    Shader {
         source: INSIDE.into(),
         params,
-    };
-    Action::SelectByFilter((shader, mode, "Box Select 3D".into()))
+    }
 }
 
 /// Where the camera is: the view matrix (world to view, column by

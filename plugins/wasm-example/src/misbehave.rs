@@ -12,12 +12,39 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{hand_back, start_job};
-use crate::gausswerk::plugin::requests::ask_job_ended;
-use crate::gausswerk::plugin::types::Action;
-use crate::{PLAIN, widget};
+use crate::gausswerk::plugin::requests::{ask_hits, ask_job_ended};
+use crate::gausswerk::plugin::types::{Action, Shader};
+use crate::{PLAIN, read_hits, widget};
 
 /// How often the Views panel was asked for its widgets.
 static VIEWS: AtomicU32 = AtomicU32::new(0);
+
+/// The id of the count Count Brighter than Grey asked for last.
+static COUNTING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// A menu item's GPU work: it gets no answers, so the frame hook asks for
+/// it, and the answer comes to `answered` all the same.
+pub fn count_brighter() -> Result<Vec<Action>, String> {
+    let grey = Shader {
+        source: crate::BRIGHTER.into(),
+        params: vec![(0.5, 0.0, 0.0, 0.0)],
+    };
+    *COUNTING.lock().unwrap() = Some(ask_hits(&grey)?);
+    Ok(Vec::new())
+}
+
+/// The count, if `id` is the one asked for last.
+pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
+    let mut counting = COUNTING.lock().unwrap();
+    if *counting != Some(id) {
+        return None;
+    }
+    *counting = None;
+    Some(read_hits(id).map(|hits| {
+        let n = hits.len();
+        vec![Action::Status(format!("{n} splats brighter than grey"))]
+    }))
+}
 
 /// The New Widgets panel's state.
 struct Widgets {
