@@ -31,7 +31,8 @@ pub mod primitive;
 pub mod progress;
 pub mod scene_geometry;
 pub mod scene_setup;
-pub mod selection;
+mod selection;
+mod set_splats;
 mod sh;
 pub mod sh_bands;
 pub mod soft;
@@ -55,9 +56,10 @@ pub use layer::{
     RemoveLayer, SetLayer, SetLayerOrder, boxed, select_layer,
 };
 pub use selection::{
-    ClearFlag, DepthLimit, FlagSelected, SelectionChange, SelectionMode, SelectionShape,
-    ShaderColors, ShaderFilter, ShaderValues,
+    ClearFlag, DepthLimit, FlagSelected, PixelBounds, SelectionChange, SelectionMode,
+    SelectionShape, ShaderColors, ShaderFilter, ShaderValues, rasterize_polygon,
 };
+pub use set_splats::SplatValues;
 pub use state::{SplatState, StateFlags};
 pub use transform::{TransformSplats, Trs, transform_command};
 pub use undo_check::{assert_edit_undoes, assert_undoes};

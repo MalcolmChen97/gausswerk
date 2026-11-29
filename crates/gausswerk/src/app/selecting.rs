@@ -10,7 +10,7 @@ use eframe::{egui, egui_wgpu};
 use gw_core::faces::{self, FaceChange, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
-use gw_core::{Batch, Command, Document, SelectionChange, SelectionMode, SelectionShape, boxed};
+use gw_core::{Batch, Document, SelectionChange, SelectionMode, SelectionShape, boxed};
 use gw_plugin_api::{SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{HighlightFaces, SelectionRequest};
 
@@ -203,27 +203,31 @@ impl GausswerkApp {
         let Some(doc) = &self.document else {
             return;
         };
-        let command: Option<Box<dyn Command>> = match pending.tool {
-            Some(tool) => self.registry.tools_mut().get_mut(tool).and_then(|t| {
-                let faces = pending.faces.as_ref().map(FaceStroke::hits);
-                t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
-            }),
+        self.selecting.amendable = None;
+        let made = match pending.tool {
+            Some(tool) => {
+                let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
+                    let faces = pending.faces.as_ref().map(FaceStroke::hits);
+                    t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
+                });
+                named.is_some_and(|named| self.can_edit() && self.apply_edit(named))
+            }
             None => {
                 let faces = pending.faces.as_ref().and_then(|f| {
                     FaceChange::from_hits(&*pending.label, doc, &f.hits(), pending.mode)
                 });
                 let splats = SelectionChange::from_hits(&*pending.label, doc, &hits, pending.mode);
-                Batch::of(&pending.label, [boxed(splats), boxed(faces)])
+                match Batch::of(&pending.label, [boxed(splats), boxed(faces)]) {
+                    Some(command) if self.can_edit() => {
+                        self.execute(command);
+                        true
+                    }
+                    _ => false,
+                }
             }
         };
-        self.selecting.amendable = None;
-        if let Some(command) = command
-            && self.can_edit()
-        {
-            self.execute(command);
-            if let (Some(key), Some(doc)) = (pending.amend, &self.document) {
-                self.selecting.amendable = Some((key, doc.id(), doc.revision()));
-            }
+        if made && let (Some(key), Some(doc)) = (pending.amend, &self.document) {
+            self.selecting.amendable = Some((key, doc.id(), doc.revision()));
         }
         // The next stroke may take its geometry (see `FaceStroke::reusable`).
         self.selecting.last_face_stroke = pending.faces;

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use gw_core::attributes::{Sample, Similarity};
 use gw_core::faces::FaceHits;
-use gw_core::{Command, Document, SelectionMode, SelectionShape};
+use gw_core::{Document, Named, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
     EditorContext, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
@@ -351,12 +351,7 @@ impl Tool for SimilarSelect {
         }
     }
 
-    fn receive_hits(
-        &mut self,
-        hits: &[u32],
-        _faces: &FaceHits,
-        doc: &Document,
-    ) -> Option<Box<dyn Command>> {
+    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
         let Sampling { mode, view } = self.sampling.take()?;
         let mut indices = Vec::new();
         for (w, &word) in hits.iter().enumerate() {

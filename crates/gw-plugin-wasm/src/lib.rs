@@ -74,8 +74,9 @@ use std::time::Duration;
 
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::selection::SelectionChange;
-use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter, Snapshot};
+use gw_plugin_api::gw_core::{
+    Base, Document, Named, SelectionMode, ShaderColors, ShaderFilter, Snapshot,
+};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
 #[cfg(not(wcmp))]
 use wasmtime::component::InstancePre;
@@ -1144,13 +1145,13 @@ impl Instance {
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
     ) {
         self.changed();
-        let made_on = doc.id();
+        let base = Base::of(doc);
         let call = move |running: &mut Running, doc| {
             let returned = f(running, doc)?;
             // Taken now, with the answer they belong to: the store's next
             // call starts with none. (A failed call leaves none: see
             // `edit::allowing`.)
-            let asked = Reply::take(Vec::new(), made_on, &mut running.store);
+            let asked = Reply::take(Vec::new(), base, &mut running.store);
             // `..asked`: the rest of the fields (the edits, the job) from
             // `asked`.
             Ok(returned.map(|actions| Reply { actions, ..asked }))
@@ -1228,27 +1229,35 @@ impl Instance {
         })
     }
 
-    /// Does what a call asked for: its edits, then its actions, then what
-    /// it asked of the app, then the job it started, if any; and says whether it started one. Its
-    /// commands go after `commands`, those made earlier in the frame.
-    fn finish(
-        &self,
-        reply: Reply,
-        ctx: &mut EditorContext<'_>,
-        commands: &mut edit::Commands<'_>,
-    ) -> bool {
+    /// Does what a call asked for: its edits, each an undo step of its own,
+    /// then its actions, then what it asked of the app, then the job it
+    /// started, if any; and says whether it started one. Its edits are made
+    /// after those asked for earlier in the frame.
+    fn finish(&self, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
         let Reply {
             actions,
             edits,
             job,
             requests,
-            ..
+            base,
         } = reply;
+        let len = ctx.document().splats().len() + edit::added(&edits);
+        let named = |edit::Labeled { label, edit }| Named {
+            name: label,
+            edit,
+            base,
+        };
         for edit in edits {
-            ctx.execute(commands.edit(edit));
+            ctx.edit_named(named(edit));
         }
         for action in actions {
-            apply(action, ctx, commands);
+            match action {
+                Action::Select((indices, mode, label)) => {
+                    ctx.edit_named(named(edit::select(indices, mode.into(), label, len)));
+                }
+                Action::Status(message) => ctx.set_status(message),
+                gpu => apply_gpu(gpu, ctx),
+            }
         }
         for request in requests {
             app_control::apply(request, ctx);
@@ -1270,7 +1279,7 @@ impl Instance {
         doc: &Document,
         call: Box<ToolCall>,
     ) -> Pending<tool::ToolAnswer> {
-        let made_on = doc.id();
+        let base = Base::of(doc);
         let f = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
@@ -1284,7 +1293,7 @@ impl Instance {
                         marks,
                     }) => {
                         let asked = tool::take(store);
-                        let reply = Reply::take(actions, made_on, store);
+                        let reply = Reply::take(actions, base, store);
                         Ok(tool::ToolReply {
                             marks,
                             stroke,
@@ -1388,7 +1397,7 @@ impl Instance {
     /// makes what it asks for, as one undo step.
     fn ask_hits(&self, name: &str, tool: &str, hits: Vec<u32>, doc: &Document) {
         self.changed();
-        let (tool, made_on) = (tool.to_owned(), doc.id());
+        let (tool, base) = (tool.to_owned(), Base::of(doc));
         let call = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
@@ -1402,7 +1411,7 @@ impl Instance {
                 edits: edit::take(store),
                 job: None,
                 requests: app_control::take(store),
-                made_on,
+                base,
             }))
         };
         let deliver = self.answers.deliver(name, true);
@@ -1861,23 +1870,9 @@ fn allowing_tool<R>(
     allowing(store, |store| tool::allowing(store, f))
 }
 
-/// Does what `action` asks, as a compiled-in plugin would; its selection
-/// after the `commands` before it.
-fn apply(action: Action, ctx: &mut EditorContext<'_>, commands: &mut edit::Commands<'_>) {
-    match action {
-        Action::Select((indices, mode, label)) => {
-            if let Some(command) = commands.select(indices, mode.into(), label) {
-                ctx.execute(command);
-            }
-        }
-        Action::Status(message) => ctx.set_status(message),
-        gpu => apply_gpu(gpu, ctx),
-    }
-}
-
 /// Does what a GPU action (`select-by-filter`, `set-splat-colors`) asks.
 /// Also for those a job or a tool's hits asked for, done once their edit
-/// is made (see `edit::Outcome`). Other actions are left to [`apply`].
+/// is made (see `edit::Outcome`). Other actions are left to the caller.
 fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
     match action {
         Action::SelectByFilter((shader, mode, label)) => {
@@ -1892,24 +1887,6 @@ fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
         }
         Action::Select(_) | Action::Status(_) => {}
     }
-}
-
-/// The edit that combines the splats at `indices` with the selection as
-/// `mode` says; indices past the end are ignored. `None` if nothing changes.
-pub fn selection_change(
-    doc: &Snapshot,
-    indices: &[u32],
-    mode: SelectionMode,
-    label: String,
-) -> Option<SelectionChange> {
-    let n = doc.states().len();
-    let mut hit = vec![false; n];
-    for &i in indices {
-        if let Some(h) = hit.get_mut(i as usize) {
-            *h = true;
-        }
-    }
-    SelectionChange::from_fn(label, doc, |i, selected| mode.combine(selected, hit[i]))
 }
 
 fn shader_parts(shader: Shader) -> (Arc<str>, Vec<[f32; 4]>) {

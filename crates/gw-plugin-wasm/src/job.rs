@@ -17,7 +17,7 @@ use std::sync::Arc;
 use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
-use crate::edit::{self, Edit};
+use crate::edit::{self, Labeled};
 use crate::host;
 use crate::host::State;
 use crate::{Action, Template};
@@ -36,7 +36,7 @@ pub(crate) struct JobRequest {
 }
 
 /// What a job asked for: its actions and edits.
-pub(crate) type Asked = (Vec<Action>, Vec<Edit>);
+pub(crate) type Asked = (Vec<Action>, Vec<Labeled>);
 
 /// Where a job's progress goes.
 pub(crate) enum Reporting {
@@ -304,10 +304,10 @@ impl Template {
 /// the editor's context, and its last status as the message. `doc` is the
 /// snapshot it ran on, the same as the app's document when the job's
 /// output is applied.
-fn output(name: &str, actions: Vec<Action>, edits: Vec<Edit>, doc: &Snapshot) -> JobOutput {
+fn output(name: &str, actions: Vec<Action>, edits: Vec<Labeled>, doc: &Snapshot) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {
-        command: outcome.command,
+        edit: outcome.edit.map(|Labeled { label, edit }| (label, edit)),
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
         ..Default::default()
     };

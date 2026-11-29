@@ -17,17 +17,17 @@
 //!   frame hook when it's deactivated, which makes their edits only.
 //!
 //! The user may edit while a plugin works, so an answer may come for an
-//! older revision of the document. Its edits are worked out against the
-//! document as it is when they're made (indices that are gone are
-//! skipped), as those of answers made in one frame always were; one made
-//! on another document (a file opened since) is dropped.
+//! older revision of the document. Its edits are made against the document
+//! as it is then, as those of answers made in one frame always were, with
+//! the revision the call saw as their base: one an undo since made stale is
+//! refused (`History::apply`). One made on another document (a file opened
+//! since) is dropped.
 
 use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::engine::Store;
-use gw_plugin_api::gw_core::Document;
-use gw_plugin_api::gw_core::mesh::Id;
+use gw_plugin_api::gw_core::{Base, Document, Named};
 use gw_plugin_api::{EditorContext, FrameHook, egui};
 
 use crate::bindings::gausswerk::plugin::types::Action;
@@ -39,31 +39,31 @@ use crate::{CallError, Instance, app_control, apply_gpu, edit, job};
 /// the host while it ran.
 pub(crate) struct Reply {
     pub actions: Vec<Action>,
-    pub edits: Vec<edit::Edit>,
+    pub edits: Vec<edit::Labeled>,
     pub job: Option<JobRequest>,
     /// What it asked of the app.
     pub requests: Vec<app_control::Request>,
-    /// The document the call was made on.
-    pub made_on: Id,
+    /// The document the call was made on, as it was.
+    pub base: Base,
 }
 
 impl Reply {
     /// `actions`, with the edits and job the call that returned them asked
     /// for, taken out of `store`, so the next call starts with none.
-    pub fn take(actions: Vec<Action>, made_on: Id, store: &mut Store<State>) -> Self {
+    pub fn take(actions: Vec<Action>, base: Base, store: &mut Store<State>) -> Self {
         Self {
             actions,
             edits: edit::take(store),
             job: job::take(store),
             requests: app_control::take(store),
-            made_on,
+            base,
         }
     }
 
     /// Whether it's for `doc`: not made on a document since closed. Its
     /// edits would be worked out on another scene.
     pub fn is_for(&self, doc: &Document) -> bool {
-        self.made_on == doc.id()
+        self.base.document == doc.id()
     }
 }
 
@@ -226,11 +226,10 @@ impl FrameHook for WasmFrameHook {
         }
         instance.refresh_settings();
         instance.adopt_left_answers();
-        // A copy of the reference, so `commands` doesn't borrow `ctx`: the
-        // frame's answers are made one after the other, each against the
-        // document as those before it left it.
+        // A copy of the reference, so `doc` doesn't borrow `ctx`. The
+        // frame's edits are made after it, one after the other, each against
+        // the document as those before it left it.
         let doc = ctx.document();
-        let mut commands = edit::Commands::new(doc);
         // Answers wait while edits can't be made (they'd be dropped), and
         // after one that starts a job, which keeps them from being made
         // until it ends.
@@ -246,11 +245,16 @@ impl FrameHook for WasmFrameHook {
                         actions,
                         edits,
                         requests,
+                        base,
                         ..
                     } = reply;
                     let done = edit::outcome(&answer.from, actions, edits, doc);
-                    if let Some(command) = done.command {
-                        ctx.execute(command);
+                    if let Some(edit::Labeled { label, edit }) = done.edit {
+                        ctx.edit_named(Named {
+                            name: label,
+                            edit,
+                            base,
+                        });
                     }
                     if let Some(status) = done.status {
                         ctx.set_status(status);
@@ -265,7 +269,7 @@ impl FrameHook for WasmFrameHook {
                     }
                 }
                 Ok(reply) => {
-                    if instance.finish(reply, ctx, &mut commands) {
+                    if instance.finish(reply, ctx) {
                         break;
                     }
                 }

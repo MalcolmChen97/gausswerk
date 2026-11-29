@@ -428,7 +428,10 @@ to the open step (see "In the WIT"), not to requests.
 4. Point `gw-plugin-wasm` at `gw_core::Edit`, and delete its own edits. `Tool::receive_hits`
    then returns a `Named`, and paint, Select Similar and Transform Nodes make edits there. Add an
    `editing` function for each kind it lacks, shaped as "One shape on both sides"
-   says (additive: a patch version each).
+   says (additive: a patch version each). A call's edits name the document the call saw
+   as their base, handed over with `ctx.edit_named` once its answer comes; the host
+   leaves out indices past the end, as the WIT promises, so `Splats::Indices` can stay
+   strict for compiled-in plugins.
 5. Make `Command` private to `gw-core`, remove `ToolAction::Execute` and
    `EditorContext::execute`, and add the conventions check that every `Edit` variant has
    its WIT function. `docs/plugins.md` and CHANGELOG.md's `**Breaking: ...**` line

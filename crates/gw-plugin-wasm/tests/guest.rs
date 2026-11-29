@@ -14,13 +14,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
-use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
-// Renamed: `Command` is std's process builder here.
-use gw_plugin_api::gw_core::Command as Edit;
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
+use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{
-    Document, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
+    Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
     Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError, JobOutput,
@@ -31,7 +29,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
-    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, selection_change, wait_for_calls,
+    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,
 };
 
 const SPLATS: usize = 150_000;
@@ -157,10 +155,29 @@ fn a_plugin_reads_layers_states_and_the_scale() {
 fn make_edits(actions: &mut Vec<ToolAction>, doc: &mut Document) {
     for action in std::mem::take(actions) {
         match action {
-            ToolAction::Execute(mut edit) => edit.apply(doc),
+            ToolAction::Edit(named) => {
+                make(named, doc);
+            }
             other => actions.push(other),
         }
     }
+}
+
+/// Makes `named` on `doc` as the app would, in a history of its own,
+/// which is returned to undo it with.
+fn make(named: Named, doc: &mut Document) -> History {
+    let mut history = History::default();
+    let name = named.name.clone();
+    history
+        .apply(doc, named)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    history
+}
+
+/// The edit a job's output asks for, made on `doc`: its history.
+fn make_output(output: &mut JobOutput, doc: &mut Document) -> History {
+    let (name, edit) = output.edit.take().expect("an edit");
+    make(Named::new(name, edit, doc), doc)
 }
 
 /// The notices among `actions`.
@@ -294,8 +311,13 @@ fn a_plugin_reads_the_document_in_chunks_and_asks_for_a_selection() {
     assert_eq!(indices, &expected);
     assert_eq!(status, &format!("{} faint splats", expected.len()));
     assert_eq!(label, "Select Faint Splats");
-    let change = selection_change(&doc, indices, SelectionMode::Set, label.clone());
-    assert_eq!(change.map(|c| c.len()), Some(expected.len()));
+    let mut doc = doc;
+    let select = gw_plugin_api::gw_core::Edit::Select {
+        splats: gw_plugin_api::gw_core::Splats::Indices(indices.clone()),
+        mode: SelectionMode::Set,
+    };
+    make(Named::new(label.clone(), select, &doc), &mut doc);
+    assert_eq!(doc.selected_count(), expected.len());
 }
 
 #[test]
@@ -321,16 +343,6 @@ fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
     };
     assert!(colors(&plugin));
     assert!(!colors(&plugin));
-}
-
-#[test]
-fn selections_combine_with_the_current_one_and_ignore_bad_indices() {
-    let mut doc = document();
-    doc.set_flags(&[4], SplatState::SELECTED, true);
-    let change = selection_change(&doc, &[4, 5, u32::MAX], SelectionMode::Subtract, "x".into());
-    // Only splat 4 flips back.
-    assert_eq!(change.map(|c| c.len()), Some(1));
-    assert!(selection_change(&doc, &[0], SelectionMode::Add, "x".into()).is_none());
 }
 
 #[test]
@@ -559,16 +571,16 @@ fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes
 
     let mut doc = document();
     let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
-    let mut command = actions
+    let named = actions
         .into_iter()
         .find_map(|a| match a {
-            ToolAction::Execute(command) => Some(command),
+            ToolAction::Edit(named) => Some(named),
             _ => None,
         })
         .expect("an edit");
-    command.apply(&mut doc);
+    let mut history = make(named, &mut doc);
     assert_eq!(doc.selected_count(), SPLATS / 3 - 1);
-    command.revert(&mut doc);
+    history.undo(&mut doc);
     assert_eq!(doc.selected_count(), 0);
 
     let actions = run_in_app(&mut registry, "Panic", &doc).unwrap();
@@ -616,7 +628,7 @@ fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
         frame_hooks_alone(&mut registry, &mut ctx)
     });
     let edits = |actions: &[ToolAction]| {
-        let edit = |a: &&ToolAction| matches!(a, ToolAction::Execute(_));
+        let edit = |a: &&ToolAction| matches!(a, ToolAction::Edit(_));
         actions.iter().filter(edit).count()
     };
     assert_eq!(edits(&actions), 1);
@@ -746,7 +758,7 @@ fn an_answer_wakes_the_ui() {
     send_calls(&mut registry, &ui, Some(&doc));
     assert!(ui.has_requested_repaint(), "woken by the answer");
     let actions = frame(&ui, &mut registry);
-    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
 }
 
 /// An answer made on a document closed since (another file opened) is
@@ -778,7 +790,7 @@ fn an_answer_for_a_closed_document_is_dropped() {
             frame_hooks_alone(&mut registry, &mut ctx)
         });
     }
-    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
 }
 
 /// A plugin's panel in a window of its own, as the app's dock would show
@@ -839,8 +851,8 @@ impl App {
     /// The edits asked for so far, applied to the document.
     fn apply_edits(&mut self) {
         for action in self.actions.drain(..) {
-            if let ToolAction::Execute(mut command) = action {
-                command.apply(&mut self.doc);
+            if let ToolAction::Edit(named) = action {
+                make(named, &mut self.doc);
             }
         }
     }
@@ -1506,7 +1518,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
 
     // Only that file's instance stopped: the plugin carries on.
     let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
-    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
+    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Edit(_)))));
 }
 
 /// On wcmp a format's call over its time limit can't be stopped, but it
@@ -1544,7 +1556,7 @@ fn a_format_over_its_time_limit_fails_once_it_returns_on_wcmp() {
         );
     }
     let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
-    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Execute(_)))));
+    assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Edit(_)))));
 }
 
 /// The job a menu item or panel asked the app for, if any.
@@ -1626,13 +1638,12 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     let job = take_job(&mut app.actions).expect("a job asked for");
     assert_eq!(job.name, "Select Isolated Splats");
     let handle = job.handle.clone();
-    let Ok(output) = run_job(job, None) else {
+    let Ok(mut output) = run_job(job, None) else {
         panic!("the job fails");
     };
     assert_eq!(handle.fraction(), 1.0);
     assert_eq!(output.message, "1 isolated splats");
-    let mut command = output.command.expect("an edit");
-    command.apply(&mut app.doc);
+    make_output(&mut output, &mut app.doc);
     assert_eq!(app.doc.selected_count(), 1);
     assert!(app.doc.states()[10].is_selected());
 }
@@ -1673,12 +1684,11 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     }
 
     // Its edit, then its GPU work in the order asked, then its status.
-    let Ok(output) = run_job(job("GPU Job", &doc), None) else {
+    let Ok(mut output) = run_job(job("GPU Job", &doc), None) else {
         panic!("the job fails");
     };
     assert_eq!(output.message, "GPU work asked for");
-    let mut command = output.command.expect("an edit");
-    command.apply(&mut doc);
+    make_output(&mut output, &mut doc);
     assert!(doc.states()[3].is_deleted());
     let follow_up = output.follow_up.expect("GPU work to do");
     let mut actions = Vec::new();
@@ -1699,7 +1709,7 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     // Only the jobs' own instances stopped.
     let doc = document();
     let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
-    assert!(actions.iter().any(|a| matches!(a, ToolAction::Execute(_))));
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
 }
 
 #[test]
@@ -1727,7 +1737,7 @@ fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
     let Ok(output) = run_job(job, None) else {
         panic!("the job fails");
     };
-    assert!(output.command.is_none(), "no edit");
+    assert!(output.edit.is_none(), "no edit");
     let mut actions = Vec::new();
     let follow_up = output.follow_up.expect("GPU work to do");
     with_context(&doc, &mut actions, |mut ctx| follow_up(&mut ctx));
@@ -1756,33 +1766,33 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     );
 }
 
-/// Runs the menu item labelled `label` the way the app does, and applies
-/// the edits it asks for to `doc`, in order, as the app would. Returns
-/// them, to be undone, and the status it leaves.
+/// Runs the menu item labelled `label` the way the app does, and makes
+/// the edits it asks for on `doc`, in order, as the app would. Returns
+/// the history they're in, to be undone, and the status it leaves.
 fn edit_in_app(
     registry: &mut Registry,
     label: &str,
     doc: &mut Document,
-) -> (Vec<Box<dyn Edit>>, Option<String>) {
+) -> (History, Option<String>) {
     let actions = run_in_app(registry, label, doc).expect("it runs");
-    let (mut commands, mut status) = (Vec::new(), None);
+    let (mut history, mut status) = (History::default(), None);
     for action in actions {
         match action {
-            ToolAction::Execute(mut command) => {
-                command.apply(doc);
-                commands.push(command);
+            ToolAction::Edit(named) => {
+                let name = named.name.clone();
+                history
+                    .apply(doc, named)
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
             }
             ToolAction::Status(s) => status = Some(s),
             _ => {}
         }
     }
-    (commands, status)
+    (history, status)
 }
 
-fn undo(commands: Vec<Box<dyn Edit>>, doc: &mut Document) {
-    for mut command in commands.into_iter().rev() {
-        command.revert(doc);
-    }
+fn undo(mut history: History, doc: &mut Document) {
+    while history.undo(doc) {}
 }
 
 #[test]
@@ -1800,7 +1810,7 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     assert_eq!(status.as_deref(), Some("49,999 faint splats deleted"));
     assert_eq!(doc.state_counts().deleted, faint);
     assert!(doc.states()[3].is_deleted() && !doc.states()[0].is_deleted());
-    assert_eq!(done[0].name(), "Delete Faint Splats");
+    assert_eq!(done.undo_name(), Some("Delete Faint Splats"));
     undo(done, &mut doc);
     assert_eq!(doc.state_counts().deleted, 0);
 
@@ -1851,7 +1861,7 @@ fn edits_are_made_in_order_and_checked_first() {
     assert_eq!(doc.selected_count(), 0);
 
     let (done, status) = edit_in_app(&mut registry, "Bad Edit", &mut doc);
-    assert!(done.is_empty());
+    assert_eq!(done.done_names().count(), 0);
     let status = status.unwrap();
     assert!(
         status.contains("2 values in `opacities` for 3 splats"),
@@ -1881,15 +1891,14 @@ fn a_job_deletes_splats_once_its_done() {
     let job = take_job(&mut app.actions).expect("a job asked for");
     // Not before it's done.
     assert_eq!(app.doc.state_counts().deleted, 0);
-    let Ok(output) = run_job(job, None) else {
+    let Ok(mut output) = run_job(job, None) else {
         panic!("the job fails");
     };
     assert_eq!(output.message, "1 isolated splats deleted");
-    let mut command = output.command.expect("an edit");
-    command.apply(&mut app.doc);
+    let mut history = make_output(&mut output, &mut app.doc);
     assert!(app.doc.states()[10].is_deleted());
     assert_eq!(app.doc.state_counts().deleted, 1);
-    command.revert(&mut app.doc);
+    history.undo(&mut app.doc);
     assert_eq!(app.doc.state_counts().deleted, 0);
 }
 
@@ -1954,14 +1963,12 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     };
 
     // `start-job`, asking for them.
-    let Ok(output) = run_job(job("Soften View-Dependent Color", &doc), None) else {
-        panic!("the job fails");
-    };
+    let mut output = run_job(job("Soften View-Dependent Color", &doc), None)
+        .unwrap_or_else(|e| panic!("the job fails: {e:?}"));
     assert_eq!(output.message, "3 splats softened");
-    let mut command = output.command.expect("an edit");
-    command.apply(&mut doc);
+    let mut history = make_output(&mut output, &mut doc);
     assert_eq!(doc.splats().sh_rest, softened(&before));
-    command.revert(&mut doc);
+    history.undo(&mut doc);
     assert_eq!(doc.splats().sh_rest, before);
 
     // Without asking: the copy has their count but no values.
@@ -2123,7 +2130,7 @@ impl ToolApp {
     /// them over (bit `i % 32` of word `i / 32` for splat `i`): the edit
     /// its plugin's frame hook makes then, as the app's would later in the
     /// frame. What else the plugin asks for stays in `actions`.
-    fn hits(&mut self, splats: &[usize]) -> Option<Box<dyn Edit>> {
+    fn hits(&mut self, splats: &[usize]) -> Option<Named> {
         let mut bits = vec![0u32; SPLATS.div_ceil(32)];
         for &i in splats {
             bits[i / 32] |= 1 << (i % 32);
@@ -2146,9 +2153,9 @@ impl ToolApp {
         let k = self
             .actions
             .iter()
-            .position(|a| matches!(a, ToolAction::Execute(_)))?;
+            .position(|a| matches!(a, ToolAction::Edit(_)))?;
         match self.actions.remove(k) {
-            ToolAction::Execute(command) => Some(command),
+            ToolAction::Edit(named) => Some(named),
             _ => unreachable!(),
         }
     }
@@ -2264,13 +2271,13 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
 
     // The GPU found splats 5 and 6.
     let app = harness.state_mut();
-    let mut command = app.hits(&[5, 6]).expect("an edit");
+    let named = app.hits(&[5, 6]).expect("an edit");
     // One edit keeps its label; several would be named after the tool.
-    assert_eq!(command.name(), "Erase");
-    command.apply(&mut app.doc);
+    assert_eq!(named.name, "Erase");
+    let mut history = make(named, &mut app.doc);
     assert!(app.doc.states()[5].is_deleted() && app.doc.states()[6].is_deleted());
     assert_eq!(app.doc.state_counts().deleted, 2);
-    command.revert(&mut app.doc);
+    history.undo(&mut app.doc);
     harness.run();
     let status = harness.state_mut().status();
     assert_eq!(status.as_deref(), Some("2 splats erased"));
@@ -2279,7 +2286,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.get_by_label("Hide instead").click();
     harness.run();
     let app = harness.state_mut();
-    app.hits(&[7]).expect("an edit").apply(&mut app.doc);
+    make(app.hits(&[7]).expect("an edit"), &mut app.doc);
     assert_eq!(app.doc.states()[7], SplatState::new(SplatState::HIDDEN));
 }
 
@@ -2393,7 +2400,7 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
         .actions
         .drain(..)
         .filter_map(|a| match a {
-            ToolAction::Execute(command) => Some(command),
+            ToolAction::Edit(named) => Some(named),
             ToolAction::Status(s) => {
                 assert!(s == "delete down" || s == "delete up", "{s}");
                 None
@@ -2402,8 +2409,8 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
         })
         .collect();
     assert_eq!(edits.len(), 1);
-    for mut edit in edits {
-        edit.apply(&mut app.doc);
+    for named in edits {
+        make(named, &mut app.doc);
     }
     assert!(app.doc.states()[2].is_deleted());
 
@@ -2487,7 +2494,7 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let app = harness.state_mut();
     let edits = app.actions.iter();
-    assert!(!edits.clone().any(|a| matches!(a, ToolAction::Execute(_))));
+    assert!(!edits.clone().any(|a| matches!(a, ToolAction::Edit(_))));
     let status = app.status().unwrap();
     assert!(status.contains("isn't a number"), "{status}");
     assert!(harness.state().scene.is_empty() && yellow_circles(&harness).is_empty());
@@ -2871,7 +2878,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     next.run();
     assert_eq!(yellow_circles(&next), [(a, 50.0)]);
     let app = next.state_mut();
-    app.hits(&[7]).expect("an edit").apply(&mut app.doc);
+    make(app.hits(&[7]).expect("an edit"), &mut app.doc);
     assert_eq!(app.doc.states()[7], SplatState::new(SplatState::HIDDEN));
 
     // Loaded while its options are shown (and kept from the last frame):
@@ -2883,7 +2890,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     next.get_by_label("Hide instead").click();
     next.run();
     let app = next.state_mut();
-    app.hits(&[8]).expect("an edit").apply(&mut app.doc);
+    make(app.hits(&[8]).expect("an edit"), &mut app.doc);
     assert_eq!(app.doc.states()[8], SplatState::new(SplatState::HIDDEN));
 
     // Settings it doesn't understand are left alone; ones it crashes on

@@ -163,7 +163,8 @@ Read these for more:
 
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
   its hits for `receive_hits` instead of selecting them, previewed meanwhile
-  (`plugins/paint`, `plugins/similar`). A panel uses `StrokeUse::Handle`, or
+  (`plugins/paint`, `plugins/similar`); it returns the edit to make, if any
+  (`Named::new(name, edit, doc)`). A panel uses `StrokeUse::Handle`, or
   `ctx.run_filter`.
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
@@ -277,6 +278,8 @@ The kinds of edit, each documented on `Edit`:
 
 - selection and states: `Select`, `SetStates` (hide, lock, delete, unhide, unlock), and
   `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces;
+- splats' values: `SetSplats`, with a list per kind of value set (`SplatValues`,
+  built with `..Default::default()`);
 - layers: `AddLayer` (splats or a mesh, with `LayerChange`s for its settings;
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
@@ -291,7 +294,9 @@ The kinds of edit, each documented on `Edit`:
 
 An edit names splats and layers by index, so make it from the document of the frame
 you hand it over in. One made against a document that an undo has since cut short is
-turned away rather than applied to the wrong splats.
+turned away rather than applied to the wrong splats. An edit worked out from an earlier
+frame's document (an answer that took a while) goes with that document's revision:
+`ctx.edit_named(Named::new(name, edit, &earlier))`, so the same check covers it.
 
 The other way, being replaced by edits, is a `gw_core::Command` handed over with
 `ctx.execute(command)`. A command of your own implements `name`, `apply` and `revert`, and changes the document

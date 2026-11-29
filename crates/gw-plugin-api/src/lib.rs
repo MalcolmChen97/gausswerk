@@ -164,13 +164,9 @@ pub trait Tool {
     /// The hits of a finished stroke this tool made with
     /// [`StrokeUse::Tool`]: bit `i % 32` of word `i / 32` is set if splat
     /// `i` was hit; `faces`: the mesh faces it touched, if the stroke asked
-    /// for them. Returns the edit to make, if any.
-    fn receive_hits(
-        &mut self,
-        _hits: &[u32],
-        _faces: &FaceHits,
-        _doc: &Document,
-    ) -> Option<Box<dyn Command>> {
+    /// for them. Returns the edit to make, if any, made against `doc`
+    /// ([`Named::new`]).
+    fn receive_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) -> Option<Named> {
         None
     }
 
@@ -1674,6 +1670,15 @@ impl<'a> EditorContext<'a> {
     /// adds no undo step.
     pub fn edit(&mut self, name: impl Into<String>, edit: Edit) {
         let named = Named::new(name, edit, self.document);
+        self.actions.push(ToolAction::Edit(named));
+    }
+
+    /// Asks for an edit made earlier, against the document as it was then
+    /// (`named.base`): an answer that comes a few frames after it was asked
+    /// for, say. Applied as [`Self::edit`]'s are; refused, and said why, if
+    /// an undo has since taken away what it names, or it's for another
+    /// document.
+    pub fn edit_named(&mut self, named: Named) {
         self.actions.push(ToolAction::Edit(named));
     }
 

@@ -63,8 +63,15 @@ only.
 - `Edit::MergeSplats` merges groups of splats into one each (Decimate makes one), and
   `SplatCloud::sh_rest_means` averages groups' higher SH. `gw_op_decimate::DecimateSplats`
   is no longer a command: `edit()` makes its edit.
-- The built-in plugins make their edits as `Edit`s, which gained `SplitOffFaces` and
-  `PaintFaces`, and `LayerChange::settings_of`. `scene_setup::set_length` returns an
+- The built-in plugins make their edits as `Edit`s, which gained `SplitOffFaces`,
+  `PaintFaces` and `SetSplats` (with `SplatValues`), and `LayerChange::settings_of`.
+  `ctx.edit_named` hands over an edit made against an earlier document.
+- **Breaking: `Tool::receive_hits` returns the edit to make** as `Option<Named>`
+  (`Named::new(name, edit, doc)`), not a command.
+- **Breaking: `gw_core::selection` is private**: its items are at `gw_core`'s root
+  (`gw_core::SelectionChange`, `gw_core::rasterize_polygon`).
+- Sandboxed plugins' edits are `Edit`s too, made against the document their call
+  saw: one that an undo since made stale is refused, as a compiled-in plugin's is. `scene_setup::set_length` returns an
   `Edit`, and `crop::cut` says which splats applying a crop deletes.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.

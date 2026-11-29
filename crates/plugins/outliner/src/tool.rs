@@ -4,7 +4,7 @@
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
-use gw_plugin_api::gw_core::{Command, Document, Edit, LayerChange, SelectionShape};
+use gw_plugin_api::gw_core::{Document, Edit, LayerChange, Named, SelectionShape};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
@@ -298,12 +298,7 @@ impl Tool for NodeTool {
         self.clicks(ctx);
     }
 
-    fn receive_hits(
-        &mut self,
-        _hits: &[u32],
-        faces: &FaceHits,
-        _doc: &Document,
-    ) -> Option<Box<dyn Command>> {
+    fn receive_hits(&mut self, _hits: &[u32], faces: &FaceHits, _doc: &Document) -> Option<Named> {
         // A click hits the one face seen at its pixel.
         let hit = faces
             .iter()

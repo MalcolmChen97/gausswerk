@@ -27,6 +27,7 @@ use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
 use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits};
+use crate::set_splats::{SetSplats, SplatValues};
 use crate::sh_bands::ReduceShBands;
 use crate::soft::SoftField;
 use crate::transform::transform_command_soft;
@@ -66,6 +67,13 @@ pub enum Edit {
     /// layer that has some, named "<name> part", with the same transform and
     /// settings, shown above the active layer.
     SplitOffFaces { faces: Faces },
+    /// Sets values of the selectable splats among `splats`: each list in
+    /// `values` holds one per splat of `splats`, in that order (a splat
+    /// named twice gets the later ones).
+    SetSplats {
+        splats: Vec<u32>,
+        values: SplatValues,
+    },
     /// Moves what's selected (splats and mesh faces) by the world-space
     /// transform `delta`, or the active layer if nothing is. With `soft`,
     /// what's within that distance of the selection moves too, less the
@@ -440,7 +448,9 @@ impl Edit {
                 Faces::Layer(l) => name_layer(*l),
                 Faces::All | Faces::Selected | Faces::Unselected => {}
             },
-            Self::Paint { splats, .. } | Self::MergeSplats { splats, .. } => {
+            Self::Paint { splats, .. }
+            | Self::MergeSplats { splats, .. }
+            | Self::SetSplats { splats, .. } => {
                 if let Some(&max) = splats.iter().max() {
                     *splat = Some(splat.map_or(max, |h| h.max(max)));
                 }
@@ -588,6 +598,9 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             faces.check(doc)?;
             let target = |placed: &Placed<'_>| faces.words(doc, placed);
             boxed(faces::split_off_faces_where(name, doc, target))
+        }
+        Edit::SetSplats { splats, values } => {
+            SetSplats::new(name, doc, &splats, values)?.map(|c| Box::new(c) as Box<dyn Command>)
         }
         Edit::MoveSelection { delta, soft } => {
             if !delta.is_finite() {
@@ -1054,12 +1067,13 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 23] = [
+    const KINDS: [&str; 24] = [
         "Select",
         "SelectFaces",
         "SetStates",
         "SetFaceStates",
         "SplitOffFaces",
+        "SetSplats",
         "MoveSelection",
         "AddLayer",
         "AddMeshLayer",
@@ -1217,6 +1231,24 @@ mod tests {
         }
     }
 
+    /// A few splats moved and recolored, some with their higher SH cut.
+    fn set_splats(rng: &mut Rng, doc: &Document) -> Edit {
+        let n = doc.splats().len();
+        let splats: Vec<u32> = (0..1 + rng.below(6)).map(|_| rng.below(n) as u32).collect();
+        let k = splats.len();
+        let sh = rng.chance(2).then(|| vec![0.25; k * 9]);
+        Edit::SetSplats {
+            values: SplatValues {
+                positions: Some((0..k).map(|_| [rng.unit(), 2.0, 0.0]).collect()),
+                sh_dc: rng.chance(2).then(|| vec![[0.1, 0.2, 0.3]; k]),
+                sh_rest: sh,
+                sh_rest_count: 9,
+                ..SplatValues::default()
+            },
+            splats,
+        }
+    }
+
     /// Random paint on one placed primitive's vertices.
     fn paint_faces(rng: &mut Rng, doc: &Document) -> Edit {
         let placed = doc.placed_primitives();
@@ -1262,6 +1294,7 @@ mod tests {
             "SplitOffFaces" => Edit::SplitOffFaces {
                 faces: faces(rng, doc),
             },
+            "SetSplats" => set_splats(rng, doc),
             "MoveSelection" => Edit::MoveSelection {
                 delta: Mat4::from_rotation_translation(
                     Quat::from_rotation_y(rng.unit()),
@@ -1388,6 +1421,60 @@ mod tests {
         assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(true));
         assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(false));
         assert_eq!(h.done_names().count(), 1);
+    }
+
+    #[test]
+    fn set_splats_sets_the_selectable_ones_the_last_values_named_winning() {
+        let mut doc = doc();
+        let h = &mut History::default();
+        let hide = Edit::SetStates {
+            splats: Splats::Indices(vec![1]),
+            change: StateChange::Hide,
+        };
+        apply(h, &mut doc, "Hide", hide).unwrap();
+        let set = |splats: Vec<u32>, values| Edit::SetSplats { splats, values };
+        let values = SplatValues {
+            positions: Some(vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]),
+            rotations: Some(vec![[2.0, 0.0, 0.0, 0.0]; 3]),
+            // Three bands for a document with one: cut to the first.
+            sh_rest: Some((0..72).map(|k| k as f32).collect()),
+            sh_rest_count: 24,
+            ..SplatValues::default()
+        };
+        let before = doc.splats().clone();
+        let edit = set(vec![0, 1, 0], values.clone());
+        assert_eq!(apply(h, &mut doc, "Set", edit), Ok(true));
+        let cloud = doc.splats();
+        assert_eq!(cloud.positions[0], [7.0, 8.0, 9.0], "the later values");
+        assert_eq!(cloud.rotations[0], [1.0, 0.0, 0.0, 0.0], "normalized");
+        assert_eq!(cloud.positions[1], before.positions[1], "hidden: kept");
+        let rest = &cloud.sh_rest[..9];
+        assert_eq!(rest, [48.0, 49.0, 50.0, 56.0, 57.0, 58.0, 64.0, 65.0, 66.0]);
+        assert_eq!(cloud.scales[0], before.scales[0], "not given: kept");
+
+        let short = SplatValues {
+            opacities: Some(vec![0.0]),
+            ..SplatValues::default()
+        };
+        assert!(matches!(
+            apply(h, &mut doc, "Set", set(vec![2, 3], short)),
+            Err(EditError::Invalid(_))
+        ));
+        let zero = SplatValues {
+            rotations: Some(vec![[0.0; 4]]),
+            ..SplatValues::default()
+        };
+        assert!(apply(h, &mut doc, "Set", set(vec![2], zero)).is_err());
+        let past = set(vec![u32::MAX], SplatValues::default());
+        assert_eq!(
+            apply(h, &mut doc, "Set", past),
+            Err(EditError::NoSplat(u32::MAX))
+        );
+        let hidden = SplatValues {
+            opacities: Some(vec![0.0]),
+            ..SplatValues::default()
+        };
+        assert_eq!(apply(h, &mut doc, "Set", set(vec![1], hidden)), Ok(false));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
-use gw_plugin_api::gw_core::{Command, DepthLimit, Document, SelectionShape};
+use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionShape};
 use gw_plugin_api::{
     EditorContext, PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool,
     ToolContext, ToolGroup, ToolKey, icons,
@@ -35,7 +35,7 @@ use crate::host::State;
 use crate::panel::{MAX_SHAPES, color32, kept_settings, point};
 use crate::panel::{line_ok, marker_ok};
 use crate::widget::{Images, draw};
-use crate::{CallError, Instance, Owner, Widget, check, edit};
+use crate::{CallError, Instance, Owner, Widget, check};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
@@ -527,10 +527,7 @@ impl WasmTool {
             // land in another scene.
             return;
         }
-        // A copy of the reference, so `commands` doesn't borrow `ctx`.
-        let doc = ctx.document();
-        let mut commands = edit::Commands::new(doc);
-        self.instance.finish(reply, ctx, &mut commands);
+        self.instance.finish(reply, ctx);
         if let Some(stroke) = stroke {
             let settings = if self.info.selects {
                 *ctx.selection()
@@ -630,12 +627,7 @@ impl Tool for WasmTool {
         }
     }
 
-    fn receive_hits(
-        &mut self,
-        hits: &[u32],
-        _faces: &FaceHits,
-        doc: &Document,
-    ) -> Option<Box<dyn Command>> {
+    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
         let indices = indices(hits, doc.states().len());
         // Its edit is made by the plugin's frame hook, later in the frame.
         let (name, id) = (&self.info.name, &self.info.id);

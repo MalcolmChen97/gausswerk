@@ -12,7 +12,7 @@ use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
-use crate::edit::Edit;
+use crate::edit::Labeled;
 use crate::engine::{self, Store};
 #[cfg(wire)]
 use crate::host::Copied;
@@ -71,7 +71,7 @@ pub(crate) enum Return {
     Bytes(Vec<u8>),
     Mesh(MeshScene),
     /// A job's actions and edits.
-    Job(Vec<Action>, Vec<Edit>),
+    Job(Vec<Action>, Vec<Labeled>),
 }
 
 impl Call {

@@ -617,6 +617,10 @@ fn edits_hold_only_what_the_wit_can_carry() {
             "SplatCloud",
             "the `splats` record of value lists `add-layer` takes",
         ),
+        (
+            "SplatValues",
+            "the `splats` record `set-splats` takes, an empty list for what's kept",
+        ),
         ("MeshScene", "the `mesh-builder` mesh formats build with"),
         ("LayerChange", "a function per part, as `set-layer-visible`"),
         ("Trs", "translation, rotation and scale as `list<f32>`"),

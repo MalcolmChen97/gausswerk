@@ -10,8 +10,8 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
-use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview, PaintSplats};
-use gw_core::{Batch, Command, DepthLimit, Document, Edit, SelectionShape};
+use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview};
+use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
@@ -358,23 +358,6 @@ impl Brush<'_> {
     }
 }
 
-/// The splats' and the faces' edits as one undo step, if there are any.
-fn combined(
-    name: &str,
-    splats: Option<PaintSplats>,
-    faces: Option<Batch>,
-) -> Option<Box<dyn Command>> {
-    match (splats, faces) {
-        (Some(s), Some(f)) => Some(Box::new(Batch {
-            name: name.into(),
-            commands: vec![Box::new(s), Box::new(f)],
-        })),
-        (Some(s), None) => Some(Box::new(s)),
-        (None, Some(f)) => Some(Box::new(f)),
-        (None, None) => None,
-    }
-}
-
 impl Tool for PaintTool {
     fn name(&self) -> &str {
         "Paint"
@@ -632,12 +615,7 @@ impl Tool for PaintTool {
         }
     }
 
-    fn receive_hits(
-        &mut self,
-        hits: &[u32],
-        faces: &FaceHits,
-        doc: &Document,
-    ) -> Option<Box<dyn Command>> {
+    fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
         let stroke = self.finished.take()?;
         let brush = stroke.brush();
         let faces = brush.face_paints(faces, doc);
@@ -661,9 +639,16 @@ impl Tool for PaintTool {
             Paint { opacity, .. } if opacity < paint::MIN_OPACITY => "Fade",
             _ => "Paint Opacity",
         };
-        let splats = PaintSplats::new(name, stroke.paint, indices, weights);
-        let faces = paint::paint_faces(name, doc, &stroke.paint, &faces);
-        combined(name, splats, faces)
+        let paint = stroke.paint;
+        let edit = Edit::Batch(vec![
+            Edit::Paint {
+                splats: indices,
+                weights,
+                paint,
+            },
+            Edit::PaintFaces { faces, paint },
+        ]);
+        Some(Named::new(name, edit, doc))
     }
 
     fn deactivate(&mut self) {
