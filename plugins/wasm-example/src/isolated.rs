@@ -2,24 +2,37 @@
 //! within a distance, as a background job. Finding neighbours takes a while for a
 //! large cloud, so the panel only asks for the job (`start-job`), and the
 //! app runs it on a worker thread, in a fresh instance of this plugin, with
-//! its progress shown and a button to cancel it.
+//! its progress shown and a button to cancel it. The panel asks to hear
+//! when the job ends (`ask-job-ended`): the job hands back how many it
+//! found (`hand-back`), and `answered` shows that, or why it didn't end
+//! well.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::exports::gausswerk::plugin::panels::{Event, Number, Value, Widget, WidgetKind};
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::job_control::{Progress, start_job};
+use crate::gausswerk::plugin::job_control::{Progress, hand_back, start_job};
+use crate::gausswerk::plugin::requests::{JobEnd, ask_job_ended, job_ended};
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
-use crate::{Document, chunks, hint, thousands, widget};
+use crate::{Document, chunks, hint, read_job_result, thousands, widget};
 
 /// The distance, in world units. Only the panel's instance has it: the job
 /// gets it as its input.
 static DISTANCE: Mutex<f64> = Mutex::new(0.05);
 
+/// The panel's word on its last job: the id of the end it waits for, and
+/// what it shows once it has come.
+static LAST: Mutex<(Option<u64>, String)> = Mutex::new((None, String::new()));
+
 pub fn view() -> Vec<Widget> {
     let distance = *DISTANCE.lock().unwrap();
-    vec![
+    let last = LAST.lock().unwrap();
+    let last = match &*last {
+        (Some(_), _) => "Looking...".to_owned(),
+        (None, shown) => shown.clone(),
+    };
+    let mut widgets = vec![
         widget(
             "about",
             "Selects splats with no other within the distance, in the background.",
@@ -47,7 +60,30 @@ pub fn view() -> Vec<Widget> {
         ),
         widget("delete", "Delete Isolated", WidgetKind::Button),
         widget("", "", WidgetKind::End),
-    ]
+    ];
+    if !last.is_empty() {
+        widgets.push(widget("last", &last, WidgetKind::Text));
+    }
+    widgets
+}
+
+/// The end of the job the panel started, if `id` is it.
+pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
+    let mut last = LAST.lock().unwrap();
+    if last.0 != Some(id) {
+        return None;
+    }
+    let shown = match job_ended(id) {
+        Ok(JobEnd::Done(_)) => match read_job_result(id).map(|r| r.try_into()) {
+            Ok(Ok(found)) => format!("Found {}.", thousands(u32::from_le_bytes(found))),
+            _ => "Found some.".into(),
+        },
+        Ok(JobEnd::Failed(why)) => format!("Failed: {why}"),
+        Ok(JobEnd::Cancelled) => "Cancelled.".into(),
+        Err(e) => return Some(Err(e)),
+    };
+    *last = (None, shown);
+    Some(Ok(Vec::new()))
 }
 
 pub fn update(event: Event) -> Result<Vec<Action>, String> {
@@ -63,6 +99,8 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
                 _ => ("Delete Isolated Splats", "delete-isolated"),
             };
             start_job(name, job, &distance.to_le_bytes(), crate::PLAIN)?;
+            // Heard in `answered`, whichever instance ran the job.
+            LAST.lock().unwrap().0 = Some(ask_job_ended()?);
             Ok(Vec::new())
         }
         (id, _) => Err(format!("no widget {id}")),
@@ -79,6 +117,8 @@ pub(crate) fn run_job(
         "isolated" | "delete-isolated" => {
             let distance = input.try_into().map_err(|_| "no distance given")?;
             let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
+            // For the panel, once the job's done.
+            hand_back(&(isolated.len() as u32).to_le_bytes())?;
             let n = thousands(isolated.len() as u32);
             if job == "isolated" {
                 return Ok(vec![

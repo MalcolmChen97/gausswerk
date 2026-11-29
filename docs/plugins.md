@@ -213,8 +213,9 @@ The built-in Edit and View menus are menu items too (`plugins/edit-menu`, `view-
 
 A `FrameHook` gets an editor context every frame (`frame`), after the tools, panels and
 menu items and before the frame's edits: for finishing what one of them started, since a
-menu item has a context only while `run` runs. `after_frame` comes after the edits, the
-place to hand `doc.snapshot()` to another thread. Most compiled-in plugins need neither:
+menu item has a context only while `run` runs. What it asks (`ctx.ask`, below) comes to
+its `answered`, so it can hear the end of a job a menu item started. `after_frame`
+comes after the edits, the place to hand `doc.snapshot()` to another thread. Most compiled-in plugins need neither:
 background work with a follow-up is a job (below).
 
 ### Events
@@ -330,7 +331,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 ### Answers that come later
 
 What the GPU works out comes back a few frames later, and a job ends when it ends, so a
-tool or a panel asks for it with `ctx.ask(id, request)` and gets it in its `answered(id, answer, ctx)`, with an
+tool, a panel or a frame hook asks for it with `ctx.ask(id, request)` and gets it in its `answered(id, answer, ctx)`, with an
 editor context to act on it (make an edit, ask again):
 
 | `Request` | `Answer`, read with |
@@ -342,9 +343,9 @@ editor context to act on it (make an edit, ask again):
 
 `id` is a `RequestId::new()` kept until the answer comes: it tells apart what a plugin
 asked for, and an answer to an id it no longer waits for is one to drop. A tool asks from
-`update` or its options, a panel from `ui`: the app answers whoever asked (it calls
-`set_asker` on the context it hands them). Menu items and hooks get no answers, so a menu
-item opens a panel that asks. A tool that is no longer active when its answer comes gets
+`update` or its options, a panel from `ui`, a frame hook from `frame`: the app answers
+whoever asked (it calls `set_asker` on the context it hands them). Menu items get no
+answers, so a menu item opens a panel that asks, or leaves the asking to a frame hook. A tool that is no longer active when its answer comes gets
 none; a newer pick from the same tool in one frame replaces the older one. The kit's
 `SurfacePicker` and `PlanePicker` ask for picks under the pointer and on clicks: forward
 `answered` to theirs.
@@ -653,7 +654,13 @@ undoable edits.
 - **Jobs**: during a call, `start-job` asks for `run-job` to run on a worker thread with
   progress and Cancel, in a fresh instance on a snapshot of the document. What it
   returns is done when it finishes, as one undo step (Select Brightest 10%, and
-  Isolated Splats in `isolated.rs`).
+  Isolated Splats in `isolated.rs`). To hear when it ends, call `requests.ask-job-ended`
+  right after `start-job`: it returns an id, and once the job has ended (its edit and GPU
+  work made) the plugin's `answered` gets it, whoever started the job (a menu item, a
+  panel or a tool), and reads how it ended with `requests.job-ended` (done, failed or
+  cancelled). The job's own instance is gone by then, so it hands its result back with
+  `job-control.hand-back(bytes)`, read in `answered` with `requests.job-result` (in the
+  SDK, `read_job_result`). Isolated Splats shows how many it found this way.
 - **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,

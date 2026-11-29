@@ -70,8 +70,8 @@ pub(crate) enum Return {
     /// A file written.
     Bytes(Vec<u8>),
     Mesh(MeshScene),
-    /// A job's actions and edits.
-    Job(Vec<Action>, Vec<Labeled>),
+    /// A job's actions and edits, and the result it handed back.
+    Job(Vec<Action>, Vec<Labeled>, Vec<u8>),
 }
 
 impl Call {
@@ -118,7 +118,7 @@ impl Call {
                 sh_rest,
                 doc,
             } => crate::job::run_on(side, &job, &input, sh_rest, &doc, reporting)?
-                .map(|(actions, edits)| Return::Job(actions, edits)),
+                .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
 }
@@ -164,7 +164,7 @@ impl Return {
 
     pub fn into_job(self) -> Result<crate::job::Asked, String> {
         match self {
-            Self::Job(actions, edits) => Ok((actions, edits)),
+            Self::Job(actions, edits, result) => Ok((actions, edits, result)),
             _ => Err(unexpected()),
         }
     }
@@ -274,10 +274,11 @@ mod encodings {
                     out.u8(2);
                     out.put(scene);
                 }
-                Self::Job(actions, edits) => {
+                Self::Job(actions, edits, result) => {
                     out.u8(3);
                     out.put(actions);
                     out.put(edits);
+                    out.pod(result);
                 }
             }
         }
@@ -290,7 +291,7 @@ mod encodings {
                 }),
                 1 => Self::Bytes(input.pod()?),
                 2 => Self::Mesh(input.get()?),
-                3 => Self::Job(input.get()?, input.get()?),
+                3 => Self::Job(input.get()?, input.get()?, input.pod()?),
                 n => return Err(format!("result {n}")),
             })
         }

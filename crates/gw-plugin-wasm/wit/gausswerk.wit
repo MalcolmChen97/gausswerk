@@ -744,6 +744,13 @@ interface job-control {
     // `update` and a tool's `input`, `key`, `picked` or `gizmo-moved`, once
     // per call, and dropped if the call fails; the error says why not.
     start-job: func(name: string, job: string, input: list<u8>, options: job-options) -> result<_, string>;
+
+    // During `run-job`: the job's result, handed to the plugin's own
+    // instance once the job ends, if its end was asked for
+    // (`requests.ask-job-ended`): `answered` reads it with
+    // `requests.job-result`. A later call replaces it. Lost if the job
+    // fails or is cancelled. Fails outside a job.
+    hand-back: func(bytes: list<u8>) -> result<_, string>;
 }
 
 // The jobs a plugin asks for with `start-job`.
@@ -1081,6 +1088,16 @@ interface tool-control {
 interface requests {
     use types.{shader};
 
+    // How a job ended.
+    variant job-end {
+        // It finished; the message shown for it.
+        done(string),
+        // It failed, and why.
+        failed(string),
+        // The user cancelled it, or the app had to drop it.
+        cancelled,
+    }
+
     // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`, as
     // for `select-by-filter`), without selecting them. Returns the
     // request's id. A filter that doesn't compile keeps none. Fails for
@@ -1101,6 +1118,21 @@ interface requests {
     // splats that are hidden, locked or deleted. Fails with the shader's
     // error if it didn't compile, and as `hits` does.
     values: func(id: u64, start: u32, count: u32) -> result<list<f32>, string>;
+
+    // Asks to hear when the job this call started (`job-control.start-job`,
+    // called first) ends: `answered` is called with the id returned once
+    // it has, after its edit and its GPU work are made, whoever started it
+    // (a menu item, a panel or a tool). Wherever `start-job` can be
+    // called. Fails if the call started no job, or the plugin doesn't
+    // export `answering`.
+    ask-job-ended: func() -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-job-ended`: how the
+    // job ended. Fails as `hits` does.
+    job-ended: func(id: u64) -> result<job-end, string>;
+    // During `answered` for request `id`, from `ask-job-ended`: bytes
+    // `start` to `start + count` of what the job handed back
+    // (`job-control.hand-back`; none if it didn't). Fails as `hits` does.
+    job-result: func(id: u64, start: u32, count: u32) -> result<list<u8>, string>;
 }
 
 // The answers to a panel's `requests`. Since 0.2.2.
@@ -1108,9 +1140,9 @@ interface answering {
     use types.{action};
     use host.{document};
 
-    // The GPU answered request `id`, which a panel asked for: read the
-    // answer with `requests.hits` or `requests.values` (only during this
-    // call). Answered like a panel's `update`: edits, a job and more
+    // The app answered request `id`: the GPU's work a panel asked for, or
+    // the end of a job. Read the answer with `requests.hits`, `values`,
+    // `job-ended` or `job-result` (only during this call). Answered like a panel's `update`: edits, a job and more
     // requests can be asked for. A plugin that asks nothing never has it
     // called. One function for every kind of answer, which it reads by
     // calling in: a new kind of request is new `requests` functions, and

@@ -184,7 +184,7 @@ impl Panel for WasmPanel {
         let (_, asked) = self.asked.swap_remove(i);
         if let Some(answer) = Answered::of(answer) {
             self.instance
-                .ask_answered(&self.title, asked, answer, ctx.document());
+                .ask_answered(&self.title, false, asked, answer, ctx.document());
         }
     }
 

@@ -62,7 +62,7 @@ boundary). What to add for it, and in what shape, is under [What to add](#what-t
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
 | outliner | Reading and editing a mesh layer's nodes; picking a node by its faces; previewing a moved node | design |
-| outer-shell | Mesh geometry; faces (selection, tint preview); a job's result back to the panel; rayon | design, slow |
+| outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
 | capture | A folder picker and reading the dataset; the capture as part of the document; depth views; Export Aligned's hard links | hard |
 
 ## Keeping seams general
@@ -164,12 +164,7 @@ whom it serves.
    mesh, primitive and triangle as `mesh-scene` numbers them. Design. Users: outliner,
    outer-shell, primitives, mesh-to-splats, splats-to-mesh, the faces in edit-menu,
    paint and clipboard, the mesh surface fit of level and measure.
-2. **A job's result back to the plugin.** A job runs in a fresh instance and answers
-   with edits only; natively `JobOutput::hand_back` fills a panel's slot on the UI
-   thread, and the panel acts on the job's end in `answered` (`Request::JobEnded`). An export called in the plugin's own instance
-   with bytes the job returned can't fit one plugin too closely. Design. Users:
-   outer-shell, capture, lighting, splats-to-mesh, attributes.
-3. **A tool's lifecycle:** undo and redo within the tool (`Tool::undo`, `redo`), Escape
+2. **A tool's lifecycle:** undo and redo within the tool (`Tool::undo`, `redo`), Escape
    that drops what's half done and stays (`Tool::cancel`, `cancel_drag`), leaving the
    tool with a step open (see the step above). Every interactive tool has them. One
    export function given the kind by name (`"undo"`, `"redo"`, `"cancel"`) and
@@ -177,32 +172,32 @@ whom it serves.
    Design. Today Ctrl+Z in a sandboxed align, level, measure or lattice session undoes the
    document's last edit, not the last point placed. Users: align, level, measure,
    lattice, outliner.
-4. **Layers as primitives:** rename, remove, merge, reorder, duplicate, Reduce SH, a
+3. **Layers as primitives:** rename, remove, merge, reorder, duplicate, Reduce SH, a
    layer's transform, moving the scene and the units per meter are `editing`
    functions since 0.2.2. Still to come: layers in display order (a method; `layers`
    is in creation order), `add-layer` with a layer transform (identity now, so a new
    layer doesn't turn with its contents under Local), and several edits of one call as
    one undo step (Set length moves the scene and sets the units). Additive. Users:
    layers, transform, level, measure, fill, primitives, clipboard.
-5. **What the app knows, as resources:** the camera's focus (target, distance, up,
+4. **What the app knows, as resources:** the camera's focus (target, distance, up,
    eye, orthographic), which panels and menu items don't get at all, and the transform
    target (pivot, axes, what's selected, faces counted). Without the faces, a sandboxed
    gizmo sits on the layer's pivot while `commit-transform` moves the selected faces.
    Additive. Users: transform, align, level, measure, lattice, primitives, fill,
    similar, attributes, decimate, lighting.
-6. **Small app requests:** `show-panel`, `copy-text` and the text pasted. Additive.
+5. **Small app requests:** `show-panel`, `copy-text` and the text pasted. Additive.
    Users: attributes, clipboard.
-7. **Formats found by content:** a `sniff` export, for formats whose files start alike
+6. **Formats found by content:** a `sniff` export, for formats whose files start alike
    (PLY splats and meshes, SOG's zip). Additive. User: formats.
-8. **GPU work that answers with data:** views of the splats from given cameras (color or
+7. **GPU work that answers with data:** views of the splats from given cameras (color or
    depth) as a job, as `plugin-gpu.md` planned it. A number per splat comes back to a
    panel already (`requests.ask-values`, 0.2.2), so histograms are worked out by the
    guest from the values; tools and jobs can't ask yet. Design.
    Users: lighting, capture, splats-to-mesh, attributes.
-9. **Files:** a folder chosen by the user, its files read through a `resolver` in a
+8. **Files:** a folder chosen by the user, its files read through a `resolver` in a
    job, an open dialog (an environment map). Design. Users: capture, lighting,
    splats-to-mesh.
-10. **Tools' options by name**, as their keys are: the shared options a tool takes
+9. **Tools' options by name**, as their keys are: the shared options a tool takes
     (`selects` is all or nothing, so paint would show the mode it doesn't use), with
     `shows_selection`; the depth limit on the tool's own strokes and the splat behind on
     a repeated click, both asked for, since the host now turns the depth off for

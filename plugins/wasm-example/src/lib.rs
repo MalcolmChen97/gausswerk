@@ -528,7 +528,7 @@ impl Plugin for Example {
     }
 
     fn answered(id: u64, _doc: &Document) -> Result<Vec<Action>, String> {
-        brightness::answered(id)
+        isolated::answered(id).unwrap_or_else(|| brightness::answered(id))
     }
 }
 

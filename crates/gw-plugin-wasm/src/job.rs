@@ -11,7 +11,7 @@ use crate::engine::Store;
 use crate::engine::format_err;
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobOutput};
+use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
 use std::sync::{Arc, mpsc};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
@@ -26,13 +26,22 @@ use crate::{Action, Template};
 /// lent to `run-job`.
 pub struct LentProgress;
 
-/// The GPU work finished jobs left (`select-by-filter`, `set-splat-colors`),
-/// handed back once their edit is made, for the plugin's frame hook to do
-/// with the editor's context. (A job asked for by a menu item has no panel
-/// or tool to answer.)
+/// What a finished job hands back once its edit is made, for the plugin's
+/// frame hook: its GPU work (`select-by-filter`, `set-splat-colors`), to do
+/// with the editor's context, and its result (`hand-back`), for `answered`
+/// to read once the app says the job ended.
+pub(crate) struct Ended {
+    /// The id the plugin was given for the job's end, if it asked for it.
+    pub ended: Option<u64>,
+    pub gpu: Vec<Action>,
+    pub result: Vec<u8>,
+}
+
+/// What finished jobs handed back, for the plugin's frame hook. (A job a
+/// menu item asked for has no panel or tool to answer.)
 pub(crate) struct AfterJobs {
-    send: mpsc::Sender<Vec<Action>>,
-    receive: mpsc::Receiver<Vec<Action>>,
+    send: mpsc::Sender<Ended>,
+    receive: mpsc::Receiver<Ended>,
 }
 
 impl AfterJobs {
@@ -41,29 +50,33 @@ impl AfterJobs {
         Self { send, receive }
     }
 
-    /// What a job hands its GPU work back through.
-    fn sender(&self) -> mpsc::Sender<Vec<Action>> {
+    /// What a job hands back through.
+    fn sender(&self) -> mpsc::Sender<Ended> {
         self.send.clone()
     }
 
-    /// The GPU work handed back since the last call, oldest first. Never
+    /// What was handed back since the last call, oldest first. Never
     /// waits.
-    pub fn take(&self) -> impl Iterator<Item = Vec<Action>> + '_ {
+    pub fn take(&self) -> impl Iterator<Item = Ended> + '_ {
         self.receive.try_iter()
     }
 }
 
 /// A job a plugin asked for.
 pub(crate) struct JobRequest {
-    name: String,
+    pub name: String,
     job: String,
     input: Vec<u8>,
     /// Let it read the higher SH coefficients.
     sh_rest: bool,
+    /// The id the plugin was given for its end (`ask-job-ended`), if it
+    /// asked to hear it.
+    pub ended: Option<u64>,
 }
 
-/// What a job asked for: its actions and edits.
-pub(crate) type Asked = (Vec<Action>, Vec<Labeled>);
+/// What a job asked for: its actions and edits, and the result it handed
+/// back (empty if none).
+pub(crate) type Asked = (Vec<Action>, Vec<Labeled>, Vec<u8>);
 
 /// Where a job's progress goes.
 pub(crate) enum Reporting {
@@ -99,6 +112,8 @@ pub(crate) struct JobState {
     pub(crate) progress: Option<Reporting>,
     /// A job's store: whether it asked for the higher SH coefficients.
     sh_rest: Option<bool>,
+    /// A job's store: the result it handed back (`hand-back`).
+    handed: Vec<u8>,
 }
 
 impl JobState {
@@ -109,7 +124,13 @@ impl JobState {
             request: None,
             progress: None,
             sh_rest: None,
+            handed: Vec::new(),
         }
+    }
+
+    /// The job the running call started, if any.
+    pub fn started(&mut self) -> Option<&mut JobRequest> {
+        self.request.as_mut()
     }
 
     /// Whether `document.sh-rest` reads the coefficients: always but in a
@@ -145,7 +166,18 @@ impl Host for State {
                 job,
                 input,
                 sh_rest: options.sh_rest,
+                ended: None,
             });
+            Ok(())
+        })
+    }
+
+    fn hand_back(&mut self, result: Vec<u8>) -> engine::Result<Result<(), String>> {
+        let state = &mut self.job;
+        Ok(if state.progress.is_none() {
+            Err("results can only be handed back during `run-job`".into())
+        } else {
+            state.handed = result;
             Ok(())
         })
     }
@@ -214,7 +246,12 @@ pub(crate) fn run_on(
         #[cfg(wire)]
         crate::call::JobDoc::Copied(doc) => host::COPIED.set(doc, run),
     }?;
-    Ok(actions.map(|actions| (actions, edit::take(store))))
+    Ok(actions.map(|actions| (actions, edit::take(store), handed(store))))
+}
+
+/// The result a job handed back, taken.
+fn handed(store: &mut Store<State>) -> Vec<u8> {
+    std::mem::take(&mut store.data_mut().job.handed)
 }
 
 /// The job the last call asked for, if any.
@@ -223,13 +260,14 @@ pub(crate) fn take(store: &mut Store<State>) -> Option<JobRequest> {
 }
 
 /// Hands the app `request` to run in the background, on a snapshot of the
-/// document; its GPU work is handed back to `after`.
+/// document; its GPU work and result are handed back to `after`. The
+/// handle follows the job.
 pub(crate) fn start(
     ctx: &mut EditorContext<'_>,
     template: &Arc<Template>,
     request: JobRequest,
     after: &AfterJobs,
-) {
+) -> JobHandle {
     let doc = ctx.document().snapshot();
     let template = Arc::clone(template);
     let name = request.name.clone();
@@ -238,7 +276,7 @@ pub(crate) fn start(
     // the sender, as it must to go to another thread.
     ctx.run_job(name, move |progress| {
         template.run_job(request, doc, progress, after)
-    });
+    })
 }
 
 impl Template {
@@ -253,13 +291,14 @@ impl Template {
         request: JobRequest,
         doc: Snapshot,
         progress: &Progress,
-        after: mpsc::Sender<Vec<Action>>,
+        after: mpsc::Sender<Ended>,
     ) -> Result<JobOutput, JobError> {
         let JobRequest {
             name,
             job,
             input,
             sh_rest,
+            ended,
         } = request;
         let call = crate::call::Call::Job {
             job,
@@ -274,7 +313,7 @@ impl Template {
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
-            Ok((actions, edits)) => Ok(output(&name, actions, edits, &doc, after)),
+            Ok(asked) => Ok(output(&name, asked, &doc, ended, after)),
         }
     }
 
@@ -286,7 +325,7 @@ impl Template {
         request: JobRequest,
         doc: Snapshot,
         progress: &Progress,
-        after: mpsc::Sender<Vec<Action>>,
+        after: mpsc::Sender<Ended>,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
         let run = || -> engine::Result<Result<Asked, String>> {
@@ -319,7 +358,7 @@ impl Template {
                     )
                 })
             })?;
-            Ok(actions.map(|actions| (actions, edit::take(&mut store))))
+            Ok(actions.map(|actions| (actions, edit::take(&mut store), handed(&mut store))))
         };
         match run() {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
@@ -329,22 +368,23 @@ impl Template {
                 Err(JobError::Failed(format!("the plugin stopped: {why}")))
             }
             Ok(Err(message)) => Err(JobError::Failed(message)),
-            Ok(Ok((actions, edits))) => Ok(output(&request.name, actions, edits, &doc, after)),
+            Ok(Ok(asked)) => Ok(output(&request.name, asked, &doc, request.ended, after)),
         }
     }
 }
 
 /// What a finished job comes to: its edits and selections as one undoable
-/// edit, then its GPU work in the order asked, handed back to `after` once
-/// the edit is made, and its last status as the message. `doc` is the
-/// snapshot it ran on, the same as the app's document when the job's
-/// output is applied.
+/// edit, then its GPU work in the order asked and its result, handed back
+/// to `after` once the edit is made, and its last status as the message.
+/// `doc` is the snapshot it ran on, the same as the app's document when
+/// the job's output is applied. `ended`: the id of its end, if the plugin
+/// asked to hear it, without which the result is dropped.
 fn output(
     name: &str,
-    actions: Vec<Action>,
-    edits: Vec<Labeled>,
+    (actions, edits, result): Asked,
     doc: &Snapshot,
-    after: mpsc::Sender<Vec<Action>>,
+    ended: Option<u64>,
+    after: mpsc::Sender<Ended>,
 ) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits, doc);
     let output = JobOutput {
@@ -352,9 +392,14 @@ fn output(
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
         ..Default::default()
     };
-    if outcome.gpu.is_empty() {
+    if outcome.gpu.is_empty() && ended.is_none() {
         return output;
     }
+    let ended = Ended {
+        ended,
+        gpu: outcome.gpu,
+        result: if ended.is_some() { result } else { Vec::new() },
+    };
     // Dropped if the plugin has gone meanwhile.
-    output.hand_back(move || drop(after.send(outcome.gpu)))
+    output.hand_back(move || drop(after.send(ended)))
 }

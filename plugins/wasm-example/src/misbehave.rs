@@ -11,7 +11,8 @@ use crate::exports::gausswerk::plugin::panels::{
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::job_control::start_job;
+use crate::gausswerk::plugin::job_control::{hand_back, start_job};
+use crate::gausswerk::plugin::requests::ask_job_ended;
 use crate::gausswerk::plugin::types::Action;
 use crate::{PLAIN, widget};
 
@@ -69,7 +70,7 @@ pub fn view(panel: &str) -> Vec<Widget> {
     match panel {
         // How often the host asks: it should keep the last view until
         // something changes. And a job and an edit asked for at the wrong
-        // time.
+        // time, a job's end with no job and a result outside a job.
         "views" => {
             let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
             let job = start_job("Job", "endless", &[], PLAIN)
@@ -78,11 +79,15 @@ pub fn view(panel: &str) -> Vec<Widget> {
             let edit = change_states(&[1], StateChange::Delete, "Delete")
                 .err()
                 .unwrap_or_default();
+            let ended = ask_job_ended().err().unwrap_or_default();
+            let handed = hand_back(&[1]).err().unwrap_or_default();
             vec![
                 widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
                 widget("again", "Again", WidgetKind::Button),
                 widget("job", &job, WidgetKind::Text),
                 widget("edit", &edit, WidgetKind::Text),
+                widget("ended", &ended, WidgetKind::Text),
+                widget("handed", &handed, WidgetKind::Text),
             ]
         }
         "slow" => loop {

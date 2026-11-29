@@ -818,6 +818,11 @@ impl GausswerkApp {
                     panel.answered(id, answer, &mut ctx);
                 }
             }
+            Asker::Hook(i) => {
+                if let Some(hook) = self.registry.frame_hooks_mut().get_mut(i) {
+                    hook.answered(id, answer, &mut ctx);
+                }
+            }
         }
     }
 
@@ -832,7 +837,8 @@ impl GausswerkApp {
         let mut editor = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        for hook in self.registry.frame_hooks_mut() {
+        for (i, hook) in self.registry.frame_hooks_mut().iter_mut().enumerate() {
+            editor.set_asker(Some(Asker::Hook(i)));
             hook.frame(ui, &mut editor);
         }
     }

@@ -78,7 +78,7 @@ use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{
     Base, Document, Named, SelectionMode, ShaderColors, ShaderFilter, Snapshot,
 };
-use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
+use gw_plugin_api::{EditorContext, JobHandle, Menu, MenuItem, Plugin, Registry, egui};
 #[cfg(not(wcmp))]
 use wasmtime::component::InstancePre;
 #[cfg(not(wcmp))]
@@ -682,6 +682,7 @@ impl Prepared {
         let hears_events = events.is_some();
         let answering = export!(answering);
         let takes_answers = answering.is_some();
+        store.data_mut().requests.answering = takes_answers;
         // What the plugin adds, through one of its exports; nothing
         // without it.
         macro_rules! ask {
@@ -751,6 +752,8 @@ impl Prepared {
                 hears_events,
                 takes_answers,
                 asks: RefCell::default(),
+                hook_asks: RefCell::default(),
+                watching: RefCell::default(),
                 after_jobs: job::AfterJobs::new(),
             }),
         })
@@ -1020,6 +1023,14 @@ struct Instance {
     /// ask the app for from its `ui` (see `requests.rs`), with the ids the
     /// plugin was given.
     asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
+    /// The requests the calls answering the frame hook made (a job's end),
+    /// for it to ask the app for, with whose they are (to tag a failure)
+    /// and the ids the plugin was given.
+    hook_asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
+    /// The jobs whose ends the plugin asked to hear, for the frame hook to
+    /// ask the app for: the id the plugin was given, the job's name and
+    /// its handle.
+    watching: RefCell<Vec<(u64, String, JobHandle)>>,
     /// Their settings as last answered, for the app to save.
     saved: RefCell<BTreeMap<Owner, String>>,
 }
@@ -1228,10 +1239,12 @@ impl Instance {
     }
 
     /// Tells the plugin the answer to its request `id`, which panel
-    /// `title` asked for, and sends what it returns to the frame hook.
+    /// `title` asked for (or the frame hook, for `from`, if `to_hook`),
+    /// and sends what it returns to the frame hook.
     pub(crate) fn ask_answered(
         &self,
         title: &str,
+        to_hook: bool,
         id: u64,
         answer: requests::Answered,
         doc: &Document,
@@ -1249,16 +1262,20 @@ impl Instance {
                 })
             })
         };
-        self.call_editing(doc, call, self.answers.deliver(title, false));
+        self.call_editing(doc, call, self.answers.deliver_as(title, false, to_hook));
     }
 
-    /// Keeps the requests `reply` made, for panel `title` to ask for;
-    /// dropped if the plugin doesn't take answers.
-    fn keep_asks(&self, title: &str, reply: &mut Reply) {
+    /// Keeps the requests `reply` made, for panel `title` to ask for (or
+    /// the frame hook, if `to_hook`); dropped if the plugin doesn't take
+    /// answers.
+    fn keep_asks(&self, title: &str, to_hook: bool, reply: &mut Reply) {
         let asks = std::mem::take(&mut reply.asks);
         if self.takes_answers {
             let asks = asks.into_iter().map(|(id, r)| (title.to_owned(), id, r));
-            self.asks.borrow_mut().extend(asks);
+            match to_hook {
+                true => self.hook_asks.borrow_mut().extend(asks),
+                false => self.asks.borrow_mut().extend(asks),
+            }
         }
     }
 
@@ -1325,7 +1342,13 @@ impl Instance {
         }
         let started = job.is_some();
         if let Some(request) = job {
-            job::start(ctx, &self.template, request, &self.after_jobs);
+            let (ended, name) = (request.ended, request.name.clone());
+            let handle = job::start(ctx, &self.template, request, &self.after_jobs);
+            // Asked for by the frame hook, which hears it whoever started
+            // the job.
+            if let Some(id) = ended {
+                self.watching.borrow_mut().push((id, name, handle));
+            }
         }
         started
     }
@@ -1587,6 +1610,7 @@ impl Instance {
                 from: name.clone(),
                 reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
                 one_step: false,
+                to_hook: false,
             });
             false
         });

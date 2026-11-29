@@ -581,6 +581,13 @@ pub trait FrameHook {
     /// frames only when something happens.
     fn frame(&mut self, ui: &egui::Context, ctx: &mut EditorContext<'_>);
 
+    /// The answer to what the hook asked with `id` in `frame` or here
+    /// ([`EditorContext::ask`]): for work no tool or panel waits for, such
+    /// as the end of a job a menu item started. Called when the answer
+    /// comes, early in a frame, with an editor context like `frame`'s. It may edit and
+    /// ask again through `ctx`.
+    fn answered(&mut self, _id: RequestId, _answer: Answer, _ctx: &mut EditorContext<'_>) {}
+
     /// Called at the end of every frame, after its edits are made, whether
     /// or not a document is loaded (`doc`): for work to hand to another
     /// thread with the document as the frame left it, so that a snapshot
@@ -1053,13 +1060,14 @@ impl Answer {
     }
 }
 
-/// Who gets the answers to what a context asks: the tool or panel the app
-/// made it for, by its index in the registry. Set by the app
+/// Who gets the answers to what a context asks: the tool, panel or frame
+/// hook the app made it for, by its index in the registry. Set by the app
 /// ([`EditorContext::set_asker`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
     Tool(usize),
     Panel(usize),
+    Hook(usize),
 }
 
 /// Options shared by transform tools and panels.
@@ -1756,11 +1764,12 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Asks the app to work out `request` (a pick, a filter's hits, values
-    /// per splat): the answer comes to the tool's or panel's `answered`
-    /// with `id` a few frames later ([`Tool::answered`],
-    /// [`Panel::answered`]). A menu item, a frame hook or a job's follow-up
-    /// gets no answers, so asks nothing: ask from a panel, which keeps what
-    /// it's waiting for. Within a frame, a later pick replaces an earlier one.
+    /// per splat): the answer comes to the tool's, panel's or frame hook's
+    /// `answered` with `id` a few frames later ([`Tool::answered`],
+    /// [`Panel::answered`], [`FrameHook::answered`]). A menu item gets no
+    /// answers, so asks nothing: ask from a panel or a frame hook, which
+    /// keep what they're waiting for. Within a frame, a later pick replaces
+    /// an earlier one.
     pub fn ask(&mut self, id: RequestId, request: Request) {
         let Some(asker) = self.asker else {
             return;

@@ -22,8 +22,8 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError,
-    JobOutput, LightingSettings, MeshFormat, Notice, OverlayContext, Reader, Registry, Request,
-    RequestId, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
+    JobOutcome, JobOutput, LightingSettings, MeshFormat, Notice, OverlayContext, Reader, Registry,
+    Request, RequestId, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
     StrokeUse, Tool, ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget,
     ViewInfo, ViewSettings, format_for, icons,
 };
@@ -532,12 +532,13 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
 }
 
 /// Ends a frame as the app does: calls the frame hooks (which do the
-/// answers that have come), then, once the frame's edits would be made,
-/// has them send the calls asked for this frame, and waits for those to be
-/// answered (on the plugins' threads), so the next frame finds them. `ui`
-/// is woken by answers.
+/// answers that have come), each the asker of what it asks, then, once the
+/// frame's edits would be made, has them send the calls asked for this
+/// frame, and waits for those to be answered (on the plugins' threads), so
+/// the next frame finds them. `ui` is woken by answers.
 fn frame_hooks(registry: &mut Registry, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
-    for hook in registry.frame_hooks_mut() {
+    for (i, hook) in registry.frame_hooks_mut().iter_mut().enumerate() {
+        ctx.set_asker(Some(Asker::Hook(i)));
         hook.frame(ui, ctx);
     }
     send_calls(registry, ui, Some(ctx.document()));
@@ -871,6 +872,32 @@ impl App {
             .expect("the panel is registered");
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             panel.answered(id, answer, &mut ctx);
+        });
+    }
+
+    /// What the plugin's frame hook asked the app for so far, taken.
+    fn hook_asked(&mut self) -> Vec<(RequestId, Request)> {
+        let mut asked = Vec::new();
+        for action in std::mem::take(&mut self.actions) {
+            match action {
+                ToolAction::Ask {
+                    asker: Asker::Hook(0),
+                    id,
+                    request,
+                } => asked.push((id, request)),
+                other => self.actions.push(other),
+            }
+        }
+        asked
+    }
+
+    /// Hands the plugin's frame hook the answer to its request `id`, as
+    /// the app does.
+    fn answer_hook(&mut self, id: RequestId, answer: Answer) {
+        let hook = &mut self.registry.frame_hooks_mut()[0];
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            ctx.set_asker(Some(Asker::Hook(0)));
+            hook.answered(id, answer, &mut ctx);
         });
     }
 
@@ -1664,6 +1691,11 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     let job = take_job(&mut app.actions).expect("a job asked for");
     assert_eq!(job.name, "Select Isolated Splats");
     let handle = job.handle.clone();
+    // The panel asked to hear its end: the frame hook asks for it.
+    let asked = app.hook_asked();
+    let [(ended, Request::JobEnded(_))] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
     let Ok(mut output) = run_job(job, None) else {
         panic!("the job fails");
     };
@@ -1672,6 +1704,25 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     make_output(&mut output, &mut app.doc);
     assert_eq!(app.doc.selected_count(), 1);
     assert!(app.doc.states()[10].is_selected());
+    // What it handed back comes with the word that it ended.
+    (output.hand_back.take().expect("a result to hand back"))();
+    let done = JobOutcome::Done(output.message.clone());
+    app.answer_hook(*ended, Answer::Job(done));
+    harness.run();
+    harness.get_by_label("Found 1.");
+
+    // Cancelled: nothing handed back, and the panel hears it.
+    harness.get_by_label("Select Isolated").click();
+    harness.run();
+    let app = harness.state_mut();
+    take_job(&mut app.actions).expect("a job asked for");
+    let asked = app.hook_asked();
+    let [(ended, _)] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    app.answer_hook(*ended, Answer::Job(JobOutcome::Cancelled));
+    harness.run();
+    harness.get_by_label("Cancelled.");
 }
 
 #[test]
@@ -1853,6 +1904,14 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     assert_eq!(
         label("edit"),
         "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`"
+    );
+    assert_eq!(
+        label("ended"),
+        "no job was started in this call (`start-job` first)"
+    );
+    assert_eq!(
+        label("handed"),
+        "results can only be handed back during `run-job`"
     );
 }
 

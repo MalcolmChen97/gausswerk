@@ -23,16 +23,18 @@
 //! refused (`History::apply`). One made on another document (a file opened
 //! since) is dropped.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::engine::Store;
 use gw_plugin_api::gw_core::{Base, Document, Named};
-use gw_plugin_api::{EditorContext, FrameHook, egui};
+use gw_plugin_api::{EditorContext, FrameHook, Request, RequestId, egui};
 
 use crate::bindings::gausswerk::plugin::types::Action;
 use crate::host::State;
 use crate::job::JobRequest;
+use crate::requests::Answered;
 use crate::{CallError, Instance, app_control, apply_gpu, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
@@ -80,6 +82,9 @@ pub(crate) struct Answer {
     /// Its edits and selections are made as one undo step, as a tool's
     /// hits are.
     pub one_step: bool,
+    /// It answers the frame hook (`answered` for a job's end), so the
+    /// hook asks for the requests it makes.
+    pub to_hook: bool,
 }
 
 /// The answers the frame hook hasn't done yet, in the order their calls
@@ -107,6 +112,17 @@ impl Answers {
         from: &str,
         one_step: bool,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
+        self.deliver_as(from, one_step, false)
+    }
+
+    /// As [`Self::deliver`], for a call answering the frame hook if
+    /// `to_hook`.
+    pub fn deliver_as(
+        &self,
+        from: &str,
+        one_step: bool,
+        to_hook: bool,
+    ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
         let (send, from) = (self.send.clone(), from.to_owned());
         move |reply| {
             // Dropped if the instance has gone meanwhile.
@@ -114,6 +130,7 @@ impl Answers {
                 from,
                 reply,
                 one_step,
+                to_hook,
             });
         }
     }
@@ -205,15 +222,66 @@ impl<K: PartialEq, T> Asking<K, T> {
     }
 }
 
-/// A plugin's frame hook: does its answers, and keeps its settings
-/// up to date.
+/// A plugin's frame hook: does its answers, keeps its settings up to date,
+/// and asks the app for what no panel or tool waits for (a job's end, and
+/// the GPU work asked for when it's heard).
 pub(crate) struct WasmFrameHook {
     instance: Rc<Instance>,
+    /// What it asked the app for and waits for: the id the app knows, the
+    /// one the plugin knows, and whose it is (a job's name).
+    asked: Vec<(RequestId, u64, String)>,
+    /// The GPU work finished jobs handed back, to do once edits can be
+    /// made.
+    gpu: Vec<Action>,
+    /// What finished jobs handed back, by the id of their end, until the
+    /// app says they ended.
+    results: HashMap<u64, Vec<u8>>,
 }
 
 impl WasmFrameHook {
     pub fn new(instance: Rc<Instance>) -> Self {
-        Self { instance }
+        Self {
+            instance,
+            asked: Vec::new(),
+            gpu: Vec::new(),
+            results: HashMap::new(),
+        }
+    }
+
+    /// Takes what finished jobs handed back, and does their GPU work if
+    /// edits can be made: about the document their edit left.
+    fn take_ended_jobs(&mut self, ctx: &mut EditorContext<'_>) {
+        for ended in self.instance.after_jobs.take() {
+            self.gpu.extend(ended.gpu);
+            if let Some(id) = ended.ended {
+                self.results.insert(id, ended.result);
+            }
+        }
+        if ctx.can_edit() {
+            for action in self.gpu.drain(..) {
+                apply_gpu(action, ctx);
+            }
+        }
+    }
+
+    /// Asks the app for the ends of the jobs the plugin waits for, and for
+    /// the GPU work asked for while answering the hook (once edits can be
+    /// made, as a selection's would be turned away).
+    fn ask(&mut self, ctx: &mut EditorContext<'_>) {
+        let watching = std::mem::take(&mut *self.instance.watching.borrow_mut());
+        for (asked, name, handle) in watching {
+            let id = RequestId::new();
+            ctx.ask(id, Request::JobEnded(handle));
+            self.asked.push((id, asked, name));
+        }
+        if ctx.can_edit() {
+            let asks = std::mem::take(&mut *self.instance.hook_asks.borrow_mut());
+            for (from, asked, request) in asks {
+                let id = RequestId::new();
+                ctx.ask(id, request);
+                self.asked.push((id, asked, from));
+            }
+        }
     }
 }
 
@@ -233,13 +301,10 @@ impl FrameHook for WasmFrameHook {
         // frame's edits are made after it, one after the other, each against
         // the document as those before it left it.
         let doc = ctx.document();
-        // A finished job's GPU work, about the document its edit left, before
-        // the answers that came while it ran.
-        if ctx.can_edit() {
-            for action in instance.after_jobs.take().flatten() {
-                apply_gpu(action, ctx);
-            }
-        }
+        // A finished job's GPU work, before the answers that came while it
+        // ran.
+        self.take_ended_jobs(ctx);
+        let instance = &self.instance;
         // Answers wait while edits can't be made (they'd be dropped), and
         // after one that starts a job, which keeps them from being made
         // until it ends.
@@ -280,8 +345,8 @@ impl FrameHook for WasmFrameHook {
                 }
                 Ok(mut reply) => {
                     // Asked for by the panel, from its `ui`, so its answer
-                    // comes to it.
-                    instance.keep_asks(&answer.from, &mut reply);
+                    // comes to it; or by the hook, below.
+                    instance.keep_asks(&answer.from, answer.to_hook, &mut reply);
                     if !instance.asks.borrow().is_empty() {
                         ui.request_repaint();
                     }
@@ -291,6 +356,33 @@ impl FrameHook for WasmFrameHook {
                 }
                 Err(e) => ctx.set_status(format!("{}: {e}", answer.from)),
             }
+        }
+        // After the answers, which may have started a job to hear the end of.
+        self.ask(ctx);
+    }
+
+    fn answered(
+        &mut self,
+        id: RequestId,
+        answer: gw_plugin_api::Answer,
+        ctx: &mut EditorContext<'_>,
+    ) {
+        // The job's GPU work and result are handed back when its edit is
+        // made, before the app says it ended: done, and kept, first.
+        self.take_ended_jobs(ctx);
+        let Some(i) = self.asked.iter().position(|(asked, ..)| *asked == id) else {
+            return;
+        };
+        let (_, asked, from) = self.asked.swap_remove(i);
+        let answered = match answer.job() {
+            Some(outcome) => {
+                let result = self.results.remove(&asked).unwrap_or_default();
+                Some(Answered::Job(outcome.clone(), result))
+            }
+            None => Answered::of(answer),
+        };
+        if let Some(answered) = answered {
+            (self.instance).ask_answered(&from, true, asked, answered, ctx.document());
         }
     }
 

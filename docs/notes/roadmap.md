@@ -69,7 +69,8 @@ Docs: `docs/plugins.md`.
   saves and tool changes, told to every part, shown or not.
 - Edits as data (`gw_core::Edit`, through `ctx.edit` and `JobOutput::edit`), the same
   kinds sandboxed plugins ask for; requests answered later (`ctx.ask`, `answered`):
-  picks, a filter's hits, values per splat, a job's end.
+  picks, a filter's hits, values per splat, a job's end; frame hooks ask and are answered
+  too.
 
 **In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, in every release
 build: wasmtime on the desktop, wcmp on the web, where calls aren't stopped at their time
@@ -104,9 +105,9 @@ before a plugin gets rights it wasn't given.
   `tool-info2` (`docs/design/sandboxed-plugins.md`, "More for tools").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Sandboxed requests are a panel's only: tools can't ask for hits or values, and nothing
-  sandboxed hears a job's end or gets a job's result back (`run-job`'s bytes, handed to
-  `answered`; `docs/design/sandboxed-plugin-gaps.md`, "A job's result back to the plugin").
+- Sandboxed GPU requests are a panel's only: tools, menu items and jobs can't ask for hits
+  or values (a job's end and its result, from `ask-job-ended` and `hand-back`, come to
+  any of them), and there's no views job (`run_view_job`; `plugin-gpu.md`, seam 1).
 - An open step (`sandboxed-plugin-gaps.md`): edits that can be replaced until committed,
   previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
   natively too.

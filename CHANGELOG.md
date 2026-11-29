@@ -87,6 +87,11 @@ only.
   for from a panel's `update`, return an id; the answer comes to the new `answering`
   export's `answered`, which reads it with `requests.hits` and `values` and answers as
   `update` does. The SDK has `Plugin::answered`, `read_hits` and `read_values`.
+- **Sandboxed plugins hear when their jobs end** (WIT 0.2.2): `requests.ask-job-ended`,
+  called after `start-job` from a menu item, panel or tool, returns an id that
+  `answered` gets once the job's edit and GPU work are made; it reads how the job ended
+  with `requests.job-ended` and what the job handed back with `job-control.hand-back`
+  through `requests.job-result` (`read_job_result` in the SDK).
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: edits are the only way to change the document.** `ctx.execute`,
@@ -107,8 +112,9 @@ only.
   `ctx.compute_values`, `PickHandle`, `HitsHandle`, `ValuesHandle`,
   `StrokeUse::Handle`, `ToolAction::Pick` and `ToolAction::ComputeValues` are gone:
   ask instead of keeping a handle, and move the polling of it into `answered`. The kit's
-  `SurfacePicker` and `PlanePicker` have an `answered` to forward to. Menu items and
-  hooks get no answers.
+  `SurfacePicker` and `PlanePicker` have an `answered` to forward to. Menu items get no
+  answers; frame hooks get theirs in `FrameHook::answered` (`Asker::Hook`), for work
+  no tool or panel waits for, such as the end of a job a menu item started.
 - **Breaking: `JobOutput::then` is `JobOutput::hand_back`**, whose closure gets no
   editor context (`FollowUp` is `HandBack`, the field `follow_up` is `hand_back`):
   put the job's result in a kit `Slot` there, and do what needs the context (GPU work,
