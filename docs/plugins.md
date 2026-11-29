@@ -682,7 +682,11 @@ undoable edits.
 - **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events rather
   than frames, and answers with a selection stroke (or one whose hits go to the tool),
   marks to draw, edits and actions. It can ask for surface picks, preview a stroke's hits
-  and show a transform gizmo (`tool-control`).
+  and show a transform gizmo (`tool-control`). What it shows can change without a call
+  of its own (a count heard in `answered`, an undo): a plugin that exports `tool-marks`
+  (`Plugin::marks` in the SDK) is asked for the active tool's marks when it's picked and
+  after each change to the document or the plugin, as Box Select 3D shows its count by
+  the box.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be.

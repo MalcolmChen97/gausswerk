@@ -460,6 +460,10 @@ impl Plugin for Example {
         tools::gizmo_moved(tool, transform, done, doc)
     }
 
+    fn marks(tool: String, camera: Camera, _doc: &Document) -> Result<Option<Vec<Mark>>, String> {
+        tools::tool_marks(tool, camera)
+    }
+
     fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {
         tools::hits(tool, hits, doc)
     }

@@ -96,6 +96,11 @@ only.
   `ask-values` work from `run-menu-item` and a tool's `input`, `key`, `picked` and
   `gizmo-moved` too. Every answer comes to `answered` whether or not the panel that
   asked is still shown, or the tool still active.
+- **Sandboxed tools redraw their marks without a call of their own** (WIT 0.2.2): a
+  plugin that exports the new `tool-marks` interface is asked for the active tool's
+  marks (`marks`, with the camera) when it's picked and after each change to the
+  document or the plugin, such as `answered`; `Plugin::marks` in the SDK. Box Select
+  3D shows its count by the box.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: edits are the only way to change the document.** `ctx.execute`,

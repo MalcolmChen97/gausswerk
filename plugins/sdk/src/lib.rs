@@ -58,7 +58,7 @@ pub mod bindings {
 }
 
 pub use bindings::exports::gausswerk::plugin::{
-    answering, events, formats, jobs, menus, panels, tools,
+    answering, events, formats, jobs, menus, panels, tool_marks, tools,
 };
 pub use bindings::gausswerk::plugin::{
     app_control, editing, files, host, job_control, mesh_io, requests, splat_io, tool_control,
@@ -93,7 +93,7 @@ use mesh_io::{MeshBuilder, MeshScene};
 use panels::{Category, Event, PanelInfo, Shape, Widget, WidgetKind};
 use splat_io::{Cloud, CloudBuilder, Output};
 use tool_control::GizmoTransform;
-use tools::{KeyEvent, Pointer, Response, SurfacePick, ToolGroup, ToolInfo};
+use tools::{Camera, KeyEvent, Mark, Pointer, Response, SurfacePick, ToolGroup, ToolInfo};
 use types::Action;
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
@@ -224,6 +224,16 @@ pub trait Plugin {
     /// Tool `tool`'s settings from an earlier session.
     fn load_tool_settings(tool: String, saved: String) {
         let _ = (tool, saved);
+    }
+
+    /// The marks tool `tool` draws now, as `camera` sees the scene, in
+    /// place of its last response's; `None` keeps those. Asked when it's
+    /// picked, and while it's active after the document or the plugin
+    /// changed, such as after [`Plugin::answered`]: what it shows can
+    /// change then without a call of its own.
+    fn marks(tool: String, camera: Camera, doc: &Document) -> Result<Option<Vec<Mark>>, String> {
+        let _ = (tool, camera, doc);
+        Ok(None)
     }
 
     // `formats`. Called in a fresh instance on a worker thread: statics
@@ -531,6 +541,16 @@ macro_rules! export {
                 }
                 fn load_tool_settings(tool: String, saved: String) {
                     <$plugin as $crate::Plugin>::load_tool_settings(tool, saved)
+                }
+            }
+
+            impl e::tool_marks::Guest for Exports {
+                fn marks(
+                    tool: String,
+                    camera: tools::Camera,
+                    doc: &host::Document,
+                ) -> Result<Option<Vec<tools::Mark>>, String> {
+                    <$plugin as $crate::Plugin>::marks(tool, camera, doc)
                 }
             }
 

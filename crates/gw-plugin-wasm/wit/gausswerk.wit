@@ -10,7 +10,7 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is required: the host looks
+// `tools`, `formats`, `jobs`, `events`, `answering`, `tool-marks`). Only `about` is required: the host looks
 // for each of the others on its own, and a plugin without one has none of
 // what it adds.
 //
@@ -1408,6 +1408,23 @@ interface tools {
     load-tool-settings: func(tool: string, saved: string);
 }
 
+// A tool's marks, asked for outside its calls: what it shows may change
+// with what isn't the pointer's doing (an answer to `answered`, a menu
+// item, an edit or an undo). Since 0.2.2.
+interface tool-marks {
+    use host.{document};
+    use tools.{camera, mark};
+
+    // The marks tool `tool` draws, in place of those drawn, as `camera`
+    // sees the scene; none keeps them. Asked when the tool is picked, and
+    // while it's active after each change to the document (an edit, an
+    // undo) or to the plugin (a call that may change what it shows:
+    // `answered`, a menu item, a panel's event, a press, a key; not a
+    // pointer's move), once that call has returned. Not when only the
+    // camera moves. Nothing can be asked of the app here.
+    marks: func(tool: string, camera: camera, doc: borrow<document>) -> result<option<list<mark>>, string>;
+}
+
 // What happened in the app, told to the plugin whether or not its panels
 // are shown or its tools active: for dropping what it keeps about a
 // document once another is opened, say. Since 0.2.1.
@@ -1459,4 +1476,5 @@ world full-plugin {
     export jobs;
     export events;
     export answering;
+    export tool-marks;
 }

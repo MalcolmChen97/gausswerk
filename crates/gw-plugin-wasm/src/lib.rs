@@ -93,7 +93,9 @@ use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuIt
 pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
-use bindings::exports::gausswerk::plugin::{about, answering, events, formats, panels, tools};
+use bindings::exports::gausswerk::plugin::{
+    about, answering, events, formats, panels, tool_marks, tools,
+};
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
 pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
@@ -682,6 +684,8 @@ impl Prepared {
         let hears_events = events.is_some();
         let answering = export!(answering);
         let takes_answers = answering.is_some();
+        let tool_marks = export!(tool_marks);
+        let redraws_marks = tool_marks.is_some();
         store.data_mut().requests.answering = takes_answers;
         // What the plugin adds, through one of its exports; nothing
         // without it.
@@ -720,6 +724,7 @@ impl Prepared {
             tools,
             events,
             answering,
+            tool_marks,
             #[cfg(wcmp)]
             marking,
         };
@@ -751,6 +756,7 @@ impl Prepared {
                 saved: RefCell::default(),
                 hears_events,
                 takes_answers,
+                redraws_marks,
                 hook_asks: RefCell::default(),
                 watching: RefCell::default(),
                 after_jobs: job::AfterJobs::new(),
@@ -1018,6 +1024,9 @@ struct Instance {
     after_jobs: job::AfterJobs,
     /// It exports `answering`, so its requests are made.
     takes_answers: bool,
+    /// It exports `tool-marks`, so its active tool's marks are asked for
+    /// after each change.
+    redraws_marks: bool,
     /// The requests its calls made (menu items', panels', tools' and
     /// `answered`), for the frame hook to ask the app for, with whose they
     /// are (to tag a failure) and the ids the plugin was given. Through the
@@ -1041,6 +1050,7 @@ pub(crate) struct Running {
     tools: Option<tools::Guest>,
     events: Option<events::Guest>,
     answering: Option<answering::Guest>,
+    tool_marks: Option<tool_marks::Guest>,
     /// Where its calls are marked while they run, on wcmp.
     #[cfg(wcmp)]
     marking: Marking,
@@ -1365,7 +1375,7 @@ impl Instance {
                         let asked = tool::take(store);
                         let reply = Reply::take(actions, base, store);
                         Ok(tool::ToolReply {
-                            marks,
+                            marks: Some(marks),
                             stroke,
                             asked,
                             reply,
@@ -1378,12 +1388,60 @@ impl Instance {
                 },
             )
         };
+        self.ask_tool_call(self.ticks, f)
+    }
+
+    /// Makes `f`, one of a tool's calls on the document, with `ticks` to
+    /// run, whose answer is to come.
+    fn ask_tool_call(
+        &self,
+        ticks: u64,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<tool::ToolAnswer>
+        + Send
+        + 'static,
+    ) -> Pending<tool::ToolAnswer> {
         let (deliver, pending) = answer::pending();
         let deliver = move |answer: Result<tool::ToolAnswer, CallError>| {
             deliver(answer.unwrap_or_else(|e| Err(e.to_string())))
         };
-        self.call(self.ticks, true, f, deliver);
+        self.call(ticks, true, f, deliver);
         pending
+    }
+
+    /// Tool `tool`'s marks (`tool-marks`), as `camera` sees the scene:
+    /// an answer with nothing else in it, or none in place of the marks to
+    /// keep those drawn. Nothing can be asked of the app: it runs outside
+    /// [`allowing`]. Short, as a view is: it's asked as the tool is drawn.
+    fn ask_marks(
+        &self,
+        tool: &str,
+        camera: tools::Camera,
+        doc: &Document,
+    ) -> Pending<tool::ToolAnswer> {
+        let base = Base::of(doc);
+        let tool = tool.to_owned();
+        let f = move |running: &mut Running, doc| {
+            let Running {
+                store, tool_marks, ..
+            } = running;
+            let guest = tool_marks
+                .as_ref()
+                .expect("asked only of plugins that export it");
+            // Reborrowed (`&mut *`): the call takes its store by value, a
+            // generic `impl AsContextMut`, which would move the reference.
+            let marks = engine::now(guest.call_marks(&mut *store, &tool, &camera, doc))?;
+            let checked = marks.and_then(|marks| {
+                marks.as_deref().map_or(Ok(()), tool::check_marks)?;
+                Ok(marks)
+            });
+            Ok(checked.map(|marks| tool::ToolReply {
+                marks,
+                stroke: None,
+                asked: tool::Asked::default(),
+                reply: Reply::take(Vec::new(), base, store),
+            }))
+        };
+        self.ask_tool_call(self.view_ticks, f)
     }
 
     /// What tool `tool` does about `pointer`. A press or release counts as

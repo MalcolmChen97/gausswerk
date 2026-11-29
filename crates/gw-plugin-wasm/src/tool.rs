@@ -31,7 +31,7 @@ use crate::bindings::exports::gausswerk::plugin::tools::{
 };
 use crate::bindings::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
 use crate::gizmo::{self, Moved, Request, Shown};
-use crate::host::State;
+use crate::host::{self, State};
 use crate::panel::{MAX_SHAPES, color32, kept_settings, point};
 use crate::panel::{line_ok, marker_ok};
 use crate::widget::{Images, draw};
@@ -138,7 +138,8 @@ pub(crate) struct Asked {
 /// asked for), and what it asked of the document (`reply`), which is done
 /// even if it isn't active any more.
 pub(crate) struct ToolReply {
-    pub marks: Vec<Mark>,
+    /// None keeps those drawn (`tool-marks` asked for none).
+    pub marks: Option<Vec<Mark>>,
     pub stroke: Option<PluginStroke>,
     pub asked: Asked,
     pub reply: Reply,
@@ -289,8 +290,11 @@ pub(crate) struct WasmTool {
     /// A move (hover or drag) held back while an answer is to come, the
     /// latest one: moves don't queue up behind a busy plugin.
     held: Option<(PointerKind, [f32; 2])>,
-    /// What the tool draws, from its last response.
+    /// What the tool draws, from its last response (or `tool-marks`).
     marks: Vec<Mark>,
+    /// The document's revision and the plugin's changes when its marks
+    /// were last asked for (`tool-marks`): none since it was picked.
+    marks_asked: Option<(u64, u64)>,
     /// The answers to its calls still to be done, oldest first.
     answers: VecDeque<Pending<ToolAnswer>>,
     /// The options' widgets, or why they can't be shown.
@@ -332,6 +336,7 @@ impl WasmTool {
             pressed: false,
             held: None,
             marks: Vec::new(),
+            marks_asked: None,
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
             asking_options: Asking::default(),
@@ -473,6 +478,24 @@ impl WasmTool {
         }
     }
 
+    /// Asks the plugin for its marks (`tool-marks`) once it's picked, and
+    /// again once the document or the plugin changed: what it shows may
+    /// change with an `answered` or an undo, which aren't its calls. The
+    /// answer queues with those to its calls, so the marks of a response
+    /// asked for before it are replaced by these, not the other way round.
+    fn ask_marks(&mut self, ctx: &ToolContext<'_>) {
+        if !self.instance.redraws_marks {
+            return;
+        }
+        let key = (host::revision(ctx.document()), self.instance.changes.get());
+        if self.marks_asked == Some(key) {
+            return;
+        }
+        self.marks_asked = Some(key);
+        let marks = (self.instance).ask_marks(&self.info.id, camera(ctx), ctx.document());
+        self.answers.push_back(marks);
+    }
+
     /// Hands a pick the GPU has answered to the plugin, then starts the
     /// one waiting, if any.
     fn poll_picks(&mut self, ctx: &mut ToolContext<'_>) {
@@ -522,7 +545,9 @@ impl WasmTool {
             Some(Request::Hide) => self.gizmo = None,
             None => {}
         }
-        self.marks = marks;
+        if let Some(marks) = marks {
+            self.marks = marks;
+        }
         if !reply.is_for(ctx.document()) {
             // Made on a document since closed: its edits and stroke would
             // land in another scene.
@@ -767,6 +792,7 @@ impl Tool for WasmTool {
         {
             self.send(ctx, kind, at);
         }
+        self.ask_marks(ctx);
         // After the pointer, so a pick it asked for starts this frame.
         self.poll_picks(ctx);
         self.draw_marks(ctx);
@@ -790,6 +816,7 @@ impl Tool for WasmTool {
         self.pressed = false;
         self.held = None;
         self.marks.clear();
+        self.marks_asked = None;
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
@@ -946,7 +973,14 @@ pub fn check_response(response: &Response) -> Result<(), String> {
             return Err("a stroke with a position that isn't a number".into());
         }
     }
-    let marks = &response.marks;
+    check_marks(&response.marks)
+}
+
+/// Whether `marks` can be drawn: not too many, numbers finite and sizes in
+/// range.
+pub fn check_marks(marks: &[Mark]) -> Result<(), String> {
+    let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
+    let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
     if marks.len() > MAX_SHAPES {
         return Err(format!("more than {MAX_SHAPES} marks"));
     }

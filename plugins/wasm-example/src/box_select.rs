@@ -11,14 +11,14 @@ use crate::exports::gausswerk::plugin::panels::{Choice, Event, Value, Widget, Wi
 use crate::exports::gausswerk::plugin::tools::KeyEvent;
 use crate::exports::gausswerk::plugin::tools::SurfacePick;
 use crate::exports::gausswerk::plugin::tools::{
-    Camera, Pointer, PointerKind, Response, ToolGroup, ToolInfo,
+    Camera, Mark, Pointer, PointerKind, Response, ToolGroup, ToolInfo,
 };
 use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
 };
 use crate::gausswerk::plugin::requests::ask_hits;
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
-use crate::tools::scene_line;
+use crate::tools::{scene_line, to_pixel};
 use crate::{read_hits, thousands, widget};
 
 pub const ID: &str = "box";
@@ -60,6 +60,9 @@ struct BoxTool {
     camera: Option<Camera>,
     /// The id of the count asked for last, until it's answered.
     counting: Option<u64>,
+    /// What the last count found, shown by the box until it moves: drawn
+    /// once it's answered, by `marks`, as no call of the tool's comes then.
+    count: Option<String>,
 }
 
 static BOX: Mutex<BoxTool> = Mutex::new(BoxTool {
@@ -68,6 +71,7 @@ static BOX: Mutex<BoxTool> = Mutex::new(BoxTool {
     stale: false,
     camera: None,
     counting: None,
+    count: None,
 });
 
 pub fn info() -> ToolInfo {
@@ -114,6 +118,7 @@ pub fn key(event: KeyEvent) -> Result<Response, String> {
         (true, "enter" | "c", None) => actions.push(Action::Status("Place a box first".into())),
         (true, "delete", Some(_)) => {
             tool.placed = None;
+            tool.count = None;
             hide_gizmo()?;
         }
         _ => tool.show_again()?,
@@ -147,6 +152,7 @@ pub fn picked(pick: SurfacePick) -> Result<Response, String> {
         }
     };
     tool.placed = Some(placed);
+    tool.count = None;
     tool.show()?;
     Ok(tool.response(Vec::new()))
 }
@@ -155,6 +161,7 @@ pub fn deactivate() {
     let mut tool = BOX.lock().unwrap();
     tool.placed = None;
     tool.camera = None;
+    tool.count = None;
 }
 
 pub fn options() -> Vec<Widget> {
@@ -183,6 +190,7 @@ pub fn set_option(event: Event) {
 pub fn gizmo_moved(transform: GizmoTransform, done: bool) -> Response {
     let mut tool = BOX.lock().unwrap();
     tool.placed = Some(transform);
+    tool.count = None;
     let mut actions = Vec::new();
     if done {
         let (x, y, z) = transform.translation;
@@ -215,19 +223,38 @@ impl BoxTool {
         if self.stale { self.show() } else { Ok(()) }
     }
 
-    /// `actions`, and the box's edges.
+    /// `actions`, and the box's marks.
     fn response(&self, actions: Vec<Action>) -> Response {
-        let marks = self.placed.iter().flat_map(|placed| {
-            let corner = |p| apply(placed, p);
-            crate::box_edges([-1.0; 3], [1.0; 3])
-                .map(move |(a, b)| scene_line(corner(a), corner(b), 1.5, YELLOW))
-        });
         Response {
             actions,
             stroke: None,
-            marks: marks.collect(),
+            marks: self.marks(),
         }
     }
+
+    /// The box's edges, and the last count by its middle.
+    fn marks(&self) -> Vec<Mark> {
+        let Some(placed) = &self.placed else {
+            return Vec::new();
+        };
+        let corner = |p| apply(placed, p);
+        let edges = crate::box_edges([-1.0; 3], [1.0; 3])
+            .map(|(a, b)| scene_line(corner(a), corner(b), 1.5, YELLOW));
+        let mut marks: Vec<Mark> = edges.collect();
+        let middle = (self.camera.as_ref()).and_then(|c| to_pixel(c, placed.translation));
+        if let (Some(count), Some((x, y))) = (&self.count, middle) {
+            marks.push(Mark::Text(((x + 8.0, y + 8.0), count.clone(), YELLOW)));
+        }
+        marks
+    }
+}
+
+/// The box's marks, as `camera` sees it: asked for after `answered`, so
+/// a count shows as soon as it's heard.
+pub fn marks(camera: Camera) -> Option<Vec<Mark>> {
+    let mut tool = BOX.lock().unwrap();
+    tool.camera = Some(camera);
+    Some(tool.marks())
 }
 
 /// Where `transform` takes point `p`: scaled, turned, then moved.
@@ -268,6 +295,7 @@ pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
     tool.counting = None;
     Some(read_hits(id).map(|hits| {
         let n = thousands(hits.len() as u32);
+        tool.count = Some(format!("{n} splats"));
         vec![Action::Status(format!("{n} splats in the box"))]
     }))
 }

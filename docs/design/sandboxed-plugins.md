@@ -83,7 +83,8 @@ plugin sandbox, a Web Worker per plugin):
     to the current one.
 14. **A tool hears events, not frames.** A sandboxed tool is called only when the pointer
     moves or presses, or one of its keys goes down or up, and the host keeps drawing its
-    marks until it answers again. An idle tool costs no calls.
+    marks until it answers again, or until the document or the plugin changes, when a
+    plugin that exports `tool-marks` is asked for them. An idle tool costs no calls.
 
 ## Versions
 
@@ -185,7 +186,8 @@ Planned ways to get a plugin, besides installing from a file:
   copy smaller.
 - An edit holds its values twice while it's checked and kept (the plugin's list, the
   host's copy), and `set-splats` keeps each touched splat's old data, all of it, for undo.
-- An active tool is called on each pointer move, key event, answered pick and gizmo move.
+- An active tool is called on each pointer move, key event, answered pick and gizmo move,
+  and for its marks (`tool-marks`) after each change to the document or the plugin.
   While an answer is to come only the latest move is kept, so a slow hover lags behind
   the pointer rather than queueing.
 - A slider being dragged calls `update` and `view` once a frame, so a plugin doing real

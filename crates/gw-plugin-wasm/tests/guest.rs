@@ -2936,6 +2936,18 @@ fn gizmo_bounds<S>(harness: &Harness<'_, S>) -> Option<egui::Rect> {
     bounds
 }
 
+/// The text drawn over the viewport last frame, a string per mark.
+fn texts<S>(harness: &Harness<'_, S>) -> Vec<String> {
+    let shapes = &harness.output().shapes;
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The middle of the lines drawn in the scene last frame.
 fn lines_center(app: &ToolApp) -> Vec3 {
     let lines = &app.scene.lines;
@@ -3042,7 +3054,26 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     step_answered(&mut harness);
     assert!(gizmo_bounds(&harness).is_some());
     // C counts what's inside with the same filter, asked for by the frame
-    // hook, whose answer the plugin hears even once the tool is left.
+    // hook. Once the plugin has heard the answer, the tool's marks are
+    // asked for again (`tool-marks`): the count shows by the box without a
+    // call of the tool's.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::C);
+    let asked = harness.state_mut().hook_hits();
+    let [(count, 4.0)] = asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    assert!(!texts(&harness).contains(&"3 splats".into()));
+    // Splats 1, 2 and 33.
+    let mask = vec![0b110, 0b10];
+    harness.state_mut().answer_hook(count, Answer::Hits(mask));
+    step_answered(&mut harness);
+    assert!(
+        texts(&harness).contains(&"3 splats".into()),
+        "{:?}",
+        texts(&harness)
+    );
+    assert_eq!(harness.state().scene.lines.len(), 12, "the box still");
+    // Asked again, whose answer the plugin hears even once the tool is left.
     press_key(&mut harness, egui::Modifiers::NONE, egui::Key::C);
     let asked = harness.state_mut().hook_hits();
     let [(count, 4.0)] = asked[..] else {

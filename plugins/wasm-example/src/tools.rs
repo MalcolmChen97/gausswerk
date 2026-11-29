@@ -295,6 +295,15 @@ pub(crate) fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result
     })
 }
 
+/// Tool `tool`'s marks, asked for outside its calls: Box Select 3D's,
+/// whose count is heard in `answered`; the others keep theirs.
+pub(crate) fn tool_marks(tool: String, camera: Camera) -> Result<Option<Vec<Mark>>, String> {
+    Ok(match tool.as_str() {
+        box_select::ID => box_select::marks(camera),
+        _ => None,
+    })
+}
+
 pub(crate) fn gizmo_moved(
     tool: String,
     transform: GizmoTransform,
@@ -528,7 +537,7 @@ pub(crate) fn distance(a: Point, b: Point) -> f32 {
 }
 
 /// Where `camera` sees point `p`, in viewport pixels; `None` behind it.
-fn to_pixel(camera: &Camera, (x, y, z): Point) -> Option<(f32, f32)> {
+pub(crate) fn to_pixel(camera: &Camera, (x, y, z): Point) -> Option<(f32, f32)> {
     // Column by column: element (row, col) is at `col * 4 + row`.
     let times = |m: &[f32], v: [f32; 4]| -> [f32; 4] {
         std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * v[col]).sum())
