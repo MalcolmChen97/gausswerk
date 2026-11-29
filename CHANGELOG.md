@@ -21,6 +21,9 @@ only.
 - **The environment map is remembered between sessions** (on the desktop): one read
   from a file lights the scene again at the next start, unless a file is opened from the
   command line. Projects keep embedding their own.
+- **Painting mesh faces shows the stroke while it's made**, as painting splats does:
+  the faces it has touched so far take the paint at the brush's strength (the falloff
+  shows once the stroke ends).
 
 ### Changed
 
@@ -29,6 +32,17 @@ only.
   maps and the mesh-to-splat bake, rather than as solid quads.
 - **Softer sun shadow edges on meshes**: the shadow map is filtered over a few texels,
   so edges fade instead of stepping along its texels.
+- **Moving faces of big meshes previews smoothly.** While the gizmo is dragged, only the
+  faces along the selection's edge (and those soft selection bends) are made anew each
+  frame; the rest are drawn from the mesh already on the GPU, the selected ones moved
+  with the gizmo's transform.
+
+### Fixed
+
+- Selected mesh faces lost their highlight while a move of them was previewed: while
+  the gizmo was dragged, and until the Transform panel's values were applied.
+- Normal-mapped meshes in mirrored nodes (a negative scale) were lit as if their
+  bumps were turned inside out.
 
 ### Plugin API
 

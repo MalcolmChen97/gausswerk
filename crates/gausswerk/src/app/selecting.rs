@@ -9,11 +9,12 @@ use std::sync::Arc;
 use eframe::{egui, egui_wgpu};
 use gw_core::faces::{self, FaceChange, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
-use gw_core::paint::PaintPreview;
+use gw_core::paint::{self, PaintPreview};
 use gw_core::{Batch, Command, Document, SelectionChange, SelectionMode, SelectionShape, boxed};
 use gw_plugin_api::{SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{HighlightFaces, SelectionRequest};
 
+use super::frame::DrawnParts;
 use super::{GausswerkApp, edit};
 
 /// A stroke being made or read back, and what's kept between strokes.
@@ -65,6 +66,8 @@ pub(super) struct PendingSelection {
     pub(super) faces: Option<FaceStroke>,
     /// The face selection it would make so far.
     pub(super) face_preview: Option<FacePreview>,
+    /// The faces as its paint would leave them so far ([`Self::paint`]).
+    pub(super) painted_faces: Option<Arc<DrawnParts>>,
 }
 
 /// Faces to highlight: per placed primitive, a key for their vertex
@@ -141,6 +144,7 @@ impl GausswerkApp {
                 finished: false,
                 faces,
                 face_preview: None,
+                painted_faces: None,
             });
         }
         if let Some(pending) = &mut self.selecting.pending {
@@ -158,6 +162,12 @@ impl GausswerkApp {
                     let masks = masks_faces(self.render_state.as_ref());
                     let preview = face_preview(doc, faces, pending.mode, masks);
                     pending.face_preview = Some(preview);
+                }
+                if let Some(paint) = &pending.paint {
+                    let hits = faces.hits();
+                    let paints = paint::stroke_face_paints(doc, &hits, paint.only_selected);
+                    let parts = paint::preview_paint(doc, &paint.paint, &paints);
+                    pending.painted_faces = Some(Arc::new(DrawnParts::new(parts)));
                 }
             }
             return Some(SelectionRequest {
@@ -250,7 +260,7 @@ pub(super) fn masks_faces(render_state: Option<&egui_wgpu::RenderState>) -> bool
 
 /// `primitive`'s triangles that `words` marks, as the renderer takes them:
 /// the bitset itself with `masks`, else their vertex indices.
-fn highlight_faces(
+pub(super) fn highlight_faces(
     primitive: &gw_core::mesh::Primitive,
     words: &[u32],
     masks: bool,

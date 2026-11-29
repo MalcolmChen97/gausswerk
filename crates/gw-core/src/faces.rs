@@ -27,6 +27,10 @@ use crate::{
 };
 use rayon::prelude::*;
 
+mod parts;
+pub(crate) use parts::triangles_where;
+pub use parts::{FaceMove, PreviewParts, Triangles};
+
 /// A primitive where a node of a mesh layer places it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlacedPrimitive {
@@ -908,44 +912,76 @@ fn move_faces(
     blocked: Option<&[u32]>,
     moves: Moves<'_>,
 ) -> Option<Primitive> {
+    let classes = MoveClasses::new(p, bits, blocked, moves.soft.is_some());
+    moved_primitive(p, &classes, moves)
+}
+
+/// Which vertices of a primitive a move of some of its faces takes along
+/// whole, and which soft selection may not move (see [`move_faces`]).
+struct MoveClasses {
+    /// Per vertex: where a moved face's corner is.
+    moved: Vec<bool>,
+    /// Per vertex: where a blocked face's corner is (with soft selection).
+    held: Vec<bool>,
+}
+
+impl MoveClasses {
+    fn new(p: &Primitive, bits: Option<&FaceBits>, blocked: Option<&[u32]>, soft: bool) -> Self {
+        let triangles = p.indices.as_chunks::<3>().0;
+        // Positions by their bits (with -0 as 0, so they compare like floats).
+        let key = |v: [f32; 3]| v.map(|c| (c + 0.0).to_bits());
+        // Per vertex, whether a corner of the triangles `marked` picks is
+        // where it is.
+        let corners = |marked: &dyn Fn(usize) -> bool| {
+            let mut at = std::collections::HashSet::new();
+            for (t, tri) in triangles.iter().enumerate() {
+                if marked(t) {
+                    at.extend(tri.iter().map(|&i| key(p.positions[i as usize])));
+                }
+            }
+            p.positions.iter().map(|&v| at.contains(&key(v))).collect()
+        };
+        let moved = match bits {
+            Some(bits) => corners(&|t| bits.contains(t)),
+            None => vec![false; p.positions.len()],
+        };
+        let held = match (soft, blocked) {
+            (true, Some(words)) => corners(&|t| bit(words, t)),
+            _ => vec![false; p.positions.len()],
+        };
+        Self { moved, held }
+    }
+
+    /// The classes of the vertices `used` names, in its order.
+    fn pick(&self, used: &[usize]) -> Self {
+        Self {
+            moved: used.iter().map(|&v| self.moved[v]).collect(),
+            held: used.iter().map(|&v| self.held[v]).collect(),
+        }
+    }
+}
+
+/// A copy of `p` (with a new id) as `moves` moves the vertices `classes`
+/// sorts (see [`move_faces`]); `None` if no vertex moves.
+fn moved_primitive(p: &Primitive, classes: &MoveClasses, moves: Moves<'_>) -> Option<Primitive> {
     let Moves {
         matrix,
         world_delta,
         soft,
     } = moves;
+    let MoveClasses { moved, held } = classes;
     let inverse = matrix.inverse();
     let m = inverse * world_delta * matrix;
-    let triangles = p.indices.as_chunks::<3>().0;
-    // Positions by their bits (with -0 as 0, so they compare like floats).
-    let key = |v: [f32; 3]| v.map(|c| (c + 0.0).to_bits());
-    // The positions of the corners of the triangles `marked` picks.
-    let corners = |marked: &dyn Fn(usize) -> bool| {
-        let mut at = std::collections::HashSet::new();
-        for (t, tri) in triangles.iter().enumerate() {
-            if marked(t) {
-                at.extend(tri.iter().map(|&i| key(p.positions[i as usize])));
-            }
-        }
-        at
-    };
-    let at = bits.map_or_else(Default::default, |bits| corners(&|t| bits.contains(t)));
-    let moved: Vec<bool> = p.positions.iter().map(|&v| at.contains(&key(v))).collect();
     // Soft: each other vertex's new place and the Jacobian there, both in
     // the primitive's space.
-    let held = match (soft, blocked) {
-        (Some(_), Some(words)) => {
-            corners(&|t| words.get(t / 32).is_some_and(|w| w >> (t % 32) & 1 != 0))
-        }
-        _ => Default::default(),
-    };
     let (to_world, to_local) = (Mat3::from_mat4(matrix), Mat3::from_mat4(inverse));
     let softened: Vec<Option<(Vec3, Mat3)>> = match soft {
         Some(field) => p
             .positions
             .par_iter()
-            .zip(&moved)
-            .map(|(&v, &rigid)| {
-                if rigid || held.contains(&key(v)) {
+            .zip(moved.par_iter().zip(held))
+            .map(|(&v, (&rigid, &held))| {
+                if rigid || held {
                     return None;
                 }
                 let world = matrix.transform_point3(v.into());
@@ -967,7 +1003,7 @@ fn move_faces(
     let linear = Mat3::from_mat4(m);
     let normal_matrix = linear.inverse().transpose();
     let mirrors = linear.determinant() < 0.0;
-    for (v, _) in q.positions.iter_mut().zip(&moved).filter(|(_, m)| **m) {
+    for (v, _) in q.positions.iter_mut().zip(moved).filter(|(_, m)| **m) {
         *v = m.transform_point3((*v).into()).into();
     }
     for (v, s) in q.positions.iter_mut().zip(&softened) {
@@ -1054,58 +1090,6 @@ pub fn transform_selected_faces(
         commands.extend(carry_flags(name, doc, index, &replaced, &flags));
     }
     commands
-}
-
-/// The mesh layers with selected faces as they'd look with those moved by
-/// `world_delta` (hidden faces left out), for previewing a transform; with
-/// `soft`, the layers whose vertices near the selection move too.
-pub fn preview_transformed_faces(
-    doc: &Document,
-    world_delta: Mat4,
-    soft: Option<&SoftField>,
-) -> Vec<(usize, MeshScene)> {
-    let mut out = Vec::new();
-    for index in 0..doc.layers().len() {
-        let Some((mut scene, replaced)) = move_layer_faces(doc, index, world_delta, soft) else {
-            continue;
-        };
-        for (n, node) in scene.nodes.iter_mut().enumerate() {
-            let Some(mesh) = &node.mesh else {
-                continue;
-            };
-            // Hidden faces, by the triangles of the primitive replaced.
-            let hidden = |p: &Primitive| {
-                let old = replaced
-                    .iter()
-                    .find(|r| r.node == n && r.new == p.id)
-                    .map_or(p.id, |r| r.old);
-                let key = PlacedPrimitive {
-                    layer: index,
-                    node: n,
-                    primitive: old,
-                };
-                doc.faces().hidden.get(&key)
-            };
-            if !mesh.primitives.iter().any(|p| hidden(p).is_some()) {
-                continue;
-            }
-            let primitives: Vec<Primitive> = mesh
-                .primitives
-                .iter()
-                .filter_map(|p| match hidden(p) {
-                    Some(bits) => {
-                        let shown: Vec<bool> =
-                            (0..p.triangle_count()).map(|t| !bits.contains(t)).collect();
-                        p.subset(&shown)
-                    }
-                    None => Some(p.clone()),
-                })
-                .collect();
-            node.mesh = Some(Arc::new(Mesh::new(mesh.name.clone(), primitives)));
-        }
-        out.push((index, scene));
-    }
-    out
 }
 
 /// The vertex indices of the triangles of `primitive` that `words` marks
@@ -1858,7 +1842,7 @@ mod tests {
 
     /// A `n` × `n` grid of quads (2 triangles each) on the plane z = `z`,
     /// spanning -1..1 in x and y, facing +z.
-    fn grid(n: usize, z: f32) -> Primitive {
+    pub(super) fn grid(n: usize, z: f32) -> Primitive {
         let mut positions = Vec::new();
         for j in 0..=n {
             for i in 0..=n {
@@ -1878,7 +1862,7 @@ mod tests {
     }
 
     /// A mesh layer with a node per primitive.
-    fn doc(primitives: Vec<Primitive>) -> Document {
+    pub(super) fn doc(primitives: Vec<Primitive>) -> Document {
         let mut scene = MeshScene::default();
         for (i, p) in primitives.into_iter().enumerate() {
             let mut node = MeshNode::new(format!("node {i}"), None, Mat4::IDENTITY);
@@ -1912,7 +1896,7 @@ mod tests {
     }
 
     /// Runs the command `build` makes of the document.
-    fn apply<C: Command + 'static>(
+    pub(super) fn apply<C: Command + 'static>(
         history: &mut History,
         doc: &mut Document,
         build: impl FnOnce(&Document) -> Option<C>,
@@ -2320,11 +2304,6 @@ mod tests {
         assert_eq!(doc.selected_face_count(), 2);
         let mean = doc.target_stats().unwrap().0.mean;
         assert!((mean - Vec3::new(3.0, 0.0, 1.5)).length() < 1e-5, "{mean}");
-        // The preview is the same move, without changing the document.
-        let preview = preview_transformed_faces(&doc, up, None);
-        assert_eq!(preview.len(), 1);
-        let bounds = preview[0].1.bounds(doc.layer_matrix(0)).unwrap();
-        assert!((bounds.1.z - 2.5).abs() < 1e-5, "{bounds:?}");
 
         h.undo(&mut doc);
         let (_, max) = doc.mesh_bounds(Some(0)).unwrap();
@@ -2405,9 +2384,6 @@ mod tests {
         // Still selected, still locked.
         assert_eq!(doc.selected_face_count(), 2);
         assert_eq!(doc.face_counts().locked, 16);
-        // The preview is the same move.
-        let preview = preview_transformed_faces(&doc, up, Some(&field));
-        assert_eq!(preview.len(), 1);
     }
 
     #[test]

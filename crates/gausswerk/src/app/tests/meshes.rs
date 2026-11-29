@@ -726,7 +726,20 @@ fn paint_brush_paints_mesh_faces() {
     // brush, toward the (green) paint color.
     key(&mut harness, Key::P, Modifiers::NONE);
     harness.step();
-    drag(&mut harness, on_quad, on_quad);
+    // Shown while the stroke is made, before it paints anything.
+    press_and_move(&mut harness, on_quad, on_quad);
+    let p = pixel_at(&mut harness, beside);
+    assert!(is_paint(p), "the stroke's preview: {p:?}");
+    assert!(
+        doc(&harness).layers()[1].mesh_scene().unwrap().nodes[0]
+            .mesh
+            .as_ref()
+            .unwrap()
+            .primitives[0]
+            .colors
+            .is_none()
+    );
+    release(&mut harness, on_quad);
     settle(&mut harness);
     harness.step();
     shot(&mut harness, "painted_faces");
@@ -789,12 +802,38 @@ fn gizmo_moves_selected_faces() {
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
-    drag(
-        &mut harness,
+    let (from, to) = (
         center + egui::vec2(-50.0, 0.0),
         center + egui::vec2(-100.0, 0.0),
     );
+    // Red (and selected, orange) faces.
+    let is_quad = |p: [u8; 4]| p[0] > 180 && p[2] < 60;
+    let is_selected = |p: [u8; 4]| is_quad(p) && p[1] > 100;
+    // While dragged, the faces show moved (whole, by the draw's transform).
+    // (Panels see the move a frame late: one more for it.)
+    press_and_move(&mut harness, from, to);
+    harness.step();
+    let delta = harness
+        .state()
+        .shared
+        .tool_preview
+        .expect("a move previewed");
+    let corner = glam::Vec3::new(-0.05, 0.4, z);
+    let at = screen_pos(&harness, delta.transform_point3(corner));
+    assert!(at.distance(center) > 120.0, "away from the gizmo");
+    let p = pixel_at(&mut harness, at);
+    assert!(
+        is_selected(p),
+        "the preview shows the faces moved, selected: {p:?}"
+    );
+    assert_eq!(corners(&harness), before, "only previewed");
+    release(&mut harness, to);
+    settle(&mut harness);
     shot(&mut harness, "moved_faces");
+    assert!(
+        is_quad(pixel_at(&mut harness, at)),
+        "where the preview showed them"
+    );
     let d = doc(&harness);
     assert_eq!(d.layers()[1].transform, gw_core::Trs::IDENTITY);
     let after = corners(&harness);
@@ -814,6 +853,102 @@ fn gizmo_moves_selected_faces() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(corners(&harness), before);
     assert_eq!(harness.state().shared.face_counts.selected, 2);
+
+    // One face of the two (below the diagonal, y < x) selected: its
+    // corners move, the other face stretches after them.
+    harness.state_mut().run_menu_item("Select None");
+    harness.step();
+    let select = faces::FaceChange::from_fn(
+        "Select",
+        doc(&harness),
+        faces::FaceFlag::Selected,
+        |_, _| vec![0b1],
+    )
+    .expect("a face to select");
+    harness.state_mut().execute(Box::new(select));
+    harness.step();
+    assert_eq!(harness.state().shared.face_counts.selected, 1);
+    let center = screen_pos(&harness, pivot(&harness));
+    let (from, to) = (
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-100.0, 0.0),
+    );
+    press_and_move(&mut harness, from, to);
+    harness.step();
+    let delta = harness
+        .state()
+        .shared
+        .tool_preview
+        .expect("a move previewed");
+    assert!(delta.w_axis.x > 0.1, "{delta}");
+    // Inside the moved face, past where the quad's right edge was.
+    let inside = glam::Vec3::new(-0.05, 0.4, z);
+    let at = screen_pos(&harness, delta.transform_point3(inside));
+    assert!(at.distance(center) > 120.0, "away from the gizmo");
+    shot(&mut harness, "moving_a_face");
+    let p = pixel_at(&mut harness, at);
+    assert!(
+        is_selected(p),
+        "the preview shows the face moved, selected: {p:?}"
+    );
+    release(&mut harness, to);
+    settle(&mut harness);
+    assert!(
+        is_quad(pixel_at(&mut harness, at)),
+        "where the preview showed it"
+    );
+    let after = corners(&harness);
+    assert!((after[1][0] - before[1][0] - delta.w_axis.x).abs() < 1e-3);
+    assert_eq!(after[3], before[3], "the other face's own corner stays");
+}
+
+/// A transform previewed on selected faces (as the Transform panel
+/// previews its values until Apply) shows them moved and still selected.
+#[test]
+fn previewed_transforms_keep_faces_highlighted() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    // The face below the diagonal (y < x).
+    let select = faces::FaceChange::from_fn(
+        "Select",
+        doc(&harness),
+        faces::FaceFlag::Selected,
+        |_, _| vec![0b1],
+    )
+    .expect("a face to select");
+    harness.state_mut().execute(Box::new(select));
+    harness.step();
+    let is_selected = |p: [u8; 4]| p[0] > 180 && p[1] > 100 && p[2] < 60;
+    let inside = glam::Vec3::new(-0.1, -0.6, z);
+    let other = screen_pos(&harness, glam::Vec3::new(-0.3, 0.5, z));
+    let at = screen_pos(&harness, inside);
+    assert!(is_selected(pixel_at(&mut harness, at)));
+
+    let delta = glam::Mat4::from_translation(glam::Vec3::new(0.3, 0.0, 0.0));
+    for _ in 0..3 {
+        harness
+            .state_mut()
+            .frame_actions
+            .push(ToolAction::PreviewTransform(delta));
+        harness.step();
+    }
+    let moved = screen_pos(&harness, delta.transform_point3(inside));
+    let p = pixel_at(&mut harness, moved);
+    assert!(is_selected(p), "moved and selected: {p:?}");
+    // The face beside it stretches, unselected.
+    let p = pixel_at(&mut harness, other);
+    assert!(is_red(p), "{p:?}");
 }
 
 /// Meshes a real splat scene and saves views of the splats and the mesh:

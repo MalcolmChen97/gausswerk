@@ -12,8 +12,12 @@ use std::sync::Arc;
 
 use glam::{Mat3, Vec3};
 
+use rayon::prelude::*;
+
 use super::Paint;
-use crate::faces::{FaceFlag, PlacedPrimitive, Replaced, carry_flags};
+use crate::faces::{
+    FaceFlag, FaceHits, PlacedPrimitive, PreviewParts, Replaced, carry_flags, triangles_where,
+};
 use crate::mesh::{Id, Material, Mesh, Primitive};
 use crate::{Batch, Command, Document, LayerContent, SetLayer};
 
@@ -114,6 +118,105 @@ pub fn paint_faces(
         name: name.into(),
         commands,
     })
+}
+
+/// What a stroke in progress paints of the faces it hit so far (`hits`), as
+/// its preview shows it: every corner of a face hit at full weight (as the
+/// splats' preview, without the brush's falloff), and with
+/// `only_selected`, of the selected faces alone.
+pub fn stroke_face_paints(doc: &Document, hits: &FaceHits, only_selected: bool) -> Vec<FacePaint> {
+    let selected = doc.faces().get(FaceFlag::Selected);
+    let mut out = Vec::new();
+    for placed in doc.placed_primitives() {
+        let Some(hit) = hits.get(&placed.key) else {
+            continue;
+        };
+        let only = match (only_selected, selected.get(&placed.key)) {
+            (false, _) => None,
+            (true, Some(s)) => Some(s.words.clone()),
+            (true, None) => continue,
+        };
+        let painted = |t: usize| {
+            let bit = |words: &[u32]| words.get(t / 32).is_some_and(|w| w >> (t % 32) & 1 != 0);
+            bit(hit) && only.as_deref().is_none_or(bit)
+        };
+        let p = placed.primitive;
+        let mut weights = vec![0.0f32; p.positions.len()];
+        for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
+            if painted(t) {
+                tri.iter().for_each(|&v| weights[v as usize] = 1.0);
+            }
+        }
+        out.push(FacePaint {
+            key: placed.key,
+            weights,
+            only,
+        });
+    }
+    out
+}
+
+/// The placed primitives `faces` paints, as `paint` would leave them, for
+/// showing a stroke in progress: each in parts, the faces on a painted
+/// corner made anew, the rest kept. Empty if the paint changes no color.
+pub fn preview_paint(doc: &Document, paint: &Paint, faces: &[FacePaint]) -> Vec<PreviewParts> {
+    if !paint.is_active() || !paint.recolor {
+        return Vec::new();
+    }
+    let placed: HashMap<PlacedPrimitive, &Primitive> = doc
+        .placed_primitives()
+        .into_iter()
+        .map(|p| (p.key, p.primitive))
+        .collect();
+    faces
+        .par_iter()
+        .filter_map(|f| {
+            let (p, color) = (*placed.get(&f.key)?, shown_color(doc, &f.key)?);
+            let hidden = doc.faces().hidden.get(&f.key);
+            let painted = |v: u32| f.weights.get(v as usize).is_some_and(|&w| w > 0.0);
+            let triangles = p.indices.as_chunks::<3>().0;
+            // Faces on a painted corner change color, if only part way.
+            let in_patch: Vec<bool> = triangles
+                .iter()
+                .enumerate()
+                .map(|(t, tri)| {
+                    hidden.is_none_or(|h| !h.contains(t)) && tri.iter().any(|&v| painted(v))
+                })
+                .collect();
+            let (patch, used) = p.subset_with_vertices(&in_patch)?;
+            let kept =
+                triangles_where(p, |t| !in_patch[t] && hidden.is_none_or(|h| !h.contains(t)));
+            // The paint, by the patch's vertices and triangles.
+            let weights = used
+                .iter()
+                .map(|&v| f.weights.get(v).copied().unwrap_or(0.0))
+                .collect();
+            let only = f.only.as_ref().map(|words| {
+                let marked = (0..triangles.len())
+                    .filter(|&t| in_patch[t])
+                    .map(|t| words.get(t / 32).is_some_and(|w| w >> (t % 32) & 1 != 0));
+                let mut out = vec![0u32; patch.triangle_count().div_ceil(32)];
+                for (t, _) in marked.enumerate().filter(|(_, m)| *m) {
+                    out[t / 32] |= 1 << (t % 32);
+                }
+                out
+            });
+            let paint_patch = FacePaint {
+                key: f.key,
+                weights,
+                only,
+            };
+            Some(PreviewParts {
+                key: f.key,
+                kept,
+                moved: None,
+                patch: Some(paint_primitive(&patch, &paint_patch, paint, color)),
+                patch_faces: (0..triangles.len() as u32)
+                    .filter(|&t| in_patch[t as usize])
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 /// A copy of `p` painted as `f` says; `color` maps its stored colors to
@@ -384,6 +487,91 @@ mod tests {
         assert!((average - expected).length() < 1e-4);
         h.undo(&mut doc);
         assert!(primitive(&doc).colors.is_none());
+    }
+
+    /// A triangle as shown: its corners' positions and colors (material
+    /// and vertex colors), from its smallest corner.
+    type Shown = Vec<[f32; 6]>;
+
+    fn shown_triangles(indices: &[u32], p: &Primitive) -> Vec<Shown> {
+        let base = Vec3::from_slice(&p.material.base_color[..3]);
+        let tris = indices.as_chunks::<3>().0;
+        tris.iter()
+            .map(|tri| {
+                let mut out: Shown = tri
+                    .iter()
+                    .map(|&v| {
+                        let vertex = p
+                            .colors
+                            .as_ref()
+                            .map_or(Vec3::ONE, |c| Vec3::from_slice(&c[v as usize][..3]));
+                        let [x, y, z] = p.positions[v as usize];
+                        let c = base * vertex;
+                        [x, y, z, c.x, c.y, c.z]
+                    })
+                    .collect();
+                let first = (0..3)
+                    .min_by(|&a, &b| out[a].partial_cmp(&out[b]).unwrap())
+                    .unwrap();
+                out.rotate_left(first);
+                out
+            })
+            .collect()
+    }
+
+    /// Paints `f` on `doc`, checking that the preview showed what it leaves.
+    fn preview_matches_the_paint(doc: &mut Document, f: FacePaint) {
+        let parts = preview_paint(doc, &green(), std::slice::from_ref(&f));
+        assert_eq!(parts.len(), 1);
+        let before = primitive(doc).clone();
+        let mut previewed = Vec::new();
+        if let Some(kept) = &parts[0].kept {
+            previewed.extend(shown_triangles(&kept.indices, &before));
+        }
+        let patch = parts[0].patch.as_ref().unwrap();
+        previewed.extend(shown_triangles(&patch.indices, patch));
+        let batch = paint_faces("Paint", doc, &green(), &[f]).unwrap();
+        History::default().execute(doc, Box::new(batch));
+        let after = primitive(doc);
+        let mut painted = shown_triangles(&after.indices, after);
+        let order = |a: &Shown, b: &Shown| a.partial_cmp(b).unwrap();
+        previewed.sort_by(order);
+        painted.sort_by(order);
+        assert_eq!(previewed.len(), painted.len());
+        for (a, b) in previewed.iter().zip(&painted) {
+            let close = a.iter().flatten().zip(b.iter().flatten());
+            assert!(
+                close.into_iter().all(|(x, y)| (x - y).abs() < 1e-5),
+                "{a:?} vs {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn previews_show_what_painting_leaves() {
+        // A corner of the first face: the second one is kept as it is.
+        let mut d = doc();
+        let key = d.placed_primitives()[0].key;
+        let f = FacePaint {
+            key,
+            weights: vec![0.0, 0.5, 0.0, 0.0],
+            only: None,
+        };
+        let parts = preview_paint(&d, &green(), std::slice::from_ref(&f));
+        assert_eq!(parts[0].kept.as_ref().unwrap().indices.len(), 3);
+        assert_eq!(parts[0].patch.as_ref().unwrap().triangle_count(), 1);
+        preview_matches_the_paint(&mut d, f);
+
+        // A stroke over the first face of a selection of it, painting only
+        // the selected faces: they stop at its edge.
+        let mut d = doc();
+        let key = d.placed_primitives()[0].key;
+        let hits = |words| crate::faces::FaceHits::from([(key, words)]);
+        let select = FaceChange::from_hits("t", &d, &hits(vec![0b01]), SelectionMode::Set).unwrap();
+        History::default().execute(&mut d, Box::new(select));
+        let paints = stroke_face_paints(&d, &hits(vec![0b11]), true);
+        assert_eq!(paints[0].weights, [1.0, 1.0, 1.0, 0.0]);
+        preview_matches_the_paint(&mut d, paints.into_iter().next().unwrap());
     }
 
     #[test]

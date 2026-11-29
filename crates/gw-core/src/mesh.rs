@@ -272,6 +272,12 @@ impl Primitive {
     /// The triangles `keep` marks (one entry per triangle) with only the
     /// vertices they use, all their attributes kept; `None` if none are.
     pub fn subset(&self, keep: &[bool]) -> Option<Primitive> {
+        self.subset_with_vertices(keep).map(|(p, _)| p)
+    }
+
+    /// [`Primitive::subset`], and for each of its vertices the one of
+    /// `self` it copies.
+    pub fn subset_with_vertices(&self, keep: &[bool]) -> Option<(Primitive, Vec<usize>)> {
         const UNUSED: u32 = u32::MAX;
         let mut remap = vec![UNUSED; self.positions.len()];
         let mut used = Vec::new();
@@ -305,7 +311,7 @@ impl Primitive {
             .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), &p| {
                 (min.min(p.into()), max.max(p.into()))
             });
-        Some(Primitive {
+        let primitive = Primitive {
             id: Id::new(),
             positions,
             normals: pick(&self.normals, &used),
@@ -319,7 +325,8 @@ impl Primitive {
             material: self.material.clone(),
             min,
             max,
-        })
+        };
+        Some((primitive, used))
     }
 }
 
