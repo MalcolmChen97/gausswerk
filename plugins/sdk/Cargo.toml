@@ -1,9 +1,9 @@
 [package]
 name = "gausswerk-plugin"
 description = "Write sandboxed Gausswerk plugins in Rust: the bindings of the app's WIT file, a trait to implement and helpers"
-# The contract version it's built from: `package gausswerk:plugin@0.2.1` in
+# The contract version it's built from: `package gausswerk:plugin@0.2.2` in
 # crates/gw-plugin-wasm/wit/gausswerk.wit.
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 

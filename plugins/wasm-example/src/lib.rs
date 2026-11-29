@@ -252,6 +252,18 @@ impl Plugin for Example {
                     "Deletes splats 3 and 4, then selects 3 to 5",
                 ),
                 item(
+                    "layer-edits",
+                    "Edit Layers",
+                    Menu::Edit,
+                    "Renames, moves, relights, copies and reduces layer 0, and doubles the scene",
+                ),
+                item(
+                    "merge-two",
+                    "Merge Two",
+                    Menu::Edit,
+                    "Merges splats 1 and 2 into one",
+                ),
+                item(
                     "soften-here",
                     "Soften Here",
                     Menu::Splats,
@@ -321,6 +333,8 @@ impl Plugin for Example {
             }
             "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
             "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
+            "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(),
+            "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
             "brighter" => select_brighter(doc),
             // A job, for large clouds, that ends in GPU work.
             "brightest" => {

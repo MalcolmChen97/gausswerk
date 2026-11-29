@@ -54,10 +54,10 @@ boundary). What to add for it, and in what shape, is under [What to add](#what-t
 | clipboard | The clipboard commands, `copy-text`, the pasted text; layers' color adjustment; mesh faces; one undo step per paste | design |
 | paint | The depth limit on a tool's strokes; layers' color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
-| level | Moving every layer; the up axis; the surface fit on meshes; undo and Escape inside the tool | design |
-| measure | Setting units per meter; rescaling every layer as one step; undo and Escape inside the tool | design |
+| level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
+| measure | Rescaling every layer and setting the units as one undo step; undo and Escape inside the tool | design |
 | lattice | The lattice preview; `DeformSplats`; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
-| layers | Rename, remove, merge, reorder, duplicate, Reduce SH, crop on and off, layer settings; previewing a color while dragged; drag and drop, context menus | design |
+| layers | Crop on and off, layer settings (color, contact shadows); layers in display order; previewing a color while dragged; drag and drop, context menus | design |
 | similar | Selections previewed and then amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | Histograms from the GPU, delivered to the panel; an interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras (the merge itself ports) | design |
@@ -181,11 +181,12 @@ whom it serves.
    document's last edit, not the last point placed. Users: align, level, measure,
    lattice, outliner.
 4. **Layers as primitives:** rename, remove, merge, reorder, duplicate, Reduce SH, a
-   layer's transform (any layer's, which Level Scene and Set length loop over), the
-   units per meter, layers in display order (a method; `layers` is in creation order),
-   `add-layer` with a layer transform (identity now, so a new layer doesn't turn with
-   its contents under Local). Each wraps an existing command. Additive. Users: layers,
-   transform, level, measure, fill, primitives, clipboard.
+   layer's transform, moving the scene and the units per meter are `editing`
+   functions since 0.2.2. Still to come: layers in display order (a method; `layers`
+   is in creation order), `add-layer` with a layer transform (identity now, so a new
+   layer doesn't turn with its contents under Local), and several edits of one call as
+   one undo step (Set length moves the scene and sets the units). Additive. Users:
+   layers, transform, level, measure, fill, primitives, clipboard.
 5. **What the app knows, as resources:** the camera's focus (target, distance, up,
    eye, orthographic), which panels and menu items don't get at all, and the transform
    target (pivot, axes, what's selected, faces counted). Without the faces, a sandboxed

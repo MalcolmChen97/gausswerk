@@ -30,7 +30,7 @@
 // (`tests/compat.rs`) checks that a guest built for any of them still fits
 // this one.
 
-package gausswerk:plugin@0.2.1;
+package gausswerk:plugin@0.2.2;
 
 interface types {
     // A point in the scene (world space unless said otherwise).
@@ -817,6 +817,57 @@ interface editing {
     // Start keys with the plugin's name (`"my-plugin/note"`), so plugins'
     // keys don't meet. Since 0.2.1.
     set-plugin-data: func(key: string, layer: option<u32>, value: option<string>, label: string) -> result<_, string>;
+
+    // Edits of a whole layer, `layer` an index into `document.layers`. Each
+    // fails for a layer that isn't there or was removed, and when it's
+    // made, for one removed since. Since 0.2.2.
+    //
+    // Removes a layer. It keeps its index, empty, so no other layer's
+    // changes.
+    remove-layer: func(layer: u32, label: string) -> result<_, string>;
+    // Adds a copy of a layer, every part of it, named after it.
+    duplicate-layer: func(layer: u32, label: string) -> result<_, string>;
+    // Moves `layer` right above (or below) `target` in the order the
+    // Layers panel shows.
+    move-layer: func(layer: u32, target: u32, above: bool, label: string) -> result<_, string>;
+    // Moves layer `src`'s splats (or meshes) into `dst`, looking as before,
+    // and removes `src`. Both hold splats or both meshes.
+    merge-layer: func(src: u32, dst: u32, label: string) -> result<_, string>;
+    // Renames a layer. Fails for an empty name.
+    set-layer-name: func(layer: u32, name: string, label: string) -> result<_, string>;
+    // Sets a layer's transform, its local space to the scene's:
+    // `translation` x, y, z, `rotation` a quaternion w, x, y, z
+    // (normalized), `scale` x, y, z. Fails for values that aren't finite
+    // or a scale of zero.
+    set-layer-transform: func(layer: u32, translation: list<f32>, rotation: list<f32>, scale: list<f32>, label: string) -> result<_, string>;
+    // Lights a layer with the scene's lights (its relit look) or not.
+    set-layer-relit: func(layer: u32, relit: bool, label: string) -> result<_, string>;
+    // Deletes the splats a splat layer's crop leaves out.
+    apply-crop: func(layer: u32, label: string) -> result<_, string>;
+    // Keeps the first `keep` SH bands (0 to 3) of a splat layer's splats.
+    reduce-sh: func(layer: u32, keep: u8, label: string) -> result<_, string>;
+
+    // Moves the whole scene, every layer's transform: turned by `rotation`
+    // (w, x, y, z), scaled by `scale` (positive), then moved by
+    // `translation` (x, y, z). Since 0.2.2.
+    move-scene: func(rotation: list<f32>, scale: f32, translation: list<f32>, label: string) -> result<_, string>;
+    // Sets the scene's units in a meter (`none`: not known), as measuring
+    // a known length does. Since 0.2.2.
+    set-units: func(per-meter: option<f32>, label: string) -> result<_, string>;
+    // Moves the selected splats (or, with none selected, the active layer)
+    // by `delta`, a 4x4 matrix column by column in the scene's space; with
+    // `soft`, what's within that distance of the selection too, less the
+    // farther it is. An edit like the others, so unlike `commit-transform`
+    // it can be made in a job. Since 0.2.2.
+    move-selection: func(delta: list<f32>, soft: option<f32>, label: string) -> result<_, string>;
+    // Merges groups of splats into one each: group `g` is the next
+    // `sizes[g]` of `splats`, each with a weight (not negative) in
+    // `weights`. A group's first splat takes its row of `merged` (a splat
+    // per group, every list full but `sh-rest`; positions and rotations in
+    // their layer's space), and the others are deleted. With no `sh-rest`,
+    // each group's own are averaged by weight. Fails for a splat past the
+    // end or in two groups. Since 0.2.2.
+    merge-splats: func(splats: list<u32>, sizes: list<u32>, weights: list<f32>, merged: splats, label: string) -> result<_, string>;
 }
 
 // What a plugin asks of the app that isn't an edit: a notice, another

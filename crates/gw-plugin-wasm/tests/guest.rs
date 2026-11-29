@@ -1870,6 +1870,49 @@ fn edits_are_made_in_order_and_checked_first() {
 }
 
 #[test]
+fn a_plugin_edits_layers_and_the_scene_with_undo() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let (done, status) = edit_in_app(&mut registry, "Edit Layers", &mut doc);
+    assert_eq!(status.as_deref(), Some("no layer 99"));
+    let names: Vec<&str> = doc.layers().iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Renamed", "Renamed copy"], "copied once renamed");
+    for layer in doc.layers() {
+        assert_eq!(layer.transform.translation, Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(layer.transform.scale, Vec3::splat(2.0));
+        assert!(layer.relit);
+    }
+    assert_eq!(doc.units_per_meter(), Some(1.0));
+    assert_eq!(done.done_names().count(), 6, "the SH were none already");
+    undo(done, &mut doc);
+    let fresh = document();
+    assert_eq!(doc.layers(), fresh.layers());
+    assert_eq!(doc.units_per_meter(), None);
+}
+
+#[test]
+fn a_plugin_merges_splats() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let before = doc.splats().positions[1..3].to_vec();
+    let (done, _) = edit_in_app(&mut registry, "Merge Two", &mut doc);
+    let mid = (Vec3::from(before[0]) + Vec3::from(before[1])) / 2.0;
+    assert_eq!(Vec3::from(doc.splats().positions[1]), mid);
+    assert!(doc.states()[2].is_deleted());
+    undo(done, &mut doc);
+    assert_eq!(&doc.splats().positions[1..3], &before[..]);
+    assert!(!doc.states()[2].is_deleted());
+}
+
+#[test]
 fn a_job_deletes_splats_once_its_done() {
     let Some(plugin) = load(limits()) else {
         return;

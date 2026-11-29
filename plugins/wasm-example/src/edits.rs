@@ -2,7 +2,10 @@
 //! interface: each call asks for edits, which the app makes (with undo)
 //! once the call returns, before the actions it returns.
 
-use crate::gausswerk::plugin::editing::{StateChange, add_layer, change_states, set_splats};
+use crate::gausswerk::plugin::editing::{
+    StateChange, add_layer, change_states, duplicate_layer, merge_splats, move_scene,
+    reduce_sh, set_layer_name, set_layer_relit, set_layer_transform, set_splats, set_units,
+};
 use crate::gausswerk::plugin::splat_io::Splats;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
 use crate::{Document, chunks, faint, thousands};
@@ -124,6 +127,38 @@ pub fn delete_then_select() -> Result<Vec<Action>, String> {
         SelectionMode::Add,
         "Select Three".into(),
     ))])
+}
+
+/// Renames layer 0, moves it, relights it and copies it, keeps none of
+/// its higher SH, doubles the scene and says it's in meters: edits of
+/// whole layers and of the scene, each its own undo step. Then asks to
+/// rename a layer that isn't there, which fails: its error is the status.
+pub fn layer_edits() -> Result<Vec<Action>, String> {
+    set_layer_name(0, "Renamed", "Rename Layer")?;
+    set_layer_transform(0, &[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0, 0.0], &[1.0; 3], "Move Layer")?;
+    set_layer_relit(0, true, "Relight Layer")?;
+    duplicate_layer(0, "Duplicate Layer")?;
+    reduce_sh(0, 0, "Reduce SH")?;
+    move_scene(&[1.0, 0.0, 0.0, 0.0], 2.0, &[0.0; 3], "Double the Scene")?;
+    set_units(Some(1.0), "Set Units")?;
+    let failed = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
+    Ok(vec![Action::Status(failed)])
+}
+
+/// Merges splats 1 and 2 into one between them, which splat 1 becomes.
+pub fn merge_two(doc: &Document) -> Result<Vec<Action>, String> {
+    let p = doc.positions(1, 2);
+    let mid = [0, 1, 2].map(|k| (p[k] + p[3 + k]) / 2.0);
+    let merged = Splats {
+        positions: mid.to_vec(),
+        scales: doc.scales(1, 1),
+        rotations: doc.rotations(1, 1),
+        opacities: doc.opacities(1, 1),
+        colors: doc.colors(1, 1),
+        sh_rest: Vec::new(),
+    };
+    merge_splats(&[1, 2], &[2], &[1.0, 1.0], &merged, "Merge Two")?;
+    Ok(Vec::new())
 }
 
 /// No splats: every list empty, so `set-splats` keeps every value.

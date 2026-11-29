@@ -625,9 +625,12 @@ undoable edits.
   returns is done when it finishes, as one undo step (Select Brightest 10%, and
   Isolated Splats in `isolated.rs`).
 - **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
-  `add-layer`, `set-layer-visible`, `commit-transform` and `set-plugin-data` (read back
-  with the document's `plugin-data`), called while a call runs, each made an undoable
-  edit once it returns.
+  `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
+  `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
+  `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
+  `move-scene`, `set-units`, `move-selection` and `commit-transform`, called while a
+  call runs, each made an undoable edit once it returns: the same `gw_core::Edit`s a
+  compiled-in plugin makes.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`,
   `set-tool`, `set-active-layer`, `move-camera`), done once the call returns. A plugin
   that exports `events` hears what happens (`on-events`: a scene opened or closed, an

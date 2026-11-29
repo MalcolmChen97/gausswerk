@@ -71,7 +71,12 @@ only.
 - **Breaking: `gw_core::selection` is private**: its items are at `gw_core`'s root
   (`gw_core::SelectionChange`, `gw_core::rasterize_polygon`).
 - Sandboxed plugins' edits are `Edit`s too, made against the document their call
-  saw: one that an undo since made stale is refused, as a compiled-in plugin's is. `scene_setup::set_length` returns an
+  saw: one that an undo since made stale is refused, as a compiled-in plugin's is.
+- **Sandboxed plugins edit layers and the scene** (WIT 0.2.2): `editing` gains
+  `remove-layer`, `duplicate-layer`, `move-layer`, `merge-layer`, `set-layer-name`,
+  `set-layer-transform`, `set-layer-relit`, `apply-crop`, `reduce-sh`, `move-scene`,
+  `set-units`, `move-selection` (an edit, so it works in a job) and `merge-splats`.
+  Plugins built for 0.2.0 and 0.2.1 still load. `scene_setup::set_length` returns an
   `Edit`, and `crop::cut` says which splats applying a crop deletes.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.

@@ -16,9 +16,11 @@
 
 use crate::engine;
 use crate::engine::Store;
+use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
     Edit, LayerChange, NewLayer, SelectionMode, Snapshot, SplatCloud, SplatValues, Splats as Which,
-    StateChange as Change,
+    StateChange as Change, Trs,
 };
 
 use crate::Action;
@@ -38,7 +40,10 @@ pub(crate) struct Labeled {
 /// the kinds `editing` makes cross.
 #[cfg(wire)]
 mod wire_impls {
-    use super::{Change, Edit, Labeled, LayerChange, NewLayer, SplatValues, Which};
+    use super::{
+        Change, Edit, Labeled, LayerChange, Mat4, NewLayer, Quat, SceneMove, SplatValues, Trs,
+        Vec3, Which,
+    };
     use crate::wire::{In, Out, Result, Wire, get_cloud, put_cloud};
 
     fn change(c: Change) -> u8 {
@@ -59,6 +64,45 @@ mod wire_impls {
             3 => Change::Lock,
             4 => Change::Unlock,
             n => return Err(format!("state change {n}")),
+        })
+    }
+
+    /// The parts of a layer `editing` sets.
+    fn put_change(out: &mut Out, change: &LayerChange) {
+        match change {
+            LayerChange::Visible(visible) => {
+                out.u8(0);
+                out.bool(*visible);
+            }
+            LayerChange::Name(name) => {
+                out.u8(1);
+                out.str(name);
+            }
+            LayerChange::Transform(t) => {
+                out.u8(2);
+                out.floats(&t.translation.to_array());
+                out.floats(&t.rotation.to_array());
+                out.floats(&t.scale.to_array());
+            }
+            LayerChange::Relit(relit) => {
+                out.u8(3);
+                out.bool(*relit);
+            }
+            other => unreachable!("`editing` sets no such part: {other:?}"),
+        }
+    }
+
+    fn get_change_of_layer(input: &mut In<'_>) -> Result<LayerChange> {
+        Ok(match input.u8()? {
+            0 => LayerChange::Visible(input.bool()?),
+            1 => LayerChange::Name(input.str()?),
+            2 => LayerChange::Transform(Trs {
+                translation: Vec3::from_array(input.floats()?),
+                rotation: Quat::from_array(input.floats()?),
+                scale: Vec3::from_array(input.floats()?),
+            }),
+            3 => LayerChange::Relit(input.bool()?),
+            n => return Err(format!("layer change {n}")),
         })
     }
 
@@ -113,19 +157,75 @@ mod wire_impls {
                     put_cloud(out, cloud, true);
                     out.bool(*select);
                 }
-                Edit::ChangeLayer {
-                    layer,
-                    change: LayerChange::Visible(visible),
-                } => {
+                Edit::ChangeLayer { layer, change } => {
                     out.u8(3);
                     out.u32(*layer as u32);
-                    out.bool(*visible);
+                    put_change(out, change);
                 }
                 Edit::SetPluginData { key, layer, value } => {
                     out.u8(4);
                     out.str(key);
                     out.some(layer.as_ref(), |out, l| out.u32(*l as u32));
                     out.some(value.as_ref(), |out, v| out.str(v));
+                }
+                Edit::RemoveLayer { layer } => {
+                    out.u8(5);
+                    out.u32(*layer as u32);
+                }
+                Edit::DuplicateLayer { layer } => {
+                    out.u8(6);
+                    out.u32(*layer as u32);
+                }
+                Edit::MoveLayer {
+                    layer,
+                    target,
+                    above,
+                } => {
+                    out.u8(7);
+                    out.u32(*layer as u32);
+                    out.u32(*target as u32);
+                    out.bool(*above);
+                }
+                Edit::MergeLayer { src, dst } => {
+                    out.u8(8);
+                    out.u32(*src as u32);
+                    out.u32(*dst as u32);
+                }
+                Edit::ApplyCrop { layer } => {
+                    out.u8(9);
+                    out.u32(*layer as u32);
+                }
+                Edit::ReduceSh { layer, keep } => {
+                    out.u8(10);
+                    out.u32(*layer as u32);
+                    out.u8(*keep);
+                }
+                Edit::MoveScene { scene_move } => {
+                    out.u8(11);
+                    out.floats(&scene_move.rotation.to_array());
+                    out.f32(scene_move.scale);
+                    out.floats(&scene_move.translation.to_array());
+                }
+                Edit::SetUnits { per_meter } => {
+                    out.u8(12);
+                    out.some(per_meter.as_ref(), |out, u| out.f32(*u));
+                }
+                Edit::MoveSelection { delta, soft } => {
+                    out.u8(13);
+                    out.floats(&delta.to_cols_array());
+                    out.some(soft.as_ref(), |out, r| out.f32(*r));
+                }
+                Edit::MergeSplats {
+                    splats,
+                    sizes,
+                    weights,
+                    merged,
+                } => {
+                    out.u8(14);
+                    out.pod(splats);
+                    out.pod(sizes);
+                    out.pod(weights);
+                    put_cloud(out, merged, true);
                 }
                 other => unreachable!("`editing` makes no such edit: {other:?}"),
             }
@@ -151,12 +251,54 @@ mod wire_impls {
                 },
                 3 => Edit::ChangeLayer {
                     layer: input.u32()? as usize,
-                    change: LayerChange::Visible(input.bool()?),
+                    change: get_change_of_layer(input)?,
                 },
                 4 => Edit::SetPluginData {
                     key: input.str()?,
                     layer: input.some(|input| Ok(input.u32()? as usize))?,
                     value: input.some(In::str)?,
+                },
+                5 => Edit::RemoveLayer {
+                    layer: input.u32()? as usize,
+                },
+                6 => Edit::DuplicateLayer {
+                    layer: input.u32()? as usize,
+                },
+                7 => Edit::MoveLayer {
+                    layer: input.u32()? as usize,
+                    target: input.u32()? as usize,
+                    above: input.bool()?,
+                },
+                8 => Edit::MergeLayer {
+                    src: input.u32()? as usize,
+                    dst: input.u32()? as usize,
+                },
+                9 => Edit::ApplyCrop {
+                    layer: input.u32()? as usize,
+                },
+                10 => Edit::ReduceSh {
+                    layer: input.u32()? as usize,
+                    keep: input.u8()?,
+                },
+                11 => Edit::MoveScene {
+                    scene_move: SceneMove {
+                        rotation: Quat::from_array(input.floats()?),
+                        scale: input.f32()?,
+                        translation: Vec3::from_array(input.floats()?),
+                    },
+                },
+                12 => Edit::SetUnits {
+                    per_meter: input.some(In::f32)?,
+                },
+                13 => Edit::MoveSelection {
+                    delta: Mat4::from_cols_array(&input.floats()?),
+                    soft: input.some(In::f32)?,
+                },
+                14 => Edit::MergeSplats {
+                    splats: input.pod()?,
+                    sizes: input.pod()?,
+                    weights: input.pod()?,
+                    merged: get_cloud(input, false)?,
                 },
                 n => return Err(format!("edit {n}")),
             };
@@ -320,6 +462,245 @@ impl Host for State {
         let edit = Edit::SetPluginData { key, layer, value };
         Ok(self.edit.push(label, edit, bytes))
     }
+
+    fn remove_layer(&mut self, layer: u32, label: String) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| Ok(Edit::RemoveLayer { layer }))
+    }
+
+    fn duplicate_layer(&mut self, layer: u32, label: String) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| Ok(Edit::DuplicateLayer { layer }))
+    }
+
+    fn move_layer(
+        &mut self,
+        layer: u32,
+        target: u32,
+        above: bool,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let target = crate::app_control::live_layer(target)?;
+        self.layer_edit(layer, label, |layer| {
+            Ok(Edit::MoveLayer {
+                layer,
+                target: target?,
+                above,
+            })
+        })
+    }
+
+    fn merge_layer(
+        &mut self,
+        src: u32,
+        dst: u32,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let dst = crate::app_control::live_layer(dst)?;
+        self.layer_edit(src, label, |src| Ok(Edit::MergeLayer { src, dst: dst? }))
+    }
+
+    fn set_layer_name(
+        &mut self,
+        layer: u32,
+        name: String,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| {
+            if name.trim().is_empty() {
+                return Err("an empty name".into());
+            }
+            Ok(Edit::ChangeLayer {
+                layer,
+                change: LayerChange::Name(name),
+            })
+        })
+    }
+
+    fn set_layer_transform(
+        &mut self,
+        layer: u32,
+        translation: Vec<f32>,
+        rotation: Vec<f32>,
+        scale: Vec<f32>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| {
+            let scale = Vec3::from(floats::<3>("scale", &scale)?);
+            if scale.cmpeq(Vec3::ZERO).any() {
+                return Err("a scale of zero".into());
+            }
+            let trs = Trs {
+                translation: floats::<3>("translation", &translation)?.into(),
+                rotation: rotation_from(&rotation)?,
+                scale,
+            };
+            Ok(Edit::ChangeLayer {
+                layer,
+                change: LayerChange::Transform(trs),
+            })
+        })
+    }
+
+    fn set_layer_relit(
+        &mut self,
+        layer: u32,
+        relit: bool,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| {
+            Ok(Edit::ChangeLayer {
+                layer,
+                change: LayerChange::Relit(relit),
+            })
+        })
+    }
+
+    fn apply_crop(&mut self, layer: u32, label: String) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| Ok(Edit::ApplyCrop { layer }))
+    }
+
+    fn reduce_sh(
+        &mut self,
+        layer: u32,
+        keep: u8,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        self.layer_edit(layer, label, |layer| match keep {
+            0..=3 => Ok(Edit::ReduceSh { layer, keep }),
+            _ => Err(format!("{keep} SH bands to keep (0 to 3)")),
+        })
+    }
+
+    fn move_scene(
+        &mut self,
+        rotation: Vec<f32>,
+        scale: f32,
+        translation: Vec<f32>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let scene_move = || -> Result<Edit, String> {
+            if !(scale.is_finite() && scale > 0.0) {
+                return Err(format!("a scale of {scale} (a positive number expected)"));
+            }
+            Ok(Edit::MoveScene {
+                scene_move: SceneMove {
+                    rotation: rotation_from(&rotation)?,
+                    scale,
+                    translation: floats::<3>("translation", &translation)?.into(),
+                },
+            })
+        };
+        let bytes = label.len();
+        Ok(scene_move().and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+
+    fn set_units(
+        &mut self,
+        per_meter: Option<f32>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
+            return Ok(Err("units per meter must be a positive number".into()));
+        }
+        let bytes = label.len();
+        Ok(self.edit.push(label, Edit::SetUnits { per_meter }, bytes))
+    }
+
+    fn move_selection(
+        &mut self,
+        delta: Vec<f32>,
+        soft: Option<f32>,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let edit = || -> Result<Edit, String> {
+            let delta = Mat4::from_cols_array(&floats::<16>("delta", &delta)?);
+            if soft.is_some_and(|r| !(r.is_finite() && r > 0.0)) {
+                return Err("a soft radius must be a positive number".into());
+            }
+            Ok(Edit::MoveSelection { delta, soft })
+        };
+        let bytes = label.len();
+        Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+
+    fn merge_splats(
+        &mut self,
+        splats: Vec<u32>,
+        sizes: Vec<u32>,
+        weights: Vec<f32>,
+        merged: Splats,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let len = self.edit.splats()?;
+        let bytes = size_of_val(&splats[..]) + size_of_val(&sizes[..]) + size(&merged);
+        let groups = sizes.len();
+        let edit = || -> Result<Edit, String> {
+            let total: u64 = sizes.iter().map(|&s| u64::from(s)).sum();
+            if sizes.contains(&0) || total != splats.len() as u64 {
+                return Err("each group needs a splat, and `sizes` must add up to `splats`".into());
+            }
+            if weights.len() != splats.len() || !weights.iter().all(|w| w.is_finite() && *w >= 0.0)
+            {
+                return Err("`weights` needs a weight, not negative, per splat".into());
+            }
+            if let Some(past) = splats.iter().find(|&&i| i as usize >= len) {
+                return Err(format!("no splat {past}"));
+            }
+            if merged.opacities.len() != groups {
+                return Err(format!(
+                    "{} merged splats for {groups} groups",
+                    merged.opacities.len()
+                ));
+            }
+            let sh = merged.sh_rest.len() / groups.max(1);
+            check_sh(sh)?;
+            let merged = into_cloud(checked(merged, groups, sh, true)?, groups);
+            Ok(Edit::MergeSplats {
+                splats,
+                sizes,
+                weights,
+                merged,
+            })
+        };
+        Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+}
+
+impl State {
+    /// Keeps the edit `make` makes of layer `layer`, if it's there.
+    fn layer_edit(
+        &mut self,
+        layer: u32,
+        label: String,
+        make: impl FnOnce(usize) -> Result<Edit, String>,
+    ) -> engine::Result<Result<(), String>> {
+        let layer = crate::app_control::live_layer(layer)?;
+        let bytes = label.len();
+        Ok(layer
+            .and_then(make)
+            .and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+}
+
+/// `list` as `N` finite values, named `name` in what's wrong.
+fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> {
+    let values: [f32; N] = list
+        .try_into()
+        .map_err(|_| format!("{} values in `{name}` ({N} expected)", list.len()))?;
+    match values.iter().all(|v| v.is_finite()) {
+        true => Ok(values),
+        false => Err(format!("`{name}` has values that aren't finite")),
+    }
+}
+
+/// The rotation `wxyz` is, w, x, y, z, normalized.
+fn rotation_from(wxyz: &[f32]) -> Result<Quat, String> {
+    let [w, x, y, z] = floats::<4>("rotation", wxyz)?;
+    let q = Quat::from_xyzw(x, y, z, w);
+    let length = q.length();
+    if !(length > 1e-12 && length.is_finite()) {
+        return Err("a rotation of zero length".into());
+    }
+    Ok(q / length)
 }
 
 /// The WIT enum and the core one are separate types (the WIT one is
@@ -728,6 +1109,52 @@ mod tests {
                 key: "test/k".into(),
                 layer: Some(12),
                 value: None,
+            },
+            Edit::RemoveLayer { layer: 2 },
+            Edit::DuplicateLayer { layer: 2 },
+            Edit::MoveLayer {
+                layer: 2,
+                target: 0,
+                above: true,
+            },
+            Edit::MergeLayer { src: 2, dst: 1 },
+            Edit::ChangeLayer {
+                layer: 1,
+                change: LayerChange::Name("n".into()),
+            },
+            Edit::ChangeLayer {
+                layer: 1,
+                change: LayerChange::Transform(Trs {
+                    translation: Vec3::new(1.0, 2.0, 3.0),
+                    rotation: Quat::from_rotation_y(0.5),
+                    scale: Vec3::splat(2.0),
+                }),
+            },
+            Edit::ChangeLayer {
+                layer: 1,
+                change: LayerChange::Relit(true),
+            },
+            Edit::ApplyCrop { layer: 1 },
+            Edit::ReduceSh { layer: 1, keep: 2 },
+            Edit::MoveScene {
+                scene_move: SceneMove {
+                    rotation: Quat::from_rotation_x(0.25),
+                    scale: 2.0,
+                    translation: Vec3::Y,
+                },
+            },
+            Edit::SetUnits {
+                per_meter: Some(3.0),
+            },
+            Edit::MoveSelection {
+                delta: Mat4::from_translation(Vec3::X),
+                soft: Some(0.5),
+            },
+            Edit::MergeSplats {
+                splats: vec![0, 1, 2],
+                sizes: vec![2, 1],
+                weights: vec![1.0, 0.5, 1.0],
+                merged: into_cloud(checked(splats(2), 2, 0, true).unwrap(), 2),
             },
         ];
         for edit in edits {
