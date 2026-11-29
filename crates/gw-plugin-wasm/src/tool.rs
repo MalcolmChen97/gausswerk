@@ -19,8 +19,8 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionShape};
 use gw_plugin_api::{
-    EditorContext, PickHandle, SelectionSettings, SelectionStep, SharedOptions, StrokeUse, Tool,
-    ToolContext, ToolGroup, ToolKey, icons,
+    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions, StrokeUse,
+    Tool, ToolContext, ToolGroup, ToolKey, icons,
 };
 
 use crate::answer::{Asking, Pending, Reply};
@@ -299,7 +299,9 @@ pub(crate) struct WasmTool {
     /// [`Instance::changes`].
     asking_options: Asking<u64, Result<Vec<Widget>, CallError>>,
     /// The pick the GPU is working on, and what the tool asked.
-    pick: Option<(PickHandle, PickRequest)>,
+    pick: Option<(RequestId, PickRequest)>,
+    /// What the GPU found for it, for the plugin to hear next frame.
+    picked: Option<(PickRequest, Option<Vec3>)>,
     /// The pick asked for since, which waits for it: the app works on one
     /// at a time, and a newer request would replace one still waiting,
     /// which then never answers.
@@ -334,6 +336,7 @@ impl WasmTool {
             options: Ok(Vec::new()),
             asking_options: Asking::default(),
             pick: None,
+            picked: None,
             next_pick: None,
             gizmo: None,
             images: Images::default(),
@@ -473,17 +476,15 @@ impl WasmTool {
     /// Hands a pick the GPU has answered to the plugin, then starts the
     /// one waiting, if any.
     fn poll_picks(&mut self, ctx: &mut ToolContext<'_>) {
-        if let Some((handle, request)) = &self.pick
-            && let Some(point) = handle.result()
-        {
-            let request = *request;
-            self.pick = None;
+        if let Some((request, point)) = self.picked.take() {
             self.send_pick(ctx, request, point);
         }
         if self.pick.is_none()
             && let Some(request) = self.next_pick.take()
         {
-            self.pick = Some((ctx.pick(request.at), request));
+            let id = RequestId::new();
+            ctx.ask(id, gw_plugin_api::Request::Pick { at: request.at });
+            self.pick = Some((id, request));
         }
         if self.pick.is_some() {
             // Its answer is read at a later frame, which mustn't wait for
@@ -771,6 +772,15 @@ impl Tool for WasmTool {
         }
     }
 
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        if let (Some((asked, request)), Some(point)) = (self.pick, answer.pick())
+            && asked == id
+        {
+            self.pick = None;
+            self.picked = Some((request, point));
+        }
+    }
+
     fn deactivate(&mut self) {
         self.claimed.clear();
         self.last = None;
@@ -780,8 +790,10 @@ impl Tool for WasmTool {
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
-        // An answer still to come is dropped with its handle.
+        // The app drops the answer to a pick still to come, as the tool is
+        // no longer active.
         self.pick = None;
+        self.picked = None;
         self.next_pick = None;
         // The plugin's answers still to come are made by its frame hook:
         // their edits only, as the rest is the active tool's.

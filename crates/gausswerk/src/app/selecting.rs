@@ -11,7 +11,7 @@ use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
 use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
-use gw_plugin_api::{SelectionKey, SelectionStep, StrokeUse};
+use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
@@ -52,8 +52,9 @@ impl Selecting {
 pub(super) struct PendingSelection {
     pub(super) mode: SelectionMode,
     pub(super) label: String,
-    /// Who gets the hits instead of the selection ([`StrokeUse::Handle`]).
-    pub(super) handle: Option<gw_plugin_api::HitsHandle>,
+    /// Who gets the hits instead of the selection, for a filter they asked
+    /// to run ([`gw_plugin_api::Request::Hits`]).
+    pub(super) answer_to: Option<(Asker, RequestId)>,
     /// The tool to hand the hits to ([`StrokeUse::Tool`]), by index; `None`
     /// changes the selection.
     pub(super) tool: Option<usize>,
@@ -84,15 +85,12 @@ impl GausswerkApp {
         ctx: &egui::Context,
         step: SelectionStep,
         tool_name: &Option<String>,
+        answer_to: Option<(Asker, RequestId)>,
     ) -> Option<SelectionRequest> {
         if step.begin && self.selecting.pending.is_none() {
             let (tool, paint) = match &step.purpose {
-                StrokeUse::Select | StrokeUse::Handle(_) => (None, None),
+                StrokeUse::Select => (None, None),
                 StrokeUse::Tool { preview, .. } => (self.active_tool, *preview),
-            };
-            let handle = match &step.purpose {
-                StrokeUse::Handle(handle) => Some(handle.clone()),
-                _ => None,
             };
             if step.amend.is_some() {
                 self.undo_amendable(step.amend);
@@ -107,7 +105,6 @@ impl GausswerkApp {
             let whole = match &step.purpose {
                 StrokeUse::Select => Some(step.whole_gaussian),
                 StrokeUse::Tool { faces, .. } => faces.then_some(true),
-                StrokeUse::Handle(_) => None,
             };
             let faces = match (&self.document, whole) {
                 (Some(doc), Some(whole))
@@ -138,7 +135,7 @@ impl GausswerkApp {
                     .or_else(|| tool_name.clone())
                     .unwrap_or_else(|| "Select".into()),
                 tool,
-                handle,
+                answer_to,
                 paint,
                 amend: step.amend,
                 finished: false,
@@ -196,8 +193,8 @@ impl GausswerkApp {
         let Some(pending) = self.selecting.pending.take() else {
             return;
         };
-        if let Some(handle) = &pending.handle {
-            handle.finish(hits);
+        if let Some((asker, id)) = pending.answer_to {
+            self.answer(asker, id, Answer::Hits(hits));
             return;
         }
         let Some(doc) = &self.document else {

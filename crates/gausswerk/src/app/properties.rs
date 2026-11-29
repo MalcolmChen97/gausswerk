@@ -24,8 +24,10 @@ impl GausswerkApp {
             .registry
             .panels_mut()
             .iter_mut()
-            .filter(|p| p.in_properties() && !p.is_dialog());
-        for panel in sections {
+            .enumerate()
+            .filter(|(_, p)| p.in_properties() && !p.is_dialog());
+        for (i, panel) in sections {
+            ctx.set_asker(Some(gw_plugin_api::Asker::Panel(i)));
             // `title()` borrows the panel, which `ui` needs mutably.
             let title = panel.title().to_owned();
             egui::CollapsingHeader::new(egui::RichText::new(&title).strong())

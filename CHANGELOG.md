@@ -94,6 +94,16 @@ only.
   `gw_core::assert_edit_undoes` rather than `assert_undoes`. `History::execute` is gone
   too: `History::apply` takes a `Named` edit. `Splats::mask_within` leaves out hits
   past the last splat.
+- **Breaking: plugins ask the GPU with `ctx.ask` and get the answer in `answered`.**
+  `ctx.ask(id, request)` takes a `RequestId::new()` and a `Request` (`Pick { at }`,
+  `Hits(filter)`, `Values(shader)`); the app calls the asking tool's or panel's
+  `answered(id, answer, ctx)` with an `Answer` (`pick()`, `into_hits()`,
+  `into_values()`) and an editor context. `ctx.pick`, `ctx.run_filter`,
+  `ctx.compute_values`, `PickHandle`, `HitsHandle`, `ValuesHandle`,
+  `StrokeUse::Handle`, `ToolAction::Pick` and `ToolAction::ComputeValues` are gone:
+  ask instead of keeping a handle, and move the polling of it into `answered`. The kit's
+  `SurfacePicker` and `PlanePicker` have an `answered` to forward to. Menu items and
+  hooks get no answers.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
   stderr (to the log), clocks and insecure random numbers, nothing else. On the
   desktop too, a plugin that asks for secure random numbers now traps, a wait

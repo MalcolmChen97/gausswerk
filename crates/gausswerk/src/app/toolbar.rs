@@ -4,7 +4,7 @@
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
 use gw_plugin_api::{
-    CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, ToolGroup, icons,
+    Asker, CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, ToolGroup, icons,
 };
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
@@ -208,6 +208,7 @@ impl GausswerkApp {
             let mut editor =
                 self.shared
                     .context(doc, busy, target, camera, &mut self.frame_actions);
+            editor.set_asker(Some(Asker::Tool(i)));
             separated(ui, |ui| tool.options_ui(ui, &mut editor));
         }
         if auto_axes {

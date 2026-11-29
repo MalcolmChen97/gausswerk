@@ -9,18 +9,21 @@ use gw_core::scene_setup::SceneMove;
 
 use crate::overlay::{label, to_screen};
 use gw_plugin_api::egui::{self, Color32, Modifiers, Pos2, Stroke};
-use gw_plugin_api::{PickHandle, ToolContext};
+use gw_plugin_api::{Answer, Request, RequestId, ToolContext};
 
-/// Follows the surface under the cursor and turns clicks into points.
+/// Follows the surface under the cursor and turns clicks into points. The
+/// tool hands it the answers to its picks ([`Self::answered`]).
 #[derive(Default)]
 pub struct SurfacePicker {
     /// The surface under the cursor, and the pick finding it now.
     hover: Option<Vec3>,
-    hover_pick: Option<PickHandle>,
+    hover_pick: Option<RequestId>,
     /// Where the cursor was, and the camera's view, at the last hover pick.
     hover_at: Option<(Pos2, Mat4)>,
     /// A click's pick, with the keys held at the click.
-    click_pick: Option<(PickHandle, Modifiers)>,
+    click_pick: Option<(RequestId, Modifiers)>,
+    /// A click's point once it's found, for `update` to hand back.
+    clicked: Option<(Vec3, Modifiers)>,
     /// The last click hit nothing solid.
     missed: bool,
 }
@@ -31,27 +34,40 @@ impl SurfacePicker {
     /// belongs to the camera, so it is left alone.
     pub fn update(&mut self, ctx: &mut ToolContext<'_>) -> Option<(Vec3, Modifiers)> {
         let (pointer, modifiers) = ctx.ui().input(|i| (i.pointer.latest_pos(), i.modifiers));
-        let mut clicked = None;
-        if let Some((handle, keys)) = &self.click_pick
-            && let Some(point) = handle.result()
-        {
-            self.missed = point.is_none();
-            clicked = point.map(|p| (p, *keys));
-            self.click_pick = None;
-        }
+        let clicked = self.clicked.take();
         if ctx.response().clicked()
             && !modifiers.alt
             && self.click_pick.is_none()
             && let Some(pos) = ctx.response().interact_pointer_pos()
         {
-            let px = ctx.to_viewport_px(pos);
-            self.click_pick = Some((ctx.pick(px), modifiers));
+            self.click_pick = Some((pick(ctx, pos), modifiers));
             self.hover_pick = None;
             self.hover_at = None;
         } else {
             self.track_hover(ctx, pointer);
         }
         clicked
+    }
+
+    /// Takes the answer to one of its picks: `false` if `id` isn't one.
+    /// Call it from the tool's `answered`.
+    pub fn answered(&mut self, id: RequestId, answer: &Answer) -> bool {
+        let Some(point) = answer.pick() else {
+            return false;
+        };
+        if self.hover_pick == Some(id) {
+            self.hover = point;
+            self.hover_pick = None;
+        } else if let Some((asked, keys)) = self.click_pick
+            && asked == id
+        {
+            self.missed = point.is_none();
+            self.clicked = point.map(|p| (p, keys));
+            self.click_pick = None;
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The surface point under the cursor, if any.
@@ -103,12 +119,6 @@ impl SurfacePicker {
     /// asking on every move would get no answers until the cursor stops.
     /// Also waits while a click's pick is out, so as not to replace it.
     fn track_hover(&mut self, ctx: &mut ToolContext<'_>, pointer: Option<Pos2>) {
-        if let Some(handle) = &self.hover_pick
-            && let Some(point) = handle.result()
-        {
-            self.hover = point;
-            self.hover_pick = None;
-        }
         let Some(pos) = pointer.filter(|p| ctx.response().rect.contains(*p)) else {
             self.hover = None;
             self.hover_at = None;
@@ -120,11 +130,18 @@ impl SurfacePicker {
             .hover_at
             .is_none_or(|(at, v)| at.distance(pos) > 0.5 || v != view);
         if self.click_pick.is_none() && self.hover_pick.is_none() && stale {
-            let px = ctx.to_viewport_px(pos);
-            self.hover_pick = Some(ctx.pick(px));
+            self.hover_pick = Some(pick(ctx, pos));
             self.hover_at = Some((pos, view));
         }
     }
+}
+
+/// Asks for the surface point at `pos` (a point on screen).
+fn pick(ctx: &mut ToolContext<'_>, pos: Pos2) -> RequestId {
+    let id = RequestId::new();
+    let at = ctx.to_viewport_px(pos);
+    ctx.ask(id, Request::Pick { at });
+    id
 }
 
 /// A clicked surface point, with the plane of the surface around it
@@ -216,6 +233,11 @@ impl PlanePicker {
     /// The surface point under the cursor, if any (not fitted).
     pub fn hover(&self) -> Option<Vec3> {
         self.surface.hover()
+    }
+
+    /// See [`SurfacePicker::answered`].
+    pub fn answered(&mut self, id: RequestId, answer: &Answer) -> bool {
+        self.surface.answered(id, answer)
     }
 
     /// See [`SurfacePicker::moved`].

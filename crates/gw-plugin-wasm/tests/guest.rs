@@ -21,11 +21,11 @@ use gw_plugin_api::gw_core::{
     Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
-    Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError, JobOutput,
-    LightingSettings, MeshFormat, Notice, OverlayContext, PickHandle, Reader, Registry,
-    ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
-    ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget, ViewInfo, ViewSettings,
-    format_for, icons,
+    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError,
+    JobOutput, LightingSettings, MeshFormat, Notice, OverlayContext, Reader, Registry, Request,
+    RequestId, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
+    StrokeUse, Tool, ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget,
+    ViewInfo, ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
@@ -2152,7 +2152,8 @@ impl ToolApp {
         let painter = ui.painter_at(rect);
         let scene = ScenePainter::new(1.0);
         let view = self.view;
-        with_context(&self.doc, &mut self.actions, |editor| {
+        with_context(&self.doc, &mut self.actions, |mut editor| {
+            editor.set_asker(Some(Asker::Tool(0)));
             let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
             tool.update(&mut ctx);
         });
@@ -2186,18 +2187,34 @@ impl ToolApp {
         }
     }
 
-    /// The surface points asked for since the last call, and their
-    /// handles, to answer as the GPU would.
-    fn picks(&mut self) -> Vec<([f32; 2], PickHandle)> {
+    /// The surface points asked for since the last call, and their ids,
+    /// to answer as the GPU would ([`Self::answer_pick`]).
+    fn picks(&mut self) -> Vec<([f32; 2], RequestId)> {
         let mut picks = Vec::new();
         self.actions.retain(|a| match a {
-            ToolAction::Pick(px, handle) => {
-                picks.push((*px, handle.clone()));
+            ToolAction::Ask {
+                id,
+                request: Request::Pick { at },
+                ..
+            } => {
+                picks.push((*at, *id));
                 false
             }
             _ => true,
         });
         picks
+    }
+
+    /// Hands the tool the point the GPU found for its pick `id`, as the
+    /// app does.
+    fn answer_pick(&mut self, id: RequestId, point: Option<Vec3>) {
+        // The registry and the document borrowed apart.
+        let name = self.tool;
+        let mut tools = self.registry.tools_mut().iter_mut();
+        let tool = tools.find(|t| t.name() == name).expect("the tool");
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            tool.answered(id, Answer::Pick(point), &mut ctx);
+        });
     }
 
     /// The last status message asked for since the last call; drops the
@@ -2660,14 +2677,16 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     assert!(harness.state_mut().picks().is_empty());
     // The GPU answers: the tool shows the surface, and the waiting pick
     // starts.
-    hover.finish(Some(Vec3::new(1.0, 0.0, 0.0)));
+    harness
+        .state_mut()
+        .answer_pick(*hover, Some(Vec3::new(1.0, 0.0, 0.0)));
     step_answered(&mut harness);
     assert_eq!(harness.state().scene.markers.len(), 1);
     let picks = harness.state_mut().picks();
     let [([150.0, 120.0], hover)] = &picks[..] else {
         panic!("the waiting pick, not {picks:?}");
     };
-    hover.finish(None);
+    harness.state_mut().answer_pick(*hover, None);
     step_answered(&mut harness);
     assert!(harness.state().scene.is_empty(), "nothing solid there");
 
@@ -2682,7 +2701,7 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
         let [(_, click)] = &picks[..] else {
             panic!("a pick for the press, not {picks:?}");
         };
-        click.finish(point);
+        harness.state_mut().answer_pick(*click, point);
         step_answered(harness);
         harness.state_mut().status()
     };
@@ -2758,7 +2777,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let [(_, place)] = &picks[..] else {
         panic!("a pick for the click, not {picks:?}");
     };
-    place.finish(Some(Vec3::ZERO));
+    harness.state_mut().answer_pick(*place, Some(Vec3::ZERO));
     step_answered(&mut harness);
     assert_eq!(harness.state().scene.lines.len(), 12);
     // A tenth of the distance from the camera across.
@@ -2801,7 +2820,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let [(_, place)] = &picks[..] else {
         panic!("a pick for the click, not {picks:?}");
     };
-    place.finish(None);
+    harness.state_mut().answer_pick(*place, None);
     step_answered(&mut harness);
     let status = harness.state_mut().status();
     assert_eq!(status.as_deref(), Some("Nothing solid there"));
@@ -2819,7 +2838,9 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
 
     // Another tool picked: the gizmo goes with the box.
     let picks = click(&mut harness, center);
-    picks[0].1.finish(Some(Vec3::ZERO));
+    harness
+        .state_mut()
+        .answer_pick(picks[0].1, Some(Vec3::ZERO));
     step_answered(&mut harness);
     assert!(gizmo_bounds(&harness).is_some());
     harness.state_mut().tool().deactivate();
@@ -2848,7 +2869,9 @@ fn a_tool_deactivated_before_its_answer_comes_still_has_its_edits_made() {
     harness.drop_at(center);
     step_answered(&mut harness);
     let picks = harness.state_mut().picks();
-    picks[0].1.finish(Some(Vec3::ZERO));
+    harness
+        .state_mut()
+        .answer_pick(picks[0].1, Some(Vec3::ZERO));
     step_answered(&mut harness);
     assert_eq!(harness.state().scene.lines.len(), 12, "the box");
     harness.state_mut().actions.clear();

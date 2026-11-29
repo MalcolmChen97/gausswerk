@@ -5,13 +5,14 @@
 //! helpers for splat `i` (`splat_position(i)`, `splat_color(i)`,
 //! `splat_opacity(i)`, ...) and up to 16 `vec4` parameters (`param(k)`); see
 //! `docs/plugins.md`. `ctx.select_by_filter` selects what it keeps, as one
-//! undoable edit; `ctx.run_filter` hands back what it keeps without
-//! selecting, a few frames later. A shader that doesn't compile keeps
+//! undoable edit; asked for with `ctx.ask(id, Request::Hits(filter))`, what
+//! it keeps comes to [`Panel::answered`] a few frames later, unselected. A shader that doesn't compile keeps
 //! nothing, and the status bar says why.
 //!
 //! "Measure heights" works out a number per splat instead: a
 //! [`ShaderValues`] defines `fn value(i: u32) -> f32` with the same helpers,
-//! and `ctx.compute_values` hands back a value per splat a few frames later
+//! and `ctx.ask(id, Request::Values(shader))` brings a value per splat to
+//! `answered` a few frames later
 //! (NaN for splats that are hidden, locked or deleted), here summed up as
 //! the lowest, median and highest height.
 //!
@@ -35,7 +36,7 @@ use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::overlay::GeometryMesh;
 use gw_plugin_api::{
-    EditorContext, HitsHandle, OverlayContext, Panel, PanelCategory, ValuesHandle,
+    Answer, EditorContext, OverlayContext, Panel, PanelCategory, Request, RequestId,
 };
 use gw_plugin_kit::widgets;
 
@@ -71,14 +72,14 @@ pub struct HeightPanel {
     /// The shader, shared by every filter made from it (an `Arc`), so the
     /// app compiles it once.
     source: Arc<str>,
-    /// A count on its way back from the GPU, and the last one.
-    counting: Option<HitsHandle>,
+    /// The count asked of the GPU, and the last one.
+    counting: Option<RequestId>,
     counted: Option<usize>,
     /// The values shader, shared like `source`.
     heights: Arc<str>,
-    /// Heights on their way back from the GPU, and what was made of the
-    /// last ones (or why it failed).
-    measuring: Option<ValuesHandle>,
+    /// The heights asked of the GPU, and what was made of the last ones
+    /// (or why they couldn't be measured).
+    measuring: Option<RequestId>,
     measured: Option<Result<String, String>>,
     /// The lowest and highest heights measured, which the ramp spans.
     extremes: Option<(f32, f32)>,
@@ -234,18 +235,23 @@ impl Panel for HeightPanel {
         true
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        if let Some(hits) = self.counting.as_ref().and_then(HitsHandle::take) {
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        if self.counting == Some(id) {
+            let hits = answer.into_hits().unwrap_or_default();
             self.counted = Some(hits.iter().map(|w| w.count_ones() as usize).sum());
             self.counting = None;
-        }
-        if let Some(answer) = self.measuring.as_ref().and_then(ValuesHandle::take) {
+        } else if self.measuring == Some(id)
+            && let Some(answer) = answer.into_values()
+        {
             if let Ok(heights) = &answer {
                 self.extremes = extremes(heights);
             }
             self.measured = Some(answer.map(summarize));
             self.measuring = None;
         }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         // Someone else's colors replaced ours.
         let others = ctx
             .splat_colors()
@@ -274,8 +280,9 @@ impl Panel for HeightPanel {
                 )
                 .clicked()
             {
-                let filter = self.filter(ctx);
-                self.counting = Some(ctx.run_filter(filter));
+                let id = RequestId::new();
+                ctx.ask(id, Request::Hits(self.filter(ctx)));
+                self.counting = Some(id);
             }
         });
         if let Some(n) = self.counted {
@@ -290,8 +297,9 @@ impl Panel for HeightPanel {
             )
             .clicked()
         {
-            let shader = self.heights(ctx);
-            self.measuring = Some(ctx.compute_values(shader));
+            let id = RequestId::new();
+            ctx.ask(id, Request::Values(self.heights(ctx)));
+            self.measuring = Some(id);
         }
         match &self.measured {
             Some(Ok(summary)) => {

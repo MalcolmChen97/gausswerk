@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
@@ -169,6 +169,11 @@ pub trait Tool {
     fn receive_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) -> Option<Named> {
         None
     }
+
+    /// The answer to what the tool asked with `id` ([`EditorContext::ask`]),
+    /// while it's still the active tool (one that comes after is dropped).
+    /// It may edit and ask again through `ctx`.
+    fn answered(&mut self, _id: RequestId, _answer: Answer, _ctx: &mut EditorContext<'_>) {}
 
     /// Tool-specific options, shown in the options bar above the viewport
     /// while the tool is active and a document is loaded. `ui` lays widgets
@@ -706,6 +711,10 @@ pub trait Panel {
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 
+    /// The answer to what the panel asked with `id` ([`EditorContext::ask`]),
+    /// open or not. It may edit and ask again through `ctx`.
+    fn answered(&mut self, _id: RequestId, _answer: Answer, _ctx: &mut EditorContext<'_>) {}
+
     /// Draws over the viewport, every frame a document is shown, whether
     /// the panel is open or not (e.g. a capture's cameras): check
     /// [`OverlayContext::is_open`] to draw only while it is. Under the tools'
@@ -939,56 +948,103 @@ pub enum StrokeUse {
         preview: Option<PaintPreview>,
         faces: bool,
     },
-    /// Handed to whoever holds the handle (a panel, a menu item), as a bit
-    /// set like [`Tool::receive_hits`]'s; nothing else happens with them.
-    Handle(HitsHandle),
 }
-
-/// The hits of a stroke made with [`StrokeUse::Handle`]. Clones share them.
-#[derive(Clone, Debug, Default)]
-pub struct HitsHandle(Arc<Mutex<Option<Vec<u32>>>>);
-
-impl HitsHandle {
-    /// The hits once they're back from the GPU (bit `i % 32` of word
-    /// `i / 32` set if splat `i` was hit), taken: `None` until then, and
-    /// after.
-    pub fn take(&self) -> Option<Vec<u32>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
-    }
-
-    /// Records the hits. Called by the app.
-    pub fn finish(&self, hits: Vec<u32>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
-    }
-}
-
-/// The answer to [`EditorContext::compute_values`]: a value per splat
-/// (indexed like the document's splats, NaN for those not asked about), or
-/// why the shader didn't compile. Clones share the same answer.
-#[derive(Clone, Debug, Default)]
-pub struct ValuesHandle(Arc<Mutex<Option<Values>>>);
 
 /// A value per splat, or why the shader didn't compile.
 pub type Values = Result<Vec<f32>, String>;
 
-impl ValuesHandle {
-    /// The answer once it's back from the GPU, taken: `None` until then,
-    /// and after.
-    pub fn take(&self) -> Option<Values> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
-    }
+/// Says which request an answer is for: a tool or panel makes one for each
+/// thing it asks ([`EditorContext::ask`]) and keeps it, to tell the
+/// answers apart. Each is new, in the whole app, so two parts of a plugin
+/// (two pickers in a tool) can't take each other's answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RequestId(u64);
 
-    /// Records the answer. Called by the app.
-    pub fn finish(&self, answer: Values) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
+impl RequestId {
+    #[expect(
+        clippy::new_without_default,
+        reason = "each call makes a new id, which a `Default` would hide"
+    )]
+    pub fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 }
 
-/// The same handle (not just the same hits).
-impl PartialEq for HitsHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+/// What a tool or panel asks the app to work out ([`EditorContext::ask`]):
+/// the answer comes to its `answered` a few frames later, once the GPU has
+/// it ([`Tool::answered`], [`Panel::answered`]).
+#[derive(Clone, Debug)]
+pub enum Request {
+    /// The surface point seen at a viewport pixel (see
+    /// [`ToolContext::to_viewport_px`]): splats or meshes, whichever is
+    /// nearer. One pick runs at a time: a newer one replaces one still
+    /// waiting its turn, which then gets no answer. So to follow the
+    /// cursor, ask again only once the last pick has answered; asking on
+    /// every move gets no answers until it stops.
+    Pick { at: [f32; 2] },
+    /// The splats `filter` keeps, run over them on the GPU, without
+    /// changing the selection.
+    Hits(ShaderFilter),
+    /// `shader`'s `fn value(i: u32) -> f32` for every splat, worked out
+    /// on the GPU (see [`gw_core::ShaderValues`]). One runs at a time: a
+    /// newer request waits for it, and replaces one still waiting (which is
+    /// answered with an error).
+    Values(ShaderValues),
+}
+
+/// The app's answer to a [`Request`].
+///
+/// `#[non_exhaustive]`: read it with its methods, which say `None` for
+/// an answer to another kind of request.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Answer {
+    /// To [`Request::Pick`]: the point, or `None` if nothing solid is seen
+    /// there.
+    Pick(Option<Vec3>),
+    /// To [`Request::Hits`]: bit `i % 32` of word `i / 32` is set if
+    /// splat `i` was kept.
+    Hits(Vec<u32>),
+    /// To [`Request::Values`]: a value per splat (indexed like the
+    /// document's splats, NaN for those not asked about), or why the shader
+    /// didn't compile.
+    Values(Values),
+}
+
+impl Answer {
+    /// A pick's point (`Some(None)`: nothing solid there).
+    pub fn pick(&self) -> Option<Option<Vec3>> {
+        match self {
+            Self::Pick(point) => Some(*point),
+            _ => None,
+        }
     }
+
+    /// A filter's hits.
+    pub fn into_hits(self) -> Option<Vec<u32>> {
+        match self {
+            Self::Hits(hits) => Some(hits),
+            _ => None,
+        }
+    }
+
+    /// The values worked out, or why they couldn't be.
+    pub fn into_values(self) -> Option<Values> {
+        match self {
+            Self::Values(values) => Some(values),
+            _ => None,
+        }
+    }
+}
+
+/// Who gets the answers to what a context asks: the tool or panel the app
+/// made it for, by its index in the registry. Set by the app
+/// ([`EditorContext::set_asker`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Tool(usize),
+    Panel(usize),
 }
 
 /// Options shared by transform tools and panels.
@@ -1170,15 +1226,16 @@ pub enum ToolAction {
     /// Count histograms of the splats' attributes; they arrive in
     /// [`EditorContext::histograms`] a few frames later.
     RequestHistograms(HistogramRequest),
-    /// Work out a value per splat on the GPU (see
-    /// [`EditorContext::compute_values`]).
-    ComputeValues(ShaderValues, ValuesHandle),
+    /// Work out what a tool or panel asked for, and hand it the answer (see
+    /// [`EditorContext::ask`]).
+    Ask {
+        asker: Asker,
+        id: RequestId,
+        request: Request,
+    },
     /// Draw the splats with these colors from now on, or as they are
     /// (`None`); see [`EditorContext::set_splat_colors`].
     SetSplatColors(Option<ShaderColors>),
-    /// Find the surface point seen at a viewport pixel (see
-    /// [`EditorContext::pick`]).
-    Pick([f32; 2], PickHandle),
     /// Open the panel with this title and bring it to the front.
     ShowPanel(String),
     /// Show a file dialog and open the file chosen.
@@ -1199,25 +1256,6 @@ pub enum ToolAction {
     MoveCamera(CameraMove),
     /// Put this text on the system clipboard.
     CopyText(String),
-}
-
-/// The answer to [`EditorContext::pick`]: the world-space point on the
-/// surface seen at a pixel, splats or meshes, whichever is nearer. Clones
-/// share the same pick.
-#[derive(Clone, Debug, Default)]
-pub struct PickHandle(Arc<Mutex<Option<Option<Vec3>>>>);
-
-impl PickHandle {
-    /// `None` while the GPU is still working on it; `Some(None)` if nothing
-    /// solid is seen there.
-    pub fn result(&self) -> Option<Option<Vec3>> {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Records the answer. Called by the app.
-    pub fn finish(&self, point: Option<Vec3>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(point);
-    }
 }
 
 /// What [`ToolAction::BakeMesh`] bakes, and how. Build it from
@@ -1417,6 +1455,7 @@ pub struct EditorContext<'a> {
     splat_colors: Option<&'a ShaderColors>,
     pasted: Option<&'a str>,
     active_tool: Option<&'a str>,
+    asker: Option<Asker>,
     // Private, so that plugins ask `can_edit()` and can't each work out
     // their own (incomplete) answer from the parts.
     busy: Busy,
@@ -1462,6 +1501,7 @@ impl<'a> EditorContext<'a> {
             splat_colors: None,
             pasted: None,
             active_tool: None,
+            asker: None,
             busy,
             actions,
         }
@@ -1700,25 +1740,27 @@ impl<'a> EditorContext<'a> {
         ));
     }
 
-    /// Runs `filter` over the splats on the GPU and hands back which ones
-    /// it keeps, a few frames later, without changing the selection.
-    pub fn run_filter(&mut self, filter: ShaderFilter) -> HitsHandle {
-        let handle = HitsHandle::default();
-        let purpose = StrokeUse::Handle(handle.clone());
-        self.select(filter_step(filter, SelectionMode::Set, purpose, None));
-        handle
+    /// Asks the app to work out `request` (a pick, a filter's hits, values
+    /// per splat): the answer comes to the tool's or panel's `answered`
+    /// with `id` a few frames later ([`Tool::answered`],
+    /// [`Panel::answered`]). A menu item, a frame hook or a job's follow-up
+    /// gets no answers, so asks nothing: ask from a panel, which keeps what
+    /// it's waiting for. Within a frame, a later pick replaces an earlier one.
+    pub fn ask(&mut self, id: RequestId, request: Request) {
+        let Some(asker) = self.asker else {
+            return;
+        };
+        if matches!(request, Request::Pick { .. }) {
+            self.actions.retain(|a| {
+                !matches!(a, ToolAction::Ask { asker: by, request: Request::Pick { .. }, .. } if *by == asker)
+            });
+        }
+        self.actions.push(ToolAction::Ask { asker, id, request });
     }
 
-    /// Works out `shader`'s `fn value(i: u32) -> f32` for every splat on the
-    /// GPU and hands the values back a few frames later (see
-    /// [`gw_core::ShaderValues`]). One request runs at a time: a newer one
-    /// waits for it, and replaces one still waiting (whose handle then
-    /// answers with an error).
-    pub fn compute_values(&mut self, shader: ShaderValues) -> ValuesHandle {
-        let handle = ValuesHandle::default();
-        self.actions
-            .push(ToolAction::ComputeValues(shader, handle.clone()));
-        handle
+    /// Who gets the answers to what this context asks. Called by the app.
+    pub fn set_asker(&mut self, asker: Option<Asker>) {
+        self.asker = asker;
     }
 
     /// Draws the splats with `colors` (see [`gw_core::ShaderColors`]) from
@@ -1769,20 +1811,6 @@ impl<'a> EditorContext<'a> {
         self.actions
             .retain(|a| !matches!(a, ToolAction::RequestHistograms(_)));
         self.actions.push(ToolAction::RequestHistograms(request));
-    }
-
-    /// Asks where the surface seen at `viewport_px` (viewport pixels, see
-    /// [`ToolContext::to_viewport_px`]) is; the answer arrives in the handle
-    /// a few frames later. One pick runs at a time: a newer request replaces
-    /// one still waiting its turn, whose handle then never gets an answer.
-    /// So to follow the cursor, ask again only once the last handle has
-    /// answered; asking on every move gets no answers until it stops.
-    pub fn pick(&mut self, viewport_px: [f32; 2]) -> PickHandle {
-        let handle = PickHandle::default();
-        self.actions.retain(|a| !matches!(a, ToolAction::Pick(..)));
-        self.actions
-            .push(ToolAction::Pick(viewport_px, handle.clone()));
-        handle
     }
 
     /// Opens the panel titled `title` (any plugin's), or brings it to the front.

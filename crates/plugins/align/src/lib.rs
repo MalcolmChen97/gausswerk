@@ -7,7 +7,9 @@
 use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{
+    Answer, EditorContext, RequestId, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons,
+};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::SurfacePicker;
@@ -576,6 +578,10 @@ impl Tool for AlignTool {
             self.backspace |=
                 ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
         }
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        self.picker.answered(id, &answer);
     }
 
     fn deactivate(&mut self) {

@@ -1,12 +1,12 @@
 //! Finding the surface point at a pixel (splats or meshes, whichever is
 //! nearer), read back from the GPU over a few frames: for turning the camera
-//! to it (a middle click) or for a tool that asked ([`ToolAction::Pick`]).
+//! to it (a middle click) or for a tool that asked ([`Request::Pick`]).
 //!
-//! [`ToolAction::Pick`]: gw_plugin_api::ToolAction::Pick
+//! [`Request::Pick`]: gw_plugin_api::Request::Pick
 
 use eframe::egui;
 use glam::{Mat4, Vec3};
-use gw_plugin_api::PickHandle;
+use gw_plugin_api::{Answer, Asker, RequestId};
 use gw_render::Projection;
 
 use super::GausswerkApp;
@@ -20,8 +20,8 @@ pub(super) struct Picking {
     pub(super) request: Option<[f32; 2]>,
     /// The one being read back.
     pub(super) pending: Option<Pick>,
-    /// A tool's pick waiting for `pending` to finish.
-    pub(super) queued: Option<([f32; 2], PickHandle)>,
+    /// A tool's pick waiting for `pending` to finish, and who asked.
+    pub(super) queued: Option<([f32; 2], Asker, RequestId)>,
     /// The camera turning to a focused point.
     pub(super) focus: Option<FocusAnim>,
 }
@@ -62,8 +62,8 @@ impl Pick {
 pub(super) enum PickUse {
     /// Turn the camera to it.
     Focus,
-    /// A tool asked ([`ToolAction::Pick`]).
-    Tool(PickHandle),
+    /// A tool asked ([`Request::Pick`](gw_plugin_api::Request::Pick)).
+    Asked(Asker, RequestId),
 }
 
 /// The camera turning to look at a picked point (or, in an orthographic view,
@@ -94,13 +94,13 @@ impl GausswerkApp {
     pub(super) fn request_tool_pick(
         &mut self,
         px: [f32; 2],
-        handle: PickHandle,
+        (asker, id): (Asker, RequestId),
         pixels_per_point: f32,
     ) {
         if self.picking.pending.is_some() {
-            self.picking.queued = Some((px, handle));
+            self.picking.queued = Some((px, asker, id));
         } else {
-            self.request_pick(px, pixels_per_point, PickUse::Tool(handle));
+            self.request_pick(px, pixels_per_point, PickUse::Asked(asker, id));
         }
     }
 
@@ -172,10 +172,10 @@ impl GausswerkApp {
             (PickUse::Focus, None) => {
                 self.status = "Nothing solid under the cursor to focus on".into();
             }
-            (PickUse::Tool(handle), point) => handle.finish(point),
+            (PickUse::Asked(asker, id), point) => self.answer(asker, id, Answer::Pick(point)),
         }
-        if let Some((px, handle)) = self.picking.queued.take() {
-            self.request_pick(px, pixels_per_point, PickUse::Tool(handle));
+        if let Some((px, asker, id)) = self.picking.queued.take() {
+            self.request_pick(px, pixels_per_point, PickUse::Asked(asker, id));
         }
     }
 

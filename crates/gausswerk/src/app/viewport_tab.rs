@@ -3,7 +3,7 @@
 //! run there.
 
 use eframe::egui;
-use gw_plugin_api::{OverlayContext, ScenePainter, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{Asker, OverlayContext, ScenePainter, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
 use super::dock::Tab;
@@ -220,7 +220,13 @@ impl GausswerkApp {
         // The tool's actions are kept apart first, to see whether it is
         // previewing a transform (which panels then show next frame).
         let mut actions = Vec::new();
-        let editor = self.shared.context(doc, busy, target, camera, &mut actions);
+        // The axes editor asks for nothing.
+        let asker = self
+            .active_tool
+            .filter(|_| !self.target.editing_axes)
+            .map(Asker::Tool);
+        let mut editor = self.shared.context(doc, busy, target, camera, &mut actions);
+        editor.set_asker(asker);
         // While the local axes are edited, their gizmo takes the tool's place.
         // `dyn Tool` lets either one be used through the same reference.
         // (Disjoint field borrows: the tool comes from `registry`, or is the

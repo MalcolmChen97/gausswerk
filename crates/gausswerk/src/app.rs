@@ -43,7 +43,7 @@ use gw_core::faces::FaceCounts;
 use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
-use gw_plugin_api::{AppEvent, Busy, CameraMove, ToolAction};
+use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, RequestId, ToolAction};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
@@ -792,6 +792,36 @@ impl GausswerkApp {
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
         follow_up(&mut editor);
+    }
+
+    /// Hands `answer` to the tool or panel that asked for it, with an editor
+    /// context like a panel's. One for a tool that's no longer active is
+    /// dropped ([`gw_plugin_api::Tool::answered`]).
+    fn answer(&mut self, asker: Asker, id: RequestId, answer: Answer) {
+        let camera = self.camera_focus();
+        let target = self.transform_target();
+        let busy = self.busy();
+        let active = self.active_tool;
+        let (Some(doc), Some(target)) = (&self.document, target) else {
+            return;
+        };
+        let mut ctx = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
+        ctx.set_asker(Some(asker));
+        match asker {
+            Asker::Tool(i) if active == Some(i) => {
+                if let Some(tool) = self.registry.tools_mut().get_mut(i) {
+                    tool.answered(id, answer, &mut ctx);
+                }
+            }
+            Asker::Tool(_) => {}
+            Asker::Panel(i) => {
+                if let Some(panel) = self.registry.panels_mut().get_mut(i) {
+                    panel.answered(id, answer, &mut ctx);
+                }
+            }
+        }
     }
 
     /// Calls the plugins' frame hooks with an editor context like a menu

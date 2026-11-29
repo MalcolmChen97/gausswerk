@@ -10,7 +10,9 @@
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{
+    Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+};
 use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets;
 
@@ -604,6 +606,12 @@ impl Tool for MeasureTool {
         }
         self.readout = self.readout(ctx.document().units_per_meter(), up);
         self.measured = self.measurement(up).is_some();
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        if !self.picker.answered(id, &answer) {
+            self.plane_picker.answered(id, &answer);
+        }
     }
 
     fn deactivate(&mut self) {

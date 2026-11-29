@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use gw_plugin_api::{CameraFocus, PanelCategory, icons};
+use gw_plugin_api::{Asker, CameraFocus, PanelCategory, icons};
 use gw_plugin_kit::widgets::format_count;
 
 use gw_render::Projection;
@@ -454,15 +454,17 @@ impl GausswerkApp {
         let mut ctx = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        let Some(panel) = self
+        let Some((i, panel)) = self
             .registry
             .panels_mut()
             .iter_mut()
-            .find(|p| p.title() == title)
+            .enumerate()
+            .find(|(_, p)| p.title() == title)
         else {
             ui.label(egui::RichText::new("This panel's plugin is not loaded.").weak());
             return;
         };
+        ctx.set_asker(Some(Asker::Panel(i)));
         panel.ui(ui, &mut ctx);
     }
 }

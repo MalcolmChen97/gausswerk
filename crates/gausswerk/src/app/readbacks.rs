@@ -5,7 +5,7 @@
 use eframe::egui;
 use gw_core::ShaderValues;
 use gw_core::attributes::HistogramRequest;
-use gw_plugin_api::ValuesHandle;
+use gw_plugin_api::{Answer, Asker, RequestId};
 
 use super::GausswerkApp;
 use super::toasts::Notice;
@@ -18,10 +18,10 @@ pub(super) struct Readbacks {
     /// last ones counted).
     histograms: Option<HistogramRequest>,
     /// A plugin's per-splat values waiting their turn
-    /// ([`gw_plugin_api::ToolAction::ComputeValues`]).
-    values: Option<(ShaderValues, ValuesHandle)>,
-    /// The ones the GPU works on.
-    values_waiting: Option<ValuesHandle>,
+    /// ([`gw_plugin_api::Request::Values`]), and who asked.
+    values: Option<(ShaderValues, Asker, RequestId)>,
+    /// Who asked for the ones the GPU works on.
+    values_waiting: Option<(Asker, RequestId)>,
 }
 
 impl Readbacks {
@@ -29,11 +29,16 @@ impl Readbacks {
         self.histograms = Some(request);
     }
 
-    /// Queues values to work out; one still waiting its turn is replaced.
-    pub(super) fn ask_values(&mut self, shader: ShaderValues, handle: ValuesHandle) {
-        if let Some((_, replaced)) = self.values.replace((shader, handle)) {
-            replaced.finish(Err("Replaced by a newer request.".into()));
-        }
+    /// Queues values to work out. Returns who asked for the one still
+    /// waiting its turn that they replace, if any.
+    pub(super) fn ask_values(
+        &mut self,
+        shader: ShaderValues,
+        asker: Asker,
+        id: RequestId,
+    ) -> Option<(Asker, RequestId)> {
+        let replaced = self.values.replace((shader, asker, id))?;
+        Some((replaced.1, replaced.2))
     }
 
     /// The histograms to count this frame.
@@ -46,8 +51,8 @@ impl Readbacks {
         if self.values_waiting.is_some() {
             return None;
         }
-        let (shader, handle) = self.values.take()?;
-        self.values_waiting = Some(handle);
+        let (shader, asker, id) = self.values.take()?;
+        self.values_waiting = Some((asker, id));
         Some(shader)
     }
 }
@@ -114,8 +119,8 @@ impl GausswerkApp {
             }
             _ => Err("The splats changed before the values came back.".into()),
         };
-        if let Some(handle) = self.readbacks.values_waiting.take() {
-            handle.finish(answer);
+        if let Some((asker, id)) = self.readbacks.values_waiting.take() {
+            self.answer(asker, id, Answer::Values(answer));
         }
     }
 }

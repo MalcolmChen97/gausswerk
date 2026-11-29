@@ -164,8 +164,8 @@ Read these for more:
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
   its hits for `receive_hits` instead of selecting them, previewed meanwhile
   (`plugins/paint`, `plugins/similar`); it returns the edit to make, if any
-  (`Named::new(name, edit, doc)`). A panel uses `StrokeUse::Handle`, or
-  `ctx.run_filter`.
+  (`Named::new(name, edit, doc)`). A panel asks for a filter's hits instead
+  (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar).
@@ -314,10 +314,8 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 |---|---|
 | `ctx.select(step)` | A selection step (screen shapes, attribute filters, clicks) |
 | `ctx.select_by_filter(filter, mode, label)` | Selects what a GPU filter keeps (below) |
-| `ctx.run_filter(filter)` | Runs a GPU filter and hands back the hits (`HitsHandle`) |
-| `ctx.compute_values(shader)` | A number per splat from the GPU (`ValuesHandle`) |
+| `ctx.ask(id, request)` | Asks the GPU for something it takes a few frames to answer (below) |
 | `ctx.set_splat_colors(colors)` | Draws the splats with a WGSL color per splat |
-| `ctx.pick(px)` | The surface point at a viewport pixel (`PickHandle`; or the kit's `SurfacePicker`) |
 | `ctx.run_job(name, work)` | Heavy CPU work in the background with progress and cancel |
 | `ctx.run_view_job(name, request, each, work)` | The same, on images of the splats drawn from cameras of yours |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
@@ -328,6 +326,27 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
+
+### Asking the GPU
+
+What the GPU works out comes back a few frames later, so a tool or a panel asks for it
+with `ctx.ask(id, request)` and gets it in its `answered(id, answer, ctx)`, with an
+editor context to act on it (make an edit, ask again):
+
+| `Request` | `Answer`, read with |
+|---|---|
+| `Pick { at }`: the surface point at a viewport pixel | `pick()`: the point, or `None` where there's no surface |
+| `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: their indices |
+| `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |
+
+`id` is a `RequestId::new()` kept until the answer comes: it tells apart what a plugin
+asked for, and an answer to an id it no longer waits for is one to drop. A tool asks from
+`update` or its options, a panel from `ui`: the app answers whoever asked (it calls
+`set_asker` on the context it hands them). Menu items and hooks get no answers, so a menu
+item opens a panel that asks. A tool that is no longer active when its answer comes gets
+none; a newer pick from the same tool in one frame replaces the older one. The kit's
+`SurfacePicker` and `PlanePicker` ask for picks under the pointer and on clicks: forward
+`answered` to theirs.
 
 It also carries the editor's state, read through methods:
 
@@ -420,7 +439,7 @@ doesn't compile selects nothing, and the status bar shows the error with its lin
 The same helpers serve the other two:
 
 - **A number per splat**: `ShaderValues`, whose source defines `fn value(i: u32) -> f32`,
-  sent with `ctx.compute_values`. The values come back to the CPU a few frames later,
+  asked for with `ctx.ask(id, Request::Values(shader))`. The values come back to the CPU a few frames later,
   indexed like the document's splats (NaN for splats a filter wouldn't be asked about),
   so ask when the user does something, not every frame.
 - **A color per splat**: `ShaderColors`, whose source defines

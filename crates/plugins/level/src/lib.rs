@@ -10,7 +10,9 @@ use glam::Vec3;
 use gw_core::Edit;
 use gw_core::scene_setup::{SceneMove, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
-use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{
+    Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+};
 use gw_plugin_kit::plane::{FitError, Plane};
 
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -372,6 +374,10 @@ impl Tool for LevelTool {
         }
         self.up = ctx.camera().up_frame * Vec3::Y;
         self.draw(ctx, self.up);
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        self.picker.answered(id, &answer);
     }
 
     fn deactivate(&mut self) {

@@ -11,7 +11,10 @@
 
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::{OverlayContext, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, icons};
+use gw_plugin_api::{
+    Answer, EditorContext, OverlayContext, RequestId, Tool, ToolContext, ToolGroup, ToolKey,
+    ViewInfo, icons,
+};
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, to_screen};
 
@@ -73,6 +76,11 @@ impl Tool for ProbeTool {
     /// Esc first clears the pins; with none left, the app leaves the tool.
     fn cancel(&mut self) -> bool {
         !std::mem::take(&mut self.pins).is_empty()
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        // The picker's answers: it shows them on the next frame.
+        self.picker.answered(id, &answer);
     }
 
     fn deactivate(&mut self) {

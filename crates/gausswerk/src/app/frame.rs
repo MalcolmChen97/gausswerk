@@ -12,8 +12,8 @@ use gw_core::faces::{FaceFlag, FaceMove, PlacedPrimitive, PreviewParts};
 use gw_core::lattice::Lattice;
 use gw_core::mesh::{Id, Mesh, MeshScene, Primitive};
 use gw_core::soft::SoftField;
-use gw_core::{Document, Layer};
-use gw_plugin_api::{OpenMode, ToolAction};
+use gw_core::{Document, Layer, SelectionShape};
+use gw_plugin_api::{Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction};
 use gw_render::{
     FaceHighlight, FaceSubset, HighlightFaces, LayerParams, MeshDraw, SelectionRequest,
 };
@@ -208,7 +208,7 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::Select(step) => {
-                    if let Some(step) = self.select_step(ctx, step, &tool_name) {
+                    if let Some(step) = self.select_step(ctx, step, &tool_name, None) {
                         previews.selection = Some(step);
                     }
                 }
@@ -229,13 +229,12 @@ impl GausswerkApp {
                     self.bake_mesh(ctx, &request, finish, handle)
                 }
                 ToolAction::RequestHistograms(request) => self.readbacks.ask_histograms(request),
-                ToolAction::ComputeValues(shader, handle) => {
-                    self.readbacks.ask_values(shader, handle);
+                ToolAction::Ask { asker, id, request } => {
+                    if let Some(step) = self.ask(ctx, asker, id, request, &tool_name) {
+                        previews.selection = Some(step);
+                    }
                 }
                 ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
-                ToolAction::Pick(px, handle) => {
-                    self.request_tool_pick(px, handle, ctx.pixels_per_point());
-                }
                 ToolAction::ShowPanel(title) => self.show_tab(Tab::Panel(title)),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
                 ToolAction::SetEnvironment(image) => self.set_environment(image),
@@ -250,6 +249,39 @@ impl GausswerkApp {
             }
         }
         previews
+    }
+
+    /// Starts the work a tool or panel asked for (see
+    /// [`gw_plugin_api::EditorContext::ask`]), whose answer goes to it once
+    /// it's done. Returns a filter's step for the GPU.
+    fn ask(
+        &mut self,
+        ctx: &egui::Context,
+        asker: Asker,
+        id: RequestId,
+        request: Request,
+        tool_name: &Option<String>,
+    ) -> Option<SelectionRequest> {
+        match request {
+            Request::Pick { at } => {
+                self.request_tool_pick(at, (asker, id), ctx.pixels_per_point());
+                None
+            }
+            Request::Hits(filter) => {
+                // Filters pick splats wherever they are: whole Gaussian and
+                // depth don't matter.
+                let step = SelectionStep::new(SelectionShape::Shader(Arc::new(filter)));
+                self.select_step(ctx, step, tool_name, Some((asker, id)))
+            }
+            Request::Values(shader) => {
+                let replaced = self.readbacks.ask_values(shader, asker, id);
+                if let Some((asker, id)) = replaced {
+                    let replaced = Err("Replaced by a newer request.".into());
+                    self.answer(asker, id, Answer::Values(replaced));
+                }
+                None
+            }
+        }
     }
 
     /// Queues the viewport's drawing into its reserved slot, with this
@@ -340,7 +372,7 @@ impl GausswerkApp {
                 .selecting
                 .pending
                 .as_ref()
-                .filter(|p| p.tool.is_none() && p.handle.is_none())
+                .filter(|p| p.tool.is_none() && p.answer_to.is_none())
                 .map(|p| p.mode),
             paint_preview: self.selecting.pending.as_ref().and_then(|p| p.paint),
             hide_selection: !tint_selected,
