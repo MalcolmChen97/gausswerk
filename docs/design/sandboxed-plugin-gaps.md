@@ -19,7 +19,8 @@ a `Box<dyn Command>` (`ToolAction::Execute`). Code can't cross the boundary, so 
 kind of edit a sandboxed plugin makes has to be a function of `editing` that wraps a
 command in the host. Today those cover the splats (states, values, a new layer, a layer's
 visibility, moving the selection, plugin data) and little else, which is why most of the
-gaps below are edits nobody has wrapped yet.
+gaps below are edits nobody has wrapped yet. `edits-as-data.md` proposes that every
+plugin asks for edits as data, so that each kind of edit is one the WIT can carry.
 
 Two more hold for every plugin:
 
