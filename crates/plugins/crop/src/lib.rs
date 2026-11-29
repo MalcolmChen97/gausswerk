@@ -5,8 +5,8 @@
 //! splats.
 
 use glam::{Mat4, Vec3};
-use gw_core::crop::{ApplyCrop, Crop, CropShape, CropVolume, fit_box};
-use gw_core::{Layer, SetLayer};
+use gw_core::crop::{Crop, CropShape, CropVolume, cut, fit_box};
+use gw_core::{Edit, Layer, LayerChange};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -294,13 +294,13 @@ impl CropTool {
                 ((!c.volumes.is_empty()).then_some(c), "Remove Crop Volume")
             }
             Action::Apply => {
-                match ApplyCrop::new(doc, index) {
-                    Some(apply) => {
+                match cut(doc, index) {
+                    Some(cut) => {
                         self.note = Some(format!(
                             "Deleted {} splats",
-                            widgets::format_count(apply.count())
+                            widgets::format_count(cut.len())
                         ));
-                        ctx.execute(apply);
+                        ctx.edit("Apply Crop", Edit::ApplyCrop { layer: index });
                     }
                     None => self.note = Some("Turn the crop on first".into()),
                 }
@@ -313,20 +313,14 @@ impl CropTool {
 
     /// Gives layer `index` the crop `crop`, as one edit.
     fn set_crop(&self, ctx: &mut EditorContext<'_>, index: usize, crop: Option<Crop>, name: &str) {
-        let old = ctx.document().layers()[index].clone();
-        if old.crop == crop {
-            return;
-        }
-        let new = Layer {
-            crop,
-            ..old.clone()
-        };
-        ctx.execute(SetLayer {
-            name: name.into(),
-            index,
-            old,
-            new,
-        });
+        let change = LayerChange::Crop(crop);
+        ctx.edit(
+            name,
+            Edit::ChangeLayer {
+                layer: index,
+                change,
+            },
+        );
     }
 
     /// Resizes a volume by dragging a face handle (a press on another

@@ -149,6 +149,18 @@ pub fn fit_box(doc: &Document, layer: usize, selected_only: bool) -> Option<(Vec
     Some((lo, hi))
 }
 
+/// The splats applying layer `layer`'s crop deletes: those of the layer
+/// (not deleted already) it doesn't keep. `None` if it has no crop turned on.
+pub fn cut(doc: &Document, layer: usize) -> Option<Vec<u32>> {
+    let crop = doc.layers()[layer].crop.as_ref().filter(|c| c.enabled)?;
+    Some(
+        doc.layer_indices(layer)
+            .into_iter()
+            .filter(|&i| !crop.keeps(Vec3::from(doc.splats().positions[i as usize])))
+            .collect(),
+    )
+}
+
 /// Applies a layer's crop: the splats it cuts become deleted, and the crop
 /// is removed. Undo brings both back.
 pub struct ApplyCrop {
@@ -161,13 +173,12 @@ pub struct ApplyCrop {
 impl ApplyCrop {
     /// `None` if layer `layer` has no crop turned on.
     pub fn new(doc: &Document, layer: usize) -> Option<Self> {
-        let crop = doc.layers()[layer].crop.clone().filter(|c| c.enabled)?;
-        let cut = doc
-            .layer_indices(layer)
-            .into_iter()
-            .filter(|&i| !crop.keeps(Vec3::from(doc.splats().positions[i as usize])))
-            .collect();
-        Some(Self { layer, crop, cut })
+        let crop = doc.layers()[layer].crop.clone()?;
+        Some(Self {
+            layer,
+            cut: cut(doc, layer)?,
+            crop,
+        })
     }
 
     /// How many splats it deletes.

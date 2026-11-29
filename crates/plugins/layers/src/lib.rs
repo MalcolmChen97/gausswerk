@@ -5,10 +5,8 @@
 
 mod layer_properties;
 
-use gw_core::sh_bands::{self, BandCounts, ReduceShBands};
-use gw_core::{
-    AddLayer, Layer, MergeLayer, RemoveLayer, SelectionMode, SetLayer, SetLayerOrder, select_layer,
-};
+use gw_core::sh_bands::{self, BandCounts};
+use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode};
 use gw_plugin_kit::PerEdit;
@@ -92,16 +90,13 @@ impl LayersPanel {
         counts.clone()
     }
 
-    pub(crate) fn set_layer(ctx: &mut EditorContext<'_>, index: usize, name: &str, new: Layer) {
-        let old = ctx.document().layers()[index].clone();
-        if old != new {
-            ctx.execute(SetLayer {
-                name: name.into(),
-                index,
-                old,
-                new,
-            });
-        }
+    pub(crate) fn change_layer(
+        ctx: &mut EditorContext<'_>,
+        layer: usize,
+        name: &str,
+        change: LayerChange,
+    ) {
+        ctx.edit(name, Edit::ChangeLayer { layer, change });
     }
 
     /// The live layers `layer` can be merged into (of the same kind), top
@@ -126,23 +121,15 @@ impl LayersPanel {
             Action::Activate(index) => ctx.set_active_layer(index),
             Action::SetVisible(index, visible) => {
                 let name = if visible { "Show Layer" } else { "Hide Layer" };
-                let layer = Layer {
-                    visible,
-                    ..doc.layers()[index].clone()
-                };
-                Self::set_layer(ctx, index, name, layer);
+                Self::change_layer(ctx, index, name, LayerChange::Visible(visible));
             }
             Action::SetCropEnabled(index, enabled) => {
-                let old = &doc.layers()[index];
-                let layer = Layer {
-                    crop: old
-                        .crop
-                        .clone()
-                        .map(|c| gw_core::crop::Crop { enabled, ..c }),
-                    ..old.clone()
-                };
+                let crop = doc.layers()[index]
+                    .crop
+                    .clone()
+                    .map(|c| gw_core::crop::Crop { enabled, ..c });
                 let name = if enabled { "Crop On" } else { "Crop Off" };
-                Self::set_layer(ctx, index, name, layer);
+                Self::change_layer(ctx, index, name, LayerChange::Crop(crop));
             }
             Action::StartRename(index) => {
                 self.renaming = Some((index, doc.layers()[index].name.clone()));
@@ -150,52 +137,50 @@ impl LayersPanel {
             Action::Rename(index, name) => {
                 let name = name.trim();
                 if !name.is_empty() {
-                    let layer = Layer {
-                        name: name.to_owned(),
-                        ..doc.layers()[index].clone()
-                    };
-                    Self::set_layer(ctx, index, "Rename Layer", layer);
+                    let change = LayerChange::Name(name.to_owned());
+                    Self::change_layer(ctx, index, "Rename Layer", change);
                 }
             }
-            Action::Duplicate(index) => {
-                let mut copy = doc.layers()[index].clone();
-                copy.name = format!("{} copy", copy.name);
-                if copy.is_mesh() {
-                    ctx.execute(AddLayer::mesh("Duplicate Layer", copy));
-                } else {
-                    // The splats as they are in the layer's own space, so the
-                    // copy keeps the same transform and color settings.
-                    let members: Vec<u32> = (0..doc.splats().len() as u32)
-                        .filter(|&i| {
-                            doc.layer_of()[i as usize] as usize == index
-                                && !doc.states()[i as usize].is_deleted()
-                        })
-                        .collect();
-                    let data = doc.splats().subset(&members);
-                    ctx.execute(AddLayer::new("Duplicate Layer", data, copy, false));
-                }
+            Action::Duplicate(layer) => ctx.edit("Duplicate Layer", Edit::DuplicateLayer { layer }),
+            Action::Select(layer, mode) => {
+                let name = match mode {
+                    SelectionMode::Set => "Select Layer",
+                    SelectionMode::Add => "Add Layer to Selection",
+                    SelectionMode::Subtract => "Deselect Layer",
+                    SelectionMode::Intersect => "Intersect Selection with Layer",
+                };
+                // A layer holds splats or faces; the other edit changes nothing,
+                // or with `Set` clears what's selected elsewhere.
+                let splats = Edit::Select {
+                    splats: Splats::Layer(layer),
+                    mode,
+                };
+                let faces = Edit::SelectFaces {
+                    faces: Faces::Layer(layer),
+                    mode,
+                };
+                ctx.edit(name, Edit::Batch(vec![splats, faces]));
             }
-            Action::Select(index, mode) => {
-                if let Some(command) = select_layer(doc, index, mode) {
-                    ctx.execute(command);
-                }
-            }
-            Action::Delete(index) => ctx.execute(RemoveLayer::new(index)),
-            Action::ReduceSh(index, keep) => ctx.execute(ReduceShBands::new(index, keep)),
+            Action::Delete(layer) => ctx.edit("Delete Layer", Edit::RemoveLayer { layer }),
+            Action::ReduceSh(layer, keep) => ctx.edit(
+                format!("Reduce Layer to SH {keep}"),
+                Edit::ReduceSh { layer, keep },
+            ),
             Action::MergeInto { src, dst } => {
-                if let Some(merge) = MergeLayer::new(doc, src, dst) {
-                    ctx.execute(merge);
-                }
+                ctx.edit("Merge Layers", Edit::MergeLayer { src, dst })
             }
             Action::Move {
                 layer,
                 target,
                 above,
-            } => {
-                if let Some(order) = SetLayerOrder::moving(doc, layer, target, above) {
-                    ctx.execute(order);
-                }
-            }
+            } => ctx.edit(
+                "Move Layer",
+                Edit::MoveLayer {
+                    layer,
+                    target,
+                    above,
+                },
+            ),
         }
     }
 

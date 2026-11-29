@@ -4,7 +4,7 @@
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
-use gw_plugin_api::gw_core::{Command, Document, SelectionShape, SetLayer};
+use gw_plugin_api::gw_core::{Command, Document, Edit, LayerChange, SelectionShape};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
@@ -125,13 +125,15 @@ impl NodeTool {
             None if dragging => self.drag,
             None => {
                 if let Some(drag) = self.drag.take() {
-                    let new = node::with_local(&layer, picked.node, local(drag));
-                    ctx.execute(SetLayer {
-                        name: self.kind.edit_name().into(),
-                        index: picked.layer,
-                        old: layer.clone(),
-                        new,
-                    });
+                    let change = LayerChange::NodeTransform {
+                        node: picked.node,
+                        local: local(drag),
+                    };
+                    let edit = Edit::ChangeLayer {
+                        layer: picked.layer,
+                        change,
+                    };
+                    ctx.edit(self.kind.edit_name(), edit);
                 }
                 None
             }

@@ -633,6 +633,11 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 ));
             }
             let command = SetLayerTransforms::moving(doc, &scene_move, name);
+            if command.changes.iter().any(|(_, _, t)| !t.is_valid()) {
+                return Err(EditError::Invalid(
+                    "a scene's move must leave every layer's transform invertible",
+                ));
+            }
             let changes = command.changes.iter().any(|(_, old, new)| old != new);
             changes.then(|| Box::new(command) as Box<dyn Command>)
         }

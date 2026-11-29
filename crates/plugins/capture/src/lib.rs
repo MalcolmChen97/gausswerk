@@ -11,7 +11,7 @@ use crate::frame::find_frame;
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
-use gw_core::{Document, Layer, SetLayer};
+use gw_core::{Document, Edit, Layer, LayerChange, SetLayer};
 use gw_io::capture::{
     CaptureError, CaptureViews, MapSize, PriorKinds, ViewPick, export_moved, prior_depth,
     read_capture,
@@ -233,20 +233,14 @@ fn detach(ctx: &mut EditorContext<'_>) {
     let Some(index) = capture_layer(ctx.document()) else {
         return;
     };
-    let old = ctx.document().layers()[index].clone();
-    if old.capture.is_none() {
-        return;
-    }
-    let new = Layer {
-        capture: None,
-        ..old.clone()
-    };
-    ctx.execute(SetLayer {
-        name: "Detach Capture".into(),
-        index,
-        old,
-        new,
-    });
+    let change = LayerChange::Capture(None);
+    ctx.edit(
+        "Detach Capture",
+        Edit::ChangeLayer {
+            layer: index,
+            change,
+        },
+    );
 }
 
 impl CapturePanel {

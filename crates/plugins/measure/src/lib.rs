@@ -187,7 +187,7 @@ impl MeasureTool {
             self.note = Some("Can't scale by that much".into());
             return;
         };
-        ctx.execute(edit);
+        ctx.edit("Set Length", edit);
         self.steps = 0;
         // The measurement moves with the scene.
         let scene_move = SceneMove::scale_about(center, factor);

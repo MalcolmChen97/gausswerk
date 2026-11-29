@@ -1,7 +1,7 @@
 //! The Layer section of the Properties panel: the active layer's color
 //! adjustment, contact shadows and relighting.
 
-use gw_core::{ColorAdjust, Layer};
+use gw_core::{ColorAdjust, Layer, LayerChange};
 use gw_plugin_api::egui;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core};
 
@@ -96,15 +96,8 @@ impl Panel for LayerProperties {
                 );
             } else {
                 self.color_edit = None;
-                LayersPanel::set_layer(
-                    ctx,
-                    index,
-                    "Adjust Layer Color",
-                    Layer {
-                        adjust,
-                        ..layer.clone()
-                    },
-                );
+                let change = LayerChange::Adjust(adjust);
+                LayersPanel::change_layer(ctx, index, "Adjust Layer Color", change);
             }
         }
         if ui
@@ -115,15 +108,8 @@ impl Panel for LayerProperties {
             .on_disabled_hover_text("The color isn't changed.")
             .clicked()
         {
-            LayersPanel::set_layer(
-                ctx,
-                index,
-                "Reset Layer Color",
-                Layer {
-                    adjust: ColorAdjust::IDENTITY,
-                    ..layer.clone()
-                },
-            );
+            let change = LayerChange::Adjust(ColorAdjust::IDENTITY);
+            LayersPanel::change_layer(ctx, index, "Reset Layer Color", change);
         }
 
         ui.label(egui::RichText::new("Contact shadows").strong())
@@ -152,15 +138,8 @@ impl Panel for LayerProperties {
             }
         });
         if contact != layer.contact_shadows {
-            LayersPanel::set_layer(
-                ctx,
-                index,
-                "Contact Shadow Settings",
-                Layer {
-                    contact_shadows: contact,
-                    ..layer.clone()
-                },
-            );
+            let change = LayerChange::ContactShadows(contact);
+            LayersPanel::change_layer(ctx, index, "Contact Shadow Settings", change);
         }
 
         if !layer.is_mesh() {
@@ -171,7 +150,7 @@ impl Panel for LayerProperties {
                  already have the scene's light (like a mesh baked to splats).",
             );
             if relit != layer.relit {
-                LayersPanel::set_layer(ctx, index, "Relit", Layer { relit, ..layer });
+                LayersPanel::change_layer(ctx, index, "Relit", LayerChange::Relit(relit));
             }
         }
     }

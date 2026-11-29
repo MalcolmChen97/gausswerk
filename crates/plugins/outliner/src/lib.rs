@@ -6,7 +6,7 @@ mod node;
 mod tool;
 
 use gw_core::mesh::MeshScene;
-use gw_core::{Layer, LayerContent, SetLayer, Trs};
+use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat4;
 use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core};
@@ -59,21 +59,22 @@ enum RowAction {
 }
 
 impl OutlinerPanel {
-    /// Runs a [`SetLayer`] that gives layer `index` the node tree `scene`.
-    fn set_scene(ctx: &mut EditorContext<'_>, index: usize, name: &str, scene: MeshScene) {
-        let old = ctx.document().layers()[index].clone();
-        let new = Layer {
-            content: LayerContent::Mesh(scene),
-            ..old.clone()
-        };
-        if old != new {
-            ctx.execute(SetLayer {
-                name: name.into(),
-                index,
-                old,
-                new,
-            });
-        }
+    /// Shows or hides nodes of layer `layer`, as one edit.
+    fn set_visible(
+        ctx: &mut EditorContext<'_>,
+        layer: usize,
+        name: &str,
+        nodes: impl IntoIterator<Item = usize>,
+        visible: bool,
+    ) {
+        let parts = nodes
+            .into_iter()
+            .map(|node| Edit::ChangeLayer {
+                layer,
+                change: LayerChange::NodeVisible { node, visible },
+            })
+            .collect();
+        ctx.edit(name, Edit::Batch(parts));
     }
 
     /// Draws `node` and its children; returns what a click on one asked
@@ -208,19 +209,22 @@ impl OutlinerPanel {
             self.edit = Some((picked, fields));
         }
         if let Some((n, fields)) = self.edit.filter(|(n, _)| *n == picked) {
-            let new = node::with_local(layer, n.node, fields.to_trs().matrix());
+            let local = fields.to_trs().matrix();
             if active {
-                ctx.preview_layer(n.layer, new);
+                ctx.preview_layer(n.layer, node::with_local(layer, n.node, local));
             } else {
                 self.edit = None;
-                if new != *layer {
-                    ctx.execute(SetLayer {
-                        name: "Transform Node".into(),
-                        index: n.layer,
-                        old: layer.clone(),
-                        new,
-                    });
-                }
+                let change = LayerChange::NodeTransform {
+                    node: n.node,
+                    local,
+                };
+                ctx.edit(
+                    "Transform Node",
+                    Edit::ChangeLayer {
+                        layer: n.layer,
+                        change,
+                    },
+                );
             }
         }
     }
@@ -271,11 +275,8 @@ impl Panel for OutlinerPanel {
                 .clicked()
         });
         if show_all.inner {
-            let mut shown = scene.clone();
-            for node in &mut shown.nodes {
-                node.visible = true;
-            }
-            Self::set_scene(ctx, index, "Show All Nodes", shown);
+            let hidden = (0..scene.nodes.len()).filter(|&n| !scene.nodes[n].visible);
+            Self::set_visible(ctx, index, "Show All Nodes", hidden, true);
             return;
         }
         // The picked node, if it's this layer's.
@@ -312,11 +313,9 @@ impl Panel for OutlinerPanel {
             });
         match action {
             Some(RowAction::Toggle(node)) => {
-                let mut changed = scene;
-                let visible = !changed.nodes[node].visible;
-                changed.nodes[node].visible = visible;
+                let visible = !scene.nodes[node].visible;
                 let name = if visible { "Show Node" } else { "Hide Node" };
-                Self::set_scene(ctx, index, name, changed);
+                Self::set_visible(ctx, index, name, [node], visible);
             }
             Some(RowAction::Pick(node)) => {
                 self.picked.borrow_mut().node = Some(NodeRef { layer: index, node });

@@ -7,7 +7,8 @@
 //! Level Scene in the Transform panel does the same from a selected patch.
 
 use glam::Vec3;
-use gw_core::scene_setup::{SceneMove, SetLayerTransforms, horizontal_axes, nearest_axis};
+use gw_core::Edit;
+use gw_core::scene_setup::{SceneMove, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::plane::{FitError, Plane};
@@ -107,8 +108,8 @@ impl LevelTool {
             Mode::Floor => "Level Scene",
             Mode::Wall => "Align Heading",
         };
-        let edit = SetLayerTransforms::moving(ctx.document(), &plan.scene_move, name);
-        ctx.execute(edit);
+        let scene_move = plan.scene_move;
+        ctx.edit(name, Edit::MoveScene { scene_move });
         // Done with them; undo then undoes the move, not a point.
         self.points.clear();
         self.picker.moved();

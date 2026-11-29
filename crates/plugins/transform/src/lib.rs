@@ -5,8 +5,8 @@
 //! selection, or to the whole cloud if nothing is selected.
 
 use glam::{Mat4, Vec3};
-use gw_core::Trs;
-use gw_core::scene_setup::{SceneMove, SetLayerTransforms, flat_normal};
+use gw_core::scene_setup::{SceneMove, flat_normal};
+use gw_core::{Edit, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -417,11 +417,8 @@ impl TransformPanel {
         if angle < 1e-3 && levelling.translation.length() < 1e-6 {
             return "Already level".into();
         }
-        ctx.execute(SetLayerTransforms::moving(
-            ctx.document(),
-            &levelling,
-            "Level Scene",
-        ));
+        let scene_move = levelling;
+        ctx.edit("Level Scene", Edit::MoveScene { scene_move });
         format!("Turned by {angle:.2}°")
     }
 }

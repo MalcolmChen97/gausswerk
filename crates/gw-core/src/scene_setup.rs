@@ -5,7 +5,7 @@
 use glam::{Mat3, Quat, Vec3};
 
 use crate::transform::decompose_covariance;
-use crate::{Batch, Command, Document, Trs};
+use crate::{Command, Document, Edit, Trs};
 
 /// The normal of a flat point set with this `covariance` (unit length, sign
 /// arbitrary), or `None` if the shape isn't clearly flat. Flat means at most
@@ -253,42 +253,42 @@ pub fn set_length(
     meters: f32,
     center: Vec3,
     how: SetLength,
-) -> Option<(Batch, f32)> {
+) -> Option<(Edit, f32)> {
     let usable = |x: f32| x.is_finite() && x > 1e-9;
     if !usable(measured) || !usable(meters) {
         return None;
     }
-    let units = SetUnits {
-        old: doc.units_per_meter(),
-        new: Some(match how {
+    let units = Edit::SetUnits {
+        per_meter: Some(match how {
             SetLength::Rescale => 1.0,
             SetLength::UnitsOnly => measured / meters,
         }),
     };
-    let (mut commands, factor): (Vec<Box<dyn Command>>, f32) = match how {
+    match how {
         SetLength::Rescale => {
             let factor = meters / measured;
             let scene_move = SceneMove::scale_about(center, factor);
-            let moved = SetLayerTransforms::moving(doc, &scene_move, "");
-            if moved.changes.iter().any(|(_, _, t)| !t.is_valid()) {
+            if !moved_transforms_valid(doc, &scene_move) {
                 return None;
             }
-            (vec![Box::new(moved)], factor)
+            let edit = Edit::Batch(vec![Edit::MoveScene { scene_move }, units]);
+            Some((edit, factor))
         }
-        SetLength::UnitsOnly => (Vec::new(), 1.0),
-    };
-    commands.push(Box::new(units));
-    let batch = Batch {
-        name: "Set Length".into(),
-        commands,
-    };
-    Some((batch, factor))
+        SetLength::UnitsOnly => Some((units, 1.0)),
+    }
+}
+
+/// Whether every layer's transform stays invertible when `scene_move` moves
+/// the scene.
+fn moved_transforms_valid(doc: &Document, scene_move: &SceneMove) -> bool {
+    let moved = SetLayerTransforms::moving(doc, scene_move, "");
+    moved.changes.iter().all(|(_, _, t)| t.is_valid())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AddLayer, Layer, SplatCloud};
+    use crate::{AddLayer, History, Layer, Named, SplatCloud};
 
     /// Covariance of an evenly spread `w` × `h` patch (thickness `t`) in
     /// the plane square to Y, turned by `rotation`.
@@ -430,18 +430,20 @@ mod tests {
         let (a, b) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 4.0, 0.0));
         let center = (a + b) / 2.0;
         // 4 units are 2 m: everything halves, the center stays.
-        let (mut cmd, factor) =
+        let (edit, factor) =
             set_length(&doc, a.distance(b), 2.0, center, SetLength::Rescale).unwrap();
         assert_eq!(factor, 0.5);
         let point = Vec3::new(0.5, -1.0, 4.0);
         let world_before = world_points(&doc, point);
-        cmd.apply(&mut doc);
+        let history = &mut History::default();
+        let named = Named::new("Set Length", edit, &doc);
+        assert_eq!(history.apply(&mut doc, named), Ok(true));
         assert_eq!(doc.units_per_meter(), Some(1.0));
         for (moved, world) in world_points(&doc, point).iter().zip(&world_before) {
             let expected = center + (*world - center) * 0.5;
             assert!(moved.abs_diff_eq(expected, 1e-4), "{moved} vs {expected}");
         }
-        cmd.revert(&mut doc);
+        history.undo(&mut doc);
         assert_eq!(doc.units_per_meter(), None);
         assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
     }
@@ -449,10 +451,10 @@ mod tests {
     #[test]
     fn setting_a_length_can_only_record_units() {
         let mut doc = two_layers();
-        let (mut cmd, factor) =
-            set_length(&doc, 4.0, 2.0, Vec3::ZERO, SetLength::UnitsOnly).unwrap();
+        let (edit, factor) = set_length(&doc, 4.0, 2.0, Vec3::ZERO, SetLength::UnitsOnly).unwrap();
         assert_eq!(factor, 1.0);
-        cmd.apply(&mut doc);
+        let named = Named::new("Set Length", edit, &doc);
+        assert_eq!(History::default().apply(&mut doc, named), Ok(true));
         assert_eq!(doc.units_per_meter(), Some(2.0));
         assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
         assert!(set_length(&doc, 0.0, 2.0, Vec3::ZERO, SetLength::Rescale).is_none());
