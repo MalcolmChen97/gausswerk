@@ -1085,8 +1085,8 @@ interface tool-control {
 // panel's `update`, `answered` or a tool's `input`, `key`, `picked` or
 // `gizmo-moved`, and made once the call returns (dropped if it fails), on
 // the document as its edits left it; asked for at any other time, it
-// fails. A panel's request waits until the panel is drawn; a tool's is
-// answered whether or not the tool is still active. Since 0.2.2.
+// fails. A request is answered whether or not the panel that asked is
+// still shown, or the tool that asked still active. Since 0.2.2.
 interface requests {
     use types.{shader};
 

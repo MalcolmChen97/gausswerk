@@ -530,7 +530,7 @@ impl WasmTool {
         }
         // Its GPU work is asked for by the frame hook, which hears the
         // answers whether or not the tool is still active.
-        (self.instance).keep_asks(&self.info.name, true, &mut reply);
+        (self.instance).keep_asks(&self.info.name, &mut reply);
         self.instance.finish(reply, ctx);
         if let Some(stroke) = stroke {
             let settings = if self.info.selects {

@@ -82,9 +82,6 @@ pub(crate) struct Answer {
     /// Its edits and selections are made as one undo step, as a tool's
     /// hits are.
     pub one_step: bool,
-    /// It answers the frame hook (`answered` for a job's end), so the
-    /// hook asks for the requests it makes.
-    pub to_hook: bool,
 }
 
 /// The answers the frame hook hasn't done yet, in the order their calls
@@ -112,17 +109,6 @@ impl Answers {
         from: &str,
         one_step: bool,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
-        self.deliver_as(from, one_step, false)
-    }
-
-    /// As [`Self::deliver`], for a call answering the frame hook if
-    /// `to_hook`.
-    pub fn deliver_as(
-        &self,
-        from: &str,
-        one_step: bool,
-        to_hook: bool,
-    ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
         let (send, from) = (self.send.clone(), from.to_owned());
         move |reply| {
             // Dropped if the instance has gone meanwhile.
@@ -130,7 +116,6 @@ impl Answers {
                 from,
                 reply,
                 one_step,
-                to_hook,
             });
         }
     }
@@ -223,12 +208,12 @@ impl<K: PartialEq, T> Asking<K, T> {
 }
 
 /// A plugin's frame hook: does its answers, keeps its settings up to date,
-/// and asks the app for what no panel or tool waits for (a job's end, and
-/// the GPU work asked for when it's heard).
+/// and asks the app for what the plugin's calls requested (GPU work, a
+/// job's end), whoever made them.
 pub(crate) struct WasmFrameHook {
     instance: Rc<Instance>,
     /// What it asked the app for and waits for: the id the app knows, the
-    /// one the plugin knows, and whose it is (a job's name).
+    /// one the plugin knows, and whose it is (a job's name, or the caller's).
     asked: Vec<(RequestId, u64, String)>,
     /// The GPU work finished jobs handed back, to do once edits can be
     /// made.
@@ -265,8 +250,8 @@ impl WasmFrameHook {
     }
 
     /// Asks the app for the ends of the jobs the plugin waits for, and for
-    /// the GPU work asked for while answering the hook (once edits can be
-    /// made, as a selection's would be turned away).
+    /// the GPU work its calls asked for (once edits can be made, as a
+    /// selection's would be turned away).
     fn ask(&mut self, ctx: &mut EditorContext<'_>) {
         let watching = std::mem::take(&mut *self.instance.watching.borrow_mut());
         for (asked, name, handle) in watching {
@@ -344,12 +329,8 @@ impl FrameHook for WasmFrameHook {
                     }
                 }
                 Ok(mut reply) => {
-                    // Asked for by the panel, from its `ui`, so its answer
-                    // comes to it; or by the hook, below.
-                    instance.keep_asks(&answer.from, answer.to_hook, &mut reply);
-                    if !instance.asks.borrow().is_empty() {
-                        ui.request_repaint();
-                    }
+                    // Asked for below, after the answers.
+                    instance.keep_asks(&answer.from, &mut reply);
                     if instance.finish(reply, ctx) {
                         break;
                     }
@@ -382,7 +363,7 @@ impl FrameHook for WasmFrameHook {
             None => Answered::of(answer),
         };
         if let Some(answered) = answered {
-            (self.instance).ask_answered(&from, true, asked, answered, ctx.document());
+            (self.instance).ask_answered(&from, asked, answered, ctx.document());
         }
     }
 

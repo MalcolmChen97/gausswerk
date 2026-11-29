@@ -751,7 +751,6 @@ impl Prepared {
                 saved: RefCell::default(),
                 hears_events,
                 takes_answers,
-                asks: RefCell::default(),
                 hook_asks: RefCell::default(),
                 watching: RefCell::default(),
                 after_jobs: job::AfterJobs::new(),
@@ -1017,15 +1016,13 @@ struct Instance {
     hears_events: bool,
     /// The GPU work its finished jobs handed back, for its frame hook.
     after_jobs: job::AfterJobs,
-    /// It exports `answering`, so its panels' requests are made.
+    /// It exports `answering`, so its requests are made.
     takes_answers: bool,
-    /// The requests its panels' calls made, for the panel (by title) to
-    /// ask the app for from its `ui` (see `requests.rs`), with the ids the
-    /// plugin was given.
-    asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
-    /// The requests the calls answering the frame hook made (a job's end),
-    /// for it to ask the app for, with whose they are (to tag a failure)
-    /// and the ids the plugin was given.
+    /// The requests its calls made (menu items', panels', tools' and
+    /// `answered`), for the frame hook to ask the app for, with whose they
+    /// are (to tag a failure) and the ids the plugin was given. Through the
+    /// hook, whose frame comes whether or not a panel is shown or a tool
+    /// active (see `requests.rs`).
     hook_asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
     /// The jobs whose ends the plugin asked to hear, for the frame hook to
     /// ask the app for: the id the plugin was given, the job's name and
@@ -1213,7 +1210,7 @@ impl Instance {
     fn ask_menu_item(&self, label: &str, id: &str, doc: &Document) {
         // What it asks the GPU for is asked by the frame hook: a menu item
         // gets no answers.
-        self.run_menu_item(id, doc, self.answers.deliver_as(label, false, true));
+        self.run_menu_item(id, doc, self.answers.deliver(label, false));
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.
@@ -1240,13 +1237,11 @@ impl Instance {
         self.update(panel, event, doc, self.answers.deliver(title, false));
     }
 
-    /// Tells the plugin the answer to its request `id`, which panel
-    /// `title` asked for (or the frame hook, for `from`, if `to_hook`),
-    /// and sends what it returns to the frame hook.
+    /// Tells the plugin the answer to its request `id`, which `from`'s
+    /// call made, and sends what it returns to the frame hook.
     pub(crate) fn ask_answered(
         &self,
-        title: &str,
-        to_hook: bool,
+        from: &str,
         id: u64,
         answer: requests::Answered,
         doc: &Document,
@@ -1264,28 +1259,17 @@ impl Instance {
                 })
             })
         };
-        self.call_editing(doc, call, self.answers.deliver_as(title, false, to_hook));
+        self.call_editing(doc, call, self.answers.deliver(from, false));
     }
 
-    /// Keeps the requests `reply` made, for panel `title` to ask for (or
-    /// the frame hook, if `to_hook`, about `title`); dropped if the plugin
-    /// doesn't take answers.
-    pub(crate) fn keep_asks(&self, title: &str, to_hook: bool, reply: &mut Reply) {
+    /// Keeps the requests `reply` made, for the frame hook to ask for,
+    /// `from`'s; dropped if the plugin doesn't take answers.
+    pub(crate) fn keep_asks(&self, from: &str, reply: &mut Reply) {
         let asks = std::mem::take(&mut reply.asks);
         if self.takes_answers {
-            let asks = asks.into_iter().map(|(id, r)| (title.to_owned(), id, r));
-            match to_hook {
-                true => self.hook_asks.borrow_mut().extend(asks),
-                false => self.asks.borrow_mut().extend(asks),
-            }
+            let asks = asks.into_iter().map(|(id, r)| (from.to_owned(), id, r));
+            self.hook_asks.borrow_mut().extend(asks);
         }
-    }
-
-    /// The requests panel `title`'s calls made, taken.
-    pub(crate) fn take_asks(&self, title: &str) -> Vec<(u64, gw_plugin_api::Request)> {
-        let mut asks = self.asks.borrow_mut();
-        let taken = asks.extract_if(.., |(owner, ..)| owner == title);
-        taken.map(|(_, id, request)| (id, request)).collect()
     }
 
     /// Asks for panel `panel`'s widgets.
@@ -1608,12 +1592,11 @@ impl Instance {
             let Some(answer) = pending.try_take() else {
                 return true;
             };
-            // What it asked the GPU for too: the tool is gone.
+            // What it asked the GPU for too: the frame hook asks for it.
             self.answers.send(Answer {
                 from: name.clone(),
                 reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
                 one_step: false,
-                to_hook: true,
             });
             false
         });

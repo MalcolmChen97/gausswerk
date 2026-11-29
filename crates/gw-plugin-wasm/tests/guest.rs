@@ -850,31 +850,6 @@ impl App {
         });
     }
 
-    /// The GPU work the panel asked for so far, taken.
-    fn asked(&mut self) -> Vec<(RequestId, Request)> {
-        let mut asked = Vec::new();
-        for action in std::mem::take(&mut self.actions) {
-            match action {
-                ToolAction::Ask { id, request, .. } => asked.push((id, request)),
-                other => self.actions.push(other),
-            }
-        }
-        asked
-    }
-
-    /// Hands the panel the GPU's answer to its request `id`, as the app does.
-    fn answer(&mut self, id: RequestId, answer: Answer) {
-        let panel = self
-            .registry
-            .panels_mut()
-            .iter_mut()
-            .find(|p| p.title() == self.panel)
-            .expect("the panel is registered");
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
-            panel.answered(id, answer, &mut ctx);
-        });
-    }
-
     /// What the plugin's frame hook asked the app for so far, taken.
     fn hook_asked(&mut self) -> Vec<(RequestId, Request)> {
         let mut asked = Vec::new();
@@ -1734,8 +1709,8 @@ fn a_panel_asks_the_gpu_and_hears_its_answers() {
     harness.run();
     harness.get_by_label("Count").click();
     harness.run();
-    // Asked for from the panel's `ui`, after its `update` returned.
-    let asked = harness.state_mut().asked();
+    // Asked for by the frame hook, after the panel's `update` returned.
+    let asked = harness.state_mut().hook_asked();
     let [(count, Request::Hits(filter))] = &asked[..] else {
         panic!("asked for {asked:?}");
     };
@@ -1743,35 +1718,37 @@ fn a_panel_asks_the_gpu_and_hears_its_answers() {
     harness.get_by_label("Working on it...");
     // Splats 1, 2 and 33 kept.
     let mask = vec![0b110, 0b10];
-    harness.state_mut().answer(*count, Answer::Hits(mask));
+    harness.state_mut().answer_hook(*count, Answer::Hits(mask));
     harness.run();
     harness.get_by_label("3 splats brighter than grey");
 
     harness.get_by_label("Measure").click();
     harness.run();
-    let asked = harness.state_mut().asked();
+    let asked = harness.state_mut().hook_asked();
     let [(measure, Request::Values(shader))] = &asked[..] else {
         panic!("asked for {asked:?}");
     };
     assert!(shader.source.contains("fn value"));
     // An answer to the earlier request again is no longer waited for.
-    harness.state_mut().answer(*count, Answer::Hits(vec![1]));
+    harness
+        .state_mut()
+        .answer_hook(*count, Answer::Hits(vec![1]));
     let values = vec![0.2, f32::NAN, 0.8, 0.5];
     harness
         .state_mut()
-        .answer(*measure, Answer::Values(Ok(values)));
+        .answer_hook(*measure, Answer::Values(Ok(values)));
     harness.run();
     harness.get_by_label("Brightness 0.20 to 0.80, median 0.50");
 
     // A shader that doesn't compile: the panel hears why.
     harness.get_by_label("Measure").click();
     harness.run();
-    let asked = harness.state_mut().asked();
+    let asked = harness.state_mut().hook_asked();
     let [(measure, _)] = &asked[..] else {
         panic!("asked for {asked:?}");
     };
     let failed = Answer::Values(Err("line 2: unknown function".into()));
-    harness.state_mut().answer(*measure, failed);
+    harness.state_mut().answer_hook(*measure, failed);
     harness.run();
     let status = harness.state().actions.iter().find_map(|a| match a {
         ToolAction::Status(s) => Some(s.as_str()),

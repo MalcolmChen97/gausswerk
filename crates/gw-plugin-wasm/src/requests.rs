@@ -2,14 +2,12 @@
 //! `wit/gausswerk.wit`) and their answers (`answering`).
 //!
 //! GPU work asked for during a call is kept in the store with the id the
-//! plugin is given, and goes with the call's reply. A panel's goes to the
-//! panel that asked ([`crate::Instance::asks`]), which asks the app for it
-//! from its `ui`, where the app knows who is asking, and takes the answer
-//! in [`gw_plugin_api::Panel::answered`]. A menu item gets no answers and a
-//! tool none once it's left, so theirs, and those made while answering the
-//! frame hook, go to the frame hook, which asks for them
-//! ([`gw_plugin_api::FrameHook::answered`]). Either calls the plugin's
-//! `answered` with the answer lent to the store for the call
+//! plugin is given, and goes with the call's reply to the plugin's frame
+//! hook ([`crate::Instance::hook_asks`]), which asks the app for it and
+//! hears the answer ([`gw_plugin_api::FrameHook::answered`]): a menu item
+//! gets no answers, a tool none once it's left, and a panel none while it
+//! isn't shown, but the hook's frame comes every frame. It calls the
+//! plugin's `answered` with the answer lent to the store for the call
 //! ([`answering`]).
 //!
 //! A job's end (`ask-job-ended`) goes with the job the call started, and

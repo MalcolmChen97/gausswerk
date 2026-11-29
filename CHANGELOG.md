@@ -94,8 +94,8 @@ only.
   through `requests.job-result` (`read_job_result` in the SDK).
 - **Sandboxed menu items and tools ask the GPU** (WIT 0.2.2): `requests.ask-hits` and
   `ask-values` work from `run-menu-item` and a tool's `input`, `key`, `picked` and
-  `gizmo-moved` too; their answers come to `answered`, a tool's whether or not it's
-  still active.
+  `gizmo-moved` too. Every answer comes to `answered` whether or not the panel that
+  asked is still shown, or the tool still active.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: edits are the only way to change the document.** `ctx.execute`,

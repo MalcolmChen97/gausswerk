@@ -647,8 +647,8 @@ undoable edits.
   splat), from `update` or `answered`, return an id, and the answer comes to the plugin's
   `answered` with it, read there with `requests.hits` and `values` (in the SDK,
   `Plugin::answered`, `read_hits` and `read_values`). Menu items and tools ask the same
-  way (Box Select 3D's C counts what's in its box): a tool's answer comes whether or not
-  it's still active.
+  way (Box Select 3D's C counts what's in its box): an answer comes whether or not the
+  panel that asked is still shown, or the tool still active.
 - **File formats** (`points.rs`, `meshes.rs`): splat formats add splats to a builder a
   chunk at a time, mesh formats build a scene piece by piece and may fetch the files next
   to the one being read. Each call runs in a fresh instance of the plugin, which sees
