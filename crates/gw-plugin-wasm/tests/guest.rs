@@ -1643,7 +1643,7 @@ fn elsewhere<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 }
 
 #[test]
-fn a_panel_starts_a_job_that_selects_in_the_background() {
+fn a_panels_job_hands_back_what_it_found_for_the_gpu_to_measure() {
     let Some(plugin) = load(limits()) else {
         return;
     };
@@ -1660,12 +1660,13 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     app.doc.edit_splats(&[10]).splats.positions[10] = [10.0, 100.0, 0.0];
     let mut harness = harness(app);
     harness.run();
-    harness.get_by_label("Select Isolated").click();
+    harness.get_by_label("Find Isolated").click();
     harness.run();
+    harness.get_by_label("Looking...");
 
     let app = harness.state_mut();
     let job = take_job(&mut app.actions).expect("a job asked for");
-    assert_eq!(job.name, "Select Isolated Splats");
+    assert_eq!(job.name, "Find Isolated Splats");
     let handle = job.handle.clone();
     // The panel asked to hear its end: the frame hook asks for it.
     let asked = app.hook_asked();
@@ -1676,19 +1677,48 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
         panic!("the job fails");
     };
     assert_eq!(handle.fraction(), 1.0);
-    assert_eq!(output.message, "1 isolated splats");
-    make_output(&mut output, &mut app.doc);
-    assert_eq!(app.doc.selected_count(), 1);
-    assert!(app.doc.states()[10].is_selected());
+    assert_eq!(output.message, "1 isolated splats found");
+    assert!(
+        output.edit.is_none(),
+        "it finds, and leaves the rest to the panel"
+    );
     // What it handed back comes with the word that it ended.
     (output.hand_back.take().expect("a result to hand back"))();
     let done = JobOutcome::Done(output.message.clone());
     app.answer_hook(*ended, Answer::Job(done));
     harness.run();
+
+    // Its `answered` asks the GPU how bright every splat is.
+    harness.get_by_label("Found 1. Measuring them...");
+    let asked = harness.state_mut().hook_asked();
+    let [(measure, Request::Values(shader))] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    assert!(shader.source.contains("fn value"));
+    let mut values = vec![0.2; SPLATS];
+    values[10] = 0.75;
+    let measured = Answer::Values(Ok(values));
+    harness.state_mut().answer_hook(*measure, measured);
+    harness.run();
     harness.get_by_label("Found 1.");
+    harness.get_by_label("Their brightness");
+
+    // Its buttons name the splat by a mask.
+    harness.get_by_label("Select Them").click();
+    harness.run();
+    let app = harness.state_mut();
+    app.apply_edits();
+    assert_eq!(app.doc.selected_count(), 1);
+    assert!(app.doc.states()[10].is_selected());
+    harness.get_by_label("Delete Them").click();
+    harness.run();
+    let app = harness.state_mut();
+    app.apply_edits();
+    assert!(app.doc.states()[10].is_deleted());
+    assert_eq!(app.doc.state_counts().deleted, 1);
 
     // Cancelled: nothing handed back, and the panel hears it.
-    harness.get_by_label("Select Isolated").click();
+    harness.get_by_label("Find Isolated").click();
     harness.run();
     let app = harness.state_mut();
     take_job(&mut app.actions).expect("a job asked for");
@@ -1699,6 +1729,7 @@ fn a_panel_starts_a_job_that_selects_in_the_background() {
     app.answer_hook(*ended, Answer::Job(JobOutcome::Cancelled));
     harness.run();
     harness.get_by_label("Cancelled.");
+    assert!(harness.query_by_label("Select Them").is_none());
 }
 
 #[test]
@@ -2194,39 +2225,6 @@ fn a_plugin_paints_bends_and_edits_sets_of_splats() {
     undo(done, &mut doc);
     assert_eq!(doc.splats(), &before);
     assert_eq!(doc.states(), document().states());
-}
-
-#[test]
-fn a_job_deletes_splats_once_its_done() {
-    let Some(plugin) = load(limits()) else {
-        return;
-    };
-    let distance = Event {
-        id: "distance".into(),
-        value: Value::Number(1.5),
-        done: true,
-    };
-    plugin.update("isolated", &distance, &document()).unwrap();
-    let mut app = App::new(plugin, "Isolated Splats");
-    app.doc.edit_splats(&[10]).splats.positions[10] = [10.0, 100.0, 0.0];
-    let mut harness = harness(app);
-    harness.run();
-    harness.get_by_label("Delete Isolated").click();
-    harness.run();
-
-    let app = harness.state_mut();
-    let job = take_job(&mut app.actions).expect("a job asked for");
-    // Not before it's done.
-    assert_eq!(app.doc.state_counts().deleted, 0);
-    let Ok(mut output) = run_job(job, None) else {
-        panic!("the job fails");
-    };
-    assert_eq!(output.message, "1 isolated splats deleted");
-    let mut history = make_output(&mut output, &mut app.doc);
-    assert!(app.doc.states()[10].is_deleted());
-    assert_eq!(app.doc.state_counts().deleted, 1);
-    history.undo(&mut app.doc);
-    assert_eq!(app.doc.state_counts().deleted, 0);
 }
 
 /// [`document`] with 9 higher SH coefficients per splat, each a different

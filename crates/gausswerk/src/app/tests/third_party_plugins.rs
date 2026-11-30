@@ -511,11 +511,13 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
     );
 }
 
-/// A sandboxed plugin's panel starts a job that the app runs in the
-/// background, whose selection is one undoable edit.
+/// A sandboxed plugin's panel chains what it hears back in the real app:
+/// its job runs in the background and hands back what it found, its
+/// `answered` asks the GPU how bright that is, and its buttons select and
+/// delete it, each one undoable edit.
 #[cfg(feature = "wasm-plugins")]
 #[test]
-fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
+fn a_sandboxed_plugins_job_and_gpu_work_chain_in_the_app() {
     let Some(component) = wasm_example() else {
         return;
     };
@@ -535,8 +537,9 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
         dock::Tab::Panel("Isolated Splats".into()),
         &panels,
     );
+    // The panel draws once the plugin has answered, on its thread.
     step_answered(&mut harness, 2);
-    harness.get_by_label("Select Isolated").click();
+    harness.get_by_label("Find Isolated").click();
     // The click's frame, which sends the call at its end, and the next,
     // which starts the job its answer asks for.
     step_answered(&mut harness, 2);
@@ -545,46 +548,24 @@ fn a_sandboxed_plugins_job_runs_in_the_background_in_the_app() {
         "running in the background"
     );
     finish_job(&mut harness);
-    harness.step();
+    // Its end, then the brightness the GPU reads back, each heard a frame
+    // or more after it's asked.
+    for _ in 0..200 {
+        if harness.query_by_label("Found 1.").is_some() {
+            break;
+        }
+        step_answered(&mut harness, 1);
+    }
+    harness.get_by_label("Found 1.");
+    harness.get_by_label("Their brightness");
+    assert_eq!(doc(&harness).selected_count(), 0, "found, not selected");
 
-    assert_eq!(harness.state().status, "1 isolated splats");
+    harness.get_by_label("Select Them").click();
+    step_answered(&mut harness, 2);
     assert_eq!(doc(&harness).selected_count(), 1);
     assert!(doc(&harness).states()[0].is_selected());
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.step();
-    assert_eq!(doc(&harness).selected_count(), 0);
-}
-
-/// A sandboxed plugin's job deletes splats in the real app, once it's done,
-/// as one undo step.
-#[cfg(feature = "wasm-plugins")]
-#[test]
-fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
-    let Some(component) = wasm_example() else {
-        return;
-    };
-    let mut cloud = grid_cloud();
-    cloud.positions[0] = [0.0, 0.0, 5.0];
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let app = harness.state_mut();
-    register_wasm_example(app, component);
-    let panels = panel_infos(&mut app.registry);
-    dock::show_tab(
-        &mut app.dock,
-        dock::Tab::Panel("Isolated Splats".into()),
-        &panels,
-    );
-    // The panel draws once the plugin has answered, on its thread.
+    harness.get_by_label("Delete Them").click();
     step_answered(&mut harness, 2);
-    harness.get_by_label("Delete Isolated").click();
-    harness.step();
-    finish_job(&mut harness);
-    harness.step();
-
-    assert_eq!(harness.state().status, "1 isolated splats deleted");
     assert!(doc(&harness).states()[0].is_deleted());
     assert_eq!(doc(&harness).state_counts().deleted, 1);
     assert_eq!(
@@ -594,6 +575,9 @@ fn a_sandboxed_plugins_job_deletes_splats_through_undo_in_the_app() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).state_counts().deleted, 0);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).selected_count(), 0);
 }
 
 /// A sandboxed plugin's job that asked for the higher SH coefficients

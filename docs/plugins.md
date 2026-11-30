@@ -655,16 +655,19 @@ undoable edits.
   nothing kept from other calls.
 - **Jobs**: during a call, `start-job` asks for `run-job` to run on a worker thread with
   progress and Cancel, in a fresh instance on a snapshot of the document. What it
-  returns is done when it finishes, as one undo step (Select Brightest 10%, and
-  Isolated Splats in `isolated.rs`). To hear when it ends, call `requests.ask-job-ended`
+  returns is done when it finishes, as one undo step (Select Brightest 10%, and Soften
+  View-Dependent Color in `edits.rs`). To hear when it ends, call `requests.ask-job-ended`
   right after `start-job`: it returns an id, and once the job has ended (its edit and GPU
   work made) the plugin's `answered` gets it, whoever started the job (a menu item, a
   panel or a tool), and reads how it ended with `requests.job-ended` (done, failed or
   cancelled). The job's own instance is gone by then, so it hands its result back with
   `job-control.hand-back(bytes)`, read in `answered` with `requests.job-result` (in the
-  SDK, `read_job_result`). Isolated Splats shows how many it found this way. A job
-  can't ask the GPU itself (it has no `answered`): ask in `answered` for its end, where
-  `ask-hits` and `ask-values` work, or return `select-by-filter` from `run-job`.
+  SDK, `read_job_result`). A job can't ask the GPU itself (it has no `answered`): ask in
+  `answered` for its end, where `ask-hits` and `ask-values` work, or return
+  `select-by-filter` from `run-job`. Isolated Splats (`isolated.rs`) chains all of it:
+  its job hands back the splats it found, `answered` asks the GPU how bright they are
+  and plots that, and its buttons select or delete them by a mask (`select-set`,
+  `change-set-states`).
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,

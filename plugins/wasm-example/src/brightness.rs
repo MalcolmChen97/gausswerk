@@ -14,7 +14,7 @@ use crate::gausswerk::plugin::types::{Action, Shader};
 use crate::{BRIGHTER, thousands, widget};
 
 /// Each splat's brightness, its base color's luminance.
-const LUMINANCE: &str = "
+pub(crate) const LUMINANCE: &str = "
 fn value(i: u32) -> f32 {
     return dot(splat_color(i), vec3<f32>(0.2126, 0.7152, 0.0722));
 }
