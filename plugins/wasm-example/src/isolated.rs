@@ -25,9 +25,7 @@ use crate::brightness::LUMINANCE;
 use crate::exports::gausswerk::plugin::panels::{
     Event, Number, Plot, Series, Value, Widget, WidgetKind,
 };
-use crate::gausswerk::plugin::editing::{
-    SplatSet, StateChange, change_set_states, change_states, select_set,
-};
+use crate::gausswerk::plugin::editing::{SplatSet, StateChange, change_set_states, select_set};
 use crate::gausswerk::plugin::job_control::{Progress, hand_back, start_job};
 use crate::gausswerk::plugin::requests::{JobEnd, ask_job_ended, ask_values, job_ended};
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
@@ -96,7 +94,10 @@ pub fn view() -> Vec<Widget> {
     } else if !state.note.is_empty() {
         state.note.clone()
     } else if state.measuring.is_some() {
-        format!("Found {}. Measuring them...", thousands(state.found.len() as u32))
+        format!(
+            "Found {}. Measuring them...",
+            thousands(state.found.len() as u32)
+        )
     } else {
         format!("Found {}.", thousands(state.found.len() as u32))
     };
@@ -196,7 +197,12 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
         ("distance", Value::Number(d)) => state.distance = d.clamp(0.001, 1000.0),
         ("find", Value::Clicked) => {
             let distance = state.distance as f32;
-            start_job("Find Isolated Splats", "isolated", &distance.to_le_bytes(), crate::PLAIN)?;
+            start_job(
+                "Find Isolated Splats",
+                "isolated",
+                &distance.to_le_bytes(),
+                crate::PLAIN,
+            )?;
             // Heard in `answered`, whichever instance ran the job.
             *state = Isolated {
                 finding: Some(ask_job_ended()?),
@@ -208,7 +214,11 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
             };
         }
         ("select-found", Value::Clicked) => {
-            select_set(&mask(&state.found), SelectionMode::Set, "Select Isolated Splats")?;
+            select_set(
+                &mask(&state.found),
+                SelectionMode::Set,
+                "Select Isolated Splats",
+            )?;
         }
         ("delete-found", Value::Clicked) => {
             let found = mask(&state.found);
@@ -231,44 +241,19 @@ fn mask(indices: &[u32]) -> SplatSet {
     SplatSet::Mask(mask)
 }
 
+/// The job: finds the isolated splats, and hands them back.
 pub(crate) fn run_job(
-    job: String,
     input: Vec<u8>,
     doc: &Document,
     progress: &Progress,
 ) -> Result<Vec<Action>, String> {
-    match job.as_str() {
-        "isolated" => {
-            let distance = input.try_into().map_err(|_| "no distance given")?;
-            let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
-            // For the panel, once the job's done: this instance is gone by
-            // then.
-            let bytes: Vec<u8> = isolated.iter().flat_map(|i| i.to_le_bytes()).collect();
-            hand_back(&bytes)?;
-            let n = thousands(isolated.len() as u32);
-            Ok(vec![Action::Status(format!("{n} isolated splats found"))])
-        }
-        "soften" => crate::edits::soften(doc),
-        "describe" => Ok(crate::scene::describe(doc)),
-        "brightest" => crate::select_brightest(doc, progress),
-        // Never checks whether it was cancelled: the host stops it.
-        "endless" if cfg!(feature = "misbehave") => loop {
-            std::hint::black_box(());
-        },
-        // The GPU work is done after the edit, in order.
-        "gpu" if cfg!(feature = "misbehave") => {
-            change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
-            Ok(vec![
-                Action::SetSplatColors(Some(Shader {
-                    source: crate::BY_OPACITY.into(),
-                    params: Vec::new(),
-                })),
-                crate::select_above(0.5, "Select Brighter than Grey"),
-                Action::Status("GPU work asked for".into()),
-            ])
-        }
-        _ => Err(format!("no job {job}")),
-    }
+    let distance = input.try_into().map_err(|_| "no distance given")?;
+    let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
+    // For the panel, once the job's done: this instance is gone by then.
+    let bytes: Vec<u8> = isolated.iter().flat_map(|i| i.to_le_bytes()).collect();
+    hand_back(&bytes)?;
+    let n = thousands(isolated.len() as u32);
+    Ok(vec![Action::Status(format!("{n} isolated splats found"))])
 }
 
 /// The selectable splats with no other within `distance`. Puts every

@@ -144,7 +144,7 @@ pub(crate) fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<
         let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
         return Ok(vec![
             Action::SetSplatColors(None),
-            crate::select_above(0.5, "Select Brighter than Grey"),
+            crate::menu::select_above(0.5, "Select Brighter than Grey"),
             Action::Status(format!("{} hits ({refused})", hits.len())),
         ]);
     }

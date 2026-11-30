@@ -635,9 +635,10 @@ The document is lent for one call and read by range, in chunks (`positions`, `sc
 GPU](#running-a-rule-on-the-gpu), `set-splat-colors`, `status`), and the app makes them
 undoable edits.
 
-`plugins/wasm-example` shows every area (its `lib.rs` says where each is):
+`plugins/wasm-example` shows every area, and calls every function of the WIT file (its
+`lib.rs` has a table of which module shows what):
 
-- **Panels** (Opacity Filter, in `lib.rs`): a plugin can't draw with egui, so `view` returns the panel's
+- **Panels** (Opacity Filter, in `opacity_filter.rs`): a plugin can't draw with egui, so `view` returns the panel's
   widgets as data and `update` hears the user's events (the Elm architecture). The plugin
   owns every value; an event's `done` is false while the user is still dragging, so a
   plugin can preview on each and make one undoable edit at the end. `view` runs while a

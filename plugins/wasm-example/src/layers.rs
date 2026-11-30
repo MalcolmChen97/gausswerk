@@ -72,11 +72,12 @@ pub fn update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
     let Value::Clicked = event.value else {
         return Ok(Vec::new());
     };
-    let (what, layer) = (event.id.split_once(':')).ok_or_else(|| format!("no button {}", event.id))?;
+    let (what, layer) =
+        (event.id.split_once(':')).ok_or_else(|| format!("no button {}", event.id))?;
     let layer: u32 = layer.parse().map_err(|_| format!("no layer {layer}"))?;
     let shown = shown(doc);
-    let k = (shown.iter().position(|(i, _)| *i == layer))
-        .ok_or_else(|| format!("no layer {layer}"))?;
+    let k =
+        (shown.iter().position(|(i, _)| *i == layer)).ok_or_else(|| format!("no layer {layer}"))?;
     let name = &shown[k].1.name;
     let above = k.checked_sub(1).map(|k| shown[k].0);
     let below = shown.get(k + 1).map(|(i, _)| *i);

@@ -9,7 +9,8 @@ use crate::gausswerk::plugin::editing::{
 };
 use crate::gausswerk::plugin::splat_io::Splats;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
-use crate::{Document, chunks, faint, thousands};
+use crate::menu::faint;
+use crate::{Document, chunks, thousands};
 
 pub fn delete_faint(doc: &Document) -> Result<Vec<Action>, String> {
     let faint = faint(doc);
@@ -187,7 +188,7 @@ pub fn paint_and_bend(doc: &Document) -> Result<Vec<Action>, String> {
     // The box around every splat, a little bigger.
     let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
     for (start, count) in chunks(doc.splat_count()) {
-        for p in doc.positions(start, count).chunks_exact(3) {
+        for p in doc.positions(start, count).as_chunks::<3>().0 {
             for k in 0..3 {
                 min[k] = min[k].min(p[k] - 1.0);
                 max[k] = max[k].max(p[k] + 1.0);

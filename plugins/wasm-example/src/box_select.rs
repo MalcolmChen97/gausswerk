@@ -16,12 +16,12 @@ use crate::exports::gausswerk::plugin::tools::SurfacePick;
 use crate::exports::gausswerk::plugin::tools::{
     Camera, Mark, Pointer, PointerKind, Response, ToolGroup, ToolInfo,
 };
-use crate::gausswerk::plugin::tool_control::{
-    Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
-};
 use crate::gausswerk::plugin::editing::move_selection;
 use crate::gausswerk::plugin::host::Document;
 use crate::gausswerk::plugin::requests::ask_hits;
+use crate::gausswerk::plugin::tool_control::{
+    Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
+};
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
 use crate::tools::{scene_line, to_pixel};
 use crate::{read_hits, thousands, widget};

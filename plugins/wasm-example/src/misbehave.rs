@@ -1,7 +1,8 @@
 //! Panels for the host's tests (feature `misbehave`): one with each of the
 //! newer widgets, which says what it last heard from them; two whose image
 //! and plot the host has to turn away; one that counts how often it's
-//! viewed, one whose view never ends and one whose row isn't closed.
+//! viewed, one whose view never ends and one whose row isn't closed. And
+//! jobs: one that never ends, one whose edit comes before its GPU work.
 
 use std::sync::Mutex;
 
@@ -21,6 +22,29 @@ static VIEWS: AtomicU32 = AtomicU32::new(0);
 
 /// The id of the count Count Brighter than Grey asked for last.
 static COUNTING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Jobs for the host's tests.
+pub(crate) fn run_job(job: &str) -> Result<Vec<Action>, String> {
+    match job {
+        // Never checks whether it was cancelled: the host stops it.
+        "endless" => loop {
+            std::hint::black_box(());
+        },
+        // The GPU work is done after the edit, in order.
+        "gpu" => {
+            change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
+            Ok(vec![
+                Action::SetSplatColors(Some(Shader {
+                    source: crate::BY_OPACITY.into(),
+                    params: Vec::new(),
+                })),
+                crate::menu::select_above(0.5, "Select Brighter than Grey"),
+                Action::Status("GPU work asked for".into()),
+            ])
+        }
+        _ => Err(format!("no job {job}")),
+    }
+}
 
 /// A menu item's GPU work: it gets no answers, so the frame hook asks for
 /// it, and the answer comes to `answered` all the same.

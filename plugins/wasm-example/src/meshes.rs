@@ -189,7 +189,9 @@ fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
     let materials = scene.materials();
     let textures = scene.texture_count();
     if textures > 0 {
-        log(&format!("STL holds no images: {textures} textures left out"));
+        log(&format!(
+            "STL holds no images: {textures} textures left out"
+        ));
     }
     let mut text = String::new();
     for (node, m) in scene.nodes().iter().zip(world.as_chunks::<16>().0) {
@@ -199,7 +201,9 @@ fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
         for (p, info) in meshes[mesh as usize].primitives.iter().enumerate() {
             // A name is one word in an STL.
             let name = match materials.get(info.material as usize) {
-                Some(m) if !m.name.trim().is_empty() => m.name.split_whitespace().collect::<Vec<_>>().join("_"),
+                Some(m) if !m.name.trim().is_empty() => {
+                    m.name.split_whitespace().collect::<Vec<_>>().join("_")
+                }
                 _ => "gausswerk".into(),
             };
             out.write(format!("solid {name}\n").as_bytes())?;
