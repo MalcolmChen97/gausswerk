@@ -12,7 +12,8 @@
 //! (point lists, `points.rs`); two mesh formats (ASCII STL, and mesh lists
 //! that place STL files from their folder, `meshes.rs`); a panel that runs a background job (Isolated
 //! Splats, `isolated.rs`); a panel whose GPU work comes back to it
-//! (Brightness, `brightness.rs`); and four viewport tools (Erase Brush, Band
+//! (Brightness, `brightness.rs`); a panel that moves, merges, crops and
+//! removes layers (`layers.rs`); and four viewport tools (Erase Brush, Band
 //! Select and Tape Measure, `tools.rs`, and Box Select 3D,
 //! `box_select.rs`), the Erase Brush's options kept between sessions and
 //! sized with [ and ], its hits shown as it's dragged, the Tape Measure
@@ -38,6 +39,7 @@ mod box_select;
 mod brightness;
 mod edits;
 mod isolated;
+mod layers;
 mod meshes;
 mod misbehave;
 mod points;
@@ -380,6 +382,7 @@ impl Plugin for Example {
             panel("filter", "Opacity Filter"),
             panel("isolated", "Isolated Splats"),
             panel("brightness", "Brightness"),
+            PanelInfo::new("layers", "Layers (Example)", Category::Scene),
         ];
         if cfg!(feature = "misbehave") {
             panels.extend([
@@ -399,6 +402,7 @@ impl Plugin for Example {
             "filter" => filter_view(doc),
             "isolated" => isolated::view(),
             "brightness" => brightness::view(),
+            "layers" => layers::view(doc),
             "widgets" | "bad-image" | "bad-plot" | "views" | "slow" | "unclosed"
                 if cfg!(feature = "misbehave") =>
             {
@@ -413,6 +417,7 @@ impl Plugin for Example {
             "filter" => filter_update(event, doc),
             "isolated" => isolated::update(event),
             "brightness" => brightness::update(event),
+            "layers" => layers::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
             "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
             _ => Err(format!("no panel {panel}")),

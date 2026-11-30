@@ -14,6 +14,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
@@ -1755,6 +1756,77 @@ fn a_panel_asks_the_gpu_and_hears_its_answers() {
         _ => None,
     });
     assert_eq!(status, Some("Brightness: line 2: unknown function"));
+}
+
+/// `document()` with two more layers of two splats each, at x 0 and 10:
+/// "b" (splats `SPLATS` and `SPLATS + 1`) with a crop that keeps the
+/// first, and "c". Each goes right above the active layer, the first, so
+/// b is on top.
+fn three_layers() -> Document {
+    let mut doc = document();
+    for (name, crop) in [("b", true), ("c", false)] {
+        let mut cloud = SplatCloud::with_capacity(2, 0);
+        for x in [0.0, 10.0] {
+            cloud.positions.push([x, 0.0, 0.0]);
+            cloud.scales.push([-3.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(2.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+        let mut layer = gw_plugin_api::gw_core::Layer::new(name);
+        if crop {
+            let (min, max) = (Vec3::splat(-1.0), Vec3::splat(1.0));
+            layer.crop = Some(Crop::around(CropShape::Box, min, max));
+        }
+        doc.add_layer(layer, cloud, SplatState::default(), 1);
+    }
+    doc
+}
+
+#[test]
+fn a_panel_moves_merges_crops_and_removes_layers() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut app = App::new(plugin, "Layers (Example)");
+    app.doc = three_layers();
+    let mut harness = harness(app);
+    harness.run();
+    assert_eq!(harness.state().doc.layer_order(), [0, 2, 1]);
+    // Top first: b, c, then the first layer. Each click's edit is made,
+    // and the view, asked for again after it, shows the new order.
+    let click = |harness: &mut Harness<'_, App>, label: &str| {
+        harness
+            .get_all_by_label(label)
+            .next()
+            .expect("a button")
+            .click();
+        harness.run();
+        harness.state_mut().apply_edits();
+        harness.run();
+    };
+    click(&mut harness, "Down");
+    assert_eq!(harness.state().doc.layer_order(), [0, 1, 2]);
+    // Only b's crop is on: its splat outside it is deleted.
+    let crops: Vec<_> = harness.get_all_by_label("Apply Crop").collect();
+    assert_eq!(crops.len(), 1);
+    click(&mut harness, "Apply Crop");
+    let states = harness.state().doc.states();
+    assert!(states[SPLATS + 1].is_deleted());
+    assert!(!states[SPLATS].is_deleted());
+    // c, now on top, goes into b below it.
+    click(&mut harness, "Merge Down");
+    let doc = &harness.state().doc;
+    assert!(doc.layers()[2].removed);
+    assert_eq!(doc.layer_of()[SPLATS + 2], 1);
+    click(&mut harness, "Remove");
+    assert!(harness.state().doc.layers()[1].removed);
+    // One layer left, which can't go up, down or into another.
+    for label in ["Up", "Down", "Merge Down"] {
+        let buttons: Vec<_> = harness.get_all_by_label(label).collect();
+        assert_eq!(buttons.len(), 1, "{label}");
+        assert!(buttons[0].accesskit_node().is_disabled(), "{label}");
+    }
 }
 
 /// The selection by GPU filter among `actions`: its shader's first

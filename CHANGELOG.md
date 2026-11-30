@@ -96,6 +96,9 @@ only.
   `ask-values` work from `run-menu-item` and a tool's `input`, `key`, `picked` and
   `gizmo-moved` too. Every answer comes to `answered` whether or not the panel that
   asked is still shown, or the tool still active.
+- **Sandboxed plugins read the layers' order and crops** (WIT 0.2.2): the document's
+  `layer-order` (bottom to top, what `move-layer` means by above and below) and
+  `layer-cropped` (whether `apply-crop` has a crop to apply).
 - **Sandboxed tools redraw their marks without a call of their own** (WIT 0.2.2): a
   plugin that exports the new `tool-marks` interface is asked for the active tool's
   marks (`marks`, with the camera) when it's picked and after each change to the

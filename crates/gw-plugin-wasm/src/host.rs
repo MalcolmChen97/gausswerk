@@ -55,6 +55,8 @@ pub(crate) trait Doc {
     fn state_bits(&self, i: usize) -> u8;
     fn layer_facts(&self) -> Vec<LayerFacts>;
     fn active_layer(&self) -> usize;
+    /// The layers' indices, bottom to top.
+    fn layer_order(&self) -> Vec<u32>;
     fn units_per_meter(&self) -> Option<f32>;
     /// The scene's plugin data (`None`), or layer `layer`'s.
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
@@ -67,6 +69,8 @@ pub(crate) struct LayerFacts {
     pub meshes: bool,
     pub visible: bool,
     pub removed: bool,
+    /// It has a crop that is on.
+    pub cropped: bool,
     pub plugin_data: PluginData,
 }
 
@@ -79,6 +83,7 @@ fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
             meshes: matches!(l.content, LayerContent::Mesh(_)),
             visible: l.visible,
             removed: l.removed,
+            cropped: l.crop.as_ref().is_some_and(|c| c.enabled),
             plugin_data: l.plugin_data.clone(),
         })
         .collect()
@@ -125,6 +130,13 @@ impl Doc for Snapshot {
         Snapshot::active_layer(self)
     }
 
+    fn layer_order(&self) -> Vec<u32> {
+        Snapshot::layer_order(self)
+            .iter()
+            .map(|&l| l as u32)
+            .collect()
+    }
+
     fn units_per_meter(&self) -> Option<f32> {
         Snapshot::units_per_meter(self)
     }
@@ -153,6 +165,7 @@ pub(crate) struct Copied {
     states: Vec<u8>,
     layers: Vec<LayerFacts>,
     active_layer: u32,
+    layer_order: Vec<u32>,
     units_per_meter: Option<f32>,
     plugin_data: PluginData,
 }
@@ -180,6 +193,7 @@ fn put_layers(out: &mut crate::wire::Out, layers: &[LayerFacts]) {
         out.bool(l.meshes);
         out.bool(l.visible);
         out.bool(l.removed);
+        out.bool(l.cropped);
         put_data(out, &l.plugin_data);
     }
 }
@@ -194,6 +208,7 @@ fn get_layers(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Vec<LayerF
                 meshes: input.bool()?,
                 visible: input.bool()?,
                 removed: input.bool()?,
+                cropped: input.bool()?,
                 plugin_data: get_data(input)?,
             })
         })
@@ -231,6 +246,7 @@ impl Copied {
         out.pod(doc.states());
         put_layers(out, &facts_of(doc));
         out.u32(doc.active_layer() as u32);
+        out.pod(&Doc::layer_order(doc));
         out.some(doc.units_per_meter().as_ref(), |out, u| out.f32(*u));
         put_data(out, doc.plugin_data());
     }
@@ -249,6 +265,7 @@ impl crate::wire::Wire for Copied {
         out.pod(&self.states);
         put_layers(out, &self.layers);
         out.u32(self.active_layer);
+        out.pod(&self.layer_order);
         out.some(self.units_per_meter.as_ref(), |out, u| out.f32(*u));
         put_data(out, &self.plugin_data);
     }
@@ -263,6 +280,7 @@ impl crate::wire::Wire for Copied {
         let states: Vec<u8> = input.pod()?;
         let layers = get_layers(input)?;
         let active_layer = input.u32()?;
+        let layer_order: Vec<u32> = input.pod()?;
         let units_per_meter = input.some(crate::wire::In::f32)?;
         let plugin_data = get_data(input)?;
         let n = splats.len();
@@ -271,6 +289,11 @@ impl crate::wire::Wire for Copied {
         }
         if layers.len() != matrices.len() || active_layer as usize >= layers.len().max(1) {
             return Err("a document whose layers don't agree".into());
+        }
+        let mut ordered = layer_order.clone();
+        ordered.sort_unstable();
+        if !ordered.iter().copied().eq(0..layers.len() as u32) {
+            return Err("a document whose layer order doesn't list each layer once".into());
         }
         if layer_of.iter().any(|&l| l as usize >= matrices.len()) {
             return Err("a document with splats in layers it hasn't".into());
@@ -285,6 +308,7 @@ impl crate::wire::Wire for Copied {
             states,
             layers,
             active_layer,
+            layer_order,
             units_per_meter,
             plugin_data,
         })
@@ -331,6 +355,10 @@ impl Doc for Copied {
 
     fn active_layer(&self) -> usize {
         self.active_layer as usize
+    }
+
+    fn layer_order(&self) -> Vec<u32> {
+        self.layer_order.clone()
     }
 
     fn units_per_meter(&self) -> Option<f32> {
@@ -594,6 +622,17 @@ impl HostDocument for State {
 
     fn active_layer(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
         with_document(|doc| doc.active_layer() as u32)
+    }
+
+    fn layer_order(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<u32>> {
+        with_document(|doc| doc.layer_order())
+    }
+
+    fn layer_cropped(&mut self, _: Resource<LentDocument>, layer: u32) -> engine::Result<bool> {
+        with_document(|doc| {
+            let facts = doc.layer_facts();
+            facts.get(layer as usize).is_some_and(|l| l.cropped)
+        })
     }
 
     fn layer_of(

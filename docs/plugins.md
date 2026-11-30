@@ -665,7 +665,7 @@ undoable edits.
   SDK, `read_job_result`). Isolated Splats shows how many it found this way. A job
   can't ask the GPU itself (it has no `answered`): ask in `answered` for its end, where
   `ask-hits` and `ask-values` work, or return `select-by-filter` from `run-job`.
-- **Edits** (`edits.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
+- **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
@@ -673,7 +673,10 @@ undoable edits.
   (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
   `select-set` and `change-set-states` (of a `splat-set`: all, the selected or
   unselected, a layer's, or a mask), called while a call runs, each made an undoable
-  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes.
+  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes. The
+  Layers panel lists the layers as the app's Layers panel orders them (the document's
+  `layer-order`, which `move-layer` goes by) and offers Apply Crop where a crop is on
+  (`layer-cropped`).
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`,
   `set-tool`, `set-active-layer`, `move-camera`), done once the call returns. A plugin
   that exports `events` hears what happens (`on-events`: a scene opened or closed, an
