@@ -1487,19 +1487,21 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
     let (data, read) = elsewhere(move || {
         let xyz = formats.iter().find(|f| f.name() == "Point list (.xyz)");
         let mut data = Vec::new();
-        xyz.unwrap().write(document().splats(), false, &mut data)?;
+        // With the viewport's anti-aliasing filter on, which it says.
+        xyz.unwrap().write(document().splats(), true, &mut data)?;
         let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
         format.read(&data).map(|read| (data, read))
     })
     .expect("written and read");
-    assert!(data.starts_with(b"# x y z r g b\n0 0 0 128 128 128\n1 0 0 255 255 255\n"));
+    let head = b"# x y z r g b\n# antialiased\n0 0 0 128 128 128\n1 0 0 255 255 255\n";
+    assert!(data.starts_with(head));
 
     // Past the plugin's chunks of 65536 splats, positions exactly as they
     // were, base colors to the nearest of 256 levels.
     let doc = document();
     let cloud = doc.splats();
     assert_eq!(read.cloud.positions, cloud.positions);
-    assert!(!read.antialiased);
+    assert!(read.antialiased);
     let base = |dc: f32| (0.5 + 0.282_094_8 * dc).clamp(0.0, 1.0);
     for (a, b) in read.cloud.sh_dc.iter().zip(&cloud.sh_dc) {
         assert!((base(a[0]) - base(b[0])).abs() < 0.6 / 255.0, "{a:?} {b:?}");
@@ -3595,13 +3597,17 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     assert!(stl.can_read() && stl.can_write() && stl.writes_y_up());
 
     // A triangle shown by two nodes, the second one moved, under the first.
+    let material = Material {
+        name: "red part".into(),
+        ..Material::default()
+    };
     let triangle = Arc::new(Mesh::new(
         "tri",
         vec![Primitive::new(
             vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             None,
             vec![0, 1, 2],
-            Arc::new(Material::default()),
+            Arc::new(material),
         )],
     ));
     let mut scene = MeshScene::default();
@@ -3618,10 +3624,12 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
         Ok::<_, String>((String::from_utf8(data).unwrap(), read))
     })
     .expect("written and read");
+    // A solid per node's primitive, named after its material.
     assert!(
-        text.starts_with("solid gausswerk\nfacet normal 0 0 1\n"),
+        text.starts_with("solid red_part\nfacet normal 0 0 1\n"),
         "{text}"
     );
+    assert_eq!(text.matches("endsolid red_part\n").count(), 2, "{text}");
     assert!(text.contains("vertex 6 0 0"), "the second node's: {text}");
     assert_eq!(read.stats().triangles, 2);
     // An STL has no nodes: one at the top for its one mesh.

@@ -179,6 +179,9 @@ pub fn paint_and_bend(doc: &Document) -> Result<Vec<Action>, String> {
     paint.set_color(Some((1.0, 0.0, 0.0)))?;
     paint.set_strength(1.0)?;
     let failed = paint.set_mode("smudge").unwrap_err();
+    // Their view-dependent color and their opacity kept as they are.
+    paint.set_flatten(0.0)?;
+    paint.set_opacity(None)?;
     paint_splats(&[1, 2], &[1.0, 0.5], &paint, "Paint Two")?;
 
     // The box around every splat, a little bigger.

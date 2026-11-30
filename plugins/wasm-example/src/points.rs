@@ -1,6 +1,9 @@
 //! A splat file format: point lists, one point per line as text, `x y z`
 //! or `x y z r g b` (colors 0 to 255), as scanners and point-cloud tools
-//! write them. Each point becomes a small round splat.
+//! write them. Each point becomes a small round splat. A `# antialiased`
+//! line says the scene was trained with anti-aliasing, as a PLY's comment
+//! does: read, the viewport turns its filter on (`set-antialiased`), and
+//! it's written when the filter is on (`antialiased`).
 //!
 //! The app reads and writes files on a worker thread, each in a fresh
 //! instance of this plugin, so nothing here may rely on state kept from
@@ -14,6 +17,9 @@ use crate::{CHUNK, SH_C0, chunks};
 
 /// The splats' radius: points have no size.
 const RADIUS: f32 = 0.01;
+
+/// The line that says the scene was trained with anti-aliasing.
+const ANTIALIASED: &str = "# antialiased";
 
 /// The splats' opacity, before the sigmoid: about 95%.
 const OPAQUE: f32 = 3.0;
@@ -84,6 +90,10 @@ fn read_points(data: &[u8], out: &CloudBuilder) -> Result<(), String> {
     let mut splats = no_splats();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
+        if line == ANTIALIASED {
+            out.set_antialiased(true);
+            continue;
+        }
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -117,6 +127,9 @@ fn read_points(data: &[u8], out: &CloudBuilder) -> Result<(), String> {
 /// Writes the splats' centers and base colors, a chunk at a time.
 fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
     out.write(b"# x y z r g b\n")?;
+    if cloud.antialiased() {
+        out.write(format!("{ANTIALIASED}\n").as_bytes())?;
+    }
     let mut text = String::new();
     for (start, count) in chunks(cloud.splat_count()) {
         let splats = cloud.splats(start, count);

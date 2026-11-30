@@ -652,7 +652,10 @@ undoable edits.
 - **File formats** (`points.rs`, `meshes.rs`): splat formats add splats to a builder a
   chunk at a time, mesh formats build a scene piece by piece and may fetch the files next
   to the one being read. Each call runs in a fresh instance of the plugin, which sees
-  nothing kept from other calls.
+  nothing kept from other calls. Point lists keep whether the scene was trained with
+  anti-aliasing (`set-antialiased` reading, `antialiased` writing); the STL writer
+  names each part after its material (`materials`) and logs the textures an STL can't
+  hold (`texture-count`).
 - **Jobs**: during a call, `start-job` asks for `run-job` to run on a worker thread with
   progress and Cancel, in a fresh instance on a snapshot of the document. What it
   returns is done when it finishes, as one undo step (Select Brightest 10%, and Soften

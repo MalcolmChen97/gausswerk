@@ -19,6 +19,7 @@ use std::fmt::Write;
 
 use crate::exports::gausswerk::plugin::formats::MeshFormatInfo;
 use crate::gausswerk::plugin::files::Resolver;
+use crate::gausswerk::plugin::host::log;
 use crate::gausswerk::plugin::mesh_io::{
     AlphaMode, Material, MeshBuilder, MeshScene, Node, Texture, TextureRef, Vertices, Wrap,
 };
@@ -178,17 +179,30 @@ fn from_above(positions: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Writes every node's mesh, in the scene's space, one facet per triangle.
+/// Writes every node's mesh, in the scene's space, one facet per triangle:
+/// each primitive a `solid` named after its material, as tools that keep
+/// an STL's parts apart read it. An STL holds no colors or images: the
+/// textures left out are logged.
 fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
-    out.write(b"solid gausswerk\n")?;
     let world = scene.world_transforms();
     let meshes = scene.meshes();
+    let materials = scene.materials();
+    let textures = scene.texture_count();
+    if textures > 0 {
+        log(&format!("STL holds no images: {textures} textures left out"));
+    }
     let mut text = String::new();
     for (node, m) in scene.nodes().iter().zip(world.as_chunks::<16>().0) {
         let Some(mesh) = node.mesh else {
             continue;
         };
         for (p, info) in meshes[mesh as usize].primitives.iter().enumerate() {
+            // A name is one word in an STL.
+            let name = match materials.get(info.material as usize) {
+                Some(m) if !m.name.trim().is_empty() => m.name.split_whitespace().collect::<Vec<_>>().join("_"),
+                _ => "gausswerk".into(),
+            };
+            out.write(format!("solid {name}\n").as_bytes())?;
             let positions = scene
                 .vertices(mesh, p as u32, 0, info.vertex_count)
                 .positions;
@@ -207,9 +221,10 @@ fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
                 }
                 out.write(text.as_bytes())?;
             }
+            out.write(format!("endsolid {name}\n").as_bytes())?;
         }
     }
-    out.write(b"endsolid gausswerk\n")
+    Ok(())
 }
 
 /// `p` moved by the 4x4 matrix `m` (column by column).
