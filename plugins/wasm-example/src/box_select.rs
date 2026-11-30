@@ -3,7 +3,10 @@
 //! and drags (`show-gizmo`, its drags coming to `gizmo-moved`). Enter
 //! selects the splats inside it, with a GPU filter that has the box as its
 //! parameters; C counts them with the same filter (`ask-hits`), its
-//! answer coming to `answered`; Delete takes the box away.
+//! answer coming to `answered` and shown by the box (`tool-marks`); the
+//! arrow keys nudge what's selected along the box's own axes, the box with
+//! it (`move-selection`, with Shift what's near it too, less the farther it
+//! is); Delete takes the box away.
 
 use std::sync::Mutex;
 
@@ -16,6 +19,8 @@ use crate::exports::gausswerk::plugin::tools::{
 use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, hide_gizmo, pick_surface, show_gizmo,
 };
+use crate::gausswerk::plugin::editing::move_selection;
+use crate::gausswerk::plugin::host::Document;
 use crate::gausswerk::plugin::requests::ask_hits;
 use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
 use crate::tools::{scene_line, to_pixel};
@@ -82,7 +87,8 @@ pub fn info() -> ToolInfo {
         icon: Some("cube".into()),
         hint: Some(
             "Click the surface to place a box, drag its gizmo to move, turn or size it · \
-             Enter: select what's inside · C: count it · Delete: remove it"
+             Enter: select what's inside · C: count it · Arrows: nudge the selection \
+             (Shift: and what's near it) · Delete: remove it"
                 .into(),
         ),
         shortcut: None,
@@ -106,10 +112,18 @@ pub fn input(pointer: Pointer) -> Result<Response, String> {
 /// Enter selects what the box holds, in the shared selection mode (Shift
 /// adds; Ctrl+Enter stays the app's); Delete takes the box and its gizmo
 /// away.
-pub fn key(event: KeyEvent) -> Result<Response, String> {
+pub fn key(event: KeyEvent, doc: &Document) -> Result<Response, String> {
     let mut tool = BOX.lock().unwrap();
     let mut actions = Vec::new();
     match (event.pressed, event.key.as_str(), tool.placed) {
+        (true, arrow, Some(placed)) if arrow.starts_with("arrow-") => {
+            if doc.selected_count() == 0 {
+                // `move-selection` would move the whole active layer.
+                actions.push(Action::Status("Select something to nudge first".into()));
+            } else {
+                tool.nudge(&placed, arrow, event.modifiers.shift)?;
+            }
+        }
         (true, "enter", Some(placed)) => actions.push(select_inside(&placed, event.mode)),
         (true, "c", Some(placed)) => {
             tool.counting = Some(ask_hits(&inside(&placed))?);
@@ -205,6 +219,38 @@ pub fn gizmo_moved(transform: GizmoTransform, done: bool) -> Response {
 }
 
 impl BoxTool {
+    /// Moves what's selected a tenth of the box's width along its x axis
+    /// (`arrow-left`, `arrow-right`) or y axis (`arrow-down`, `arrow-up`),
+    /// with `soft` what's within its half width too, and the box with it.
+    fn nudge(&mut self, placed: &GizmoTransform, arrow: &str, soft: bool) -> Result<(), String> {
+        let (axis, sign) = match arrow {
+            "arrow-left" => (0, -1.0),
+            "arrow-right" => (0, 1.0),
+            "arrow-down" => (1, -1.0),
+            _ => (1, 1.0),
+        };
+        let (sx, sy, _) = placed.scale;
+        let half = [sx, sy][axis].abs();
+        let mut along = [0.0; 3];
+        along[axis] = sign * half * 0.2;
+        let (dx, dy, dz) = rotate(placed.rotation, along);
+        // A move: the identity, with the translation in the last column.
+        let mut delta = [0.0f32; 16];
+        for i in [0, 5, 10, 15] {
+            delta[i] = 1.0;
+        }
+        delta[12..15].copy_from_slice(&[dx, dy, dz]);
+        let label = if soft { "Nudge Softly" } else { "Nudge" };
+        move_selection(&delta, soft.then_some(half), label)?;
+        let (x, y, z) = placed.translation;
+        self.placed = Some(GizmoTransform {
+            translation: (x + dx, y + dy, z + dz),
+            ..*placed
+        });
+        self.count = None;
+        self.show()
+    }
+
     /// Shows the gizmo on the box, in the mode picked.
     fn show(&mut self) -> Result<(), String> {
         let Some(transform) = self.placed else {

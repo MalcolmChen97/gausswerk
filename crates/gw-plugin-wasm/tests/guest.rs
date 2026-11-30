@@ -3163,6 +3163,72 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
 }
 
 #[test]
+fn a_tools_arrow_keys_nudge_the_selection_and_its_box() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut app = ToolApp::new(registry, "Box Select 3D");
+    app.view = ViewInfo {
+        view: look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y),
+        proj: perspective(0.8, 1.0, 0.1, 100.0),
+    };
+    let mut harness = tool_harness(app);
+    harness.run();
+    // A box at the origin, sized from the camera 5 away: half a size of
+    // 0.25, so a nudge is 0.05.
+    let center = harness.state().viewport.center();
+    harness.drag_at(center);
+    step_answered(&mut harness);
+    harness.drop_at(center);
+    step_answered(&mut harness);
+    let picks = harness.state_mut().picks();
+    harness
+        .state_mut()
+        .answer_pick(picks[0].1, Some(Vec3::ZERO));
+    step_answered(&mut harness);
+
+    // Nothing selected: the whole layer would move, so nothing does.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::ArrowRight);
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("Select something to nudge first"));
+
+    // Splats 1 and 2 move along the box's x, and the box with them.
+    let app = harness.state_mut();
+    app.doc.set_flags(&[1, 2], SplatState::SELECTED, true);
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::ArrowRight);
+    let app = harness.state_mut();
+    make_edits(&mut app.actions, &mut app.doc);
+    let moved = app.doc.splats().positions[1];
+    assert!(
+        (Vec3::from(moved) - Vec3::new(1.05, 0.0, 0.0)).length() < 1e-5,
+        "{moved:?}"
+    );
+    assert_eq!(app.doc.splats().positions[3], [3.0, 0.0, 0.0]);
+    step_answered(&mut harness);
+    let middle = lines_center(harness.state());
+    assert!(
+        (middle - Vec3::new(0.05, 0.0, 0.0)).length() < 1e-5,
+        "{middle:?}"
+    );
+
+    // With Shift, what's near the selection follows, less the farther it
+    // is: splat 3, a whole unit from splat 2, is out of reach of a box
+    // half as wide.
+    press_key(&mut harness, egui::Modifiers::SHIFT, egui::Key::ArrowUp);
+    let app = harness.state_mut();
+    let soft = app.actions.iter().find_map(|a| match a {
+        ToolAction::Edit(named) => Some(named.name.clone()),
+        _ => None,
+    });
+    assert_eq!(soft.as_deref(), Some("Nudge Softly"));
+    make_edits(&mut app.actions, &mut app.doc);
+    assert!((app.doc.splats().positions[2][1] - 0.05).abs() < 1e-5);
+    assert_eq!(app.doc.splats().positions[3], [3.0, 0.0, 0.0]);
+}
+
+#[test]
 fn a_tool_deactivated_before_its_answer_comes_still_has_its_edits_made() {
     let Some(plugin) = load(limits()) else {
         return;

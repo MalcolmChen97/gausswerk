@@ -689,7 +689,8 @@ undoable edits.
   of its own (a count heard in `answered`, an undo): a plugin that exports `tool-marks`
   (`Plugin::marks` in the SDK) is asked for the active tool's marks when it's picked and
   after each change to the document or the plugin, as Box Select 3D shows its count by
-  the box.
+  the box. Its arrow keys nudge what's selected along the box (`move-selection`, with
+  Shift a soft falloff), the box with it.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be.
