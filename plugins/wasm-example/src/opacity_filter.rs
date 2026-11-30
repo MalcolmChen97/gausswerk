@@ -7,6 +7,7 @@
 
 use std::sync::Mutex;
 
+use gausswerk_plugin::Happened;
 use gausswerk_plugin::prelude::*;
 
 use crate::{CHUNK, box_edges, chunks, hint, thousands, widget};
@@ -151,15 +152,20 @@ pub fn view(doc: &Document) -> Vec<Widget> {
         widget("color", "Color", WidgetKind::Color(filter.color)),
         widget("", "", WidgetKind::End),
     ]);
-    // From the last count, while the document is the same: the histogram
-    // doesn't depend on the threshold, and the map is greyed out while
-    // it's out of date. Sent again with every view; the app uploads the
-    // map only when it changes.
-    if let Some(c) = filter.count.as_ref().filter(|c| c.revision == revision) {
-        widgets.push(hint(
-            histogram(&c.histogram, filter.threshold),
-            "How many splats are how opaque, and the threshold",
-        ));
+    // From the last count, kept until the next one: greyed out while it's
+    // out of date rather than dropped, so they don't come and go as the
+    // document changes (a cloud too large to count in `view` waits for
+    // Count, and the count waits while the slider is dragged). The
+    // histogram doesn't depend on the threshold, the map does. Sent again
+    // with every view; the app uploads the map only when it changes.
+    if let Some(c) = &filter.count {
+        widgets.push(Widget {
+            enabled: c.revision == revision,
+            ..hint(
+                histogram(&c.histogram, filter.threshold),
+                "How many splats are how opaque, and the threshold",
+            )
+        });
         // None when no splat is below.
         if !c.map.is_empty() {
             let map = Image {
@@ -273,6 +279,15 @@ pub fn overlay(panel: &str, doc: &Document) -> Vec<Shape> {
             })
         })
         .collect()
+}
+
+/// Forgets the last count once another scene is opened or the scene is
+/// closed: what's shown greyed out is this scene as it was, never another.
+pub fn hear(events: &[AppEvent]) {
+    let gone = |e: &AppEvent| matches!(e.happened(), Happened::Opened(_) | Happened::Closed);
+    if events.iter().any(gone) {
+        FILTER.lock().unwrap().count = None;
+    }
 }
 
 /// The Opacity Filter's settings: a line of numbers, with a version first

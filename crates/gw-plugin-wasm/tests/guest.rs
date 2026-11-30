@@ -960,6 +960,34 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
 }
 
 #[test]
+fn the_histogram_stays_greyed_out_while_its_count_is_out_of_date() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut doc = document();
+    let histogram = |doc: &Document| {
+        let widgets = plugin.view("filter", doc).unwrap();
+        check(&widgets).unwrap();
+        let histogram = widgets.into_iter().find(|w| w.id == "histogram");
+        histogram.map(|w| w.enabled)
+    };
+    assert_eq!(histogram(&doc), Some(true));
+    // While the slider is dragged the count waits, and so does the
+    // histogram if the document changes meanwhile (as it does for a cloud
+    // too large to count in `view`): it's shown greyed out, not dropped.
+    let drag = |done| Event {
+        id: "threshold".into(),
+        value: Value::Number(0.05),
+        done,
+    };
+    plugin.update("filter", &drag(false), &doc).unwrap();
+    doc.set_flags(&[1], SplatState::SELECTED, true);
+    assert_eq!(histogram(&doc), Some(false));
+    plugin.update("filter", &drag(true), &doc).unwrap();
+    assert_eq!(histogram(&doc), Some(true));
+}
+
+#[test]
 fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
     let Some(plugin) = load(limits()) else {
         return;

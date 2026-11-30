@@ -252,6 +252,7 @@ impl Plugin for Example {
     }
 
     fn on_events(events: Vec<AppEvent>) {
+        opacity_filter::hear(&events);
         scene::hear(events);
     }
 
