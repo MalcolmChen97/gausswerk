@@ -1,20 +1,22 @@
-//! Stand-ins for the WASI interfaces Rust's std imports, linked for every
-//! plugin on both engines, so a plugin gets the same on the desktop as on
-//! the web: nothing but stderr. Stderr goes to the log, stdout nowhere,
-//! stdin is empty, there are no environment variables or arguments, clocks
-//! tell the time, and a plugin that exits or asks for secure random numbers
-//! traps (stops). A wait (`block`, `sleep`) returns at once: the web's UI
-//! thread can't wait.
+//! Stand-ins for the WASI interfaces Rust's std imports, and those other
+//! languages' runtimes import as well (Go's, JavaScript's), linked for
+//! every plugin on both engines, so a plugin gets the same on the desktop
+//! as on the web: nothing but stderr and random numbers. Stderr goes to the
+//! log, stdout nowhere, stdin is empty, there are no environment variables,
+//! arguments or folders (so no file can be opened), clocks tell the time,
+//! random numbers are the system's (the browser's on the web), and a plugin
+//! that exits traps (stops). A wait (`block`, `sleep`) returns at once:
+//! the web's UI thread can't wait.
 //!
 //! wcmp has no WASI of its own. wasmtime's, `wasmtime-wasi`, isn't used
 //! natively: it brings tokio, futures, rustix and a URL parser for what is
-//! a few hundred lines here, and grants more than the web can
-//! (secure random numbers, waits that wait), so a plugin could work on the
-//! desktop and fail on the web.
+//! a few hundred lines here, and grants more than the web can (files,
+//! waits that wait), so a plugin could work on the desktop and fail on the
+//! web.
 //!
 //! The traits come from WASI's own WIT (`wit-wasi/`), so a guest's imports
 //! match them as they match `wasmtime-wasi`'s. A WASI interface not listed
-//! there (files, sockets) isn't linked: a plugin that imports one fails to
+//! there (sockets, HTTP) isn't linked: a plugin that imports one fails to
 //! load, saying which.
 
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -34,6 +36,8 @@ mod bindings {
             "wasi:io/streams.output-stream": super::OutputStream,
             "wasi:cli/terminal-input.terminal-input": super::TerminalInput,
             "wasi:cli/terminal-output.terminal-output": super::TerminalOutput,
+            "wasi:filesystem/types.descriptor": super::Descriptor,
+            "wasi:filesystem/types.directory-entry-stream": super::DirectoryEntryStream,
         },
     });
 }
@@ -43,6 +47,11 @@ use bindings::wasi::cli::{
     terminal_stdin, terminal_stdout,
 };
 use bindings::wasi::clocks::{monotonic_clock, wall_clock};
+use bindings::wasi::filesystem::types::{
+    Advice, DescriptorFlags, DescriptorStat, DescriptorType, DirectoryEntry, ErrorCode, Filesize,
+    MetadataHashValue, NewTimestamp, OpenFlags, PathFlags,
+};
+use bindings::wasi::filesystem::{preopens, types as filesystem};
 use bindings::wasi::io::{error, poll, streams};
 use bindings::wasi::random::{insecure, insecure_seed, random};
 
@@ -66,6 +75,12 @@ pub struct TerminalInput;
 
 /// A terminal: never given, as there is none.
 pub struct TerminalOutput;
+
+/// A file or folder: never made, as there are no folders to open one in.
+pub struct Descriptor;
+
+/// A folder's entries: never made, as there are no folders.
+pub struct DirectoryEntryStream;
 
 /// Links the stand-ins, for every plugin.
 pub(crate) fn add_to_linker(linker: &mut Linker<State>) -> engine::Result<()> {
@@ -283,12 +298,17 @@ impl wall_clock::Host for State {
 }
 
 impl random::Host for State {
-    fn get_random_bytes(&mut self, _: u64) -> engine::Result<Vec<u8>> {
-        bail!("secure random numbers aren't available to plugins here")
+    fn get_random_bytes(&mut self, len: u64) -> engine::Result<Vec<u8>> {
+        if len > WRITE_BUDGET {
+            bail!("asked for {len} random bytes at once");
+        }
+        let mut bytes = vec![0; len as usize];
+        getrandom::fill(&mut bytes).map_err(|e| format_err!("no random numbers: {e}"))?;
+        Ok(bytes)
     }
 
     fn get_random_u64(&mut self) -> engine::Result<u64> {
-        bail!("secure random numbers aren't available to plugins here")
+        getrandom::u64().map_err(|e| format_err!("no random numbers: {e}"))
     }
 }
 
@@ -411,5 +431,265 @@ impl terminal_stdout::Host for State {
 impl terminal_stderr::Host for State {
     fn get_terminal_stderr(&mut self) -> engine::Result<Option<Resource<TerminalOutput>>> {
         Ok(None)
+    }
+}
+
+impl preopens::Host for State {
+    fn get_directories(&mut self) -> engine::Result<Vec<(Resource<Descriptor>, String)>> {
+        Ok(Vec::new())
+    }
+}
+
+/// What every call on a descriptor answers. None is ever handed out, so a
+/// guest can only call these with a handle it made up.
+fn no_file<T>() -> engine::Result<Result<T, ErrorCode>> {
+    Ok(Err(ErrorCode::BadDescriptor))
+}
+
+impl filesystem::Host for State {
+    fn filesystem_error_code(&mut self, _: Resource<IoError>) -> engine::Result<Option<ErrorCode>> {
+        Ok(None)
+    }
+}
+
+impl filesystem::HostDescriptor for State {
+    fn read_via_stream(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Filesize,
+    ) -> engine::Result<Result<Resource<InputStream>, ErrorCode>> {
+        no_file()
+    }
+
+    fn write_via_stream(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Filesize,
+    ) -> engine::Result<Result<Resource<OutputStream>, ErrorCode>> {
+        no_file()
+    }
+
+    fn append_via_stream(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<Resource<OutputStream>, ErrorCode>> {
+        no_file()
+    }
+
+    fn advise(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Filesize,
+        _: Filesize,
+        _: Advice,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn sync_data(&mut self, _: Resource<Descriptor>) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn get_flags(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<DescriptorFlags, ErrorCode>> {
+        no_file()
+    }
+
+    fn get_type(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<DescriptorType, ErrorCode>> {
+        no_file()
+    }
+
+    fn set_size(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Filesize,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn set_times(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: NewTimestamp,
+        _: NewTimestamp,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn read(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Filesize,
+        _: Filesize,
+    ) -> engine::Result<Result<(Vec<u8>, bool), ErrorCode>> {
+        no_file()
+    }
+
+    fn write(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Vec<u8>,
+        _: Filesize,
+    ) -> engine::Result<Result<Filesize, ErrorCode>> {
+        no_file()
+    }
+
+    fn read_directory(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<Resource<DirectoryEntryStream>, ErrorCode>> {
+        no_file()
+    }
+
+    fn sync(&mut self, _: Resource<Descriptor>) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn create_directory_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn stat(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<DescriptorStat, ErrorCode>> {
+        no_file()
+    }
+
+    fn stat_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: PathFlags,
+        _: String,
+    ) -> engine::Result<Result<DescriptorStat, ErrorCode>> {
+        no_file()
+    }
+
+    fn set_times_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: PathFlags,
+        _: String,
+        _: NewTimestamp,
+        _: NewTimestamp,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn link_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: PathFlags,
+        _: String,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn open_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: PathFlags,
+        _: String,
+        _: OpenFlags,
+        _: DescriptorFlags,
+    ) -> engine::Result<Result<Resource<Descriptor>, ErrorCode>> {
+        no_file()
+    }
+
+    fn readlink_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<String, ErrorCode>> {
+        no_file()
+    }
+
+    fn remove_directory_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn rename_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn symlink_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn unlink_file_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: String,
+    ) -> engine::Result<Result<(), ErrorCode>> {
+        no_file()
+    }
+
+    fn is_same_object(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<bool> {
+        Ok(false)
+    }
+
+    fn metadata_hash(
+        &mut self,
+        _: Resource<Descriptor>,
+    ) -> engine::Result<Result<MetadataHashValue, ErrorCode>> {
+        no_file()
+    }
+
+    fn metadata_hash_at(
+        &mut self,
+        _: Resource<Descriptor>,
+        _: PathFlags,
+        _: String,
+    ) -> engine::Result<Result<MetadataHashValue, ErrorCode>> {
+        no_file()
+    }
+
+    fn drop(&mut self, descriptor: Resource<Descriptor>) -> engine::Result<()> {
+        self.table.delete(descriptor)?;
+        Ok(())
+    }
+}
+
+impl filesystem::HostDirectoryEntryStream for State {
+    fn read_directory_entry(
+        &mut self,
+        _: Resource<DirectoryEntryStream>,
+    ) -> engine::Result<Result<Option<DirectoryEntry>, ErrorCode>> {
+        no_file()
+    }
+
+    fn drop(&mut self, stream: Resource<DirectoryEntryStream>) -> engine::Result<()> {
+        self.table.delete(stream)?;
+        Ok(())
     }
 }

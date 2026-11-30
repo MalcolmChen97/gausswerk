@@ -1,8 +1,10 @@
 // What `src/wasi.rs` stands in for on the web, where wcmp runs plugins:
 // the WASI interfaces Rust's std imports (on `wasm32-wasip2`), with
-// nothing granted but stderr (to the log). `deps/` is WASI 0.2.12's own
-// WIT, as wasmtime-wasi 50 ships it (Apache-2.0 WITH LLVM-exception);
-// files and sockets are there only because `wasi:cli`'s worlds name them.
+// nothing granted but stderr (to the log), and the filesystem other
+// languages' runtimes import, with no folders in it. `deps/` is WASI
+// 0.2.12's own WIT, as wasmtime-wasi 50 ships it (Apache-2.0 WITH
+// LLVM-exception); sockets are there only because `wasi:cli`'s worlds
+// name them.
 package gausswerk:web-wasi;
 
 world stand-ins {
@@ -24,4 +26,6 @@ world stand-ins {
   import wasi:random/random@0.2.12;
   import wasi:random/insecure@0.2.12;
   import wasi:random/insecure-seed@0.2.12;
+  import wasi:filesystem/types@0.2.12;
+  import wasi:filesystem/preopens@0.2.12;
 }

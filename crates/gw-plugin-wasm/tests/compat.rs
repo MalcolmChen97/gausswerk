@@ -222,6 +222,8 @@ fn guests_built_for_every_release_still_load() {
             }
             // Only menus.
             "minimal" => assert_eq!(plugin.panels().count(), 0, "{name}"),
+            // A menu item and a panel, in Go (`plugins/wasm-go`; see `tests/go.rs`).
+            "go" => assert_eq!(plugin.panels().count(), 1, "{name}"),
             _ => panic!("a fixture of no known guest: {name}"),
         }
         loaded += 1;

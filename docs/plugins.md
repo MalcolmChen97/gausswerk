@@ -700,8 +700,9 @@ undoable edits.
   Shift a soft falloff), the box with it.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
-file's `plugin` world), as a component in another language with WIT tools would be.
-Neither is part of the workspace. Build and run the example:
+file's `plugin` world), as a component in another language with WIT tools would be, and
+`plugins/wasm-go` is one in Go (see [Other languages](#other-languages)). None is part of
+the workspace. Build and run the example:
 
 ```sh
 rustup target add wasm32-wasip2
@@ -715,7 +716,45 @@ the web, in the browser's storage for the site). A component that doesn't load i
 skipped, with the reason in the log. Users install a plugin with Help → Plugins →
 Install plugin…, or by dropping its `.wasm` on the window; one with the id of a plugin
 already there replaces it. The host's tests (`cargo test -p gw-plugin-wasm`) build the
-example and skip without the `wasm32-wasip2` target.
+example and skip without the `wasm32-wasip2` target; they run the Go example from its
+build kept in `crates/gw-plugin-wasm/tests/fixtures/`.
+
+### Other languages
+
+A plugin can be written in any language whose tools make WebAssembly components (WASI
+0.2) from a WIT file. `plugins/wasm-go` is the Go example: Edit → Select Faint Splats
+(Go), and a panel that counts and selects the splats below an opacity set with a slider.
+It needs Go 1.27 or later and [componentize-go](https://github.com/bytecodealliance/componentize-go)
+0.5 (`go install github.com/bytecodealliance/componentize-go@latest` fetches a release;
+on Windows, which has none, build it with
+`cargo install --git https://github.com/bytecodealliance/componentize-go --tag v0.5.4`):
+
+```sh
+cd plugins/wasm-go && ./build.sh   # gw_wasm_go.wasm, with its manifest
+```
+
+What a plugin in any language needs to know:
+
+- **A world of its own.** It names the app's contract and exports what the plugin
+  provides (`plugins/wasm-go/wit/world.wit`: the `plugin` world, and `panels`). The
+  app looks for each exported interface on its own, so export only what you use. The
+  WIT file goes in `wit/deps/` beside it, where `build.sh` copies it.
+- **The document goes back before the call returns.** An export that's lent the
+  document (`borrow<document>`) must drop that handle before it returns, or the call
+  fails ("borrow handles still remain at the end of the call"). Rust's bindings do it
+  when theirs goes out of scope; in Go, each such export starts with `defer doc.Drop()`.
+- **Errors are results.** Return the error of a `result` to show it in the status bar.
+  A trap (a Go panic, or an exception the bindings don't turn into an error) stops the
+  plugin, and the app switches it off.
+- **WASI is stood in for.** The app links WASI's CLI interfaces, clocks, random numbers
+  (secure ones too: Go's runtime seeds itself from them) and filesystem, with no folders
+  in it, so no file can be opened. Others (sockets, HTTP) aren't there: a component that
+  imports one doesn't load, and the log says which. Log with the host's `log`, or to
+  stderr; stdout goes nowhere.
+- **The manifest is added after the build**, as a custom section ([Manifest](#manifest)):
+  the Go example's `build.sh` runs `go run ./cmd/add-manifest`.
+
+JavaScript and TypeScript don't work well yet (`docs/notes/roadmap.md`, Plugin API).
 
 ### Versions
 
@@ -738,7 +777,7 @@ calls:
 | `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
-| WASI's (from Rust's std) | Nothing: the host grants none of it but stderr |
+| WASI's (from Rust's std or another language's runtime) | Nothing: the host grants none of it but stderr, the time and random numbers, and a filesystem with no folders |
 
 `wasm-tools component wit plugin.wasm` shows what a component imports. What the user
 allows is kept by the plugin's id with a hash of its file, so an update is asked about
@@ -775,7 +814,8 @@ it:
 Unknown fields are skipped; a manifest that's wrong keeps the plugin from loading, with
 why in the log. Without one, a plugin is named by its file. In Rust,
 `gausswerk_plugin::manifest!("gausswerk.json")` adds the section, as the example does;
-in another language, use your linker or `wasm-tools`.
+in another language, use your linker or `wasm-tools`, or append it after the build, as
+`plugins/wasm-go/cmd/add-manifest` does.
 
 ## Rules
 

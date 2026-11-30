@@ -2515,6 +2515,7 @@ dependencies = [
  "async-channel",
  "bytemuck",
  "egui_kittest",
+ "getrandom 0.3.4",
  "gw-plugin-api",
  "gw-plugin-kit",
  "gw-threads",

@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.go-example",
+  "version": "0.1.0",
+  "name": "Go Example",
+  "description": "Shows a sandboxed plugin written in Go: a menu item and a panel.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

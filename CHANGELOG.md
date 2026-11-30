@@ -104,6 +104,11 @@ only.
   marks (`marks`, with the camera) when it's picked and after each change to the
   document or the plugin, such as `answered`; `Plugin::marks` in the SDK. Box Select
   3D shows its count by the box.
+- **Sandboxed plugins in Go**: `plugins/wasm-go` is a menu item and a panel written in
+  Go and built with componentize-go, on the desktop and the web. `docs/plugins.md`,
+  "Other languages", says what a plugin in another language needs: a world of its own,
+  the lent document dropped before a call returns, errors as results, and the manifest
+  added after the build.
 - `gw_plugin_kit::trs`: the Transform panel's Position, Rotation and Scale fields
   (`trs_fields`, `gizmo_fields`, `TrsFields`), for plugins' own transform sections.
 - **Breaking: edits are the only way to change the document.** `ctx.execute`,
@@ -133,11 +138,12 @@ only.
   the environment) in `answered`, asked for with `ctx.ask(id, Request::JobEnded(handle))`
   on the handle `run_job` returned; `Answer::Job` says how the job ended.
 - **Breaking: sandboxed plugins get the same WASI on the desktop as on the web**:
-  stderr (to the log), clocks and insecure random numbers, nothing else. On the
-  desktop too, a plugin that asks for secure random numbers now traps, a wait
-  (`std::thread::sleep`) returns at once, and a plugin that imports `wasi:filesystem`
-  or `wasi:sockets` (`std::fs`, `std::net`) no longer loads. A plugin that runs on
-  the web needs no change; one that doesn't should drop what it uses of those.
+  stderr (to the log), clocks, random numbers (secure ones from the system, the
+  browser's on the web) and a filesystem with no folders, nothing else. On the desktop
+  too, a wait (`std::thread::sleep`) returns at once, opening a file (`std::fs`)
+  fails, and a plugin that imports `wasi:sockets` (`std::net`) no longer loads. A
+  plugin that runs on the web needs no change; one that doesn't should drop what it
+  uses of those.
 
 ## 0.5.0
 

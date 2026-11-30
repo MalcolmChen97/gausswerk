@@ -1,0 +1,5 @@
+# Made by build.sh.
+/wit/deps/
+/wit_exports.go
+/gausswerk_plugin_*/
+/*.wasm

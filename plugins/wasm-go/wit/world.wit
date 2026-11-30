@@ -1,0 +1,9 @@
+// What the Go example uses of the app's contract (`gausswerk:plugin`, read
+// from crates/gw-plugin-wasm/wit): the smallest plugin's menu items, and
+// panels.
+package gausswerk:go-example;
+
+world plugin {
+    include gausswerk:plugin/plugin@0.2.2;
+    export gausswerk:plugin/panels@0.2.2;
+}

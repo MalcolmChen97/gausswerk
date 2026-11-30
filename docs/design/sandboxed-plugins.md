@@ -1,7 +1,7 @@
 # Design note: sandboxed plugins (WebAssembly components)
 
 Status: in place (`gw-plugin-wasm`, guest SDK `plugins/sdk`, example guests
-`plugins/wasm-example` and `plugins/wasm-minimal`, app feature `wasm-plugins`, on in every
+`plugins/wasm-example`, `plugins/wasm-minimal` and `plugins/wasm-go` (Go), app feature `wasm-plugins`, on in every
 release build). Plugins add menu items, panels, splat and mesh formats, background jobs,
 splat edits and viewport tools, and the user allows each its rights. They run on wasmtime
 on the desktop and on wcmp on the web, and are installed from a file. How to write one is
@@ -32,7 +32,8 @@ plugin sandbox, a Web Worker per plugin):
    `wit_bindgen::generate!` in a guest). The traits in `gw-plugin-api` are Rust-only and
    change with every build; the WIT file is the stable, versioned surface.
 2. **Capabilities: a plugin can do nothing it isn't handed.** A component can only call
-   its imports, and the WASI ones Rust's std imports grant nothing but stderr. Adding a
+   its imports, and the WASI ones language runtimes import grant nothing but stderr, the
+   time and random numbers (the filesystem has no folders). Adding a
    right means adding an import, which shows up in the WIT file, and the rights the user
    is asked about are read from a component's imports.
 3. **Data is copied across the boundary, so calls are coarse.** A plugin reads splats a
@@ -103,6 +104,8 @@ How the contract changes from here:
 - At a release whose WIT file changed: copy it to `wit-released/<version>.wit`, build
   the example (without `misbehave`) and `plugins/wasm-minimal` for `wasm32-wasip2`, and
   add them as `tests/fixtures/example-<version>.wasm` and `minimal-<version>.wasm`.
+  The Go example (`plugins/wasm-go/build.sh`) is kept as `go-<version>.wasm` only when
+  it starts using a newer contract: its build is several MB, and CI has no Go.
   `plugins/sdk`'s version follows the WIT file's.
 - `tests/compat.rs` checks every released copy against the current file with
   wasmparser's type check and loads the guests built for each release.

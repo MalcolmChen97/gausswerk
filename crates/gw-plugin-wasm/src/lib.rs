@@ -4,8 +4,9 @@
 //!
 //! A component can only call the functions the host links in: the `host`
 //! interface (reading the document it's lent, logging) and the parts of WASI
-//! that Rust's std needs (clocks, insecure random numbers, stderr; see
-//! `wasi.rs`), with no files, network or environment variables granted. It asks for edits by returning
+//! that Rust's std and other languages' runtimes need (clocks, random
+//! numbers, stderr, a filesystem with no folders; see `wasi.rs`), with no
+//! files, network or environment variables granted. It asks for edits by returning
 //! [`Action`]s and calling the `editing` interface, which the host turns into
 //! the same kind of commands a compiled-in plugin would make (see `edit.rs`).
 //! Each call has a time limit and each plugin a memory limit; a plugin that

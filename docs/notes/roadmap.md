@@ -79,7 +79,8 @@ own) add menu items, panels (UI as data, with overlays in the scene, saved setti
 GPU work answered later), splat and mesh
 formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
 surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked
-before a plugin gets rights it wasn't given.
+before a plugin gets rights it wasn't given. Plugins can be written in other languages:
+`plugins/wasm-go` is one in Go.
 
 **Open:**
 
@@ -95,6 +96,13 @@ before a plugin gets rights it wasn't given.
     twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
+  - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
+    `--disable all`, using the host's `log`, as `console` makes jco import an
+    interface of its own) but carry a JavaScript engine of over 10 MB, slow to load
+    on the web and far slower than Go at per-splat loops; QuickJS builds are small but
+    can't give a lent handle back (their `drop` refuses a borrowed one), so every call
+    that's lent the document traps. Look again as componentize-qjs matures, and add an
+    example then.
   - Drop the wcmp fork once upstream finds a component's exports under a compatible
     version (dialog-db/wasm-component-model-polyfill#10; the fork's
     `fix/export-version-lookup` does it meanwhile): wcmp 0.1.3
