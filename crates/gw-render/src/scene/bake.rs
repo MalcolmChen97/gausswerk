@@ -587,12 +587,14 @@ fn nodes() -> impl Iterator<Item = [f64; 4]> {
 /// (thickness 1) weigh the same from everywhere, and the fit is the plain
 /// projection.
 pub(crate) fn fit_table(thickness: f32) -> Vec<f32> {
-    fit_table_sided(thickness, 1.0)
+    fit_table_sided(thickness, 1.0, 16)
 }
 
 /// [`fit_table`] with the mirrored side (z < 0) weighing `back` times as
-/// much as the front.
-pub(crate) fn fit_table_sided(thickness: f32, back: f64) -> Vec<f32> {
+/// much as the front, fitting only the first `coefficients` SH (1, 4, 9 or
+/// 16: degree 0 to 3); the others' entries are 0.
+pub(crate) fn fit_table_sided(thickness: f32, back: f64, coefficients: usize) -> Vec<f32> {
+    let k = coefficients.clamp(1, 16);
     let t2 = f64::from(thickness.clamp(1e-3, 1.0)).powi(2);
     // Each node's weight and SH basis, at the direction from the eye.
     let rows: Vec<(f64, [f64; 16])> = nodes()
@@ -603,18 +605,28 @@ pub(crate) fn fit_table_sided(thickness: f32, back: f64) -> Vec<f32> {
             })
         })
         .collect();
+    // The Gram matrix of the first `k` functions, with 1 on the diagonal
+    // past them so that it stays invertible; their rows are dropped below.
     let mut gram = [[0.0f64; 16]; 16];
     for (w, b) in &rows {
-        for (row, bi) in gram.iter_mut().zip(b) {
-            for (g, bj) in row.iter_mut().zip(b) {
+        for (row, bi) in gram.iter_mut().zip(b).take(k) {
+            for (g, bj) in row.iter_mut().zip(b).take(k) {
                 *g += w * bi * bj;
             }
         }
     }
+    for (i, row) in gram.iter_mut().enumerate().skip(k) {
+        row[i] = 1.0;
+    }
     let inverse = invert(gram);
     rows.iter()
         .flat_map(|(w, b)| {
-            inverse.map(|row| (w * row.iter().zip(b).map(|(r, b)| r * b).sum::<f64>()) as f32)
+            inverse.iter().enumerate().map(move |(i, row)| {
+                if i >= k {
+                    return 0.0;
+                }
+                (w * row.iter().zip(b).take(k).map(|(r, b)| r * b).sum::<f64>()) as f32
+            })
         })
         .collect()
 }
@@ -726,9 +738,9 @@ fn batches(placement: &Placement, materials: impl Fn(Id) -> bool) -> Vec<Batch> 
     batches
 }
 
-pub(super) const MAP_PENDING: u8 = 0;
-pub(super) const MAP_OK: u8 = 1;
-pub(super) const MAP_FAILED: u8 = 2;
+pub(crate) const MAP_PENDING: u8 = 0;
+pub(crate) const MAP_OK: u8 = 1;
+pub(crate) const MAP_FAILED: u8 = 2;
 
 /// A bake in progress, from [`SceneRenderer::start_bake`]. Each
 /// [`BakeJob::step`] reads back a finished batch and sends the next one, so

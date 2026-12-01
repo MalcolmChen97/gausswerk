@@ -26,7 +26,7 @@ use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
 mod bake_light;
-pub use bake_light::LIGHT_BAKED_FLOATS;
+pub use bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 pub(crate) mod sky;
 pub(crate) mod sky_light;
 mod soft;
@@ -3264,7 +3264,9 @@ mod tests {
                     split_plane: None,
                     colors: None,
                 };
-                let baked = renderer.bake_light(&device, &queue, &splats, &frame, &[0]);
+                let baked = renderer
+                    .start_light_bake(&device, &splats, &frame, &[0])
+                    .finish(&device, &queue);
                 assert_eq!(baked[48], 1.0);
                 cloud.sh_dc[0] = [baked[0], baked[1], baked[2]];
                 for c in 0..3 {
