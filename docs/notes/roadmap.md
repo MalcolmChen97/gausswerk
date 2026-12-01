@@ -130,12 +130,25 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 ### Attribute selection
 
-- A "connected only" option for Select Similar: grow from the click through neighbours
-  (needs a spatial index).
 - An isolation / local density attribute for floaters (CPU job, grid neighbour counts).
 - "Edit in panel": hand the Similar tool's filter to the panel.
 - Saved user presets.
 - Rules combined with Any as well as All.
+
+### Linked selection
+
+- Separate: a tool that splits an object from what it rests on, from a stroke on each
+  (`docs/design/separate.md`).
+- Attributes from the neighbour graph in Select by Attributes: island size (floaters are
+  small islands) and distance from the selection through touching splats. The graph
+  then moves from `gw-plugin-linked` to a crate in `crates/ops/`.
+- Select Linked under the cursor: a click picks a splat's island, as Blender's L does.
+- A floater closer to a surface than the surface's splats are wide touches it (their
+  shadows on the line between their centers overlap). Stricter tests leave trained
+  surfaces in pieces (see `graph.rs`); something between, or settings for it in a panel
+  (`Touching` has only its opacity threshold, at its default).
+- Linked, Grow and Shrink for mesh faces: they act on splats only.
+- Shortcuts for Grow and Shrink (Ctrl with + and - zooms the interface).
 
 ### Depth limit
 

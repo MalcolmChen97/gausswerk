@@ -1,5 +1,5 @@
 //! Selecting splats: box, brush, lasso, clicks, depth limits, the selection bar, Similar,
-//! by attributes, the outer shell, shader filters.
+//! by attributes, linked splats, the outer shell, shader filters.
 
 use super::*;
 
@@ -1043,4 +1043,51 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
         at + egui::vec2(20.0, 20.0),
     );
     assert_eq!(selected(&harness), 3);
+}
+
+/// Select Linked (Ctrl+L), Grow and Shrink Selection walk the splats that
+/// touch, in a background job.
+#[test]
+fn linked_selection_follows_touching_splats() {
+    // A row of five splats each touching the next, and two more far away.
+    let mut cloud = SplatCloud::with_capacity(7, 0);
+    for x in [0.0, 1.0, 2.0, 3.0, 4.0, 20.0, 21.0] {
+        cloud.positions.push([x, 0.0, 0.0]);
+        cloud.scales.push([0.3f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(4.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let select = Edit::Select {
+        splats: Splats::Indices(vec![0]),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "t", select);
+    key(&mut harness, Key::L, Modifiers::COMMAND);
+    finish_job(&mut harness);
+    assert_eq!(selected(&harness), 5, "the row, not the pair");
+
+    // A whole island has no edge to shrink from: leave out its end.
+    let deselect = Edit::Select {
+        splats: Splats::Indices(vec![4]),
+        mode: SelectionMode::Subtract,
+    };
+    make_edit(&mut harness, "t", deselect);
+    run_from_palette(&mut harness, "Shrink Selection");
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2]);
+    run_from_palette(&mut harness, "Grow Selection");
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3]);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(
+        doc(&harness).selected_indices(),
+        [0, 1, 2],
+        "one undo step each"
+    );
 }

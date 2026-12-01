@@ -1,0 +1,23 @@
+[package]
+name = "gw-plugin-linked"
+description = "Gausswerk plugin: selections that follow which splats touch (Select Linked, Grow, Shrink)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Like a third-party plugin, it builds against the plugin API only (which
+# re-exports gw-core, glam and egui), so it can't reach into the app or
+# other plugins.
+[dependencies]
+gw-plugin-api.workspace = true
+gw-plugin-kit.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+# For the example, which reads splat files and draws the islands.
+gw-io.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true

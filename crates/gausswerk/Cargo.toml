@@ -38,6 +38,7 @@ builtin-plugins = [
     "plugin-edit-menu",
     "plugin-attributes",
     "plugin-view-menu",
+    "plugin-linked",
 ]
 plugin-select = ["dep:gw-plugin-select"]
 plugin-similar = ["dep:gw-plugin-similar"]
@@ -63,6 +64,7 @@ plugin-clipboard = ["dep:gw-plugin-clipboard"]
 plugin-edit-menu = ["dep:gw-plugin-edit-menu"]
 plugin-attributes = ["dep:gw-plugin-attributes"]
 plugin-view-menu = ["dep:gw-plugin-view-menu"]
+plugin-linked = ["dep:gw-plugin-linked"]
 # Plugins beyond the built-in tools, each a crate of its own (see
 # docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
 example-plugin = ["dep:gw-plugin-example"]
@@ -115,6 +117,7 @@ gw-plugin-clipboard = { workspace = true, optional = true }
 gw-plugin-edit-menu = { workspace = true, optional = true }
 gw-plugin-attributes = { workspace = true, optional = true }
 gw-plugin-view-menu = { workspace = true, optional = true }
+gw-plugin-linked = { workspace = true, optional = true }
 # Builds without debug assertions (release, dist) leave out the debug and
 # trace logging of every crate (wgpu's, naga's, wasmtime's): ~1 MB natively.
 log = { version = "0.4.34", features = ["release_max_level_info"] }

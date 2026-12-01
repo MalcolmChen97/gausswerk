@@ -1901,6 +1901,7 @@ dependencies = [
  "gw-plugin-layers",
  "gw-plugin-level",
  "gw-plugin-lighting",
+ "gw-plugin-linked",
  "gw-plugin-measure",
  "gw-plugin-mesh-to-splats",
  "gw-plugin-outer-shell",
@@ -2408,6 +2409,17 @@ version = "0.5.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
+]
+
+[[package]]
+name = "gw-plugin-linked"
+version = "0.5.0"
+dependencies = [
+ "gw-io",
+ "gw-plugin-api",
+ "gw-plugin-kit",
+ "image",
+ "rayon",
 ]
 
 [[package]]

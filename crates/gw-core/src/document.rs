@@ -201,6 +201,8 @@ pub struct Snapshot {
     units_per_meter: Option<f32>,
     plugin_data: Arc<PluginData>,
     revision: u64,
+    /// Bumped with `revision` by the changes to `splats` and `layer_of`.
+    splats_revision: u64,
     id: Id,
 }
 
@@ -363,6 +365,7 @@ impl Document {
             units_per_meter: None,
             plugin_data: Arc::new(PluginData::new()),
             revision: 0,
+            splats_revision: 0,
             id: Id::new(),
         })
     }
@@ -432,6 +435,7 @@ impl Document {
             units_per_meter,
             plugin_data: Arc::new(plugin_data),
             revision: 0,
+            splats_revision: 0,
             id: Id::new(),
         }))
     }
@@ -458,6 +462,7 @@ impl Document {
         // splats be borrowed mutably next to the others (see `SplatsEdit`).
         let c = &mut self.contents;
         c.revision += 1;
+        c.splats_revision += 1;
         SplatsEdit {
             splats: Arc::make_mut(&mut c.splats).slices_mut(),
             states: &c.states,
@@ -488,6 +493,7 @@ impl Document {
         // Layer ids go to the GPU with the state flags.
         self.dirty.state.mark_indices(indices);
         self.contents.revision += 1;
+        self.contents.splats_revision += 1;
         let layer_of = Arc::make_mut(&mut self.contents.layer_of);
         for &i in indices {
             layer_of[i as usize] = layer as u16;
@@ -524,6 +530,7 @@ impl Document {
         self.dirty.splats.mark_all();
         self.dirty.state.mark_all();
         c.revision += 1;
+        c.splats_revision += 1;
     }
 
     /// Changes the number of higher-order SH coefficients every splat has
@@ -533,6 +540,7 @@ impl Document {
             Arc::make_mut(&mut self.contents.splats).set_sh_rest_count(count);
             self.dirty.splats.mark_all();
             self.contents.revision += 1;
+            self.contents.splats_revision += 1;
         }
     }
 
@@ -583,6 +591,7 @@ impl Document {
         }
         self.dirty.state.mark_range(new);
         self.contents.revision += 1;
+        self.contents.splats_revision += 1;
         added
     }
 
@@ -616,6 +625,7 @@ impl Document {
         // Otherwise nothing to mark: the remaining splats are unchanged, and
         // renderers notice the smaller count themselves.
         c.revision += 1;
+        c.splats_revision += 1;
         (layer, data)
     }
 
@@ -748,6 +758,16 @@ impl Snapshot {
     /// for equality: one command may bump it more than once.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Like [`Snapshot::revision`], but incremented only by changes to the
+    /// splats themselves (positions, shapes, colors), their number, or the
+    /// layers they're in: not by changes to their states (selecting, hiding,
+    /// deleting) or to the layers' settings. Data derived from the splats
+    /// alone can be kept until it changes; compare it with [`Snapshot::id`]
+    /// too, as it starts at 0 in every document.
+    pub fn splats_revision(&self) -> u64 {
+        self.splats_revision
     }
 
     /// Unique per document: with [`Snapshot::revision`], identifies a state
@@ -1077,6 +1097,28 @@ mod tests {
         assert_eq!(doc.layer_of(), [1, 1, 0, 0, 0, 0]);
         assert_eq!(doc.selected_indices(), [3]);
         assert!(crate::morton::is_identity(&doc.morton_order()));
+    }
+
+    /// The splats' revision follows the splats and their layers, not
+    /// their states or the layers' settings.
+    #[test]
+    fn the_splats_revision_changes_with_the_splats_only() {
+        let mut doc = Document::new(cloud(4), "a");
+        let start = doc.splats_revision();
+        doc.set_flags(&[1], SplatState::SELECTED, true);
+        doc.layer_mut(0).name = "renamed".into();
+        assert_eq!(doc.splats_revision(), start);
+        let mut seen = vec![start];
+        doc.edit_splats(&[2]).splats.positions[2] = [9.0, 9.0, 9.0];
+        seen.push(doc.splats_revision());
+        let added = doc.add_layer(Layer::new("b"), cloud(2), SplatState::default(), 1);
+        seen.push(doc.splats_revision());
+        doc.move_to_layer(&[0], 1);
+        seen.push(doc.splats_revision());
+        doc.undo_add_layer(added);
+        seen.push(doc.splats_revision());
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "each change bumps it: {seen:?}");
     }
 
     /// A snapshot can go to another thread and be read there.

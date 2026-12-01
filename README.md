@@ -15,7 +15,8 @@ meshes alongside them. Runs on Windows and Linux, and in the browser.
 
 ## Features
 
-- **Cleanup:** box and brush selection, Select Similar (click the sky and select all of it),
+- **Cleanup:** box, brush and lasso selection, Select Similar (click the sky and select
+  all of it), Select Linked (a floater's whole island, or everything but the floaters),
   selection by attributes (color, opacity, size, shape, position) with live histograms,
   crop boxes and spheres, and hide, lock and delete. Every edit can be undone.
 - **Editing:** move, rotate and scale with a gizmo or numbers, lattice deformation, paint

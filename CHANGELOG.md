@@ -21,6 +21,13 @@ only.
 - **The environment map is remembered between sessions** (on the desktop): one read
   from a file lights the scene again at the next start, unless a file is opened from the
   command line. Projects keep embedding their own.
+- **Select Linked, Grow Selection and Shrink Selection** (Edit menu; Select Linked
+  also Ctrl+L): selections that follow which splats touch, rather than their colors.
+  Select Linked adds every splat linked to the selection through touching splats: a
+  floater's whole island, or the whole scene, which inverted is every floater apart
+  from it. Grow adds the splats touching the selection; Shrink deselects the selected
+  splats touching unselected ones. The first of them finds which splats touch in the
+  background; the others reuse that until the splats change.
 - **Painting mesh faces shows the stroke while it's made**, as painting splats does:
   the faces it has touched so far take the paint at the brush's strength (the falloff
   shows once the stroke ends).
@@ -46,6 +53,9 @@ only.
 
 ### Plugin API
 
+- **`Snapshot::splats_revision`**: like `revision`, but changed only by changes to
+  the splats themselves or the layers they're in, not by selecting, hiding or layer
+  settings: data derived from the splats alone can be kept until it changes.
 - **Edits as data**: `gw_core::Edit`, plain data saying what to change (select, hide,
   lock, delete, move the selection, add, change, order and merge layers, paint, deform,
   crop, ...), handed to the app with `ctx.edit(name, edit)` and applied to the document

@@ -70,6 +70,9 @@ pub(crate) fn registry() -> Registry {
     registry.register(gw_plugin_clipboard::ClipboardPlugin);
     #[cfg(feature = "plugin-edit-menu")]
     registry.register(gw_plugin_edit_menu::EditMenuPlugin);
+    // After the Edit menu's, so its commands follow Invert Selection.
+    #[cfg(feature = "plugin-linked")]
+    registry.register(gw_plugin_linked::LinkedPlugin);
     #[cfg(feature = "plugin-attributes")]
     registry.register(gw_plugin_attributes::AttributesPlugin);
     #[cfg(feature = "plugin-view-menu")]
