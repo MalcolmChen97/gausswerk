@@ -539,7 +539,9 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
         let linear = max(base * gain + seen - base, vec3<f32>(0.0)) * contact;
         rgb = display_color(linear, max(u.occlusion.y, 0.0), u32(u.relight.params.w));
-    } else {
+    } else if !layer_light_baked(layer) {
+        // A layer with the scene's light baked in has its contact shadows
+        // and exposure in its colors already, and shows as it is.
         // 3DGS colors are sRGB-encoded (taken as gamma 2.2 here).
         rgb *= pow(contact, 1.0 / 2.2);
         if u.occlusion.y != 1.0 {

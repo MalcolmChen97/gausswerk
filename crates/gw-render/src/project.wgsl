@@ -133,7 +133,7 @@ struct LayerGpu {
     // Color adjustment (hue, saturation, brightness) applied to linear RGB.
     color: mat3x3<f32>,
     // x: opacity multiplier, y: 1 if visible, z: flags (CONTACT_CASTS |
-    // CONTACT_RECEIVES | CONTACT_CAPTURED | LAYER_RELIT). A crop volume's
+    // CONTACT_RECEIVES | CONTACT_CAPTURED | LAYER_RELIT | LAYER_LIGHT_BAKED). A crop volume's
     // entry: w is its shape (1: box, 2: sphere; negative: it cuts).
     params: vec4<f32>,
     // A crop volume's entry: layer space to its unit volume, the rows of an
@@ -150,6 +150,8 @@ const CONTACT_RECEIVES: u32 = 2u;
 const CONTACT_CAPTURED: u32 = 4u;
 // Follows the scene's lights when splats are relit.
 const LAYER_RELIT: u32 = 8u;
+// The scene's light is in its colors already (`gw_core::Layer::light_baked`).
+const LAYER_LIGHT_BAKED: u32 = 16u;
 
 fn layer_contact(layer: LayerGpu) -> u32 {
     return u32(layer.params.z);
@@ -157,6 +159,10 @@ fn layer_contact(layer: LayerGpu) -> u32 {
 
 fn layer_relit(layer: LayerGpu) -> bool {
     return (u32(layer.params.z) & LAYER_RELIT) != 0u;
+}
+
+fn layer_light_baked(layer: LayerGpu) -> bool {
+    return (u32(layer.params.z) & LAYER_LIGHT_BAKED) != 0u;
 }
 
 // Whether a splat centered at `local` (layer space) is left by the layer's

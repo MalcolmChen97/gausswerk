@@ -251,6 +251,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.adjust = saved.adjust.to_adjust();
         layer.contact_shadows = saved.contact_shadows.to_settings();
         layer.relit = saved.relit;
+        layer.light_baked = saved.light_baked;
         layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
         layer.plugin_data = saved.plugin_data.clone();
         if let Some(root) = &saved.capture {
@@ -452,6 +453,8 @@ struct LayerEntry {
     contact_shadows: ContactShadowsEntry,
     #[serde(default = "yes")]
     relit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    light_baked: bool,
     /// The folder of the capture attached to the layer, re-read on opening
     /// (natively; the data isn't saved in the project).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -515,6 +518,7 @@ impl LayerEntry {
             },
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
             relit: layer.relit,
+            light_baked: layer.light_baked,
             capture: layer.capture.as_ref().map(|c| c.root.clone()),
             capture_frame: layer
                 .capture
@@ -797,7 +801,7 @@ mod tests {
     }
 
     /// Layers: 0 splats (moved, tinted, added: not captured, not receiving
-    /// contact shadows), 1 mesh (hidden), 2 removed splats,
+    /// contact shadows, not relit, light baked in), 1 mesh (hidden), 2 removed splats,
     /// 3 splats (active). Splat 1 is deleted, splat 2 hidden + selected.
     fn document() -> Document {
         let mut doc = Document::new(cloud(6), "first");
@@ -807,6 +811,7 @@ mod tests {
         doc.layer_mut(0).contact_shadows.captured = false;
         doc.layer_mut(0).contact_shadows.receives = false;
         doc.layer_mut(0).relit = false;
+        doc.layer_mut(0).light_baked = true;
         let mut crop = Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE);
         crop.volumes.push(CropVolume {
             cut: true,

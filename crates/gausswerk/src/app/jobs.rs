@@ -638,7 +638,7 @@ impl BakeTask {
                 name: format!("{} splats", layer.name),
                 content: NewLayer::Splats(cloud),
                 // Lit by the scene's lights already.
-                settings: vec![LayerChange::Relit(false)],
+                settings: vec![LayerChange::Relit(false), LayerChange::LightBaked(true)],
                 select: false,
             },
         ]);

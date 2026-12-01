@@ -58,6 +58,12 @@ only.
 
 ### Fixed
 
+- **Splats baked from meshes no longer take the exposure twice.** Mesh to Splats bakes
+  the exposure into the splats' colors, and the viewport then exposed them again, as
+  it does captured splats: with the exposure off 0 EV, they came out too bright or too
+  dark next to the mesh they were baked from. Their layer now says the light is baked
+  in (Layers panel: **Light baked in**), and such layers show as they are, without
+  exposure or contact shadows. Projects keep the setting.
 - Selected mesh faces lost their highlight while a move of them was previewed: while
   the gizmo was dragged, and until the Transform panel's values were applied.
 - Normal-mapped meshes in mirrored nodes (a negative scale) were lit as if their
@@ -65,6 +71,9 @@ only.
 
 ### Plugin API
 
+- **Breaking: `LayerChange::LightBaked`** sets the new `Layer::light_baked`: add it to
+  exhaustive matches on `LayerChange`, and the field to `Layer` literals that don't
+  end in `..`.
 - **Breaking: `SceneMove::level` takes the normal's sign as given**, turning a normal
   that points down the scene over, rather than picking the sign nearer up: pick the
   floor's up side first, with `scene_setup::floor_up` (toward the eye it was seen from).

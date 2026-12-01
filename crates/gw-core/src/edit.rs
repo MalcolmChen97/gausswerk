@@ -243,6 +243,8 @@ pub enum LayerChange {
     Adjust(ColorAdjust),
     ContactShadows(ContactShadowSettings),
     Relit(bool),
+    /// Splat layers only: [`Layer::light_baked`].
+    LightBaked(bool),
     /// Splat layers only.
     Crop(Option<Crop>),
     /// Splat layers only.
@@ -282,6 +284,10 @@ impl LayerChange {
             Self::Adjust(adjust) => layer.adjust = adjust,
             Self::ContactShadows(settings) => layer.contact_shadows = settings,
             Self::Relit(relit) => layer.relit = relit,
+            Self::LightBaked(baked) => {
+                splats_only(layer)?;
+                layer.light_baked = baked;
+            }
             Self::Crop(crop) => {
                 splats_only(layer)?;
                 layer.crop = crop;
@@ -314,6 +320,7 @@ impl LayerChange {
             adjust,
             contact_shadows,
             relit,
+            light_baked,
             capture,
             crop,
             removed: _,
@@ -328,6 +335,7 @@ impl LayerChange {
             Self::Relit(*relit),
         ];
         if matches!(content, LayerContent::Splats) {
+            parts.push(Self::LightBaked(*light_baked));
             parts.push(Self::Crop(crop.clone()));
             parts.push(Self::Capture(capture.clone()));
         }

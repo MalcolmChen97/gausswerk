@@ -769,6 +769,7 @@ fn every_edit_has_its_wit_function() {
                 ("Adjust", Err(BY_NAME)),
                 ("ContactShadows", Err(BY_NAME)),
                 ("Relit", Ok("set-layer-relit")),
+                ("LightBaked", Err(BY_NAME)),
                 ("Crop", Err(BY_NAME)),
                 (
                     "Capture",

@@ -17,6 +17,9 @@ pub struct LayerParams {
     pub contact_shadows: ContactShadowSettings,
     /// Follows the scene's lights when splats are relit.
     pub relit: bool,
+    /// The scene's light is in its colors already: shown without exposure
+    /// or contact shadows (`gw_core::Layer::light_baked`).
+    pub light_baked: bool,
     /// Splats outside it aren't drawn (`gw_core::crop`); `None` (or one
     /// turned off) cuts nothing.
     pub crop: Option<Crop>,
@@ -31,6 +34,7 @@ impl Default for LayerParams {
             visible: true,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            light_baked: false,
             crop: None,
         }
     }
@@ -46,6 +50,7 @@ impl LayerParams {
             visible: layer.is_shown(),
             contact_shadows: layer.contact_shadows,
             relit: layer.relit,
+            light_baked: layer.light_baked,
             crop: layer.crop.clone(),
         }
     }
@@ -76,10 +81,14 @@ pub(crate) struct LayerGpu {
 /// `LayerGpu::params.z` bit: the layer is relit (next to the contact
 /// shadow bits, see [`contact_flags`]).
 const RELIT: u32 = 8;
+/// `LayerGpu::params.z` bit: the layer's light is baked in.
+const LIGHT_BAKED: u32 = 16;
 
 impl From<&LayerParams> for LayerGpu {
     fn from(l: &LayerParams) -> Self {
-        let flags = contact_flags(l.contact_shadows) | if l.relit { RELIT } else { 0 };
+        let flags = contact_flags(l.contact_shadows)
+            | if l.relit { RELIT } else { 0 }
+            | if l.light_baked { LIGHT_BAKED } else { 0 };
         Self {
             model: l.model.to_cols_array_2d(),
             model_inv: l.model.inverse().to_cols_array_2d(),

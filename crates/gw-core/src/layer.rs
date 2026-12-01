@@ -114,6 +114,10 @@ pub struct Layer {
     /// Splat layers: follow the scene's lights when splats are relit
     /// (Lighting tab). Off for layers that aren't lit surfaces, like a sky.
     pub relit: bool,
+    /// Splat layers: the scene's light is in their colors already (Mesh to
+    /// Splats, Bake Lighting), so they're shown as they are, without the
+    /// exposure and contact shadows that would light them a second time.
+    pub light_baked: bool,
     /// Splat layers: the capture (COLMAP cameras, priors) the splats were
     /// trained from, in the layer's local space, if one is attached.
     pub capture: Option<CaptureRef>,
@@ -138,6 +142,7 @@ impl Layer {
             adjust: ColorAdjust::IDENTITY,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            light_baked: false,
             capture: None,
             crop: None,
             removed: false,

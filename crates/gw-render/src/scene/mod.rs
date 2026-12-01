@@ -3282,14 +3282,19 @@ mod tests {
         gray.rotations.push([1.0, 0.0, 0.0, 0.0]);
         gray.opacities.push(10.0);
         gray.sh_dc.push([0.0; 3]);
-        let shown = |exposure| {
+        let shown_baked = |exposure, light_baked| {
             let layers = TestLayers {
                 splat_exposure: Some(exposure),
+                splats: vec![LayerParams {
+                    light_baked,
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
             let pixels = render_layers(&[], Some(&gray), &layers, Lighting::default(), 1.0, 0)?;
             Some(f32::from(pixel(&pixels, 32, 32)[0]) / 255.0)
         };
+        let shown = |exposure| shown_baked(exposure, false);
         let Some(as_captured) = shown(1.0) else {
             eprintln!("no GPU adapter; skipping");
             return;
@@ -3300,6 +3305,9 @@ mod tests {
         assert!((brighter - 0.684).abs() < 0.01, "{brighter}");
         // Clipped at white (splats are at most 99 % opaque, over black here).
         assert!(shown(16.0).unwrap() > 0.98);
+        // A layer with the light baked in has its exposure in its colors.
+        let baked = shown_baked(2.0, true).unwrap();
+        assert!((baked - 0.5).abs() < 0.01, "{baked}");
     }
 
     /// A layer with these contact shadow settings.

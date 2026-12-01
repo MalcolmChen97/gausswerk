@@ -288,6 +288,8 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!(d.layers().len(), 2);
     assert!(!d.layers()[0].visible, "the mesh layer is hidden");
     assert!(!d.layers()[1].is_mesh() && d.layers()[1].visible);
+    // Lit by the scene already: neither relit nor exposed again.
+    assert!(!d.layers()[1].relit && d.layers()[1].light_baked);
     assert_eq!(d.active_layer(), 1);
     // 2.4 × 2.4 at 0.02 apart.
     let n = d.splats().len();

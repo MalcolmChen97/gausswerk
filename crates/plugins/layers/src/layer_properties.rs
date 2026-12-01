@@ -152,6 +152,16 @@ impl Panel for LayerProperties {
             if relit != layer.relit {
                 LayersPanel::change_layer(ctx, index, "Relit", LayerChange::Relit(relit));
             }
+            let mut baked = layer.light_baked;
+            ui.checkbox(&mut baked, "Light baked in").on_hover_text(
+                "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
+                 Lighting): they're shown as they are, without the exposure and contact \
+                 shadows that would light them a second time.",
+            );
+            if baked != layer.light_baked {
+                let change = LayerChange::LightBaked(baked);
+                LayersPanel::change_layer(ctx, index, "Light Baked In", change);
+            }
         }
     }
 }
