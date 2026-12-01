@@ -137,8 +137,16 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 ### Linked selection
 
-- Separate: a tool that splits an object from what it rests on, from a stroke on each
-  (`docs/design/separate.md`).
+- Separate: weights from the strokes by default (a cue whose values differ much between
+  the two sides' strokes, against how much they vary within each, counts more), with the
+  sliders overriding.
+- Separate: an object's own sharp edges are creases too, so a face without a stroke goes
+  to the nearer stroke. Telling its convex edges from the concave crease it stands in
+  needs outward normals (from the capture's cameras, where one is attached).
+- Separate: a graph cut (links costing as now, and each splat's likeness to each side's
+  strokes) where the shortest-path split leaks along a long weak edge.
+- Separate: split the object off to a layer of its own, besides selecting it; show the
+  split before it's made, so strokes don't each add an undo step.
 - Attributes from the neighbour graph in Select by Attributes: island size (floaters are
   small islands) and distance from the selection through touching splats. The graph
   then moves from `gw-plugin-linked` to a crate in `crates/ops/`.

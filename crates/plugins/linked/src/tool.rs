@@ -1,0 +1,588 @@
+//! The Separate tool: strokes on an object and on its surroundings, and
+//! the split between them ([`crate::separate`]) as the selection.
+//!
+//! Each split the strokes make is one selection edit, so the selection
+//! shows it and undo steps back through it: undoing a split also drops the
+//! strokes it was the first to take in, and redo brings them back, as long
+//! as nothing else was edited in between (then the strokes stay and undo is
+//! the document's).
+
+use std::sync::Arc;
+
+use gw_plugin_api::egui::{self, Color32, Key, Stroke};
+use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::mesh::Id;
+use gw_plugin_api::gw_core::{
+    DepthLimit, Document, Edit, Named, SelectionMode, SelectionShape, Splats,
+};
+use gw_plugin_api::serde::{Deserialize, Serialize};
+use gw_plugin_api::{
+    EditorContext, JobHandle, JobOutput, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup,
+    ToolKey, icons, serde_json,
+};
+use gw_plugin_kit::Slot;
+use gw_plugin_kit::widgets::{self, format_count};
+
+use crate::graph::{Graph, Touching};
+use crate::separate::{Cues, Side, split};
+
+const OBJECT: Color32 = Color32::from_rgb(60, 200, 90);
+const SURROUNDINGS: Color32 = Color32::from_rgb(230, 70, 60);
+
+/// Stroke splats drawn as marks, at most, per stroke.
+const MARKS: usize = 150;
+
+/// One stroke: the splats it painted (those seen under it), and a few of
+/// their centers to draw.
+struct Painted {
+    side: Side,
+    splats: Arc<[u32]>,
+    marks: Vec<Vec3>,
+}
+
+/// A split made through the undo history: the strokes it took in, and the
+/// document's revision once it was made.
+#[derive(Clone, Copy)]
+struct Applied {
+    strokes: usize,
+    revision: u64,
+}
+
+/// What undo took back, for redo: strokes, and, if they had been split, the
+/// revision undo left (redo then remakes the split itself).
+struct Undone {
+    strokes: Vec<Painted>,
+    split: Option<u64>,
+}
+
+/// A job splitting: the strokes it takes in and the revision before it.
+struct Splitting {
+    handle: JobHandle,
+    strokes: usize,
+    revision: u64,
+}
+
+pub struct SeparateTool {
+    /// Brush radius in points.
+    pub radius: f32,
+    pub cues: Cues,
+    graph: Slot<Arc<Graph>>,
+    strokes: Vec<Painted>,
+    applied: Vec<Applied>,
+    undone: Vec<Undone>,
+    /// The stroke being painted: its side and last position (viewport
+    /// pixels), and its side while its hits are read back.
+    painting: Option<(Side, [f32; 2])>,
+    reading: Option<Side>,
+    splitting: Option<Splitting>,
+    /// Strokes or settings changed since the last split.
+    stale: bool,
+    /// A cue is being dragged: split once it's let go.
+    dragging: bool,
+    /// An undo or redo was passed on to the document: note the revision it
+    /// leaves.
+    awaiting: Option<Awaiting>,
+    /// The document the strokes are on, and its revision last frame.
+    doc: Option<Id>,
+    revision: u64,
+}
+
+#[derive(Clone, Copy)]
+enum Awaiting {
+    Undo,
+    Redo { strokes: usize },
+}
+
+impl SeparateTool {
+    pub fn new(graph: Slot<Arc<Graph>>) -> Self {
+        Self {
+            radius: 20.0,
+            cues: Cues::default(),
+            graph,
+            strokes: Vec::new(),
+            applied: Vec::new(),
+            undone: Vec::new(),
+            painting: None,
+            reading: None,
+            splitting: None,
+            stale: false,
+            dragging: false,
+            awaiting: None,
+            doc: None,
+            revision: 0,
+        }
+    }
+
+    fn has(&self, side: Side) -> bool {
+        self.strokes.iter().any(|s| s.side == side)
+    }
+
+    /// Drops the strokes and what's kept to undo them.
+    fn clear(&mut self) {
+        self.strokes.clear();
+        self.applied.clear();
+        self.undone.clear();
+        self.stale = false;
+    }
+
+    /// The strokes the last split took in.
+    fn split_strokes(&self) -> usize {
+        self.applied.last().map_or(0, |a| a.strokes)
+    }
+
+    /// Splits in a background job, whose edit selects the object's side.
+    fn start_split(&mut self, ctx: &mut EditorContext<'_>) {
+        let doc = ctx.document().snapshot();
+        let seeds: Vec<(u32, Side)> = self
+            .strokes
+            .iter()
+            .flat_map(|s| s.splats.iter().map(move |&i| (i, s.side)))
+            .collect();
+        let cues = self.cues;
+        let cached = self.graph.with(|g| g.cloned());
+        let slot = self.graph.clone();
+        let handle = ctx.run_job("Separate", move |progress| {
+            let graph = Graph::for_doc(&doc, Touching::default(), cached, progress.span(0.0, 0.5))?;
+            let object = split(&doc, &graph, &seeds, &cues, progress.span(0.5, 1.0))?;
+            let count: usize = object.iter().map(|w| w.count_ones() as usize).sum();
+            let splats = Splats::mask_within(object, doc.len());
+            let edit = Edit::Select {
+                splats,
+                mode: SelectionMode::Set,
+            };
+            Ok(JobOutput {
+                message: format!("{} splats on the object's side.", format_count(count)),
+                ..JobOutput::edit("Separate", edit)
+            }
+            .hand_back(move || slot.put(graph)))
+        });
+        self.splitting = Some(Splitting {
+            handle,
+            strokes: self.strokes.len(),
+            revision: ctx.document().revision(),
+        });
+        self.stale = false;
+    }
+
+    /// Follows the document: another one drops the strokes; a split, or an
+    /// undo or redo passed on, is noted once it's made; any other edit
+    /// leaves the undo history to the document.
+    fn follow(&mut self, doc: &Document) {
+        if self.doc != Some(doc.id()) {
+            self.clear();
+            self.doc = Some(doc.id());
+            self.revision = doc.revision();
+        }
+        let mut ours = false;
+        if let Some(splitting) = &self.splitting
+            && !splitting.handle.is_running()
+        {
+            // A split that changed nothing (or failed) adds no undo step.
+            if doc.revision() != splitting.revision {
+                self.applied.push(Applied {
+                    strokes: splitting.strokes,
+                    revision: doc.revision(),
+                });
+                ours = true;
+            }
+            self.splitting = None;
+        }
+        match self.awaiting.take() {
+            // The document is as the split before was, if there was one.
+            Some(Awaiting::Undo) => {
+                if let Some(applied) = self.applied.last_mut() {
+                    applied.revision = doc.revision();
+                }
+                if let Some(undone) = self.undone.last_mut() {
+                    undone.split = Some(doc.revision());
+                }
+                ours = true;
+            }
+            Some(Awaiting::Redo { strokes }) => {
+                self.applied.push(Applied {
+                    strokes,
+                    revision: doc.revision(),
+                });
+                ours = true;
+            }
+            None => {}
+        }
+        if !ours && self.splitting.is_none() && doc.revision() != self.revision {
+            self.applied.clear();
+            self.undone.clear();
+        }
+        self.revision = doc.revision();
+    }
+
+    fn cue(&mut self, ui: &mut egui::Ui, label: &str, tip: &str, get: fn(&mut Cues) -> &mut f32) {
+        let response = ui
+            .add(egui::Slider::new(get(&mut self.cues), 0.0..=5.0).text(label))
+            .on_hover_text(tip);
+        self.dragging |= response.dragged();
+        if response.changed() || response.drag_stopped() {
+            self.stale = true;
+        }
+    }
+}
+
+/// Settings kept between sessions.
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_api::serde", default)]
+struct Settings {
+    radius: f32,
+    cues: Cues,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            radius: 20.0,
+            cues: Cues::default(),
+        }
+    }
+}
+
+impl Tool for SeparateTool {
+    fn name(&self) -> &str {
+        "Separate"
+    }
+
+    fn icon(&self) -> &str {
+        icons::SELECTION_FOREGROUND
+    }
+
+    fn group(&self) -> ToolGroup {
+        ToolGroup::Select
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &[
+            "segment",
+            "isolate",
+            "object",
+            "cut out",
+            "floor",
+            "foreground",
+        ]
+    }
+
+    fn description(&self) -> Option<&str> {
+        Some(
+            "Selects an object apart from what it rests on: paint a stroke on it and one \
+             on its surroundings.",
+        )
+    }
+
+    fn hint(&self) -> Option<String> {
+        let next = if !self.has(Side::Object) {
+            "Drag over the object"
+        } else if !self.has(Side::Surroundings) {
+            "Ctrl+drag over its surroundings"
+        } else {
+            "Drag over what's missed · Ctrl+drag over what's taken wrongly"
+        };
+        Some(format!("{next} · the object's side becomes the selection"))
+    }
+
+    fn keys(&self) -> Vec<ToolKey> {
+        vec![
+            ToolKey::new(Key::OpenBracket, "radius").or(Key::CloseBracket),
+            ToolKey::undo("last stroke"),
+            ToolKey::new(Key::Escape, "drop the strokes"),
+        ]
+    }
+
+    fn save_settings(&self) -> Option<String> {
+        let settings = Settings {
+            radius: self.radius,
+            cues: self.cues,
+        };
+        serde_json::to_string(&settings).ok()
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        if let Ok(settings) = serde_json::from_str::<Settings>(saved) {
+            if settings.radius.is_finite() && settings.radius > 0.0 {
+                self.radius = settings.radius;
+            }
+            self.cues = settings.cues;
+        }
+    }
+
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
+        self.dragging = false;
+        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
+            .on_hover_text("In screen points. [ and ] change it.");
+        let count = |side| self.strokes.iter().filter(|s| s.side == side).count();
+        ui.label(
+            egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Object))).color(OBJECT),
+        )
+        .on_hover_text("Strokes on the object");
+        ui.label(
+            egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Surroundings)))
+                .color(SURROUNDINGS),
+        )
+        .on_hover_text("Strokes on its surroundings");
+        if ui
+            .add_enabled(!self.strokes.is_empty(), egui::Button::new("Clear"))
+            .on_hover_text("Drops the strokes (Escape); the selection stays.")
+            .clicked()
+        {
+            self.clear();
+        }
+        widgets::more_options(ui, |ui| {
+            ui.label("What counts as an edge between the object and its surroundings:");
+            self.cue(ui, "Color", "Hue and colorfulness.", |c| &mut c.color);
+            self.cue(
+                ui,
+                "Lightness",
+                "Shadows and gaps differ mostly in this, so it counts less by default.",
+                |c| &mut c.lightness,
+            );
+            self.cue(
+                ui,
+                "Orientation",
+                "The angle between the surfaces on either side.",
+                |c| &mut c.orientation,
+            );
+            self.cue(
+                ui,
+                "Creases",
+                "How sharply the surface bends, as where an object stands on a floor.",
+                |c| &mut c.crease,
+            );
+            self.cue(ui, "Size", "How much the splats' sizes differ.", |c| {
+                &mut c.size
+            });
+            self.cue(
+                ui,
+                "Opacity",
+                "How much the splats' opacities differ.",
+                |c| &mut c.opacity,
+            );
+            if ui.button("Reset").clicked() {
+                self.cues = Cues::default();
+                self.stale = true;
+            }
+        });
+    }
+
+    fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        self.follow(ctx.document());
+        let (pointer, primary_down, pressed, modifiers, smaller, larger) = ctx.ui().input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.primary_down(),
+                i.pointer.primary_pressed(),
+                i.modifiers,
+                i.key_pressed(Key::OpenBracket),
+                i.key_pressed(Key::CloseBracket),
+            )
+        });
+        if smaller {
+            self.radius = (self.radius / 1.25).max(2.0);
+        }
+        if larger {
+            self.radius = (self.radius * 1.25).min(300.0);
+        }
+
+        // The strokes' marks, and the brush.
+        for stroke in &self.strokes {
+            let color = match stroke.side {
+                Side::Object => OBJECT,
+                Side::Surroundings => SURROUNDINGS,
+            };
+            for &mark in &stroke.marks {
+                ctx.scene().marker(mark, 2.5, color);
+            }
+        }
+        let side_now = |modifiers: egui::Modifiers| {
+            if modifiers.command {
+                Side::Surroundings
+            } else {
+                Side::Object
+            }
+        };
+        if let Some(pos) =
+            pointer.filter(|p| ctx.response().rect.contains(*p) || self.painting.is_some())
+        {
+            let side = self
+                .painting
+                .map_or_else(|| side_now(modifiers), |(s, _)| s);
+            let color = match side {
+                Side::Object => OBJECT,
+                Side::Surroundings => SURROUNDINGS,
+            };
+            ctx.painter()
+                .circle_stroke(pos, self.radius, Stroke::new(1.5, color));
+        }
+
+        // Painting: a brush stroke whose hits come back to `receive_hits`.
+        let radius = ctx.points_to_px(self.radius);
+        let step = |shape, begin, finish| SelectionStep {
+            depth: DepthLimit::SURFACE,
+            begin,
+            finish,
+            purpose: StrokeUse::Tool {
+                preview: None,
+                faces: false,
+            },
+            ..SelectionStep::new(shape)
+        };
+        if self.painting.is_none()
+            && self.reading.is_none()
+            && pressed
+            && !modifiers.alt
+            && ctx.response().hovered()
+            && ctx.can_edit()
+            && let Some(pos) = pointer
+        {
+            let p = ctx.to_viewport_px(pos);
+            ctx.select(step(
+                SelectionShape::Capsule { a: p, b: p, radius },
+                true,
+                false,
+            ));
+            self.painting = Some((side_now(modifiers), p));
+        } else if let Some((side, last)) = self.painting {
+            let p = pointer.map_or(last, |pos| ctx.to_viewport_px(pos));
+            let finish = !primary_down;
+            if finish || p != last {
+                let shape = SelectionShape::Capsule {
+                    a: last,
+                    b: p,
+                    radius,
+                };
+                ctx.select(step(shape, false, finish));
+            }
+            if finish {
+                self.painting = None;
+                self.reading = Some(side);
+            } else {
+                self.painting = Some((side, p));
+            }
+        }
+
+        // Split again once both sides have strokes and nothing else runs.
+        if self.stale
+            && !self.dragging
+            && self.splitting.is_none()
+            && self.has(Side::Object)
+            && self.has(Side::Surroundings)
+            && ctx.can_edit()
+            && ctx.why_no_job().is_none()
+        {
+            self.start_split(ctx);
+        }
+    }
+
+    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
+        let side = self.reading.take()?;
+        let mut splats = Vec::new();
+        for (w, &word) in hits.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let i = w * 32 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if i < doc.len() && doc.is_selectable(i) {
+                    splats.push(i as u32);
+                }
+            }
+        }
+        if splats.is_empty() {
+            return None;
+        }
+        let step = splats.len().div_ceil(MARKS);
+        let marks = splats
+            .iter()
+            .step_by(step)
+            .map(|&i| {
+                let i = i as usize;
+                let layer = usize::from(doc.layer_of()[i]);
+                doc.layer_matrix(layer)
+                    .transform_point3(Vec3::from(doc.splats().positions[i]))
+            })
+            .collect();
+        self.strokes.push(Painted {
+            side,
+            splats: splats.into(),
+            marks,
+        });
+        self.undone.clear();
+        self.stale = true;
+        None
+    }
+
+    fn cancel(&mut self) -> bool {
+        let had = !self.strokes.is_empty();
+        self.clear();
+        had
+    }
+
+    fn undo(&mut self) -> bool {
+        if self.splitting.is_some() {
+            // Wait for the split to land.
+            return true;
+        }
+        // Strokes no split has taken in yet go one at a time.
+        if self.strokes.len() > self.split_strokes() {
+            let stroke = self.strokes.pop().expect("checked above");
+            self.undone.push(Undone {
+                strokes: vec![stroke],
+                split: None,
+            });
+            self.stale = self.strokes.len() > self.split_strokes();
+            return true;
+        }
+        // The last split, if it's the last edit: the document undoes it,
+        // and its strokes go with it.
+        if self
+            .applied
+            .last()
+            .is_some_and(|a| a.revision == self.revision)
+        {
+            self.applied.pop();
+            let keep = self.split_strokes();
+            let strokes = self.strokes.split_off(keep);
+            self.undone.push(Undone {
+                strokes,
+                split: None,
+            });
+            self.awaiting = Some(Awaiting::Undo);
+        }
+        false
+    }
+
+    fn redo(&mut self) -> bool {
+        let Some(undone) = self.undone.last() else {
+            return false;
+        };
+        match undone.split {
+            // A stroke not split yet: put it back.
+            None if self.awaiting.is_none() => {
+                let undone = self.undone.pop().expect("checked above");
+                self.strokes.extend(undone.strokes);
+                self.stale = true;
+                true
+            }
+            // A split, if undoing it was the last change: the document
+            // makes it again.
+            Some(revision) if revision == self.revision => {
+                let undone = self.undone.pop().expect("checked above");
+                self.strokes.extend(undone.strokes);
+                self.awaiting = Some(Awaiting::Redo {
+                    strokes: self.strokes.len(),
+                });
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn deactivate(&mut self) {
+        self.painting = None;
+        self.reading = None;
+        self.dragging = false;
+    }
+}

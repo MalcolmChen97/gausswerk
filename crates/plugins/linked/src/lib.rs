@@ -1,9 +1,13 @@
 //! Selections that follow which splats touch, rather than their colors:
-//! Edit → Select Linked, Grow Selection and Shrink Selection. They walk the
-//! neighbour graph ([`graph`]), which a background job builds the first
-//! time and the commands share until the splats change.
+//! Edit → Select Linked, Grow Selection and Shrink Selection, and the
+//! Separate tool, which splits an object from what it rests on from strokes
+//! on each ([`separate`]). They walk the neighbour graph ([`graph`]),
+//! which a background job builds the first time and they share until the
+//! splats change.
 
 pub mod graph;
+pub mod separate;
+mod tool;
 
 use std::sync::Arc;
 
@@ -32,6 +36,7 @@ impl gw_plugin_api::Plugin for LinkedPlugin {
                 graph: graph.clone(),
             });
         }
+        registry.register_tool(tool::SeparateTool::new(graph));
     }
 }
 

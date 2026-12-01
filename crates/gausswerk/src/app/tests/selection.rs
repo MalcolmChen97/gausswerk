@@ -1091,3 +1091,116 @@ fn linked_selection_follows_touching_splats() {
         "one undo step each"
     );
 }
+
+/// A floor of flat splats in z = 0 from -1 to 1, then a box of side 0.6
+/// standing on it, made of flat splats on its top and sides, darker:
+/// returns the splats and how many are the floor's.
+fn box_on_floor() -> (SplatCloud, usize) {
+    let mut cloud = SplatCloud::with_capacity(0, 0);
+    let add = |cloud: &mut SplatCloud, at: Vec3, normal: Vec3, gray: f32| {
+        let q = glam::Quat::from_rotation_arc(Vec3::Z, normal);
+        cloud.positions.push(at.into());
+        cloud
+            .scales
+            .push([0.08f32.ln(), 0.08f32.ln(), 0.004f32.ln()]);
+        cloud.rotations.push([q.w, q.x, q.y, q.z]);
+        cloud.opacities.push(4.0);
+        cloud.sh_dc.push([(gray - 0.5) / 0.282_094_8; 3]);
+    };
+    let steps = |from: f32, to: f32| {
+        let n = ((to - from) / 0.1).round() as i32;
+        (0..=n).map(move |k| from + k as f32 * 0.1)
+    };
+    for x in steps(-1.0, 1.0) {
+        for y in steps(-1.0, 1.0) {
+            add(&mut cloud, Vec3::new(x, y, 0.0), Vec3::Z, 0.7);
+        }
+    }
+    let floor = cloud.len();
+    for a in steps(-0.3, 0.3) {
+        for b in steps(-0.3, 0.3) {
+            add(&mut cloud, Vec3::new(a, b, 0.6), Vec3::Z, 0.2);
+        }
+        for h in steps(0.1, 0.5) {
+            add(&mut cloud, Vec3::new(a, -0.3, h), Vec3::NEG_Y, 0.2);
+            add(&mut cloud, Vec3::new(a, 0.3, h), Vec3::Y, 0.2);
+            add(&mut cloud, Vec3::new(-0.3, a, h), Vec3::NEG_X, 0.2);
+            add(&mut cloud, Vec3::new(0.3, a, h), Vec3::X, 0.2);
+        }
+    }
+    (cloud, floor)
+}
+
+/// Separate: a stroke on a box and one (Ctrl) on the floor around it
+/// select the box, as one undo step.
+#[test]
+fn separate_selects_a_box_apart_from_its_floor() {
+    let (cloud, floor) = box_on_floor();
+    let Some(mut harness) = harness_with(cloud) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    {
+        // Looking down at the box's top.
+        let camera = &mut harness.state_mut().camera;
+        camera.target = Vec3::new(0.0, 0.0, 0.3);
+        camera.distance = 4.0;
+        if camera.eye().z < 0.0 {
+            camera.yaw = 0.0;
+        }
+        assert!(camera.eye().z > 0.0, "the camera looks at the top");
+    }
+    harness.step();
+    pick_tool(&mut harness, "Separate");
+    let at = |harness: &Harness<'_, GausswerkApp>, x, y, z| screen_pos(harness, Vec3::new(x, y, z));
+    let (a, b) = (at(&harness, -0.2, -0.2, 0.6), at(&harness, 0.2, 0.2, 0.6));
+    drag(&mut harness, a, b);
+    assert_eq!(selected(&harness), 0, "one side alone splits nothing");
+
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    let (a, b) = (at(&harness, 0.8, -0.8, 0.0), at(&harness, 0.8, 0.8, 0.0));
+    drag(&mut harness, a, b);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    shot(&mut harness, "separate");
+
+    let d = doc(&harness);
+    let on_box = (floor..d.len()).filter(|&i| d.is_selected(i)).count();
+    let on_floor = (0..floor).filter(|&i| d.is_selected(i)).count();
+    let top = (floor..d.len()).filter(|&i| d.splats().positions[i][2] > 0.55);
+    assert!(
+        top.clone().all(|i| d.is_selected(i)),
+        "the top, where the stroke was"
+    );
+    assert!(
+        on_box * 10 >= (d.len() - floor) * 8,
+        "{on_box} of {} box splats",
+        d.len() - floor
+    );
+    assert!(on_floor * 20 <= floor, "{on_floor} of {floor} floor splats");
+
+    // An object stroke on the floor's far side takes that side in too: a
+    // second split, a second undo step.
+    let first = selected(&harness);
+    let (a, b) = (at(&harness, -0.8, -0.8, 0.0), at(&harness, -0.8, 0.8, 0.0));
+    drag(&mut harness, a, b);
+    harness.step();
+    finish_job(&mut harness);
+    harness.step();
+    let second = selected(&harness);
+    assert!(second > first, "{second} after {first}");
+
+    // Undo steps back through the splits, taking their strokes with them,
+    // and redo forward again.
+    let mut press = |key_pressed, expected, what: &str| {
+        key(&mut harness, key_pressed, Modifiers::COMMAND);
+        harness.step();
+        assert_eq!(selected(&harness), expected, "{what}");
+    };
+    press(Key::Z, first, "undo the second split");
+    press(Key::Z, 0, "undo the first");
+    press(Key::Y, first, "redo the first");
+    press(Key::Y, second, "redo the second");
+}

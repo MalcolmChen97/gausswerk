@@ -21,6 +21,13 @@ only.
 - **The environment map is remembered between sessions** (on the desktop): one read
   from a file lights the scene again at the next start, unless a file is opened from the
   command line. Projects keep embedding their own.
+- **Separate**, a selection tool that selects an object apart from what it rests on (a
+  bag on a floor), where color alone can't. Drag over the object, Ctrl+drag over its
+  surroundings, and the object's side becomes the selection, split where the surface
+  turns, creases or changes color. More strokes fix what's missed; each split is one
+  undo step, which takes its strokes back with it. How much each kind of difference
+  counts (color, lightness, orientation, creases, size, opacity) is set under the
+  tool's options.
 - **Select Linked, Grow Selection and Shrink Selection** (Edit menu; Select Linked
   also Ctrl+L): selections that follow which splats touch, rather than their colors.
   Select Linked adds every splat linked to the selection through touching splats: a
