@@ -228,6 +228,7 @@ impl GausswerkApp {
                 ToolAction::BakeMesh(request, finish, handle) => {
                     self.bake_mesh(ctx, &request, finish, handle)
                 }
+                ToolAction::BakeLight(request, handle) => self.bake_light(&request, handle),
                 ToolAction::RequestHistograms(request) => self.readbacks.ask_histograms(request),
                 ToolAction::Ask { asker, id, request } => {
                     if let Some(step) = self.ask(ctx, asker, id, request, &tool_name) {

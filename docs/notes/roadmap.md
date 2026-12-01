@@ -20,6 +20,14 @@ Open work, roughly by area. Move items out as they land.
 - Detect sunny captures. Luminance vs normal needs the normal's sign: try orienting by the
   scene up, or outward from local centroids.
 - Relit splats in "Capture from splats".
+- Bake Lighting: which side of a splat faces out where sky occlusion can't tell (a
+  free-standing wall, a fence) costs a few percent where the sides are lit differently,
+  and with SH 0 the two sides' average: the capture's cameras (`Layer::capture`) saw
+  the outer side. Hidden layers aren't baked (their splats aren't in the maps).
+- One Bake Scene that bakes the relit splats, then the meshes (Mesh to Splats), in one
+  undo step: mesh layers baked first stop shading the captured splats around them
+  (their splat layers count as captured).
+- Cache the light bake's pipeline (`LightBakeJob` builds it for every bake).
 
 ## Layers
 

@@ -1241,6 +1241,12 @@ pub enum ToolAction {
     /// layer, hiding the mesh layer; one undoable edit. The handle reports
     /// its progress like a [`Job`]'s.
     BakeMesh(BakeRequest, Option<BakeFinish>, JobHandle),
+    /// Bake the relit look of splat layers into their colors (a GPU job the
+    /// app runs once relighting's sky occlusion is worked out), so they look
+    /// the same unrelit; then turn their relighting off, mark their light
+    /// baked in and reset their color adjustment (baked in too); one
+    /// undoable edit. The handle reports its progress like a [`Job`]'s.
+    BakeLight(BakeLightRequest, JobHandle),
     /// Run a long edit in the background (see [`Job`]).
     RunJob(Job),
     /// Draw views of the splats, then run a job with them (see
@@ -1372,6 +1378,22 @@ impl RefineRequest {
             cameras,
             steps: 600,
         }
+    }
+}
+
+/// What [`ToolAction::BakeLight`] bakes. Build it from
+/// [`BakeLightRequest::new`] with the struct update syntax, so that fields
+/// added later get their defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BakeLightRequest {
+    /// Indices of shown, relit splat layers.
+    pub layers: Vec<usize>,
+}
+
+impl BakeLightRequest {
+    /// The light of splat layers `layers`, as relighting shows it now.
+    pub fn new(layers: Vec<usize>) -> Self {
+        Self { layers }
     }
 }
 
@@ -1943,6 +1965,15 @@ impl<'a> EditorContext<'a> {
         let handle = JobHandle::default();
         self.actions
             .push(ToolAction::BakeMesh(request, Some(finish), handle.clone()));
+        handle
+    }
+
+    /// Bakes the relit look of splat layers into their colors
+    /// ([`ToolAction::BakeLight`]); the handle follows the bake.
+    pub fn bake_light(&mut self, request: BakeLightRequest) -> JobHandle {
+        let handle = JobHandle::default();
+        self.actions
+            .push(ToolAction::BakeLight(request, handle.clone()));
         handle
     }
 

@@ -10,6 +10,15 @@ only.
 
 ### Added
 
+- **Bake Lighting** (Lighting panel, under Relight splats) bakes the relit look of the
+  shown relit splat layers into their splats' colors: the new light, sun shadows, sky
+  occlusion and contact shadows, exposure and tone mapping, so the scene looks the same
+  in other splat viewers and in what's exported, as meshes baked with Mesh to Splats do.
+  Each splat gets colors from all around (as many SH bands as the scene has), fitted
+  closest on the side facing the open sky where sky occlusion tells which that is. The
+  layers then have Relit off, Light baked in on and their color adjustment reset (it's
+  baked in too); the panel says so before, and one undo takes it all back. Hidden and
+  locked splats of those layers are baked too.
 - **Nodes of mesh layers can be picked and moved.** The Transform Nodes tool picks the
   node seen where it's clicked (a part of a glTF scene, say a car's wheel) and moves,
   rotates or scales it, with the nodes under it, with a gizmo at the middle of what moves
@@ -71,6 +80,11 @@ only.
 
 ### Plugin API
 
+- **Breaking: `ToolAction::BakeLight`** (`EditorContext::bake_light`, with a
+  `BakeLightRequest`) bakes relit splat layers' look into their colors: add it to
+  exhaustive matches on `ToolAction`.
+- **Breaking: `Edit::RewriteSplats`** is `SetSplats` for every splat named that isn't
+  deleted, hidden, locked or cropped ones too: add it to exhaustive matches on `Edit`.
 - **Breaking: `LayerChange::LightBaked`** sets the new `Layer::light_baked`: add it to
   exhaustive matches on `LayerChange`, and the field to `Layer` literals that don't
   end in `..`.

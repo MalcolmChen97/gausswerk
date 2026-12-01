@@ -14,8 +14,8 @@ use gw_core::environment::ToneMapping;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
-    Answer, EditorContext, JobOutcome, JobOutput, LightingSettings, OpenMode, Panel, PanelCategory,
-    Request, RequestId, ViewOutput, ViewRequest, gw_core,
+    Answer, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings, OpenMode,
+    Panel, PanelCategory, Request, RequestId, ViewOutput, ViewRequest, gw_core,
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
@@ -52,6 +52,8 @@ pub struct LightingPanel {
     /// The capture whose end is waited for, to light the scene with it.
     capturing: Option<RequestId>,
     warnings: RelightWarnings,
+    /// Baking the relit look into the splats.
+    bake: PanelJob,
 }
 
 /// An environment captured from the splats, and the one under it.
@@ -115,6 +117,9 @@ impl Panel for LightingPanel {
             &[]
         };
         relight_ui(ui, ctx.lighting_mut(), warnings);
+        if ctx.lighting().relight {
+            self.bake_ui(ui, ctx);
+        }
         ui.separator();
         contact_shadows_ui(ui, ctx.lighting_mut());
         ui.separator();
@@ -193,6 +198,76 @@ impl LightingPanel {
 }
 
 impl LightingPanel {
+    /// Baking the relit look into the relit layers' splats, saying first
+    /// what else that changes.
+    fn bake_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Bake into the splats").strong());
+        if self.bake.ui(ui) {
+            return;
+        }
+        let doc = ctx.document();
+        let layers: Vec<usize> = (0..doc.layers().len())
+            .filter(|&i| {
+                let layer = &doc.layers()[i];
+                !layer.is_mesh() && layer.relit && layer.is_shown()
+            })
+            .collect();
+        let names: Vec<String> = layers
+            .iter()
+            .map(|&i| format!("“{}”", doc.layers()[i].name))
+            .collect();
+        let hidden = doc
+            .layers()
+            .iter()
+            .any(|l| !l.removed && !l.is_mesh() && l.relit && !l.is_shown());
+        let small = |text: String| egui::RichText::new(text).small().weak();
+        if layers.is_empty() {
+            ui.label(small("No shown splat layer is relit.".into()));
+        } else {
+            ui.label(small(format!(
+                "Bakes the relit look of {} into the splats' colors, so they look the \
+                 same in other splat viewers and in what you export. Each layer then has \
+                 Relit off and Light baked in on (exposure and contact shadows don't \
+                 light it again), and its color adjustment reset, as that's baked in too \
+                 (opacity stays). One undo step.",
+                names.join(", ")
+            )));
+            if hidden {
+                ui.label(small("Hidden layers aren't baked.".into()));
+            }
+            if !ctx.lighting().sky_occlusion {
+                ui.label(
+                    egui::RichText::new(
+                        "⚠ Turn on Sky occlusion first for a closer bake: it tells which \
+                         side of each splat faces out.",
+                    )
+                    .small()
+                    .color(ui.visuals().warn_fg_color),
+                );
+            }
+        }
+        let why_not = ctx.why_no_job().or_else(|| ctx.why_no_edit()).or_else(|| {
+            layers
+                .is_empty()
+                .then(|| "No shown splat layer is relit.".into())
+        });
+        let button = egui::Button::new("Bake Lighting");
+        if gw_plugin_kit::widgets::add_unless(ui, why_not.as_deref(), button)
+            .on_hover_text(
+                "Waits for sky occlusion to be worked out, then shades every splat of those \
+                 layers from all around and fits its colors.",
+            )
+            .clicked()
+        {
+            let handle = ctx.bake_light(BakeLightRequest::new(layers));
+            self.bake.start(handle);
+        }
+        if !self.bake.status.is_empty() {
+            ui.label(small(self.bake.status.clone()));
+        }
+    }
+
     /// Captures an environment from the splats, seen from the middle of the
     /// meshes (or the camera's target without any), and lights with it.
     fn capture_environment(&mut self, ctx: &mut EditorContext<'_>) {

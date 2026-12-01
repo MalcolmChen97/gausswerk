@@ -37,7 +37,9 @@ pub use scene::{
     ToneMapping,
 };
 pub use selection::SelectionRequest;
-pub use splat::{FrameParams, GpuSplats, SplatRenderer, SplitPart, UploadError};
+pub use splat::{
+    FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer, SplitPart, UploadError,
+};
 pub use target::{ViewportDraw, ViewportTarget};
 
 /// Re-exported so dependents use exactly the wgpu version this crate was built against.

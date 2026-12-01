@@ -280,7 +280,8 @@ The kinds of edit, each documented on `Edit`:
 - selection and states: `Select`, `SetStates` (hide, lock, delete, unhide, unlock), and
   `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces;
 - splats' values: `SetSplats`, with a list per kind of value set (`SplatValues`,
-  built with `..Default::default()`);
+  built with `..Default::default()`), for the selectable ones; `RewriteSplats` sets
+  hidden, locked and cropped ones too, for edits that make whole layers over;
 - layers: `AddLayer` (splats or a mesh, with `LayerChange`s for its settings;
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
@@ -323,6 +324,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
+| `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |

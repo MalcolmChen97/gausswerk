@@ -66,6 +66,13 @@ pub(super) struct SkyLight {
 }
 
 impl SceneRenderer {
+    /// Whether the relit splats' sky occlusion is worked out for what was
+    /// last drawn, or isn't worked out at all: what a light bake waits for.
+    pub fn sky_light_settled(&self) -> bool {
+        let s = &self.relight.sky_light;
+        s.key.is_none() || (s.done >= DIRECTIONS && !s.moving)
+    }
+
     /// Works on the relit splats' sky occlusion while
     /// [`crate::Relight::sky_occlusion`] is on (over `Relight::region`): one
     /// batch of directions per call. Call once a frame before

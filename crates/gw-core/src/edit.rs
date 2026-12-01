@@ -77,6 +77,14 @@ pub enum Edit {
         splats: Vec<u32>,
         values: SplatValues,
     },
+    /// [`Edit::SetSplats`] for every splat among `splats` that isn't
+    /// deleted, whatever else its state: hidden, locked, cropped away or in
+    /// a hidden layer. For edits that make whole layers over, such as baking
+    /// their light, which splats shown later need too.
+    RewriteSplats {
+        splats: Vec<u32>,
+        values: SplatValues,
+    },
     /// Moves what's selected (splats and mesh faces) by the world-space
     /// transform `delta`, or the active layer if nothing is. With `soft`,
     /// what's within that distance of the selection moves too, less the
@@ -477,7 +485,8 @@ impl Edit {
             },
             Self::Paint { splats, .. }
             | Self::MergeSplats { splats, .. }
-            | Self::SetSplats { splats, .. } => {
+            | Self::SetSplats { splats, .. }
+            | Self::RewriteSplats { splats, .. } => {
                 if let Some(&max) = splats.iter().max() {
                     *splat = Some(splat.map_or(max, |h| h.max(max)));
                 }
@@ -628,6 +637,9 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
         }
         Edit::SetSplats { splats, values } => {
             SetSplats::new(name, doc, &splats, values)?.map(|c| Box::new(c) as Box<dyn Command>)
+        }
+        Edit::RewriteSplats { splats, values } => {
+            SetSplats::rewrite(name, doc, &splats, values)?.map(|c| Box::new(c) as Box<dyn Command>)
         }
         Edit::MoveSelection { delta, soft } => {
             if !delta.is_finite() {
@@ -1094,7 +1106,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 24] = [
+    const KINDS: [&str; 25] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1118,6 +1130,7 @@ mod tests {
         "Deform",
         "ApplyCrop",
         "ReduceSh",
+        "RewriteSplats",
         "Batch",
     ];
 
@@ -1405,6 +1418,10 @@ mod tests {
             "ReduceSh" => Edit::ReduceSh {
                 layer,
                 keep: rng.below(3) as u8,
+            },
+            "RewriteSplats" => match set_splats(rng, doc) {
+                Edit::SetSplats { splats, values } => Edit::RewriteSplats { splats, values },
+                _ => unreachable!("set_splats makes a SetSplats"),
             },
             _ => {
                 let mut part = || {

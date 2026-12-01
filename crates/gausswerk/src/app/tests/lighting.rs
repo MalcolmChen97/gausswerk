@@ -298,6 +298,98 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
 }
 
 #[test]
+fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
+    // A gray splat wall seen face-on, with room for SH 3, a few of its
+    // splats locked, relit by a sun in front.
+    let n = 100;
+    let mut wall = SplatCloud::with_capacity(n * n, 45);
+    for j in 0..n {
+        for i in 0..n {
+            let s = |k: usize| k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            wall.positions.push([s(i), s(j), 0.0]);
+            wall.scales
+                .push([0.016f32.ln(), 0.016f32.ln(), 0.002f32.ln()]);
+            wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            wall.opacities.push(5.0);
+            wall.sh_dc.push([-0.5; 3]);
+            wall.sh_rest.extend([0.0; 45]);
+        }
+    }
+    let Some(mut harness) = harness_with(wall) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let locked = Splats::Indices(vec![0, 1, 2]);
+    let change = gw_core::StateChange::Lock;
+    make_edit(
+        &mut harness,
+        "Lock",
+        Edit::SetStates {
+            splats: locked,
+            change,
+        },
+    );
+    let center = screen_pos(&harness, glam::Vec3::ZERO);
+    let captured = luma_around(&mut harness, center);
+    let lighting = &mut harness.state_mut().shared.lighting;
+    lighting.relight = true;
+    lighting.sun = true;
+    lighting.sun_elevation = 30.0;
+    // The side the camera sees: whichever of the two is brighter.
+    let (mut relit, mut toward) = (0.0f32, 0.0);
+    for azimuth in [0.0, 180.0] {
+        harness.state_mut().shared.lighting.sun_azimuth = azimuth;
+        harness.step();
+        let luma = luma_around(&mut harness, center);
+        if luma > relit {
+            (relit, toward) = (luma, azimuth);
+        }
+    }
+    harness.state_mut().shared.lighting.sun_azimuth = toward;
+    // Sky occlusion takes a few frames to work out, and the bake waits for it.
+    for _ in 0..40 {
+        harness.step();
+    }
+    let relit = luma_around(&mut harness, center);
+    assert!(relit > captured + 20.0, "{relit} vs {captured}");
+
+    let request = gw_plugin_api::BakeLightRequest::new(vec![0]);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::BakeLight(request, JobHandle::default()));
+    finish_job(&mut harness);
+    harness.step();
+    let d = doc(&harness);
+    let layer = &d.layers()[0];
+    assert!(!layer.relit && layer.light_baked, "{layer:?}");
+    // The locked splats are baked too.
+    assert!(d.splats().sh_dc[0][0] > -0.4, "{:?}", d.splats().sh_dc[0]);
+    let status = harness.state().status.clone();
+    let count = gw_plugin_kit::widgets::format_count(n * n);
+    assert!(
+        status.starts_with(&format!("Baked the light of {count} splats")),
+        "{status}"
+    );
+    // It looks as it did relit, and stays so with relighting off.
+    let baked = luma_around(&mut harness, center);
+    assert!((baked - relit).abs() < 6.0, "{baked} vs relit {relit}");
+    harness.state_mut().shared.lighting.relight = false;
+    harness.step();
+    let unrelit = luma_around(&mut harness, center);
+    assert!((unrelit - baked).abs() < 1.0, "{unrelit} vs {baked}");
+
+    // One undo takes it all back.
+    harness.state_mut().undo_document();
+    harness.step();
+    let d = doc(&harness);
+    assert!(d.layers()[0].relit && !d.layers()[0].light_baked);
+    assert_eq!(d.splats().sh_dc[0], [-0.5; 3]);
+    let back = luma_around(&mut harness, center);
+    assert!((back - captured).abs() < 1.0, "{back} vs {captured}");
+}
+
+#[test]
 fn environment_background_fills_the_view() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");

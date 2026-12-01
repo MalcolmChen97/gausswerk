@@ -736,6 +736,13 @@ fn every_edit_has_its_wit_function() {
                 ("SetFaceStates", Err(MESHES)),
                 ("SplitOffFaces", Err(MESHES)),
                 ("SetSplats", Ok("set-splats")),
+                (
+                    "RewriteSplats",
+                    Err(
+                        "set-splats covers the selectable splats; no plugin has asked \
+                     for hidden, locked and cropped ones yet",
+                    ),
+                ),
                 ("MoveSelection", Ok("move-selection")),
                 ("AddLayer", Ok("add-layer")),
                 ("DuplicateLayer", Ok("duplicate-layer")),

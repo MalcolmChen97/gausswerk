@@ -19,11 +19,13 @@ use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::views::ViewRenders;
 use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
 
+use self::light::LightTask;
 use self::refine::RefineTask;
 use super::edit::layer_params;
 use super::frame::MeshCaches;
 use crate::viewport::ViewportResources;
 
+mod light;
 mod refine;
 
 /// Work running away from the UI thread: on a worker thread (`crate::threads`),
@@ -96,6 +98,7 @@ enum Task {
     Views(Box<ViewTask>),
     /// A job's output asked for a refine ([`gw_plugin_api::SplatRefine`]).
     Refine(Box<RefineTask>),
+    Light(Box<LightTask>),
 }
 
 struct Running {
@@ -198,6 +201,31 @@ impl Jobs {
         }
     }
 
+    /// Starts baking the light of relit splat layers of `doc`, relit as
+    /// `frame` relights them.
+    pub fn start_light_bake(
+        &mut self,
+        doc: &Document,
+        request: &gw_plugin_api::BakeLightRequest,
+        frame: FrameParams,
+        handle: JobHandle,
+    ) {
+        if self.refuse(&handle) {
+            return;
+        }
+        match LightTask::new(doc, request, frame) {
+            Ok(task) => {
+                self.running = Some(Running {
+                    name: "Bake Lighting".into(),
+                    handle,
+                    task: Task::Light(Box::new(task)),
+                    base: Base::of(doc),
+                })
+            }
+            Err(e) => handle.finish(JobOutcome::Failed(e)),
+        }
+    }
+
     /// Starts `job`: its views drawn as `frame` draws the splats (a few
     /// a frame), then its work in the background.
     pub fn start_views(
@@ -260,6 +288,7 @@ impl Jobs {
                 Task::Bake(bake) => bake.poll(ctx, render_state, &running.handle),
                 Task::Views(views) => views.poll(ctx, render_state, &running.handle),
                 Task::Refine(refine) => refine.poll(ctx, render_state, &running.handle),
+                Task::Light(light) => light.poll(ctx, render_state, &running.handle),
             };
             let result = match result {
                 // Trained on the GPU before it ends, whatever ran first.
@@ -854,6 +883,40 @@ impl super::GausswerkApp {
             }
             None => handle.finish(JobOutcome::Failed("Nothing to bake.".into())),
         }
+    }
+
+    /// Bakes the relit look of splat layers into their colors
+    /// ([`gw_plugin_api::ToolAction::BakeLight`]), relit as the viewport
+    /// relights them.
+    pub(super) fn bake_light(
+        &mut self,
+        request: &gw_plugin_api::BakeLightRequest,
+        handle: JobHandle,
+    ) {
+        let Some(doc) = &self.document else {
+            handle.finish(JobOutcome::Failed("Nothing to bake.".into()));
+            return;
+        };
+        let shadow_region = self
+            .environment
+            .shadow_region
+            .get(doc, || super::edit::scene_sphere(doc, None));
+        let relight = crate::lighting::relight(
+            &self.shared.lighting,
+            self.camera.up,
+            self.environment
+                .irradiance
+                .get(self.shared.environment.as_deref()),
+            shadow_region,
+        );
+        // As the viewport shows the splats, without its previews; every
+        // degree the splats have.
+        let frame = FrameParams {
+            exposure: self.shared.lighting.splat_exposure(),
+            relight,
+            ..FrameParams::still(layer_params(doc, &[]), 3, false, false)
+        };
+        self.jobs.start_light_bake(doc, request, frame, handle);
     }
 
     /// The running job as a card at the viewport's bottom-left corner, with

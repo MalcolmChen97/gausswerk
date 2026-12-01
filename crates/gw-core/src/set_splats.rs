@@ -1,4 +1,5 @@
-//! Setting splats' values from buffers: [`Edit::SetSplats`](crate::Edit::SetSplats).
+//! Setting splats' values from buffers: [`Edit::SetSplats`](crate::Edit::SetSplats)
+//! and [`Edit::RewriteSplats`](crate::Edit::RewriteSplats).
 
 use crate::{Command, Document, EditError, SplatCloud, convert_sh_rest};
 
@@ -40,6 +41,29 @@ impl SetSplats {
         splats: &[u32],
         values: SplatValues,
     ) -> Result<Option<Self>, EditError> {
+        Self::of(name, doc, splats, values, |i| doc.is_selectable(i))
+    }
+
+    /// For the splats among `splats` that aren't deleted, whatever else
+    /// their state; `None` if it changes nothing.
+    pub(crate) fn rewrite(
+        name: &str,
+        doc: &Document,
+        splats: &[u32],
+        values: SplatValues,
+    ) -> Result<Option<Self>, EditError> {
+        let kept = |i: usize| !doc.states()[i].has(crate::SplatState::DELETED);
+        Self::of(name, doc, splats, values, kept)
+    }
+
+    /// For the splats among `splats` that `set` takes.
+    fn of(
+        name: &str,
+        doc: &Document,
+        splats: &[u32],
+        values: SplatValues,
+        set: impl Fn(usize) -> bool,
+    ) -> Result<Option<Self>, EditError> {
         let values = checked(values, splats.len())?;
         let len = doc.splats().len();
         if let Some(&bad) = splats.iter().find(|&&i| i as usize >= len) {
@@ -49,7 +73,7 @@ impl SetSplats {
         // splat named twice.
         let mut at: Vec<(u32, usize)> = (0..splats.len())
             .map(|k| (splats[k], k))
-            .filter(|&(i, _)| doc.is_selectable(i as usize))
+            .filter(|&(i, _)| set(i as usize))
             .collect();
         at.sort_unstable();
         at.reverse();
