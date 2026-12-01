@@ -161,7 +161,7 @@ choose between:
 
 ### Wait for a second user
 
-- **A lattice preview** (the deform seam in `plugin-gpu.md`).
+- **A lattice preview** (`plugin-gpu.md`, seam 2).
 - **The bake and the refine** as host services with jobs chained after them.
 - **Captures in the document**, shaped after COLMAP, used by one feature's plugins.
 - **Project formats:** the app's own file; it may be best kept native. `ViewSettings` and
