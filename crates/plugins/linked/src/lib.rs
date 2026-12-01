@@ -147,6 +147,14 @@ impl Marked {
     }
 }
 
+/// Grow's other keys, for layouts where + is Shift with =: = alone (as
+/// browsers take Ctrl with = for Ctrl with +), and + typed with Shift, which
+/// the menus' exact match of modifiers doesn't take for + alone.
+const GROW_KEYS: [KeyboardShortcut; 2] = [
+    KeyboardShortcut::new(Modifiers::NONE, Key::Equals),
+    KeyboardShortcut::new(Modifiers::SHIFT, Key::Plus),
+];
+
 /// One of the commands.
 struct WalkCommand {
     walk: Walk,
@@ -168,8 +176,22 @@ impl MenuItem for WalkCommand {
     }
 
     fn shortcut(&self) -> Option<KeyboardShortcut> {
-        // Blender's. (Ctrl with + and - zooms the interface.)
-        (self.walk == Walk::Linked).then(|| KeyboardShortcut::new(Modifiers::COMMAND, Key::L))
+        // Linked is Blender's. Grow and Shrink are + and - without Ctrl:
+        // Ctrl with them zooms the interface, and in the web app the
+        // browser's page, which the page can't stop (eframe doesn't keep the
+        // browser from its own action for those keys).
+        Some(match self.walk {
+            Walk::Linked => KeyboardShortcut::new(Modifiers::COMMAND, Key::L),
+            Walk::Grow => KeyboardShortcut::new(Modifiers::NONE, Key::Plus),
+            Walk::Shrink => KeyboardShortcut::new(Modifiers::NONE, Key::Minus),
+        })
+    }
+
+    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
+        match self.walk {
+            Walk::Grow => &GROW_KEYS,
+            Walk::Linked | Walk::Shrink => &[],
+        }
     }
 
     fn hint(&self) -> Option<&str> {

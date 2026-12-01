@@ -156,7 +156,6 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
   surfaces in pieces (see `graph.rs`); something between, or settings for it in a panel
   (`Touching` has only its opacity threshold, at its default).
 - Linked, Grow and Shrink for mesh faces: they act on splats only.
-- Shortcuts for Grow and Shrink (Ctrl with + and - zooms the interface).
 
 ### Depth limit
 

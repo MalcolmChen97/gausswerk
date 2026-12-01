@@ -28,8 +28,8 @@ only.
   undo step, which takes its strokes back with it. How much each kind of difference
   counts (color, lightness, orientation, creases, size, opacity) is set under the
   tool's options.
-- **Select Linked, Grow Selection and Shrink Selection** (Edit menu; Select Linked
-  also Ctrl+L): selections that follow which splats touch, rather than their colors.
+- **Select Linked, Grow Selection and Shrink Selection** (Edit menu, or Ctrl+L, + and
+  −; Ctrl with + and − still zoom the interface, and in a browser the page): selections that follow which splats touch, rather than their colors.
   Select Linked adds every splat linked to the selection through touching splats: a
   floater's whole island, or the whole scene, which inverted is every floater apart
   from it. Grow adds the splats touching the selection; Shrink deselects the selected

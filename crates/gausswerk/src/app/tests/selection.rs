@@ -1045,8 +1045,8 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
     assert_eq!(selected(&harness), 3);
 }
 
-/// Select Linked (Ctrl+L), Grow and Shrink Selection walk the splats that
-/// touch, in a background job.
+/// Select Linked (Ctrl+L), Grow (+) and Shrink Selection (-) walk the
+/// splats that touch, in a background job.
 #[test]
 fn linked_selection_follows_touching_splats() {
     // A row of five splats each touching the next, and two more far away.
@@ -1084,10 +1084,33 @@ fn linked_selection_follows_touching_splats() {
     finish_job(&mut harness);
     assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3]);
 
+    // Their keys: - and +, and for + also = and Shift with + (layouts
+    // where + is Shift with =).
+    key(&mut harness, Key::Minus, Modifiers::NONE);
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2]);
+    key(&mut harness, Key::Plus, Modifiers::NONE);
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3]);
+    key(&mut harness, Key::Minus, Modifiers::NONE);
+    finish_job(&mut harness);
+    key(&mut harness, Key::Equals, Modifiers::NONE);
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3]);
+    key(&mut harness, Key::Plus, Modifiers::SHIFT);
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3, 4]);
+    // The interface's zoom keeps Ctrl with + and -.
+    let zoom = harness.ctx.zoom_factor();
+    key(&mut harness, Key::Plus, Modifiers::COMMAND);
+    finish_job(&mut harness);
+    assert_eq!(doc(&harness).selected_indices(), [0, 1, 2, 3, 4]);
+    assert!(harness.ctx.zoom_factor() > zoom);
+
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(
         doc(&harness).selected_indices(),
-        [0, 1, 2],
+        [0, 1, 2, 3],
         "one undo step each"
     );
 }
