@@ -559,7 +559,7 @@ fn gauss_legendre(n: usize) -> Vec<(f64, f64)> {
 
 /// The shaded half of the quadrature rule: directions with z > 0 (in the
 /// disc's frame) and weights for the whole sphere, as `bake.wgsl` reads them.
-fn directions() -> Vec<[f32; 4]> {
+pub(crate) fn directions() -> Vec<[f32; 4]> {
     nodes().map(|n| n.map(|v| v as f32)).collect()
 }
 
@@ -586,14 +586,20 @@ fn nodes() -> impl Iterator<Item = [f64; 4]> {
 /// √(z² + thickness² (1 - z²)) at height z over the disc. Round splats
 /// (thickness 1) weigh the same from everywhere, and the fit is the plain
 /// projection.
-fn fit_table(thickness: f32) -> Vec<f32> {
+pub(crate) fn fit_table(thickness: f32) -> Vec<f32> {
+    fit_table_sided(thickness, 1.0)
+}
+
+/// [`fit_table`] with the mirrored side (z < 0) weighing `back` times as
+/// much as the front.
+pub(crate) fn fit_table_sided(thickness: f32, back: f64) -> Vec<f32> {
     let t2 = f64::from(thickness.clamp(1e-3, 1.0)).powi(2);
     // Each node's weight and SH basis, at the direction from the eye.
     let rows: Vec<(f64, [f64; 16])> = nodes()
         .flat_map(|[x, y, z, w]| {
-            [z, -z].map(|z| {
+            [(z, 1.0), (-z, back)].map(|(z, side)| {
                 let shown = (z * z + t2 * (1.0 - z * z)).sqrt();
-                (w * shown, sh_basis([-x, -y, -z]))
+                (w * shown * side, sh_basis([-x, -y, -z]))
             })
         })
         .collect();

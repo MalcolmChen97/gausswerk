@@ -127,7 +127,7 @@ impl StandIns {
     }
 }
 
-fn relight_group(
+pub(super) fn relight_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sun: &wgpu::TextureView,

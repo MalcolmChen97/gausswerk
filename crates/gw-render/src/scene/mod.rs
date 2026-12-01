@@ -12,7 +12,7 @@
 //!
 //! With no meshes and a solid background, nothing of this runs.
 
-mod bake;
+pub(crate) mod bake;
 mod bake_views;
 mod cache;
 pub(crate) mod environment;
@@ -2051,6 +2051,30 @@ mod tests {
         fov: f32,
         sh_degree: u32,
     ) -> Option<Vec<[u8; 4]>> {
+        let none = |_: Drawn<'_>| {};
+        render_layers_then(scenes, splats, layers, lighting, fov, sh_degree, none)
+    }
+
+    /// What [`render_layers_then`] drew the splats with.
+    struct Drawn<'a> {
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        renderer: &'a SplatRenderer,
+        splats: &'a GpuSplats,
+        frame: &'a FrameParams,
+    }
+
+    /// [`render_layers`], then `then` with what drew the splats (if any),
+    /// their sun shadow and sky occlusion worked out.
+    fn render_layers_then(
+        scenes: &[&MeshScene],
+        splats: Option<&SplatCloud>,
+        layers: &TestLayers,
+        lighting: Lighting,
+        fov: f32,
+        sh_degree: u32,
+        then: impl FnOnce(Drawn<'_>),
+    ) -> Option<Vec<[u8; 4]>> {
         let (device, queue) = device()?;
         // Drawn as the viewport draws, into its target, then onto a FORMAT
         // surface.
@@ -2129,7 +2153,17 @@ mod tests {
             r.prepare(&device, &queue, &mut encoder, gpu, &splat_frame);
         }
         let splats = splat_renderer.as_ref().zip(gpu_splats.as_ref());
-        Some(show(&device, &queue, encoder, &scene, splats))
+        let image = show(&device, &queue, encoder, &scene, splats);
+        if let (Some(renderer), Some(splats)) = (&splat_renderer, &gpu_splats) {
+            then(Drawn {
+                device: &device,
+                queue: &queue,
+                renderer,
+                splats,
+                frame: &splat_frame,
+            });
+        }
+        Some(image)
     }
 
     /// Draws what `scene` and `splats` prepared (with `encoder`) as the
@@ -3000,6 +3034,74 @@ mod tests {
             "without shadows: {under_off} vs {aside_off}"
         );
         assert!((aside - aside_off).abs() < 3.0, "{aside} vs {aside_off}");
+    }
+
+    #[test]
+    fn baked_light_looks_as_relit_in_the_scene() {
+        // The ground under a roof, relit by a high sun with shadows and sky
+        // occlusion, baked, and shown unrelit: it looks as it did relit, in
+        // the roof's shadow and out of it.
+        let mut cloud = SplatCloud::with_capacity(0, 45);
+        splat_sheet(&mut cloud, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
+        splat_sheet(&mut cloud, 1, -1.2, [-1.5, 1.5], [-8.5, -5.5], 0.05);
+        cloud.sh_rest = vec![0.0; cloud.len() * 45];
+        for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+            *dc = [0.3, (i as f32 * 0.37).sin() * 0.3, -0.2];
+        }
+        let (lighting, layers) = relit_with(Vec3::new(0.2, 1.0, 0.1), true, true);
+        let mut baked = Vec::new();
+        let relit = render_layers_then(&[], Some(&cloud), &layers, lighting.clone(), 1.2, 3, |d| {
+            baked = d
+                .renderer
+                .bake_light(d.device, d.queue, d.splats, d.frame, &[0]);
+        });
+        let Some(relit) = relit else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let floats = crate::splat::LIGHT_BAKED_FLOATS;
+        for (i, b) in baked.chunks(floats).enumerate() {
+            assert_eq!(b[floats - 1], 1.0);
+            cloud.sh_dc[i] = [b[0], b[1], b[2]];
+            for c in 0..3 {
+                for k in 1..16 {
+                    cloud.sh_rest[i * 45 + c * 15 + k - 1] = b[3 * k + c];
+                }
+            }
+        }
+        let unrelit = TestLayers::default();
+        let shown = render_layers(&[], Some(&cloud), &unrelit, lighting, 1.2, 3).unwrap();
+        let mut worst = (0, 0, 0);
+        let mut total = 0u64;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let (a, b) = (pixel(&relit, x, y), pixel(&shown, x, y));
+                let d = a[..3]
+                    .iter()
+                    .zip(&b[..3])
+                    .map(|(p, q)| p.abs_diff(*q))
+                    .max()
+                    .unwrap();
+                total += u64::from(d);
+                if d > worst.0 {
+                    worst = (d, x, y);
+                }
+            }
+        }
+        let mean = total as f32 / (SIZE * SIZE) as f32;
+        let (under, aside) = (pixel(&relit, 32, 45), pixel(&relit, 12, 45));
+        eprintln!(
+            "worst {worst:?} ({:?} vs {:?}), mean {mean}; under the roof {:?} vs {:?}, aside {:?} vs {:?}",
+            pixel(&relit, worst.1, worst.2),
+            pixel(&shown, worst.1, worst.2),
+            under,
+            pixel(&shown, 32, 45),
+            aside,
+            pixel(&shown, 12, 45),
+        );
+        assert!(luma(under) < luma(aside) * 0.8, "{under:?} vs {aside:?}");
+        assert!(mean < 1.0, "mean {mean}");
+        assert!(worst.0 <= 8, "{worst:?}");
     }
 
     #[test]

@@ -34,6 +34,16 @@ fn modules() -> Vec<(&'static str, String)> {
             [project, tonemap, include_str!("splat.wgsl")].concat(),
         ),
         (
+            "bake_light",
+            [
+                project,
+                tonemap,
+                include_str!("splat.wgsl"),
+                include_str!("bake_light.wgsl"),
+            ]
+            .concat(),
+        ),
+        (
             "attributes",
             [project, include_str!("attributes.wgsl")].concat(),
         ),

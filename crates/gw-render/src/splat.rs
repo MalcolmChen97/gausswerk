@@ -25,6 +25,8 @@ use crate::selection::{
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
+mod bake_light;
+pub use bake_light::LIGHT_BAKED_FLOATS;
 pub(crate) mod sky;
 pub(crate) mod sky_light;
 mod soft;
@@ -2880,6 +2882,8 @@ mod tests {
         rings: bool,
         /// A plugin's colors.
         colors: Option<ShaderColors>,
+        /// The SH degree drawn (0 unless set).
+        sh_degree: u32,
     }
 
     /// Side of the image [`render_image`] draws, in pixels.
@@ -2916,6 +2920,7 @@ mod tests {
             relight,
             rings,
             colors,
+            sh_degree,
         } = previews;
         let format = TEST_FORMAT;
         let size = TEST_SIZE;
@@ -2938,7 +2943,7 @@ mod tests {
             view: Mat4::IDENTITY,
             proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
             viewport_px: [size as f32; 2],
-            max_sh_degree: 0,
+            max_sh_degree: sh_degree,
             mip_filter: false,
             selection_preview: stroke.as_ref().map(|(_, mode)| *mode),
             selection: stroke.map(|(request, _)| request),
@@ -3176,6 +3181,116 @@ mod tests {
         assert!(clipped[0] >= 250, "{clipped:?}");
         assert!(rolled[0] < clipped[0] - 5, "{rolled:?} vs {clipped:?}");
     }
+
+    /// Relit splats baked (`bake_light`) and shown unrelit look as they
+    /// did relit, from the front, at an angle and from behind.
+    #[test]
+    fn baked_light_looks_as_relit() {
+        use crate::relight::overcast_sh;
+        use crate::scene::{Lighting, Sun, ToneMapping};
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let lighting = Lighting {
+            sun: Some(Sun {
+                direction: Vec3::new(0.3, 0.5, 1.0).normalize(),
+                color: Vec3::new(1.0, 0.9, 0.8),
+                intensity: 2.0,
+                shadows: false,
+            }),
+            tone_mapping: ToneMapping::Neutral,
+            ..Default::default()
+        };
+        let relight = Relight::new(&lighting, overcast_sh(), 1.0);
+        let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+        let mut worst = 0u8;
+        let mut report = Vec::new();
+        for log_thickness in [-5.0f32, -1.0, 0.0] {
+            for degrees in [0.0f32, 30.0, 60.0, 75.0, 105.0, 150.0, 180.0] {
+                // A colored splat with some view-dependent color, thin along
+                // its Z, turned about Y: at 0° it faces the camera.
+                let mut cloud = SplatCloud::with_capacity(1, 45);
+                push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+                cloud.scales[0] = [0.0, 0.0, log_thickness];
+                let half = degrees.to_radians() / 2.0;
+                cloud.rotations[0] = [half.cos(), 0.0, half.sin(), 0.0];
+                cloud.sh_dc[0] = [0.4, -0.3, 0.1];
+                for (k, r) in cloud.sh_rest.iter_mut().enumerate() {
+                    *r = 0.04 * (k as f32 * 1.7).sin();
+                }
+                let draw = |cloud: &SplatCloud, relight: Option<Relight>| {
+                    let mut splats = renderer.upload(&device, &queue, cloud).unwrap();
+                    splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
+                    let previews = Previews {
+                        relight,
+                        sh_degree: 3,
+                        ..Default::default()
+                    };
+                    let layer = LayerParams::default();
+                    let pixel = render_center_with(
+                        &device,
+                        &queue,
+                        &renderer,
+                        &mut splats,
+                        layer,
+                        previews,
+                    );
+                    (pixel, splats)
+                };
+                let (relit, splats) = draw(&cloud, Some(relight));
+                let frame = FrameParams {
+                    view: Mat4::IDENTITY,
+                    proj: Mat4::IDENTITY,
+                    viewport_px: [1.0; 2],
+                    max_sh_degree: 3,
+                    mip_filter: false,
+                    selection_preview: None,
+                    selection: None,
+                    tint_locked: false,
+                    layers: vec![LayerParams::default()],
+                    selection_transform: None,
+                    selection_lattice: None,
+                    selection_soft: None,
+                    pick: None,
+                    depth_range: None,
+                    paint_preview: None,
+                    tint_selected: false,
+                    only_selected: false,
+                    rings: false,
+                    mesh_occlusion: false,
+                    exposure: 1.0,
+                    relight: Some(relight),
+                    split_plane: None,
+                    colors: None,
+                };
+                let baked = renderer.bake_light(&device, &queue, &splats, &frame, &[0]);
+                assert_eq!(baked[48], 1.0);
+                cloud.sh_dc[0] = [baked[0], baked[1], baked[2]];
+                for c in 0..3 {
+                    for k in 1..16 {
+                        cloud.sh_rest[c * 15 + k - 1] = baked[3 * k + c];
+                    }
+                }
+                let (unrelit, _) = draw(&cloud, None);
+                let diff = relit[..3]
+                    .iter()
+                    .zip(&unrelit[..3])
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                worst = worst.max(diff);
+                report.push(format!(
+                    "thickness e^{log_thickness} at {degrees}°: relit {relit:?} baked {unrelit:?} (off by {diff})"
+                ));
+            }
+        }
+        eprintln!("{}", report.join("\n"));
+        // Without sky occlusion the fit weighs both sides alike, and the
+        // sun's edge between them costs a few percent.
+        assert!(worst <= 10, "{}", report.join("\n"));
+    }
+
     #[test]
     fn layer_visibility_and_color() {
         let hidden = LayerParams {
