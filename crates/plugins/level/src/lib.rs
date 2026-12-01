@@ -1,6 +1,7 @@
 //! Levelling the scene from the floor: one click fits the plane of the
 //! floor around it, three or more fit a plane through the clicked points.
-//! Every layer turns so the plane lies square to the up axis.
+//! Every layer turns so the plane lies square to the up axis, the side it
+//! was clicked from up; Flip turns it over after.
 //! Its Wall mode then sets the heading: it turns the scene about up only, so
 //! a clicked wall (one click, two points along it or three on it) faces
 //! along a horizontal axis.
@@ -8,7 +9,7 @@
 
 use glam::Vec3;
 use gw_core::Edit;
-use gw_core::scene_setup::{SceneMove, horizontal_axes, nearest_axis};
+use gw_core::scene_setup::{SceneMove, floor_up, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
     Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core, icons,
@@ -17,7 +18,7 @@ use gw_plugin_kit::plane::{FitError, Plane};
 
 use gw_plugin_kit::overlay::{label, to_screen};
 use gw_plugin_kit::widgets::AXIS_COLORS;
-use gw_plugin_kit::{PlanePicker, SurfacePoint, plane_of};
+use gw_plugin_kit::{Flip, PlanePicker, SurfacePoint, plane_of};
 
 /// The Level plugin.
 pub struct LevelPlugin;
@@ -69,6 +70,8 @@ pub struct LevelTool {
     toward: Option<Vec3>,
     /// What the last Level or Align heading did.
     note: Option<String>,
+    /// The last Level, which Flip can turn over.
+    flip: Option<Flip>,
     /// The scene's up, for the options panel (which has no context).
     up: Vec3,
 }
@@ -78,8 +81,11 @@ impl LevelTool {
         match self.mode {
             Mode::Floor => {
                 let plane = plane_of(&self.points)?;
+                let eye =
+                    self.points.iter().map(|p| p.eye).sum::<Vec3>() / self.points.len() as f32;
+                let normal = floor_up(plane.normal, plane.point, eye, up);
                 Ok(Plan {
-                    scene_move: SceneMove::level(plane.normal, plane.point, up, self.floor_at_zero),
+                    scene_move: SceneMove::level(normal, plane.point, up, self.floor_at_zero),
                     at: plane.point,
                     wall: None,
                 })
@@ -112,6 +118,8 @@ impl LevelTool {
         };
         let scene_move = plan.scene_move;
         ctx.edit(name, Edit::MoveScene { scene_move });
+        self.flip = (self.mode == Mode::Floor)
+            .then(|| Flip::after(&scene_move, plan.at, up, ctx.document()));
         // Done with them; undo then undoes the move, not a point.
         self.points.clear();
         self.picker.moved();
@@ -359,6 +367,11 @@ impl Tool for LevelTool {
         if let Some(note) = &self.note {
             ui.label(egui::RichText::new(note).small().weak());
         }
+        if let Some(flip) = &mut self.flip
+            && flip.ui(ui, ctx)
+        {
+            self.note = Some("Turned over".into());
+        }
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -371,6 +384,7 @@ impl Tool for LevelTool {
         if let Some((point, _)) = self.picker.update(ctx) {
             self.points.push(point);
             self.note = None;
+            self.flip = None;
         }
         self.up = ctx.camera().up_frame * Vec3::Y;
         self.draw(ctx, self.up);
@@ -389,6 +403,7 @@ impl Tool for LevelTool {
         self.points.clear();
         self.picker.reset();
         self.note = None;
+        self.flip = None;
         had
     }
 

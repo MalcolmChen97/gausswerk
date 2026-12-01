@@ -56,6 +56,26 @@ fn horizontal(v: Vec3, up: Vec3) -> Option<Vec3> {
     (flat.length() > v.length() * 0.0175).then(|| flat.normalize())
 }
 
+/// Which side of a floor is up: `normal` (either sign: a fitted plane has
+/// no front) turned toward `eye`, where the floor at `point` was seen from,
+/// since a floor is looked at from above. Seen from (nearly) within its
+/// plane, less than 5° above or below it, the side says little, and the
+/// sign nearer `up`, the smaller turn, is taken.
+pub fn floor_up(normal: Vec3, point: Vec3, eye: Vec3, up: Vec3) -> Vec3 {
+    let normal = normal.normalize();
+    let to_eye = eye - point;
+    let side = if normal.dot(to_eye).abs() > to_eye.length() * 5f32.to_radians().sin() {
+        to_eye
+    } else {
+        up
+    };
+    if normal.dot(side) < 0.0 {
+        -normal
+    } else {
+        normal
+    }
+}
+
 /// The world axes square to `up` (±X, ±Y, ±Z): the four headings a wall can
 /// be squared to when `up` is one of the axes, as the scene's up always is.
 pub fn horizontal_axes(up: Vec3) -> impl Iterator<Item = Vec3> {
@@ -89,16 +109,12 @@ pub struct SceneMove {
 }
 
 impl SceneMove {
-    /// Turns `normal` (either sign) to point along `up`, about `pivot`. With
+    /// Turns `normal`, the floor's up side ([`floor_up`]), to point along
+    /// `up`, about `pivot`: a normal pointing down turns the scene over. With
     /// `floor_at_zero` it then also slides along `up` so the plane through
     /// `pivot` ends up at height 0.
     pub fn level(normal: Vec3, pivot: Vec3, up: Vec3, floor_at_zero: bool) -> Self {
         let up = up.normalize();
-        let normal = if normal.dot(up) < 0.0 {
-            -normal
-        } else {
-            normal
-        };
         let rotation = Quat::from_rotation_arc(normal.normalize(), up);
         // p ↦ R (p − pivot) + pivot, then down by the pivot's height.
         let mut translation = pivot - rotation * pivot;
@@ -129,6 +145,22 @@ impl SceneMove {
             scale: 1.0,
             translation: pivot - rotation * pivot,
         })
+    }
+
+    /// Turns the scene upside down about a level floor through `at`: half a
+    /// turn about a horizontal axis (the first of [`horizontal_axes`]), so
+    /// the floor stays level and at its height, its other side up.
+    pub fn flip(at: Vec3, up: Vec3) -> Self {
+        let up = up.normalize();
+        let axis = horizontal_axes(up)
+            .next()
+            .unwrap_or_else(|| up.any_orthonormal_vector());
+        let rotation = Quat::from_axis_angle(axis, std::f32::consts::PI);
+        Self {
+            rotation,
+            scale: 1.0,
+            translation: at - rotation * at,
+        }
     }
 
     /// Scales by `factor` about `center` (which stays put).
@@ -360,13 +392,48 @@ mod tests {
         let up = Vec3::NEG_Y;
         let normal = Vec3::new(0.1, 1.0, 0.2).normalize();
         let pivot = Vec3::new(1.0, -3.0, 2.0);
-        let l = SceneMove::level(normal, pivot, up, false);
-        // `normal` pointed down (against −Y up), so it was flipped first.
+        let l = SceneMove::level(-normal, pivot, up, false);
         assert!((l.rotation * -normal).abs_diff_eq(up, 1e-5));
         assert!(l.point(pivot).abs_diff_eq(pivot, 1e-5));
-        let floored = SceneMove::level(normal, pivot, up, true);
+        let floored = SceneMove::level(-normal, pivot, up, true);
         assert!(floored.point(pivot).dot(up).abs() < 1e-5);
         assert!((l.angle_degrees() - normal.angle_between(Vec3::Y).to_degrees()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_floor_is_up_on_the_side_it_is_seen_from() {
+        let up = Vec3::NEG_Y;
+        let point = Vec3::new(1.0, 2.0, 3.0);
+        // A floor square to Z (the scene came Z-up), up set to −Y: the
+        // normal is square to up, so only the eye can say which side is up.
+        for n in [Vec3::Z, Vec3::NEG_Z] {
+            let above = floor_up(n, point, point + Vec3::new(0.5, 0.0, 2.0), up);
+            assert_eq!(above, Vec3::Z);
+            let below = floor_up(n, point, point + Vec3::new(0.5, 0.0, -2.0), up);
+            assert_eq!(below, Vec3::NEG_Z);
+        }
+        // Seen from within its plane (2° above it), the side nearer up.
+        let tilted = Vec3::new(0.0, -0.3, 1.0).normalize();
+        let edge_on = point + Vec3::X * 10.0 + tilted * (10.0 * 2f32.to_radians().tan());
+        // (`tilted` leans toward −Y.)
+        assert!(floor_up(-tilted, point, edge_on, up).abs_diff_eq(tilted, 1e-6));
+        // Levelling a floor seen from below turns the scene over.
+        let over = SceneMove::level(Vec3::NEG_Y, point, Vec3::Y, false);
+        assert!((over.angle_degrees() - 180.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_flip_turns_the_scene_over_about_the_floor() {
+        for up in [Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+            let at = Vec3::new(1.0, -2.0, 3.0);
+            let flip = SceneMove::flip(at, up);
+            assert!(flip.point(at).abs_diff_eq(at, 1e-5));
+            assert!((flip.rotation * up).abs_diff_eq(-up, 1e-5), "{up}");
+            // A point on the floor stays on it; one above it goes below.
+            let side = horizontal_axes(up).nth(2).unwrap();
+            assert!((flip.point(at + side) - at).dot(up).abs() < 1e-5);
+            assert!(((flip.point(at + up) - at).dot(up) + 1.0).abs() < 1e-5);
+        }
     }
 
     #[test]

@@ -836,8 +836,10 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
 
 #[test]
 fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
-    // The grid, laid flat (square to −Y, the default up) and then tilted 10°.
-    let tilt = glam::Quat::from_rotation_x(10f32.to_radians())
+    // The grid, laid flat (square to −Y, the default up), then tilted 10°
+    // toward the camera, which is level with it: seen from above, as a floor
+    // is, so its up side is the camera's.
+    let tilt = glam::Quat::from_rotation_x(-10f32.to_radians())
         * glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let mut cloud = grid_cloud();
     for p in &mut cloud.positions {
@@ -883,6 +885,35 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     // With the patch still selected, the layer's own transform shows too.
     harness.get_by_label_contains("Layer “test”: position");
 
+    // Flip turns it over: still level and at height 0, the other side up.
+    let levelled = doc(&harness).layers()[0].transform;
+    harness.get_by_label("Flip").click();
+    harness.step();
+    harness.step();
+    assert!(spread(&harness) < 1e-3, "{}", spread(&harness));
+    let flipped = doc(&harness).layers()[0].transform;
+    assert!(
+        flipped.translation.y.abs() < 1e-4,
+        "{}",
+        flipped.translation
+    );
+    let turn = flipped.rotation * levelled.rotation.inverse();
+    assert!((turn * glam::Vec3::Y).abs_diff_eq(glam::Vec3::NEG_Y, 1e-4));
+    harness.get_by_label("Turned over");
+    // And back, as the flip is now the last change.
+    harness.get_by_label("Flip").click();
+    harness.step();
+    harness.step();
+    let back = doc(&harness).layers()[0].transform.rotation;
+    assert!(back.angle_between(levelled.rotation) < 1e-3);
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).layers()[0].transform, levelled);
+    // An undone flip is no longer the last change: no Flip.
+    assert!(harness.query_by_label("Flip").is_none());
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
@@ -1035,8 +1066,10 @@ fn measure_hover_keeps_up_with_a_moving_cursor() {
 
 #[test]
 fn level_tool_levels_the_plane_through_clicked_points() {
-    // The grid, laid flat (square to −Y, the default up), then tilted 10°.
-    let tilt = glam::Quat::from_rotation_x(10f32.to_radians())
+    // The grid, laid flat (square to −Y, the default up), then tilted 10°
+    // toward the camera, which is level with it: seen from above, as a floor
+    // is, so its up side is the camera's.
+    let tilt = glam::Quat::from_rotation_x(-10f32.to_radians())
         * glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let mut cloud = grid_cloud();
     for p in &mut cloud.positions {
@@ -1077,6 +1110,8 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         - heights.iter().copied().fold(f32::INFINITY, f32::min);
     assert!(spread < 0.02, "{spread}");
     harness.get_by_label_contains("Turned by 10.");
+    // Flip turns it over until something else changes.
+    assert!(harness.query_by_label("Flip").is_some());
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();

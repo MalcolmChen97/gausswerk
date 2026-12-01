@@ -41,6 +41,11 @@ only.
 
 ### Changed
 
+- **Levelling takes the side the floor is seen from as up**, in the Level tool and the
+  Transform panel's Level Scene, rather than the side nearer the scene's up axis: a
+  scene whose up axis is set wrong (a Z-up scan with −Y up, say) no longer comes out
+  upside down half the time. A **Flip** button after levelling turns the scene over
+  about the floor, for a floor seen from below.
 - **Alpha-masked meshes cast their cut-out shapes**: leaves, fences and grilles shadow
   as the mesh pass draws them, in the sun's shadows, contact shadows, the relit splats'
   maps and the mesh-to-splat bake, rather than as solid quads.
@@ -60,6 +65,11 @@ only.
 
 ### Plugin API
 
+- **Breaking: `SceneMove::level` takes the normal's sign as given**, turning a normal
+  that points down the scene over, rather than picking the sign nearer up: pick the
+  floor's up side first, with `scene_setup::floor_up` (toward the eye it was seen from).
+  `SceneMove::flip` turns a level scene over about its floor, and the kit's `Flip` is
+  the button for it after a levelling.
 - **`Snapshot::splats_revision`**: like `revision`, but changed only by changes to
   the splats themselves or the layers they're in, not by selecting, hiding or layer
   settings: data derived from the splats alone can be kept until it changes.

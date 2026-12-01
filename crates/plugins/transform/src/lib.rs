@@ -5,7 +5,7 @@
 //! selection, or to the whole cloud if nothing is selected.
 
 use glam::{Mat4, Vec3};
-use gw_core::scene_setup::{SceneMove, flat_normal};
+use gw_core::scene_setup::{SceneMove, flat_normal, floor_up};
 use gw_core::{Edit, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
@@ -19,7 +19,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::trs::{TrsFields, gizmo_fields, trs_fields};
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::{Flip, widgets};
 
 /// The Transform plugin.
 pub struct TransformPlugin;
@@ -296,6 +296,8 @@ pub struct TransformPanel {
     floor_at_zero: bool,
     /// What Level Scene did, for the selection of this many splats.
     level_note: Option<(usize, String)>,
+    /// The last Level Scene, which Flip can turn over.
+    flip: Option<Flip>,
 }
 
 impl Default for TransformPanel {
@@ -305,6 +307,7 @@ impl Default for TransformPanel {
             relative: TrsFields::IDENTITY,
             floor_at_zero: false,
             level_note: None,
+            flip: None,
         }
     }
 }
@@ -396,22 +399,31 @@ impl TransformPanel {
                 self.level_note = Some((selected, note));
             }
         });
-        if let Some((count, note)) = &self.level_note
+        if let Some((count, note)) = &mut self.level_note
             && *count == selected
         {
-            ui.label(egui::RichText::new(note).small().weak());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(note.as_str()).small().weak());
+                if let Some(flip) = &mut self.flip
+                    && flip.ui(ui, ctx)
+                {
+                    *note = "Turned over".into();
+                }
+            });
         }
     }
 
     /// Levels the scene to the selection; returns what happened.
-    fn level(&self, ctx: &mut EditorContext<'_>) -> String {
+    fn level(&mut self, ctx: &mut EditorContext<'_>) -> String {
         let Some(stats) = ctx.document().selection_stats() else {
             return "Nothing selected".into();
         };
         let Some(normal) = flat_normal(stats.covariance) else {
             return "The selection isn't flat: select a patch of floor".into();
         };
-        let up = ctx.camera().up_frame * Vec3::Y;
+        let camera = ctx.camera();
+        let up = camera.up_frame * Vec3::Y;
+        let normal = floor_up(normal, stats.mean, camera.eye, up);
         let levelling = SceneMove::level(normal, stats.mean, up, self.floor_at_zero);
         let angle = levelling.angle_degrees();
         if angle < 1e-3 && levelling.translation.length() < 1e-6 {
@@ -419,6 +431,7 @@ impl TransformPanel {
         }
         let scene_move = levelling;
         ctx.edit("Level Scene", Edit::MoveScene { scene_move });
+        self.flip = Some(Flip::after(&scene_move, stats.mean, up, ctx.document()));
         format!("Turned by {angle:.2}°")
     }
 }
