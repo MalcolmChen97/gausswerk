@@ -1,11 +1,82 @@
 # Gausswerk
 
-A modular toolbox for viewing, cleaning up and editing Gaussian splats, with support
-for importing ordinary meshes alongside them. Runs natively and in the browser.
+A modular toolbox for viewing, cleaning up and editing Gaussian splats, with ordinary
+meshes alongside them. Runs on Windows and Linux, and in the browser.
+
+<!-- TODO: demo GIF. Save it as docs/media/demo.gif and replace this comment with:
+<p align="center"><img src="docs/media/demo.gif" alt="Cleaning up a splat scan in Gausswerk" width="960"></p>
+-->
+
+**[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)**
+
+> Gausswerk is at 0.x and changing quickly. Files and projects from one release open in
+> the next, but the plugin API may change between minor releases (each change is listed in
+> [CHANGELOG.md](CHANGELOG.md)).
+
+## Features
+
+- **Cleanup:** box and brush selection, Select Similar (click the sky and select all of it),
+  selection by attributes (color, opacity, size, shape, position) with live histograms,
+  crop boxes and spheres, and hide, lock and delete. Every edit can be undone.
+- **Editing:** move, rotate and scale with a gizmo or numbers, lattice deformation, paint
+  and tint, cut/copy/paste between layers, and primitives made of splats or triangles.
+- **Scene setup:** level the scene from the floor, give it a real-world scale from one
+  measurement, align scans to each other from matching points, and organise them into layers.
+- **Processing:** decimate to fewer splats that still look like the original, fill holes,
+  turn splats into a closed mesh, and bake a lit mesh into splats.
+- **Meshes:** glTF and OBJ import with a node outliner, face painting, and lighting from an
+  environment map and sun, with shadows. Splats can be relit to match.
+- **Capture data:** attach the COLMAP dataset a scan was trained from, show its cameras
+  and check the splats' depth against it.
+- **Formats:** 3DGS PLY, `.spz`, `.splat` and SOG for splats; glTF/GLB, OBJ and PLY for
+  meshes; `.gwproj` projects.
+- **Command line:** `gwcli` inspects, converts and batch-processes splat files: decimate,
+  reduce SH bands, transform.
+- **Plugins:** every tool above is a plugin written against a public API. You can add your
+  own, either compiled in or as sandboxed WebAssembly components loaded at start-up.
+
+## Download
+
+Each [release](https://github.com/Mistale/gausswerk/releases) has:
+
+| Package | Contents |
+|---|---|
+| `gausswerk-vX.Y.Z-windows-x64.zip` | `gausswerk.exe` (the app) and `gwcli.exe`. |
+| `gausswerk-vX.Y.Z-linux-x64.tar.gz` | `gausswerk` and `gwcli`. |
+| `gausswerk-vX.Y.Z-web.zip` | The web app, to put on any static web server. |
+
+There's nothing to install: unpack the archive and run the app. The web app needs a browser
+with WebGPU. It uses several threads when the server sends the cross-origin isolation
+headers (`Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`). Without them it switches to a slower
+single-threaded build.
+
+## Command line
+
+```sh
+gwcli info scan.ply
+gwcli run scan.ply --decimate 1M --sh 1 -o scan.sog
+gwcli --help
+```
+
+## Building from source
 
 Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui).
+The toolchain is pinned in `rust-toolchain.toml`.
 
-## Workspace
+```sh
+cargo run                                   # the app
+cargo run -p gw-cli --release -- --help     # gwcli
+```
+
+Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown-unknown`):
+
+```sh
+cd crates/gausswerk
+trunk serve --open
+```
+
+### Workspace
 
 | Crate | Purpose |
 |---|---|
@@ -22,34 +93,13 @@ Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egu
 | `gausswerk` | The app shell (native + web entry points). |
 | `gw-cli` | `gwcli`: inspect, convert and process splat files from the command line. |
 
-## Running
-
-Native:
-
-```sh
-cargo run
-```
-
-Command line (convert, decimate, reduce SH, transform, batches):
-
-```sh
-cargo run -p gw-cli --release -- run scan.ply --decimate 1M --sh 1 -o scan.sog
-cargo run -p gw-cli --release -- --help
-```
-
-Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown-unknown`):
-
-```sh
-cd crates/gausswerk
-trunk serve --open
-```
-
 ## Writing a plugin
 
 Tools, panels, menu commands, file formats and GPU filters are all added through the
 plugin API. [docs/plugins.md](docs/plugins.md) explains how, starting from
 `crates/gw-plugin-example`. Plugins can also be sandboxed WebAssembly components, loaded
-at run time and written in any language with WIT tooling (`plugins/wasm-example`).
+at run time and written in any language with WIT tooling: Rust (`plugins/wasm-example`)
+or Go (`plugins/wasm-go`), for example.
 
 ## Contributing
 
