@@ -8,6 +8,8 @@ only.
 
 ## Unreleased
 
+## 0.6.0
+
 ### Added
 
 - **Bake Lighting** (Lighting panel, under Relight splats) bakes the relit look of the

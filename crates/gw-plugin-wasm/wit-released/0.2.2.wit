@@ -1,0 +1,1488 @@
+// The contract between Gausswerk and a sandboxed plugin: a WebAssembly
+// component that exports the `plugin` world, or more of `full-plugin`. The
+// host (crate gw-plugin-wasm) and guests generate their bindings from this
+// file, in any language with WIT tooling (Rust: the `gausswerk-plugin`
+// crate in plugins/sdk, or wit-bindgen; JS/TS: ComponentizeJS + jco).
+//
+// A plugin can't touch anything the host doesn't hand it: it reads the
+// document through the `document` resource and asks for edits by returning
+// `action`s and calling `editing`, which the host checks and applies
+// through undo.
+//
+// Exports come in one interface per area (`about`, `menus`, `panels`,
+// `tools`, `formats`, `jobs`, `events`, `answering`, `tool-marks`). Only `about` is required: the host looks
+// for each of the others on its own, and a plugin without one has none of
+// what it adds.
+//
+// Versions. A guest built for 0.2.x loads in a host of any later 0.2
+// version; 0.1 guests don't load. Within 0.2, changes are additive and bump
+// the patch version: new functions in an imported interface (`host`,
+// `editing`, `tool-control`, ...), new methods on a resource, new types,
+// and new exported interfaces (in `full-plugin`). Everything else breaks
+// guests and bumps the minor version, because wasmtime matches types
+// exactly: a variant can't gain a case, nor a record a field, nor an
+// exported interface a function (the host would no longer find it in older
+// guests). So something new a guest says goes in a new type passed to a new
+// function, or is asked for with a call into the host, as `start-job` and
+// `tool-control` are.
+//
+// Each release's copy of this file is kept in `wit-released/`, and a test
+// (`tests/compat.rs`) checks that a guest built for any of them still fits
+// this one.
+
+package gausswerk:plugin@0.2.2;
+
+interface types {
+    // A point in the scene (world space unless said otherwise).
+    type point = tuple<f32, f32, f32>;
+    // A position in the viewport, in pixels from its top-left corner, y
+    // down.
+    type pixel = tuple<f32, f32>;
+    // sRGB-encoded red, green and blue, 0 to 1.
+    type rgb = tuple<f32, f32, f32>;
+    // sRGB-encoded red, green, blue, and alpha (below 1 is see-through), 0
+    // to 1.
+    type rgba = tuple<f32, f32, f32, f32>;
+
+    // How hits combine with the current selection.
+    enum selection-mode {
+        set,
+        add,
+        subtract,
+        intersect,
+    }
+
+    // Per-splat WGSL run on the GPU (see docs/plugins.md, "Running a rule on
+    // the GPU"): `fn keep(i: u32) -> bool` for a filter, `fn color(i: u32) ->
+    // vec4<f32>` for colors.
+    record shader {
+        source: string,
+        // Up to 16 values, `param(k)` in the shader.
+        params: list<tuple<f32, f32, f32, f32>>,
+    }
+
+    // What a plugin asks the app to do. The host applies them in order once
+    // the call returns.
+    variant action {
+        // Selects these splats (indices into the document), combined with the
+        // selection as `mode` says: one undoable edit named `label`. Splats
+        // that can't be selected (hidden, locked, deleted) are skipped.
+        select(tuple<list<u32>, selection-mode, string>),
+        // Selects the splats a GPU filter keeps: one undoable edit.
+        select-by-filter(tuple<shader, selection-mode, string>),
+        // Draws the splats with these colors from now on, or as they are.
+        set-splat-colors(option<shader>),
+        // A message in the status bar.
+        status(string),
+    }
+
+    // A line in the scene, depth tested.
+    record line {
+        a: point,
+        b: point,
+        // In points, as the UI's sizes: 0 to 100.
+        width: f32,
+        color: rgba,
+    }
+
+    // A round dot in the scene facing the camera, depth tested.
+    record marker {
+        center: point,
+        // In points: 0 to 100.
+        radius: f32,
+        color: rgba,
+    }
+}
+
+interface host {
+    // What is true of a splat. A deleted splat stays in the document, so
+    // indices hold, until the document is saved without it.
+    flags splat-state {
+        selected,
+        hidden,
+        locked,
+        deleted,
+    }
+
+    // What a layer holds.
+    enum layer-kind {
+        splats,
+        meshes,
+    }
+
+    // A layer of the document, as the Layers panel shows it.
+    record layer-info {
+        name: string,
+        kind: layer-kind,
+        // Shown, as its eye in the Layers panel says.
+        visible: bool,
+        // A removed layer stays in the list, empty, so layer indices hold.
+        removed: bool,
+        // Its local space to the scene's, a 4x4 matrix column by column.
+        transform: list<f32>,
+    }
+
+    // The open document, lent to the plugin for one call (`borrow<document>`
+    // in an export's arguments): its handle is only valid until the call
+    // returns. Reads are by range so large clouds needn't be copied at once.
+    resource document {
+        splat-count: func() -> u32;
+        // Centers in their layer's space, x, y, z per splat, for splats
+        // `start..start + count` (clamped to the end).
+        positions: func(start: u32, count: u32) -> list<f32>;
+        // Centers in the scene (world space), with each layer's transform
+        // applied, as overlays are drawn.
+        world-positions: func(start: u32, count: u32) -> list<f32>;
+        // Opacities as stored: before the sigmoid.
+        opacities: func(start: u32, count: u32) -> list<f32>;
+        // Base colors as stored: SH DC coefficients, r, g, b per splat.
+        colors: func(start: u32, count: u32) -> list<f32>;
+        // Whether each splat can be selected now (not hidden, locked or
+        // deleted, and in a shown layer).
+        selectable: func(start: u32, count: u32) -> list<bool>;
+        selected-count: func() -> u32;
+        // Changes whenever the document does (an edit, an undo, another
+        // file), so a plugin can keep what it worked out until then.
+        revision: func() -> u64;
+        // Whether each splat is selected (and can be).
+        selected: func(start: u32, count: u32) -> list<bool>;
+        // Log scales as stored, x, y, z per splat.
+        scales: func(start: u32, count: u32) -> list<f32>;
+        // Unit quaternions in their layer's space, w, x, y, z per splat.
+        rotations: func(start: u32, count: u32) -> list<f32>;
+        // Higher SH coefficients per splat: 0, 9, 24 or 45.
+        sh-rest-count: func() -> u32;
+        // The higher SH coefficients, `sh-rest-count` per splat, in PLY
+        // order (all red, then green, then blue), as `editing.set-splats`
+        // takes them. Empty in a job that didn't ask for them (see
+        // `job-control.job-options`): its copy of the document has only
+        // their count.
+        sh-rest: func(start: u32, count: u32) -> list<f32>;
+        // The layers, in the order they were made (what `layer-of` counts
+        // by), removed ones included. Since 0.2.1.
+        layers: func() -> list<layer-info>;
+        // The active layer, which edits of a whole layer act on. Since 0.2.1.
+        active-layer: func() -> u32;
+        // Every index into `layers` once, removed layers included, in the
+        // order the Layers panel shows them, bottom to top: what
+        // `editing.move-layer` means by above and below. Since 0.2.2.
+        layer-order: func() -> list<u32>;
+        // Whether layer `layer` (an index into `layers`) has a crop that
+        // is on: what `editing.apply-crop` would apply. False for a layer
+        // that isn't there. Since 0.2.2.
+        layer-cropped: func(layer: u32) -> bool;
+        // Each splat's layer, an index into `layers`. Since 0.2.1.
+        layer-of: func(start: u32, count: u32) -> list<u32>;
+        // Each splat's state as stored (`selectable` also counts its
+        // layer's visibility and crop). Since 0.2.1.
+        states: func(start: u32, count: u32) -> list<splat-state>;
+        // Scene units in a meter, once the user has said (by measuring a
+        // known length). Since 0.2.1.
+        units-per-meter: func() -> option<f32>;
+        // A plugin's value under `key`: the scene's with no `layer`, else
+        // that layer's (none for a layer that isn't there). See
+        // `editing.set-plugin-data`. Since 0.2.1.
+        plugin-data: func(key: string, layer: option<u32>) -> option<string>;
+    }
+
+    // A line in the app's log, tagged with the plugin's name.
+    log: func(message: string);
+}
+
+// Who the plugin is. Every plugin exports it.
+interface about {
+    // Shown in Help -> Plugins.
+    name: func() -> string;
+}
+
+// Menu items.
+interface menus {
+    use host.{document};
+    use types.{action};
+
+    // The app menu an item goes in.
+    enum menu {
+        file,
+        edit,
+        view,
+        splats,
+    }
+
+    record menu-item {
+        // Passed back to `run-menu-item`; unique within the plugin.
+        id: string,
+        label: string,
+        menu: menu,
+        // Tooltip.
+        hint: option<string>,
+    }
+
+    // Asked once, when the plugin loads.
+    menu-items: func() -> list<menu-item>;
+    // A menu item was clicked. Edits and a job can be asked for. An error
+    // is shown in the status bar.
+    run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
+}
+
+// Dockable panels whose UI is data: a plugin describes the widgets
+// (`view`), the host draws them and sends back what the user did
+// (`update`), then asks for the widgets again. The plugin owns every value:
+// a slider shows the number `view` gave it, and moving it sends an event.
+// Tools' options are these widgets too.
+interface panels {
+    use types.{action, rgb, line, marker};
+    use host.{document};
+
+    // Where the panel's tab goes by default.
+    enum category {
+        scene,
+        edit,
+        setup,
+        generate,
+        process,
+        other,
+    }
+
+    record panel-info {
+        // Passed back to the panel's calls; unique within the plugin.
+        id: string,
+        // The tab title.
+        title: string,
+        category: category,
+    }
+
+    record slider {
+        value: f64,
+        min: f64,
+        max: f64,
+        logarithmic: bool,
+    }
+
+    record choice {
+        options: list<string>,
+        selected: u32,
+    }
+
+    // A number dragged sideways or typed in, without a slider's track: for
+    // values with no natural range (a distance, a count).
+    record number {
+        value: f64,
+        // What dragging and typing stop at; none for no limit.
+        min: option<f64>,
+        max: option<f64>,
+        // How much the value changes per point dragged, above 0.
+        speed: f64,
+        // Shown with this many decimals (at most 15); none shows as many
+        // as it needs.
+        decimals: option<u32>,
+        // Shown after the number, e.g. " m" or "%".
+        suffix: string,
+    }
+
+    // Text over several lines.
+    record text-area {
+        text: string,
+        // Its height, in lines of text: 1 to 100.
+        rows: u32,
+    }
+
+    // A picture: `width` times `height` pixels, each red, green, blue and
+    // alpha (sRGB-encoded, not premultiplied), row by row from the top
+    // left. At most 1024 pixels a side, and 16 MB of images in a view. The
+    // host keeps what it uploaded to the GPU while the pixels stay the
+    // same, so a view can send the same image again cheaply (it's still
+    // copied out of the plugin).
+    record image {
+        width: u32,
+        height: u32,
+        pixels: list<u8>,
+        // How large it's shown, in points (the UI's unit): up to 2048 a
+        // side.
+        size: tuple<f32, f32>,
+    }
+
+    // A line through points, in a plot.
+    record series {
+        // Shown in the plot's legend and tooltip.
+        name: string,
+        color: rgb,
+        // x, y, joined in this order.
+        points: list<tuple<f64, f64>>,
+    }
+
+    // Lines over axes that fit them. At most 100000 points in a view.
+    record plot {
+        series: list<series>,
+        x-label: string,
+        y-label: string,
+        // In points: up to 1000. It's as wide as the panel.
+        height: f32,
+    }
+
+    variant widget-kind {
+        // `label` in large type.
+        heading,
+        // `label` as text.
+        text,
+        separator,
+        button,
+        checkbox(bool),
+        slider(slider),
+        // Sends `number` events, as a slider does.
+        number(number),
+        text-input(string),
+        // Sends `text` events, as `text-input` does.
+        text-area(text-area),
+        choice(choice),
+        // Like the colors shaders return.
+        color(rgb),
+        // `label` is its description (for screen readers).
+        image(image),
+        // `label` is its title, if not empty.
+        plot(plot),
+        // A bar filled from 0 to 1, with `label` in it (empty: the
+        // percentage).
+        progress(f32),
+        // The widgets up to the matching `end` side by side.
+        row,
+        // The widgets up to the matching `end` under a header that opens
+        // and closes; open at first if true.
+        collapsing(bool),
+        // Closes the last `row` or `collapsing`.
+        end,
+    }
+
+    // One widget of a panel, in drawing order. WIT types can't contain
+    // themselves, so a panel is a flat list in which `row` and `collapsing`
+    // open a group and `end` closes it, rather than a tree.
+    record widget {
+        // Names it in events; unique within the panel. Keep it the same
+        // between views, so the host can keep the widget's state (an open
+        // header, a text cursor, an image on the GPU).
+        id: string,
+        label: string,
+        // Tooltip.
+        hint: option<string>,
+        // Greyed out if false.
+        enabled: bool,
+        kind: widget-kind,
+    }
+
+    // What the user did to a widget.
+    variant value {
+        clicked,
+        toggled(bool),
+        number(f64),
+        text(string),
+        picked(u32),
+        color(rgb),
+    }
+
+    record event {
+        // The widget's id.
+        id: string,
+        value: value,
+        // False while the user is still at it (dragging, typing), true
+        // once they let go or leave the field: preview on every event,
+        // make an undoable edit when done.
+        done: bool,
+    }
+
+    // What a panel draws in the 3D scene, in world space, whether or not
+    // its tab is open.
+    variant shape {
+        line(line),
+        marker(marker),
+    }
+
+    // Asked once, when the plugin loads.
+    panels: func() -> list<panel-info>;
+    // The panel's widgets now. Asked when the panel is shown, after each
+    // event and whenever the document changes; kept otherwise. It runs
+    // while the app draws a frame, so it should be quick: its time limit is
+    // much shorter than other calls'.
+    view: func(panel: string, doc: borrow<document>) -> list<widget>;
+    // The user changed or clicked a widget. Returns what to do, like
+    // `run-menu-item`; edits and a job can be asked for, and an error is
+    // shown in the status bar.
+    update: func(panel: string, event: event, doc: borrow<document>) -> result<list<action>, string>;
+    // What the panel draws in the scene; none for most. Asked like `view`:
+    // once, then after the plugin's events and menu items, after the
+    // panel's `view`, and whenever the document changes; kept otherwise.
+    // Same short time limit as `view`. At most 10000 shapes.
+    overlay: func(panel: string, doc: borrow<document>) -> list<shape>;
+    // The panel's settings, kept between sessions by the app, in whatever
+    // form the plugin likes (at most 64 kB), or none. Asked when the app
+    // quits.
+    save-settings: func(panel: string) -> option<string>;
+    // Settings saved in an earlier session, handed back when the plugin
+    // loads. They may be from an older version of the plugin: ignore what
+    // doesn't parse.
+    load-settings: func(panel: string, saved: string);
+}
+
+// What a file format is lent: the cloud it reads into, or the cloud and
+// file it writes.
+interface splat-io {
+    // Splats as 3DGS PLY files store them, the same number in each list
+    // (times the values per splat).
+    record splats {
+        // x, y, z per splat.
+        positions: list<f32>,
+        // Log scales: x, y, z per splat.
+        scales: list<f32>,
+        // Unit quaternions: w, x, y, z per splat.
+        rotations: list<f32>,
+        // Before the sigmoid.
+        opacities: list<f32>,
+        // SH DC coefficients: r, g, b per splat.
+        colors: list<f32>,
+        // The higher SH coefficients, the same number per splat: 0, 9, 24
+        // or 45 (bands 1 to 3), in PLY order (all red, then green, then
+        // blue).
+        sh-rest: list<f32>,
+    }
+
+    // The cloud a format reads a file into, a chunk at a time, so it needn't
+    // hold the whole cloud itself.
+    resource cloud-builder {
+        // Adds splats. Every chunk has the same number of SH coefficients
+        // per splat. Fails if the lists disagree, or past the host's limit
+        // on how much it holds for the plugin.
+        add: func(splats: splats) -> result<_, string>;
+        // The file says the scene was trained with anti-aliasing
+        // (Mip-Splatting), so the viewport turns its filter on.
+        set-antialiased: func(on: bool);
+    }
+
+    // The cloud being written: every visible splat, in world space.
+    resource cloud {
+        splat-count: func() -> u32;
+        // Higher SH coefficients per splat (see `splats`).
+        sh-rest-count: func() -> u32;
+        // The viewport's anti-aliasing filter is on, for formats that can
+        // say so.
+        antialiased: func() -> bool;
+        // Splats `start..start + count` (clamped to the end).
+        splats: func(start: u32, count: u32) -> splats;
+    }
+
+    // The file being written: bytes are added to its end.
+    resource output {
+        // Fails past the host's limit on how much it holds for the plugin.
+        write: func(bytes: list<u8>) -> result<_, string>;
+    }
+}
+
+// What a mesh format is lent: the scene it reads a file into, or the scene
+// it writes.
+//
+// A scene is the app's mesh model, glTF's: nodes, each with a transform
+// relative to its parent and maybe a mesh; a mesh's primitives, each
+// triangles with one material; materials (metallic-roughness PBR) that may
+// use textures. Each is named by its number: the order it was added in,
+// from 0. Positions are in the file's units, Y up (the app stands an
+// imported mesh upright in the scene's up axis).
+interface mesh-io {
+    // Vertices: the same number in each list that isn't empty (times the
+    // values per vertex).
+    record vertices {
+        // x, y, z per vertex.
+        positions: list<f32>,
+        // Unit normals, x, y, z per vertex; empty to have them worked out
+        // from the faces.
+        normals: list<f32>,
+        // Texture coordinates, u, v per vertex, v down from the image's top
+        // (as in glTF); empty for none.
+        uvs: list<f32>,
+        // A second set, for textures that use it (`texture-ref.uv-set` 1).
+        uvs2: list<f32>,
+        // Linear RGBA per vertex, 0 to 1, multiplied with the material's
+        // base color; empty for none.
+        colors: list<f32>,
+    }
+
+    // A picture: `width` times `height` pixels, each red, green, blue and
+    // alpha, row by row from the top left. sRGB-encoded where a material
+    // uses it for color (base color, emissive), linear data otherwise. At
+    // most 8192 pixels a side. Decoded by the plugin (a PNG's or JPEG's
+    // bytes aren't taken), so the host runs no image decoder on what a
+    // plugin hands it.
+    record texture {
+        // For messages; needn't be unique.
+        name: string,
+        width: u32,
+        height: u32,
+        pixels: list<u8>,
+    }
+
+    // What a texture does past its edges.
+    enum wrap {
+        repeat,
+        mirrored-repeat,
+        clamp-to-edge,
+    }
+
+    // A material's use of a texture.
+    record texture-ref {
+        // A texture's number.
+        texture: u32,
+        // Which texture coordinates: 0 (`vertices.uvs`) or 1 (`uvs2`).
+        uv-set: u32,
+        wrap-u: wrap,
+        wrap-v: wrap,
+        // Sharp pixels up close (pixel art) rather than smoothed.
+        nearest: bool,
+    }
+
+    variant alpha-mode {
+        opaque,
+        // Drawn where alpha is at least the cutoff, else not at all.
+        mask(f32),
+        // Blended over what's behind.
+        blend,
+    }
+
+    // Colors are linear. A number that isn't one fails `add-material`; the
+    // others are clamped to 0 to 1 (but `normal-scale`, and `emissive`,
+    // which may be brighter).
+    record material {
+        name: string,
+        // Linear RGBA.
+        base-color: tuple<f32, f32, f32, f32>,
+        base-color-texture: option<texture-ref>,
+        metallic: f32,
+        roughness: f32,
+        // Roughness in green, metalness in blue (as glTF has them).
+        metallic-roughness-texture: option<texture-ref>,
+        // Tangent-space normals.
+        normal-texture: option<texture-ref>,
+        normal-scale: f32,
+        // Ambient occlusion in red.
+        occlusion-texture: option<texture-ref>,
+        occlusion-strength: f32,
+        // Linear RGB, any strength multiplied in (0 or more).
+        emissive: tuple<f32, f32, f32>,
+        emissive-texture: option<texture-ref>,
+        alpha-mode: alpha-mode,
+        double-sided: bool,
+        // Shown in its base color alone, without lighting.
+        unlit: bool,
+    }
+
+    record node {
+        name: string,
+        // An earlier node's number; none for a node at the top.
+        parent: option<u32>,
+        // Relative to the parent (or the scene, at the top): a 4x4 matrix,
+        // column by column, 16 values.
+        transform: list<f32>,
+        // A mesh's number; none for a node that only holds others. Several
+        // nodes may show the same mesh.
+        mesh: option<u32>,
+    }
+
+    // A primitive of the scene being written.
+    record primitive-info {
+        // A material's number (see `mesh-scene.materials`).
+        material: u32,
+        vertex-count: u32,
+        triangle-count: u32,
+        // Which of `vertices`' optional lists it has (normals it always
+        // has).
+        has-uvs: bool,
+        has-uvs2: bool,
+        has-colors: bool,
+    }
+
+    record mesh-info {
+        name: string,
+        primitives: list<primitive-info>,
+    }
+
+    // The scene a format reads a file into, a piece at a time, so the
+    // plugin needn't hold it all. Each function checks what it's given (a
+    // number names something added before, lists agree, numbers are
+    // numbers) and fails with the reason, adding nothing; so does going
+    // past the host's limit on how much it holds for the plugin.
+    resource mesh-builder {
+        // Returns the texture's number.
+        add-texture: func(texture: texture) -> result<u32, string>;
+        // Returns the material's number.
+        add-material: func(material: material) -> result<u32, string>;
+        // Returns the mesh's number.
+        add-mesh: func(name: string) -> result<u32, string>;
+        // Adds a primitive to mesh `mesh`, drawn with material `material`
+        // (none: plain white). Returns its number within the mesh.
+        add-primitive: func(mesh: u32, material: option<u32>) -> result<u32, string>;
+        // Adds vertices after a primitive's others. Every chunk has the
+        // same lists (normals, texture coordinates, colors) as its first.
+        add-vertices: func(mesh: u32, primitive: u32, vertices: vertices) -> result<_, string>;
+        // Adds triangles to a primitive: three numbers each, of vertices
+        // added to it before (counted from its first, 0).
+        add-triangles: func(mesh: u32, primitive: u32, indices: list<u32>) -> result<_, string>;
+        // Returns the node's number. A file read without nodes gets one at
+        // the top for each mesh.
+        add-node: func(node: node) -> result<u32, string>;
+    }
+
+    // The scene being written: the visible mesh layers, a node at the top
+    // for each (with the layer's transform) and the layer's nodes under
+    // it, colors and hidden faces baked in. Numbered as `mesh-builder`
+    // numbers things; an unknown number reads as nothing.
+    resource mesh-scene {
+        nodes: func() -> list<node>;
+        // Each node's transform relative to the scene, with its parents'
+        // applied: 16 values per node, as in `node.transform`.
+        world-transforms: func() -> list<f32>;
+        meshes: func() -> list<mesh-info>;
+        materials: func() -> list<material>;
+        texture-count: func() -> u32;
+        texture: func(index: u32) -> option<texture>;
+        // Vertices `start..start + count` of a primitive (clamped to the
+        // end), with every list it has.
+        vertices: func(mesh: u32, primitive: u32, start: u32, count: u32) -> vertices;
+        // Triangles `start..start + count` of a primitive (clamped), three
+        // vertex numbers each.
+        triangles: func(mesh: u32, primitive: u32, start: u32, count: u32) -> list<u32>;
+    }
+}
+
+// The files a file refers to (an OBJ's materials, a glTF's buffers and
+// textures), for a mesh format to fetch while it reads.
+interface files {
+    // Lent to a mesh format's read for that call.
+    //
+    // Only files in the folder of the file being read, or in folders under
+    // it, can be fetched, by a path relative to that folder: `/` (or `\`)
+    // between folders, and no `..`, absolute paths, drive letters or
+    // streams (`:`), device names (`con`, `nul`, ...), or links that lead
+    // out of the folder (a path is followed to the real file, which must
+    // be inside the folder). At most 1000 files per read, and no more bytes
+    // in all than the host holds for a plugin. A file that wasn't read
+    // from a folder (on the web, say) has nothing to fetch.
+    resource resolver {
+        // The file at `path`, or why not.
+        resolve: func(path: string) -> result<list<u8>, string>;
+    }
+}
+
+// Splat and mesh file formats, read, written or both: offered by File ->
+// Open, Import and "Save visible splat layers as" / "Save visible mesh
+// layers as" next to the app's own.
+//
+// Files are read and written on a worker thread, each in a fresh instance
+// of the plugin: these calls see nothing kept from other calls. Their time
+// limit is longer than a menu item's. An error is shown to the user.
+interface formats {
+    use splat-io.{cloud-builder, cloud, output};
+    use mesh-io.{mesh-builder, mesh-scene};
+    use files.{resolver};
+
+    record format-info {
+        // Passed back to `read` and `write`; unique among the plugin's
+        // splat formats.
+        id: string,
+        // Shown in menus and save dialogs, e.g. "Point list (.xyz)".
+        name: string,
+        // Lower case, without the dot. Files are saved with the first.
+        extensions: list<string>,
+        // The bytes every file of this format starts with, which finds it
+        // for a file whose extension doesn't say; empty to go by extension.
+        magic: list<u8>,
+        can-read: bool,
+        can-write: bool,
+    }
+
+    record mesh-format-info {
+        // Passed back to `read-mesh` and `write-mesh`; unique among the
+        // plugin's mesh formats.
+        id: string,
+        // Shown in menus and save dialogs, e.g. "STL (ASCII)".
+        name: string,
+        // Lower case, without the dot. Files are saved with the first.
+        extensions: list<string>,
+        // The bytes every file of this format starts with; empty to go by
+        // extension.
+        magic: list<u8>,
+        can-read: bool,
+        can-write: bool,
+        // Its files are Y up, as most formats' are: the app turns the scene
+        // to +Y up before writing. False keeps the scene's own axes.
+        writes-y-up: bool,
+    }
+
+    // The splat formats. Asked once, when the plugin loads.
+    formats: func() -> list<format-info>;
+    // Reads `data` (the whole file) into `out`.
+    read: func(format: string, data: list<u8>, out: borrow<cloud-builder>) -> result<_, string>;
+    // Writes `cloud` to `out`.
+    write: func(format: string, cloud: borrow<cloud>, out: borrow<output>) -> result<_, string>;
+
+    // The mesh formats. Asked once, when the plugin loads.
+    mesh-formats: func() -> list<mesh-format-info>;
+    // Reads `data` (the whole file) into `out`, fetching the files it
+    // refers to from `files`.
+    read-mesh: func(format: string, data: list<u8>, out: borrow<mesh-builder>, files: borrow<resolver>) -> result<_, string>;
+    // Writes `scene` to `out`.
+    write-mesh: func(format: string, scene: borrow<mesh-scene>, out: borrow<output>) -> result<_, string>;
+}
+
+// Long work away from the UI: a plugin asks for a job while one of its menu
+// items, panel events or tool calls runs, and the app runs it on a worker
+// thread, with its progress shown and a button to cancel it.
+interface job-control {
+    // How far a job has got, lent to `run-job`.
+    resource progress {
+        // The fraction done, 0 to 1, shown with the job.
+        report: func(fraction: f32);
+    }
+
+    // What a job's copy of the document holds beyond the splats' positions,
+    // scales, rotations, opacities, colors and states.
+    record job-options {
+        // The higher SH coefficients, for `document.sh-rest`: up to 180
+        // more bytes per splat, copied when the job starts.
+        sh-rest: bool,
+    }
+
+    // Asks the app to run job `job` (the plugin's name for it) on `input`
+    // once the current call returns, shown as `name` while it runs, with a
+    // copy of the document as `options` say. Only during `run-menu-item`,
+    // `update` and a tool's `input`, `key`, `picked` or `gizmo-moved`, once
+    // per call, and dropped if the call fails; the error says why not.
+    start-job: func(name: string, job: string, input: list<u8>, options: job-options) -> result<_, string>;
+
+    // During `run-job`: the job's result, handed to the plugin's own
+    // instance once the job ends, if its end was asked for
+    // (`requests.ask-job-ended`): `answered` reads it with
+    // `requests.job-result`. A later call replaces it. Lost if the job
+    // fails or is cancelled. Fails outside a job.
+    hand-back: func(bytes: list<u8>) -> result<_, string>;
+}
+
+// The jobs a plugin asks for with `start-job`.
+interface jobs {
+    use types.{action};
+    use host.{document};
+    use job-control.{progress};
+
+    // Runs a job, on a worker thread in a fresh instance of the plugin: it
+    // sees nothing kept from other calls, only `input`, and the document as
+    // it was when the job started (the app makes no edits while a job
+    // runs). It has no time limit, but the user can cancel it, which stops
+    // it where it is. Once it returns, its edits (`editing`) and `select`s
+    // become one undoable edit, then its GPU work (`select-by-filter`,
+    // `set-splat-colors`) is done in the order asked, on the document as
+    // that edit left it (a selection by filter is an undo step of its
+    // own), and its last `status` is the message shown.
+    run-job: func(job: string, input: list<u8>, doc: borrow<document>, progress: borrow<progress>) -> result<list<action>, string>;
+}
+
+// Edits to the splats themselves, asked for while `run-menu-item`,
+// `update`, `run-job` or a tool's `input`, `key`, `picked`, `gizmo-moved`
+// or `hits` runs.
+//
+// Each edit is one undoable step named `label`, made once the call returns:
+// in the order asked, before the actions the call returns (so a `select`
+// after a delete leaves out the deleted splats). Edits only touch splats
+// that can be selected (not hidden, locked or deleted, in a shown layer),
+// but for `unhide` and `unlock`, which touch the hidden or locked ones;
+// indices past the end are ignored. An edit that can't be made fails at
+// once, with an error saying why, and the call can carry on.
+interface editing {
+    use splat-io.{splats};
+    use types.{rgb, selection-mode};
+
+    enum state-change {
+        // Gone from the scene and from saved files; undo brings it back.
+        delete,
+        // Not drawn or selectable until shown again.
+        hide,
+        unhide,
+        // Drawn but not selectable (so not edited either).
+        lock,
+        unlock,
+    }
+
+    change-states: func(indices: list<u32>, change: state-change, label: string) -> result<_, string>;
+    // Sets data of the splats at `indices`: each list in `values` is either
+    // empty (kept as it is) or has the values of every splat at `indices`,
+    // in that order, as `document` reads them (positions and rotations in
+    // their layer's space). `sh-rest` has `document.sh-rest-count` values
+    // per splat. Fails for values that aren't finite, or a rotation of zero
+    // (others are normalized).
+    set-splats: func(indices: list<u32>, values: splats, label: string) -> result<_, string>;
+    // Adds `splats` (every list full but `sh-rest`, which may be empty;
+    // positions and rotations in the scene) as a new layer named `name`,
+    // shown above the active layer, which it becomes; with `select`, they
+    // come in selected. Same checks as `set-splats`.
+    add-layer: func(name: string, splats: splats, select: bool, label: string) -> result<_, string>;
+    // Shows or hides layer `layer` (an index into `document.layers`), as
+    // its eye in the Layers panel does. Fails for a layer that isn't there
+    // or was removed. Since 0.2.1.
+    set-layer-visible: func(layer: u32, visible: bool, label: string) -> result<_, string>;
+    // Moves the selected splats (or, with none selected, the active
+    // layer) by `delta`, a 4x4 matrix column by column in the scene's
+    // space, as the Transform tool does. Made after the call's other
+    // edits and actions. Fails in a job, and for a matrix that isn't 16
+    // finite numbers. Since 0.2.1.
+    commit-transform: func(delta: list<f32>, label: string) -> result<_, string>;
+    // Sets the plugin's value under `key` (or with `none`, removes it):
+    // the scene's with no `layer`, else that layer's. Projects save it.
+    // Start keys with the plugin's name (`"my-plugin/note"`), so plugins'
+    // keys don't meet. Since 0.2.1.
+    set-plugin-data: func(key: string, layer: option<u32>, value: option<string>, label: string) -> result<_, string>;
+
+    // Edits of a whole layer, `layer` an index into `document.layers`. Each
+    // fails for a layer that isn't there or was removed, and when it's
+    // made, for one removed since. Since 0.2.2.
+    //
+    // Removes a layer. It keeps its index, empty, so no other layer's
+    // changes.
+    remove-layer: func(layer: u32, label: string) -> result<_, string>;
+    // Adds a copy of a layer, every part of it, named after it.
+    duplicate-layer: func(layer: u32, label: string) -> result<_, string>;
+    // Moves `layer` right above (or below) `target` in the order the
+    // Layers panel shows.
+    move-layer: func(layer: u32, target: u32, above: bool, label: string) -> result<_, string>;
+    // Moves layer `src`'s splats (or meshes) into `dst`, looking as before,
+    // and removes `src`. Both hold splats or both meshes.
+    merge-layer: func(src: u32, dst: u32, label: string) -> result<_, string>;
+    // Renames a layer. Fails for an empty name.
+    set-layer-name: func(layer: u32, name: string, label: string) -> result<_, string>;
+    // Sets a layer's transform, its local space to the scene's:
+    // `translation` x, y, z, `rotation` a quaternion w, x, y, z
+    // (normalized), `scale` x, y, z. Fails for values that aren't finite
+    // or a scale of zero.
+    set-layer-transform: func(layer: u32, translation: list<f32>, rotation: list<f32>, scale: list<f32>, label: string) -> result<_, string>;
+    // Lights a layer with the scene's lights (its relit look) or not.
+    set-layer-relit: func(layer: u32, relit: bool, label: string) -> result<_, string>;
+    // Deletes the splats a splat layer's crop leaves out.
+    apply-crop: func(layer: u32, label: string) -> result<_, string>;
+    // Keeps the first `keep` SH bands (0 to 3) of a splat layer's splats.
+    reduce-sh: func(layer: u32, keep: u8, label: string) -> result<_, string>;
+
+    // Moves the whole scene, every layer's transform: turned by `rotation`
+    // (w, x, y, z), scaled by `scale` (positive), then moved by
+    // `translation` (x, y, z). Since 0.2.2.
+    move-scene: func(rotation: list<f32>, scale: f32, translation: list<f32>, label: string) -> result<_, string>;
+    // Sets the scene's units in a meter (`none`: not known), as measuring
+    // a known length does. Since 0.2.2.
+    set-units: func(per-meter: option<f32>, label: string) -> result<_, string>;
+    // Moves the selected splats (or, with none selected, the active layer)
+    // by `delta`, a 4x4 matrix column by column in the scene's space; with
+    // `soft`, what's within that distance of the selection too, less the
+    // farther it is. An edit like the others, so unlike `commit-transform`
+    // it can be made in a job. Since 0.2.2.
+    move-selection: func(delta: list<f32>, soft: option<f32>, label: string) -> result<_, string>;
+    // Merges groups of splats into one each: group `g` is the next
+    // `sizes[g]` of `splats`, each with a weight (not negative) in
+    // `weights`. A group's first splat takes its row of `merged` (a splat
+    // per group, every list full but `sh-rest`; positions and rotations in
+    // their layer's space), and the others are deleted. With no `sh-rest`,
+    // each group's own are averaged by weight. Fails for a splat past the
+    // end or in two groups. Since 0.2.2.
+    merge-splats: func(splats: list<u32>, sizes: list<u32>, weights: list<f32>, merged: splats, label: string) -> result<_, string>;
+
+    // What `paint-splats` paints with: the Paint brush's settings, made with
+    // its defaults (a green, strength 0.8, flatten 1, opacity left as it
+    // is), with a setter for each. Each setter fails for a number that isn't
+    // finite or is outside its range, and changes nothing then. Since 0.2.2.
+    resource paint {
+        constructor();
+        // The color painted splats move toward (a display color, each
+        // channel 0 to 1), or none to leave their color.
+        set-color: func(color: option<rgb>) -> result<_, string>;
+        // How their color moves toward it: `paint` (toward the color
+        // itself) or `tint` (toward its hue and saturation at each
+        // splat's own brightness, so shading stays). More may come: an
+        // unknown one fails.
+        set-mode: func(mode: string) -> result<_, string>;
+        // How far a fully painted splat moves toward the color and the
+        // opacity, 0 to 1.
+        set-strength: func(strength: f32) -> result<_, string>;
+        // How much of its view-dependent color a fully painted splat
+        // loses, 0 to 1.
+        set-flatten: func(flatten: f32) -> result<_, string>;
+        // The opacity painted splats move toward, as seen (after their
+        // layer's), 0 to 1, or none to leave it. Splats painted invisible
+        // are deleted.
+        set-opacity: func(opacity: option<f32>) -> result<_, string>;
+    }
+
+    // Paints the splats at `splats`, each by its weight (0 to 1) in
+    // `weights`, as a stroke of the Paint brush does: each one's color is
+    // worked out from its own when the edit is made, so the plugin needn't
+    // read it. Fails for weights that don't match `splats` or are outside
+    // 0 to 1. Since 0.2.2.
+    paint-splats: func(splats: list<u32>, weights: list<f32>, paint: borrow<paint>, label: string) -> result<_, string>;
+
+    // Bends the selected splats by a lattice, as the Lattice tool does. The
+    // lattice is a box in the scene, turned by `rotation` (w, x, y, z),
+    // with its minimum corner at `origin` (x, y, z) and `size` (x, y, z,
+    // each positive) long along its own axes. It has `resolution` (x, y, z)
+    // control points along its axes, 2 to 6 each, which at rest are spread
+    // evenly over the box; `points` are where they are moved to, x, y, z
+    // each, in the scene, x varying fastest, then y, then z.
+    // `interpolation` is `smooth` (every point pulls on the whole box) or
+    // `linear` (a point moves only the cells around it). More may come: an
+    // unknown one fails. Since 0.2.2.
+    deform: func(origin: list<f32>, rotation: list<f32>, size: list<f32>, resolution: list<u32>, points: list<f32>, interpolation: string, label: string) -> result<_, string>;
+
+    // Splats named by what they are rather than by index, worked out when
+    // the edit is made: every one, the selected ones, the unselected ones,
+    // those of a layer (an index into `document.layers`), or those whose
+    // bit is set in a mask (bit `i % 32` of word `i / 32` for splat `i`;
+    // bits past the last splat are left out). Since 0.2.2.
+    variant splat-set {
+        all,
+        selected,
+        unselected,
+        layer(u32),
+        mask(list<u32>),
+    }
+
+    // Combines `splats` with the selection as `mode` says, as a `select`
+    // action does, but made in order with the call's other edits. Splats
+    // that can't be selected (hidden, locked, deleted, in a hidden layer)
+    // keep their selection: `all` with `set` selects everything there is
+    // to select, `subtract` nothing, and `unselected` with `set` inverts
+    // the selection. Fails for a layer that isn't there or was removed.
+    // Since 0.2.2.
+    select-set: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
+    // `change-states` for a set of splats. Since 0.2.2.
+    change-set-states: func(splats: splat-set, change: state-change, label: string) -> result<_, string>;
+}
+
+// What a plugin asks of the app that isn't an edit: a notice, another
+// tool, the active layer, a camera move. Asked for during a menu item, a
+// panel's `update` or a tool's call (`input`, `key`, `picked`,
+// `gizmo-moved` and `hits`), done once the call returns, after its
+// edits and actions, in the order asked; asked for at any other time (in
+// a job, say), they fail. Since 0.2.1.
+interface app-control {
+    // How a notice looks: `done` for work finished, `info` for anything
+    // else worth knowing, `error` for what went wrong (shown longest).
+    enum notice {
+        done,
+        info,
+        error,
+    }
+
+    // A notice at the viewport's corner, which also goes in the status
+    // bar: for what the user should see even while looking elsewhere.
+    // Fails for a message over 1000 characters.
+    notify: func(notice: notice, message: string) -> result<_, string>;
+    // Picks the tool named `name` (as the tool strip names it), or with
+    // `none` no tool, as the user would. A name no tool has picks none
+    // and is logged.
+    set-tool: func(name: option<string>) -> result<_, string>;
+    // Makes layer `layer` the active one (not an edit: it isn't undone).
+    // Fails for a layer that isn't there or was removed.
+    set-active-layer: func(layer: u32) -> result<_, string>;
+    // Moves the camera: `frame-scene`, `frame-selection` (the scene with
+    // nothing selected), `toggle-projection` (perspective or
+    // orthographic), or `look-front`, `look-back`, `look-left`,
+    // `look-right`, `look-top` or `look-bottom` (at the camera's target,
+    // from that side). More may come: an unknown one fails.
+    move-camera: func(camera-move: string) -> result<_, string>;
+}
+
+// What a tool asks the host for during one of its calls (`input`, `key`,
+// `picked` and `gizmo-moved`), recorded and acted on once the call
+// returns, as `start-job` is. Asked for at any other time, they fail.
+interface tool-control {
+    use types.{pixel, rgb};
+
+    // How a stroke's hits are shown while it's drawn: painted, as the
+    // app's Paint brush shows its strokes. Colors and opacities are as
+    // seen (display colors, through each layer's color and opacity
+    // settings).
+    record hit-paint {
+        // The color the hits move toward; none leaves their color.
+        color: option<rgb>,
+        // Toward the color's hue and saturation at each splat's own
+        // brightness, so shading stays (the Paint brush's Tint), rather
+        // than toward the color itself.
+        tint: bool,
+        // How far they move toward the color and opacity, 0 to 1.
+        strength: f32,
+        // How much of their view-dependent color they lose, 0 to 1.
+        flatten: f32,
+        // The opacity, 0 to 1, they move toward; none leaves it.
+        opacity: option<f32>,
+        // Only the selected hits are shown painted, for a tool that only
+        // changes the selection's splats.
+        only-selected: bool,
+    }
+
+    // Asks the GPU for the surface seen at `at`: the nearest splat or mesh
+    // there. The answer comes to `tools.picked` with `tag` (the tool's to
+    // choose: e.g. one for hovering, one for a click) a frame or more
+    // later, once the GPU has read it back. One of the tool's picks is
+    // worked on at a time: one asked for meanwhile waits for it, and is
+    // replaced by any asked for after it, so a tool can ask at every move
+    // and hear about where the pointer is now (the replaced one never
+    // answers). Within a call, the last one asked for counts.
+    pick-surface: func(at: pixel, tag: u32) -> result<_, string>;
+    // Shows the hits of the stroke this call begins (a `stroke` with
+    // `purpose: tool` and `begin`) as `paint` says, from step to step,
+    // until it finishes and they go to `tools.hits`. The paint of a
+    // stroke's first step stays for the whole stroke; without it, the
+    // hits aren't shown. Fails for numbers that aren't.
+    preview-hits: func(paint: hit-paint) -> result<_, string>;
+
+    // The handles a gizmo has.
+    flags gizmo-modes {
+        // Arrows and planes that move it.
+        translate,
+        // Rings that turn it.
+        rotate,
+        // Handles that stretch it along an axis or two, and its outer ring
+        // scales it evenly.
+        scale,
+    }
+
+    // Which axes a gizmo's handles follow.
+    enum gizmo-orientation {
+        // Its own: the scene's, turned by its rotation.
+        local,
+        // The scene's.
+        global,
+    }
+
+    // Where a gizmo is: something of this scale, turned by this rotation,
+    // then moved to this translation, in the scene (world space).
+    record gizmo-transform {
+        translation: tuple<f32, f32, f32>,
+        // A quaternion, w, x, y, z (as `document.rotations`); not zero,
+        // and normalized by the host.
+        rotation: tuple<f32, f32, f32, f32>,
+        // Along its own axes; none of them zero, nor within a millionth of
+        // it: a flattened transform can't be dragged back out.
+        scale: tuple<f32, f32, f32>,
+    }
+
+    // A transform gizmo, as the app's Move, Rotate and Scale tools show.
+    record gizmo {
+        transform: gizmo-transform,
+        // At least one.
+        modes: gizmo-modes,
+        orientation: gizmo-orientation,
+    }
+
+    // Shows `gizmo`, replacing the one shown, until the tool hides it,
+    // shows another or is deactivated. The user can drag it: a press on
+    // one of its handles is the gizmo's, not the tool's (`tools.input`
+    // hears nothing more until it's let go), and each move goes to
+    // `tools.gizmo-moved`. The gizmo follows the drag on its own, and
+    // stays where it's let go: the tool needn't show it again. Fails for
+    // numbers that aren't, a zero rotation or scale, no modes, and while
+    // the gizmo is dragged (in `gizmo-moved` before `done`). Within a
+    // call, the last of `show-gizmo` and `hide-gizmo` counts.
+    show-gizmo: func(gizmo: gizmo) -> result<_, string>;
+    // Hides the gizmo, if one is shown. Fails while it's dragged, as
+    // `show-gizmo` does.
+    hide-gizmo: func() -> result<_, string>;
+}
+
+// Work a plugin asks of the GPU, and the ends of its jobs, whose answers
+// come a frame or more later: to `answering.answered`, with the id the
+// request was given. GPU work is asked for during `run-menu-item`, a
+// panel's `update`, `answered` or a tool's `input`, `key`, `picked` or
+// `gizmo-moved`, and made once the call returns (dropped if it fails), on
+// the document as its edits left it; asked for at any other time, it
+// fails. A request is answered whether or not the panel that asked is
+// still shown, or the tool that asked still active. Since 0.2.2.
+interface requests {
+    use types.{shader};
+
+    // How a job ended.
+    variant job-end {
+        // It finished; the message shown for it.
+        done(string),
+        // It failed, and why.
+        failed(string),
+        // The user cancelled it, or the app had to drop it.
+        cancelled,
+    }
+
+    // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`, as
+    // for `select-by-filter`), without selecting them. Returns the
+    // request's id. A filter that doesn't compile keeps none. Fails for
+    // more than 16 requests in one call.
+    ask-hits: func(filter: shader) -> result<u64, string>;
+    // Asks for a number per splat: `shader`'s source defines `fn value(i:
+    // u32) -> f32`, with the same helpers as a filter's. Returns the
+    // request's id.
+    ask-values: func(shader: shader) -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-hits`: the splats
+    // kept, in order, from the `start`th, at most `count` of them (fewer
+    // once the end is reached). Fails for another request's id, and
+    // outside its `answered`.
+    hits: func(id: u64, start: u32, count: u32) -> result<list<u32>, string>;
+    // During `answered` for request `id`, from `ask-values`: the values of
+    // splats `start` to `start + count` (fewer past the last splat),
+    // indexed like the document's splats as the GPU saw them, NaN for
+    // splats that are hidden, locked or deleted. Fails with the shader's
+    // error if it didn't compile, and as `hits` does.
+    values: func(id: u64, start: u32, count: u32) -> result<list<f32>, string>;
+
+    // Asks to hear when the job this call started (`job-control.start-job`,
+    // called first) ends: `answered` is called with the id returned once
+    // it has, after its edit and its GPU work are made, whoever started it
+    // (a menu item, a panel or a tool). Wherever `start-job` can be
+    // called. Fails if the call started no job, or the plugin doesn't
+    // export `answering`.
+    ask-job-ended: func() -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-job-ended`: how the
+    // job ended. Fails as `hits` does.
+    job-ended: func(id: u64) -> result<job-end, string>;
+    // During `answered` for request `id`, from `ask-job-ended`: bytes
+    // `start` to `start + count` of what the job handed back
+    // (`job-control.hand-back`; none if it didn't). Fails as `hits` does.
+    job-result: func(id: u64, start: u32, count: u32) -> result<list<u8>, string>;
+}
+
+// The answers to a plugin's `requests`. Since 0.2.2.
+interface answering {
+    use types.{action};
+    use host.{document};
+
+    // The app answered request `id`: GPU work, or the end of a job. Read
+    // the answer with `requests.hits`, `values`, `job-ended` or
+    // `job-result` (only during this call). Answered like a panel's
+    // `update`: edits, a job and more requests can be asked for. A plugin that asks nothing never has it
+    // called. One function for every kind of answer, which it reads by
+    // calling in: a new kind of request is new `requests` functions, and
+    // this signature never changes.
+    answered: func(id: u64, doc: borrow<document>) -> result<list<action>, string>;
+}
+
+// Viewport tools, shown in the tool strip next to the app's own. While one
+// is active it has the left mouse button in the viewport (Alt + left still
+// orbits): the host sends it what the pointer does, the keys it asked for,
+// the surface points it asked for and the drags of its gizmo, and it
+// answers with actions, a selection stroke for the GPU, and marks to draw.
+interface tools {
+    use types.{action, selection-mode, point, pixel, rgba, line, marker};
+    use host.{document};
+    use panels.{widget, event};
+    use tool-control.{gizmo-transform};
+
+    // Where a tool goes in the tool strip.
+    enum tool-group {
+        select,
+        transform,
+        deform,
+        paint,
+        other,
+    }
+
+    record tool-info {
+        // Passed back to the tool's calls; unique within the plugin.
+        id: string,
+        // Shown in the tool strip, and the undo label of its strokes.
+        name: string,
+        group: tool-group,
+        // A Phosphor icon's name (phosphoricons.com), e.g. "eraser"; none,
+        // or one the app doesn't know, is a puzzle piece.
+        icon: option<string>,
+        // How to use it, one line in the status bar while it's active.
+        hint: option<string>,
+        // A letter, A to Z, that picks the tool; ignored if the app or an
+        // earlier tool has it.
+        shortcut: option<string>,
+        // Whether the shared selection options (mode, whole Gaussian, depth
+        // limit) are shown with it and apply to its strokes.
+        selects: bool,
+        // The keys of its own it hears while it's active (`key`), by name.
+        //
+        // Only while no text field or other widget has the keyboard: those
+        // are the tool's then, and the app doesn't act on them (Delete
+        // doesn't delete the selection, H doesn't hide it, a letter doesn't
+        // pick another tool). It gets them with Shift or Alt held too, but
+        // never with Ctrl (or Cmd): Ctrl+Z, Ctrl+S and the app's other
+        // combos stay the app's. Neither does it get keys while the camera
+        // flies (right drag), where the letters move it.
+        //
+        // Keys go by name, lower case:
+        //   enter, backspace, delete, insert, space, home, end, page-up,
+        //   page-down, arrow-up, arrow-down, arrow-left, arrow-right,
+        //   a to z (but d, which the app's held D has), 0 to 9,
+        //   [ ] - = , . / ;
+        // Escape isn't one: it leaves the tool (calling `deactivate`), as
+        // it leaves the app's own. Neither are Tab, which moves the
+        // keyboard between widgets, and the F keys. A name the app doesn't
+        // know, or doesn't give tools, is left out (and logged). Names
+        // rather than an enum, so the app can offer more keys later
+        // without a new type.
+        keys: list<string>,
+    }
+
+    // What the pointer did.
+    enum pointer-kind {
+        // Moved over the viewport, with no button held (or held since
+        // before the tool was picked).
+        hover,
+        // The left button went down in the viewport.
+        press,
+        // Moved while the button is held.
+        drag,
+        // The button came up: the press is over.
+        release,
+        // Left the viewport (or the app is busy and the tool can't be
+        // used): drop what follows the pointer.
+        leave,
+    }
+
+    record modifiers {
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+    }
+
+    // How the scene is seen.
+    record camera {
+        // World to view and view to clip space, as 4x4 matrices, column by
+        // column (wgpu's clip space: y up, depth 0 to 1).
+        view: list<f32>,
+        proj: list<f32>,
+        // The viewport's size in pixels.
+        size: pixel,
+        // Pixels per point, the UI's unit, to size marks the way the UI is.
+        pixels-per-point: f32,
+    }
+
+    record pointer {
+        kind: pointer-kind,
+        position: pixel,
+        modifiers: modifiers,
+        // The mode the shared selection setting and the held keys pick
+        // (Shift adds, Ctrl subtracts, both intersect), as the app's
+        // selection tools use it.
+        mode: selection-mode,
+        camera: camera,
+    }
+
+    record key-event {
+        // The key's name, as `tool-info.keys` gave it.
+        key: string,
+        // True when it went down (or repeats while held), false when it
+        // came up.
+        pressed: bool,
+        // A press the keyboard repeats while the key is held.
+        repeat: bool,
+        // Shift and Alt; `ctrl` is always false.
+        modifiers: modifiers,
+        // The mode the shared selection setting and the held keys pick,
+        // as for `pointer`.
+        mode: selection-mode,
+        // Where the pointer is over the viewport, if it is.
+        position: option<pixel>,
+        camera: camera,
+    }
+
+    record surface-pick {
+        // As `pick-surface` was given it.
+        tag: u32,
+        // The pixel it was asked for (the pointer may have moved since).
+        at: pixel,
+        // Where the nearest surface seen there is, splats or meshes, in
+        // the scene, as the camera saw it when asked; none if nothing
+        // solid is seen there.
+        point: option<point>,
+    }
+
+    // A shape in the viewport, in pixels, whose splats the GPU finds.
+    variant screen-shape {
+        // Two corners of a box.
+        rect(tuple<pixel, pixel>),
+        // The inside of a closed polygon (even-odd rule), at most 10000
+        // points.
+        lasso(list<pixel>),
+        // Everything within a radius (in pixels) of the segment between
+        // two points: a brush's step from one position to the next.
+        capsule(tuple<pixel, pixel, f32>),
+        // The one splat seen most at a pixel.
+        click(pixel),
+    }
+
+    // What a stroke's hits are for.
+    enum stroke-use {
+        // Combined with the selection: one undoable edit when it finishes.
+        select,
+        // Handed to the tool's `hits` when it finishes.
+        tool,
+    }
+
+    // One step of a stroke: a shape, sent as the pointer moves, whose hits
+    // add up until the step with `finish`. As the app's selection tools
+    // do, a box can be sent again with `begin` at every move, and a brush
+    // send one capsule per move.
+    record stroke {
+        shape: screen-shape,
+        mode: selection-mode,
+        // Drops the stroke's hits so far, starting it again.
+        begin: bool,
+        // The last step: the hits are used.
+        finish: bool,
+        purpose: stroke-use,
+    }
+
+    record path {
+        points: list<pixel>,
+        closed: bool,
+        line-width: f32,
+        color: rgba,
+        // The inside, of a closed path (only convex ones fill right).
+        fill: option<rgba>,
+    }
+
+    record circle {
+        center: pixel,
+        radius: f32,
+        line-width: f32,
+        color: rgba,
+        fill: option<rgba>,
+    }
+
+    // Lines, circles and text over the viewport (`line-width`s in points,
+    // the rest in pixels), or lines and dots in the scene.
+    variant mark {
+        // Through `points`, and back to the first if `closed`.
+        path(path),
+        circle(circle),
+        // Text with its top-left corner at a pixel.
+        text(tuple<pixel, string, rgba>),
+        scene-line(line),
+        scene-marker(marker),
+    }
+
+    // What the tool does about a pointer event, a key, a pick or a drag of
+    // its gizmo.
+    record response {
+        // Done once the call returns, after its edits (`editing`).
+        actions: list<action>,
+        // The next step of a selection stroke.
+        stroke: option<stroke>,
+        // What the tool draws until its next response, which replaces
+        // them. At most 10000.
+        marks: list<mark>,
+    }
+
+    // Asked once, when the plugin loads.
+    tools: func() -> list<tool-info>;
+    // What the pointer did while tool `tool` is active. Asked when it
+    // moves (not every frame), so a tool keeps its own state between
+    // calls. Edits, a job, picks, a preview and a gizmo can be asked for;
+    // an error is shown in the status bar, as it is for the calls below
+    // that answer with a response.
+    input: func(tool: string, pointer: pointer, doc: borrow<document>) -> result<response, string>;
+    // One of its keys went down or up. Answered like `input`: the
+    // response's marks replace the ones drawn, and its stroke goes on the
+    // selection under way.
+    key: func(tool: string, event: key-event, doc: borrow<document>) -> result<response, string>;
+    // The GPU found the surface at a pixel the tool asked about
+    // (`tool-control.pick-surface`), while it's active. Answered like
+    // `input`.
+    picked: func(tool: string, pick: surface-pick, doc: borrow<document>) -> result<response, string>;
+    // The user dragged the gizmo the tool shows (`tool-control.show-gizmo`):
+    // `transform` is where it is now (the one shown, moved, turned or
+    // scaled by the drag). Sent when it moves while it's dragged, with
+    // `done` false, and once more when it's let go, with `done` true, so
+    // the tool can make one undoable edit then. Answered like `input`.
+    gizmo-moved: func(tool: string, transform: gizmo-transform, done: bool, doc: borrow<document>) -> result<response, string>;
+    // The splats a stroke with `purpose: tool` hit, once it finished.
+    // Its edits and `select`s become one undoable edit (named after the
+    // tool if there are several), then its GPU work (`select-by-filter`,
+    // `set-splat-colors`) is done, as a job's is, and its last `status` is
+    // the message shown.
+    hits: func(tool: string, hits: list<u32>, doc: borrow<document>) -> result<list<action>, string>;
+    // Another tool was picked: drop what's half done.
+    deactivate: func(tool: string);
+    // The tool's options, shown above the viewport while it's active (in a
+    // row: keep them short). Asked when it's picked and after each change.
+    options: func(tool: string) -> list<widget>;
+    // The user changed an option.
+    set-option: func(tool: string, event: event);
+    // The tool's settings, kept between sessions as a panel's are (at
+    // most 64 kB), or none. Asked when the app quits.
+    save-tool-settings: func(tool: string) -> option<string>;
+    // Settings saved in an earlier session, handed back when the plugin
+    // loads; the tool's options are asked for again afterwards. They may
+    // be from an older version of the plugin: ignore what doesn't parse.
+    load-tool-settings: func(tool: string, saved: string);
+}
+
+// A tool's marks, asked for outside its calls: what it shows may change
+// with what isn't the pointer's doing (an answer to `answered`, a menu
+// item, an edit or an undo). Since 0.2.2.
+interface tool-marks {
+    use host.{document};
+    use tools.{camera, mark};
+
+    // The marks tool `tool` draws, in place of those drawn, as `camera`
+    // sees the scene; none keeps them. Asked when the tool is picked, and
+    // while it's active after each change to the document (an edit, an
+    // undo) or to the plugin (a call that may change what it shows:
+    // `answered`, a menu item, a panel's event, a press, a key; not a
+    // pointer's move), once that call has returned. Not when only the
+    // camera moves. Nothing can be asked of the app here.
+    marks: func(tool: string, camera: camera, doc: borrow<document>) -> result<option<list<mark>>, string>;
+}
+
+// What happened in the app, told to the plugin whether or not its panels
+// are shown or its tools active: for dropping what it keeps about a
+// document once another is opened, say. Since 0.2.1.
+interface events {
+    // One thing that happened. `kind` says what, and more kinds may come,
+    // so skip those you don't know:
+    // - `opened`: a scene became the document, in place of the one before
+    //   if any; `name`, its file's.
+    // - `closed`: the scene was closed; there's no document now.
+    // - `edited`, `undone`, `redone`: an edit was made, undone or made
+    //   again; `name`, the edit's, as the History panel shows it.
+    // - `saved`: the scene was saved as a project; `name`, natively its
+    //   path, on the web its file name.
+    // - `tool-changed`: another tool became the active one; `name`, its
+    //   name, or none for no tool.
+    record app-event {
+        kind: string,
+        name: option<string>,
+    }
+
+    // What happened since the last call, oldest first, called at the
+    // start of a frame after something did. Nothing can be asked of the
+    // app here (no edits, no jobs): note what's needed, and act on it in
+    // the next call that can.
+    on-events: func(events: list<app-event>);
+}
+
+// The smallest plugin: menu items.
+world plugin {
+    import host;
+    export about;
+    export menus;
+}
+
+// Everything a plugin can export and import. A guest that needs less can
+// use `plugin`, or declare a world of its own from these interfaces: the
+// host looks for each export on its own, and a component imports only the
+// functions it calls (which is what its rights are read from).
+world full-plugin {
+    include plugin;
+    import editing;
+    import job-control;
+    import tool-control;
+    import app-control;
+    import requests;
+    export panels;
+    export tools;
+    export formats;
+    export jobs;
+    export events;
+    export answering;
+    export tool-marks;
+}

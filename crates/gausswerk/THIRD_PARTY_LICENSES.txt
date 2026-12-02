@@ -5,7 +5,7 @@ Gausswerk uses the following crates, grouped by license. Each license's text fol
 Their source is on crates.io (https://crates.io/crates/<name>), except wcmp's five
 crates, which are built from https://github.com/Mistale/wasm-component-model-polyfill
 (the branch fix/export-version-lookup: wcmp 0.1.3 finding exports under a compatible version).
-  MIT License: 439
+  MIT License: 440
   Apache License 2.0: 38
   Unicode License v3: 19
   BSD 3-Clause "New" or "Revised" License: 6
@@ -5614,43 +5614,44 @@ SOFTWARE.
 MIT License
 
 Used by:
-  gausswerk 0.5.0
-  gw-cli 0.5.0
-  gw-core 0.5.0
-  gw-io 0.5.0
-  gw-plugin-api 0.5.0
-  gw-plugin-example 0.5.0
-  gw-plugin-kit 0.5.0
-  gw-plugin-wasm 0.5.0
-  gw-render 0.5.0
-  gw-threads 0.5.0
-  gw-op-collision 0.5.0
-  gw-op-decimate 0.5.0
-  gw-op-meshing 0.5.0
-  gw-plugin-align 0.5.0
-  gw-plugin-attributes 0.5.0
-  gw-plugin-capture 0.5.0
-  gw-plugin-clipboard 0.5.0
-  gw-plugin-crop 0.5.0
-  gw-plugin-decimate 0.5.0
-  gw-plugin-edit-menu 0.5.0
-  gw-plugin-fill 0.5.0
-  gw-plugin-formats 0.5.0
-  gw-plugin-lattice 0.5.0
-  gw-plugin-layers 0.5.0
-  gw-plugin-level 0.5.0
-  gw-plugin-lighting 0.5.0
-  gw-plugin-measure 0.5.0
-  gw-plugin-mesh-to-splats 0.5.0
-  gw-plugin-outer-shell 0.5.0
-  gw-plugin-outliner 0.5.0
-  gw-plugin-paint 0.5.0
-  gw-plugin-primitives 0.5.0
-  gw-plugin-select 0.5.0
-  gw-plugin-similar 0.5.0
-  gw-plugin-splats-to-mesh 0.5.0
-  gw-plugin-transform 0.5.0
-  gw-plugin-view-menu 0.5.0
+  gausswerk 0.6.0
+  gw-cli 0.6.0
+  gw-core 0.6.0
+  gw-io 0.6.0
+  gw-plugin-api 0.6.0
+  gw-plugin-example 0.6.0
+  gw-plugin-kit 0.6.0
+  gw-plugin-wasm 0.6.0
+  gw-render 0.6.0
+  gw-threads 0.6.0
+  gw-op-collision 0.6.0
+  gw-op-decimate 0.6.0
+  gw-op-meshing 0.6.0
+  gw-plugin-align 0.6.0
+  gw-plugin-attributes 0.6.0
+  gw-plugin-capture 0.6.0
+  gw-plugin-clipboard 0.6.0
+  gw-plugin-crop 0.6.0
+  gw-plugin-decimate 0.6.0
+  gw-plugin-edit-menu 0.6.0
+  gw-plugin-fill 0.6.0
+  gw-plugin-formats 0.6.0
+  gw-plugin-lattice 0.6.0
+  gw-plugin-layers 0.6.0
+  gw-plugin-level 0.6.0
+  gw-plugin-lighting 0.6.0
+  gw-plugin-linked 0.6.0
+  gw-plugin-measure 0.6.0
+  gw-plugin-mesh-to-splats 0.6.0
+  gw-plugin-outer-shell 0.6.0
+  gw-plugin-outliner 0.6.0
+  gw-plugin-paint 0.6.0
+  gw-plugin-primitives 0.6.0
+  gw-plugin-select 0.6.0
+  gw-plugin-similar 0.6.0
+  gw-plugin-splats-to-mesh 0.6.0
+  gw-plugin-transform 0.6.0
+  gw-plugin-view-menu 0.6.0
   accesskit 0.24.1
   accesskit_atspi_common 0.18.1
   accesskit_consumer 0.35.0
