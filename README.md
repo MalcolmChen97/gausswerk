@@ -3,9 +3,11 @@
 A modular toolbox for viewing, cleaning up and editing Gaussian splats, with ordinary
 meshes alongside them. Runs on Windows and Linux, and in the browser.
 
-<!-- TODO: demo GIF. Save it as docs/media/demo.gif and replace this comment with:
-<p align="center"><img src="docs/media/demo.gif" alt="Cleaning up a splat scan in Gausswerk" width="960"></p>
--->
+<p align="center"><img src="docs/media/demo.webp" alt="Isolating a backpack from a splat scan in Gausswerk (4× speed)" width="784"></p>
+
+<p align="center"><i>The full minute, at normal speed with notes:</i></p>
+
+https://github.com/user-attachments/assets/22b3054f-073f-4627-bd2a-ebb9e67fbb37
 
 **[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)**
 
