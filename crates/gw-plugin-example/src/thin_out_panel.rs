@@ -36,8 +36,7 @@ impl Panel for ThinOutPanel {
         "Thin Out"
     }
 
-    /// Listed with the operations that process splats (Decimate) in the
-    /// Splats menu.
+    /// On the rail with the operations that clean splats up (Decimate).
     fn role(&self) -> Role {
         Role::CleanUp
     }
@@ -46,7 +45,7 @@ impl Panel for ThinOutPanel {
         icons::MAGIC_WAND
     }
 
-    /// Set up and run now and then: a command (Splats → Thin Out…) opened
+    /// Set up and run now and then: a command (Clean up ▸ Thin Out…) opened
     /// in place of the sections, rather than a page of its own.
     fn is_dialog(&self) -> bool {
         true

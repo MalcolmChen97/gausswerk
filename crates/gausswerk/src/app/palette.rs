@@ -618,7 +618,7 @@ impl GausswerkApp {
             .checked(view.view_cube),
             Entry::app(
                 "Hide Panels",
-                "Window menu",
+                "View menu",
                 icons::CORNERS_OUT,
                 AppCommand::HidePanels,
             )

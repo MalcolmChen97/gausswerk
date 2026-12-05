@@ -215,7 +215,7 @@ fn the_ui_explains_itself() {
 }
 
 /// The column's context area shows the sections until a page or a command
-/// opens in their place: from the Window menu, the palette or a plugin.
+/// opens in their place: from a menu, the palette or a plugin.
 /// Closing it, or asking for a section, brings the sections back. While the
 /// panels are hidden, what's open floats as a window.
 #[test]
@@ -627,10 +627,10 @@ fn every_theme_renders() {
     }
 }
 
-/// There's no Navigate tool: the app starts on Box Select, the camera moves
-/// with the other buttons, and its options are in the tool strip.
+/// There's no Navigate tool: the app starts on Box Select, and the camera
+/// moves with the other buttons.
 #[test]
-fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
+fn the_app_starts_on_box_select() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -651,23 +651,6 @@ fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
     settle(&mut harness);
     assert!(selected(&harness) > 0);
     assert_eq!(harness.state().camera.yaw, yaw);
-
-    // The popup has the standard views.
-    let tops = |harness: &Harness<'_, GausswerkApp>| harness.query_all_by_label("Top").count();
-    let docked = tops(&harness);
-    harness.get_by_label("Camera options").click();
-    harness.run_steps(2);
-    assert_eq!(tops(&harness), docked + 1);
-    // The popup's is the last one.
-    harness.query_all_by_label("Top").last().unwrap().click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness.state().camera.pitch,
-        std::f32::consts::FRAC_PI_2,
-        "not looking down from the top"
-    );
-    // Still open, for the next view.
-    assert_eq!(tops(&harness), docked + 1);
 }
 
 #[test]
@@ -732,41 +715,40 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     assert!(harness.query_by_label("Undo").is_none());
 }
 
+/// The options bar holds only the active tool's options: the view's
+/// settings are in the View menu, the camera's in View and Preferences, and
+/// the rail has only the roles and pinned commands.
 #[test]
-fn view_toggles_sit_in_the_options_bar_for_every_tool() {
+fn the_options_bar_holds_only_the_tools_options() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // Shown while navigating and with a tool that has many options.
-    for tool_key in [None, Some(Key::Q)] {
-        if let Some(k) = tool_key {
-            key(&mut harness, k, Modifiers::NONE);
-        }
-        let before = harness.state().shared.view_settings.clone();
-        let projection = harness.state().camera.projection;
-        for label in [
-            "Grid",
-            "Origin axes",
-            "View cube",
-            "Mip-Splatting filter (M)",
-            "Splat rings (O)",
-            "Orthographic (5)",
-        ] {
-            harness.get_by_label(label).click();
-            harness.step();
-        }
-        let after = &harness.state().shared.view_settings;
-        assert_ne!(after.grid, before.grid);
-        assert_ne!(after.origin_axes, before.origin_axes);
-        assert_ne!(after.view_cube, before.view_cube);
-        assert_ne!(after.mip_filter, before.mip_filter);
-        assert_ne!(after.rings, before.rings);
-        assert_ne!(harness.state().camera.projection, projection);
-        let rings = after.rings;
-        key(&mut harness, Key::O, Modifiers::NONE);
-        assert_ne!(harness.state().shared.view_settings.rings, rings);
+    harness.run_steps(2);
+    for gone in [
+        "Grid",
+        "Splat rings (O)",
+        "Camera options",
+        "Frame scene (Home)",
+    ] {
+        assert!(harness.query_by_label(gone).is_none(), "{gone}");
     }
+    // Box Select's options, as icons named in their tooltips.
+    let whole = harness.state().shared.selection_settings.whole_gaussian;
+    harness.get_by_label("Whole Gaussian").click();
+    harness.step();
+    assert_ne!(
+        harness.state().shared.selection_settings.whole_gaussian,
+        whole
+    );
+    shot(&mut harness, "options_bar");
+    // The overlays from the View menu.
+    let grid = harness.state().shared.view_settings.grid;
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    harness.get_by_label("Grid").click();
+    harness.step();
+    assert_ne!(harness.state().shared.view_settings.grid, grid);
 }
 
 /// A tool that takes Delete for itself before the app's shortcuts
@@ -1029,9 +1011,34 @@ fn the_instruction_line_and_controls_list_the_tools_keys() {
     );
     shot(&mut harness, "instruction_line");
     harness.state_mut().windows.controls = true;
-    harness.step();
+    harness.run_steps(3);
     harness.get_by_label("Lattice (the active tool)");
     harness.get_by_label("Step back");
+    // Centered, with room around it.
+    let ctx = harness.ctx.clone();
+    let centered = |harness: &Harness<'_, GausswerkApp>| {
+        let screen = ctx.content_rect();
+        let id = harness.state().controls_window_id();
+        let window = ctx
+            .memory(|m| m.area_rect(id))
+            .expect("the Controls window");
+        assert!(
+            screen.shrink(40.0).contains_rect(window)
+                && (window.center() - screen.center()).length() < 2.0,
+            "{window:?} in {screen:?}"
+        );
+    };
+    centered(&harness);
+    shot(&mut harness, "controls");
+    // Opened again, centered on the screen as it is now; side by side on a
+    // wide one.
+    harness.set_size(egui::vec2(1500.0, 900.0));
+    harness.state_mut().windows.controls = false;
+    harness.step();
+    harness.state_mut().windows.controls = true;
+    harness.run_steps(3);
+    centered(&harness);
+    shot(&mut harness, "controls_wide");
 }
 
 /// A command's card: Cancel before a run; after one, "Applied", Done, and

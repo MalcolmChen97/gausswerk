@@ -1,17 +1,13 @@
-//! The tool strip on the viewport's left edge, the options bar above the
+//! The rail on the viewport's left edge, the options bar above the
 //! viewport, the instruction line's text and the Controls window.
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
-use gw_plugin_api::{
-    Asker, CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, icons,
-};
+use gw_plugin_api::{Asker, Menu, SelectionSettings, SharedOptions, icons};
 use gw_plugin_kit::widgets;
-use gw_render::{OrbitCamera, Projection};
 
 use super::rail::Member;
 use super::{GausswerkApp, menus, tool_keys};
-use crate::viewport::ViewSettings;
 
 /// Tool strip buttons, in points.
 pub(super) const STRIP_BUTTON: f32 = 28.0;
@@ -63,36 +59,20 @@ impl GausswerkApp {
             .show(ui, |ui| self.tool_strip(ui));
     }
 
-    /// The roles' buttons ([`super::rail`]); view buttons at the bottom.
-    /// The view buttons are laid out first so they keep their place; the
-    /// roles scroll in the space above them when the window is too short for
-    /// all.
+    /// The roles' buttons and the pinned commands ([`super::rail`]),
+    /// scrolling when the window is too short for all.
     fn tool_strip(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            if strip_button(ui, self.windows.controls, icons::QUESTION, "Controls (F1)").clicked() {
-                self.windows.controls ^= true;
-            }
-            if strip_button(ui, false, icons::FRAME_CORNERS, "Frame scene (Home)").clicked() {
-                self.frame_scene();
-            }
-            // Here rather than in the options bar, whose room is the tools'.
-            let camera = strip_button(ui, false, icons::CAMERA, "Camera options");
-            egui::Popup::menu(&camera)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .layout(egui::Layout::top_down(egui::Align::Min))
-                .show(|ui| self.camera_options(ui));
-            ui.add(strip_separator());
-            egui::ScrollArea::vertical()
-                .id_salt("tool strip")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        chosen = self.role_buttons(ui);
-                    });
-                });
-        });
+        let chosen = egui::ScrollArea::vertical()
+            .id_salt("tool strip")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    self.role_buttons(ui)
+                })
+                .inner
+            })
+            .inner;
         match chosen {
             Some(Member::Tool(i)) => self.set_tool(Some(i)),
             Some(Member::Command(title)) => self.show_panel(&title),
@@ -100,52 +80,23 @@ impl GausswerkApp {
         }
     }
 
-    /// The active tool's name and options: the shared ones it uses first,
-    /// then its own.
+    /// The active tool's options: the shared ones it uses first, then its
+    /// own. Nothing else: the tool is the rail's filled button, how to use
+    /// it the instruction line, and the view's settings are in View.
     ///
     /// One row that scrolls sideways if it doesn't fit: wrapping would change
     /// the bar's height, and so move the viewport, when the tool changes.
-    ///
-    /// The view toggles keep the bar's right end; the options scroll in the
-    /// room left of them.
     fn options_bar(&mut self, ui: &mut egui::Ui) {
-        // The toggles first, right-aligned in one row's height (centered in
-        // it, as the options are).
-        let mut row = ui.available_rect_before_wrap();
-        row.max.y = row.min.y + BAR_HEIGHT;
-        let mut right = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(row)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        view_toggles(&mut right, &mut self.shared.view_settings, &mut self.camera);
-        let toggles = right.min_rect();
-        // The options in the rest, laid out as in the bar itself: a scroll
-        // area squeezed to the row's height would put its scroll bar over
-        // the widgets.
-        let mut rest = ui.available_rect_before_wrap();
-        rest.max.x = toggles.left() - ui.spacing().item_spacing.x;
-        let mut left = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rest)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
         egui::ScrollArea::horizontal()
             .id_salt("tool options")
-            .show(&mut left, |ui| ui.horizontal(|ui| self.options_row(ui)));
-        ui.advance_cursor_after_rect(left.min_rect() | toggles);
+            .show(ui, |ui| ui.horizontal(|ui| self.options_row(ui)));
     }
 
     fn options_row(&mut self, ui: &mut egui::Ui) {
         // Fits icon buttons, so the bar is as high for every tool.
         ui.set_min_height(BAR_HEIGHT);
         ui.spacing_mut().slider_width = 90.0;
-        if self.target.editing_axes {
-            title(ui, icons::COMPASS, "Edit Axes");
-            ui.label(RichText::new("Turns the selection's local axes, not the splats.").weak());
-            return;
-        }
-        let Some(i) = self.active_tool else {
+        let Some(i) = self.active_tool.filter(|_| !self.target.editing_axes) else {
             return;
         };
         let has_selection = self.shared.counts.selected > 0;
@@ -153,24 +104,31 @@ impl GausswerkApp {
         let (camera, busy, target) = (self.camera_focus(), self.busy(), self.transform_target());
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
-        title(ui, tool.icon(), tool.name());
         let shared = tool.shared_options();
+        // A line between groups, not before the first.
+        let mut groups = 0;
+        let mut group = |ui: &mut egui::Ui| {
+            if groups > 0 {
+                ui.separator();
+            }
+            groups += 1;
+        };
         if shared.selection_mode || shared.whole_gaussian {
-            ui.separator();
+            group(ui);
             selection_mode_ui(ui, &mut self.shared.selection_settings, shared);
         }
         if shared.depth_limit {
-            ui.separator();
+            group(ui);
             depth_limit_ui(ui, &mut self.shared.selection_settings.depth, distance);
         }
         let mut auto_axes = false;
         if shared.orientation {
-            ui.separator();
+            group(ui);
             auto_axes =
                 widgets::orientation_row(ui, &mut self.shared.transform_settings, has_selection);
         }
         if shared.soft_selection {
-            ui.separator();
+            group(ui);
             widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
         // What it asks for is done with the panels' and menu items', at the
@@ -180,48 +138,15 @@ impl GausswerkApp {
                 self.shared
                     .context(doc, busy, target, camera, &mut self.frame_actions);
             editor.set_asker(Some(Asker::Tool(i)));
-            separated(ui, |ui| tool.options_ui(ui, &mut editor));
+            if groups > 0 {
+                separated(ui, |ui| tool.options_ui(ui, &mut editor));
+            } else {
+                tool.options_ui(ui, &mut editor);
+            }
         }
         if auto_axes {
             self.set_local_axes(None);
         }
-    }
-
-    /// The camera's options, in a popup from the tool strip.
-    fn camera_options(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Camera").strong());
-        // (Orthographic is a toggle at the options bar's right end.)
-        if self.camera.projection == Projection::Perspective {
-            let mut fov = self.camera.fov_y.to_degrees();
-            let slider =
-                egui::Slider::new(&mut fov, super::MIN_FOV_DEGREES..=super::MAX_FOV_DEGREES)
-                    .suffix("°")
-                    .text("FOV");
-            if ui
-                .add(slider)
-                .on_hover_text("Vertical field of view.")
-                .changed()
-            {
-                self.camera.fov_y = fov.to_radians();
-            }
-        }
-        // Buttons rather than a submenu: the popup stays open, so several
-        // views can be tried in a row.
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(240.0);
-            for side in StandardView::ALL {
-                let keys = ui.ctx().format_shortcut(&side.shortcut());
-                if ui.button(side.label()).on_hover_text(keys).clicked() {
-                    self.move_camera(CameraMove::Look(side));
-                }
-            }
-        });
-        ui.add(
-            egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
-                .logarithmic(true)
-                .text("Fly speed"),
-        )
-        .on_hover_text("The wheel changes it while flying.");
     }
 
     /// The instruction line: how to use what's active with the mouse and
@@ -260,6 +185,11 @@ impl GausswerkApp {
         keys
     }
 
+    /// The Controls window's id, new each time it opens.
+    pub(super) fn controls_window_id(&self) -> egui::Id {
+        egui::Id::new(("Controls", self.windows.controls_opened))
+    }
+
     /// Every mouse and key control, in a window (Help → Controls, F1).
     pub(super) fn controls_window(&mut self, ctx: &egui::Context) {
         let tools: Vec<(String, String)> = self
@@ -288,114 +218,152 @@ impl GausswerkApp {
             .partition(|(menu, ..)| *menu == Menu::View);
         let [view_keys, commands] = [view_keys, commands]
             .map(|rows| rows.into_iter().map(|(_, k, n)| (k, n)).collect::<Vec<_>>());
-        egui::Window::new("Controls")
-            .open(&mut self.windows.controls)
-            .resizable(false)
-            // Wide enough for the longest line, so nothing gets cut off.
-            .min_width(640.0)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                let section = |ui: &mut egui::Ui, name: &str, rows: &[(&str, &str)]| {
-                    ui.label(RichText::new(name).strong());
-                    egui::Grid::new(name)
-                        .num_columns(2)
-                        .spacing([16.0, 2.0])
-                        .show(ui, |ui| {
-                            for (keys, action) in rows {
-                                ui.label(RichText::new(*keys).monospace());
-                                ui.label(*action);
-                                ui.end_row();
-                            }
-                        });
-                    ui.add_space(6.0);
-                };
-                section(
-                    ui,
-                    "Camera",
-                    &[
-                        ("Middle drag", "Orbit, whatever tool is active"),
-                        ("Shift + middle drag", "Pan"),
-                        ("Ctrl + middle drag", "Zoom"),
-                        ("Middle click", "Focus on the point under the cursor"),
-                        (
-                            "Alt + left",
-                            "Same as the middle button (mice without one, laptops)",
-                        ),
-                        (
-                            "Right drag",
-                            "Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed",
-                        ),
-                        (
-                            "Tab while flying",
-                            "Walk: Space jump, Ctrl crouch, E take off, wheel = size",
-                        ),
-                        (
-                            "Wheel",
-                            "Zoom (towards the cursor with Zoom to the cursor, View menu)",
-                        ),
-                        (
-                            "View cube",
-                            "Click a face: look from that side; drag: orbit",
-                        ),
-                    ]
-                    .into_iter()
-                    // The View menu items' shortcuts (framing, standard views).
-                    .chain(view_keys.iter().map(|(k, n)| (k.as_str(), n.as_str())))
-                    .collect::<Vec<_>>(),
-                );
-                let mut tool_rows = vec![(
-                    "Esc",
-                    "Cancel the drag, then the tool's edit (the tool stays active)",
-                )];
-                tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
-                tool_rows.push((
-                    "Q again / Shift+Q",
-                    "Next / previous selection tool (tools sharing a key take turns)",
-                ));
-                tool_rows.push(("D (hold)", "Edit the selection's local axes"));
-                section(ui, "Tools", &tool_rows);
-                if let Some((name, rows)) = &active
-                    && !rows.is_empty()
-                {
-                    let rows: Vec<_> = rows.iter().map(|(k, a)| (k.as_str(), a.as_str())).collect();
-                    section(ui, &format!("{name} (the active tool)"), &rows);
-                }
-                let mut editing = vec![
-                    ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-                    ("Right click", "Edit menu, and Frame Selection"),
-                    (
-                        "Shift / Ctrl",
-                        "While selecting: add / subtract (both: intersect)",
-                    ),
-                    (
-                        "Click (Box, Lasso)",
-                        "Select the splat seen there; again: the one behind",
-                    ),
-                    ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
-                    (
-                        "Ctrl+K / Ctrl+Shift+P",
-                        "Find any command, tool or panel by name",
-                    ),
-                    ("Ctrl+Space", "Hide the panels, or show them again"),
-                ];
-                // The other menu items' shortcuts (clipboard, selection, plugins').
-                editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));
-                section(ui, "Editing", &editing);
+        let camera: Vec<(&str, &str)> = CAMERA_CONTROLS
+            .iter()
+            .copied()
+            // The View menu items' shortcuts (framing, standard views).
+            .chain(view_keys.iter().map(|(k, n)| (k.as_str(), n.as_str())))
+            .collect();
+        let mut tool_rows = vec![(
+            "Esc",
+            "Cancel the drag, then the tool's edit (the tool stays active)",
+        )];
+        tool_rows.extend(tools.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+        tool_rows.push((
+            "Q again / Shift+Q",
+            "Next / previous selection tool (tools sharing a key take turns)",
+        ));
+        tool_rows.push(("D (hold)", "Edit the selection's local axes"));
+        let active = active
+            .as_ref()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(name, rows)| {
+                let rows: Vec<_> = rows.iter().map(|(k, a)| (k.as_str(), a.as_str())).collect();
+                (format!("{name} (the active tool)"), rows)
             });
+        let mut editing = vec![
+            ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+            ("Right click", "Edit menu, and Frame Selection"),
+            (
+                "Shift / Ctrl",
+                "While selecting: add / subtract (both: intersect)",
+            ),
+            (
+                "Click (Box, Lasso)",
+                "Select the splat seen there; again: the one behind",
+            ),
+            ("Ctrl+S / Ctrl+Shift+S", "Save project / save as"),
+            (
+                "Ctrl+K / Ctrl+Shift+P",
+                "Find any command, tool or panel by name",
+            ),
+            ("Ctrl+Space", "Hide the panels, or show them again"),
+        ];
+        // The other menu items' shortcuts (clipboard, selection, plugins').
+        editing.extend(commands.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+        // Centered when it opens, with room around it: taller than that, it
+        // scrolls. Side by side when there's room, the sections fit more often.
+        let room = ctx.content_rect().shrink(CONTROLS_MARGIN);
+        // (egui's windows keep where they were, also through `current_pos`
+        // while their title bar is the handle to drag them by.)
+        if self.windows.controls && !self.windows.controls_shown {
+            self.windows.controls_opened += 1;
+        }
+        self.windows.controls_shown = self.windows.controls;
+        let two_columns = room.width() >= 2.0 * CONTROLS_COLUMN + 24.0;
+        let window = egui::Window::new("Controls")
+            .id(self.controls_window_id())
+            .open(&mut self.windows.controls)
+            // As large as its content, which scrolls past the room.
+            .auto_sized()
+            .collapsible(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(room.center())
+            .constrain_to(room);
+        window.show(ctx, |ui| {
+            let section = |ui: &mut egui::Ui, name: &str, rows: &[(&str, &str)]| {
+                ui.label(RichText::new(name).strong());
+                egui::Grid::new(name)
+                    .num_columns(2)
+                    .spacing([16.0, 2.0])
+                    .show(ui, |ui| {
+                        for (keys, action) in rows {
+                            ui.label(RichText::new(*keys).monospace());
+                            ui.label(*action);
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(6.0);
+            };
+            let first = |ui: &mut egui::Ui| {
+                section(ui, "Camera", &camera);
+                section(ui, "Tools", &tool_rows);
+            };
+            let second = |ui: &mut egui::Ui| {
+                if let Some((name, rows)) = &active {
+                    section(ui, name, rows);
+                }
+                section(ui, "Editing", &editing);
+            };
+            // The window's title bar and margins.
+            let chrome = 2.0 * ui.spacing().interact_size.y + 16.0;
+            egui::ScrollArea::vertical()
+                .max_height(room.height() - chrome)
+                .show(ui, |ui| {
+                    if two_columns {
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(first);
+                            ui.add_space(24.0);
+                            ui.vertical(second);
+                        });
+                    } else {
+                        // Wide enough for the longest line, so nothing gets cut off.
+                        ui.set_min_width(CONTROLS_COLUMN);
+                        first(ui);
+                        second(ui);
+                    }
+                });
+        });
     }
 }
 
-/// A line between the tool strip's groups, tighter than egui's.
+/// The camera's controls, before the View menu's keys.
+const CAMERA_CONTROLS: &[(&str, &str)] = &[
+    ("Middle drag", "Orbit, whatever tool is active"),
+    ("Shift + middle drag", "Pan"),
+    ("Ctrl + middle drag", "Zoom"),
+    ("Middle click", "Focus on the point under the cursor"),
+    (
+        "Alt + left",
+        "Same as the middle button (mice without one, laptops)",
+    ),
+    (
+        "Right drag",
+        "Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed",
+    ),
+    (
+        "Tab while flying",
+        "Walk: Space jump, Ctrl crouch, E take off, wheel = size",
+    ),
+    (
+        "Wheel",
+        "Zoom (towards the cursor with Zoom to the cursor, View menu)",
+    ),
+    (
+        "View cube",
+        "Click a face: look from that side; drag: orbit",
+    ),
+];
+
+/// The room the Controls window leaves around it, at least.
+const CONTROLS_MARGIN: f32 = 48.0;
+
+/// The width of a column of the Controls window: its longest line's.
+const CONTROLS_COLUMN: f32 = 640.0;
+
+/// A line between the rail's groups, tighter than egui's.
 pub(super) fn strip_separator() -> egui::Separator {
     egui::Separator::default().spacing(4.0)
-}
-
-/// A tool strip button: an icon, with `label` as its tooltip and its
-/// accessible name.
-fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> egui::Response {
-    strip_button_with(ui, selected, icon, label, |ui| {
-        ui.label(label);
-    })
 }
 
 /// A tool strip button with the tooltip `tooltip` draws; `label` is its
@@ -436,52 +404,6 @@ pub(super) fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, la
     }
 }
 
-/// The viewport toggles at the options bar's right end, right to left:
-/// the splat rings and Mip-Splatting filter, the overlays, then the projection.
-fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCamera) {
-    let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
-        let response = widgets::icon_toggle(ui, *on, icon, label);
-        if response.clicked() {
-            *on ^= true;
-        }
-        response
-    };
-    toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
-        .on_hover_text(ViewSettings::RINGS_HELP);
-    toggle(
-        ui,
-        &mut view.mip_filter,
-        icons::WAVE_SINE,
-        "Mip-Splatting filter (M)",
-    )
-    .on_hover_text(ViewSettings::MIP_FILTER_HELP);
-    ui.separator();
-    toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
-        .on_hover_text("Click a face to look from that side; drag to orbit.");
-    toggle(
-        ui,
-        &mut view.origin_axes,
-        icons::VECTOR_THREE,
-        "Origin axes",
-    )
-    .on_hover_text("The world X, Y and Z axes at the origin.");
-    toggle(ui, &mut view.grid, icons::GRID_FOUR, "Grid")
-        .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
-    ui.separator();
-    let ortho = camera.projection == Projection::Orthographic;
-    if widgets::icon_toggle(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)")
-        .on_hover_text("Off: perspective.")
-        .clicked()
-    {
-        camera.toggle_projection();
-    }
-    ui.separator();
-}
-
-fn title(ui: &mut egui::Ui, icon: &str, name: &str) {
-    ui.label(RichText::new(format!("{icon} {name}")).strong());
-}
-
 /// Runs `add_contents` after a separator, drawn only if it added anything
 /// (so tools without options leave no dangling line).
 fn separated(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
@@ -507,12 +429,20 @@ fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, shared
     if shared.selection_mode {
         widgets::selection_mode(ui, &mut settings.mode, true);
     }
-    if shared.whole_gaussian {
-        ui.checkbox(&mut settings.whole_gaussian, "Whole Gaussian")
-            .on_hover_text(
-                "Select every splat (and mesh face) the shape touches, not only those whose \
+    if shared.whole_gaussian
+        && widgets::icon_toggle(
+            ui,
+            settings.whole_gaussian,
+            icons::CIRCLE_HALF,
+            "Whole Gaussian",
+        )
+        .on_hover_text(
+            "Select every splat (and mesh face) the shape touches, not only those whose \
                  center is inside.",
-            );
+        )
+        .clicked()
+    {
+        settings.whole_gaussian ^= true;
     }
 }
 

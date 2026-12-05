@@ -43,7 +43,7 @@ only.
   double-click fits it to the tree again; the column's edge sets its width. While the
   panels are hidden (Ctrl+Space), what's open floats as a window. Workspaces, Reset
   Layout, Ctrl+Page Up/Down and the Scene panel are gone: its camera and render options
-  are in the View menu and the options bar. The Transform section is now Placement.
+  are in the View menu. The Transform section is now Placement.
 - **The Scene object**, the tree's first row: its header says what the scene holds, and
   its sections are the lighting, which was the Lighting panel: Environment, Sun, Relight
   (with Bake Lighting), Contact Shadows and Exposure. The sun, relighting and contact
@@ -74,6 +74,10 @@ only.
   the active tool does with the mouse and keys (while flying or walking, the camera's). The
   selection bar sits above it, and toasts above that. Plugins' messages in passing
   (`set_status`: "Copied 3 splats") show in one toast that the next replaces.
+- **The options bar holds only the active tool's options**, Whole Gaussian among them as an
+  icon. The view toggles at its right end are in the View menu, and the rail's Controls,
+  Frame Scene and camera buttons are gone: Controls is in Help (F1), framing and the
+  standard views are in View, the fly speed is in Preferences.
 - **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
   settings: fly speed, eye height, look and orbit speed, zoom to the cursor, smoothing
   and inverted look.

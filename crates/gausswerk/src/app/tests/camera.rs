@@ -497,10 +497,7 @@ fn view_menu_items_and_their_keys() {
     // (Like any click in a menu, it closes the menu.)
     harness.get_by_label("View").click();
     harness.run_steps(2);
-    // (The options bar has an Orthographic toggle button too.)
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Orthographic (5)")
-        .click();
+    harness.get_by_label("Orthographic (5)").click();
     harness.step();
     assert_eq!(harness.state().camera.projection, Projection::Orthographic);
 

@@ -101,7 +101,7 @@ pub trait Tool {
         None
     }
 
-    /// The tool strip's icon: one of [`icons`].
+    /// The rail's icon: one of [`icons`].
     fn icon(&self) -> &str {
         icons::WRENCH
     }
@@ -789,7 +789,7 @@ pub trait Panel {
         scene && !self.is_dialog() && !self.in_properties()
     }
 
-    /// Shown before its title in the Window menu, the rail's flyouts and the
+    /// Shown before its title in the View menu, the rail's flyouts and the
     /// command palette: one of [`icons`]. By default a puzzle piece, or for a
     /// panel written for categories, its category's.
     fn icon(&self) -> &str {

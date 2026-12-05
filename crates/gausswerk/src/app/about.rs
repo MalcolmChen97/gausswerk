@@ -12,6 +12,10 @@ pub(super) struct HelpWindows {
     pub(super) preferences: bool,
     /// Controls (Help → Controls, F1).
     pub(super) controls: bool,
+    /// Whether Controls was shown last frame, and how many times it has
+    /// opened: each opening is a new window, centered and sized afresh.
+    pub(super) controls_shown: bool,
+    pub(super) controls_opened: u32,
     /// About Gausswerk.
     pub(super) about: bool,
     /// Licenses.

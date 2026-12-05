@@ -234,7 +234,7 @@ impl Panel for HeightPanel {
         icons::SLIDERS_HORIZONTAL
     }
 
-    /// A selection operation: a floating dialog (Splats → Height Filter…).
+    /// A selection operation: a command (Transform ▸ Height Filter…).
     fn is_dialog(&self) -> bool {
         true
     }

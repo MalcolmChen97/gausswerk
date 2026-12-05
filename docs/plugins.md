@@ -360,7 +360,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` says something in passing, in one notice the next replaces |
-| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
+| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the rail does; `ctx.active_tool()` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
 ### Answers that come later

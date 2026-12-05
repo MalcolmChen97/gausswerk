@@ -1,6 +1,6 @@
 //! What's open in the context area instead of the sections: a command, a
 //! dialog panel ([`gw_plugin_api::Panel::is_dialog`]) set up and run now and
-//! then, such as Decimate, brought up from the Splats menu or the command
+//! then, such as Decimate, brought up from the rail or the command
 //! palette; or a page (`column.rs`). One is open at a time: opening another
 //! closes it. While the panels are hidden it floats as a window.
 //!

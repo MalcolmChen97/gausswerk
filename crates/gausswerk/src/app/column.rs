@@ -10,7 +10,8 @@
 //! - the open command: a dialog panel ([`gw_plugin_api::Panel::is_dialog`])
 //!   under its title, with its footer (`dialogs.rs`);
 //! - a page: a panel that's neither a section nor a dialog, or the history,
-//!   opened from the Window menu or the palette under its title.
+//!   opened from the View menu (Edit for the history) or the palette under
+//!   its title.
 //!
 //! There are no layouts to arrange: what the context area shows follows the
 //! active object and what was opened. While the panels are hidden, the open
@@ -50,7 +51,7 @@ impl Page {
         }
     }
 
-    /// Shown before its title in the Window menu and the palette.
+    /// Shown before its title in the palette.
     pub fn icon<'a>(&self, panels: &'a [PanelInfo]) -> &'a str {
         match self {
             Self::History => icons::CLOCK_COUNTER_CLOCKWISE,
