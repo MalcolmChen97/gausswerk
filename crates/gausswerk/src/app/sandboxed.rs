@@ -979,11 +979,16 @@ impl GausswerkApp {
     fn report_installed(&mut self, installed: Result<Installed, String>) {
         match installed {
             Ok(Installed::Started(plugin)) => {
-                self.status = format!("Installed and loaded the plugin {}.", plugin.name());
+                self.say(format!(
+                    "Installed and loaded the plugin {}.",
+                    plugin.name()
+                ));
                 self.register_late(*plugin);
             }
             Ok(Installed::Waiting(name)) => {
-                self.status = format!("Installed the plugin {name}: it loads once you allow it.");
+                self.say(format!(
+                    "Installed the plugin {name}: it loads once you allow it."
+                ));
             }
             Ok(Installed::Refused(name)) => self.notify(
                 Notice::Info,
@@ -993,7 +998,7 @@ impl GausswerkApp {
                 ),
             ),
             Ok(Installed::Already(name)) => {
-                self.status = format!("The plugin {name} is installed already.");
+                self.say(format!("The plugin {name} is installed already."));
             }
             Ok(Installed::AtNextStart(name)) => self.notify(
                 Notice::Info,
@@ -1006,11 +1011,11 @@ impl GausswerkApp {
     /// Says that the plugin `name` was removed, and whether it's `running`
     /// until the app restarts.
     fn report_removed(&mut self, name: &str, running: bool) {
-        self.status = if running {
+        self.say(if running {
             format!("Removed the plugin {name}: it stays loaded until the app restarts.")
         } else {
             format!("Removed the plugin {name}.")
-        };
+        });
     }
 
     /// Says how starting a plugin the user allowed went, registering it if
@@ -1018,7 +1023,7 @@ impl GausswerkApp {
     fn report_started(&mut self, started: Result<WasmPlugin, String>) {
         match started {
             Ok(plugin) => {
-                self.status = format!("Loaded the plugin {}.", plugin.name());
+                self.say(format!("Loaded the plugin {}.", plugin.name()));
                 self.register_late(plugin);
             }
             Err(why) => self.notify(Notice::Error, format!("The plugin couldn't start: {why}")),

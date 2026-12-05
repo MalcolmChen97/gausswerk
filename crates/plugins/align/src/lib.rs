@@ -383,7 +383,7 @@ impl Tool for AlignTool {
     }
 
     /// Backspace is taken (in `claim_keys`) only with a point under the
-    /// cursor, but listed throughout, so the status bar doesn't flicker.
+    /// cursor, but listed throughout, so the instruction line doesn't flicker.
     fn keys(&self) -> Vec<ToolKey> {
         if self.preview {
             return Vec::new();

@@ -75,7 +75,7 @@ impl Reply {
 /// An answer for the frame hook to do.
 pub(crate) struct Answer {
     /// Whose call it was (a menu item's label, a panel's title, a tool's
-    /// name), to tag a failure in the status bar, and to name the undo
+    /// name), to tag a failure it reports, and to name the undo
     /// step of a `one_step` answer.
     pub from: String,
     pub reply: Result<Reply, CallError>,

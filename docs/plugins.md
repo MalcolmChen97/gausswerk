@@ -134,7 +134,7 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 `SelectionShape` is in. Its `icon` (one of `icons`) and `role` place it on the rail:
 a `Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
 of them), whose button shows the role's tool or command used last and lists the rest, the
-role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
+role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its `keys` show in the instruction line at the viewport's bottom,
 and its `options_ui` above the viewport, with an `EditorContext` like a panel's, so an
 Apply button there can make its edit.
 `shared_options` picks which of the options all tools share apply to it
@@ -157,7 +157,7 @@ Some conventions every tool keeps:
   the app's is taken earlier, in `claim_keys`. List every key the tool reads in `keys`,
   with what it does (`ToolKey::new(Key::Enter, "apply")`, `ToolKey::undo("last point")`
   for what Ctrl+Z does in it), rather than in the `hint`: the app names them in the
-  status bar and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
+  instruction line and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
   the app gives a key it takes that isn't back to its own shortcuts, and the Controls
   window says which of the app's commands a claimed one stands in for.
 - **Shortcut letters** are shared by every tool and menu item: check the Controls window
@@ -217,7 +217,7 @@ flyouts and the palette. Choose its kind by what it's for:
   a run the app keeps the dialog open, reading "Applied", with Done, and Re-run, which
   undoes the result and calls `run_action()` again, while the result is still the last
   undo step. So the panel draws only its settings (and a job's progress): what a run made
-  goes in the status bar or a job's toast, not the panel.
+  goes in a notice or a job's toast, not the panel.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the
@@ -359,7 +359,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
-| `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
+| `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` says something in passing, in one notice the next replaces |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
 | `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
@@ -481,7 +481,7 @@ The source may use these helpers, for splat `i` (`crates/gw-render/src/filter.wg
 | `splat_layer_index(i)` / `splat_layer(i)` | its layer: the index, or its GPU record |
 
 Each distinct source is compiled once, so put what changes in `params`. A filter that
-doesn't compile selects nothing, and the status bar shows the error with its line number.
+doesn't compile selects nothing, and a notice shows the error with its line number.
 
 The same helpers serve the other two:
 
@@ -778,7 +778,7 @@ What a plugin in any language needs to know:
   document (`borrow<document>`) must drop that handle before it returns, or the call
   fails ("borrow handles still remain at the end of the call"). Rust's bindings do it
   when theirs goes out of scope; in Go, each such export starts with `defer doc.Drop()`.
-- **Errors are results.** Return the error of a `result` to show it in the status bar.
+- **Errors are results.** Return the error of a `result` to show it in a notice.
   A trap (a Go panic, or an exception the bindings don't turn into an error) stops the
   plugin, and the app switches it off.
 - **WASI is stood in for.** The app links WASI's CLI interfaces, clocks, random numbers

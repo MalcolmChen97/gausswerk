@@ -44,7 +44,6 @@ use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
 use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, RequestId, ToolAction};
-use gw_plugin_kit::widgets::format_count;
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
@@ -136,8 +135,8 @@ pub struct GausswerkApp {
     /// The scene's file and whether it's saved, and quitting with unsaved
     /// work.
     project: project::ProjectState,
-    /// Only the viewport is shown: the menu bar, status bar and column are
-    /// hidden (Window → Hide Panels, Ctrl+Space).
+    /// Only the viewport is shown: the top bar and column are hidden (View →
+    /// Hide Panels, Ctrl+Space).
     panels_hidden: bool,
     /// Which of the Help menu's windows are open.
     windows: about::HelpWindows,
@@ -151,6 +150,8 @@ pub struct GausswerkApp {
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
     /// given; tests answer it themselves.
     pick_folder: FolderPicker,
+    /// The last thing said (a notice, a remark, what a file holds), shown
+    /// on the viewport while no file is open.
     status: String,
     /// What the scene holds, as last shown in `status`, and the SH degree
     /// of the splats on the GPU.
@@ -653,48 +654,14 @@ impl GausswerkApp {
         Some((finished.notice, finished.message, edited))
     }
 
-    /// The menu bar, the status bar, the column and the viewport, the bars
-    /// framed by `menu_margin` and `status_margin` in the Floating theme.
-    fn panels_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        menu_margin: egui::Margin,
-        status_margin: egui::Margin,
-    ) {
+    /// The top bar, the column and the viewport, the bar framed by
+    /// `menu_margin` in the Floating theme.
+    fn panels_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, menu_margin: egui::Margin) {
         let mut menu = egui::Panel::top("menu");
         if let Some(frame) = self.theme.bar_frame(ui.style(), menu_margin) {
             menu = menu.frame(frame);
         }
         menu.show(ui, |ui| self.menu_bar(ui, ctx));
-
-        let mut status = egui::Panel::bottom("status");
-        if let Some(frame) = self.theme.bar_frame(ui.style(), status_margin) {
-            status = status.frame(frame);
-        }
-        status.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if self.document.is_some() {
-                    let selected = match self.shared.face_counts.selected {
-                        0 => format!("{} selected", format_count(self.shared.counts.selected)),
-                        n => format!(
-                            "{} splats and {} faces selected",
-                            format_count(self.shared.counts.selected),
-                            format_count(n)
-                        ),
-                    };
-                    ui.label(format!("{} — {selected}", self.status));
-                } else {
-                    ui.label(&self.status);
-                }
-                if self.document.is_some() {
-                    let hint = self.usage_hint(ui.ctx());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
-                    });
-                }
-            });
-        });
 
         // In the Floating theme the column is a card a gap from the window's
         // edge and the bars, over the viewport's backdrop; in the others it
@@ -721,12 +688,12 @@ impl GausswerkApp {
             .show(ui, |ui| self.viewport_tab(ui));
     }
 
-    /// Hides the menu bar, status bar and column, leaving the viewport (with
-    /// its tool strip and options bar), or shows them again.
+    /// Hides the top bar and column, leaving the viewport (with its rail and
+    /// options bar), or shows them again.
     pub(super) fn toggle_panels(&mut self, ctx: &egui::Context) {
         self.panels_hidden ^= true;
-        // Say how to get them back (the menu bar is gone too): in a toast
-        // only, as the status bar is hidden and would keep the message.
+        // Say how to get them back (the top bar is gone too), in a toast
+        // that goes once they're back.
         let keys = ctx.format_shortcut(&HIDE_PANELS);
         let message = format!("Panels hidden. {keys} shows them again.");
         if self.panels_hidden {
@@ -736,10 +703,17 @@ impl GausswerkApp {
         }
     }
 
-    /// Shows `message` in the status bar and as a toast.
+    /// Shows `message` as a toast, and keeps it as the last thing said.
     pub(super) fn notify(&mut self, notice: Notice, message: impl Into<String>) {
         self.status = message.into();
         self.toasts.push(notice, self.status.clone());
+    }
+
+    /// Says `message` in passing (a plugin's remark, what a click found),
+    /// in the one toast for remarks, and keeps it as the last thing said.
+    pub(super) fn say(&mut self, message: impl Into<String>) {
+        self.status = message.into();
+        self.toasts.remark(self.status.clone());
     }
 
     /// Answers those who asked to hear when a job ends
@@ -1287,13 +1261,13 @@ impl eframe::App for GausswerkApp {
                 .frame(egui::Frame::NONE.inner_margin(margin))
                 .show(ui, |ui| self.viewport_tab(ui));
         } else {
-            self.panels_ui(ui, &ctx, side(gap, 0), side(0, gap));
+            self.panels_ui(ui, &ctx, side(gap, 0));
         }
 
         self.dialogs_ui(&ctx);
         self.jobs_tray(&ctx);
         let revision = self.document.as_ref().map(|doc| doc.revision());
-        if self.toasts.ui(&ctx, self.viewport.rect, revision) {
+        if self.toasts.ui(&ctx, self.viewport.free_rect(), revision) {
             self.undo_document();
         }
         self.controls_window(&ctx);

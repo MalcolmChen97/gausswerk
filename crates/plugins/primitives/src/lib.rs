@@ -310,7 +310,7 @@ impl PrimitivesPanel {
             rotation,
             scale: Vec3::ONE,
         };
-        // What it made, for the status bar.
+        // What it made, said in passing.
         let made;
         let content = match self.output {
             Output::Splats => {

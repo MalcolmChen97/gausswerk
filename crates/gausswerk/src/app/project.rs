@@ -27,7 +27,7 @@ pub(super) enum AfterPrompt {
 /// The scene's file and whether it's saved, and quitting with unsaved work.
 #[derive(Default)]
 pub(super) struct ProjectState {
-    /// What the scene was opened as, for the status bar.
+    /// What the scene was opened as, for the top bar.
     pub(super) file_name: String,
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.

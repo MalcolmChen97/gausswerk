@@ -56,8 +56,8 @@ impl Theme {
         }
     }
 
-    /// Whether the viewport is drawn under the whole window, the menu bar,
-    /// the column and the status bar being see-through cards over it. The
+    /// Whether the viewport is drawn under the whole window, the top bar
+    /// and the column being see-through cards over it. The
     /// part of the viewport no panel covers stays the viewport for the
     /// camera, tools and picking.
     pub fn floating(self) -> bool {
@@ -151,8 +151,8 @@ impl Theme {
             .corner_radius(CornerRadius::same(radius))
     }
 
-    /// The frame of a bar over the viewport (the menu bar, the status bar,
-    /// the tool options): in the Floating theme a card `outer` away from
+    /// The frame of a bar over the viewport (the top bar, the tool
+    /// options): in the Floating theme a card `outer` away from
     /// what's around it, else `None` (the panel's own frame).
     pub fn bar_frame(self, style: &egui::Style, outer: Margin) -> Option<egui::Frame> {
         self.floating().then(|| {

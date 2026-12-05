@@ -24,7 +24,7 @@ pub struct JobOutput {
     /// made against the document as it was when the job started, which
     /// can't be edited while a job runs.
     pub edit: Option<(String, Edit)>,
-    /// Shown in the status bar, e.g. "Filled 120 cells".
+    /// Shown in a notice, e.g. "Filled 120 cells".
     pub message: String,
     /// Hands the job's result to the plugin on the UI thread once `edit` is
     /// made; set it with [`JobOutput::hand_back`].

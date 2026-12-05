@@ -170,7 +170,7 @@ impl GausswerkApp {
                 });
             }
             (PickUse::Focus, None) => {
-                self.status = "Nothing solid under the cursor to focus on".into();
+                self.say("Nothing solid under the cursor to focus on");
             }
             (PickUse::Asked(asker, id), point) => self.answer(asker, id, Answer::Pick(point)),
         }

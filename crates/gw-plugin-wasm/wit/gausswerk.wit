@@ -72,7 +72,7 @@ interface types {
         select-by-filter(tuple<shader, selection-mode, string>),
         // Draws the splats with these colors from now on, or as they are.
         set-splat-colors(option<shader>),
-        // A message in the status bar.
+        // A message said in passing, in a notice at the viewport's bottom.
         status(string),
     }
 
@@ -221,7 +221,7 @@ interface menus {
     // Asked once, when the plugin loads.
     menu-items: func() -> list<menu-item>;
     // A menu item was clicked. Edits and a job can be asked for. An error
-    // is shown in the status bar.
+    // is shown in a notice.
     run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
 }
 
@@ -407,7 +407,7 @@ interface panels {
     view: func(panel: string, doc: borrow<document>) -> list<widget>;
     // The user changed or clicked a widget. Returns what to do, like
     // `run-menu-item`; edits and a job can be asked for, and an error is
-    // shown in the status bar.
+    // shown in a notice.
     update: func(panel: string, event: event, doc: borrow<document>) -> result<list<action>, string>;
     // What the panel draws in the scene; none for most. Asked like `view`:
     // once, then after the plugin's events and menu items, after the
@@ -1193,7 +1193,7 @@ interface tools {
         // A Phosphor icon's name (phosphoricons.com), e.g. "eraser"; none,
         // or one the app doesn't know, is a puzzle piece.
         icon: option<string>,
-        // How to use it, one line in the status bar while it's active.
+        // How to use it, one line at the viewport's bottom while it's active.
         hint: option<string>,
         // A letter, A to Z, that picks the tool; ignored if the app or an
         // earlier tool has it.
@@ -1381,7 +1381,7 @@ interface tools {
     // What the pointer did while tool `tool` is active. Asked when it
     // moves (not every frame), so a tool keeps its own state between
     // calls. Edits, a job, picks, a preview and a gizmo can be asked for;
-    // an error is shown in the status bar, as it is for the calls below
+    // an error is shown in a notice, as it is for the calls below
     // that answer with a response.
     input: func(tool: string, pointer: pointer, doc: borrow<document>) -> result<response, string>;
     // One of its keys went down or up. Answered like `input`: the

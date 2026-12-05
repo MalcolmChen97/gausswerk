@@ -24,7 +24,7 @@ only.
   cameras" or "None"). One opens at a time, the first until another is picked, and splat
   and mesh layers each keep theirs; only the sections that apply to the layer show. The
   Layer section is now Look (color and opacity) and Light. The active tool's keys are no
-  longer repeated at the top: they're in the status bar.
+  longer repeated at the top: they're in the instruction line.
 - **The active layer's header under the layer list**: its name (double-click renames),
   its commands under ⋯ (Merge into among them), its splat or triangle count with its SH
   degree, and its hidden, locked and deleted splats when there are any.
@@ -70,12 +70,19 @@ only.
   Undo and Redo sit beside the file's name, which has a dot while there are unsaved
   changes; at the right are what's being saved or loaded, the running job with Cancel,
   and the search.
+- **The instruction line replaces the status bar**: at the viewport's bottom, it says what
+  the active tool does with the mouse and keys (while flying or walking, the camera's). The
+  selection bar sits above it, and toasts above that. Plugins' messages in passing
+  (`set_status`: "Copied 3 splats") show in one toast that the next replaces.
 - **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
   settings: fly speed, eye height, look and orbit speed, zoom to the cursor, smoothing
   and inverted look.
 
 ### Plugin API
 
+- `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
+  toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
+  show in the instruction line at the viewport's bottom.
 - `Menu::Splats` is deprecated: the Splats menu is gone, and its items are listed in the
   Edit menu. Sandboxed plugins' `splats` menu items are too.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`

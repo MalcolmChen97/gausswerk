@@ -383,12 +383,13 @@ fn every_primitive(harness: &Harness<'_, GausswerkApp>, words: &[u32]) -> Faces 
     Faces::Hits(placed.iter().map(|p| (p.key, words.to_vec())).collect())
 }
 
-/// Viewport pixels that show something other than the background.
+/// Viewport pixels that show something other than the background, above
+/// the instruction line and the selection bar.
 fn lit_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
     // A pixel in from the edges: in the Floating theme the viewport's edge
     // touches the cards' antialiased borders.
-    let view = (harness.state().viewport.rect * harness.ctx.pixels_per_point()).shrink(1.0);
+    let view = (harness.state().viewport.free_rect() * harness.ctx.pixels_per_point()).shrink(1.0);
     image
         .enumerate_pixels()
         .filter(|&(x, y, p)| {

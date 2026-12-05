@@ -7,6 +7,10 @@ use gw_plugin_api::{Asker, OverlayContext, ScenePainter, ToolAction, ToolContext
 
 use super::GausswerkApp;
 use crate::theme::Theme;
+
+/// The gap between the viewport's bottom edge and its instruction line, and
+/// between that and the selection bar.
+pub(super) const EDGE_MARGIN: f32 = 8.0;
 use crate::viewport;
 
 /// What the viewport keeps between frames, and the places it reserves
@@ -14,6 +18,10 @@ use crate::viewport;
 pub(super) struct ViewportTab {
     /// Last viewport rectangle, in points.
     pub(super) rect: egui::Rect,
+    /// The top of what's at the viewport's bottom edge (the instruction
+    /// line, the selection bar) last frame: toasts and the job's tray go
+    /// above it.
+    free_bottom: f32,
     /// The left button was held down in the viewport last frame: Escape
     /// then cancels that drag rather than the tool.
     pub(super) press: bool,
@@ -31,6 +39,7 @@ impl Default for ViewportTab {
     fn default() -> Self {
         Self {
             rect: egui::Rect::NOTHING,
+            free_bottom: f32::INFINITY,
             press: false,
             press_cancelled: false,
             slot: None,
@@ -61,6 +70,13 @@ struct Backdrop {
 }
 
 impl ViewportTab {
+    /// The viewport above its instruction line and selection bar.
+    pub(super) fn free_rect(&self) -> egui::Rect {
+        let mut rect = self.rect;
+        rect.max.y = rect.max.y.min(self.free_bottom);
+        rect
+    }
+
     /// In the Floating theme, reserves the view's place under the whole
     /// window: call before any panel is drawn, so they draw over it.
     pub(super) fn reserve_backdrop(&mut self, ui: &egui::Ui, floating: bool) {
@@ -146,6 +162,7 @@ impl GausswerkApp {
         let response = viewport::allocate(ui, gap);
         let rect = response.rect;
         self.viewport.rect = rect;
+        self.viewport.free_bottom = rect.bottom();
         self.viewport.track_press(ui, &response);
         self.viewport.paint_background(ui, self.theme);
         if self.render_state.is_some() && self.document.is_none() {
@@ -179,10 +196,9 @@ impl GausswerkApp {
             self.document.as_deref(),
         );
         self.viewport_menu(&response);
-        self.selection_bar(ui.ctx(), rect);
-        if self.walk.navigating {
-            self.navigation_hint(ui, rect);
-        } else if self.walk.rescaled && self.commit_units_per_meter() {
+        let line = self.instruction_line(ui.ctx(), rect);
+        self.viewport.free_bottom = self.selection_bar(ui.ctx(), rect, line);
+        if !self.walk.navigating && self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
         }
         // A middle click (or Alt + click, its stand-in) focuses on what's
@@ -288,26 +304,42 @@ impl GausswerkApp {
         }
     }
 
-    /// Which way right-drag moves, and how to switch, in the viewport's corner.
-    fn navigation_hint(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let mut text = if self.walk.enabled {
+    /// The instruction line at the bottom of `rect`: what the active tool
+    /// does with the mouse and keys ([`Self::instruction`]). Returns its top.
+    fn instruction_line(&mut self, ctx: &egui::Context, rect: egui::Rect) -> f32 {
+        let text = self.instruction(ctx);
+        let shown = egui::Area::new(egui::Id::new("instruction line"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, EDGE_MARGIN))
+            .constrain_to(rect)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill.gamma_multiply(0.85))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 3))
+                    .show(ui, |ui| {
+                        ui.set_max_width(rect.width() - 6.0 * EDGE_MARGIN);
+                        ui.add(egui::Label::new(text).truncate());
+                    });
+            });
+        shown.response.rect.top()
+    }
+
+    /// Which way right-drag moves, and how to switch, while navigating.
+    pub(super) fn navigation_instruction(&self) -> String {
+        let text = if self.walk.enabled {
             format!(
                 "Walk · Tab: fly · E: take off · Space: jump · Ctrl: crouch · Wheel: player size \
                  ({:.3} units per meter)",
                 self.walk.settings.units_per_meter
             )
         } else {
-            "Fly · Tab: walk".to_owned()
+            "Fly · WASD: move · Q/E: down/up · Wheel: speed · Tab: walk".to_owned()
         };
-        if let Some(note) = self.walk.note() {
-            text = format!("{text}\n{note}");
+        match self.walk.note() {
+            Some(note) => format!("{text} · {note}"),
+            None => text,
         }
-        let painter = ui.painter_at(rect);
-        let font = egui::FontId::proportional(13.0);
-        let galley = painter.layout_no_wrap(text, font, egui::Color32::WHITE);
-        let pos = rect.left_top() + egui::vec2(10.0, 8.0);
-        let background = egui::Rect::from_min_size(pos, galley.size()).expand(5.0);
-        painter.rect_filled(background, 4.0, egui::Color32::from_black_alpha(140));
-        painter.galley(pos, galley, egui::Color32::WHITE);
     }
 }

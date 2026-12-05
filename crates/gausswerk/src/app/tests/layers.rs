@@ -197,7 +197,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     // Shown top to bottom: test under Splats, then beta and alpha under
     // Meshes.
     assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
-    // A layer's row: the button with its name (the status bar has it too).
+    // A layer's row: the button with its name (the header has it too).
     let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
         let by = egui_kittest::kittest::By::new()
             .role(egui::accesskit::Role::Button)

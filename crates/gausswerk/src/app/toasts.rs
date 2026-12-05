@@ -1,6 +1,7 @@
 //! Toasts: short notices at the viewport's bottom-right corner for what
 //! happened out of sight (a save finished, a job ended, a file didn't
-//! open). They fade out by themselves; the status bar keeps the last one.
+//! open), and remarks in passing (what a plugin says, "Copied 3 splats").
+//! They fade out by themselves.
 
 use eframe::egui;
 use gw_plugin_api::icons;
@@ -46,6 +47,9 @@ impl Look for Notice {
 struct Toast {
     notice: Notice,
     text: String,
+    /// A remark in passing, which the next one replaces rather than
+    /// stacking up ([`Toasts::remark`]).
+    remark: bool,
     /// The document's revision right after the edit it reports, which it
     /// offers to undo while nothing else has changed the document.
     undo: Option<u64>,
@@ -76,12 +80,33 @@ impl Toasts {
         self.list.retain(|t| t.text != text);
         self.list.push(Toast {
             notice,
+            remark: false,
             undo: None,
             until: None,
             text,
         });
         if self.list.len() > MAX_TOASTS {
             self.list.remove(0);
+        }
+    }
+
+    /// Says `text` in passing: in the remark shown, if there is one, which
+    /// then starts its time again, else in a new one. The same text again
+    /// changes nothing, so a source may say it every frame.
+    pub fn remark(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        match self.list.iter_mut().find(|t| t.remark) {
+            Some(toast) if toast.text == text => {}
+            Some(toast) => {
+                toast.text = text;
+                toast.until = None;
+            }
+            None => {
+                self.push(Notice::Info, text);
+                if let Some(toast) = self.list.last_mut() {
+                    toast.remark = true;
+                }
+            }
         }
     }
 
@@ -104,7 +129,8 @@ impl Toasts {
         self.list.iter().map(|t| t.text.as_str()).collect()
     }
 
-    /// Draws them stacked up from the bottom-right corner of `rect`, newest
+    /// Draws them stacked up from the bottom-right corner of `rect` (above
+    /// the viewport's instruction line and selection bar), newest
     /// at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the
     /// one the document was left at. Returns whether Undo was clicked.

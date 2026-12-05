@@ -117,7 +117,7 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
     finds them by their exact versioned name, so on the web a plugin built for WIT 0.2.0
     doesn't load in a 0.2.1 host.
 - Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
-  they show in the Controls window but not the status bar: descriptions would need a
+  they show in the Controls window but not the instruction line: descriptions would need a
   `tool-info2` (`docs/design/sandboxed-plugin-gaps.md`, "What to add").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.

@@ -133,7 +133,7 @@ choose between:
 9. **Tools' options and keys by name:** the shared options a tool takes (`selects` is all
    or nothing), the depth limit and the splat behind on a repeated click, a `set-option`
    that answers and can edit, a letter shared by several tools, and what each key does
-   for the status bar (a `tool-info2`). Additive. Users: select, similar, paint,
+   for the instruction line (a `tool-info2`). Additive. Users: select, similar, paint,
    transform, lattice, align.
 10. **More from tools:** a pick's normal and what it hit; the gizmo's snapping, dragged
     handle, several targets and the shared Global / Local setting. Additive.
@@ -196,7 +196,7 @@ choose between:
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
 - Sandboxed menu items are disabled whenever edits can't be made, camera moves included.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
-- A job's progress and cancel show in the status bar only, not in its panel.
+- A job's progress and cancel show in the top bar only, not in its panel.
 
 ## Where to start
 

@@ -8,9 +8,6 @@ use gw_plugin_api::Menu;
 
 use super::{GausswerkApp, edit, palette};
 
-/// Gap between the selection bar and the viewport's bottom edge.
-const BAR_MARGIN: f32 = 12.0;
-
 /// "1,234 splats selected", with faces too if any are.
 fn selected_text(splats: usize, faces: usize) -> String {
     match (splats, faces) {
@@ -49,16 +46,22 @@ impl GausswerkApp {
     }
 
     /// While anything is selected: how much, and buttons for what's most
-    /// often done with it next, floating at the bottom of `rect`.
-    pub(super) fn selection_bar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+    /// often done with it next, floating in `rect` over `bottom` (the
+    /// instruction line's top). Returns its top, or `bottom` without it.
+    pub(super) fn selection_bar(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        bottom: f32,
+    ) -> f32 {
         let (splats, faces) = self.selected();
         if splats + faces == 0 || self.walk.navigating {
-            return;
+            return bottom;
         }
         let camera = self.camera_focus();
         let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
-            return;
+            return bottom;
         };
         // Made before the closure, which may then only borrow the fields it
         // uses (`editor` borrows `self.shared`, which `self.registry`
@@ -66,9 +69,10 @@ impl GausswerkApp {
         let mut editor = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        egui::Area::new(egui::Id::new("selection_bar"))
+        let pos = egui::pos2(rect.center().x, bottom - super::viewport_tab::EDGE_MARGIN);
+        let shown = egui::Area::new(egui::Id::new("selection_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, BAR_MARGIN))
+            .fixed_pos(pos)
             .constrain_to(rect)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -103,6 +107,7 @@ impl GausswerkApp {
                     });
                 });
             });
+        shown.response.rect.top()
     }
 
     /// Undo and Redo, named after what they'd undo or redo.

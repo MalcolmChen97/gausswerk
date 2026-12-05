@@ -699,8 +699,7 @@ fn hide_panels_leaves_the_viewport() {
         harness.step();
         assert!(!harness.state().panels_hidden);
         assert!(harness.query_by_label("File").is_some());
-        // The notice about getting them back goes with them, and was never
-        // the status bar's.
+        // The notice about getting them back goes with them.
         assert!(harness.query_by_label_contains("Panels hidden").is_none());
         harness.step();
         assert_eq!(harness.state().viewport.rect, docked, "{theme:?}");
@@ -985,10 +984,10 @@ fn a_key_taken_without_being_listed_stays_the_apps() {
     assert_eq!(doc(&harness).state_counts().deleted, all);
 }
 
-/// The status bar names the active tool's keys after its hint, from its
-/// `keys`, and the Controls window lists them.
+/// The instruction line at the viewport's bottom names the active tool's
+/// keys after its hint, from its `keys`, and the Controls window lists them.
 #[test]
-fn the_status_bar_and_controls_list_the_tools_keys() {
+fn the_instruction_line_and_controls_list_the_tools_keys() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -1003,11 +1002,32 @@ fn the_status_bar_and_controls_list_the_tools_keys() {
     app.set_tool(Some(lattice));
     harness.step();
     let ctx = harness.ctx.clone();
-    let hint = harness.state_mut().usage_hint(&ctx);
+    let hint = harness.state_mut().instruction(&ctx);
     assert!(
         hint.contains("Drag points to bend the selection") && hint.contains("Enter: apply"),
         "{hint}"
     );
+    harness.get_by_label(&hint);
+    // Above it, the selection bar, and above that the toasts. A remark
+    // replaces the one before.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.state_mut().say("One remark");
+    harness.state_mut().say("Another remark");
+    harness.run_steps(3);
+    assert_eq!(harness.state().toasts.texts(), ["Another remark"]);
+    let line = harness.get_by_label(&hint).rect();
+    // (The object header says it too.)
+    let bar = harness
+        .get_all_by_label_contains("splats selected")
+        .map(|node| node.rect())
+        .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
+        .unwrap();
+    let toast = harness.get_by_label("Another remark").rect();
+    assert!(
+        bar.bottom() <= line.top() && toast.bottom() <= bar.top(),
+        "{line:?} {bar:?} {toast:?}"
+    );
+    shot(&mut harness, "instruction_line");
     harness.state_mut().windows.controls = true;
     harness.step();
     harness.get_by_label("Lattice (the active tool)");

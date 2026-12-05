@@ -1,5 +1,5 @@
 //! The tool strip on the viewport's left edge, the options bar above the
-//! viewport, the status bar's usage hint and the Controls window.
+//! viewport, the instruction line's text and the Controls window.
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
@@ -19,7 +19,8 @@ pub(super) const STRIP_ICON: f32 = 18.0;
 /// Height of the options bar's row, in points.
 const BAR_HEIGHT: f32 = 24.0;
 
-/// How to move the camera, after the tool's hint in the status bar.
+/// How to move the camera: the instruction line with no tool, or one
+/// that says nothing.
 const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle click: focus · \
                            Right drag: fly";
 
@@ -223,26 +224,21 @@ impl GausswerkApp {
         .on_hover_text("The wheel changes it while flying.");
     }
 
-    /// One line on how to use what's active, for the status bar.
-    pub(super) fn usage_hint(&mut self, ctx: &egui::Context) -> String {
-        if self.target.editing_axes {
-            return "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into();
-        }
-        match self.active_tool {
-            Some(i) => {
-                let tool = &self.registry.tools_mut()[i];
-                let usage = tool_keys::usage(ctx, tool.as_ref());
-                let hint = if usage.is_empty() {
-                    tool.name().to_owned()
-                } else {
-                    usage.join(" · ")
-                };
-                // The left button is the tool's, so how to move the camera
-                // is what a newcomer needs to find.
-                format!("{hint} · {CAMERA_HINT}")
-            }
-            None => CAMERA_HINT.into(),
-        }
+    /// The instruction line: how to use what's active with the mouse and
+    /// keys, as it is now. The camera's controls while navigating or with no
+    /// tool; F1 lists all of them.
+    pub(super) fn instruction(&mut self, ctx: &egui::Context) -> String {
+        let usage = if self.walk.navigating {
+            self.navigation_instruction()
+        } else if self.target.editing_axes {
+            "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into()
+        } else {
+            self.active_tool
+                .map(|i| tool_keys::usage(ctx, self.registry.tools_mut()[i].as_ref()).join(" · "))
+                .filter(|usage| !usage.is_empty())
+                .unwrap_or_else(|| CAMERA_HINT.into())
+        };
+        format!("{usage} · F1: controls")
     }
 
     /// Every key a tool can claim that means something else otherwise, and

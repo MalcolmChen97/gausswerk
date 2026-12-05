@@ -865,7 +865,7 @@ fn gizmo_moves_selected_faces() {
     let center = screen_pos(&harness, pivot(&harness));
     let (from, to) = (
         center + egui::vec2(-50.0, 0.0),
-        center + egui::vec2(-100.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
     );
     press_and_move(&mut harness, from, to);
     harness.step();

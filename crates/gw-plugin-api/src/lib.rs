@@ -127,15 +127,15 @@ pub trait Tool {
         None
     }
 
-    /// How to use the tool with the mouse, shown in the status bar while it
-    /// is active, followed by its [`Tool::keys`]: leave the keys out here.
+    /// How to use the tool with the mouse, shown in the instruction line at
+    /// the viewport's bottom while it is active, followed by its [`Tool::keys`]: leave the keys out here.
     /// Keep it to one line, its parts joined by ` · `.
     fn hint(&self) -> Option<String> {
         None
     }
 
     /// The keys the tool reads while it's active, each with what it does,
-    /// for the status bar (after [`Tool::hint`]), the tool strip's tooltip
+    /// for the instruction line (after [`Tool::hint`]), the rail's tooltip
     /// and the Controls window. List the app's keys that do something of
     /// the tool's too, such as Escape for [`Tool::cancel`] and Ctrl+Z for
     /// [`Tool::undo`]. Called every frame, so the list can follow the
@@ -321,7 +321,7 @@ impl SharedOptions {
 }
 
 /// A key a tool reads while it's active ([`Tool::keys`]), shown as
-/// `Enter: apply` in the status bar. Start from [`ToolKey::new`] or
+/// `Enter: apply` in the instruction line. Start from [`ToolKey::new`] or
 /// [`ToolKey::shortcut`]:
 /// `ToolKey::new(Key::OpenBracket, "radius").or(Key::CloseBracket)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1636,10 +1636,10 @@ pub enum ToolAction {
     SetEnvironment(Option<Arc<HdrImage>>),
     /// Ask for a folder, then run a job on it (see [`FolderJob`]).
     RunFolderJob(FolderJob),
-    /// Show a message in the status bar.
+    /// Say a message in passing, in a notice at the viewport's bottom that
+    /// the next one replaces.
     Status(String),
-    /// Show a notice at the viewport's corner (a toast), and in the status
-    /// bar.
+    /// Show a notice at the viewport's bottom (a toast).
     Notify(Notice, String),
     /// Make the tool with this name the active one (`None`: no tool), as
     /// picking it in the tool strip does.
@@ -2124,7 +2124,7 @@ impl<'a> EditorContext<'a> {
     /// made against the document as it is now. The app applies it once the
     /// frame's plugins have run, in the order edits were asked for, each
     /// seeing what the ones before it changed; if it can't, it says why in
-    /// the status bar and changes nothing. An edit that would change nothing
+    /// a notice and changes nothing. An edit that would change nothing
     /// adds no undo step.
     pub fn edit(&mut self, name: impl Into<String>, edit: Edit) {
         let named = Named::new(name, edit, self.document);
@@ -2273,13 +2273,16 @@ impl<'a> EditorContext<'a> {
         handle
     }
 
-    /// Shows `message` in the status bar.
+    /// Says `message` in passing, in a notice at the viewport's bottom that
+    /// the next one replaces, and that fades out by itself: for what a click
+    /// or a command found ("Copied 3 splats"). Saying the same again changes
+    /// nothing.
     pub fn set_status(&mut self, message: impl Into<String>) {
         self.actions.push(ToolAction::Status(message.into()));
     }
 
-    /// Shows `message` as a notice at the viewport's corner for a few
-    /// seconds (longer for an error), and in the status bar: for what the
+    /// Shows `message` as a notice at the viewport's bottom for a few
+    /// seconds (longer for an error): for what the
     /// user should see even when looking elsewhere, such as a menu item's
     /// failure. A job's message is shown so already.
     pub fn notify(&mut self, notice: Notice, message: impl Into<String>) {

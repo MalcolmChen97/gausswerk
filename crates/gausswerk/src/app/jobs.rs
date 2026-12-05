@@ -930,7 +930,7 @@ impl super::GausswerkApp {
             return;
         };
         const MARGIN: f32 = 12.0;
-        let rect = self.viewport.rect;
+        let rect = self.viewport.free_rect();
         egui::Area::new(egui::Id::new("jobs tray"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_BOTTOM)

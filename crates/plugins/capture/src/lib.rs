@@ -564,7 +564,7 @@ impl MenuItem for AttachCapture {
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        // Its progress and outcome show in the status bar.
+        // Its progress shows in the top bar, its outcome in a notice.
         attach(ctx);
     }
 }

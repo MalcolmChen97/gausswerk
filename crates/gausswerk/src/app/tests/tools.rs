@@ -128,8 +128,8 @@ fn fill_holes_patches_the_selected_surface() {
     harness.step();
     finish_job(&mut harness);
     harness.step();
-    // How it went is in the status bar and a toast; the card says "Applied".
-    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 2);
+    // How it went is in a toast; the card says "Applied".
+    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 1);
     assert!(harness.query_by_label("Applied").is_some());
 
     let d = doc(&harness);
@@ -201,7 +201,7 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
         harness.step();
         handle
     };
-    // While it runs, edits wait and the status bar shows it.
+    // While it runs, edits wait and the top bar shows it.
     let handle = run(&mut harness, gate.clone());
     assert!(handle.is_running());
     harness.get_by_label("Test Job…");
@@ -733,9 +733,9 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     assert!(report.starts_with("Depth from 8 views"), "{report}");
     assert!(!report.contains("priors"), "{report}");
     harness.step();
-    // In the panel, the status bar and a toast.
+    // In the panel and a toast.
     let shown = harness.query_all_by_label_contains("Depth from 8 views");
-    assert_eq!(shown.count(), 3);
+    assert_eq!(shown.count(), 2);
 
     shot(&mut harness, "capture_panel");
     // Hidden from the panel, then the attach is undone.

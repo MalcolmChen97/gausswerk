@@ -7,7 +7,7 @@
 //! `docs/plugins.md`. `ctx.select_by_filter` selects what it keeps, as one
 //! undoable edit; asked for with `ctx.ask(id, Request::Hits(filter))`, what
 //! it keeps comes to [`Panel::answered`] a few frames later, unselected. A shader that doesn't compile keeps
-//! nothing, and the status bar says why.
+//! nothing, and a notice says why.
 //!
 //! "Measure heights" works out a number per splat instead: a
 //! [`ShaderValues`] defines `fn value(i: u32) -> f32` with the same helpers,

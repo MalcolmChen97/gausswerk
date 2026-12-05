@@ -227,7 +227,7 @@ fn select_contents_of_mesh_and_splat_layers() {
     assert_eq!((selected(&harness), faces(&harness)), (10_000, 0));
 }
 
-/// A plugin's WGSL that doesn't compile selects nothing, and the status bar
+/// A plugin's WGSL that doesn't compile selects nothing, and a notice
 /// says why (rather than wgpu taking the app down).
 #[test]
 fn a_shader_filter_that_does_not_compile_selects_nothing() {

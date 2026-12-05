@@ -497,7 +497,7 @@ fn the_environment_section_captures_from_the_splats() {
         .clone()
         .expect("captured");
     assert_eq!(env.name, "Captured from the splats");
-    // A job like any other: in the section, and as a toast or in the status bar.
+    // A job like any other: in the section, and as a toast.
     let shown = harness.query_all_by_label("Captured the environment from the splats.");
     assert!(shown.count() >= 2);
     // Back to the default sky, from the section too.
