@@ -114,6 +114,9 @@ impl GausswerkApp {
             self.activate_object_with(title);
         } else {
             let command = column::is_dialog(&panels, title);
+            if command {
+                self.note_command(&panels, title);
+            }
             self.dialogs.open(Page::Panel(title.to_owned()), command);
         }
     }

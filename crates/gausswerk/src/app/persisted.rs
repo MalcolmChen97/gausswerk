@@ -55,6 +55,11 @@ pub(super) struct Persisted {
     pub(super) palette_recent: Lenient<Vec<String>>,
     /// The titles of the dialogs opened last, most recent first.
     pub(super) dialogs_recent: Lenient<Vec<String>>,
+    /// Each role's member used last, by the role's label
+    /// ([`super::rail::Rail::current`]).
+    pub(super) rail_current: Lenient<BTreeMap<String, String>>,
+    /// The commands pinned to the rail ([`super::rail::Rail::pinned`]).
+    pub(super) rail_pinned: Lenient<Vec<String>>,
     /// The height the column's divider was dragged to (`None`: it fits the
     /// outliner).
     pub(super) column_divider: Lenient<Option<f32>>,
@@ -139,6 +144,8 @@ impl GausswerkApp {
             plugin_approvals: _,
             palette_recent,
             dialogs_recent,
+            rail_current,
+            rail_pinned,
             column_divider,
             recent_files,
             environment_file,
@@ -186,6 +193,12 @@ impl GausswerkApp {
         if let Some(recent) = dialogs_recent.0 {
             self.dialogs.recent = recent;
         }
+        if let Some(current) = rail_current.0 {
+            self.rail.current = current;
+        }
+        if let Some(pinned) = rail_pinned.0 {
+            self.rail.pinned = pinned;
+        }
         if let Some(recent) = palette_recent.0 {
             self.palette.recent = recent;
         }
@@ -210,6 +223,8 @@ impl GausswerkApp {
             plugin_approvals: self.plugin_approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
             dialogs_recent: self.dialogs.recent.clone().into(),
+            rail_current: self.rail.current.clone().into(),
+            rail_pinned: self.rail.pinned.clone().into(),
             column_divider: self.column.dragged.into(),
             recent_files: self.recent_files.clone().into(),
             environment_file: self.environment.file.clone().into(),

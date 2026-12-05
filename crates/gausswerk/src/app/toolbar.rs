@@ -4,17 +4,18 @@
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
 use gw_plugin_api::{
-    Asker, CameraMove, Menu, Role, SelectionSettings, SharedOptions, StandardView, icons,
+    Asker, CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, icons,
 };
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
+use super::rail::Member;
 use super::{GausswerkApp, menus, tool_keys};
 use crate::viewport::ViewSettings;
 
 /// Tool strip buttons, in points.
-const STRIP_BUTTON: f32 = 28.0;
-const STRIP_ICON: f32 = 18.0;
+pub(super) const STRIP_BUTTON: f32 = 28.0;
+pub(super) const STRIP_ICON: f32 = 18.0;
 /// Height of the options bar's row, in points.
 const BAR_HEIGHT: f32 = 24.0;
 
@@ -61,9 +62,10 @@ impl GausswerkApp {
             .show(ui, |ui| self.tool_strip(ui));
     }
 
-    /// The tools by group; view buttons at the bottom. The
-    /// view buttons are laid out first so they keep their place; the tools
-    /// scroll in the space above them when the window is too short for all.
+    /// The roles' buttons ([`super::rail`]); view buttons at the bottom.
+    /// The view buttons are laid out first so they keep their place; the
+    /// roles scroll in the space above them when the window is too short for
+    /// all.
     fn tool_strip(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -86,47 +88,15 @@ impl GausswerkApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        chosen = self.tool_buttons(ui);
+                        chosen = self.role_buttons(ui);
                     });
                 });
         });
-        if let Some(tool) = chosen {
-            self.set_tool(Some(tool));
+        match chosen {
+            Some(Member::Tool(i)) => self.set_tool(Some(i)),
+            Some(Member::Command(title)) => self.show_panel(&title),
+            None => {}
         }
-    }
-
-    /// The tools by group; returns the one clicked, if any. (Clicking the
-    /// active one keeps it.)
-    fn tool_buttons(&mut self, ui: &mut egui::Ui) -> Option<usize> {
-        let mut chosen = None;
-        let tools = self.registry.tools_mut();
-        let mut first = true;
-        for role in Role::ALL {
-            let mut members = (0..tools.len())
-                .filter(|&i| tools[i].role() == role)
-                .peekable();
-            if members.peek().is_none() {
-                continue;
-            }
-            if !std::mem::take(&mut first) {
-                ui.add(strip_separator());
-            }
-            for i in members {
-                let tool = &tools[i];
-                let label = match tool.shortcut() {
-                    Some(key) => format!("{} ({})", tool.name(), key.name()),
-                    None => tool.name().to_owned(),
-                };
-                let active = self.active_tool == Some(i);
-                let response = strip_button_with(ui, active, tool.icon(), &label, |ui| {
-                    tool_tooltip(ui, tool.as_ref(), &label);
-                });
-                if response.clicked() {
-                    chosen = Some(i);
-                }
-            }
-        }
-        chosen
     }
 
     /// The active tool's name and options: the shared ones it uses first,
@@ -420,7 +390,7 @@ impl GausswerkApp {
 }
 
 /// A line between the tool strip's groups, tighter than egui's.
-fn strip_separator() -> egui::Separator {
+pub(super) fn strip_separator() -> egui::Separator {
     egui::Separator::default().spacing(4.0)
 }
 
@@ -434,7 +404,7 @@ fn strip_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> e
 
 /// A tool strip button with the tooltip `tooltip` draws; `label` is its
 /// accessible name.
-fn strip_button_with(
+pub(super) fn strip_button_with(
     ui: &mut egui::Ui,
     selected: bool,
     icon: &str,
@@ -457,7 +427,7 @@ fn strip_button_with(
 
 /// A tool's tooltip: its name and key (`label`), what it does and how to
 /// use it.
-fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
+pub(super) fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
     ui.set_max_width(280.0);
     ui.label(RichText::new(label).strong());
     if let Some(description) = tool.description() {

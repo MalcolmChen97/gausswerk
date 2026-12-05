@@ -2,6 +2,7 @@
 //! jobs), Measure, Level and Align, COLMAP captures and view jobs.
 
 use super::*;
+use gw_plugin_api::Role;
 
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
@@ -10,7 +11,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
         return;
     };
     // Select the left half of the grid: a flat patch in the z = 0 plane.
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -516,7 +517,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
 
     // With a selection, only selected splats get paint. (The box takes the
     // half with x > 0: the camera looks at the grid from behind.)
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -1098,13 +1099,7 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // The strip scrolls when the window is too short for all the tools.
-    // (The scroll is animated over a few frames.)
-    harness.get_by_label("Level").scroll_to_me();
-    for _ in 0..4 {
-        harness.step();
-    }
-    harness.get_by_label("Level").click();
+    rail_pick(&mut harness, Role::Transform, "Level");
     harness.step();
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
@@ -1150,11 +1145,7 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Level").scroll_to_me();
-    for _ in 0..4 {
-        harness.step();
-    }
-    harness.get_by_label("Level").click();
+    rail_pick(&mut harness, Role::Transform, "Level");
     harness.step();
     // The options bar shows the new tool's options from the next frame.
     harness.run_steps(2);
@@ -1220,11 +1211,7 @@ fn align_tool_fits_a_layer_to_point_pairs() {
     make_edit(&mut harness, "Move", Edit::ChangeLayer { layer: 1, change });
     harness.step();
 
-    harness.get_by_label("Align").scroll_to_me();
-    for _ in 0..4 {
-        harness.step();
-    }
-    harness.get_by_label("Align").click();
+    rail_pick(&mut harness, Role::Transform, "Align");
     harness.step();
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),

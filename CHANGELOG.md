@@ -57,6 +57,17 @@ only.
 
 ### Plugin API
 
+- **The rail has a button per role**, tools and commands together: Select, Transform,
+  Clean up, Color, Measure and Create (and More, for plugins that pick none). A button
+  shows the role's tool or command used last and does what it shows; the mark in its
+  corner, a right-click or holding it opens its flyout of all of them, commands ending
+  in "…". A tool's key makes it its role's button's, and the choice is kept between
+  sessions. Crop is in Clean up; Outer Shell and Select by Attributes are in Select.
+  The Splats menu lists the commands by role, and the command palette says which role a
+  command is in.
+- **Commands pin to the rail.** The pin at the end of a command's row in a rail flyout or
+  the command palette gives it a button of its own under the roles'; the badge in that
+  button's corner unpins it. Pins are kept between sessions.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
   (label, hint, why it can't run, result line), which the app draws at the dialog's
   bottom with Cancel, then Applied, Done and Re-run after a run. Dialogs without one draw

@@ -2,6 +2,7 @@
 //! welcome screen, shortcuts, toasts, the UI state saved between sessions.
 
 use super::*;
+use gw_plugin_api::Role;
 
 #[test]
 fn help_menu_shows_licenses() {
@@ -217,6 +218,137 @@ fn the_ui_explains_itself() {
 /// opens in their place: from the Window menu, the palette or a plugin.
 /// Closing it, or asking for a section, brings the sections back. While the
 /// panels are hidden, what's open floats as a window.
+#[test]
+fn a_role_button_shows_its_member_used_last() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.run_steps(2);
+    // Box Select, the Select role's first tool, is active from the start;
+    // the role's other members are in its flyout, opened by the mark.
+    harness.get_by_label("Box Select (Q)");
+    assert!(harness.query_by_label("Lasso Select (Q)").is_none());
+    harness
+        .get_by_label(&rail::flyout_label(Role::Select))
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Select by Attributes…");
+    harness.get_by_label("Outer Shell…");
+    shot(&mut harness, "rail_flyout");
+    harness.get_by_label("Lasso Select (Q)").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lasso Select")
+    );
+    // The flyout closed, and the button shows the tool picked.
+    assert!(harness.query_by_label("Outer Shell…").is_none());
+    harness.get_by_label("Lasso Select (Q)");
+
+    // A right-click opens a flyout too; a command picked there opens, and
+    // its role's button shows it from then on.
+    harness.get_by_label("Crop (C)").click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    // Escape closes a flyout before the command.
+    harness.get_by_label("Decimate…").click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Fill Holes…");
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Fill Holes…").is_none());
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.current().is_none());
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    // The active tool stays, and keeps its role's button.
+    harness.get_by_label("Lasso Select (Q)");
+
+    // A tool's key makes it its role's member shown.
+    key(&mut harness, Key::C, Modifiers::NONE);
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Crop")
+    );
+    harness.get_by_label("Crop (C)");
+    // Kept between sessions.
+    let saved = harness.state_mut().persisted();
+    let current = saved.rail_current.0.expect("saved");
+    assert_eq!(current["Select"], "Lasso Select");
+    assert_eq!(current["Clean up"], "Crop");
+    let mut next = harness_with(grid_cloud()).expect("a GPU adapter");
+    next.state_mut().rail.current = current;
+    next.run_steps(2);
+    next.get_by_label("Crop (C)");
+    // The active tool (Box Select at the start) wins over Lasso Select,
+    // used last.
+    next.get_by_label("Box Select (Q)");
+}
+
+#[test]
+fn commands_pin_to_the_rail() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.run_steps(2);
+    // In a flyout, the pin at the end of a command's row, shown while the
+    // pointer is on it; the flyout stays open for more.
+    harness.get_by_label("Crop (C)").click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Decimate…").hover();
+    harness.run_steps(2);
+    harness.get_by_label("Pin Decimate to the rail").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().rail.pinned, ["Decimate"]);
+    harness.get_by_label("Fill Holes…");
+    shot(&mut harness, "rail_pin_toggle");
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+
+    // In the command palette, the same.
+    key(&mut harness, Key::K, Modifiers::COMMAND);
+    harness.event(Event::Text("primitives".into()));
+    harness.run_steps(2);
+    harness.get_by_label("Primitives").hover();
+    harness.run_steps(2);
+    harness.get_by_label("Pin Primitives to the rail").click();
+    harness.run_steps(2);
+    assert!(harness.state().palette.is_open());
+    assert_eq!(harness.state().rail.pinned, ["Decimate", "Primitives"]);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    let saved = harness.state_mut().persisted();
+    assert_eq!(
+        saved.rail_pinned.0.unwrap_or_default(),
+        ["Decimate", "Primitives"]
+    );
+
+    // A pinned command's button, under the roles', opens it.
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    shot(&mut harness, "rail_pinned");
+    // The badge in its corner, shown while the pointer is on it, unpins it.
+    // (Primitives is also on Create's button, before.)
+    let buttons: Vec<_> = harness.get_all_by_label("Primitives…").collect();
+    assert_eq!(buttons.len(), 2);
+    buttons[1].hover();
+    harness.run_steps(2);
+    harness
+        .get_by_label("Unpin Primitives from the rail")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().rail.pinned, ["Decimate"]);
+}
+
 #[test]
 fn pages_open_in_place_of_the_sections() {
     let Some(mut harness) = harness_with(grid_cloud()) else {

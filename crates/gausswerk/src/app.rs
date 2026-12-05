@@ -18,6 +18,7 @@ mod picking;
 pub(crate) mod plugins;
 mod project;
 mod properties;
+mod rail;
 mod readbacks;
 #[cfg(feature = "wasm-plugins")]
 mod sandboxed;
@@ -143,6 +144,7 @@ pub struct GausswerkApp {
     palette: palette::Palette,
     /// The command or page open in the column's context area.
     dialogs: dialogs::Dialogs,
+    rail: rail::Rail,
     /// Notices at the viewport's corner.
     toasts: toasts::Toasts,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
@@ -313,6 +315,7 @@ impl GausswerkApp {
             panels_hidden: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
+            rail: rail::Rail::default(),
             toasts: toasts::Toasts::default(),
             pick_folder: Box::new(pick_folder),
             status,
@@ -944,10 +947,12 @@ impl GausswerkApp {
         self.events.push(AppEvent::ToolChanged {
             tool: self.shared.active_tool.clone(),
         });
-        if let Some(i) = tool
-            && let Some(key) = self.registry.tools_mut()[i].shortcut()
-        {
-            self.last_on_key.insert(key, i);
+        if let Some(i) = tool {
+            let tool = &self.registry.tools_mut()[i];
+            self.rail.used(tool.role(), tool.name().to_owned());
+            if let Some(key) = tool.shortcut() {
+                self.last_on_key.insert(key, i);
+            }
         }
     }
 
@@ -1128,7 +1133,8 @@ impl GausswerkApp {
         if !flying && close_shortcut().is_some_and(pressed) {
             self.close_scene();
         }
-        if pressed(S::new(M::NONE, Key::Escape)) {
+        // A rail flyout shown takes Escape, to close.
+        if !rail::flyout_shown(ctx) && pressed(S::new(M::NONE, Key::Escape)) {
             // One layer per press: the drag in progress, then the tool's
             // pending edit (or the axes editor). The tool stays active, as in
             // Blender or Photoshop.

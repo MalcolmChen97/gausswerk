@@ -2,6 +2,7 @@
 //! by attributes, linked splats, the outer shell, shader filters.
 
 use super::*;
+use gw_plugin_api::Role;
 
 /// Left-drags along `path`, one point per frame.
 fn drag_path(harness: &mut Harness<'_, GausswerkApp>, path: &[Pos2]) {
@@ -37,7 +38,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
 
     // Box-select the left half of the viewport. The grid is framed in the
     // middle, so this takes roughly the half with x < 0.
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     let mid_x = view.center().x;
     drag(
@@ -71,7 +72,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
     assert_eq!(selected(&harness), three_quarters);
 
     // Ctrl + brush stroke across the middle subtracts a horizontal band.
-    harness.get_by_label("Brush Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Brush Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     set_modifiers(&mut harness, Modifiers::COMMAND);
@@ -90,7 +91,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
     shot(&mut harness, "3_brush_subtract");
 
     // Intersect mode from the panel: keep only the selection inside a box.
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.get_by_label("Intersect").click();
     harness.step();
     let view = harness.state().viewport.rect;
@@ -360,7 +361,7 @@ fn large_scene_selection_timing() {
     eprintln!("status: {}", harness.state().status);
     let view = harness.state().viewport.rect;
 
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     let t = std::time::Instant::now();
     drag(
@@ -377,7 +378,7 @@ fn large_scene_selection_timing() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     eprintln!("undo: {:?}", t.elapsed());
 
-    harness.get_by_label("Brush Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Brush Select (Q)");
     harness.step();
     let t = std::time::Instant::now();
     let y = view.center().y;
@@ -422,7 +423,7 @@ fn large_scene_selection_timing() {
     drop(time);
 
     // Small edits on a big scene.
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     let c = view.center();
     drag(
@@ -475,7 +476,7 @@ fn lasso_selects_what_it_encloses() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Lasso Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Lasso Select (Q)");
     harness.step();
     // Around the grid's left half (x < 0), in a few strokes.
     let corners = [
@@ -531,7 +532,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Brush Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Brush Select (Q)");
     harness.step();
     let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
         let a = screen_pos(harness, glam::Vec3::new(-0.6, 0.1, 0.0));
@@ -582,7 +583,7 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.get_by_label("Brush Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Brush Select (Q)");
     harness.step();
     let view = harness.state().camera.view_matrix();
     let depth = |z: f32| -view.transform_point3(glam::Vec3::new(0.0, 0.0, z)).z;
@@ -725,7 +726,7 @@ fn outer_shell_selects_the_inside() {
     assert!(is_amber(p), "the selection shows: {p:?}");
 
     // Ctrl + click with the box tool takes the face under the cursor away.
-    harness.get_by_label("Box Select (Q)").click();
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
     harness.step();
     set_modifiers(&mut harness, Modifiers::COMMAND);
     drag(&mut harness, center, center);
@@ -810,7 +811,7 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
     let is_left = |i: usize| i % 100 < 50;
     let is_bottom = |i: usize| i / 100 < 50;
 
-    harness.get_by_label("Select Similar (K)").click();
+    rail_pick(&mut harness, Role::Select, "Select Similar (K)");
     harness.step();
     let at = screen_pos(&harness, glam::Vec3::new(-0.5, -0.5, 0.0));
     harness.event(Event::PointerMoved(at));
