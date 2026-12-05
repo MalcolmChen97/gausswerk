@@ -901,6 +901,7 @@ fn the_plugin_guide_covers_the_api() {
         ("EditorContext", "with_splat_colors", LENDS),
         ("EditorContext", "with_pasted", LENDS),
         ("EditorContext", "with_active_tool", LENDS),
+        ("EditorContext", "with_active_object", LENDS),
         ("OverlayContext", "with_open", LENDS),
     ];
     let ident = |s: &str| -> String {

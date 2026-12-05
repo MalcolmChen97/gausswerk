@@ -1,12 +1,21 @@
-//! Move, rotate and scale: gizmo tools and a panel for numeric input.
+//! Move, rotate and scale: gizmo tools and a panel for numeric input, for
+//! the selection, the active layer or the active node of a mesh layer
+//! (with the Transform Nodes tool, `node_tool.rs`).
+
 //!
 //! Both work on world-space deltas. The app previews a delta while it is being
 //! edited and applies it as one undoable edit when the edit ends, to the
 //! selection, or to the whole cloud if nothing is selected.
 
+mod node;
+mod node_tool;
+mod trs;
+
+use std::rc::Rc;
+
 use glam::{Mat4, Vec3};
 use gw_core::scene_setup::{SceneMove, flat_normal, floor_up};
-use gw_core::{Edit, Trs};
+use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -14,12 +23,12 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, Section, SectionGroup, SharedOptions, Tool, ToolContext,
-    ToolGroup, ToolKey, TransformTarget, glam, gw_core, icons,
+    AppliesTo, EditorContext, Panel, PanelCategory, Section, SectionGroup, SharedOptions, Tool,
+    ToolContext, ToolGroup, ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
-use gw_plugin_kit::trs::{TrsFields, gizmo_fields, trs_fields};
 use gw_plugin_kit::{Flip, widgets};
+use trs::{TrsFields, gizmo_fields, trs_fields};
 
 /// The Transform plugin.
 pub struct TransformPlugin;
@@ -33,7 +42,9 @@ impl gw_plugin_api::Plugin for TransformPlugin {
         registry.register_tool(TransformTool::new(TransformKind::Move));
         registry.register_tool(TransformTool::new(TransformKind::Rotate));
         registry.register_tool(TransformTool::new(TransformKind::Scale));
-        registry.register_panel(TransformPanel::default());
+        let dragged = node::Dragged::default();
+        registry.register_tool(node_tool::NodeTool::new(Rc::clone(&dragged)));
+        registry.register_panel(TransformPanel::new(dragged));
     }
 }
 
@@ -285,9 +296,15 @@ impl Tool for TransformTool {
 ///
 /// With nothing selected it edits the active layer's transform directly. With a
 /// selection it builds a relative transform (around the selection's center)
-/// that is previewed live and applied with a button. While a gizmo is being
-/// dragged, the fields show its transform live.
+/// that is previewed live and applied with a button. With a node of a mesh
+/// layer active, it edits that node's transform relative to its parent.
+/// While a gizmo is being dragged, the fields show its transform live.
 pub struct TransformPanel {
+    /// The active node's transform while Transform Nodes drags it.
+    dragged: node::Dragged,
+    /// The active node's transform being edited in the fields: previewed
+    /// until the edit ends, then one undo step.
+    node_edit: Option<(node::NodeRef, TrsFields)>,
     /// Cloud transform being edited: the value when editing started, and now.
     cloud_edit: Option<(Trs, TrsFields)>,
     /// Pending relative transform for the selection.
@@ -300,9 +317,11 @@ pub struct TransformPanel {
     flip: Option<Flip>,
 }
 
-impl Default for TransformPanel {
-    fn default() -> Self {
+impl TransformPanel {
+    fn new(dragged: node::Dragged) -> Self {
         Self {
+            dragged,
+            node_edit: None,
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
             floor_at_zero: false,
@@ -413,6 +432,75 @@ impl TransformPanel {
         }
     }
 
+    /// The active node's transform relative to its parent: fields that the
+    /// Transform Nodes tool's gizmo drives while it drags.
+    fn node_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, active: node::NodeRef) {
+        let Some(layer) = active.layer(ctx.document()).cloned() else {
+            return;
+        };
+        let Some(scene) = layer.mesh_scene() else {
+            return;
+        };
+        let local = scene.nodes[active.node].local;
+        if let Some(local) = self.dragged.get() {
+            self.node_edit = None;
+            let uniform = ctx.transform().uniform_scale;
+            gizmo_fields(ui, TrsFields::from_trs(Trs::from_matrix(local)), uniform);
+        } else {
+            self.node_fields(ui, ctx, active, &layer, local);
+        }
+        // No Reset: an imported node's transform is where its file put it
+        // (a wheel on its axle), not the identity, and undo puts it back.
+        if ui
+            .button("Gizmo")
+            .on_hover_text("Move, rotate or scale it in the viewport (Transform Nodes tool)")
+            .clicked()
+        {
+            ctx.set_tool(Some("Transform Nodes"));
+        }
+    }
+
+    /// The fields of node `active` of `layer`, whose transform is `local`:
+    /// its edits are previewed while a field is dragged or typed in, then
+    /// made one undo step.
+    fn node_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        active: node::NodeRef,
+        layer: &Layer,
+        local: Mat4,
+    ) {
+        let mut fields = self
+            .node_edit
+            .filter(|(n, _)| *n == active)
+            .map_or_else(|| TrsFields::from_trs(Trs::from_matrix(local)), |(_, f)| f);
+        let (changed, editing) =
+            trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
+        if changed {
+            self.node_edit = Some((active, fields));
+        }
+        if let Some((n, fields)) = self.node_edit.filter(|(n, _)| *n == active) {
+            let local = fields.to_trs().matrix();
+            if editing {
+                ctx.preview_layer(n.layer, node::with_local(layer, n.node, local));
+            } else {
+                self.node_edit = None;
+                let change = LayerChange::NodeTransform {
+                    node: n.node,
+                    local,
+                };
+                ctx.edit(
+                    "Transform Node",
+                    Edit::ChangeLayer {
+                        layer: n.layer,
+                        change,
+                    },
+                );
+            }
+        }
+    }
+
     /// Levels the scene to the selection; returns what happened.
     fn level(&mut self, ctx: &mut EditorContext<'_>) -> String {
         let Some(stats) = ctx.document().selection_stats() else {
@@ -492,18 +580,29 @@ impl Panel for TransformPanel {
     }
 
     fn section(&self) -> Section {
-        Section::new(SectionGroup::Placement)
+        Section {
+            applies_to: AppliesTo {
+                mesh_nodes: true,
+                ..AppliesTo::LAYERS
+            },
+            ..Section::new(SectionGroup::Placement)
+        }
     }
 
     /// With a selection, that it moves the selection rather than the
     /// layer. How much is selected is the selection bar's to say.
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        ctx.target().is_selection().then(|| "The selection".into())
+        let layer = node::NodeRef::active(ctx.active_object()).is_none();
+        (layer && ctx.target().is_selection()).then(|| "The selection".into())
     }
 
     /// With a selection, a change waiting for Apply; else the active layer
-    /// moved, turned or scaled.
+    /// moved, turned or scaled. A node's transform is where its file put
+    /// it, which isn't a default.
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        if node::NodeRef::active(ctx.active_object()).is_some() {
+            return false;
+        }
         if ctx.target().is_selection() {
             return self.relative != TrsFields::IDENTITY;
         }
@@ -514,6 +613,11 @@ impl Panel for TransformPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        if let Some(active) = node::NodeRef::active(ctx.active_object()) {
+            self.node_ui(ui, ctx, active);
+            return;
+        }
+        self.node_edit = None;
         let target = ctx.target();
         if !target.is_selection() {
             self.relative = TrsFields::IDENTITY;

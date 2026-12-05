@@ -1,11 +1,11 @@
-//! The picked node of a mesh layer, which the Outliner panel and the
-//! Transform Nodes tool share, and moving one: a node's transform is
-//! relative to its parent, so a move in world space is turned into the
-//! local transform that puts it there.
+//! The nodes of a mesh layer, as the Transform section and the Transform
+//! Nodes tool move them: a node's transform is relative to its parent, so a
+//! move in world space is turned into the local transform that puts it there.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::rc::Rc;
 
+use gw_plugin_api::ActiveObject;
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent};
@@ -26,25 +26,30 @@ impl NodeRef {
         let scene = layer.mesh_scene()?;
         (self.node < scene.nodes.len()).then_some(layer)
     }
+
+    /// The active node of `object`, if it's one.
+    pub fn active(object: ActiveObject) -> Option<Self> {
+        match object {
+            ActiveObject::Node { layer, node } => Some(Self { layer, node }),
+            _ => None,
+        }
+    }
+
+    /// The active object it is.
+    pub fn object(self) -> ActiveObject {
+        ActiveObject::Node {
+            layer: self.layer,
+            node: self.node,
+        }
+    }
 }
 
-/// What the panel and the tool share.
-#[derive(Debug, Default)]
-pub struct Picked {
-    pub node: Option<NodeRef>,
-    /// Picked in the viewport since the panel last drew it: the panel
-    /// unfolds the rows above it and scrolls to it.
-    pub reveal: bool,
-    /// The node's local transform while the tool's gizmo drags it, for the
-    /// panel's fields to follow.
-    pub dragged: Option<Mat4>,
-}
-
-/// `Rc<RefCell<..>>` lets the panel and the tool own the picked node
-/// together: `Rc` shares it, and `RefCell` lends it out mutably one at a
-/// time, checked at run time, as the borrow checker can't see that the two
-/// never run at once.
-pub type Shared = Rc<RefCell<Picked>>;
+/// The active node's local transform while the Transform Nodes gizmo drags
+/// it, for the Transform section's fields to follow. `Rc` lets the tool and
+/// the section own it together; `Cell` lets either set it through a shared
+/// reference, which works for a value that's copied in and out whole (a
+/// `Mat4` is `Copy`), with no borrow to check.
+pub type Dragged = Rc<Cell<Option<Mat4>>>;
 
 /// The transform from node `node`'s parent (the layer's space for a root
 /// node) to the world.

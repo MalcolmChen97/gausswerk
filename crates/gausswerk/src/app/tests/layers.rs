@@ -193,7 +193,8 @@ fn layers_reorder_merge_and_rename_in_the_list() {
         harness.state_mut().import_mesh_layer(name.into(), layer);
         harness.step();
     }
-    // Shown top to bottom: beta, alpha, test.
+    // Shown top to bottom: test under Splats, then beta and alpha under
+    // Meshes.
     assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
     // A layer's row: the button with its name (the status bar has it too).
     let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
@@ -204,7 +205,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     };
 
     // Dropping alpha on beta's top edge moves it above beta.
-    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    let (alpha, beta) = (row(&harness, "alpha"), row(&harness, "beta"));
     drag(
         &mut harness,
         alpha.center(),
@@ -217,22 +218,22 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
 
     // Dropping it on the middle of beta merges it into beta; on the splat
-    // layer (another kind) it only moves.
-    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    // layer, of another kind and in the tree's other group, it does nothing.
+    let (alpha, beta) = (row(&harness, "alpha"), row(&harness, "beta"));
     drag(&mut harness, alpha.center(), beta.center());
     harness.step();
     let d = doc(&harness);
     assert!(d.layers()[1].removed && !d.layers()[2].removed);
     assert_eq!(d.layers()[2].mesh_scene().map(|s| s.nodes.len()), Some(2));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    let (alpha, test) = (row(&harness, "⏶ alpha"), row(&harness, "test"));
+    let (alpha, test) = (row(&harness, "alpha"), row(&harness, "test"));
     drag(
         &mut harness,
         alpha.center(),
         test.center() + egui::vec2(0.0, 4.0),
     );
     harness.step();
-    assert_eq!(doc(&harness).layer_order(), [1, 0, 2]);
+    assert_eq!(doc(&harness).layer_order(), [0, 1, 2]);
     assert!(doc(&harness).layers().iter().all(|l| !l.removed));
 
     // Double-clicking a name edits it in place; Enter keeps the new name.
@@ -262,7 +263,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
     assert_eq!(doc(&harness).layers()[0].name, "ground");
 
     // Mid-drag: the merge outline (alpha over beta), for the screenshot.
-    let (alpha, beta) = (row(&harness, "⏶ alpha"), row(&harness, "⏶ beta"));
+    let (alpha, beta) = (row(&harness, "alpha"), row(&harness, "beta"));
     harness.event(Event::PointerMoved(alpha.center()));
     harness.step();
     harness.event(Event::PointerButton {
@@ -302,7 +303,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
     assert_eq!((d.splats().len(), d.layers().len()), (0, 1));
     assert!(app.status.contains("1 triangles"), "{}", app.status);
     // The Layers panel counts the new document's layer, not the old one's.
-    assert!(harness.query_by_label("⏶ tri 1 triangle").is_some());
+    assert!(harness.query_by_label("tri 1 triangle").is_some());
     let app = harness.state();
     let d = app.document.as_ref().unwrap();
     // Framed: the triangle's center is the camera's target, wherever the

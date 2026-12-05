@@ -77,7 +77,16 @@ impl GausswerkApp {
         {
             doc.set_active_layer(layer);
             self.target.cache = None;
+            self.shared.active_object = None;
         }
+    }
+
+    /// Makes `object` the active object, and its layer the active layer.
+    pub(super) fn set_active_object(&mut self, object: gw_plugin_api::ActiveObject) {
+        if let Some(layer) = object.layer() {
+            self.set_active_layer(layer);
+        }
+        self.shared.active_object = Some(object);
     }
 
     /// Whether the selection's local axes are being edited this frame: the

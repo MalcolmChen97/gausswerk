@@ -182,8 +182,11 @@ places it in the default layout and gives it an `icon`, unless it names its own.
 its kind by what it's for:
 
 - a **tab** for what's watched or changed all along (layers, lighting);
-- a **section of Properties** (`in_properties()`) for what belongs to the active layer or
-  the selection (Transform, Look, Light, the example's Notes). It's a row that opens below
+- a **section of Properties** (`in_properties()`) for what belongs to the active object or
+  the selection (Transform, Look, Light, the example's Notes). The active object
+  (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
+  viewport: a layer, which is also the active layer, or a node of a mesh layer, or the
+  scene as a whole; `ctx.set_active_object` picks one. It's a row that opens below
   it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
   a fact at its right end, a word or a number ("8 cameras", "None"), never a description
   of the settings; `Panel::edited` puts a dot on it while the section isn't at its
@@ -191,7 +194,8 @@ its kind by what it's for:
   changed without opening it (a choice between modes goes inside, in words).
   `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
   order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
-  layers it applies to (`AppliesTo`): it isn't shown for others. By default it's an
+  objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, the scene;
+  built from its constants with `..`): it isn't shown for others. By default it's an
   Information section after the built-in ones, for every layer. Rarely used settings go
   under `widgets::advanced`;
 - a **dialog** (`is_dialog()`) for an operation that's set up, run and closed (Decimate,
@@ -345,7 +349,7 @@ and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's corner (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` only changes the status bar |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the tool strip does; `ctx.active_tool()` is the active one's name |
-| `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_local_axes` | What their names say |
+| `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
 ### Answers that come later
 
@@ -579,9 +583,6 @@ In `gw-plugin-kit`:
 - `gizmo::interact`: drive a `transform_gizmo_egui` gizmo. Don't use the gizmo crate's
   own `interact`, which steals the camera's mouse drags.
 - `overlay::to_screen`, `overlay::label`: world points and labels over the viewport.
-- `trs`: Position, Rotation and Scale fields (`trs_fields`, with `TrsFields` for what they
-  hold), as the Transform panel and the Node section show them; `gizmo_fields` shows
-  them read-only while a gizmo drives them.
 - `widgets`: compact fields for the options bar, `PanelJob`, `format_count` ("1 234 567"),
   `add_unless` (greys a control out with the reason as its tooltip: a disabled control
   should always say what it waits for), `advanced` (a closed section for the settings

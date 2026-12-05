@@ -835,7 +835,7 @@ impl DialogAction {
 }
 
 /// Where a section ([`Panel::in_properties`]) goes among the others and
-/// which layers it's for: [`Panel::section`]. Build it from
+/// which objects it's for: [`Panel::section`]. Build it from
 /// [`Section::new`] or [`Section::default`] with `..`, so a field added
 /// later keeps its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -846,7 +846,7 @@ pub struct Section {
     /// the order they were registered in. 0 by default: the built-in
     /// sections number theirs 0, 10, 20…, so one can go between them.
     pub order: i32,
-    /// The active layers it's shown for. A section that doesn't apply has
+    /// The active objects it's shown for. A section that doesn't apply has
     /// nothing to teach, so it isn't shown (unlike a command, shown
     /// disabled with why).
     pub applies_to: AppliesTo,
@@ -891,24 +891,51 @@ pub enum SectionGroup {
 pub struct AppliesTo {
     pub splat_layers: bool,
     pub mesh_layers: bool,
+    /// The nodes of a mesh layer ([`ActiveObject::Node`]).
+    pub mesh_nodes: bool,
+    /// The scene as a whole ([`ActiveObject::Scene`]).
+    pub scene: bool,
 }
 
 impl AppliesTo {
+    /// Nothing: the start for a set of its own, `AppliesTo { scene: true,
+    /// ..AppliesTo::NONE }`.
+    pub const NONE: Self = Self {
+        splat_layers: false,
+        mesh_layers: false,
+        mesh_nodes: false,
+        scene: false,
+    };
     /// Every layer.
     pub const LAYERS: Self = Self {
         splat_layers: true,
         mesh_layers: true,
+        ..Self::NONE
     };
     /// Splat layers only.
     pub const SPLAT_LAYERS: Self = Self {
         splat_layers: true,
-        mesh_layers: false,
+        ..Self::NONE
     };
     /// Mesh layers only.
     pub const MESH_LAYERS: Self = Self {
-        splat_layers: false,
         mesh_layers: true,
+        ..Self::NONE
     };
+    /// The scene only.
+    pub const SCENE: Self = Self {
+        scene: true,
+        ..Self::NONE
+    };
+
+    /// Whether it applies to `object` of `doc`.
+    pub fn object(&self, object: ActiveObject, doc: &Document) -> bool {
+        match object {
+            ActiveObject::Scene => self.scene,
+            ActiveObject::Layer(layer) => doc.layers().get(layer).is_some_and(|l| self.layer(l)),
+            ActiveObject::Node { .. } => self.mesh_nodes,
+        }
+    }
 
     /// Whether it applies to `layer`.
     pub fn layer(&self, layer: &gw_core::Layer) -> bool {
@@ -916,6 +943,54 @@ impl AppliesTo {
             self.mesh_layers
         } else {
             self.splat_layers
+        }
+    }
+}
+
+/// What the sections in the context area adjust, picked in the outliner or
+/// by clicking it in the viewport ([`EditorContext::active_object`]). It
+/// isn't the selection, which is what's picked inside layers and what
+/// commands work on.
+///
+/// More kinds of object will come (crop volumes, measurements), so a
+/// `match` on it needs a `_` arm.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveObject {
+    /// The scene as a whole: what applies to every layer.
+    Scene,
+    /// A layer, which is the document's active layer.
+    Layer(usize),
+    /// A node of a mesh layer, which is the active layer: indices into the
+    /// document's layers and that layer's nodes.
+    Node { layer: usize, node: usize },
+}
+
+impl ActiveObject {
+    /// The layer it is or belongs to; `None` for the scene.
+    pub fn layer(self) -> Option<usize> {
+        match self {
+            Self::Scene => None,
+            Self::Layer(layer) | Self::Node { layer, .. } => Some(layer),
+        }
+    }
+
+    /// What it is in `doc`: a layer or node that's gone, or isn't of the
+    /// active layer (an undo or another plugin changed it), is the active
+    /// layer instead.
+    pub fn in_document(self, doc: &Document) -> Self {
+        let active = doc.active_layer();
+        let has_node = |layer: usize, node: usize| {
+            doc.layers()
+                .get(layer)
+                .filter(|l| !l.removed)
+                .and_then(|l| l.mesh_scene())
+                .is_some_and(|scene| node < scene.nodes.len())
+        };
+        match self {
+            Self::Scene => Self::Scene,
+            Self::Node { layer, node } if layer == active && has_node(layer, node) => self,
+            Self::Layer(_) | Self::Node { .. } => Self::Layer(active),
         }
     }
 }
@@ -1403,6 +1478,9 @@ pub enum ToolAction {
     SetLocalAxes(Option<Quat>),
     /// Make a layer the active one (not an edit, so not undoable).
     SetActiveLayer(usize),
+    /// Make this the active object, and its layer the active layer (not an
+    /// edit, so not undoable).
+    SetActiveObject(ActiveObject),
     /// Draw layer `index` with these settings this frame, without changing
     /// the document (e.g. while a color slider is dragged).
     PreviewLayer {
@@ -1673,6 +1751,7 @@ pub struct EditorContext<'a> {
     splat_colors: Option<&'a ShaderColors>,
     pasted: Option<&'a str>,
     active_tool: Option<&'a str>,
+    active_object: ActiveObject,
     asker: Option<Asker>,
     // Private, so that plugins ask `can_edit()` and can't each work out
     // their own (incomplete) answer from the parts.
@@ -1719,6 +1798,7 @@ impl<'a> EditorContext<'a> {
             splat_colors: None,
             pasted: None,
             active_tool: None,
+            active_object: ActiveObject::Layer(document.active_layer()),
             asker: None,
             busy,
             actions,
@@ -1784,6 +1864,14 @@ impl<'a> EditorContext<'a> {
     #[must_use]
     pub fn with_active_tool(mut self, name: Option<&'a str>) -> Self {
         self.active_tool = name;
+        self
+    }
+
+    /// For the app: the active object ([`Self::active_object`]), as it is
+    /// in the document.
+    #[must_use]
+    pub fn with_active_object(mut self, object: ActiveObject) -> Self {
+        self.active_object = object.in_document(self.document);
         self
     }
 
@@ -1893,6 +1981,12 @@ impl<'a> EditorContext<'a> {
     /// The name of the active tool, if any ([`Self::set_tool`]).
     pub fn active_tool(&self) -> Option<&'a str> {
         self.active_tool
+    }
+
+    /// What the sections adjust: the scene, the active layer or one of its
+    /// nodes ([`Self::set_active_object`]).
+    pub fn active_object(&self) -> ActiveObject {
+        self.active_object
     }
 
     /// Whether edits run now: no selection is being worked out, no job runs
@@ -2100,9 +2194,14 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::CopyText(text.into()));
     }
 
-    /// Makes `layer` the active layer.
+    /// Makes `layer` the active layer, and the active object.
     pub fn set_active_layer(&mut self, layer: usize) {
         self.actions.push(ToolAction::SetActiveLayer(layer));
+    }
+
+    /// Makes `object` the active object, and its layer the active layer.
+    pub fn set_active_object(&mut self, object: ActiveObject) {
+        self.actions.push(ToolAction::SetActiveObject(object));
     }
 
     /// Draws layer `index` with `layer`'s settings this frame only. Several

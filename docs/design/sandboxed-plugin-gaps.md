@@ -14,7 +14,7 @@ a guest); what's missing is the seam around them: reads, edits, previews, UI and
 lists with what they wait for.
 
 Two more hold for every plugin: `gw-plugin-kit` is on egui, so what it gives
-(`fit_surface`, `PlanePicker`, `trs`, `format_length`) needs copies in the SDK; and no
+(`fit_surface`, `PlanePicker`, `format_length`) needs copies in the SDK; and no
 record or variant can grow within 0.2 (`layer-info`, `tool-info`, `menu-item`,
 `widget-kind`, `stroke`).
 

@@ -10,8 +10,8 @@ use gw_core::faces::FaceCounts;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{Document, ShaderColors, StateCounts};
 use gw_plugin_api::{
-    Busy, CameraFocus, EditorContext, LightingSettings, SelectionSettings, ToolAction,
-    TransformSettings, TransformTarget, ViewSettings,
+    ActiveObject, Busy, CameraFocus, EditorContext, LightingSettings, SelectionSettings,
+    ToolAction, TransformSettings, TransformTarget, ViewSettings,
 };
 
 /// The settings and figures the app lends to plugins each frame, kept
@@ -44,6 +44,8 @@ pub(super) struct Shared {
     pub face_counts: FaceCounts,
     /// The active tool's name.
     pub active_tool: Option<String>,
+    /// What the sections adjust; `None`: the active layer.
+    pub active_object: Option<ActiveObject>,
 }
 
 impl Shared {
@@ -75,5 +77,13 @@ impl Shared {
         .with_counts(self.counts, self.face_counts)
         .with_splat_colors(self.splat_colors.as_ref())
         .with_active_tool(self.active_tool.as_deref())
+        .with_active_object(Self::active_object(self.active_object, document))
+    }
+
+    /// The active object in `document` ([`ActiveObject::in_document`]).
+    pub fn active_object(object: Option<ActiveObject>, document: &Document) -> ActiveObject {
+        object
+            .unwrap_or(ActiveObject::Layer(document.active_layer()))
+            .in_document(document)
     }
 }

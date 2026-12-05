@@ -1,15 +1,19 @@
-//! The Layers panel: the layers in the order they're shown, with visibility,
-//! the active layer, renaming, reordering and merging by drag and drop,
-//! and a menu per layer, and the active layer's header under them. The
-//! active layer's settings are the Look and Light sections of the
-//! Properties panel (`layer_properties.rs`).
+//! The Layers panel: the outliner, one tree of the layers by kind and the
+//! nodes of mesh layers (`tree.rs`), with visibility, renaming, reordering
+//! and merging by drag and drop and a menu per layer; and under it the
+//! active object's header. Picking a layer or a node there makes it the
+//! active object, whose sections Properties shows: a layer's Look and Light
+//! are here (`layer_properties.rs`).
 
 mod layer_properties;
+mod tree;
 
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode};
+use gw_plugin_api::{
+    ActiveObject, EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode,
+};
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
@@ -36,7 +40,18 @@ pub struct LayersPanel {
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
     states: PerEdit<Vec<[usize; 3]>>,
+    /// The active node when the tree was last drawn: one made active
+    /// since, outside the tree, is unfolded to and scrolled to.
+    revealed: Option<(usize, usize)>,
+    /// The frames spent scrolling to a node made active outside the tree.
+    reveal_frames: u32,
 }
+
+/// The most frames a node made active outside the tree is scrolled to.
+const MAX_REVEAL_FRAMES: u32 = 30;
+
+/// The height the header under the tree takes, at most.
+const HEADER_HEIGHT: f32 = 64.0;
 
 /// What's carried while a layer's row is dragged.
 struct DraggedLayer(usize);
@@ -45,7 +60,13 @@ struct DraggedLayer(usize);
 /// reads the document while it's drawn).
 enum Action {
     Activate(usize),
+    /// Make node `.1` of layer `.0` the active object.
+    ActivateNode(usize, usize),
     SetVisible(usize, bool),
+    /// Show or hide node `.1` of layer `.0` (and the nodes under it).
+    SetNodeVisible(usize, usize, bool),
+    /// Show every node of the layer.
+    ShowAllNodes(usize),
     /// Turn the layer's crop on or off.
     SetCropEnabled(usize, bool),
     /// Edit the name in the layer's row.
@@ -103,6 +124,24 @@ impl LayersPanel {
         ctx.edit(name, Edit::ChangeLayer { layer, change });
     }
 
+    /// Shows or hides nodes of layer `layer`, as one edit.
+    fn set_nodes_visible(
+        ctx: &mut EditorContext<'_>,
+        layer: usize,
+        name: &str,
+        nodes: impl IntoIterator<Item = usize>,
+        visible: bool,
+    ) {
+        let parts = nodes
+            .into_iter()
+            .map(|node| Edit::ChangeLayer {
+                layer,
+                change: LayerChange::NodeVisible { node, visible },
+            })
+            .collect();
+        ctx.edit(name, Edit::Batch(parts));
+    }
+
     /// The live layers `layer` can be merged into (of the same kind), top
     /// to bottom as shown.
     fn merge_targets(ctx: &EditorContext<'_>, layer: usize) -> Vec<usize> {
@@ -123,9 +162,25 @@ impl LayersPanel {
         let doc = ctx.document();
         match action {
             Action::Activate(index) => ctx.set_active_layer(index),
+            Action::ActivateNode(layer, node) => {
+                ctx.set_active_object(ActiveObject::Node { layer, node });
+            }
             Action::SetVisible(index, visible) => {
                 let name = if visible { "Show Layer" } else { "Hide Layer" };
                 Self::change_layer(ctx, index, name, LayerChange::Visible(visible));
+            }
+            Action::SetNodeVisible(layer, node, visible) => {
+                let name = if visible { "Show Node" } else { "Hide Node" };
+                Self::set_nodes_visible(ctx, layer, name, [node], visible);
+            }
+            Action::ShowAllNodes(layer) => {
+                let hidden: Vec<usize> = doc.layers()[layer]
+                    .mesh_scene()
+                    .map(|scene| (0..scene.nodes.len()).filter(|&n| !scene.nodes[n].visible))
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                Self::set_nodes_visible(ctx, layer, "Show All Nodes", hidden, true);
             }
             Action::SetCropEnabled(index, enabled) => {
                 let crop = doc.layers()[index]
@@ -260,16 +315,8 @@ impl LayersPanel {
         {
             line += &format!(" · SH {}", bands.highest());
         }
-        let small = |text: String| {
-            egui::Label::new(
-                egui::RichText::new(text)
-                    .font(egui::FontId::monospace(10.5))
-                    .weak(),
-            )
-            .truncate()
-        };
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add(small(line));
+        ui.add(count_line(line));
         let [hidden, locked, deleted] = states.get(active).copied().unwrap_or_default();
         let parts: Vec<String> = [(hidden, "hidden"), (locked, "locked"), (deleted, "deleted")]
             .into_iter()
@@ -277,8 +324,33 @@ impl LayersPanel {
             .map(|(n, what)| format!("{} {what}", widgets::format_count(n)))
             .collect();
         if !parts.is_empty() {
-            ui.add(small(parts.join(" · ")));
+            ui.add(count_line(parts.join(" · ")));
         }
+    }
+
+    /// The active node's header: its name, and a line with its triangles
+    /// and how many nodes are right under it.
+    fn node_header(ui: &mut egui::Ui, ctx: &EditorContext<'_>, layer: usize, node: usize) {
+        let Some(scene) = ctx.document().layers()[layer].mesh_scene() else {
+            return;
+        };
+        let n = &scene.nodes[node];
+        ui.add(egui::Label::new(egui::RichText::new(&n.name).strong().size(15.0)).truncate());
+        let mut parts = Vec::new();
+        if let Some(mesh) = &n.mesh {
+            let triangles: usize = mesh.primitives.iter().map(|p| p.triangle_count()).sum();
+            parts.push(match triangles {
+                1 => "1 triangle".to_owned(),
+                t => format!("{} triangles", widgets::format_count(t)),
+            });
+        }
+        match scene.children(Some(node)).count() {
+            0 => {}
+            1 => parts.push("1 child node".to_owned()),
+            c => parts.push(format!("{c} child nodes")),
+        }
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add(count_line(parts.join(" · ")));
     }
 
     /// The commands for layer `index`: in its row's context menu and in
@@ -320,7 +392,17 @@ impl LayersPanel {
             ui.close();
         }
         Self::merge_menu(ui, ctx, index, actions);
-        if !layer.is_mesh() {
+        if let Some(scene) = layer.mesh_scene() {
+            let hidden = scene.nodes.iter().any(|n| !n.visible);
+            if ui
+                .add_enabled(hidden, egui::Button::new("Show all nodes"))
+                .on_disabled_hover_text("No node is hidden.")
+                .clicked()
+            {
+                actions.push(Action::ShowAllNodes(index));
+                ui.close();
+            }
+        } else {
             Self::sh_menu(ui, ctx, index, actions);
         }
         ui.separator();
@@ -415,211 +497,6 @@ impl LayersPanel {
             .on_disabled_hover_text("The scene has no view-dependent color (SH 0).");
         });
     }
-
-    fn list(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>, actions: &mut Vec<Action>) {
-        let counts = self.counts(ctx);
-        let stored_band = Self::stored_band(ctx);
-        let doc = ctx.document();
-        let active = doc.active_layer();
-        let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
-        let mut rows = Vec::new();
-        // Top of the list = top of the order.
-        for &index in doc.layer_order().iter().rev() {
-            let layer = &doc.layers()[index];
-            if layer.removed {
-                continue;
-            }
-            let row = ui.horizontal(|ui| {
-                let mut visible = layer.visible;
-                if ui
-                    .checkbox(&mut visible, "")
-                    .on_hover_text("Show or hide this layer")
-                    .changed()
-                {
-                    actions.push(Action::SetVisible(index, visible));
-                }
-                if let Some(crop) = &layer.crop
-                    && widgets::icon_toggle(ui, crop.enabled, icons::CROP, "Crop")
-                        .on_hover_text("Turn the layer's crop on or off")
-                        .clicked()
-                {
-                    actions.push(Action::SetCropEnabled(index, !crop.enabled));
-                }
-                if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(name)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Layer name"),
-                    );
-                    if !edit.has_focus() && !edit.lost_focus() {
-                        edit.request_focus();
-                    }
-                    if edit.lost_focus() {
-                        let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        let (_, name) = self.renaming.take().expect("renaming this row");
-                        if !cancelled {
-                            actions.push(Action::Rename(index, name));
-                        }
-                    }
-                    return;
-                }
-                let icon = if layer.is_mesh() { "⏶ " } else { "" };
-                let unit = match (layer.is_mesh(), counts[index]) {
-                    (false, _) => "",
-                    (true, 1) => " triangle",
-                    (true, _) => " triangles",
-                };
-                let mut name = egui::RichText::new(format!("{icon}{}", layer.name));
-                if !layer.visible {
-                    name = name.weak();
-                }
-                // The SH bands used, when the scene stores any.
-                let bands = Self::layer_bands(ctx, index);
-                let (sh, sh_hint) = match bands {
-                    _ if layer.is_mesh() || stored_band == 0 => (String::new(), String::new()),
-                    None => ("SH… · ".to_owned(), String::new()),
-                    Some(b) => (
-                        format!("SH{} · ", b.highest()),
-                        format!(
-                            "\n\nSH {}: {} of {} splats ({:.1} %) have view-dependent color \
-                             (the scene stores SH {stored_band}).",
-                            b.highest(),
-                            widgets::format_count(b.view_dependent() as usize),
-                            widgets::format_count(b.total() as usize),
-                            100.0 * b.view_dependent() as f64 / b.total().max(1) as f64,
-                        ),
-                    ),
-                };
-                // In the normal text color, as weak gray is hard to read; weak
-                // only along with the name of a hidden layer.
-                let mut count = egui::RichText::new(format!(
-                    "{sh}{}{unit}",
-                    widgets::format_count(counts[index])
-                ));
-                if !layer.visible {
-                    count = count.weak();
-                }
-                let response = ui
-                    .add(
-                        egui::Button::selectable(index == active, name)
-                            .right_text(count)
-                            .min_size(egui::vec2(ui.available_width(), 0.0))
-                            .sense(egui::Sense::click_and_drag()),
-                    )
-                    .on_hover_text(format!(
-                        "Double-click to rename, right-click for more. Drag to reorder, or \
-                         onto another layer of the same kind to merge into it.{sh_hint}"
-                    ));
-                response.dnd_set_drag_payload(DraggedLayer(index));
-                if response.clicked() || response.drag_started() {
-                    actions.push(Action::Activate(index));
-                }
-                if response.double_clicked() {
-                    actions.push(Action::StartRename(index));
-                }
-                response.context_menu(|ui| Self::layer_menu(ui, ctx, index, actions));
-            });
-            rows.push((index, row.response.rect));
-        }
-
-        if let Some(dragged) = dragged {
-            self.drop_target(ui, ctx, dragged, &rows, actions);
-        }
-    }
-
-    /// Shows where the dragged layer would go, and moves or merges it when
-    /// it's let go.
-    fn drop_target(
-        &self,
-        ui: &egui::Ui,
-        ctx: &EditorContext<'_>,
-        dragged: usize,
-        rows: &[(usize, egui::Rect)],
-        actions: &mut Vec<Action>,
-    ) {
-        let Some(pointer) = ui.ctx().pointer_interact_pos() else {
-            return;
-        };
-        let doc = ctx.document();
-        let width = ui.min_rect().x_range();
-        let Some(&(target, rect)) = rows
-            .iter()
-            .find(|(_, r)| r.y_range().contains(pointer.y) && width.contains(pointer.x))
-        else {
-            return;
-        };
-        let t = (pointer.y - rect.top()) / rect.height().max(1.0);
-        let mergeable = target != dragged && doc.layers()[target].same_kind(&doc.layers()[dragged]);
-        let drop = if mergeable && (0.25..=0.75).contains(&t) {
-            Drop::Into(target)
-        } else {
-            Drop::Beside {
-                target,
-                above: t < 0.5,
-            }
-        };
-        if drop
-            == (Drop::Beside {
-                target: dragged,
-                above: t < 0.5,
-            })
-        {
-            return;
-        }
-
-        let rect = egui::Rect::from_x_y_ranges(width, rect.y_range());
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("layer drop"),
-        ));
-        let stroke = ui.visuals().selection.stroke;
-        let hint = match drop {
-            Drop::Into(target) => {
-                painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
-                format!("Merge into {}", doc.layers()[target].name)
-            }
-            Drop::Beside { above, .. } => {
-                let y = if above { rect.top() } else { rect.bottom() };
-                painter.hline(width, y, egui::Stroke::new(2.0, stroke.color));
-                "Move here".to_owned()
-            }
-        };
-        // Beside the pointer, on the side with more room (panels are often
-        // docked at the window's right edge).
-        let (offset, align) = if pointer.x > ui.ctx().content_rect().center().x {
-            (-14.0, egui::Align2::RIGHT_CENTER)
-        } else {
-            (14.0, egui::Align2::LEFT_CENTER)
-        };
-        let visuals = ui.visuals();
-        let color = visuals.strong_text_color();
-        let galley = painter.layout_no_wrap(hint, egui::FontId::proportional(12.0), color);
-        let margin = egui::vec2(5.0, 3.0);
-        let rect = align.anchor_size(
-            pointer + egui::vec2(offset, 0.0),
-            galley.size() + 2.0 * margin,
-        );
-        painter.rect(
-            rect,
-            3.0,
-            visuals.window_fill,
-            visuals.window_stroke,
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(rect.min + margin, galley, color);
-
-        if ui.input(|i| i.pointer.any_released()) {
-            egui::DragAndDrop::clear_payload(ui.ctx());
-            actions.push(match drop {
-                Drop::Into(dst) => Action::MergeInto { src: dragged, dst },
-                Drop::Beside { target, above } => Action::Move {
-                    layer: dragged,
-                    target,
-                    above,
-                },
-            });
-        }
-    }
 }
 
 impl Panel for LayersPanel {
@@ -632,7 +509,9 @@ impl Panel for LayersPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The scene's splat and mesh layers: visibility, order, merging, SH bands")
+        Some(
+            "The scene's splat and mesh layers and the meshes' nodes: visibility, order, merging, SH bands",
+        )
     }
 
     fn keywords(&self) -> &[&str] {
@@ -643,6 +522,9 @@ impl Panel for LayersPanel {
             "rename",
             "spherical harmonics",
             "sh",
+            "outliner",
+            "nodes",
+            "tree",
         ]
     }
 
@@ -652,15 +534,32 @@ impl Panel for LayersPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let mut actions = Vec::new();
+        // The header under it keeps the room it needs.
         egui::ScrollArea::vertical()
-            .max_height(ui.available_height() * 0.5)
+            .max_height((ui.available_height() - HEADER_HEIGHT).max(HEADER_HEIGHT))
             .auto_shrink([false, true])
             .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
-        let active = ctx.document().active_layer();
-        self.header(ui, ctx, active, &mut actions);
+        match ctx.active_object() {
+            ActiveObject::Node { layer, node } => Self::node_header(ui, ctx, layer, node),
+            object => {
+                if let Some(layer) = object.layer() {
+                    self.header(ui, ctx, layer, &mut actions);
+                }
+            }
+        }
         for action in actions {
             self.run(ctx, action);
         }
     }
+}
+
+/// A line of counts under the header's name, in the monospace face.
+fn count_line(text: String) -> egui::Label {
+    egui::Label::new(
+        egui::RichText::new(text)
+            .font(egui::FontId::monospace(10.5))
+            .weak(),
+    )
+    .truncate()
 }

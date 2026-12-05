@@ -20,7 +20,6 @@ mod per_edit;
 mod picker;
 pub mod plane;
 mod slot;
-pub mod trs;
 pub mod views;
 pub mod widgets;
 

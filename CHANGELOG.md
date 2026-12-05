@@ -28,6 +28,13 @@ only.
 - **The active layer's header under the layer list**: its name (double-click renames),
   its commands under ⋯ (Merge into among them), its splat or triangle count with its SH
   degree, and its hidden, locked and deleted splats when there are any.
+- **One tree for layers and mesh nodes.** The Layers panel groups the layers by kind,
+  splats then meshes, and a mesh layer unfolds to its nodes, each with an eye to show or
+  hide it; the Outliner panel is gone. A layer moves or merges within its group. Picking a
+  node, in the tree or with Transform Nodes in the viewport, makes it the active object:
+  the header names it and Transform shows its transform, relative to its parent. "Show
+  all nodes" is in a mesh layer's ⋯ menu. Transform Nodes comes with the Transform
+  plugin: the `plugin-outliner` feature is gone.
 
 ### Plugin API
 
@@ -41,6 +48,14 @@ only.
   `Panel::section` (a `Section`: its `SectionGroup`, its order in it, and the layers it
   `AppliesTo`). By default a section is Information, after the built-in ones, for every
   layer, with nothing on its row.
+- The active object: `ActiveObject` (the scene, a layer or a node of a mesh layer),
+  `EditorContext::active_object` and `set_active_object`. `AppliesTo` has `mesh_nodes`
+  and `scene`, and `AppliesTo::NONE` and `SCENE` to build from.
+- **Breaking: `ToolAction::SetActiveObject`**: only code that matches on `ToolAction`
+  needs a new arm.
+- **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
+  are the Transform plugin's own, as no other plugin shows them. A plugin that used them
+  keeps a copy of `crates/plugins/transform/src/trs.rs`.
 
 ## 0.6.0
 

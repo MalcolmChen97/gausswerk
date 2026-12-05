@@ -1,21 +1,25 @@
-//! The Properties tab: the active layer's sections
+//! The Properties tab: the active object's sections
 //! ([`gw_plugin_api::Panel::in_properties`]), such as Transform, Look and
 //! Light. Each is a row that can be read closed (its title, a dot while it
 //! isn't at its defaults, its on/off toggles and a fact), and opens below
-//! it, one at a time. Only those that apply to the active layer show, in
+//! it, one at a time. Only those that apply to the active object show, in
 //! the order their [`gw_plugin_api::Section`]s give.
 
 use eframe::egui;
-use gw_plugin_api::{EditorContext, Panel, icons};
+use gw_core::Document;
+use gw_plugin_api::{ActiveObject, EditorContext, Panel, icons};
 
 use super::GausswerkApp;
+use super::shared::Shared;
 
-/// The section open for each kind of layer: switching between a splat and
-/// a mesh layer keeps each one's.
+/// The section open for each kind of object: switching between a splat
+/// layer, a mesh layer, a node and the scene keeps each one's.
 #[derive(Default)]
 pub(super) struct OpenSections {
     splats: Open,
     meshes: Open,
+    nodes: Open,
+    scene: Open,
 }
 
 /// Which section is open for a kind of layer.
@@ -29,11 +33,14 @@ enum Open {
 }
 
 impl OpenSections {
-    fn for_layer(&mut self, mesh: bool) -> &mut Open {
-        if mesh {
-            &mut self.meshes
-        } else {
-            &mut self.splats
+    fn for_object(&mut self, object: ActiveObject, doc: &Document) -> &mut Open {
+        match object {
+            ActiveObject::Scene => &mut self.scene,
+            ActiveObject::Node { .. } => &mut self.nodes,
+            ActiveObject::Layer(layer) if doc.layers()[layer].is_mesh() => &mut self.meshes,
+            // Kinds of object to come share the splat layers' until they
+            // get one of their own.
+            _ => &mut self.splats,
         }
     }
 }
@@ -47,10 +54,8 @@ impl GausswerkApp {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let Some(layer) = doc.layers().get(doc.active_layer()) else {
-            return;
-        };
-        let open = self.open_sections.for_layer(layer.is_mesh());
+        let object = Shared::active_object(self.shared.active_object, doc);
+        let open = self.open_sections.for_object(object, doc);
         if reveal.is_some() {
             *open = Open::Picked(reveal);
         }
@@ -60,7 +65,7 @@ impl GausswerkApp {
             .enumerate()
             .filter(|(_, p)| p.in_properties() && !p.is_dialog())
             .map(|(i, p)| (i, p.section()))
-            .filter(|(_, s)| s.applies_to.layer(layer))
+            .filter(|(_, s)| s.applies_to.object(object, doc))
             .collect();
         // Stable: the same group and order keep registration order.
         sections.sort_by_key(|(_, s)| (s.group, s.order));

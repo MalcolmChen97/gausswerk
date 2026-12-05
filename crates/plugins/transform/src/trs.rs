@@ -1,9 +1,9 @@
-//! Position, rotation and scale fields: the X, Y and Z rows that transform
-//! panels edit, with the transform they stand for.
+//! Position, rotation and scale fields: the X, Y and Z rows the Transform
+//! section edits, with the transform they stand for.
 
-use egui::DragValue;
-use glam::{EulerRot, Mat4, Quat, Vec3};
-use gw_core::Trs;
+use gw_plugin_api::egui::{self, DragValue};
+use gw_plugin_api::glam::{EulerRot, Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::Trs;
 
 /// The smallest scale the fields go down to (see [`trs_fields`]).
 pub const MIN_SCALE: f32 = 1e-4;

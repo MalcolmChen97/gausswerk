@@ -90,7 +90,6 @@ gw-plugin-paint = { path = "crates/plugins/paint" }
 gw-plugin-measure = { path = "crates/plugins/measure" }
 gw-plugin-level = { path = "crates/plugins/level" }
 gw-plugin-layers = { path = "crates/plugins/layers" }
-gw-plugin-outliner = { path = "crates/plugins/outliner" }
 gw-plugin-primitives = { path = "crates/plugins/primitives" }
 gw-plugin-fill = { path = "crates/plugins/fill" }
 gw-plugin-decimate = { path = "crates/plugins/decimate" }

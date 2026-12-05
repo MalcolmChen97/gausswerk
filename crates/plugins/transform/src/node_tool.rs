@@ -1,5 +1,6 @@
-//! Transform Nodes: a click picks the node of a mesh layer seen there,
-//! and a gizmo moves, turns or scales it (and the nodes under it).
+//! Transform Nodes: a click makes the node of a mesh layer seen there the
+//! active object, and a gizmo moves, turns or scales it (and the nodes
+//! under it).
 
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
@@ -11,12 +12,13 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    AppEvent, EditorContext, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup, icons,
+    ActiveObject, AppEvent, EditorContext, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup,
+    icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay;
 
-use crate::node::{self, NodeRef, Pivot, Shared};
+use crate::node::{self, Dragged, NodeRef, Pivot};
 
 /// A press that moves less than this (in points) before it's released is a
 /// click, not a drag (as the selection tools have it).
@@ -52,7 +54,7 @@ impl Kind {
 }
 
 pub struct NodeTool {
-    picked: Shared,
+    dragged: Dragged,
     kind: Kind,
     pivot: Pivot,
     gizmo: Gizmo,
@@ -60,26 +62,22 @@ pub struct NodeTool {
     drag: Option<(Transform, Transform)>,
     /// Where a press that may become a click started (not on the gizmo).
     press: Option<Pos2>,
-    /// The layer of a node a click just picked, to make active.
-    activate: Option<usize>,
+    /// What a click just hit, to make the active object: a node, or
+    /// `None` where no mesh was.
+    pick: Option<Option<NodeRef>>,
 }
 
 impl NodeTool {
-    pub fn new(picked: Shared) -> Self {
+    pub fn new(dragged: Dragged) -> Self {
         Self {
-            picked,
+            dragged,
             kind: Kind::Move,
             pivot: Pivot::default(),
             gizmo: Gizmo::default(),
             drag: None,
             press: None,
-            activate: None,
+            pick: None,
         }
-    }
-
-    /// The picked node, if the document still has it.
-    fn picked(&self, doc: &Document) -> Option<NodeRef> {
-        self.picked.borrow().node.filter(|n| n.layer(doc).is_some())
     }
 
     /// Shows the gizmo on `picked` and moves the node with it: previewed
@@ -138,9 +136,8 @@ impl NodeTool {
                 None
             }
         };
-        let mut picked_state = self.picked.borrow_mut();
-        picked_state.dragged = shown.map(local);
-        let outline = match picked_state.dragged {
+        self.dragged.set(shown.map(local));
+        let outline = match self.dragged.get() {
             Some(local) => {
                 let moved = node::with_local(&layer, picked.node, local);
                 ctx.preview_layer(picked.layer, moved.clone());
@@ -148,7 +145,6 @@ impl NodeTool {
             }
             None => layer.clone(),
         };
-        drop(picked_state);
         if let Some(scene) = outline.mesh_scene()
             && let Some(bounds) = node::subtree_bounds(&outline, scene, picked.node)
         {
@@ -249,7 +245,7 @@ impl Tool for NodeTool {
     fn hint(&self) -> Option<String> {
         Some(
             "Click: pick the node seen there · Drag the gizmo: move, rotate or scale it \
-             (with what's under it in the Outliner)"
+             (with the nodes under it)"
                 .into(),
         )
     }
@@ -286,12 +282,18 @@ impl Tool for NodeTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        if let Some(layer) = self.activate.take()
-            && ctx.document().active_layer() != layer
-        {
-            ctx.set_active_layer(layer);
+        let active = NodeRef::active(ctx.active_object());
+        match self.pick.take() {
+            Some(Some(hit)) if active != Some(hit) => ctx.set_active_object(hit.object()),
+            // A click off the meshes leaves the node for its layer.
+            Some(None) => {
+                if let Some(node) = active {
+                    ctx.set_active_object(ActiveObject::Layer(node.layer));
+                }
+            }
+            _ => {}
         }
-        match self.picked(ctx.document()) {
+        match active {
             Some(picked) => self.gizmo(ctx, picked),
             None => self.drag = None,
         }
@@ -308,17 +310,14 @@ impl Tool for NodeTool {
                 node: p.node,
             })
             .min_by_key(|n| (n.layer, n.node));
-        let mut picked = self.picked.borrow_mut();
-        picked.node = hit;
-        picked.reveal = hit.is_some();
-        self.activate = hit.map(|n| n.layer);
+        self.pick = Some(hit);
         None
     }
 
     fn deactivate(&mut self) {
         self.drag = None;
         self.press = None;
-        self.picked.borrow_mut().dragged = None;
+        self.dragged.set(None);
     }
 
     fn cancel_drag(&mut self, _ctx: &mut ToolContext<'_>) {
@@ -329,8 +328,8 @@ impl Tool for NodeTool {
 
     fn on_events(&mut self, events: &[AppEvent]) {
         if events.iter().any(AppEvent::replaces_document) {
-            *self.picked.borrow_mut() = node::Picked::default();
-            self.activate = None;
+            self.dragged.set(None);
+            self.pick = None;
         }
     }
 }
