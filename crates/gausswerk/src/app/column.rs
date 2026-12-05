@@ -302,6 +302,8 @@ impl GausswerkApp {
                     .request_discard("a command's footer changed height");
             }
         }
+        // Enter is for the command drawn this frame, if any.
+        self.dialogs.apply_key = false;
         if close {
             self.dialogs.close_open();
             // What it drew over the viewport goes (`OverlayContext::is_open`).

@@ -242,10 +242,16 @@ fn pages_open_in_place_of_the_sections() {
     assert!(harness.state().dialogs.current().is_none());
     harness.get_by_label("Uniform scale");
 
-    // A command in the column, then a section asked for in its place.
+    // A command in the column, run with Enter; then a section asked for
+    // in its place.
     open_panel(&mut harness, "Decimate");
     assert!(harness.state().dialogs.is_open("Decimate"));
     shot(&mut harness, "column_command");
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    harness.step();
+    harness.get_by_label("Applied");
     run_from_palette(&mut harness, "relit");
     harness.run_steps(2);
     assert!(harness.state().dialogs.current().is_none());
@@ -285,7 +291,10 @@ fn the_scene_holds_the_lighting() {
     harness.get_by_label("Exposure");
     harness.get_by_label("+0.0 EV");
     assert!(harness.query_by_label("Look").is_none());
-    // The environment's, open first; the sun's row says how high it is.
+    // Units first, in Placement; the scale isn't known.
+    harness.get_by_label("Not set");
+    harness.get_by_label("Environment").click();
+    harness.run_steps(2);
     harness.get_by_label("Capture from splats");
     shot(&mut harness, "scene_sections");
 

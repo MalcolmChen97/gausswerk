@@ -1016,6 +1016,27 @@ fn measure_from_plane_is_square_to_the_surface() {
     harness.get_by_label_contains("Last distance: 1.000 m");
 }
 
+/// The Scene's Units section says what a unit is, and clears it.
+#[test]
+fn the_units_section_shows_and_clears_the_scale() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Units");
+    harness.get_by_label("Not set");
+    let set = Edit::SetUnits {
+        per_meter: Some(2.0),
+    };
+    make_edit(&mut harness, "Set Units", set);
+    harness.run_steps(2);
+    harness.get_by_label("1 unit = 50.0 cm");
+    harness.get_by_label("Clear").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).units_per_meter(), None);
+    harness.get_by_label("Not set");
+}
+
 #[test]
 fn walk_scale_is_recorded_in_the_document() {
     let Some(mut harness) = harness() else {

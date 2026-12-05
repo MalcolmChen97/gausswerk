@@ -49,6 +49,8 @@ pub struct Dialogs {
     raise: bool,
     /// The open dialog's last run, until it closes.
     run: Option<Run>,
+    /// Enter was pressed for the open command's action this frame.
+    pub apply_key: bool,
 }
 
 /// A command's run: what Re-run replaces.
@@ -253,6 +255,7 @@ impl GausswerkApp {
         if !action.outcome.is_empty() {
             ui.label(&action.outcome);
         }
+        let enter = std::mem::take(&mut self.dialogs.apply_key);
         let (mut run, mut rerun, mut close) = (false, false, false);
         let accent = ui.visuals().selection.bg_fill;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -271,7 +274,7 @@ impl GausswerkApp {
             if !action.hint.is_empty() {
                 response = response.on_hover_text(&action.hint);
             }
-            run = response.clicked();
+            run = response.clicked() || (enter && why_not.is_none());
             close = ui.button(if ran { "Done" } else { "Cancel" }).clicked();
             if applied {
                 rerun = widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Re-run"))

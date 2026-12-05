@@ -50,6 +50,10 @@ only.
   shadows switch on and off from their rows; the environment's name and the exposure read
   at the rows' ends. Asking for a section from the palette picks an object that has it
   ("sun" picks the Scene), and a layer's Light section has a link to the Scene's light.
+  Units per meter moved from the View menu to the Scene's Units section, which says what a
+  unit is ("1 unit = 50.0 cm") and clears it.
+- **Enter runs the open command** in the column, unless a field is being typed in or the
+  active tool takes Enter (Crop, Lattice, Align and Level apply with it).
 
 ### Plugin API
 

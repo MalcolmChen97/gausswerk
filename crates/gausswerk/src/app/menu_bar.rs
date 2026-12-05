@@ -14,7 +14,6 @@ use super::{
 use crate::loader::LoadMode;
 use crate::theme::Theme;
 use crate::viewport::NavigationSettings;
-use crate::walk::WalkSettings;
 
 impl GausswerkApp {
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -331,26 +330,6 @@ impl GausswerkApp {
                 .logarithmic(true)
                 .text("Fly speed"),
         );
-        let units = ui
-            .add(
-                egui::Slider::new(
-                    &mut self.walk.settings.units_per_meter,
-                    WalkSettings::MIN_UNITS_PER_METER..=WalkSettings::MAX_UNITS_PER_METER,
-                )
-                .logarithmic(true)
-                .text("Units per meter"),
-            )
-            .on_hover_text(
-                "How many scene units make one meter, for walking (Tab while right-dragging): \
-                 it sizes the player, speeds and gravity. Scans have arbitrary units. A larger \
-                 value means the scene is smaller in meters, so the player is bigger in it. \
-                 Saved with the project; the wheel changes it while walking.",
-            );
-        // Dragging resizes the player live; the document gets the value
-        // (one undo step) once it's let go.
-        if units.drag_stopped() || (units.changed() && !units.dragged()) {
-            self.commit_units_per_meter();
-        }
         let walk = &mut self.walk.settings;
         ui.add(
             egui::Slider::new(&mut walk.eye_height, 0.3..=3.0)

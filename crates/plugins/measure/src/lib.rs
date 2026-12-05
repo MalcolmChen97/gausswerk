@@ -5,7 +5,10 @@
 //! with each segment's ΔX, ΔY and ΔZ; From plane fits the plane of the
 //! surface around a click ([`PlanePicker`]) and measures how far later
 //! clicks are from it, square to it: the height between two floors doesn't
-//! depend on clicking two points exactly above each other.
+//! depend on clicking two points exactly above each other. The Scene's
+//! Units section ([`units`]) sets the scale by hand.
+
+pub mod units;
 
 use glam::Vec3;
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
@@ -30,6 +33,7 @@ impl gw_plugin_api::Plugin for MeasurePlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_tool(MeasureTool::default());
+        registry.register_panel(units::UnitsSection::default());
     }
 }
 

@@ -1149,6 +1149,15 @@ impl GausswerkApp {
                 ctx.request_repaint();
             }
         }
+        // Enter runs the open command in the column (in a floating window it
+        // goes to the fields). The active tool's keys were claimed above:
+        // Crop, Lattice, Align and Level apply with Enter.
+        if self.column_shown()
+            && self.dialogs.current().is_some()
+            && pressed(S::new(M::NONE, Key::Enter))
+        {
+            self.dialogs.apply_key = true;
+        }
 
         // Letter shortcuts, but not while flying (WASD/QE are movement keys,
         // Shift and Ctrl change speed).
